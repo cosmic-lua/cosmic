@@ -49,6 +49,7 @@
 --- internal/build/host_features_test.tl holds `declared_key.host_kernel` to the
 --- same vectors (testdata/host_features).
 local Child = require("cosmic.child")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local StepEnv = require("ci.step_env")
@@ -176,7 +177,7 @@ function HostId.live(env: {string:string}): HostId.Facts
     docker_version = function(): string?, string
       if docker == nil then return nil, "docker: not found" end
       local result, _ = Child.run({ docker, "version", "--format", "{{.Server.Version}}" },
-        { env = env, stdin = "null", stdout = "capture", stderr = Fs.stderr,
+        { env = env, stdin = "null", stdout = "capture", stderr = Descriptor.stderr,
           timeout_ns = Clock.seconds(120) })
       if result == nil or not result.ok then return nil, "docker version failed" end
       return result.stdout or "", ""
@@ -187,7 +188,7 @@ end
 function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId.Facts,
                             say: function(text: string)): integer
   local function refuse(why: string, code: integer): integer
-    local _, _ = Fs.put(Fs.stderr, "leg-host-id: " .. why .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "leg-host-id: " .. why .. "\n")
     return code
   end
   local name, image, runner, started = words[1], words[2], words[3], words[4]
@@ -235,7 +236,7 @@ function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId
   local prefix = "verdicts-" .. name .. "-" .. Hash.hex_sha256(cached):sub(1, 16) .. "-"
   local function wrote(ok: boolean, trouble: string): boolean
     if not ok then
-      local _, _ = Fs.put(Fs.stderr, "leg-host-id: " .. trouble .. "\n")
+      local _, _ = Descriptor.put(Descriptor.stderr, "leg-host-id: " .. trouble .. "\n")
     end
     return ok
   end
@@ -243,7 +244,7 @@ function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId
   if not wrote(StepEnv.output(env, "prefix=" .. prefix .. "\nverdicts=" .. prefix .. HostId.kernel(facts) .. "-\n", say)) then
     return 1
   end
-  local _, _ = Fs.put(Fs.stderr, "leg-host-id: " .. name .. " host\n" .. HostId.describe(facts))
+  local _, _ = Descriptor.put(Descriptor.stderr, "leg-host-id: " .. name .. " host\n" .. HostId.describe(facts))
   return 0
 end
 
@@ -254,7 +255,7 @@ function HostId.command(argv: {string}): integer
   end
   local env = Env.all()
   return HostId.leg_host_id(words, env, HostId.live(env), function(text: string)
-    local _, _ = Fs.put(Fs.stdout, text)
+    local _, _ = Descriptor.put(Descriptor.stdout, text)
   end)
 end
 

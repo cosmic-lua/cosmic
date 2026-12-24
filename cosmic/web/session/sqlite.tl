@@ -172,10 +172,8 @@ end
 
 --- Deletes up to `limit` (the store's `sweep_limit` by default) expired
 --- sessions, for a lifespan task that sweeps on a timer; a save sweeps on
---- its own every `sweep_interval_ns`. Returns how many it deleted.
---- @param store Session.Store The store
---- @param now integer The time in seconds since the epoch
---- @param limit integer | nil The most rows
+--- its own every `sweep_interval_ns`. Returns how many it deleted. `now`
+--- is the time in seconds since the epoch.
 function SessionSqlite.sweep(store: Session.Store, now: integer, limit?: integer): (integer) | (nil, Failure)
   local b = backing(store)
   return delete_expired(b, now, limit or b.sweep_limit)
@@ -185,9 +183,8 @@ end
 --- ([`Info.subjects`]): "sign out everywhere", for a password change.
 --- Returns how many. A user with several names, such as an account key, a
 --- provider's `sub` and a passkey's handle, may have sessions that only one
---- of them finds: call it with each.
---- @param store Session.Store The store
---- @param subject string The user: the key given to `bind_subject`, a `sub`, or a user handle in base64url
+--- of them finds: call it with each. `subject` is the user: the key given to `bind_subject`, a `sub`, or a
+--- user handle in base64url.
 function SessionSqlite.destroy_subject(store: Session.Store, subject: string): (integer) | (nil, Failure)
   local b = backing(store)
   local ok, why = b.db:run(("DELETE FROM %s WHERE %s"):format(b.table, is_subject(1)),
@@ -419,10 +416,8 @@ local INFO_COLUMNS <const> = "public_id, label, created, expires, seen_at, seen_
 --- one seen last first (one never seen by when it began), at most `limit`.
 --- Never a token: each has its public id, for [`SessionSqlite.destroy_id`].
 --- The query reads every live row (or every one of the user's), which a
---- list page can afford and a request on every page should not.
---- @param store Session.Store The store
---- @param now integer The time in seconds since the epoch
---- @param opts SessionSqlite.ListOptions | nil The user and the limit
+--- list page can afford and a request on every page should not. `now` is
+--- the time in seconds since the epoch.
 function SessionSqlite.list(store: Session.Store, now: integer, opts?: SessionSqlite.ListOptions): ({SessionSqlite.Info}) | (nil, Failure)
   local b = backing(store)
   local o: SessionSqlite.ListOptions = opts or {}
@@ -451,10 +446,8 @@ end
 
 --- The info of the session `token` names, as [`SessionSqlite.list`] shows it,
 --- so a page can mark the request's own session (`token` from
---- [`Handle:id`]); false where it names none that is live.
---- @param store Session.Store The store
---- @param token string The session's token
---- @param now integer The time in seconds since the epoch
+--- [`Handle:id`]); false where it names none that is live. `now` is the time
+--- in seconds since the epoch.
 function SessionSqlite.info(store: Session.Store, token: string, now: integer): (SessionSqlite.Info | false) | (nil, Failure)
   local b = backing(store)
   if not is_id(token) then return false end
@@ -480,10 +473,8 @@ end
 --- Revokes the session whose public id is `id` (from [`SessionSqlite.list`]):
 --- "forget this device". Returns how many, 0 or 1. An app checks that the
 --- user may end that session first, as the id is shown, not secret, or
---- passes `subject`, which ends it only where it is that user's.
---- @param store Session.Store The store
---- @param id string The public id
---- @param subject string | nil Only a session of this user ([`Info.subjects`])
+--- passes `subject`, any of that user's [`Info.subjects`], which ends it
+--- only where it is that user's.
 function SessionSqlite.destroy_id(store: Session.Store, id: string, subject?: string): (integer) | (nil, Failure)
   local b = backing(store)
   local sql, params = scoped(("DELETE FROM %s WHERE public_id = ?1"):format(b.table), { { text = id } }, subject)
@@ -494,12 +485,8 @@ end
 
 --- Gives the session whose public id is `id` the label `text`, or removes
 --- it with "": renaming a device from a list. Returns how many, 0 or 1.
---- Raises for a label [`Handle:label`] refuses. With `subject`, only a
---- session of that user.
---- @param store Session.Store The store
---- @param id string The public id
---- @param text string The label
---- @param subject string | nil Only a session of this user ([`Info.subjects`])
+--- Raises for a label [`Handle:label`] refuses. With `subject`, any of a
+--- user's [`Info.subjects`], only a session of that user.
 function SessionSqlite.label(store: Session.Store, id: string, text: string, subject?: string): (integer) | (nil, Failure)
   local b = backing(store)
   if type(text) ~= "string" or #text > Session.MAX_LABEL or not utf8.len(text) then
@@ -594,8 +581,6 @@ end
 --- session. Nil and a [`Failure`] when the table
 --- cannot be made. Raises for a table name that is not a plain
 --- identifier, which is put in SQL.
---- @param db Sqlite.Handle The database
---- @param opts SessionSqlite.Options | nil The table and sweep
 function SessionSqlite.store(db: Sqlite.Handle, opts?: SessionSqlite.Options): (Session.Store) | (nil, Failure)
   local o: SessionSqlite.Options = opts or {}
   local name = o.table or "web_sessions"

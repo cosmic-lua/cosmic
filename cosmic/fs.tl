@@ -12,16 +12,16 @@
 --- the same shape, with false a valid result. [`Fs.write`],
 --- [`Fs.write_output`], [`Fs.mkdirs`], [`Fs.remove`],
 --- [`Fs.remove_tree`], [`Fs.rename`], [`Fs.chmod`], [`Fs.symlink`],
---- [`Fs.set_mtime`], [`Fs.append`], [`Fs.copy_tree`], [`Fs.put`],
---- [`Fs.fsync`] and [`Fs.close`] only have an effect, and return
---- `(true) | (nil, Failure)`. A call on a descriptor ([`Fs.take`],
---- [`Fs.put`], [`Fs.fsync`], [`Fs.close`]) names no path.
+--- [`Fs.set_mtime`], [`Fs.append`] and [`Fs.copy_tree`] only have an
+--- effect, and return `(true) | (nil, Failure)`.
 ---
---- [`Fs.open_read`] and [`Fs.open_write`] return an [`Fs.File`], whose
---- `fd` the calls on a descriptor take, and which a `<close>` variable
---- closes: `local f <close> = assert(Fs.open_read(path))`. `assert`
---- narrows the `T | nil` an opener returns, which `<close>` refuses, to
---- `T`.
+--- [`Fs.open_read`] and [`Fs.open_write`] return an [`Fs.File`], read
+--- and written in pieces with `f:read(count)` and `f:write(data)`, and
+--- closed by a `<close>` variable:
+--- `local f <close> = assert(Fs.open_read(path))`. `assert` narrows the
+--- `T | nil` an opener returns, which `<close>` refuses, to `T`. The
+--- standard streams are Files too: [`Fs.stdin`], [`Fs.stdout`] and
+--- [`Fs.stderr`]. A failure of a File's method names no path.
 ---
 --- `basename`, `dirname`, `within` and `relative` work on a path's
 --- text alone and read nothing. The first three cannot fail, so each
@@ -29,7 +29,7 @@
 --- errno 0, when the path is not within the directory.
 ---
 --- The syscall table itself is [`cosmic.sys`]. A call this module does not
---- wrap -- `lstat`, `chdir`, `pread` and others -- is there, and
+--- wrap -- `chdir`, `pread`, `umask` and others -- is there, and
 --- `cosmic docs cosmic.sys` lists every one.
 
 local Env = require("cosmic.env")
@@ -80,14 +80,37 @@ local class Scratch
   end
 end
 
---- A file opened by [`Fs.open_read`] or [`Fs.open_write`]: its
---- descriptor, which [`Fs.take`], [`Fs.put`] and the rest take as
---- `f.fd`, closed by `f:close()` or at the end of a `<close>` variable's
---- block -- `local f <close> = assert(Fs.open_read(path))` -- so a file
---- read or written in pieces is closed on every way out of it. A caller
---- that hands the descriptor on (a reader that closes it later, a
---- child's `stdout`) takes it with `f:release()`, after which closing the
---- File closes nothing.
+--- Writes all of `data` to `fd`; a write that moves nothing fails
+--- "`blame`write made no progress", `blame` being "fs: " where no caller
+--- names the file.
+--- The errno of a failed write is the third value, 0 where no system
+--- call failed.
+local function write_all(fd: integer, data: string, blame: string): (true) | (false, string, integer)
+  local at = 1
+  while at <= #data do
+    local put, trouble, errno = sys.write(fd, data, at)
+    if put == nil then
+      return false, trouble, errno
+    end
+    if put == 0 then
+      return false, blame .. "write made no progress", 0
+    end
+    at = at + put
+  end
+  return true
+end
+
+--- An open file: one [`Fs.open_read`] or [`Fs.open_write`] opened, a
+--- standard stream, or a descriptor given to [`Fs.from_fd`]. It is read,
+--- written and flushed with `f:read(count)`, `f:write(data)` and
+--- `f:sync()`, and closed by `f:close()` or at the end of a `<close>`
+--- variable's block -- `local f <close> = assert(Fs.open_read(path))` --
+--- so a file read or written in pieces is closed on every way out of it.
+--- A call that takes a descriptor (a child's `stdout`,
+--- [`Stream.from_fd`], [`Proc.tty`]) is given `f.fd`, or `f:release()`
+--- where it is to close the descriptor itself, after which closing the
+--- File closes nothing. A read, a sync or a write of any bytes fails
+--- with EBADF once the File is closed or released.
 local class File
   --- The descriptor, -1 once closed or released. Leave the closing to
   --- `close`, or take it with `release`.
@@ -100,6 +123,35 @@ local class File
     local fd = self.fd
     self.fd = -1
     return fd
+  end
+
+  --- The next bytes, at most `count` of them, or `false` at the end of
+  --- the file, as a [`Stream.Reader`] returns them; nil and a Failure when the
+  --- read fails. It returns what one read of the system gives, which may
+  --- be fewer than `count` before the end. A `count` below 1 raises.
+  function read(self, count: integer): (string | false) | (nil, Failure)
+    if count < 1 then
+      error("fs: read's count must be at least 1, got " .. tostring(count), 2)
+    end
+    local data, why, errno = sys.read(self.fd, count)
+    if data == nil then return nil, Failure.of_errno(errno, why) end
+    if data == "" then return false end
+    return data
+  end
+
+  --- Writes all of `data`, with no newline added and nothing held back
+  --- to flush.
+  function write(self, data: string): (true) | (nil, Failure)
+    local ok, why, errno = write_all(self.fd, data, "fs: ")
+    if not ok then return nil, Failure.of_errno(errno, why) end
+    return true
+  end
+
+  --- Flushes the file's data and metadata to storage.
+  function sync(self): (true) | (nil, Failure)
+    local ok, why, errno = sys.fsync(self.fd)
+    if not ok then return nil, Failure.of_errno(errno, why) end
+    return true
   end
 
   --- Closes the descriptor, once: true, or nil and a Failure when the
@@ -118,12 +170,6 @@ local class File
   function __close(self)
     local _, _ = self:close()
   end
-end
-
---- A File over `fd`, which it owns.
-local function opened_file(fd: integer): File
-  local f: File = { fd = fd }
-  return f
 end
 
 --- What [`Fs.status`] finds at a path: whether anything is there,
@@ -171,26 +217,6 @@ local function read_fd(fd: integer, named: string, limit?: integer): (string) | 
   -- A file read whole in one read is that read's string, not a copy.
   if #parts == 1 then return parts[1] end
   return table.concat(parts)
-end
-
---- Writes all of `data` to `fd`; a write that moves nothing fails
---- "`blame`write made no progress", `blame` being "fs: " where no caller
---- names the file.
---- The errno of a failed write is the third value, 0 where no system
---- call failed.
-local function write_all(fd: integer, data: string, blame: string): (true) | (false, string, integer)
-  local at = 1
-  while at <= #data do
-    local put, trouble, errno = sys.write(fd, data, at)
-    if put == nil then
-      return false, trouble, errno
-    end
-    if put == 0 then
-      return false, blame .. "write made no progress", 0
-    end
-    at = at + put
-  end
-  return true
 end
 
 --- How many temporary files [`Fs.Dir`]'s `write` made, to name the next one.
@@ -501,12 +527,12 @@ local record Fs
     close: function()
   end
 
-  --- The descriptor of standard input, 0: what [`Fs.take`] reads from.
-  stdin: integer
-  --- The descriptor of standard output, 1: what [`Fs.put`] writes to.
-  stdout: integer
-  --- The descriptor of standard error, 2: what [`Fs.put`] writes to.
-  stderr: integer
+  --- Standard input, descriptor 0.
+  stdin: File
+  --- Standard output, descriptor 1.
+  stdout: File
+  --- Standard error, descriptor 2.
+  stderr: File
 end
 
 --- The most bytes a file's [`Fs.Positional`] holds at once, but for one
@@ -517,8 +543,8 @@ local POSITIONAL_WINDOW <const> = 1 << 20
 ---
 ---     local bytes = Fs.positional_string("hello")
 ---     print(bytes.sub(2, 3), bytes.read_at(4, 10)) -- el  o
---- @param s string The bytes
---- @return Fs.Positional Reads of them
+---
+--- Returns reads of them.
 function Fs.positional_string(s: string): Fs.Positional
   local closed = false
   local failure: Failure? = nil
@@ -563,10 +589,6 @@ end
 ---     local bytes = Fs.positional(file.fd, assert(Fs.stat(path)).size, path)
 ---     local magic = bytes.sub(1, 4)
 ---     if bytes.failed() ~= nil then return nil, bytes.failed() end
---- @param fd integer An open descriptor of the file
---- @param size integer How many of its bytes to read
---- @param what string What failures name the file as: its path
---- @return Fs.Positional Reads of it
 function Fs.positional(fd: integer, size: integer, what: string): Fs.Positional
   local window = ""
   local start = 1
@@ -1024,9 +1046,19 @@ end
 
 --- Metadata for a path, or nil and a [`Failure`] that names `path`
 --- and the errno that says why (`why.errno == sys.ENOENT` where nothing
---- is there).
+--- is there). A link is followed: this describes what it leads to, and
+--- [`Fs.lstat`] the link itself.
 function Fs.stat(path: string): (sys.Stat) | (nil, Failure)
   local st, _, errno = sys.stat(path)
+  if st == nil then return nil, Failure.system(errno, path) end
+  return st
+end
+
+--- Metadata for a path as [`Fs.stat`] gives it, but of a link itself
+--- where `path` is one (`kind` is "link"), whether or not what it names
+--- is there.
+function Fs.lstat(path: string): (sys.Stat) | (nil, Failure)
+  local st, _, errno = sys.lstat(path)
   if st == nil then return nil, Failure.system(errno, path) end
   return st
 end
@@ -1074,7 +1106,8 @@ end
 --- Creates a directory and every missing directory above it, as
 --- `mkdir -p` does. Each directory it makes gets `mode` (less the
 --- umask, as `mkdir(2)` gives it) as it is made, so a private one is
---- never open to others for a moment; [`sys.mkdir`]'s default where nil.
+--- never open to others for a moment. Where nil it is 0755 less the umask;
+--- `mkdir -p` starts from 0777.
 --- A directory that is already there keeps its mode.
 function Fs.mkdirs(path: string, mode?: integer): (true) | (nil, Failure)
   path = unslashed(path)
@@ -1513,8 +1546,8 @@ function Fs.chmod(path: string, mode: integer): (true) | (nil, Failure)
   return true
 end
 
---- Opens a file for reading, as an [`Fs.File`] whose `fd` [`Fs.take`]
---- reads. `local f <close> = assert(Fs.open_read(path))` closes it on
+--- Opens a file for reading, as an [`Fs.File`]: `f:read(count)` reads it
+--- in pieces. `local f <close> = assert(Fs.open_read(path))` closes it on
 --- every way out of the block. Most callers want [`Fs.read`]. Lua's
 --- `io.open` is not there.
 function Fs.open_read(path: string): (Fs.File) | (nil, Failure)
@@ -1522,12 +1555,12 @@ function Fs.open_read(path: string): (Fs.File) | (nil, Failure)
   if fd == nil then
     return nil, Failure.of_errno(errno, why, path)
   end
-  return opened_file(fd)
+  return { fd = fd }
 end
 
 --- Opens a file for writing, creating it and emptying it, and returns it
---- as an [`Fs.File`] rather than an io.open file handle: [`Fs.put`]
---- writes to its `fd`, and `f:close()` or a `<close>` variable closes it.
+--- as an [`Fs.File`] rather than an io.open file handle: `f:write(data)`
+--- writes to it, and `f:close()` or a `<close>` variable closes it.
 --- Fs.write is safer when the whole replacement is available.
 --- `mode` is the permission bits of a file this call creates, as an
 --- integer (0x1a4 for 0644, the default), less the process's umask; an
@@ -1538,17 +1571,15 @@ function Fs.open_write(path: string, mode?: integer): (Fs.File) | (nil, Failure)
   if fd == nil then
     return nil, Failure.of_errno(errno, why, path)
   end
-  return opened_file(fd)
+  return { fd = fd }
 end
 
---- Reads up to `count` bytes from a descriptor. This is the streaming byte
---- operation in place of io.read; an empty string is the end of the file.
-function Fs.take(fd: integer, count: integer): (string) | (nil, Failure)
-  local data, why, errno = sys.read(fd, count)
-  if data == nil then
-    return nil, Failure.of_errno(errno, why)
-  end
-  return data
+--- The [`Fs.File`] of a descriptor this process already holds (one end
+--- of a pipe, one a parent passed on), to read or write it with a File's
+--- methods. The File owns the descriptor from here: `f:close()` or a
+--- `<close>` variable closes it, and `f:release()` gives it back.
+function Fs.from_fd(fd: integer): Fs.File
+  return { fd = fd }
 end
 
 --- Reads `count` bytes of a descriptor from the 0-based `offset`, all of
@@ -1557,11 +1588,8 @@ end
 ---
 ---     local file = assert(Fs.open_read(path))
 ---     local magic = assert(Fs.take_at(file.fd, 4, 0, path))
---- @param fd integer An open descriptor of the file
---- @param count integer How many bytes to read
---- @param offset integer Where to read from, 0 for the first byte
---- @param what string What a failure names the file as: its path
---- @return string The bytes
+---
+--- `fd` is an open descriptor of the file.
 function Fs.take_at(fd: integer, count: integer, offset: integer, what: string): (string) | (nil, Failure)
   local parts: mut {string} = {}
   local got = 0
@@ -1575,25 +1603,6 @@ function Fs.take_at(fd: integer, count: integer, offset: integer, what: string):
     got = got + #data
   end
   return table.concat(parts)
-end
-
---- Closes a descriptor; a file [`Fs.open_read`] or [`Fs.open_write`]
---- opened closes with `f:close()` instead. It does not accept a Lua
---- io.close file handle.
-function Fs.close(fd: integer): (true) | (nil, Failure)
-  local ok, why, errno = sys.close(fd)
-  if not ok then
-    return nil, Failure.of_errno(errno, why)
-  end
-  return true
-end
-
---- Writes bytes to a descriptor, without a newline. Fs.stdout and Fs.stderr
---- are the standard-stream descriptors used instead of io.write/io.output.
-function Fs.put(fd: integer, data: string): (true) | (nil, Failure)
-  local ok, why, errno = write_all(fd, data, "fs: ")
-  if not ok then return nil, Failure.of_errno(errno, why) end
-  return true
 end
 
 --- Creates a symbolic link at `path` pointing at `target`, which is
@@ -1627,15 +1636,6 @@ function Fs.set_mtime(path: string, seconds: integer, ns?: integer): (true) | (n
   return true
 end
 
---- Flushes a descriptor's data and metadata to storage.
-function Fs.fsync(fd: integer): (true) | (nil, Failure)
-  local ok, why, errno = sys.fsync(fd)
-  if not ok then
-    return nil, Failure.of_errno(errno, why)
-  end
-  return true
-end
-
 --- Copies one regular file's bytes, in the kernel where it does that
 --- (Linux, between most file systems), else a chunk at a time, so a large
 --- file is never held in memory whole.
@@ -1648,7 +1648,7 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   if input == nil then return nil, Failure.system(open_errno, from) end
   local st, _, stat_errno = sys.fstat(input)
   if st == nil or st.kind ~= "file" then
-    local _, _ = Fs.close(input)
+    local _, _ = sys.close(input)
     if st == nil then return nil, Failure.system(stat_errno, from) end
     return nil, Failure.new("no longer a regular file", from)
   end
@@ -1657,7 +1657,7 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   local output, _, create_errno = sys.open(to,
     sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x180)
   if output == nil then
-    local _, _ = Fs.close(input)
+    local _, _ = sys.close(input)
     return nil, Failure.system(create_errno, to)
   end
   local failure: Failure? = nil
@@ -1685,10 +1685,10 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
     end
   end
   -- A read-only source has nothing to lose in closing.
-  local _, _ = Fs.close(input)
-  local closed, close_why = Fs.close(output)
+  local _, _ = sys.close(input)
+  local closed, close_why, close_errno = sys.close(output)
   if failure ~= nil then return nil, failure end
-  if not closed then return nil, Failure.of_errno(close_why.errno, close_why.message, to) end
+  if not closed then return nil, Failure.of_errno(close_errno, close_why, to) end
   return true
 end
 
@@ -1849,8 +1849,8 @@ function Fs.relative(path: string, directory: string): (string) | (nil, Failure)
   return rest
 end
 
-Fs.stdin = 0
-Fs.stdout = 1
-Fs.stderr = 2
+Fs.stdin = Fs.from_fd(0)
+Fs.stdout = Fs.from_fd(1)
+Fs.stderr = Fs.from_fd(2)
 
 return Fs

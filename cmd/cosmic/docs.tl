@@ -23,8 +23,8 @@ end
 --- project has none this tool reads, and why -- the tree's refusal, or
 --- another run holding the build ([`rebuild.held`]). The tree's refusal is said there alone, in
 --- the summary a reader sees beside the result; any other trouble is said
---- on a line of its own too, being the host's rather than the tree's.
---- @param sources the databases the lookup reads ([`docs.databases`])
+--- on a line of its own too, being the host's rather than the tree's. `sources` are the
+--- databases the lookup reads ([`docs.databases`]).
 function docs_verb.stale_note(verb: string, built: boolean, trouble: string, sources: docs.Sources): string
   local why = trouble
   if built then

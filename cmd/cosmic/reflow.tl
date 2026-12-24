@@ -29,10 +29,10 @@ end
 --- `text`'s words broken into lines of at most `width` characters at
 --- its spaces, inside a `code` span only where the span is longer than
 --- that (a longer word keeps its own line), with no line ending. A span
---- that is not broken keeps its spaces.
---- @param text the words, split at any run of white space outside a span
---- @param width the columns a line may reach
---- @param indent what starts each line after the first, counted in its width
+--- that is not broken keeps its spaces. `text` is the words, split at any
+--- run of white space outside a span. `width` is the columns a line may
+--- reach. `indent` is what starts each line after the first, counted in its
+--- width.
 function Reflow.wrapped(text: string, width: integer, indent?: string): string
   local lines: mut {string} = {}
   local line = ""
@@ -97,9 +97,9 @@ function Reflow.lines(text: string): {Reflow.Line}
 end
 
 --- `text` laid out again at `width`: each paragraph and list item
---- joined and wrapped, every other line as it was.
---- @param text a help text, its lines broken where its author chose
---- @param width the columns a line of prose may reach
+--- joined and wrapped, every other line as it was. `text` is a help
+--- text, its lines broken where its author chose. `width` is the
+--- columns a line of prose may reach.
 function Reflow.text(text: string, width: integer): string
   local out: mut {string} = {}
   local words: mut {string} = {}
@@ -139,7 +139,7 @@ end
 
 --- The lines of prose in `text` wider than `width` that hold more than
 --- one word: none in a text [`Reflow.text`] laid out at that width.
---- @return each such line as "line N: text"
+--- Returns each such line as "line N: text".
 function Reflow.too_wide(text: string, width: integer): {string}
   local found: mut {string} = {}
   for at, line in ipairs(Reflow.lines(text)) do

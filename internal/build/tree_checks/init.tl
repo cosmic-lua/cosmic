@@ -183,17 +183,14 @@ local checks: {Check} = {
 local run_copy_bytes <const> = 256 * 1024 * 1024
 
 --- Every check over the projection `db`, each line one failure,
---- prefixed with the check's name; none when the tree passes them all.
---- @param carried the database a release binary carries of `db`
----   ([`internal.build.docs_checks`]' `carried`), which the checks of what `cosmic
----   docs` shows read; `db` itself when not given
---- @param help what `cosmic help` prints ([`internal.build.help_source`]' `texts`),
----   whose references are checked with the docs'; none when not given
---- @param reopen where given, opens `db` and `carried` again for a copy of the process ([`internal.build.compile_fanout`]), which
----   cannot use the process's own connections: the checks then run in copies, each its share, and a copy that does not
----   end well leaves its checks to the process. The lines are the same either way.
---- @param held where given, the lines of checks already known, which do not run, and what is told the lines of each
----   check that does
+--- prefixed with the check's name; none when the tree passes them all. `carried` is the database a release binary
+--- carries of `db` ([`internal.build.docs_checks`]' `carried`), which the checks of what `cosmic docs` shows read;
+--- `db` itself when not given. `help` is what `cosmic help` prints ([`internal.build.help_source`]' `texts`), whose
+--- references are checked with the docs'; none when not given. `reopen`, where given, opens `db` and `carried` again
+--- for a copy of the process ([`internal.build.compile_fanout`]), which cannot use the process's own connections: the
+--- checks then run in copies, each its share, and a copy that does not end well leaves its checks to the process. The
+--- lines are the same either way. `held`, where given, is the lines of checks already known, which do not run, and
+--- what is told the lines of each check that does.
 function tree_checks.run(db: Build, carried?: Build, help?: {string: string},
                          reopen?: function(): Build?, Build?, held?: tree_checks.Held): {string}
   local given: Given = { help = help }
@@ -382,16 +379,24 @@ local function shown_examples(root: string, db: Build, library: string?): {strin
   local paths = build_paths.resolve(root)
   local memo, _ = Sqlite.open(paths.translate_check, { writable = true })
   local kept: example_checks.Kept? = nil
+  local held: Sqlite.Handle? = nil
   if memo ~= nil and library ~= nil then
     local salt, _ = example_checks.salt(db, library)
     local core, _ = tree_checked.core_digest()
     local prepared, _ = check_memo.prepare(memo, "example")
     if salt ~= nil and core ~= nil and prepared then
-      kept = { memo = memo, salt = Hash.hex_sha256(salt .. "\0" .. core) }
+      held = memo
+      kept = example_checks.kept_in(memo, Hash.hex_sha256(salt .. "\0" .. core))
     end
   end
+  if kept ~= nil then
+    local _ = example_checks.fan(function(): Build?
+      local projection, _ = Sqlite.open(paths.projection, { schema = build_schema.Build })
+      return projection
+    end, root, nil, kept)
+  end
   local lines = example_checks.run(db, root, nil, kept)
-  if kept ~= nil then check_memo.finish(kept.memo, "example") end
+  if held ~= nil then check_memo.finish(held, "example") end
   if memo ~= nil then
     local _, _ = memo:close()
   end
@@ -670,7 +675,7 @@ function tree_checks.carried_named(db: Build, projection: string, docs_check: st
 end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
---- `named` (each to its path under `root`): the public docs, rendered docs and doc references of those files,
+--- `named` (each to its path under `root`): the types their API names, the public docs, rendered docs and doc references of those files,
 --- what the docs searches find,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
@@ -711,6 +716,9 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   end
   for _, line in ipairs(tree_docs.public_docs(db, nil, paths)) do
     findings[#findings + 1] = "public docs: " .. line
+  end
+  for _, line in ipairs(tree_docs.unnamed_types(db, paths)) do
+    findings[#findings + 1] = "unnamed types: " .. line
   end
   local built = build_paths.resolve(root)
   local carried, carried_trouble = tree_checks.carried_named(db, built.projection, built.docs_check)

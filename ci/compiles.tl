@@ -15,8 +15,8 @@
 --- verdicts' trim shares).
 
 local CacheTrim = require("ci.cache_trim")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
 
 local record Compiles
 end
@@ -62,8 +62,8 @@ end
 --- `driver.tl compiles-trim SINCE [RESTORED]` in the driver's environment.
 function Compiles.trim_command(argv: {string}): integer
   local command = Compiles.command(argv, Env.all())
-  if command.out ~= "" then local _, _ = Fs.put(Fs.stdout, command.out) end
-  if command.err ~= "" then local _, _ = Fs.put(Fs.stderr, command.err) end
+  if command.out ~= "" then local _, _ = Descriptor.put(Descriptor.stdout, command.out) end
+  if command.err ~= "" then local _, _ = Descriptor.put(Descriptor.stderr, command.err) end
   return command.code
 end
 

@@ -64,10 +64,8 @@ local rlimit_names <const>: {string} = { "core", "nofile", "fsize", "cpu" }
 --- (a worker that promises it is not held so: [`internal.build.test_key`]'s
 --- `hold_of`), and its limits, no core dump among them. What only a
 --- start can hold -- `isolate`, `loopback`, `setup` -- the start has
---- held already.
---- @param policy the worker's policy
---- @return the hold, nil and why where the policy does not merge
---- @return why, where it does not
+--- held already. Returns the hold, or nil and why where the policy does
+--- not merge.
 function test_hold.of(policy: Sandbox.Policy): test_hold.Hold?, string
   -- Required here: only the runner, never a worker, writes a hold.
   local Policies = require("cosmic.sandbox")
@@ -82,9 +80,6 @@ end
 --- the start grants /tmp whole only so the worker can make it, and /tmp
 --- holds what else the start bound there, the sealed database its core
 --- runs on among them, which the worker reads through descriptors alone.
---- @param merged the worker's merged policy
---- @param own_tmp its scratch directory in the sandbox's own /tmp, where it has one
---- @return the hold
 function test_hold.of_merged(merged: Sandbox.Policy, own_tmp?: string): test_hold.Hold
   local Policies = require("cosmic.sandbox")
   local paths: mut {test_hold.Path} = {}
@@ -115,10 +110,8 @@ end
 --- `hold` as the text `--hold` carries: a line each, "path <letters>
 --- <path>", "promise <promise>", "limit <name> <value>", "runner
 --- <namespace>" for each of the runner's, and "sockets" where it leaves
---- them to the start.
---- @param hold a hold (`of`)
---- @return the text, nil and why where a path holds a newline
---- @return why, where one does
+--- them to the start. Returns the text, or nil and why where a path holds
+--- a newline.
 function test_hold.encode(hold: test_hold.Hold): string?, string
   local lines: mut {string} = {}
   if hold.sockets then lines[#lines + 1] = "sockets" end
@@ -149,10 +142,8 @@ function test_hold.encode(hold: test_hold.Hold): string?, string
   return table.concat(lines, "\n"), ""
 end
 
---- The hold `text` holds, as `encode` writes it, or nil and why.
---- @param text what `--hold` carries
---- @return the hold, nil and why where a line is not one `encode` writes
---- @return why, where one is not
+--- The hold `text` holds, as `encode` writes it, or nil and why. `text`
+--- is what `--hold` carries.
 function test_hold.decode(text: string): test_hold.Hold?, string
   local paths: mut {test_hold.Path} = {}
   local promises: mut {string} = {}
@@ -246,9 +237,6 @@ end
 --- `paths` with `x` taken off `programs`: each grant that gives `x` loses
 --- it, and what beneath it may still be run ([`runnable`]) is granted
 --- again with the grant's letters.
---- @param paths a hold's paths
---- @param programs the files no longer to be run
---- @return the paths
 function test_hold.without(paths: {test_hold.Path}, programs: {string}): {test_hold.Path}
   local out: mut {test_hold.Path} = {}
   local runs: mut {test_hold.Path} = {}
@@ -276,7 +264,6 @@ end
 --- core it runs on, and the stamp beside the core that says it was
 --- verified, where there is one. `restrict` takes `x` off them and
 --- refuses a grant left that would run one.
---- @return the files
 function test_hold.own_files(): {string}
   local out: mut {string} = {}
   local program = confine.executable()
@@ -316,9 +303,6 @@ end
 --- names it but one that reads is the same core at another path
 --- ([`same_files`]): the bytes are granted already, and a test reads them
 --- by the name [`Proc.executable`] gives. `paths` as given otherwise.
---- @param paths a hold's paths
---- @param core the path of the running core
---- @return the paths
 function test_hold.with_copy(paths: {test_hold.Path}, core: string): {test_hold.Path}
   local same: mut {string:boolean} = {}
   for _, path in ipairs(same_files(paths, core)) do
@@ -372,12 +356,8 @@ end
 --- reads, which only the start needed, and which the worker now reads
 --- through descriptors it holds. The process must be one a policy
 --- started, with a pid namespace of its own and, where the hold leaves
---- sockets to the start, a network namespace too.
---- @param text the hold, as `--hold` carries it
---- @param fds the descriptors above 2 it keeps
---- @param dropped the paths no longer granted
---- @return true, or false and why
---- @return why, where it fails
+--- sockets to the start, a network namespace too. `text` is the hold, as
+--- `--hold` carries it. Returns true, or false and why.
 -- TODO: hold a copy of the program as the program -- one a test copies
 -- or links elsewhere and runs, or a core it loads some other way than
 -- by exec -- once a ruleset can name a file by its contents: today a

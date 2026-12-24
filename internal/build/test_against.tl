@@ -390,7 +390,7 @@ local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, roun
   local tty = Proc.tty(2)
   for round = 1, rounds do
     if tty then
-      local _, _ = Fs.put(Fs.stderr, string.format("\rtest: --against: round %d/%d", round, rounds))
+      local _, _ = Fs.stderr:write(string.format("\rtest: --against: round %d/%d", round, rounds))
     end
     local order: mut {Side} = {}
     for i = 1, #sides do
@@ -401,7 +401,7 @@ local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, roun
       take(s, child(s, words, CHILD_SECONDS, guard))
     end
   end
-  if tty then local _, _ = Fs.put(Fs.stderr, "\r\27[K") end
+  if tty then local _, _ = Fs.stderr:write("\r\27[K") end
 end
 
 local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side, guard: Signal.Guard)

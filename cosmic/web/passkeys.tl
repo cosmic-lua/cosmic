@@ -296,8 +296,6 @@ end
 --- `origin` that is not https (or http to this machine) or not
 --- lowercase, a host of it that is not `rp_id` or under it, a `prefix`
 --- or an `after_logout` that is not a path of this app.
---- @param opts Passkeys.Options What it takes
---- @return Types.Middleware The middleware
 function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
   local host = origin_host(opts.origin)
   if host == nil or opts.origin ~= opts.origin:lower() then

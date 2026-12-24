@@ -85,9 +85,7 @@ function tree_common.told_marks(file: string, judged: Ceilings.Judged, sink: Cei
   -- A caller that mends the stale markers does not tell them.
   if sink == nil or sink.mend ~= true then
     for _, spot in ipairs(judged.stale) do
-      local line = file .. ":" .. tostring(spot.line) .. ": its marker holds " .. String.counted(spot.count, "finding") ..
-        " of " .. spot.code .. " that the line no longer has; `cosmic fix` removes the marker"
-      told[#told + 1] = line
+      told[#told + 1] = file .. ":" .. tostring(spot.line) .. ": " .. Ceilings.stale_said(spot)
     end
   end
   if sink ~= nil then

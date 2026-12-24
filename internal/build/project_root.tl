@@ -68,9 +68,8 @@ end
 --- or `dir` holds an established tree itself. The climb ends at `home`
 --- and at the filesystem root, neither of which is a tree. A second
 --- result says why when a tree was found but its database could not be
---- read, so `dir` is left a root of its own for that reason.
---- @param dir an absolute directory
---- @param home the home directory, resolved, or nil for none
+--- read, so `dir` is left a root of its own for that reason. `home` is the home directory,
+--- resolved, or nil for none.
 local function above(dir: string, home: string?): string?, string
   if project_root.established(dir) then return nil, "" end
   local here = dir
@@ -92,8 +91,9 @@ local function above(dir: string, home: string?): string?, string
 end
 
 --- The root of the tree that the directory `from`, absolute, is in.
---- @param home the home directory, or nil for none, where the climb ends
---- @param named `COSMIC_TREE`, or nil: the root, `.` for `from`
+--- `home` is the home directory, or nil for none, where the climb ends.
+--- `named` is what `COSMIC_TREE` holds, nil or "" for nothing: the root
+--- to use instead, relative to `from`.
 function project_root.of(from: string, home: string?, named?: string): project_root.Found
   if named ~= nil and named ~= "" then
     local root = narrow.lexical(if named:sub(1, 1) == "/" then named else from .. "/" .. named end)

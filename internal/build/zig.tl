@@ -1180,13 +1180,14 @@ function Zig.holder(output: string): string
     local alive, _ = sys.kill(pid, 0)
     if alive then
       who = "another cosmic run (pid " .. tostring(pid) .. ")"
-      -- The file's age, as internal/build/rebuild_lock.tl's `held_for` reads it.
+      -- The file's age, as internal/build/rebuild_lock.tl's `held_for` reads it, in whole seconds: a date centuries
+      -- from now is past what an integer of nanoseconds holds.
       local st, _ = sys.stat(output .. holder_name)
-      local held_ns = if st == nil then -1 else Clock.now_ns() - (st.mtime * Clock.seconds(1) + st.mtime_ns) end
-      if held_ns >= Clock.minutes(2) then
-        since = " (it has held the lock for " .. tostring(held_ns // Clock.minutes(1)) .. " min)"
-      elseif held_ns >= 0 then
-        since = " (it has held the lock for " .. tostring(held_ns // Clock.seconds(1)) .. " s)"
+      local held_s = if st == nil then -1 else Clock.now_ns() // Clock.seconds(1) - st.mtime end
+      if held_s >= 120 then
+        since = " (it has held the lock for " .. tostring(held_s // 60) .. " min)"
+      elseif held_s >= 0 then
+        since = " (it has held the lock for " .. tostring(held_s) .. " s)"
       end
     end
   end

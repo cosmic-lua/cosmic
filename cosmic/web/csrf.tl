@@ -151,9 +151,7 @@ end
 --- A masked token for this request's session, drawing the session's secret
 --- if it has none. The session middleware must be installed above the
 --- handler. Each call returns a different string; every one unmasks to the
---- same secret.
---- @param req Types.Request The request
---- @return string The token, 86 characters of base64url
+--- same secret. Returns the token, 86 characters of base64url.
 function Csrf.token(req: Types.Request): string
   local secret = secret_for(req)
   local mask = (assert(Rand.entropy(32)))
@@ -162,8 +160,6 @@ end
 
 --- A hidden form input with this request's token, to put in a form that
 --- posts to the app.
---- @param req Types.Request The request
---- @return Html.SafeHtml The `<input>`
 function Csrf.field(req: Types.Request): Html.SafeHtml
   -- The markup is the template csrf_field.tmpl (cosmic.template).
   return CsrfField.render({ name = Csrf.FIELD, token = Csrf.token(req) })
@@ -172,8 +168,6 @@ end
 --- A `<meta name="csrf-token">` tag with this request's token, for a script
 --- that sets the header itself (on `htmx:configRequest`); such a script is
 --- the app's own and needs the CSP nonce.
---- @param req Types.Request The request
---- @return Html.SafeHtml The tag
 function Csrf.meta(req: Types.Request): Html.SafeHtml
   -- The markup is the template csrf_meta.tmpl (cosmic.template).
   return CsrfMeta.render({ name = Csrf.FIELD, token = Csrf.token(req) })
@@ -182,9 +176,7 @@ end
 --- The JSON object `{"X-CSRF-Token": "..."}` for an `hx-headers` attribute,
 --- which puts the token on every htmx request below the element (htmx sends
 --- it to this origin only, as the config [`Htmx.head`] writes has
---- `selfRequestsOnly`).
---- @param req Types.Request The request
---- @return Html.SafeJson The attribute's value
+--- `selfRequestsOnly`). Returns the attribute's value.
 function Csrf.hx_headers(req: Types.Request): Html.SafeJson
   return (assert(Html.json({ [Csrf.HEADER] = Csrf.token(req) })))
 end
@@ -340,8 +332,6 @@ end
 --- Builds the middleware: see this module's description. It belongs
 --- inside [`Session.middleware`] and outside everything that changes state.
 --- Raises for an option of the wrong shape, naming it.
---- @param opts Csrf.Options | nil What to check
---- @return Types.Middleware The middleware
 function Csrf.middleware(opts?: Csrf.Options): Types.Middleware
   opts = opts or {}
   local trusted = Origin.set(opts.trusted_origins, "csrf: trusted_origins", { null = true })

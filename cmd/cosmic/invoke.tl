@@ -94,9 +94,8 @@ end
 --- Runs `args` -- the words after `cosmic` -- as the binary would, here.
 --- Raises for a command line only a process of its own can run, and when
 --- a descriptor or the working directory cannot be set up or put back.
---- @param args the command line without the program's own name
---- @param opts where and with what environment to run
---- @return what it exited with and wrote
+--- `args` is the command line without the program's own name. Returns
+--- what it exited with and wrote.
 function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
   if runs_a_file(args[1]) then
     error("invoke: `" .. tostring(args[1]) .. "` runs a file, which loads its " ..
@@ -206,7 +205,7 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
         local function beneath(ask: function(): string?)
           local asked, said = pcall(ask)
           if asked and said ~= nil then
-            local _, _ = Fs.put(Fs.stderr, said)
+            local _, _ = Fs.stderr:write(said)
           end
         end
         beneath(function(): string? return Errors.position(message, raised) end)

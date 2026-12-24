@@ -1492,7 +1492,7 @@ so it has no row either.
 
 ### coverage
 
-A run records the lines the tests reached in the `coverage` table of
+A run records the lines the tests reached, read in the `coverage` view of
 the build directory's `build.db`. A run after which nothing changed records none:
 the newest rows are its own. Each line has a row of `ran_at_ns` (when
 the run that recorded it started), `path` (the module's name), `line` and `hit`. Query
@@ -1510,9 +1510,11 @@ written as its first line, a `+`, and the count of lines after it: `5+3`
 is lines 5 to 8. A module a pure store imported
 is the exception. For it the row holds the numbers of the instructions it
 ran, each past 2^24 ([`internal.build.lua_tail`]'s `ordinal_base`). They are beside
-a prefix of the digest of its bytecode stripped. A row taken from another
-checkout's verdict begins with the line `lines as distances`. Each of its
-numbers after a module's first is the distance from the one before. The run's own `test: coverage`
+a prefix of the digest of its bytecode stripped. A module that also ran
+from its text has a second line of its source lines, named as other
+modules are. A row taken from another checkout's verdict begins with the
+line `lines as distances`. Each of its numbers after a module's first is
+the distance from the one before. The run's own `test: coverage`
 line is informational and never a failure.
 
 A sandboxed test given the pure store ([the pure store](#the-pure-store))

@@ -36,17 +36,13 @@ local BODY_METHODS <const>: {string:boolean} = { POST = true, PUT = true, PATCH 
 
 --- A body slot for a JSON body: the Content-Type must be `application/json`
 --- (or `application/*+json`), and a failure gets a problem body by
---- default.
---- @param t Shape.Typed<B> The body's record and spec
---- @return Types.Body<B> The slot
+--- default. `t` is the body's record and spec.
 function Typed.json_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "json", typed = t }
 end
 
 --- A body slot for an urlencoded form: bound by the rules of
---- cosmic.web.input.
---- @param t Shape.Typed<B> The body's record and spec
---- @return Types.Body<B> The slot
+--- cosmic.web.input. `t` is the body's record and spec.
 function Typed.form_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "form", typed = t }
 end
@@ -59,9 +55,8 @@ end
 --- a route that takes large uploads, and give the route a `body_limit`
 --- ([`Web.RouteOptions`]) as high: the server refuses a body over it, or
 --- over [`Web.serve`]'s `limits.body_bytes` (1 MiB) for a route without
---- one, with 413 before the route runs, whatever `max_bytes` is.
---- @param t Shape.Typed<B> The body's record and spec, of the text fields
---- @return Types.Body<B> The slot
+--- one, with 413 before the route runs, whatever `max_bytes` is. `t` is the
+--- body's record and spec, of the text fields.
 -- TODO: bind a file part into the record, as `Input.upload` in input.md
 -- section 4 has it, once cosmic.shape can carry a marker kind a
 -- `record_of` field may name; until then a handler reads the files from
@@ -72,10 +67,6 @@ end
 
 --- The three slots of a typed route, in the order the handler receives
 --- them; [`Web.NONE`] and [`Web.no_body`] fill one the route does not read.
---- @param path Shape.Typed<P> The path parameters
---- @param query Shape.Typed<Q> The query
---- @param body Types.Body<B> The body
---- @return Types.Input<P,Q,B> The bundle
 function Typed.input<P is Some, Q is Some, B is Some>(path: Shape.Typed<P>, query: Shape.Typed<Q>, body: Types.Body<B>): Types.Input<P,Q,B>
   return { path = path, query = query, body = body }
 end
@@ -160,9 +151,6 @@ end
 --- spec is one its source cannot carry ([`Input.check_spec`]), and when a
 --- body is declared for a method that takes none, as GET. [`Web.typed`]
 --- itself raises when the body is not json, form, multipart or none.
---- @param input Types.Input<P,Q,B> The slots, from [`Web.input`]
---- @param fn function(Types.Request, P, Q, B): Types.Response The handler
---- @return Types.TypedHandler What a route takes as its handler
 function Typed.typed<P is Some, Q is Some, B is Some>(input: Types.Input<P,Q,B>,
                                                       fn: function(Types.Request, P, Q, B): Types.Response): Types.TypedHandler
   -- The readers of input, and the upload parsers they carry, load where an app makes a typed route.

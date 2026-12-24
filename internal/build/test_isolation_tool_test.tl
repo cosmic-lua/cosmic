@@ -32,6 +32,23 @@ local function test_a_hung_or_exiting_test_fails_alone(tmp: string)
   fixture.hung_runs(tmp, nil, false)
 end
 
+--- A run whose starter ignores SIGHUP, as `nohup` does, gives its tests the signal as any other run does.
+local function test_a_run_that_ignores_a_hangup_gives_its_tests_the_signals_default(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/hangup_test.tl", [[
+local sys = require("cosmic.sys")
+local function test_a_hangup_ends_a_process()
+  assert(sys.disposition(sys.SIGHUP) == "default")
+end
+]]))
+  local was = assert(sys.disposition(sys.SIGHUP, "ignore"))
+  local output = tmp .. "/run.out"
+  local result = invoke(root, output, {}, environment())
+  assert(sys.disposition(sys.SIGHUP, if was == "ignore" then "ignore" else "default" end))
+  assert(result.ok, assert(Fs.read(output)))
+end
+
 --- An unsandboxed worker still running keeps what it left running
 --- after the process that started it ended, which the runner adopts,
 --- while another worker ends. `late` is orphaned to the runner from a
@@ -197,12 +214,12 @@ local function test_second(tmp: string) hold(tmp, "second") end
   env["TMPDIR"] = temp
   env["MARKS"] = marks
   local output = tmp .. "/cancelled.out"
-  local fd = assert(Fs.open_write(output)):release()
+  local file = assert(Fs.open_write(output))
   local held = Test.cosmic(
     { "test", "--jobs", "2", "--timeout", "60", "suite/held_test.tl" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
+    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = file.fd, stderr = file.fd })
   local runner, trouble = Child.start(held.argv, held.options)
-  assert(Fs.close(fd))
+  assert(file:close())
   local handle <close> = assert(runner, trouble)
   local deadline = Clock.monotonic_ns() + Clock.seconds(30)
   while not (assert(Fs.status(marks .. "/first")).exists and assert(Fs.status(marks .. "/second")).exists) do
@@ -254,12 +271,12 @@ end
   env["TMPDIR"] = temp
   env["MARKS"] = marks
   local output = tmp .. "/cancelled.out"
-  local fd = assert(Fs.open_write(output)):release()
+  local opened = assert(Fs.open_write(output))
   local failed = Test.cosmic(
     { "test", "--jobs", "1", "--timeout", "60", "suite/failed_test.tl" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
+    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = opened.fd, stderr = opened.fd })
   local runner, trouble = Child.start(failed.argv, failed.options)
-  assert(Fs.close(fd))
+  assert(opened:close())
   local handle <close> = assert(runner, trouble)
   local deadline = Clock.monotonic_ns() + Clock.seconds(20)
   while not assert(Fs.status(marks .. "/held")).exists do

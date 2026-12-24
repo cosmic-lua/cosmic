@@ -69,35 +69,6 @@ cosmic position_capture.tl
 integer
 ```
 
-### a loop fills an optional parameter that a type hides
-
-Todo `lang-for-fills-hidden-optional-parameter`. A `for` calls its
-iterator with the state and the last first value, also where the iterator
-is declared to take nothing. The function behind that type may have
-optional parameters, which the two values fill.
-
-```teal file=hidden_parameter.tl
-local n = 0
-local function step(_state?: string, last?: string): integer?
-  if last ~= nil then print(type(last)) end
-  n = n + 1
-  return if n < 3 then n else nil end
-end
-local function each(iterator: function(): integer?)
-  for _v in iterator do end
-end
-each(step)
-```
-
-```sh
-cosmic hidden_parameter.tl
-```
-
-```output
-number
-number
-```
-
 ### a chunk of load writes a field of any type
 
 Todo `lang-load-chunk-writes-what-it-is-given`. `load` runs Lua that
@@ -128,6 +99,58 @@ string
 ```
 
 ## closed
+
+### a loop fills an optional parameter that a type hides
+
+A `for` calls its iterator with the state and the last first value, also
+where the iterator is declared to take nothing. So a function with an
+optional second parameter is no `function(): T?`, unless the parameter
+takes what the function answers. A type whose one parameter takes no nil
+may hide a second, so a loop over a value of it is refused, a function
+`M.step` of a module among them. A loop over a `local function`, or over
+a `local` given a function literal and no type, sees each parameter.
+
+```teal file=hidden_parameter.tl
+local n = 0
+local function step(_state?: string, last?: string): integer?
+  if last ~= nil then print(type(last)) end
+  n = n + 1
+  return if n < 3 then n else nil end
+end
+local function each(iterator: function(): integer?)
+  for _v in iterator do end
+end
+each(step)
+```
+
+```sh
+cosmic hidden_parameter.tl # exits 4
+```
+
+```output
+```
+
+```teal file=hidden_parameter_kind.tl
+local n = 0
+local function step(_state?: string, last?: integer): integer?
+  if last ~= nil then print(math.type(last)) end
+  n = n + 1
+  return if n < 3 then n else nil end
+end
+local function each(iterator: function(): integer?)
+  for _v in iterator do end
+end
+each(step)
+```
+
+```sh
+cosmic hidden_parameter_kind.tl
+```
+
+```output
+integer
+integer
+```
 
 ### a coroutine is sent nothing
 

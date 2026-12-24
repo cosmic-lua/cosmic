@@ -32,11 +32,11 @@ local class Project
   --- fails where `fails` says so.
   function run(self, name: string, fails?: boolean, file?: string): string
     local output = self.root .. "/../" .. name .. ".out"
-    local fd = assert(Fs.open_write(output)):release()
+    local opened = assert(Fs.open_write(output))
     local start = Test.cosmic({ "test", "--jobs", "1", file or "reads_test.tl" },
-      { timeout_ns = Child.FOREVER, cwd = self.root, env = self.env, stdout = fd, stderr = fd })
+      { timeout_ns = Child.FOREVER, cwd = self.root, env = self.env, stdout = opened.fd, stderr = opened.fd })
     local result = assert(Child.run(start.argv, start.options))
-    assert(Fs.close(fd))
+    assert(opened:close())
     local text = assert(Fs.read(output))
     assert(result.ok == (fails ~= true), text)
     return text
@@ -264,12 +264,12 @@ local function check_rolled_back(tmp: string, more: string, fail: function(proje
   assert(after:find("flagged", 1, true), after)
 end
 
---- A failing run whose records a trigger on `coverage` keeps out of the database, raising as `refusal` says.
+--- A failing run whose records a trigger on `coverage_modules` keeps out of the database, raising as `refusal` says.
 local function check_refused(tmp: string, refusal: string)
   check_rolled_back(tmp, "", function(project: Project, flag: string)
     assert(Fs.write(flag .. ".hang", ""))
     local records = support.build_dir(project.root) .. "/build.db"
-    edit(records, "CREATE TRIGGER refuse BEFORE INSERT ON coverage BEGIN SELECT RAISE(" .. refusal ..
+    edit(records, "CREATE TRIGGER refuse BEFORE INSERT ON coverage_modules BEGIN SELECT RAISE(" .. refusal ..
         ", 'no coverage today'); END")
     local failed = project:run("failed", true)
     assert(failed:find("flagged", 1, true) and failed:find("no coverage today", 1, true), failed)
@@ -293,11 +293,11 @@ local function test_a_cancelled_run_forgets_what_a_failure_read(tmp: string)
     "    assert(Fs.write(\"" .. hang .. "\", \"\"))\n    while true do end\n  end\nend\n"
   check_rolled_back(tmp, waits, function(project: Project, _: string)
     local output = project.root .. "/../cancelled.out"
-    local fd = assert(Fs.open_write(output)):release()
+    local file = assert(Fs.open_write(output))
     local start = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
-      { timeout_ns = Child.FOREVER, cwd = project.root, env = project.env, stdout = fd, stderr = fd })
+      { timeout_ns = Child.FOREVER, cwd = project.root, env = project.env, stdout = file.fd, stderr = file.fd })
     local handle <close> = assert(Child.start(start.argv, start.options))
-    assert(Fs.close(fd))
+    assert(file:close())
     local deadline = Clock.monotonic_ns() + Clock.seconds(20)
     while not assert(Fs.status(hang)).exists do
       assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))

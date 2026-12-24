@@ -135,8 +135,8 @@ local function change(root: string, edit: Edit, path: string, which: integer)
     if there == nil then return end
     -- In place: the same inode, where [`Fs.write`] puts a new file there.
     local fd = assert(sys.open(at, sys.O_WRONLY | sys.O_TRUNC))
-    assert(Fs.put(fd, support.nth(file_at(path).texts, which)))
-    assert(Fs.close(fd))
+    assert(Fs.from_fd(fd):write(support.nth(file_at(path).texts, which)))
+    assert(sys.close(fd))
     assert(Fs.set_mtime(at, there.mtime))
   elseif there == nil then
     return

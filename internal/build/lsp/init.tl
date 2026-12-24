@@ -221,8 +221,8 @@ end
 --- listened at, a port the system chose among them. Where the process was not replaced, it listens at them again, and is
 --- held by the same files again only after [`RETRY_NS`]. Nothing holds the addresses while the tool is rebuilt: where one is
 --- still in use after [`AGAIN_NS`], as where another program took it, the listener ends as one that cannot listen.
---- @param replaced_for the files the listener was replaced for whose place this one takes: a tool still older than those
----   very files after its rebuild is not replaced for them at once again
+--- `replaced_for` is the files the listener was replaced for whose place this one takes: a tool still older than
+--- those very files after its rebuild is not replaced for them at once again.
 function lsp.listening(root: string, listeners: {Net.Address}, holding: lsp.Holding, replaced_for?: string): integer
   local tried: Tried? = nil
   if replaced_for ~= nil then tried = { digest = replaced_for, at_ns = Clock.monotonic_ns() } end
@@ -287,8 +287,8 @@ end
 --- a process a reboot entered refuses to rebuild again until then, so a tool
 --- that is still stale after a rebuild cannot replace itself in a loop on the
 --- message it was handed, but serves on with its own code. That check is the
---- successor's first: it makes none as it starts ([`cmd/cosmic/stale.tl`]).
---- @param seen how a test has the check see the running tool ([`fresh_tool.Seen`])
+--- successor's first: it makes none as it starts ([`cmd/cosmic/stale.tl`]). `seen` is
+--- how a test has the check see the running tool ([`fresh_tool.Seen`]).
 function lsp.reentry(recheck: function(root: string, before_enter: function(): {string:string}?, string): integer?,
                      release: function(), seen?: fresh_tool.Seen): function(root: string,
                        state: function(): handoff.Session): integer?

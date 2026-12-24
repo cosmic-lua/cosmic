@@ -53,8 +53,6 @@ end
 --- as fs.mount-max. A refusal
 --- of the policy itself (`sandbox: policy: `, which may name Landlock or a
 --- namespace in its remedy) is never the host's, so the test fails.
---- @param why the start's failure
---- @return whether the host, not the policy, is what refused
 function child_policy_fixture.unsandboxable(why: string): boolean
   if why:find("sandbox: policy: ", 1, true) then return false end
   for _, word in ipairs({ "Landlock", "seccomp", "not implemented", "namespace", "own /proc",
@@ -67,8 +65,6 @@ end
 --- The requirement a skip for `why`, a refusal [`child_policy_fixture.unsandboxable`] says is the host's, stands for
 --- ([`Test.skip`]'s `need`), so that a CI leg that promises it fails rather than skip what it no longer checks. A
 --- refusal of an idmapped mount, a namespace or a root is of `nest`, which promises a sandbox of a start's own.
---- @param why the start's failure
---- @return the requirement
 function child_policy_fixture.need(why: string): string
   -- Before the namespace its remedy names.
   if why:find("own /proc", 1, true) ~= nil then return "own_proc" end
@@ -84,13 +80,7 @@ end
 --- Runs the case `args` in `program` under `policy`, starting in `cwd`: its output
 --- (stderr beside stdout) and how it ended. Skips the test where the host
 --- gives no sandbox; fails it where the start is refused for another
---- reason, which `refused` is told.
---- @param program the program, which takes `args` as its arguments
---- @param policy the policy to start it under
---- @param cwd the directory it starts in
---- @param args the case and its words
---- @param fds the descriptors it is handed, as [`Child.start`]'s `fds`
---- @return how it ended
+--- reason, which `refused` is told. `fds` are the descriptors it is handed, as [`Child.start`]'s `fds`.
 function child_policy_fixture.under(program: string, policy: Sandbox.Policy, cwd: string, args: {string},
                                     fds?: {integer:integer | string}): child_policy_fixture.Outcome
   local result, why = Child.run({ program, table.unpack(args) },
@@ -105,10 +95,6 @@ end
 
 --- Why a start under `policy` is refused, "" for none. Skips the test where
 --- the refusal is the host's.
---- @param program the program to start
---- @param policy the policy to start it under
---- @param cwd the directory it starts in
---- @return the refusal
 function child_policy_fixture.refused(program: string, policy: Sandbox.Policy, cwd: string): string
   local handle, why = Child.start({ program, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy, cwd = cwd })
   if handle ~= nil then
@@ -130,8 +116,6 @@ end
 --- Builds the fake and a working directory in `tmp`, opened to
 --- everyone as a sandbox's own user needs it of the host's tree, whatever
 --- the umask they were made under.
---- @param tmp the test's temporary directory
---- @return the fake and the working directory
 function child_policy_fixture.placed(tmp: string): child_policy_fixture.Place
   searchable.open(tmp)
   local probe = assert(Fake.build(tmp .. "/fake", child_policy_fixture.FAKE))
@@ -144,9 +128,7 @@ function child_policy_fixture.placed(tmp: string): child_policy_fixture.Place
 end
 
 --- Builds a [`NestPlace`] in `tmp`, by the real paths a root binds a grant
---- at and mountinfo names.
---- @param tmp the test's temporary directory
---- @return the place
+--- at and mountinfo names. `tmp` is the test's temporary directory.
 function child_policy_fixture.nest_placed(tmp: string): child_policy_fixture.NestPlace
   local base = assert(sys.realpath(searchable.open(tmp)))
   local probe = assert(Fake.build(base .. "/fake", child_policy_fixture.FAKE))

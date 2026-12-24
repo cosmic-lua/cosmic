@@ -13,8 +13,8 @@
 --- it, and it needs [`internal.build.test_hold`] alone, where dispatch's `-e` would
 --- load the checker to type a chunk.
 
---- Runs the command line and returns its exit code.
---- @param argv the command line, the verb at slot 1
+--- Runs the command line and returns its exit code. `argv` is the
+--- command line, the verb at slot 1.
 local function main(argv: {string}): integer
   local mode = argv[2]
   if argv[1] == "test" and (mode == "--worker" or mode == "--worker-no-tool") then
@@ -26,13 +26,13 @@ local function main(argv: {string}): integer
     local hold = argv[3]
     local Fs = require("cosmic.fs")
     if hold == nil or argv[4] ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "usage: cosmic test --sandbox-probe <restriction>\n")
+      local _, _ = Fs.stderr:write("usage: cosmic test --sandbox-probe <restriction>\n")
       return 2
     end
     -- As a worker whose test does not declare `tool` holds itself.
     local ok, why = require("internal.build.test_hold").restrict(hold, {})
     if not ok then
-      local _, _ = Fs.put(Fs.stderr, why .. "\n")
+      local _, _ = Fs.stderr:write(why .. "\n")
       return 1
     end
     return 0

@@ -72,7 +72,7 @@ end
 local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   local ran = agent(tmp, { "ask", "hi" })
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
-    Test.skip(ran.err)
+    Test.skip(ran.err, ChildPolicy.need(ran.err))
   end
   assert(ran.code == 5 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
@@ -92,7 +92,7 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   assert(Fs.symlink("../key", base .. "/work/AGENTS.md"))
   local ran = agent(tmp, { "ask", "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
-    Test.skip(ran.err)
+    Test.skip(ran.err, ChildPolicy.need(ran.err))
   end
   assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
   local _, said = ran.err:gsub("work/AGENTS%.md is not read as instructions", "")
@@ -132,7 +132,7 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
-    Test.skip(result.err)
+    Test.skip(result.err, ChildPolicy.need(result.err))
   end
   assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
   assert(seen[2] == false, "the repository is there still as the model is asked again")
@@ -177,7 +177,7 @@ local function test_a_link_a_snippet_planted_on_the_way_to_a_grant_is_not_follow
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
-    Test.skip(result.err)
+    Test.skip(result.err, ChildPolicy.need(result.err))
   end
   assert(result.code == 0 and #bodies == 2 and bodies[2]!:find("swapped", 1, true) ~= nil,
     tostring(result.code) .. ": " .. result.err .. tostring(bodies[2]))
@@ -260,7 +260,7 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
   local _, _ = sys.close(fd)
   local said = assert(Fs.read(log))
   if said:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(said) then
-    Test.skip(said)
+    Test.skip(said, ChildPolicy.need(said))
   end
   assert(result.code == 5 and said:find("no credential", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
 end
@@ -288,7 +288,7 @@ local function test_a_held_session_whose_output_is_lost_exits_5(tmp: string)
   local result = assert(Child.run(started.argv, started.options))
   local _, _ = sys.close(full)
   local said = result.stderr or ""
-  if ChildPolicy.unsandboxable(said) then Test.skip(said) end
+  if ChildPolicy.unsandboxable(said) then Test.skip(said, ChildPolicy.need(said)) end
   assert(result.code == 5 and said:find("standard output: Invalid argument", 1, true) ~= nil,
     tostring(result.code) .. ": " .. said)
 end
@@ -338,7 +338,7 @@ local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descr
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
-    Test.skip(result.err)
+    Test.skip(result.err, ChildPolicy.need(result.err))
   end
   assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
   assert(bodies[1]!:find(long[1]!, 1, true) ~= nil and bodies[2]!:find(long[2]!, 1, true) ~= nil)
@@ -367,7 +367,7 @@ local function test_an_abort_behind_a_long_command_stops_the_turn(tmp: string)
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
-    Test.skip(result.err)
+    Test.skip(result.err, ChildPolicy.need(result.err))
   end
   assert(result.code == 0 and result.out:find('"error":"stopped by the user"', 1, true) ~= nil, result.err)
   assert(bodies <= 10, tostring(bodies))
@@ -492,7 +492,7 @@ local function asked(tmp: string, args: {string}, reply?: function(body: string)
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
-    Test.skip(result.err)
+    Test.skip(result.err, ChildPolicy.need(result.err))
   end
   return result, bodies
 end

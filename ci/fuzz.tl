@@ -153,9 +153,9 @@ local type Close = function()
 local function chunks(path: string): Next, Close
   local fd = assert(Descriptor.open_read(path))
   return function(): string
-    return (assert(Fs.take(fd, chunk)))
+    return (assert(Descriptor.take(fd, chunk)))
   end, function()
-    assert(Fs.close(fd))
+    assert(Descriptor.close(fd))
   end
 end
 
@@ -236,12 +236,12 @@ function Fuzz.execute(r: Fuzz.Run): integer
   local fd = assert(Descriptor.open_write(out))
   local result, trouble = Seams.calls().child_run(argv, { timeout_ns = limit_ns, grace_ns = grace_ns, process_group = true, cwd = r.root, env = env,
     stdout = fd, stderr = "stdout" })
-  assert(Fs.close(fd))
+  assert(Descriptor.close(fd))
   reading(out, function(next_chunk: Next)
     while true do
       local bytes = next_chunk()
       if bytes == "" then break end
-      assert(Fs.put(r.log, bytes))
+      assert(Descriptor.put(r.log, bytes))
     end
   end)
   assert(result ~= nil, trouble)
@@ -267,7 +267,7 @@ function Fuzz.fuzz(_argv: {string}): integer
     root = State.canonical_directory(Context.required("GITHUB_WORKSPACE")),
     temp = Context.required("RUNNER_TEMP"),
     env = Env.all(),
-    log = Fs.stdout,
+    log = Descriptor.stdout,
     summarize = function(text: string) local _ = Context.summarize(text) end,
   })
 end

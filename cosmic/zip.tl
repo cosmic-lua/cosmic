@@ -857,25 +857,23 @@ end
 function Zip.open(path: string): (Zip.Reader) | (nil, Failure)
   local file, trouble = Fs.open_read(path)
   if file == nil then return nil, trouble end
-  -- The reader owns the descriptor from here, and closes it.
-  local fd = file:release()
-  -- The length of the file `fd` opened, so it is the same file every
-  -- read goes to.
-  local st, _, serrno = sys.fstat(fd)
+  -- The length of the file opened, so it is the same file every read
+  -- goes to. The reader closes it.
+  local st, _, serrno = sys.fstat(file.fd)
   if st == nil then
-    local _, _ = Fs.close(fd)
+    local _, _ = file:close()
     return nil, Failure.system(serrno, path)
   end
-  -- Once closed, `fd` may already name some other file: `bytes.close`
+  -- Once closed, its descriptor may already name some other file: `bytes.close`
   -- ends the reads first.
-  local bytes = Fs.positional(fd, st.size, path)
+  local bytes = Fs.positional(file.fd, st.size, path)
   local reader, otrouble = open_reader(bytes, function(): (true) | (nil, Failure)
     bytes.close()
-    return Fs.close(fd)
+    return file:close()
   end)
   if reader == nil then
     bytes.close()
-    local _, _ = Fs.close(fd)
+    local _, _ = file:close()
     return nil, Failure.about(otrouble, path)
   end
   return reader

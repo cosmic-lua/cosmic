@@ -12,6 +12,7 @@
 --- piece (`journal_mode = DELETE`), small enough to keep per commit. A file
 --- with no row, or no such table, is refused: a save of it would be the
 --- newest, and the next runs would check from cold.
+local Descriptor = require("ci.descriptor")
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 local Sqlite = require("cosmic.sqlite")
@@ -81,13 +82,13 @@ function ChecksSeal.command(argv: {string}): integer
   if given ~= nil then
     since = math.tointeger(tonumber(given))
     if since == nil or since < 0 then
-      local _, _ = Fs.put(Fs.stderr, "checks-seal: SINCE must be Unix seconds\n")
+      local _, _ = Descriptor.put(Descriptor.stderr, "checks-seal: SINCE must be Unix seconds\n")
       return 2
     end
   end
   local said = ChecksSeal.seal(argv[1] or "", since)
-  if said.out ~= "" then local _, _ = Fs.put(Fs.stdout, said.out) end
-  if said.err ~= "" then local _, _ = Fs.put(Fs.stderr, said.err) end
+  if said.out ~= "" then local _, _ = Descriptor.put(Descriptor.stdout, said.out) end
+  if said.err ~= "" then local _, _ = Descriptor.put(Descriptor.stderr, said.err) end
   return said.code
 end
 

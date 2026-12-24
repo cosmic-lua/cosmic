@@ -65,22 +65,21 @@ bare.empty_file = "an empty file name"
 --- bytes did not all go, so a run can say so: its exit status is its
 --- only verdict.
 function bare.out(text: string): boolean, string
-  local wrote, why = Fs.put(Fs.stdout, text)
+  local wrote, why = Fs.stdout:write(text)
   if not wrote then return false, tostring(why) end
   return true, ""
 end
 
 --- Writes one complaint line to standard error, adding its newline.
 function bare.err(line: string)
-  local _, _ = Fs.put(Fs.stderr, line .. "\n")
+  local _, _ = Fs.stderr:write(line .. "\n")
 end
 
 --- The function a run of the verb `name` complains through: `line` goes
 --- to `err` as `cosmic: <name>: <line>`, what a terminal would act on in it
 --- escaped ([`TerminalText.lines`]): a line often names a path, or repeats what a
---- file or a server said.
---- @param name the verb's name
---- @param err where a complaint line goes, without its newline
+--- file or a server said. `err` is where a complaint line goes, without its
+--- newline.
 function bare.complainer(name: string, err: function(line: string)): function(line: string)
   return function(line: string)
     err("cosmic: " .. name .. ": " .. TerminalText.lines(line))
@@ -88,8 +87,8 @@ function bare.complainer(name: string, err: function(line: string)): function(li
 end
 
 --- The complaint for a write to standard output that did not go, for a
---- run that reports its complaint later than it makes it.
---- @param why what stopped the bytes
+--- run that reports its complaint later than it makes it. `why` is what
+--- stopped the bytes.
 function bare.lost(why: string): string
   return "standard output: " .. why
 end
@@ -102,9 +101,8 @@ end
 
 --- Whether a write to standard output went: true, or false after a
 --- complaint of `standard output: <why>`. Takes what `out` returns.
---- @param complain the run's complaint function
---- @param ok whether the bytes all went
---- @param why what stopped them, when they did not
+--- `complain` is the run's complaint function. `ok` is whether the
+--- bytes all went. `why` is what stopped them, when they did not.
 function bare.delivered(complain: function(line: string), ok: boolean, why: string): boolean
   if ok then return true end
   complain(bare.lost(why))
@@ -120,11 +118,9 @@ function bare.written(complain: function(line: string), ok: boolean, why: string
 end
 
 --- Writes `value` to standard output as JSON and a newline, and returns what [`bare.written`] does. A value JSON
---- cannot hold writes nothing: it is complained about, saying why, and returns [`bare.undone`] too.
---- @param out the run's `out` ([`bare.Io`])
---- @param complain the run's complaint function
---- @param value what to write: any value [`Json.encode_any`] takes
---- @param layout the text's layout, compact when nil
+--- cannot hold writes nothing: it is complained about, saying why, and returns [`bare.undone`] too. `out` is the
+--- run's `out` ([`bare.Io`]). `complain` is the run's complaint function. `value` is what to write: any value
+--- [`Json.encode_any`] takes. `layout` is the text's layout, compact when nil.
 function bare.print_json(out: function(text: string): boolean, string, complain: function(line: string), value: any, layout?: Json.TextLayout): integer
   local text, why = require("cosmic.json").encode_any(value, { layout = layout })
   if text == nil then
@@ -145,7 +141,6 @@ end
 
 --- The whole of what `open` gives (a verb's `stdin`), or nil and why: for a verb that reads its input
 --- whole rather than as it streams.
---- @param open what gives the Reader, or nil and why
 function bare.read_all(open: bare.Stdin): string?, string
   local reader, why = open()
   if reader == nil then return nil, why end
@@ -156,9 +151,7 @@ end
 
 --- The whole of the file `path` names, or of standard input (`stdin`) for "-" or no file at all: the one
 --- way a verb that reads its input whole reads "-". Nil and why, naming the file, where it cannot be read.
---- @param path the file, "-", or nil for none named
---- @param stdin what gives standard input
---- @param read what reads a file whole, which a test stands in for; [`Fs.read`] when nil
+--- `read` is what reads a file whole, which a test stands in for; [`Fs.read`] when nil.
 function bare.input(path: string?, stdin: bare.Stdin, read?: function(path: string): string?, string): string?, string
   if path == nil or path == "-" then return bare.read_all(stdin) end
   if read ~= nil then return read(path) end
@@ -170,8 +163,6 @@ end
 --- The Reader over the file `path` names, or over standard input (`stdin`) for "-" or no file at all: the
 --- one way a verb that streams its input opens "-". Nil and why, naming the file, where it cannot be
 --- opened.
---- @param path the file, "-", or nil for none named
---- @param stdin what gives standard input
 function bare.open(path: string?, stdin: bare.Stdin): Stream.Reader?, string
   if path == nil or path == "-" then return stdin() end
   local reader, failure = require("cosmic.stream").open(path)
@@ -180,8 +171,7 @@ function bare.open(path: string?, stdin: bare.Stdin): Stream.Reader?, string
 end
 
 --- A `stdin` that gives `text`, or refuses where it is nil: what a verb's test stands in for standard
---- input with.
---- @param text the bytes, or nil for none
+--- input with. `text` is the bytes, or nil for none.
 function bare.stdin_of(text?: string): bare.Stdin
   return function(): Stream.Reader?, string
     if text == nil then return nil, "standard input: none in this test" end

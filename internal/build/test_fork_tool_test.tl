@@ -3,6 +3,7 @@
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local confine = require("internal.build.confine")
 local fixture = require("internal.build.test_isolation_fixture")
 
 Test.policy{
@@ -14,6 +15,25 @@ Test.policy{
   timeout = 120,
 }
 
+--- Skips the test where the run that said `text` could fork no worker on this host.
+local function needs_forks(text: string)
+  if text:find("; sandboxed", 1, true) == nil then
+    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
+  end
+  local abi, _ = confine.landlock_abi()
+  if abi == nil or abi < 6 then
+    Test.skip("a worker forks where Landlock scopes signals, from ABI 6", "landlock:6")
+  end
+end
+
+--- Asserts that no worker of `suite.<module>` refused to fork in the run that said `text`: on a host where one can,
+--- any reason it gives is a failure of what is tested.
+local function must_fork(text: string, module: string)
+  needs_forks(text)
+  local refused = text:match("since none could fork %(suite%." .. module .. ": ([^\n]*)")
+  assert(refused == nil, "its workers did not fork for suite." .. module .. ": " .. tostring(refused))
+end
+
 --- A project of one module whose tests, in order, pass, find what the one before left, end their process, fail,
 --- print and hang; and of one whose load leaves a file open.
 local function project(tmp: string): string
@@ -24,7 +44,7 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 
-local _, _ = Fs.put(Fs.stdout, "loading\n")
+local _, _ = Fs.stdout:write("loading\n")
 local ran = 0
 
 -- Fails where an earlier test of the module left its mark: in the module, in its directory or beside it.
@@ -39,7 +59,7 @@ local function fresh(tmp: string)
 end
 
 local function test_a_first()
-  local _, _ = Fs.put(Fs.stdout, "first speaks\n")
+  local _, _ = Fs.stdout:write("first speaks\n")
   assert(true)
 end
 local function test_b_second(tmp: string)
@@ -50,7 +70,7 @@ local function test_c_third(tmp: string)
 end
 local function test_d_exits(tmp: string)
   fresh(tmp)
-  local _, _ = Fs.put(Fs.stdout, "exiting\n")
+  local _, _ = Fs.stdout:write("exiting\n")
   Proc.exit(0)
 end
 local function test_e_after_an_exit(tmp: string)
@@ -62,7 +82,7 @@ local function test_f_fails(tmp: string)
 end
 local function test_g_after_a_failure(tmp: string)
   fresh(tmp)
-  local _, _ = Fs.put(Fs.stdout, "seventh speaks\n")
+  local _, _ = Fs.stdout:write("seventh speaks\n")
 end
 local function test_h_litters(tmp: string)
   fresh(tmp)
@@ -73,7 +93,7 @@ local function test_i_after_litter(tmp: string)
 end
 local function test_j_hangs(tmp: string)
   fresh(tmp)
-  local _, _ = Fs.put(Fs.stdout, "about to hang\n")
+  local _, _ = Fs.stdout:write("about to hang\n")
   while true do end
 end
 local function test_k_after_a_hang(tmp: string)
@@ -104,16 +124,7 @@ local function test_a_modules_tests_run_in_copies_and_fail_alone(tmp: string)
   assert(Fs.mkdirs(tmp .. "/temp"))
   local result = fixture.invoke(root, output, { "--timeout", "3", "--jobs", "1", "--show-output" }, env)
   local text = assert(Fs.read(output))
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
-  -- Only a kernel whose Landlock scopes no signal is a host that cannot check this: any other reason a worker gives
-  -- for not forking for this module is a failure of what is tested.
-  local refused = text:match("since none could fork %(suite%.many_test: ([^\n]*)")
-  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
-    Test.skip("its run's workers could not fork here: " .. refused)
-  end
-  assert(refused == nil, "its workers did not fork for suite.many_test: " .. tostring(refused))
+  must_fork(text, "many_test")
   assert(not result.ok, text)
   assert(text:find("suite.many_test test_d_exits: the test process exited with status 0 before it reported", 1, true),
     text)
@@ -163,9 +174,7 @@ local function test_a_bailing_run_starts_no_copy_after_a_failure(tmp: string)
   local result = fixture.invoke(root, output, { "--timeout", "3", "--jobs", "1", "--bail", "suite/many_test.tl" },
     env)
   local text = assert(Fs.read(output))
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
+  needs_forks(text)
   assert(not result.ok, text)
   assert(text:find("suite.many_test test_d_exits: the test process exited with status 0 before it reported", 1, true),
     text)
@@ -190,7 +199,7 @@ local function fresh(tmp: string, mark: string)
   assert(not assert(Fs.status(tmp .. "/mark")).exists, "its directory holds what an earlier test left")
   assert(Fs.write(tmp .. "/mark", mark))
   local opened = assert(sys.open("/dev/null", sys.O_RDONLY))
-  local _, _ = Fs.put(Fs.stdout, "opened " .. tostring(opened) .. "\n")
+  local _, _ = Fs.stdout:write("opened " .. tostring(opened) .. "\n")
   assert(sys.close(opened))
 end
 
@@ -215,14 +224,7 @@ end
   assert(Fs.mkdirs(tmp .. "/temp"))
   local result = fixture.invoke(root, output, { "--timeout", "30", "--jobs", "1", "--show-output" }, env)
   local text = assert(Fs.read(output))
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
-  local refused = text:match("since none could fork %(suite%.host_test: ([^\n]*)")
-  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
-    Test.skip("its run's workers could not fork here: " .. refused)
-  end
-  assert(refused == nil, "its workers did not fork for suite.host_test: " .. tostring(refused))
+  must_fork(text, "host_test")
   assert(not result.ok, text)
   assert(text:find("1 of 4 tests failed", 1, true), text)
   assert(text:find("suite.host_test test_c_fails: ", 1, true), text)
@@ -284,14 +286,7 @@ end
   assert(Fs.mkdirs(tmp .. "/temp"))
   local result = fixture.invoke(root, output, { "--timeout", "30", "--jobs", "1" }, env)
   local text = assert(Fs.read(output))
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
-  local refused = text:match("since none could fork %(suite%.noexec_test: ([^\n]*)")
-  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
-    Test.skip("its run's workers could not fork here: " .. refused)
-  end
-  assert(refused == nil, "its workers did not fork for suite.noexec_test: " .. tostring(refused))
+  must_fork(text, "noexec_test")
   assert(result.ok, text)
   assert(text:find("forks: 3 tests ran in copies of 1 worker", 1, true), text)
 end
@@ -332,14 +327,7 @@ end
   assert(Fs.mkdirs(tmp .. "/temp"))
   local result = fixture.invoke(root, output, { "--timeout", "30", "--jobs", "1" }, env)
   local text = assert(Fs.read(output))
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
-  local refused = text:match("since none could fork %(suite%.loopback_test: ([^\n]*)")
-  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
-    Test.skip("its run's workers could not fork here: " .. refused)
-  end
-  assert(refused == nil, "its workers did not fork for suite.loopback_test: " .. tostring(refused))
+  must_fork(text, "loopback_test")
   assert(result.ok, text)
   assert(text:find("forks: 3 tests ran in copies of 1 worker", 1, true), text)
 end
@@ -372,14 +360,7 @@ end
   assert(Fs.mkdirs(tmp .. "/temp"))
   local result = fixture.invoke(root, output, { "--timeout", "30", "--jobs", "1" }, env)
   local text = assert(Fs.read(output))
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
-  local refused = text:match("since none could fork %(suite%.held_test: ([^\n]*)")
-  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
-    Test.skip("its run's workers could not fork here: " .. refused)
-  end
-  assert(refused == nil, "its workers did not fork for suite.held_test: " .. tostring(refused))
+  must_fork(text, "held_test")
   assert(not result.ok, text)
   assert(text:find("suite.held_test test_a_asserts_nothing: made no call to assert", 1, true), text)
   assert(text:find("1 of 3 tests failed", 1, true), text)
@@ -410,13 +391,7 @@ end
   local crowded_output = tmp .. "/crowded.out"
   local crowded = fixture.invoke(root, crowded_output, { "--all", "--jobs", "2" }, env)
   local text = assert(Fs.read(crowded_output))
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
-  local refused = text:match("since none could fork %(suite%.[a-z]+_test: ([^\n]*)")
-  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
-    Test.skip("its run's workers could not fork here: " .. refused)
-  end
+  needs_forks(text)
   assert(crowded.ok, text)
   assert(text:find("forks: 6 tests ran in copies of 3 workers", 1, true), text)
   local few_output = tmp .. "/few.out"

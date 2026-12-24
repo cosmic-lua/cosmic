@@ -24,6 +24,16 @@ local function record_of(main: string, body: string): string
   return "local record M\n  main: " .. main .. "\nend\nlocal m: M = { main = " .. body .. " }\nreturn m\n"
 end
 
+--- A file run on its own that returns a number, as one meant for its exit code, is told what sets the code. A module,
+--- which has none, is not.
+local function test_a_returned_number_is_told_what_sets_the_exit_code()
+  local words = "a file run sets its exit code with `return function(argv: {string}): integer`"
+  local lone = first("return 3\n", "lone")
+  assert(lone:find(words, 1, true) ~= nil, lone)
+  local module = first("return 3\n", "some.module")
+  assert(module:find("exit code", 1, true) == nil, module)
+end
+
 local function test_a_function_that_wants_an_integer_is_refused()
   local source = "return function(n: integer): integer\n  return n\nend\n"
   assert(codes(source, "cmd.tool.main") == "entry_signature", codes(source, "cmd.tool.main"))

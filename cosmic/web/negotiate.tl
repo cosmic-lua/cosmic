@@ -67,9 +67,7 @@ end
 --- earlier offer; the first offer for a request that sent no Accept, an
 --- empty one, or one no part of which is a media range with a valid weight
 --- (read as absent, as most servers do); nil when it accepts none.
---- @param header string | nil The Accept header's value
---- @param offers {string} The media types that can be made, best first
---- @return string | nil The offer chosen
+--- `offers` is the media types that can be made, best first.
 function Negotiate.best(header: string?, offers: {string}): string?
   if header == nil or header:find("^%s*$") ~= nil then return offers[1] end
   local ranges = ranges_of(header)

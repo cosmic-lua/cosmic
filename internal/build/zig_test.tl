@@ -503,6 +503,12 @@ local function test_a_boot_says_how_long_a_holder_has_held_the_lock(tmp: string)
   for _, said in ipairs({ short, tool_short }) do
     assert(said:find("is running its tests (it has held the lock for 3", 1, true) and said:find(" s)", 1, true), said)
   end
+  -- One dated centuries from now says no time, where the file system holds such a date (APFS holds none past 2262).
+  assert(Fs.set_mtime(file, 10413792000))
+  local dated = assert(Fs.stat(file)).mtime == 10413792000
+  for _, said in ipairs({ Zig.holder(output), rebuild_lock.holder(root) }) do
+    assert(not dated or said:sub(-#" is running its tests") == " is running its tests", said)
+  end
 end
 
 --- A lock file this process cannot write would lock nothing (SQLite
@@ -600,9 +606,9 @@ local function test_snapshot_names_a_same_size_rewrite_with_preserved_mtime(tmp:
   local ok, trouble = pcall(function()
     local was = assert(Fs.stat(path))
     local before = assert(Zig.snapshot(root))
-    local fd = assert(Fs.open_write(path)):release()
-    assert(Fs.put(fd, "next"))
-    assert(Fs.close(fd))
+    local out = assert(Fs.open_write(path))
+    assert(out:write("next"))
+    assert(out:close())
     assert(Fs.set_mtime(path, 0, 0))
     local after = assert(Fs.stat(path))
     assert(was.ino == after.ino and was.size == after.size and

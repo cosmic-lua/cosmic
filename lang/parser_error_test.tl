@@ -178,6 +178,8 @@ local CASES <const>: {Case} = {
   { code = "mut_needs_collection", source = "local x: mut A", y = 1, x = 14, says = "`mut` applies to an array or a map type", fix = "`mut {T}` or `mut {K: V}`" },
   { code = "mut_needs_collection", source = "local record R is mut I\nend", y = 1, x = 23, says = "`mut` applies to the array part of a record", fix = "`is mut {T}`" },
   { code = "string_call", source = "local x = f\"s\"", y = 1, x = 12, says = "a string in place of its arguments", fix = "`f(\"s\")`" },
+  { code = "call_on_new_line", source = "local x = f()\n(g)()", y = 2, x = 1, says = "calls the value before it in Lua, `f()`",
+    fix = "write the `(` on the line where `f()` ends" },
   { code = "variadic_type", source = "local x: function(T...)", y = 1, x = 20, says = "`T...` is not in the grammar", fix = "`...: T`" },
   { code = "optional_type", source = "local x: function(? T)", y = 1, x = 19, says = "`? T` is not in the grammar", fix = "write `name?: T`" },
   { code = "variadic_type", source = "local function f(a: integer...)\nend", y = 1, x = 28, says = "`T...` is not in the grammar",
@@ -457,6 +459,7 @@ local function test_a_local_that_types_each_name_is_one_error_with_the_form_to_w
     { "local a: A, b: {string: B}, c: C = f(function() end)", "local a, b, c: A, {string: B}, C" },
     { "local a, b: A, B, c: C", "local a, b, c: A, B, C" },
     { "local a <const>: A, b: B = 1, 2", "local a <const>, b: A, B" },
+    { "local a <const>: A, b <const>: B = 1, 2", "local a <const>, b <const>: A, B" },
   }
   for _, source in ipairs({ "local c: integer, d: string, e = 1", "local n: integer, o: = 1", "local r: integer | nil, s: string = 1",
       "local h: function(integer): string, i: integer = tostring, 1" }) do

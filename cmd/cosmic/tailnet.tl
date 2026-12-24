@@ -687,9 +687,9 @@ end
 
 --- `cosmic tailscale proxy ...`, or another command that joins a
 --- tailnet: checks the line Flags.dispatch read and does what it asks;
---- the exit code as the help page says.
---- @param line the line, its path `proxy`, `browse`, `run`, `connect` or `forward`
---- @param io what it reads and runs; the process's own when nil
+--- the exit code as the help page says. `line` is the line, its path `proxy`,
+--- `browse`, `run`, `connect` or `forward`. `io` is what it reads and runs; the
+--- process's own when nil.
 function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   local to = io or standard
   -- Each line may repeat a peer's or a file's words.

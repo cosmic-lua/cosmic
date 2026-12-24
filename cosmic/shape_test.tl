@@ -297,7 +297,7 @@ local function test_one_of_admits_only_its_values()
   assert(v == "info")
   fails("warn", level, '$: want one of "debug", "info", got "warn"')
   fails({}, level, '$: want one of "debug", "info", got table') -- checked: literal_needs_type
-  local raised, _ = pcall(Shape.one_of)
+  local raised, _ = pcall(function(): Shape.Spec<string> return Shape.one_of() end)
   assert(not raised)
 end
 

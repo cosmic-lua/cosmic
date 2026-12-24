@@ -8,7 +8,7 @@
 ---   would climb out of the directory they are joined under.
 --- - [`Url.decode_query`] and [`Url.encode_query`]: a query string or an
 ---   urlencoded form body read into a [`Query`] of names and values, and
----   written back.
+---   written back. [`Url.with_query`] adds one to a URL.
 --- - [`Url.parse`]: `scheme://[userinfo@]host[:port][/path][?query][#fragment]`
 ---   read into a [`Parts`].
 --- - [`Url.resolve`]: a reference resolved against a base, as a browser
@@ -105,8 +105,6 @@ local refuse <const> = Failure.refuser("url")
 --- URL it is given, but leaves a reserved byte, and a `%` before two
 --- hex digits, as written, as part of that structure: a name that may
 --- hold one goes in through this.
---- @param text string Any bytes
---- @return string The escaped text
 function Url.escape(text: string): string
   return raw.url_escape(text)
 end
@@ -130,9 +128,6 @@ end
 --- (a NUL, a `/`). A `+` is left as it is: reading it as a space is a
 --- form's rule, not a URL's. A `%` not followed by two hex digits
 --- makes it return `nil` and why, naming its byte.
---- @param text string The escaped text
---- @return string | nil The bytes it spells
---- @return Failure | nil Why it was refused
 function Url.unescape(text: string): (string) | (nil, Failure)
   return unescape(text, 0)
 end
@@ -149,9 +144,6 @@ end
 --- `root` that cannot climb out of it by its name -- though a symbolic
 --- link inside `root` still can. Hand it the path alone, without the
 --- query: a `?` here is part of a segment.
---- @param path string A path, still escaped, starting with "/"
---- @return {string} | nil Its segments, unescaped
---- @return Failure | nil Why it was refused
 function Url.segments(path: string): ({string}) | (nil, Failure)
   if path:sub(1, 1) ~= "/" then
     return refuse("the path does not start with '/'")
@@ -193,11 +185,9 @@ end
 --- it as a `%` instead), when a decoded name or value is not valid UTF-8
 --- (naming the pair; `utf8 = false` allows any bytes), or when the text
 --- is past `max_bytes` or holds more than `max_pairs` pairs (1000). A
---- decoded NUL is allowed through, as in [`Url.unescape`].
---- @param text string A query string, without its `?`, or a form body
---- @param opts QueryOptions | nil Limits and leniency
---- @return Query | nil The pairs, in order and by name
---- @return Failure | nil Why it was refused
+--- decoded NUL is allowed through, as in [`Url.unescape`]. `text` is a
+--- query string, without its `?`, or a form body. `opts`: limits and
+--- leniency.
 function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | (nil, Failure)
   local max_pairs = (opts and opts.max_pairs) or 1000
   local max_bytes = opts and opts.max_bytes
@@ -235,9 +225,6 @@ function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | 
 end
 
 --- The first value sent for `name` in `query`, or nil when none was.
---- @param query Query A decoded query
---- @param name string The name
---- @return string | nil Its first value
 function Url.query_first(query: Url.Query, name: string): string?
   local values = query.by_name[name]
   return values and values[1]
@@ -245,9 +232,6 @@ end
 
 --- The last value sent for `name` in `query`, or nil when none was; a
 --- scalar field takes this one or [`Url.query_first`] by its own rule.
---- @param query Query A decoded query
---- @param name string The name
---- @return string | nil Its last value
 function Url.query_last(query: Url.Query, name: string): string?
   local values = query.by_name[name]
   return values and values[#values]
@@ -255,9 +239,6 @@ end
 
 --- Every value sent for `name` in `query`, in order; `{}` when none was.
 --- The list is a copy.
---- @param query Query A decoded query
---- @param name string The name
---- @return {string} Its values
 function Url.query_all(query: Url.Query, name: string): {string}
   local out: mut {string} = {}
   for i, v in ipairs(query.by_name[name] or {}) do
@@ -269,9 +250,8 @@ end
 --- `list` written as a query string or urlencoded body, `name=value`
 --- joined by `&`, a space as `+` and every byte but the unreserved ones
 --- ([`Url.escape`]) percent-escaped, so that [`Url.decode_query`] reads
---- back the same pairs.
---- @param list {Pair} The pairs, in the order to write
---- @return string The encoded text
+--- back the same pairs. `list` is the pairs, in the order to write.
+--- Returns the encoded text.
 function Url.encode_query(list: {Url.Pair}): string
   local out: mut {string} = {}
   for i, pair in ipairs(list) do
@@ -280,6 +260,19 @@ function Url.encode_query(list: {Url.Pair}): string
     out[i] = name .. "=" .. value
   end
   return table.concat(out, "&")
+end
+
+--- `url` with `query`, as [`Url.encode_query`] writes one, added to the
+--- query it has, or as its query where it has none: before its
+--- fragment, and the URL as it is where `query` is `""`. `url` is an
+--- escaped URL or path, and `query` has no `?`.
+---
+---     Url.with_query("/find?lang=en#top", "q=a+b") -- "/find?lang=en&q=a+b#top"
+function Url.with_query(url: string, query: string): string
+  if query == "" then return url end
+  local hash = url:find("#", 1, true) or (#url + 1)
+  local before = url:sub(1, hash - 1)
+  return before .. (if before:find("?", 1, true) ~= nil then "&" else "?" end) .. query .. url:sub(hash)
 end
 
 --- Why `text`, which holds a space or control byte at `at`, is no URL: a
@@ -477,10 +470,8 @@ end
 ---     assert(Url.origin("https", "::1", 8443) == "https://[::1]:8443")
 ---     local parts = assert(Url.parse("http://Example.com/a"))
 ---     assert(Url.origin(parts.scheme, parts.host, parts.port) == "http://example.com")
---- @param scheme string The scheme, "https"
---- @param host string The host: a name, an IPv4 address, or an IPv6 address with or without its brackets
---- @param port integer | nil The port, or nil for none
---- @return string The origin
+---
+--- `host` is the host: a name, an IPv4 address, or an IPv6 address with or without its brackets.
 function Url.origin(scheme: string, host: string, port?: integer): string
   if host:find(":", 1, true) ~= nil and host:sub(1, 1) ~= "[" then host = "[" .. host .. "]" end
   return scheme .. "://" .. host .. (if port ~= nil then ":" .. tostring(port) else "" end)
@@ -493,8 +484,6 @@ end
 ---
 ---     assert(Url.without_userinfo("http://bob:pw@example.com/a@b") == "http://example.com/a@b")
 ---     assert(Url.without_userinfo("bob:pw@example.com") == "example.com")
---- @param url string The URL
---- @return string It, with no user info
 function Url.without_userinfo(url: string): string
   local scheme = url:match("^%a[%w+.%-]*:/+") or ""
   local rest = url:sub(#scheme + 1):gsub("^[^/?#]*@", "")
@@ -513,9 +502,6 @@ end
 ---     assert(Url.secure(assert(Url.parse("http://127.0.0.1:8080/cb"))))
 ---     assert(not Url.secure(assert(Url.parse("http://localhost/cb"))))
 ---     assert(Url.secure(assert(Url.parse("http://localhost/cb")), { browser = true }))
---- @param parts Parts The URL's parts, from [`Url.parse`]
---- @param opts HostOptions | nil Whether `localhost` counts
---- @return boolean Whether it is https or http to this machine
 function Url.secure(parts: Url.Parts, opts?: Url.HostOptions): boolean
   if parts.scheme == "https" then return true end
   if parts.scheme ~= "http" then return false end
@@ -530,9 +516,6 @@ end
 ---
 ---     assert(Url.loopback("127.0.0.2") and Url.loopback("[::ffff:127.0.0.1]"))
 ---     assert(not Url.loopback("localhost") and Url.loopback("localhost", { browser = true }))
---- @param host string A host: a name, an address, or an IPv6 address in brackets
---- @param opts HostOptions | nil Whether `localhost` counts
---- @return boolean Whether it names this machine
 function Url.loopback(host: string, opts?: Url.HostOptions): boolean
   -- Brackets hold only an IPv6 address (`[127.0.0.1]` is no host).
   local inner = host:match("^%[(.*:.*)%]$")
@@ -554,9 +537,6 @@ end
 --- name not in ASCII goes as its punycode), a malformed port or IPv6 host (one with a zone, as
 --- `[fe80::1%25eth0]`, included), or a space or control byte anywhere,
 --- which a URL holds only escaped ([`Url.escape`]).
---- @param text string The URL
---- @return Parts | nil Its parts
---- @return Failure | nil Why it was refused
 function Url.parse(text: string): (Url.Parts) | (nil, Failure)
   local unescaped, scheme_end, authority_end, after_user, plain, path_end, hash = raw.url_marks(text)
   if unescaped ~= 0 then
