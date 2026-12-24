@@ -332,6 +332,26 @@ local CASES <const>: {Case} = {
     msg = "`n` is `integer` and `\"a\"` is `string`, which share no value: the test is never true",
     fix = "convert one side so both have one type: `tostring(n) == s`, or `tonumber(s) == n`",
   },
+  {
+    code = "condition_repeated", at = { line = 2, column = 36 },
+    source = "local function f(a: integer): string\n  if a == 1 then return \"x\" elseif a == 1 then return \"y\" end\n" ..
+      "  return \"z\"\nend\n",
+    msg = "`a == 1` is a condition of this `if` already, and this one is asked only where that is false",
+    fix = "remove this branch, or write the test you mean in its place",
+  },
+  {
+    code = "condition_repeated", at = { line = 2, column = 20 },
+    source = "local function f(a: integer): boolean\n  return a == 1 or a == 1\nend\n",
+    msg = "`a == 1` is an operand of this `or` already, so here it is always false",
+    fix = "remove it, or write the test you mean in its place",
+  },
+  {
+    code = "condition_repeated", at = { line = 4, column = 10 },
+    source = "local function f(v: \"a\" | \"b\"): integer\n  if v == \"a\" then return 1\n  elseif v == \"b\" then return 2\n" ..
+      "  elseif v == \"c\" then return 3 end\nend\n",
+    msg = "the branches before this one take every value there is, so `v == \"c\"` is never asked",
+    fix = "remove this branch, or write the test you mean in its place",
+  },
   -- A record that holds the value wanted in one field, as a [`Shape.Typed`] holds its `spec`.
   {
     code = "not_assignable", source = "local record Spec<T>\n  n: T\nend\nlocal record Typed<T>\n  spec: Spec<T>\nend\n" ..
@@ -651,26 +671,6 @@ local CASES <const>: {Case} = {
     code = "list_loop", at = { line = 2, column = 10 },
     source = "local xs: {string} = {}\nfor s in xs do\n  print(s:upper())\nend\n",
     msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for _, s in ipairs(xs) do`, as `cosmic fix` does",
-  },
-  {
-    code = "condition_repeated", at = { line = 2, column = 36 },
-    source = "local function f(a: integer): string\n  if a == 1 then return \"x\" elseif a == 1 then return \"y\" end\n" ..
-      "  return \"z\"\nend\n",
-    msg = "`a == 1` is a condition of this `if` already, and this one is asked only where that is false",
-    fix = "remove this branch, or write the test you mean in its place",
-  },
-  {
-    code = "condition_repeated", at = { line = 2, column = 20 },
-    source = "local function f(a: integer): boolean\n  return a == 1 or a == 1\nend\n",
-    msg = "`a == 1` is an operand of this `or` already, so here it is always false",
-    fix = "remove it, or write the test you mean in its place",
-  },
-  {
-    code = "condition_repeated", at = { line = 4, column = 10 },
-    source = "local function f(v: \"a\" | \"b\"): integer\n  if v == \"a\" then return 1\n  elseif v == \"b\" then return 2\n" ..
-      "  elseif v == \"c\" then return 3 end\nend\n",
-    msg = "the branches before this one take every value there is, so `v == \"c\"` is never asked",
-    fix = "remove this branch, or write the test you mean in its place",
   },
   {
     code = "not_callable", at = { line = 2, column = 10 },
