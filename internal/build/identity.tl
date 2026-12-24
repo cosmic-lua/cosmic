@@ -369,7 +369,7 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- a stale projection.
 local apart_from_projections <const>: {string} = {
   "ares_config", "assertions", "bigint", "boot", "cache_owner", "cache_owner_test", "chunks", "cipher", "coverage",
-  "coverage_map", "coverage_map_empty", "csv", "delta", "entry", "environment", "environment_test", "exec_mdwe",
+  "coverage_map", "coverage_map_empty", "csv", "delta", "dns", "entry", "environment", "environment_test", "exec_mdwe",
   "executable", "fault", "fields", "hook", "hpack", "html", "image", "lexer", "main", "namespace_calls", "portable",
   "process", "profile", "promises", "promises_calls", "protobuf", "sandbox", "sandbox_root", "sandbox_rules", "sign",
   "socket", "spawn", "startup", "startup_hook", "strnlen", "strnlen_test", "surface", "syscalls", "syscalls_fs", "tags",

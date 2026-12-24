@@ -117,6 +117,7 @@ const core_sources = [_][]const u8{
     "delta.c",
     "environment.c",
     "errnos.c",
+    "dns.c",
     "executable.c",
     "fields.c",
     "hash.c",
