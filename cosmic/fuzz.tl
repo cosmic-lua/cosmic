@@ -318,7 +318,6 @@ local counting: Counting = {}
 --- `requires` one no input reached, or whose `shares` names one fewer
 --- than that share of its inputs reached. Outside `run`'s drawn inputs it
 --- does nothing.
---- @param name string The label
 function Fuzz.label(name: string)
   local reached = counting.reached
   if reached ~= nil then reached[name] = true end -- checked: view_written
@@ -909,12 +908,9 @@ end
 --- raising a report on the first that fails (after shrinking it), when
 --- no drawn input reached a label the property requires, or when fewer
 --- than a label's share in `p.shares` did. Raises at once on a share
---- outside (0, 1]. Returns how many drawn inputs were checked.
---- @param p Property The property to fuzz
---- @param dir string The directory the input under test is kept in where `p.dir` names none
---- Where that directory is under `FUZZ_DIR_GOES`, which goes when the test ends (the test worker names its own
---- tmpfs there), a report shows more of a failing input, as it is all that is left of it.
---- @return integer How many inputs held
+--- outside (0, 1]. Returns how many drawn inputs were checked. `dir` is the directory the input under test is kept in
+--- where `p.dir` names none. Where that directory is under `FUZZ_DIR_GOES`, which goes when the test ends (the test
+--- worker names its own tmpfs there), a report shows more of a failing input, as it is all that is left of it.
 function Fuzz.run(p: Fuzz.Property, dir?: string): integer
   -- A check may run a property of its own: its labels are its own, and
   -- the enclosing input's count again once it is done.
@@ -1002,11 +998,9 @@ function Fuzz.inputs(target: Fuzz.Target, n: integer, seed?: integer): {string}
 end
 
 --- Checks one input directly, under the same budget as `run`: what
---- reproducing a kept input needs.
---- @param p Property The property; its generator is not used
---- @param input string The input to check
---- @return boolean True when the property held
---- @return Reason What failed, when it did not
+--- reproducing a kept input needs. `p` is the property; its generator
+--- is not used. Returns true when the property held, or false and what
+--- failed.
 function Fuzz.replay(p: Fuzz.Property, input: string): boolean, Fuzz.Reason
   return attempt(p.check, input, p.budget or DEFAULT_BUDGET)
 end
@@ -1024,11 +1018,7 @@ end
 --- one to its low end cuts every element after it -- both of which
 --- shrinking tries. The count is geometric: before the cap its mean is
 --- `max` / 2 (at least 1), and the cap takes it lower (17 for a `max` of
---- 40).
---- @param src Source The source
---- @param have integer How many elements the collection holds so far
---- @param max integer The most it may hold
---- @return boolean True to draw another element
+--- 40). Returns true to draw another element.
 function Fuzz.more(src: Fuzz.Source, have: integer, max: integer): boolean
   if have >= max then return false end
   return src:int(0, math.max(1, (max + 1) // 2)) ~= 0

@@ -108,12 +108,11 @@ local function host_limit(trouble: string): boolean
   return false
 end
 
---- What a start refused with `trouble` says of this host.
---- @param trouble the start's failure
---- @param seccomp whether this host holds a child to a filter, and why
---- not ([`confine.seccomp_available`]), asked of a bare EINVAL alone, which
---- a kernel built without filters fails a start with
---- @return the failure, `broken` where it is no limit of the host
+--- What a start refused with `trouble` says of this host. `seccomp` is
+--- whether this host holds a child to a filter, and why not
+--- ([`confine.seccomp_available`]), asked of a bare EINVAL alone, which a
+--- kernel built without filters fails a start with. Returns the failure,
+--- `broken` where it is no limit of the host.
 function test_sandbox_probe.refused(trouble: string,
                                     seccomp: function(): boolean, string): test_sandbox_probe.Answer
   if host_limit(trouble) then
@@ -175,7 +174,6 @@ end
 --- cannot: no worker then runs sandboxed, and no verdict is keyed by its
 --- declared inputs. Its third field, `broken`, is whether the failure is
 --- a defect, not a limit of the host: the run then fails.
---- @return what it found
 function test_sandbox_probe.available(argv: {string}, env: {string:string}, fds: {integer:integer},
                                       scratch: string): test_sandbox_probe.Answer
   if not confine.sandbox_platform() then

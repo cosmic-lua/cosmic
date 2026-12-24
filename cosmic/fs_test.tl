@@ -738,6 +738,49 @@ local function test_read_takes_a_file_in_the_one_read_its_size_asks_for(tmp: str
   assert(file_reads == 2, "one read for the bytes and one for the end, not " .. tostring(file_reads))
 end
 
+--- A name of 255 bytes, the most a file system takes, is written, though no longer name can stand beside it; the
+--- temporary file is gone after it. One byte more is refused before anything is written.
+local function test_a_name_of_the_most_bytes_is_written(tmp: string)
+  local dir = tmp .. "/long"
+  assert(Fs.mkdirs(dir))
+  local longest = ("n"):rep(255)
+  for _, text in ipairs({ "first", "second" }) do
+    assert(Fs.write(dir .. "/" .. longest, text))
+    assert(assert(Fs.read(dir .. "/" .. longest)) == text)
+  end
+  local staged = assert(Fs.create(dir .. "/" .. longest))
+  assert(staged:write("third"))
+  assert(staged:close())
+  assert(Fs.write_new(dir .. "/" .. ("m"):rep(255), "new"))
+  local kept, held = Fs.write_new(dir .. "/" .. longest, "new")
+  assert(kept == nil and held.errno == sys.EEXIST, tostring(held))
+  assert(Fs.read(dir .. "/" .. longest) == "third")
+  local long, why = Fs.create(dir .. "/" .. ("o"):rep(256))
+  assert(long == nil and tostring(why):find("name too long", 1, true) ~= nil, tostring(why))
+  local names = assert(Fs.list(dir))
+  assert(#names == 2 and names[1] == ("m"):rep(255) and names[2] == longest, table.concat(names, " "))
+end
+
+--- A path near the most bytes the system takes is written where its own bytes fit and those of a longer name do not,
+--- and one whose last name is too long is refused before anything is written.
+local function test_a_path_near_the_most_bytes_is_written(tmp: string)
+  local most = if assert(sys.uname()).sysname == "Darwin" then 1023 else 4095 end
+  local dir = assert(sys.realpath(tmp))
+  -- Room for a name of 256 bytes and its slash is left, 10 bytes short of the most.
+  local wanted = most - 10 - 257
+  while #dir < wanted do
+    local left = wanted - #dir
+    dir = dir .. "/" .. ("d"):rep(if left <= 201 then left - 1 else math.min(200, left - 3) end)
+  end
+  assert(#dir == wanted, tostring(#dir))
+  assert(Fs.mkdirs(dir))
+  local path = dir .. "/" .. ("n"):rep(255)
+  assert(Fs.write(path, "text"))
+  assert(Fs.read(path) == "text")
+  local long, why = Fs.create(path .. "n")
+  assert(long == nil and tostring(why):find("name too long", 1, true) ~= nil, tostring(why))
+end
+
 --- `write_new` writes through a temporary neighbor and a move that never replaces: the bytes and
 --- mode are those asked, nothing is left beside the file, and a name there
 --- (a file or a link) fails EEXIST, untouched.

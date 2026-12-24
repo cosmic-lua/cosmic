@@ -478,7 +478,6 @@ function standalone.refusal(file: string, source: string): standalone.Refusal
 end
 
 --- Sets the global `arg` as `lua file a b` does: `arg[0]` is `file` and `arg[1]...` are the words of `argv` from slot 3.
---- @return the table it set
 function standalone.set_arg(argv: {string}, file: string): {integer: string}
   -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
   local arguments: mut {integer: string} = {}

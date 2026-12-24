@@ -529,10 +529,8 @@ local function good_boundary(boundary: string): boolean
 end
 
 --- A parser over `source`. Raises on an option that is not a positive integer.
---- @param source Stream.Reader The body
---- @param opts Multipart.Options The boundary and limits
---- @return Multipart.Reader The parser, or nil
---- @return Failure Why not: the boundary is unusable
+--- `opts` is the boundary and limits. Returns the parser, or nil; the second
+--- value is why not: the boundary is unusable.
 function Multipart.reader(source: Stream.Reader, opts: Multipart.Options): (Multipart.Reader) | (nil, Failure)
   for field, v in pairs({ max_parts = opts.max_parts, max_header_bytes = opts.max_header_bytes,
       max_header_lines = opts.max_header_lines }) do

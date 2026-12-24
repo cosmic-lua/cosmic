@@ -18,9 +18,6 @@ end
 --- itself: a worker's coverage hook runs Lua between any two lines, and
 --- can itself be refused, so a refusal can fall between a binding's
 --- return and the line that would have released what it returned.
---- @param work what to run
---- @param settle what to run after each, with allocations granted
---- @return how many runs a refusal ended
 function allocation_fixture.under_every_failure(work: function(), settle?: function()): integer
   local ended = 0
   for after = 0, 1000000 do
@@ -39,9 +36,8 @@ function allocation_fixture.under_every_failure(work: function(), settle?: funct
 end
 
 --- The descriptor the next open is handed: the lowest free one, so an
---- earlier one left open shows as a higher number.
---- @param tmp a directory to open a probe file in
---- @return the descriptor
+--- earlier one left open shows as a higher number. `tmp` is a directory
+--- to open a probe file in.
 function allocation_fixture.next_descriptor(tmp: string): integer
   local fd = assert(sys.open(tmp .. "/probe", sys.O_CREAT | sys.O_RDWR, 420))
   local _, _ = sys.close(fd)

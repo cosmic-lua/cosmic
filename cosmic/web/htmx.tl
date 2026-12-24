@@ -221,9 +221,8 @@ Htmx.version = htmx_file.version
 Htmx.sse_version = sse_file.version
 
 --- The path of an asset, which carries its version so its content never
---- changes there.
---- @param which Htmx.Asset | nil "htmx" (the default) or "sse"
---- @return string The path, for example `/_web/htmx-2.0.11.min.js`
+--- changes there. `which`: "htmx" (the default) or "sse". Returns the
+--- path, for example `/_web/htmx-2.0.11.min.js`.
 function Htmx.path(which?: Htmx.Asset): string
   if which == "sse" then return "/_web/htmx-ext-sse-" .. sse_file.version .. ".min.js" end
   return "/_web/htmx-" .. htmx_file.version .. ".min.js"
@@ -231,16 +230,15 @@ end
 
 --- The `integrity` attribute value of an asset: `sha384-` and the base64
 --- SHA-384 of the bytes served at [`Htmx.path`], as the binary computed
---- them. For a layout that writes its own script tag.
---- @param which Htmx.Asset | nil "htmx" (the default) or "sse"
---- @return string The value
+--- them. For a layout that writes its own script tag. `which`: "htmx"
+--- (the default) or "sse".
 function Htmx.integrity(which?: Htmx.Asset): string
   if which == "sse" then return "sha384-" .. sse_file.sha384 end
   return "sha384-" .. htmx_file.sha384
 end
 
---- The files the app serves under `/_web/`, by path.
---- @return {string: Store.WebAsset} The files and their hashes
+--- The files the app serves under `/_web/`, by path. Returns the files
+--- and their hashes.
 function Htmx.assets(): {string: Store.WebAsset}
   return { [Htmx.path()] = htmx_file, [Htmx.path("sse")] = sse_file }
 end
@@ -254,8 +252,6 @@ end
 ---
 --- Every field is chosen by the client: they say which presentation to
 --- respond with and never who may do what.
---- @param req Types.Request The request
---- @return Htmx.Request What it says
 function Htmx.request(req: Types.Request): Htmx.Request
   local headers = req.headers
   return {
@@ -269,8 +265,6 @@ end
 
 --- Whether `req` wants a fragment: an htmx request that is neither
 --- boosted nor a history restore, both of which swap a whole page.
---- @param req Types.Request The request
---- @return boolean Whether to respond with a fragment
 function Htmx.partial(req: Types.Request): boolean
   local seen = Htmx.request(req)
   return seen.active and not seen.boosted and not seen.history_restore
@@ -367,8 +361,6 @@ end
 --- Header JSON is ASCII, escaped as `\uXXXX`, because htmx reads the bytes as
 --- Latin-1. Returns `res`, or nil and a [`Failure`] that says what was
 --- refused.
---- @param res Types.Response The response to write to
---- @param reply Htmx.Reply The effects
 function Htmx.apply(res: Types.Response, reply: Htmx.Reply): (Types.Response) | (nil, Failure)
   local lines: mut {Line} = {}
   local function put(name: string, value: string)
@@ -532,7 +524,6 @@ end
 ---
 ---     local poll = assert(Htmx.trigger({ { event = "load" }, { every_ms = 2000 } }))
 ---     Html.raw_trigger(poll) -- "load, every 2000ms"
---- @param events {Htmx.Trigger} The events, at least one
 function Htmx.trigger(events: {Htmx.Trigger}): (Html.SafeTrigger) | (nil, Failure)
   if #events == 0 then return nil, Failure.new("htmx: trigger: names no event") end
   local parts: mut {string} = {}
@@ -550,8 +541,6 @@ end
 --- ordinary 303 redirect, which a boosted request's XHR follows and
 --- swaps whole. A string is checked as [`Htmx.apply`] checks one, and
 --- one refused gives nil and a [`Failure`].
---- @param req Types.Request The request to respond to
---- @param url string | Html.SafeUrl Where to
 function Htmx.redirect_to(req: Types.Request, url: string | Html.SafeUrl): (Types.Response) | (nil, Failure)
   local target, why = url_of("redirect", url)
   if target == nil then return nil, why end
@@ -572,10 +561,6 @@ local VARY <const>: {string} = { "HX-Request", "HX-History-Restore-Request", "HX
 --- `Vary` for the headers the choice reads, so a cache keeps the two
 --- apart, and `Cache-Control: no-cache` unless the response has one, so
 --- that Back never shows a stale fragment.
---- @param req Types.Request The request
---- @param content Html.SafeHtml The fragment
---- @param wrap function(Html.SafeHtml): Html.SafeHtml Makes the page of the fragment
---- @return Types.Response The response
 function Htmx.page(req: Types.Request, content: Html.SafeHtml,
                    wrap: function(Html.SafeHtml): Html.SafeHtml): Types.Response
   local res = Response.html(if Htmx.partial(req) then content else wrap(content) end)
@@ -589,9 +574,8 @@ function Htmx.page(req: Types.Request, content: Html.SafeHtml,
 end
 
 --- A 286 response: htmx swaps it in and stops the `every` poll that asked.
---- A poll that goes on gets 200.
---- @param body Html.SafeHtml | nil The last content to swap, if any
---- @return Types.Response The response
+--- A poll that goes on gets 200. `body` is the last content to swap, if
+--- any.
 function Htmx.stop_polling(body?: Html.SafeHtml): Types.Response
   return Response.html(body or Html.trust(""), { status = 286 })
 end
@@ -633,9 +617,8 @@ end
 --- responses swapped for 2xx and 422 and not for 204; a 4xx or 5xx other
 --- than 422 fires `htmx:responseError` and is not swapped. `opts.config`
 --- loosens only what [`Htmx.Config`] names. The script's `src` is
---- [`Htmx.path`] and its `integrity` [`Htmx.integrity`].
---- @param opts Htmx.HeadOptions | nil What to add or change; a `prefix` that is no path raises
---- @return Html.SafeHtml The tags
+--- [`Htmx.path`] and its `integrity` [`Htmx.integrity`]. `opts` is what to add or change; a
+--- `prefix` that is no path raises.
 function Htmx.head(opts?: Htmx.HeadOptions): Html.SafeHtml
   opts = opts or {}
   local prefix = opts.prefix
@@ -657,7 +640,6 @@ end
 --- The CSS for the `htmx-indicator` class, which htmx would otherwise inject
 --- as an inline `<style>` that a strict `style-src` refuses
 --- ([`Htmx.head`] turns that off). Put it in the app's stylesheet.
---- @return string The rules
 function Htmx.indicator_css(): string
   return ".htmx-indicator{opacity:0;visibility:hidden}\n" ..
     ".htmx-request .htmx-indicator,.htmx-request.htmx-indicator{opacity:1;" ..

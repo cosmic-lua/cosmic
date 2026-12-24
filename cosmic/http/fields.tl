@@ -94,10 +94,6 @@ end
 ---
 ---     assert(Fields.sendable("X-Id", "a b"))
 ---     assert(not Fields.sendable("X-Id", "a\r\nX-Evil: 1"))
---- @param name string The header's name
---- @param value string | {string} Its value, or its values
---- @return true | nil True where it can be written
---- @return Failure Why it cannot
 function Fields.sendable(name: string, value: string | {string}): (true) | (nil, Failure)
   if not Fields.token(name) then
     return nil, Failure.new(("header %q: its name is no token"):format(name))

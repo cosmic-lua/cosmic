@@ -16,9 +16,8 @@ end
 --- tool's one-liner's to use, and the modules of the working directory's tree, as a file at its root does
 --- ([`standalone.compile_nearby`]); nothing is bound for it. The words after it are its `...` (each a `string?`) and its `arg`, set as a file run sets it; what it
 --- returns is the exit code as a file run's is -- see internal/build/exit_status.tl -- except a table or [`Json.null`], which is printed as
---- JSON and exits 0, or 5 where it could not be written.
---- @param argv the whole command line, `-e` at slot 1
---- `name` is how messages name the chunk: "-e", or "stdin" for `cosmic -`.
+--- JSON and exits 0, or 5 where it could not be written. `argv` is the whole command line, `-e` at slot 1. `name` is
+--- how messages name the chunk: "-e", or "stdin" for `cosmic -`.
 function eval.run(argv: {string}, name?: string): integer
   local chunk = argv[2]
   if chunk == nil then

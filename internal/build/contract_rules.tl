@@ -119,9 +119,8 @@ end
 
 --- Whether a module is held to the discipline: every module and main
 --- of cosmic's own tree, `ci/`'s among them, not its tests, examples,
---- declarations, or generated doctests.
---- @param kind the module's kind as the importer staged it
---- @param generated whether a generator wrote it
+--- declarations, or generated doctests. `kind` is the module's kind as
+--- the importer staged it. `generated` is whether a generator wrote it.
 function rules.applies(kind: string, generated?: boolean): boolean
   return (kind == "module" or kind == "main") and generated ~= true
 end
