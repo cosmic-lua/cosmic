@@ -155,7 +155,7 @@ local function gen_value(r: Recipe, spec: Shape.Node, depth: integer, strict: bo
       end
     end
     -- A strict value for a strict record has no key the record lacks.
-    if byte(r, 4) == 0 and not (strict and spec.strict) then -- checked: or_mix
+    if byte(r, 4) == 0 and not (strict and spec.strict == true) then
       local extra = key(r)
       if assert(spec.fields)[extra] == nil then t[extra] = "extra" end -- checked: any_use
     end

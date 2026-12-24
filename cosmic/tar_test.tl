@@ -57,7 +57,6 @@ local function summary(r: Tar.Reader, read_bodies: boolean): {string}?, string
       (if entry.kind == "symlink" then (" -> " .. entry.linkpath) else "" end) ..
       (if body ~= "" then (" [" .. body .. "]") else "" end)
   end
-  return lines, "" -- checked: unreachable
 end
 
 local function test_writer_and_reader_roundtrip_files_dirs_and_symlinks()

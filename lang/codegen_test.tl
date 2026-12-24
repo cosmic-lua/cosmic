@@ -1310,7 +1310,7 @@ local function test_a_class_declared_inside_another_type_is_refused_where_it_is(
     "end",
     "return Outer"))
   assert(#result.errors == 1 and result.errors[1].code == "class_nested_refused" and result.errors[1].y == 2,
-    #result.errors > 0 and result.errors[1].code or "none") -- checked: and_ternary
+    if #result.errors > 0 then result.errors[1].code else "none" end)
   local refusal = assert(result.errors[1], "the refusal of the nested class")
   assert(refusal.msg:find("Inner", 1, true) ~= nil and refusal.fix ~= "")
   local deeper = generated(program(
