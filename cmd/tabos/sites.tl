@@ -1,0 +1,249 @@
+--- The sites of the tailnet, as the tab's windows ask for them: what a browser says of a request
+--- (where it comes from, and its cookies), said by the node, since no page may reach the node itself.
+
+local Clock = require("cosmic.clock")
+local Cookies = require("cosmic.web.cookies")
+local Failure = require("cosmic.failure")
+local type Home = require("cmd.tabos.home")
+local Http = require("cosmic.http")
+local Json = require("cosmic.json")
+local type Net = require("cosmic.net")
+local type Tailnet = require("cosmic.tailnet")
+local Url = require("cosmic.url")
+
+local WAIT <const> = Clock.seconds(20)
+local MOST <const> = 24 * 1024 * 1024
+local REDIRECTS <const> = 8
+--- How many cookies one site may keep, and how long one may be.
+local COOKIES_MOST <const> = 60
+local COOKIE_MOST <const> = 4096
+
+--- One request of a window.
+local record Ask
+  url: string
+  method: string
+  headers: {string: string}
+  body: string?
+  --- Where it comes from: the origin of the page that asks, "" for none (what is typed).
+  from: string
+  --- Whether it asks for a page to show, and not for a part of the one that asks. A part comes from its own site alone.
+  page: boolean
+end
+
+local record Cookie
+  name: string
+  value: string
+  path: string
+  secure: boolean
+  --- Hidden from the site's own scripts.
+  hidden: boolean
+  strict: boolean
+  --- When it ends, in nanoseconds since 1970; 0 for one that ends with the tab.
+  ends: integer
+end
+
+--- What a page's script may not say of its own request, as the Fetch standard lists it.
+local OWN <const>: {string: boolean} = {
+  ["accept-charset"] = true, ["accept-encoding"] = true, ["connection"] = true, ["content-length"] = true, ["cookie"] = true,
+  ["date"] = true, ["dnt"] = true, ["expect"] = true, ["host"] = true, ["keep-alive"] = true, ["origin"] = true, ["referer"] = true,
+  ["set-cookie"] = true, ["te"] = true, ["trailer"] = true, ["transfer-encoding"] = true, ["upgrade"] = true, ["via"] = true,
+}
+
+--- `url` with the whole name of the machine or Service it names by its first label, which is the name in its certificate.
+local function whole(node: Tailnet.Node, url: string): (Url.Parts, string) | (nil, Failure)
+  local parts, bad = Url.parse(url)
+  if parts == nil then return nil, bad end
+  if parts.scheme ~= "http" and parts.scheme ~= "https" then
+    return nil, Failure.new("only http and https sites open here: " .. url)
+  end
+  local suffix = node:suffix()
+  if parts.scheme == "https" and suffix ~= "" and parts.host:find("[.:]") == nil and node:lookup(parts.host) ~= nil then
+    local rest = url:match("^%w+://[^/?#]*(.*)$") or ""
+    local port = if parts.port ~= nil and parts.port ~= 443 then ":" .. tostring(parts.port) else "" end
+    local full = "https://" .. parts.host:lower() .. "." .. suffix .. port .. rest
+    local again, bad2 = Url.parse(full)
+    if again == nil then return nil, bad2 end
+    return again, full
+  end
+  return parts, url
+end
+
+local class Sites
+  keys: Home.Keys
+  --- The cookies of each host. A port has none of its own, as in every browser.
+  jar: mut {string: mut {Cookie}}
+  --- Certificates the tab trusts besides the public ones: a test's.
+  ca: string
+
+  --- The cookies that a visit before this one left.
+  function load(self)
+    local kept, _ = self.keys:read("cookies")
+    local held = if kept is string then Json.decode_object(kept) else nil end
+    if held == nil then return end
+    for host, list in pairs(held) do
+      local cookies: mut {Cookie} = {}
+      for _, one in ipairs(Json.array_of(list) or {}) do
+        local c = Json.object_of(one) or {}
+        local name, value, path, ends = c["name"], c["value"], c["path"], c["ends"]
+        if name is string and value is string and path is string and ends is integer then
+          cookies[#cookies + 1] = { name = name, value = value, path = path, ends = ends, secure = c["secure"] == true,
+            hidden = c["hidden"] == true, strict = c["strict"] == true }
+        end
+      end
+      self.jar[host] = cookies
+    end
+  end
+
+  --- Keeps those that last longer than the tab.
+  function keep(self)
+    local out: mut {string: Json.Value} = {}
+    local now = Clock.now_ns()
+    for host, list in pairs(self.jar) do
+      local lasting: mut {Json.Value} = {}
+      for _, c in ipairs(list) do
+        if c.ends > now then
+          lasting[#lasting + 1] = { name = c.name, value = c.value, path = c.path, ends = c.ends, secure = c.secure, hidden = c.hidden, strict = c.strict }
+        end
+      end
+      if #lasting > 0 then out[host] = Json.array(lasting) end
+    end
+    local text = Json.encode(out)
+    if text ~= nil then local _, _ = self.keys:write("cookies", text) end
+  end
+
+  --- Takes the `Set-Cookie` lines `lines` of `parts`'s site, or one that its script wrote.
+  function take(self, parts: Url.Parts, lines: string, script: boolean)
+    local host, now, lasting = parts.host:lower(), Clock.now_ns(), false
+    for line in lines:gmatch("[^\n]+") do
+      if #line > COOKIE_MOST then continue end
+      local set, _ = Cookies.parse_set_cookie(line)
+      if set == nil or (script and set.http_only) or (set.secure and parts.scheme ~= "https") then
+        continue
+      end
+      -- One for a whole domain would reach the other sites of the tailnet: the tab gives it to its own site alone.
+      if (set.name:find("^__Host%-") or set.name:find("^__Secure%-")) and not set.secure then
+        continue
+      end
+      local age = set.max_age_seconds
+      local ends = if age ~= nil then now + (math.min(age, 34560000) * 1000000000) else set.expires_ns or 0 end
+      local kept: mut {Cookie} = {}
+      local path = set.path or "/"
+      local refused = false
+      for _, c in ipairs(self.jar[host] or {}) do
+        if c.name == set.name and c.path == path then
+          if script and c.hidden then refused = true else continue end
+        end
+        if c.ends == 0 or c.ends > now then kept[#kept + 1] = c end
+      end
+      if not refused and (ends == 0 or ends > now) then
+        kept[#kept + 1] = { name = set.name, value = set.value, path = path, secure = set.secure, hidden = set.http_only,
+          strict = set.same_site == "Strict", ends = ends }
+      end
+      while #kept > COOKIES_MOST do table.remove(kept, 1) end
+      self.jar[host] = kept
+      lasting = true
+    end
+    if lasting then self:keep() end
+  end
+
+  --- The cookies for a request to `parts`, "" for none; `outside` where another site's page led there.
+  function cookies(self, parts: Url.Parts, outside: boolean, script: boolean): string
+    local found: mut {string} = {}
+    local now, path = Clock.now_ns(), parts.path
+    for _, c in ipairs(self.jar[parts.host:lower()] or {}) do
+      local under = path == c.path or (path:sub(1, #c.path) == c.path and (c.path:sub(-1) == "/" or path:sub(#c.path + 1, #c.path + 1) == "/"))
+      if under and (c.ends == 0 or c.ends > now) and (parts.scheme == "https" or not c.secure) and not (outside and c.strict) and
+          not (script and c.hidden) then
+        found[#found + 1] = if c.name == "" then c.value else c.name .. "=" .. c.value end
+      end
+    end
+    return table.concat(found, "; ")
+  end
+
+  --- Opens `ask`, following its redirects: the response, whose body is still to read, and where it was found.
+  function open(self, node: Tailnet.Node, ask: Ask, wait: integer): (Http.Response, string, Url.Parts) | (nil, Failure)
+    local url, method, body, from = ask.url, ask.method, ask.body, ask.from
+    for _ = 0, REDIRECTS do
+      local parts, full = whole(node, url)
+      if parts == nil then return nil, full end
+      url = full
+      local site = Url.origin(parts.scheme, parts.host, parts.port)
+      local same = from == "" or from == site
+      -- Before anything is sent: a page's scripts reach their own site alone, and so does a form.
+      if not same and (not ask.page or (method ~= "GET" and method ~= "HEAD")) then
+        return nil, Failure.new("another site: " .. site)
+      end
+      local headers: mut {string: string} = {}
+      for name, value in pairs(ask.headers) do
+        local lower = name:lower()
+        if not (OWN[lower] == true) and lower:find("^sec%-") == nil and lower:find("^proxy%-") == nil then
+          headers[lower] = value
+        end
+      end
+      headers["sec-fetch-site"] = if from == "" then "none" elseif same then "same-origin" else "cross-site" end
+      headers["sec-fetch-mode"] = if ask.page then "navigate" else "cors" end
+      headers["sec-fetch-dest"] = if ask.page then "document" else "empty" end
+      if method ~= "GET" and method ~= "HEAD" then headers["origin"] = site end
+      local cookies = self:cookies(parts, not same, false)
+      if cookies ~= "" then headers["cookie"] = cookies end
+      local res, failed = Http.open(url, { method = method, timeout_ns = wait, follow = false, headers = headers, body = body,
+        -- A tailnet's certificates come from Let's Encrypt, whose servers offer no hybrid key exchange; WireGuard is around it.
+        classical = true, ca = if self.ca ~= "" then self.ca else nil end, low_speed_bytes = if wait == Http.FOREVER then 0 else nil end,
+        dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+          return node:dial(host, port, { timeout_ns = WAIT })
+        end })
+      if res == nil then return nil, failed end
+      local set = res.headers["set-cookie"]
+      if set ~= nil then self:take(parts, set, false) end
+      local to = res.headers["location"]
+      if to == nil or res.status < 300 or res.status > 399 then return res, url, parts end
+      local _, _ = res:close()
+      if res.status == 303 or (method == "POST" and (res.status == 301 or res.status == 302)) then
+        if method ~= "HEAD" then method, body = "GET", nil end
+      end
+      local next_url = Url.resolve(url, to)
+      -- What another site led to stays led by another site.
+      if from ~= "" and not same then from = "null" end
+      url = next_url
+    end
+    return nil, Failure.new("too many redirects")
+  end
+
+  --- All of what `ask` asks for.
+  function fetch(self, node: Tailnet.Node, ask: Ask): (Http.Response, string, string, string) | (nil, Failure)
+    local res, url, parts = self:open(node, ask, WAIT)
+    if res == nil then return nil, url end
+    local pieces: mut {string} = {}
+    local size = 0
+    while true do
+      local piece, why = res:read()
+      if piece == nil then
+        local _, _ = res:close()
+        return nil, why
+      end
+      if piece == false then break end
+      size = size + #piece
+      if size > MOST then
+        local _, _ = res:close()
+        return nil, Failure.new("more than 24 MB")
+      end
+      pieces[#pieces + 1] = piece
+    end
+    local _, _ = res:close()
+    return res, table.concat(pieces), url, self:cookies(parts!, false, true)
+  end
+end
+
+local record Kept
+  type Ask = Ask
+  type Sites = Sites
+end
+
+--- The sites, with the cookies that `keys` holds.
+function Kept.open(keys: Home.Keys, ca: string): Sites
+  local sites: Sites = { keys = keys, jar = {}, ca = ca }
+  sites:load()
+  return sites
+end
+
+return Kept

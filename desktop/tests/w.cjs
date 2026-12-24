@@ -1,0 +1,11 @@
+const L=require('./lib.cjs'),fs=require('fs');(async()=>{const d='/tmp/w/d/w1';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d,{viewport:{width:1360,height:900}});await t.p.evaluate(ca=>{localStorage['tab-os.test-ca']=ca},fs.readFileSync('/tmp/w/ca/ca.pem','utf8'));await t.p.reload();await t.idle();await t.p.waitForTimeout(2500);await t.idle();
+await t.type(`cosmic tailscale up --login-server http://127.0.0.1:8080 --control-key ${L.key()} --auth-key ${fs.readFileSync('/tmp/w/n/hs/auth','utf8').trim()}`);await t.idle(20000);console.log(await t.who());
+const frame=async()=>{await t.p.waitForTimeout(2500);const f=t.p.frames().at(-1);return f};
+await t.p.evaluate(()=>tab.open('machines'));await t.p.waitForTimeout(500);console.log(await t.p.evaluate(()=>[...document.querySelectorAll('.list tr')].map(r=>r.innerText.replace(/\s+/g,' ')).join('\n')));
+await t.run('cosmic fetch https://glance/ --help | head',9000).catch(()=>{});await t.run('cosmic fetch https://glance/me',9000);await t.run('cosmic fetch https://glance.tailnet.test/me',9000);
+await t.p.evaluate(()=>tab.browse('glance'));let f=await frame();console.log('TITLES',await t.p.evaluate(()=>[...document.querySelectorAll('.window h2,.tools input')].map(x=>x.value??x.textContent).join(' | ')));console.log((await f.evaluate(()=>location.href+' '+typeof htmx+'\n'+document.body.innerText)).slice(0,1500));await t.p.screenshot({path:'w1.png'});
+await f.fill('textarea[name=value]','{"nope":1}');await f.click('form[action="/admin/config"] button');await t.p.waitForTimeout(1200);console.log('SAID',await f.evaluate(()=>document.getElementById('said').innerText));
+await f.fill('textarea[name=value]','{}');await f.click('form[action="/admin/config"] button');await t.p.waitForTimeout(1200);console.log('SAID',await f.evaluate(()=>document.getElementById('said').innerText));
+await f.click('a[href="/faces/preview"]');f=await frame();console.log('FACES',(await f.evaluate(()=>location.pathname+document.body.innerText)).slice(0,300));await t.p.screenshot({path:'w2.png'});
+await t.p.evaluate(()=>tab.browse('wiki'));f=await frame();console.log('SVC',(await f.evaluate(()=>document.body.innerText)).slice(0,100));
+await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)})

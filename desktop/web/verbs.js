@@ -1,0 +1,89 @@
+// What the word `cosmic` does in a terminal: a few verbs are the page's own work (the tailnet, the lock, the key), and every
+// other is cosmic itself, a program of its own.
+/** Options of a command of the tab: `--name value`, `--name=value` for those in `takes`, and the words left. */
+function options(words, takes) {
+  const got = {}, rest = [];
+  for (let i = 0; i < words.length; i++) {
+    const [, name, value] = /^--([\w-]+)(?:=(.*))?$/s.exec(words[i]) ?? [];
+    if (!name) { rest.push(words[i]); continue; }
+    if (!(name in takes)) throw new Error(`no such option: --${name}`);
+    if (takes[name] === false) { got[name] = true; continue; }
+    got[name] = value ?? words[++i];
+    if (got[name] === undefined) throw new Error(`--${name} takes a value`);
+  }
+  return [got, rest];
+}
+
+export class Verbs {
+  /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. */
+  constructor(terminal, kernel, tab) { Object.assign(this, {terminal, kernel, tab, stop: null}); }
+  /** Waits for `promise`, or fails once Ctrl-C is pressed. */
+  held(promise, undo) {
+    return new Promise((done, fail) => {
+      this.stop = () => { undo?.(); fail(new Error('stopped')); };
+      promise.then(done, fail);
+    }).finally(() => { this.stop = null; });
+  }
+
+  /** Runs `cosmic` with `words`: its status. `io.out` and `io.err` take text or bytes, and `io.input` is what it reads, or null for the terminal. */
+  async run(words, io) {
+    const {tab} = this, [verb, ...rest] = words;
+    if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.tailscale(rest, io);
+    if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it.\n'); await tab.lock(); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
+    if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
+    if (verb === 'erase') {
+      const sure = await this.held(this.terminal.ask('Erase the keys and files of this tab? Type yes: '));
+      if (sure.trim() === 'yes') await tab.erase(); else io.out('Nothing was erased.\n');
+      return;
+    }
+    if (verb === 'key') return this.key(rest, io);
+    if (verb === 'agent' && !(await tab.hello()).openrouter && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key openrouter` keeps one');
+    if (verb === 'repl' && !io.input && !rest.includes('--prompt')) rest.unshift('--prompt');
+    // An agent's sandbox here is the instance its snippets run in.
+    if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
+    if (verb === 'agent' && rest[0] === 'chat' && !io.input) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
+    if (!this.kernel.loaded) { io.err('Loading cosmic, 17 MB, once…\n', 'soft'); await this.held(this.kernel.loading()); }
+    this.terminal.named?.(['cosmic', ...words].join(' '));
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {out: (bytes, fd) => fd === 2 ? io.err(bytes, 'soft') : io.out(bytes)});
+    this.stop = () => program.kill();
+    if (io.input) { if (io.input.length) program.input(io.input); program.end(); } else this.terminal.attach(program);
+    const status = await program.done;
+    this.terminal.attach(null); this.terminal.named?.(''); this.stop = null;
+    await this.kernel.saving;
+    return status;
+  }
+
+  async tailscale([verb, ...rest], io) {
+    const {tab} = this;
+    if (verb === 'up') {
+      const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': ''});
+      if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key');
+      const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'],
+        login: url => { io.out('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); io.out('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
+      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n`);
+    } else if (verb === 'down') { await tab.down(); io.out('The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n'); }
+    else if (verb === 'logout') { await tab.logout(); io.out("The machine's key is erased here. Remove the machine from the tailnet's own list too.\n"); }
+    else if (verb === 'status') {
+      const me = await tab.status(), row = (address, name, user, os, state) => io.out(`${address.padEnd(16)} ${name.padEnd(24)} ${user.padEnd(24)} ${os.padEnd(8)} ${state}\n`);
+      row(me.address, me.name, '', 'this tab', me.serving ? 'serves its files' : '');
+      for (const p of me.peers) row(p.address, p.dns.split('.')[0] || p.name, p.user, p.os, p.online ? 'online' : 'offline');
+    } else if (verb === 'ping') {
+      if (rest.length !== 1) throw new Error('ping NAME');
+      io.out(`${rest[0]} answered in ${(await this.held(tab.ping(rest[0]))).ms.toFixed(1)} ms\n`);
+    } else {
+      if (!/^(on|off)$/.test(rest.join(' '))) throw new Error('serve on|off: whether the tailnet sees the files of this tab');
+      await tab.serve(rest[0] === 'on');
+      if (rest[0] === 'on') io.out(`Your tailnet sees the files of this tab at http://${(await tab.status()).dns.replace(/\.$/, '')}/\n`);
+    }
+  }
+
+  async key(words, io) {
+    const {tab} = this, [got, [name, ...more]] = options(words, {clear: false});
+    if (name !== 'openrouter' || more.length) throw new Error('cosmic key openrouter [--clear]; the key is asked for, so that no history holds it');
+    if (got.clear) { await tab.secret('openrouter', ''); io.out('Forgotten.\n'); return; }
+    const key = (await this.held(this.terminal.ask('OpenRouter key (sk-or-…): ', true))).trim();
+    if (!/^sk-or-[\w-]{10,200}$/.test(key)) throw new Error('that is no OpenRouter key; make one at https://openrouter.ai/keys');
+    await tab.secret('openrouter', key);
+    io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Programs here never see it: the page adds it to requests for openrouter.ai.\n`);
+  }
+}
