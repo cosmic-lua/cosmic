@@ -28,6 +28,7 @@
 #include "sqlite3.h"
 #include "testing.h"
 #include "tls.h"
+#include "wait.h"
 
 _Atomic pid_t cosmic_own_pid;
 
@@ -70,8 +71,15 @@ int cosmic_open_syscalls (lua_State *L) {
 int cosmic_sys_epoll_create (lua_State *L) { return cosmic_fail(L, ENOSYS); }
 int cosmic_sys_epoll_closed (lua_State *L) { lua_newtable(L); return 1; }
 int cosmic_sys_epoll_end (lua_State *L) { lua_pushboolean(L, 0); return 1; }
-int cosmic_sys_child_signal_fd (lua_State *L) { lua_pushinteger(L, -1); return 1; }
 int cosmic_sys_child_signal_caught (lua_State *L) { lua_pushboolean(L, 0); return 1; }
+
+/* A guard over signals that never come: it opens, sees none and closes. A
+ * wait on it names a descriptor that is never ready, which no file has. */
+static int guards;
+int cosmic_sys_child_signal_fd (lua_State *L) { lua_pushinteger(L, guards > 0 ? COSMIC_NEVER_READY : -1); return 1; }
+int cosmic_sys_guard_child_signals (lua_State *L) { guards++; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_unguard_child_signals (lua_State *L) { guards -= guards > 0; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_child_signal_read (lua_State *L) { lua_pushinteger(L, 0); return 1; }
 
 /* No file is the running program: it has no path to start it by again. */
 int cosmic_sys_executable (lua_State *L) { return cosmic_fail(L, ENOSYS); }
