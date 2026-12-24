@@ -7,7 +7,7 @@ end
 
 function ProductSetup.build(root: string, product: string, tmp: string): string
   local cosmic = BuildPaths.directory(root) .. "/bin/cosmic"
-  local targets_path = BuildPaths.directory(root) .. "/targets.tsv"
+  local targets_path = BuildPaths.directory(root) .. "/cores.tsv"
   local product_exists = assert(Fs.status(product)).exists
   assert(not product_exists, "product already exists: " .. product)
   for _, required in ipairs({ cosmic, BuildPaths.directory(root) .. "/carried.db", targets_path }) do
@@ -61,8 +61,10 @@ function ProductSetup.build(root: string, product: string, tmp: string): string
     Fixture.copy(BuildPaths.directory(root) .. "/core/" .. target.name .. "/cosmic-core",
       directory .. "/cosmic-core")
     -- The decoder stub the artifact stores beside the core's compressed range.
-    Fixture.copy(BuildPaths.directory(root) .. "/core/" .. target.name .. "/cosmic-unzstd",
-      directory .. "/cosmic-unzstd")
+    if target.launched then
+      Fixture.copy(BuildPaths.directory(root) .. "/core/" .. target.name .. "/cosmic-unzstd",
+        directory .. "/cosmic-unzstd")
+    end
   end
   Fixture.run("product-extract", { cosmic,
     root .. "/test/portable/tool.tl", "product-extract",
@@ -78,7 +80,7 @@ function ProductSetup.build(root: string, product: string, tmp: string): string
     "apps/second", "cosmic.db", "targets.tsv" }
   for _, target in ipairs(targets) do
     names[#names + 1] = "cores/" .. target.name .. "/cosmic-core"
-    names[#names + 1] = "cores/" .. target.name .. "/cosmic-unzstd"
+    if target.launched then names[#names + 1] = "cores/" .. target.name .. "/cosmic-unzstd" end
   end
   local hashes: mut {string} = {}
   for _, name in ipairs(names) do
