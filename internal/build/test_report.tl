@@ -319,8 +319,7 @@ function test_report.nas(nas: {string}, tool?: string): {string}
     local build_dir = Fs.dirname(Fs.dirname(tool or own or ""))
     local database, _ = sys.stat(build_dir .. "/build.db")
     if database ~= nil then
-      lines[#lines + 1] = "  hint: the checked core runs what requires checked: bin/zig build sanitized, then " ..
-        shell_word(build_dir .. "/sanitized/bin/cosmic") .. " test FILE"
+      lines[#lines + 1] = "  hint: the checked core runs what requires checked: cosmic test --checked FILE"
     end
   end
   return lines

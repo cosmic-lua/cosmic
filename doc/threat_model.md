@@ -222,8 +222,8 @@ a fault in any of these breaks a promise above.
   [`doc/crypto.md`] says the core computes itself.
 - **the core's C, and the libraries in it**: Lua, SQLite and the
   parsers. they have the program's full rights. the build checks them
-  for undefined behavior, but no address sanitizer runs
-  ([0005](decisions/0005-memory-safety-lane.md)).
+  for undefined behavior. AddressSanitizer checks them only for the inputs
+  of the weekly fuzz run ([0005](decisions/0005-memory-safety-lane.md)).
 - **the declarations of the C functions** (`internal/cosmic/*.d.tl`).
   the checker takes their types as true. a test holds their names to
   what the core registers, not their signatures
@@ -262,12 +262,13 @@ cosmic test --list internal/build/declared_key_test.tl internal/build/shared_ver
 - **parsers**: more than 250 fuzz properties ([`cosmic.fuzz`]), most of
   them of code that reads untrusted bytes.
   [`.github/workflows/fuzz.yml`] runs them weekly, on a core built with
-  undefined-behavior checks.
+  undefined-behavior checks. it also runs those that reach the core's C
+  on a core built with AddressSanitizer.
 
 the tests that apply a Seatbelt profile run only on macOS, which no
 train tests. CI's daily run holds main to them, on the verdicts that
 stand. a change to the sandbox asks for a macOS run before it lands
-([`doc/contributing.md`]).
+([`doc/landing.md`]).
 
 [`.github/workflows/fuzz.yml`]: ../.github/workflows/fuzz.yml
 [`bin/zig.pin`]: ../bin/zig.pin
@@ -281,9 +282,9 @@ stand. a change to the sandbox asks for a macOS run before it lands
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
-[`doc/contributing.md`]: contributing.md
 [`doc/crypto.md`]: crypto.md
 [`doc/design.md`]: design.md
+[`doc/landing.md`]: landing.md
 [`HeldRun.run`]: ../cosmic/sandbox/held_run.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl

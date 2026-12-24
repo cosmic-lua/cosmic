@@ -34,7 +34,7 @@
 --- `pin` writes bin/vendor-libs.pin from the release of this tree's key:
 --- its `vendor-libs.pin`, once every bundle that names is fetched and
 --- held to its sha256. Run it where a pin bump moves ci/cosmic-driver.pin
---- (doc/contributing.md); where no release holds the key yet, it says so
+--- (doc/landing.md); where no release holds the key yet, it says so
 --- and writes nothing.
 ---
 --- A bundle stands for the tree's own compile where every input of the
@@ -106,7 +106,7 @@ VendorLibs.trees = { "aws-lc", "cares", "lua", "mimalloc", "miniz",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
 
 VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h",
-  "core/darwin-compat/", "core/simd_text.cpp", "core/simd_text.h" }
+  "core/darwin-compat/", "core/shortest.c", "core/shortest.h", "core/simd_text.cpp", "core/simd_text.h" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..
   "aarch64-linux-musl\tLinux\taarch64\n" ..
