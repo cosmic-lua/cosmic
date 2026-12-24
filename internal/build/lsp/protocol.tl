@@ -135,6 +135,24 @@ local record protocol
     definitionProvider: boolean
     completionProvider: CompletionOptions
     documentFormattingProvider?: boolean
+    semanticTokensProvider: SemanticTokensOptions
+  end
+
+  --- What a kind of token is called, by its number from 0.
+  record SemanticTokensLegend
+    tokenTypes: {string}
+    tokenModifiers: {string}
+  end
+
+  record SemanticTokensOptions
+    legend: SemanticTokensLegend
+    full: boolean
+  end
+
+  --- Five numbers for each token: how many lines after the one before it, how many characters after that one's start where
+  --- it is on the same line (else after the line's), its length, its type and its modifiers.
+  record SemanticTokens
+    data: {integer}
   end
 
   record ServerInfo

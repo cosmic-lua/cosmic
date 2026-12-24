@@ -9,6 +9,7 @@
 ---       "notes": {"command": ["/usr/local/bin/notes-mcp", "--dir", "/home/me/notes"],
 ---                 "policy": {"grants": [{"path": "/home/me/notes", "letters": "r"}]}},
 ---       "docs":  {"url": "https://docs.example.com/mcp"},
+---       "player": {"socket": "/run/user/1000/player.sock"},
 ---       "mine":  {"command": ["/home/me/bin/my-server"], "sandbox": "off"}
 ---     }}
 ---
@@ -24,7 +25,12 @@
 --- calls a service with a key needs no key of its own: with `{"credential": "GH_TOKEN", "host": "api.github.com"}` among
 --- its grants it holds a placeholder, and the key goes to that host alone ([`Sandbox.Credential`]). `"sandbox":
 --- "off"` runs it with the agent's rights and its whole environment, the API key too: only for a server the user
---- trusts as the agent itself. A server with a `url` is reached over Streamable HTTP from the agent. A name is
+--- trusts as the agent itself. A server with a `url` is reached over Streamable HTTP from the agent. One with a `socket`
+--- is a program that runs already, and so can offer what it shows and does while a person uses it: the agent connects to
+--- its unix socket, and the two talk as over stdio, one message a line. The program calls
+--- [`McpServer.Instance.serve_stdio`] with each connection it accepts, as both the input and the output, and decides itself
+--- what a call may do. The socket too is absolute, and in no directory the tools may write. The session itself then runs
+--- without a sandbox of its own, and says so; its tools keep theirs. A name is
 --- lower-case letters, digits and `_`, from a letter. `description` says what the server is for, which the model
 --- reads.
 ---
@@ -40,6 +46,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local type Mcp = require("cosmic.mcp")
 local McpClient = require("cosmic.mcp.client")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local PolicyJson = require("cosmic.policy")
 local PlantedLink = require("internal.cosmic.planted_link")
@@ -55,7 +62,10 @@ local record AgentMcp
     command?: {string}
     --- Its endpoint, for a server over Streamable HTTP.
     url?: string
-    --- What it is held to, the default merged with the config's; nil where `sandbox` is off or it has a `url`.
+    --- The unix socket of a program that runs already.
+    socket?: string
+    --- What it is held to, the default merged with the config's; nil where `sandbox` is off or this agent does not start
+    --- it.
     policy?: Sandbox.Policy
     --- What it is for, as the config says.
     description?: string
@@ -92,6 +102,9 @@ end
 --- How long an HTTP request to a server may take.
 local HTTP_TIMEOUT <const> = 120 * 1000000000
 
+--- How long a connection to a server's socket may take.
+local SOCKET_TIMEOUT <const> = Clock.seconds(10)
+
 --- How many bytes of a server's standard error are kept, and how many a failure tells.
 local TAIL <const> = 4096
 local TOLD <const> = 1024
@@ -103,7 +116,7 @@ local function default_policy(): Sandbox.Policy
   return { grants = { { profile = "system" } }, setup = { tmp = true } }
 end
 
-local KEYS <const>: {string: boolean} = { command = true, url = true, policy = true, sandbox = true, description = true }
+local KEYS <const>: {string: boolean} = { command = true, url = true, socket = true, policy = true, sandbox = true, description = true }
 
 --- The server `name` the config's `entry` says, or nil and why it says none.
 local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (nil, Failure)
@@ -126,16 +139,26 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     end
     description = stated_description
   end
-  local command, url = fields["command"], fields["url"]
-  if (command == nil) == (url == nil) then
-    return nil, Failure.new(about .. ": give one of command and url")
+  local command, url, socket = fields["command"], fields["url"], fields["socket"]
+  local ways = 0
+  for _, key in ipairs({ "command", "url", "socket" }) do
+    if fields[key] ~= nil then ways = ways + 1 end
+  end
+  if ways ~= 1 then
+    return nil, Failure.new(about .. ": give one of command, url and socket")
+  end
+  if command == nil and (fields["policy"] ~= nil or fields["sandbox"] ~= nil) then
+    return nil, Failure.new(about .. ": a server that this agent does not start takes no policy and no sandbox")
+  end
+  if socket ~= nil then
+    if not (socket is string) or socket:sub(1, 1) ~= "/" or (socket .. "/"):find("/../", 1, true) ~= nil then
+      return nil, Failure.new(about .. ".socket: want the absolute path of a unix socket")
+    end
+    return { name = name, socket = socket, description = description }
   end
   if url ~= nil then
     if not (url is string) or (url:sub(1, 8) ~= "https://" and url:sub(1, 7) ~= "http://") then
       return nil, Failure.new(about .. ".url: want an http:// or https:// URL")
-    end
-    if fields["policy"] ~= nil or fields["sandbox"] ~= nil then
-      return nil, Failure.new(about .. ": a server at a url runs elsewhere, so it takes no policy and no sandbox")
     end
     return { name = name, url = url, description = description }
   end
@@ -295,6 +318,21 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
   local url = server.url
   if url ~= nil then
     local session = McpClient.http(url, { timeout_ns = HTTP_TIMEOUT })
+    set.sessions[name] = session
+    return session
+  end
+  local socket = server.socket
+  if socket ~= nil then
+    -- Its directory too, for a socket that is not there yet: a tool could put its own there.
+    local planted = tools_wrote(socket, set.written) or tools_wrote(Fs.dirname(socket), set.written)
+    if planted ~= nil then
+      return nil, Failure.new("the MCP server " .. name .. "'s socket " .. socket .. " " .. planted ..
+          ": it is not connected to; name one in a directory the tools do not write")
+    end
+    local conn, why = Net.connect(Net.unix(socket), { timeout_ns = SOCKET_TIMEOUT })
+    if conn == nil then return nil, Failure.within(why, "the MCP server " .. name) end
+    conn:set_timeout(nil)
+    local session = McpClient.stdio(conn, conn)
     set.sessions[name] = session
     return session
   end
@@ -495,7 +533,7 @@ function AgentMcp.listed(set: AgentMcp.Set): Json.Value
     local server = assert(set.servers[name])
     local row: mut {string: Json.Value} = { name = name }
     if server.description ~= nil then row["description"] = server.description end
-    row["reached"] = if server.url ~= nil then "http" elseif server.policy ~= nil then "sandboxed" else "unsandboxed" end
+    row["reached"] = if server.url ~= nil then "http" elseif server.socket ~= nil then "socket" elseif server.policy ~= nil then "sandboxed" else "unsandboxed" end
     out[#out + 1] = row
   end
   return Json.array(out)
