@@ -93,6 +93,10 @@ local function test_shell()
   check("echo ${HOME}/x $1 $", "shell", { "function:echo", "property:${HOME}", "property:$1" })
   check("ls &>out x && rm {a,b} \\\r\n c", "shell", { "function:ls", "operator:&>", "function:rm" })
   check("echo $((1+2)) in; { pwd; }", "shell", { "function:echo", "function:pwd" })
+  check("echo $(( (a+b) * $c || d )) x; A=$((1+2)) ls", "shell", {
+    "function:echo", "property:$c", "property:A", "operator:=", "function:ls" })
+  local named = Highlight.spans("for in in a", "shell")
+  assert(#named == 2 and named[2].offset == 8)
   check("for in in in; do ls; done", "shell", { "keyword:for", "keyword:in", "keyword:do", "function:ls", "keyword:done" })
 end
 
@@ -105,6 +109,7 @@ end
 local function test_markdown_marks_that_touch()
   check(">`a` >\n> > [a](b)", "markdown", { "operator:>", "string:`a`", "operator:> >", "link:[a](b)" })
   check(">quoted\n-x", "markdown", { "operator:>" })
+  check("**a *b*** *a **b*** ***a** b*", "markdown", { "strong:**a *b***", "emphasis:*a **b***", "strong:***a**" })
   check("`a``b` *a **b** c* [x](y", "markdown", { "string:`a``b`", "emphasis:*a **b** c*" })
 end
 

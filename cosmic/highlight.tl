@@ -361,6 +361,8 @@ local function shell(text: string, spans: Spans)
   local command, value = true, false
   -- Whether the `in` of a `for` or a `case` is still to come.
   local before_in = false
+  -- How many brackets of `$((` are open: what is in them is no command.
+  local arithmetic = 0
   while true do
     local first = text:find("[^ \t]", at)
     if first == nil then return end
@@ -368,7 +370,15 @@ local function shell(text: string, spans: Spans)
     local last = first
     local kind: Kind? = nil
     if first > at then value = false end
-    if text:find("^&?[<>]", first) ~= nil then
+    if arithmetic > 0 and c:find("[$'\"\\]") == nil then
+      if c == "(" then
+        arithmetic = arithmetic + 1
+      elseif c == ")" then
+        arithmetic = arithmetic - 1
+      else
+        last = match_end(text, "^[^()$'\"\\]+", first) or first
+      end
+    elseif text:find("^&?[<>]", first) ~= nil then
       last, kind = match_end(text, "^&?[<>&|]+", first) or first, "operator"
     elseif c == "{" and text:find("^%s", first + 1) == nil then
       -- `{a,b}` is a part of a word.
@@ -386,7 +396,8 @@ local function shell(text: string, spans: Spans)
     elseif c == "\\" then
       last = math.min(if text:find("^\r\n", first + 1) ~= nil then first + 2 else first + 1 end, #text)
     elseif text:find("^%$%(%(", first) ~= nil then
-      last, command = first + 2, false
+      last, arithmetic = first + 2, arithmetic + 2
+      command = command and value
     elseif c == "$" then
       last = match_end(text, "^%${[^}\r\n]*}?", first) or match_end(text, "^%$[%w_]+", first) or
         match_end(text, "^%$[?#@*!$-]", first) or first
@@ -409,6 +420,11 @@ local function shell(text: string, spans: Spans)
         kind = "keyword"
         command = SHELL_BEFORE_COMMAND[word] ~= nil
         before_in = word == "for" or word == "case"
+        if before_in then
+          -- What follows is a name, or the word that is looked at, `in` as any other.
+          add(spans, first, last, kind)
+          last, kind = match_end(text, "^[ \t]+[%w_]+", last + 1) or last, nil
+        end
       elseif before_in and word == "in" then
         kind, before_in = "keyword", false
       elseif command then
@@ -435,33 +451,54 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
     if last == nil then missing[close] = true end
     return last
   end
-  --- The last byte of the next run of `mark`'s character that is as long as it.
-  local function closing(mark: string, from: integer): integer?
-    if missing[mark] ~= nil then return nil end
-    local runs = "%" .. mark:sub(1, 1) .. "+"
-    local next_at = from
+  -- The last byte of each run of a mark, in order, by the mark and how long the run is, and how many of those are passed.
+  local ends: mut {string: mut {integer}} = {}
+  local passed: mut {string: integer} = {}
+  local function read_runs(c: string)
+    ends[c] = {}
+    local next_at = 1
     while true do
-      local first, last = line:find(runs, next_at)
-      if first == nil or last == nil then
-        missing[mark] = true
-        return nil
-      end
-      if last - first + 1 == #mark then return last end
+      local first, last = line:find("%" .. c .. "+", next_at)
+      if first == nil or last == nil then return end
+      local key = c .. tostring(last - first + 1)
+      local held = ends[key] or {}
+      held[#held + 1] = last
+      ends[key] = held
       next_at = last + 1
     end
+  end
+  --- The last byte of the next run of `count` of `c`, from `from`, which no later call is before.
+  local function run_after(c: string, count: integer, from: integer): integer?
+    if ends[c] == nil then read_runs(c) end
+    local key = c .. tostring(count)
+    local held = ends[key] or {}
+    local i = (passed[key] or 0) + 1
+    while (held[i] or from) < from do
+      i = i + 1
+    end
+    passed[key] = i - 1
+    return held[i]
+  end
+  --- Where the text that `count` of `c` opens is closed: by as many, or where emphasis ends with strong text, by the
+  --- three that end both.
+  local function closing(c: string, count: integer, from: integer): integer?
+    local own = run_after(c, count, from)
+    if c == "`" or count > 3 then return own end
+    if count == 3 then return own or run_after(c, 2, from) end
+    local both = run_after(c, 3, from)
+    return if own ~= nil and both ~= nil then math.min(own, both) else own or both end
   end
   while true do
     local first = line:find("[`*_%[<\\]", at)
     if first == nil then return end
     local c = line:sub(first, first)
     local run = match_end(line, if c == "`" then "^`+" elseif c == "*" then "^%*+" else "^_+" end, first) or first
-    local mark = line:sub(first, run)
     local last: integer? = nil
     local kind: Kind = "string"
     if c == "\\" then
       run = first + 1
     elseif c == "`" then
-      last = closing(mark, run + 1)
+      last = closing(c, run - first + 1, run + 1)
     elseif c == "[" then
       -- Where no `)` is left there is no link, whatever `](` there is.
       local words_end = if missing[")"] == nil then closed("](", first + 1) else nil end
@@ -470,7 +507,7 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
       if line:find("^<https?://", first) ~= nil then last, kind = closed(">", first + 1), "link" end
     elseif line:find("^%S", run + 1) ~= nil and (c == "*" or first == 1 or line:find("^%w", first - 1) == nil) then
       -- An underscore in a word is a part of it.
-      last, kind = closing(mark, run + 1), if #mark == 1 then "emphasis" else "strong" end
+      last, kind = closing(c, run - first + 1, run + 1), if run == first then "emphasis" else "strong" end
     end
     if last ~= nil then
       add(spans, base + first, base + last, kind)

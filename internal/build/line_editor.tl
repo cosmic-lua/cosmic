@@ -19,14 +19,15 @@ local LAST <const> = "[^\128-\191][\128-\191]*$"
 --- How many lines a history keeps.
 local KEPT <const> = 1000
 
---- The emoji below U+1F300 that take two columns, each run as its first and its last.
+--- The characters between U+231A and U+1F265 that are no letters and take two columns, each run as its first and its last.
 local WIDE <const>: {{integer}} = {
   { 0x231A, 0x231B }, { 0x23E9, 0x23EC }, { 0x23F0, 0x23F0 }, { 0x23F3, 0x23F3 }, { 0x25FD, 0x25FE }, { 0x2614, 0x2615 },
   { 0x2648, 0x2653 }, { 0x267F, 0x267F }, { 0x2693, 0x2693 }, { 0x26A1, 0x26A1 }, { 0x26AA, 0x26AB }, { 0x26BD, 0x26BE },
   { 0x26C4, 0x26C5 }, { 0x26CE, 0x26CE }, { 0x26D4, 0x26D4 }, { 0x26EA, 0x26EA }, { 0x26F2, 0x26F3 }, { 0x26F5, 0x26F5 },
   { 0x26FA, 0x26FA }, { 0x26FD, 0x26FD }, { 0x2705, 0x2705 }, { 0x270A, 0x270B }, { 0x2728, 0x2728 }, { 0x274C, 0x274C },
   { 0x274E, 0x274E }, { 0x2753, 0x2755 }, { 0x2757, 0x2757 }, { 0x2795, 0x2797 }, { 0x27B0, 0x27B0 }, { 0x27BF, 0x27BF },
-  { 0x2B1B, 0x2B1C }, { 0x2B50, 0x2B50 }, { 0x2B55, 0x2B55 },
+  { 0x2B1B, 0x2B1C }, { 0x2B50, 0x2B50 }, { 0x2B55, 0x2B55 }, { 0x1F004, 0x1F004 }, { 0x1F0CF, 0x1F0CF },
+  { 0x1F18E, 0x1F18E }, { 0x1F191, 0x1F19A }, { 0x1F200, 0x1F265 },
 }
 
 --- How many columns the code point `c` takes: 0 for a mark on the one before it, 2 for one of East Asia or an emoji. An
@@ -38,7 +39,7 @@ local function cells_of(c: integer): integer
       (c >= 0x1F3FB and c <= 0x1F3FF) then
     return 0
   end
-  if c >= 0x231A and c <= 0x2B55 then
+  if (c >= 0x231A and c <= 0x2B55) or (c >= 0x1F004 and c <= 0x1F265) then
     for _, run in ipairs(WIDE) do
       if c >= (run[1] or 0) and c <= (run[2] or 0) then return 2 end
     end
@@ -157,7 +158,8 @@ local class Line
             return "more"
           end
           -- Alt and a key, which does nothing, or Escape before a key that has its own meaning.
-          at = at + (if keys:find("^[ -~]", at + 1) ~= nil then 2 else 1 end)
+          local broken = keys:match("^\27%[[0-?]*[ -/]*", at)
+          at = at + (if broken ~= nil then #broken elseif keys:find("^[ -~]", at + 1) ~= nil then 2 else 1 end)
           continue
         end
         key = escape
@@ -172,9 +174,9 @@ local class Line
           at = at + 1
           continue
         end
-        -- Pasted text may hold what a terminal obeys, or shows as nothing. The joiner of an emoji is no such one.
+        -- Pasted text may hold what a terminal obeys, or shows as nothing. The joiners of emoji and of words are no such ones.
         local code = utf8.codepoint(key)
-        if code ~= nil and code ~= 0x200D and TerminalText.spoofing(code) then
+        if code ~= nil and code ~= 0x200C and code ~= 0x200D and TerminalText.spoofing(code) then
           at = at + #key
           continue
         end
@@ -275,7 +277,7 @@ end
 
 function LineEditor.read(input: integer, output: integer, prompt: string, paint: LineEditor.Paint,
                          history: LineEditor.History): (LineEditor.Answer) | (nil, Failure)
-  -- A signal that would end the program waits until the terminal is as it was.
+  -- SIGHUP, SIGINT and SIGTERM wait until the terminal is as it was.
   local guard, unheld = Signal.guard()
   if guard == nil then return nil, unheld end
   local _held <close> = guard
@@ -286,8 +288,8 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
   local _ <close> = Defer.new(function() local _, _ = sys.tcsetattr(input, saved) end)
   local state = LineEditor.new(prompt, paint, history)
   -- What was printed before may have left its last line with no end, which the first drawing would clear: these spaces go
-  -- on to the next row then, and stay in this one where it is empty.
-  local begun, broken = put(output, (" "):rep(columns_of(output) - 1) .. "\r")
+  -- on to the next row then, and fill this one where it is empty.
+  local begun, broken = put(output, (" "):rep(columns_of(output)) .. "\r")
   if begun == nil then return nil, broken end
   while true do
     local outcome = state:take(history.ahead)

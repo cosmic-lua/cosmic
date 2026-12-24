@@ -54,6 +54,8 @@ local function test_a_line_ends()
   ends("a\3b", "interrupted", "b")
   ends("a\27\3b", "interrupted", "b")
   ends("a\27\rb", "line", "b")
+  local cut = new()
+  assert(cut:take("a\27[1;\rb") == "line" and cut.left == "a", cut.left)
   ends("\4", "end", "")
   ends("a\4", "more", "")
 end

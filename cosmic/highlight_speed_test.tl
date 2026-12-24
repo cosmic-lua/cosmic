@@ -34,15 +34,28 @@ local function test_markdown_is_read_in_linear_work()
   check("markdown", { "[", "[a](", "*a ", "_a `", "``a`", "```\n", "~~~~\n```\n", "```md\n", "`a``" })
 end
 
-local function test_a_link_that_never_closes_is_read_in_linear_work()
-  local function brackets(count: integer): string return ("["):rep(count) .. "](" end
-  local small, large = brackets(16000), brackets(64000)
+--- Holds the work on `large`, Markdown of four times the length of `small`, to its length.
+local function check_two(small: string, large: string)
   local ok, why = CpuTime.within(function()
     local _ = Highlight.spans(small, "markdown")
   end, function()
     local _ = Highlight.spans(large, "markdown")
   end, 9)
   assert(ok, why)
+end
+
+local function test_a_mark_that_never_closes_is_read_in_linear_work()
+  local function brackets(count: integer): string return ("["):rep(count) .. "](" end
+  check_two(brackets(16000), brackets(64000))
+  -- Runs of a mark that are all of another length, so that none closes another.
+  local function runs(count: integer): string
+    local out: mut {string} = {}
+    for i = 1, count do
+      out[i] = ("*"):rep(i + 3)
+    end
+    return table.concat(out, "a")
+  end
+  check_two(runs(200), runs(400))
 end
 
 local function test_teal_is_read_in_linear_work()
