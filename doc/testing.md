@@ -1172,7 +1172,7 @@ the full contract.
   cores skip it.
 - The suites of CI that gate a merge draw `FUZZ_ITERS=300` inputs of
   `FUZZ_SEED=1` for each property, on the release core. The checked core's
-  draw none. Give a property whose 300 inputs take over 3 seconds a `cost`:
+  and the type-checked runs (`--check-types`) draw none. Give a property whose 300 inputs take over 3 seconds a `cost`:
   it then draws 300 divided by the cost, though not fewer than 64. The
   weekly `fuzz.yml` runs `cosmic test --fuzz-deep` on the checked core
   with a seed of its own. A failure is a red run whose summary lists it.

@@ -46,7 +46,7 @@ local function fuzz_numeric_hosts_match_the_strict_syntax_before_binding(): Fuzz
         Fuzz.label("bound")
       else
         -- macOS gives its loopback interface 127.0.0.1 alone: the kernel's word for another says that the syntax was taken.
-        if expected and host ~= "127.0.0.1" and why.kind == "system" and
+        if expected and host ~= "127.0.0.1" and assert(sys.uname()).sysname ~= "Linux" and why.kind == "system" and
             sys.errno_name(why.errno) == "EADDRNOTAVAIL" then
           return true, ""
         end

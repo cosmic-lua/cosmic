@@ -340,7 +340,7 @@ local gating_iters <const> = "300"
 --- suite's file ([`suite_verdicts`]), so that where `env` names one the two hand their workers the same variables.
 --- Both draw `gating_iters` inputs for each fuzz property, those of one seed, so that a check that gates a change gives
 --- the same verdict on every run. The search for a rare fault, with a seed of its own, is fuzz.yml's each week, where a
---- find blocks nobody's merge. The checked runs, about 3 times slower, draw none.
+--- find blocks nobody's merge. The checked core's suite and the type-checked runs, which are slower, draw none.
 function Orchestration.suite_env(name: string, work: string, env: {string:string}): {string:string}
   assert(name == "local" or name == "portable", "suite_env: no gating suite " .. name)
   local out: mut {string:string} = {
