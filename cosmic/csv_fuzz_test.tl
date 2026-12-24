@@ -34,8 +34,8 @@ local FIELDS <const> = { "", "a", "1", " ", "a b", ",", "\t", ";", '"', '""', 'a
 --- the core's scans read at once.
 local function field(src: Fuzz.Source): string
   local kind = src:int(0, 31)
-  if kind == 31 then return Fuzz.bytes(src, 80) end
   if kind < 8 then return Fuzz.bytes(src, 6) end
+  if kind == 31 then return Fuzz.bytes(src, 80) end
   return Fuzz.pick(src, FIELDS)
 end
 
