@@ -706,8 +706,8 @@ local function run_child(argv: {string}, opts: Child.Options, guard?: Signal.Gua
 end
 
 --- [`HeldRun.run`], its failure in words, as [`verb.Io`]'s `run` gives it, without its own prefix.
-local function held_run(argv: {string}, opts: Child.Options, guard?: Signal.Guard, passes?: boolean): Child.Result?, string
-  local result, why = HeldRun.run(argv, opts, nil, guard, passes)
+local function held_run(argv: {string}, opts: Child.Options, signals?: HeldRun.Signals): Child.Result?, string
+  local result, why = HeldRun.run(argv, opts, nil, signals)
   if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
   return result, ""
 end
@@ -733,9 +733,9 @@ local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guar
     local _ <close> = Defer.new(function()
       if own ~= nil then local _, _ = own:close() end
     end)
-    return held_run(argv, opts, guard or own)
+    return held_run(argv, opts, { caller = guard or own })
   end
-  return held_run(argv, opts, guard, true)
+  return held_run(argv, opts, { caller = guard, passes = true })
 end
 
 --- Whether a program under `policy` that [`run_here`] ran decided what each signal it was sent meant, so that none ends

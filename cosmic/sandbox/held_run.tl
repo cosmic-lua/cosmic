@@ -50,6 +50,13 @@ local sys = require("cosmic.sys")
 local process = require("internal.cosmic.process")
 
 local record HeldRun
+  --- How a run takes the signals that a guard of its caller's catches ([`HeldRun.run`]).
+  record Signals
+    --- The guard; with none, the run opens one of its own.
+    caller?: Signal.Guard
+    --- Whether a signal that comes as the program runs is passed on to it, rather than ending it, with no terminal too.
+    passes?: boolean
+  end
 end
 
 --- The longest a run with no terminal goes without a look for its program's end and a signal to pass on. It looks more
@@ -432,12 +439,13 @@ end
 --- `questions` are put to the person at the terminal meanwhile ([`TermRelay.Questions`]), where standard input is
 --- one: `start`'s `ask_connect` may wait for an answer.
 ---
---- With `caller`, a guard of the caller's, a signal it has caught, before the start included, ends the child, or the
---- copying of its output once it has ended, gives a Failure of kind "cancelled", and stays the guard's to tell. On a
---- terminal, or with `passes`, that is so only of a signal from before the start or after the program's end: one that
---- comes as it runs is passed on, as with no guard, and `caller` has seen it too.
+--- With a `caller` of `by` ([`HeldRun.Signals`]), a guard of the caller's, a signal it has caught, before the start
+--- included, ends the child, or the copying of its output once it has ended, gives a Failure of kind "cancelled", and
+--- stays the guard's to tell. On a terminal, or with `passes`, that is so only of a signal from before the start or
+--- after the program's end: one that comes as it runs is passed on, as with no guard, and `caller` has seen it too.
 function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay.Questions,
-                     caller?: Signal.Guard, passes?: boolean): (Child.Result) | (nil, Failure)
+                     by?: HeldRun.Signals): (Child.Result) | (nil, Failure)
+  local caller = if by ~= nil then by.caller else nil end
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
@@ -495,7 +503,7 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
   end
   -- A process with no descriptor left for a guard runs without one.
   local guard: Signal.Guard? = nil
-  if caller == nil or passes == true then
+  if caller == nil or (by ~= nil and by.passes == true) then
     local opened, _ = Signal.guard()
     guard = opened
   end
