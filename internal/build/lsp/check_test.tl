@@ -158,10 +158,18 @@ local function test_cosmics_own_tree_is_held_by_its_markers()
   local wrong = 'local n: integer = "a"'
   assert(told("internal/build/one.tl", wrong .. " -- checked: not_assignable\nprint(n)\n") == "")
   assert(told("internal/build/one.tl", wrong .. "\nprint(n)\n"):find("not_assignable", 1, true) ~= nil)
+  -- A marker that holds nothing is told, at the marker, whatever else the document is told.
+  local idle = "print(1) -- checked: not_assignable\n"
+  local stale = only(nth(served(root, { initialize(root), open(root, "internal/build/one.tl", idle) }, nil, built), 1))
+  assert(stale.message:find("its marker holds 1 finding of not_assignable", 1, true) == 1, stale.message)
+  assert(edge(stale, "start").character == 9 and edge(stale, "end").character == #idle - 1, stale.message)
+  local both = told("internal/build/one.tl", idle .. wrong .. "\nprint(n)\n")
+  assert(both:find("its marker holds", 1, true) ~= nil and both:find("(not_assignable)", 1, true) ~= nil, both)
   local outside = project()
   local marked = only(nth(served(outside, { initialize(outside),
     open(outside, "one.tl", wrong .. " -- checked: not_assignable\nprint(n)\n") }), 1))
   assert(marked.code == "not_assignable", marked.message)
+  assert(#nth(served(outside, { initialize(outside), open(outside, "one.tl", idle) }), 1) == 0)
   assert(told("internal/build/one.tl", 'local h = require("cosmic.held")\nprint(h)\n') == "")
   local bare = told("internal/build/one.tl", 'local h = require("cosmic.bare")\nprint(h)\n')
   assert(bare:find("cosmic.bare is refused (cosmic/bare.tl:2:", 1, true) == 1, bare)

@@ -772,6 +772,20 @@ local function test_a_guide_s_uses_are_at_its_own_lines(tmp: string)
   assert(db:close())
 end
 
+--- No use of a template is past its last line, where the module made of it ends.
+local function test_a_template_s_uses_are_at_its_own_lines(tmp: string)
+  local db = fixture.compiled(tmp, {
+    ["data.tl"] = "local record Data\n  record Page\n    title: string\n  end\nend\nreturn Data\n",
+    ["ended.tmpl"] = "{{type Page from data}}{{mode text}}\n<p>{{.title}}</p>\n",
+    ["open.tmpl"] = "{{type Page from data}}{{mode text}}\n<p>{{.title}}</p>",
+  })
+  for _, from in ipairs({ "ended", "open" }) do
+    local row = assert(db:one("SELECT max(line) FROM uses WHERE from_module = ?1 AND module = 'data'", { { text = from } }))
+    assert(row:integer(1) == 2, from .. ": " .. tostring(row:integer(1)))
+  end
+  assert(db:close())
+end
+
 --- A module's edge to a name the plan does not ship, a declaration with
 --- no implementation, is kept for the checker in `decl_imports` and
 --- left out of `imports`, which the program's closures are made of.

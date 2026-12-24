@@ -1,5 +1,5 @@
 /* The C of core/chunks.wuffs, which core/chunks.c includes: do not edit it;
- * `bin/cosmic internal/build/write_wuffs_parsers.tl` writes it again.
+ * `bin/wuffs-parsers` writes it again.
  * wuffs-c 0.4.0-alpha.13
  * sha256 e4c221bed4dd2ac039b7e69756f4ecb90c1755bb57308f3053e06c5f1c49f4e8 */
 

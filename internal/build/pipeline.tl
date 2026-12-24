@@ -288,8 +288,9 @@ local record Pipeline
   --- checked and judged as it is there, and it is neither retired nor written as bytecode (nor are its record-field uses read), so the caller may put
   --- another text in its place ([`Driver.Build.replace`]) and ask again. The calls of [`Shape.record_of`] are resolved by the caller. The
   --- types the checker kept of the module are let go once read. It returns the lines that refuse the module, each with
-  --- what it tells: none where [`Pipeline.generate`] would write it.
-  review: function(m: Module, built: Built, hints?: ErrorRender.Hints): {Driver.Told}
+  --- what it tells: none where [`Pipeline.generate`] would write it. The markers that hold more than their lines have, which
+  --- a compile keeps, go in `stale`.
+  review: function(m: Module, built: Built, hints?: ErrorRender.Hints, stale?: mut {Ceilings.Spot}): {Driver.Told}
 
   --- What [`Pipeline.generate`] would refuse the module `m` for, "" where it would write it: `m` is checked and judged as
   --- a compile does and nothing of it is written, for a module that cannot be built because it requires a refused one
@@ -798,9 +799,10 @@ end
 
 --- [`Pipeline.generate`]'s work. With `kept` the build is one the caller keeps across modules ([`Pipeline.review`]): the
 --- calls of [`Shape.record_of`] are resolved already, and the module is checked and not written as bytecode. With `examined`
---- ([`Pipeline.examine`]) the module is read as a compile reads it, and not written as bytecode either.
+--- ([`Pipeline.examine`]) the module is read as a compile reads it, and not written as bytecode either. The markers that hold
+--- more than their lines have go in `spots`, where it is given, though the module is refused.
 local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, judged?: boolean, hints?: ErrorRender.Hints,
-                            kept?: boolean, examined?: boolean): Plans.Generated?, Refused
+                            kept?: boolean, examined?: boolean, spots?: mut {Ceilings.Spot}): Plans.Generated?, Refused
   local build = built.build
   local named = m.path
   local unwritten = kept == true or examined == true
@@ -822,7 +824,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     return nil, plainly(m, m.file .. ": the new checker's build has no module " .. m.path)
   end
   local told: mut {Driver.Told} = {}
-  local stale: mut {Ceilings.Spot} = {}
+  local stale: mut {Ceilings.Spot} = spots or {}
   -- What a broken text is held for is its syntax errors: a pin counts the errors of a translation that does not parse, and
   -- there is no syntax tree to write Lua from.
   for _, line in ipairs(build:held(result, built.project ~= true, nil, stale)) do
@@ -1026,10 +1028,11 @@ function Pipeline.forget(built: Pipeline.Built)
   TreeProgram.collect_grown()
 end
 
-function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints): {Driver.Told}
+function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints,
+                         stale?: mut {Ceilings.Spot}): {Driver.Told}
   -- The collector is generational for the life of a session, as it is for a compile: see [`Pipeline.generate`].
   collectgarbage("generational")
-  local _, refused = generated_of(m, built, false, true, hints, true)
+  local _, refused = generated_of(m, built, false, true, hints, true, false, stale)
   return refused.told
 end
 

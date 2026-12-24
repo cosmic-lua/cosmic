@@ -45,7 +45,7 @@ bytes become few Lua values.
   values. Limits, and what a failure means, stay in Teal.
 
 After an edit of a `.wuffs` file, run
-`bin/cosmic internal/build/write_wuffs_parsers.tl` with Go on `PATH`, and
+[`bin/wuffs-parsers`] with Go on `PATH`, and
 commit both files. A build needs no Go.
 [`internal/build/wuffs_parsers_test.tl`] fails where the header was made
 from another text, and CI where it is not what the
@@ -121,3 +121,5 @@ A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 [`internal/build/wuffs_parsers_test.tl`]: ../internal/build/wuffs_parsers_test.tl
 [`internal/build/c_functions.tl`]: ../internal/build/c_functions.tl
 [Wuffs]: https://github.com/google/wuffs
+
+[`bin/wuffs-parsers`]: ../bin/wuffs-parsers

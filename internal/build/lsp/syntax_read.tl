@@ -3,9 +3,11 @@
 --- checker's syntax tree.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
+local Ceilings = require("internal.build.ceilings")
 local ErrorRender = require("internal.build.error_render")
 local Globals = require("internal.build.syntax_globals")
 local Lexer = require("lang.lexer")
+local Markers = require("internal.build.markers")
 local Node = require("internal.build.syntax_node")
 local Pipeline = require("internal.build.pipeline")
 local Sqlite = require("cosmic.sqlite")
@@ -187,7 +189,7 @@ end
 --- The refusals `told` tells, one each. One of the checker's is at the place the checker gave it, with the span at fault, the
 --- second place, and whether it is a warning or a hint; any other is where its words place it ([`plan.refusal_of`]). A line
 --- that counts errors is left out: a list of the errors in an editor, each at its place, has no use for it.
-function syntax_read.refusals_of(told: {Driver.Told}): {Refusal}
+function syntax_read.refusals_of(told: {Driver.Told}): mut {Refusal}
   local out: mut {Refusal} = {}
   for _, line in ipairs(told) do
     local problem = line.problem
@@ -206,16 +208,45 @@ function syntax_read.refusals_of(told: {Driver.Told}): {Refusal}
   return out
 end
 
+--- Adds to `refusals` each marker of `text`, the file `file`, that `stale` says holds more than its line has, over the whole
+--- comment. A marker that is new since the merge base with main and holds a finding is told by `cosmic check` alone, which
+--- reads the base from git ([`internal.build.ceilings_base`]).
+local function add_stale(refusals: mut {Refusal}, file: string, text: string, stale: {Ceilings.Spot})
+  if #stale == 0 then return end
+  local marks = Markers.read(text, file).marks
+  for _, spot in ipairs(stale) do
+    for _, mark in ipairs(marks) do
+      local holds = false
+      for _, segment in ipairs(mark.segments) do
+        if segment.stage == spot.stage and segment.counts[spot.code] ~= nil then holds = true end
+      end
+      if holds and mark.line == spot.line then
+        local said = Ceilings.stale_said(spot)
+        refusals[#refusals + 1] = { line = mark.at, column = 1, message = said, offset = mark.first,
+          length = mark.last - mark.first + 1 }
+        break
+      end
+    end
+  end
+end
+
 --- What the new checker refuses of the module `compiled` in the program of `pipeline` that a session holds ([`internal.build.lsp.held`]),
 --- whose text is the document's, the calls a build completes completed ([`TreeProgram.splice`]): every error and warning the checker finds and what else the pipeline
 --- refuses ([`Pipeline.review`]: in a module of the discipline its contracts and the calls it judged no rule of, in a
 --- standard-library module its stub, the generator's own refusals), each worded as a build words it. The checker's errors are
 --- refusals here: the new checker words them itself ([`internal.build.error_render`]). A declaration file is checked and
---- written nothing.
+--- written nothing. In cosmic's own tree a marker whose finding is gone is refused too ([`add_stale`]).
 local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Built,
                             hints?: function(): {Sqlite.Handle}, {boolean}): plan.Compiled
+  local stale: mut {Ceilings.Spot} = {}
   if not AnalysisSchema.is_declaration(compiled.kind) then
-    return { refusals = syntax_read.refusals_of(Pipeline.review(compiled, pipeline, hints)) }
+    local told = Pipeline.review(compiled, pipeline, hints, stale)
+    local refusals = syntax_read.refusals_of(told)
+    -- A template's Teal holds no marker of its author's.
+    if compiled.generated ~= true then
+      add_stale(refusals, compiled.file, compiled.source, stale)
+    end
+    return { refusals = refusals }
   end
   local build = pipeline.build
   build:lower({ compiled.path })
@@ -224,7 +255,7 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
     return { refusals = {} }
   end
   local told: mut {Driver.Told} = {}
-  for _, line in ipairs(build:held(outcome, pipeline.project ~= true)) do
+  for _, line in ipairs(build:held(outcome, pipeline.project ~= true, nil, stale)) do
     told[#told + 1] = line
   end
   if not outcome.broken then
@@ -232,7 +263,9 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
       told[#told + 1] = { text = ErrorRender.line(compiled.file, warning), file = compiled.file, problem = warning }
     end
   end
-  return { refusals = syntax_read.refusals_of(told) }
+  local refusals = syntax_read.refusals_of(told)
+  add_stale(refusals, compiled.file, compiled.source, stale)
+  return { refusals = refusals }
 end
 
 --- [`generated_of`] and what the modules `sites` (the document's `require`s) are refused for ([`broken`]), where `listed` says

@@ -8,14 +8,14 @@
 --- compiler is written in. The header's first comment names the version of
 --- the compiler and the digest of the source it was made from:
 --- internal/build/wuffs_parsers_test.tl holds each header to its source by
---- them, and `bin/cosmic internal/build/write_wuffs_parsers.tl` writes them
+--- them, and [`bin/wuffs-parsers`] writes them
 --- again.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local String = require("cosmic.string")
-local c_check = require("internal.build.c")
+local layout = require("internal.build.c.layout")
 
 local record WuffsParsers
   --- The pin of the vendored Wuffs, from the tree's root: its version is the
@@ -64,7 +64,7 @@ end
 function WuffsParsers.opening(name: string, source: string, version: string): string
   return table.concat({
     "/* The C of " .. WuffsParsers.source_path(name) .. ", which core/" .. name .. ".c includes: do not edit it;",
-    " * `bin/cosmic internal/build/write_wuffs_parsers.tl` writes it again.",
+    " * `bin/wuffs-parsers` writes it again.",
     " * wuffs-c " .. version,
     " * sha256 " .. Hash.hex_sha256(source) .. " */",
     "",
@@ -87,7 +87,7 @@ function WuffsParsers.header(name: string, source: string, version: string, made
   if at == nil or stop == nil then
     return nil, Failure.new("wuffs: the C of " .. name .. " does not include wuffs-base.c")
   end
-  local laid, why = c_check.laid_out(WuffsParsers.opening(name, source, version) ..
+  local laid, why = layout.rendered(WuffsParsers.opening(name, source, version) ..
       made:sub(1, at - 1) .. "#include \"wuffs.h\"\n" .. made:sub(stop + 1))
   if laid == nil then return nil, Failure.new("wuffs: the C of " .. name .. ": " .. why) end
   return laid

@@ -2,9 +2,11 @@
 --- (`core/*.wuffs`), as [`internal.build.wuffs_parsers`] says: run after an
 --- edit of one, or a version bump of vendor/wuffs.
 ---
----     bin/cosmic internal/build/write_wuffs_parsers.tl
+---     bin/wuffs-parsers
 ---
---- Run it from the tree's root: the paths are the root's. It needs Go, which
+--- That script runs it on the pinned release, in a project it makes of this
+--- file, what it requires, core/*.wuffs and the pin: a module this requires
+--- anew is named there. The paths are that project's. It needs Go, which
 --- fetches the compiler of vendor/wuffs/PIN's version and holds it to
 --- Go's checksum database.
 
