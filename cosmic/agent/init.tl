@@ -510,7 +510,7 @@ local record Agent
     mut budget?: Budget
 
     --- Adds `text` as the user's, and runs the loop until the model ends
-    --- its turn: true, or false and why. Why is the API's trouble, the
+    --- its turn: true, or nil and why. Why is the API's trouble, the
     --- model's refusal, or that the user stopped it; the conversation
     --- keeps what was said before it. A blank prompt is refused, as the
     --- API refuses it. With `attachments` ([`cosmic.agent.attachment`]:
@@ -522,7 +522,7 @@ local record Agent
     prompt: function(Session, text: string, attachments?: {Attachment.Item}): (true) | (nil, Failure)
     --- Takes the unfinished turn up again, as `prompt` runs one: a
     --- request the run ended in the middle of is sent again. At most 5
-    --- times a turn: false and why after that, or where no turn is
+    --- times a turn: nil and why after that, or where no turn is
     --- unfinished.
     resume: function(Session): (true) | (nil, Failure)
     --- Whether the last turn is unfinished: it did not end (the model
@@ -539,7 +539,7 @@ local record Agent
     --- last word, asking for no reply: the cache keeps it 5 minutes more,
     --- for 0.05x of its input price (0.1x on Haiku), where writing it again costs 1.25x.
     --- Call it while the user is idle, before 5 minutes pass from
-    --- `sent_ns`: true, or false and why. Nothing is sent, and true
+    --- `sent_ns`: true, or nil and why. Nothing is sent, and true
     --- comes back, where `sent_ns` is nil.
     warm: function(Session): (true) | (nil, Failure)
     --- Ends the worker and the MCP servers. The database is the caller's to
@@ -721,7 +721,7 @@ local function begins_anew(message: {string: Json.Value}): boolean
   return false
 end
 
---- Adds `message` to `s`, and keeps it where `s` is kept: false and
+--- Adds `message` to `s`, and keeps it where `s` is kept: nil and
 --- why, and `s` as it was, where it cannot be kept.
 local function add(s: Agent.Session, message: Json.Value): (true) | (nil, Failure)
   local db, id = s.db, s.id
@@ -1430,7 +1430,7 @@ local function keep_request(s: Agent.Session, r: Sessions.Request): (true) | (ni
 end
 
 --- Sends `s`'s conversation as its last request sent it, asking for no
---- reply, and keeps that request: true, or false and why.
+--- reply, and keeps that request: true, or nil and why.
 local function warm(s: Agent.Session): (true) | (nil, Failure)
   if s.sent_ns == nil then return true end
   -- The last request ended at the user's last word: the API takes no

@@ -1942,7 +1942,7 @@ end
 --- --sandbox write ([`Policy.hold_git`]), for the whole run, so its end
 --- can take it away: held by the outermost process alone (not the held
 --- session it starts, nor a worker), and by a bare `policy` too, which
---- prints the cap on it. Nil and "" where none is wanted; nil and why
+--- prints the cap on it. False where none is wanted; nil and why
 --- where its lock cannot be had, or a session has no data directory to
 --- lock in, which refuses the run: a .git made without the lock could be
 --- taken away by another run's end while this one's snippets still need
