@@ -412,10 +412,7 @@ local function request_for(c: Context, command: {string}, timeout: integer,
   -- (internal/build/zig.tl). A candidate uses the zig-cache under
   -- COSMIC_ZIG_CACHE_SEED where CI restored it or ci/run-local keeps it, else keeps its own in
   -- its build directory. zig keys what it
-  -- compiles by its own cache's path too, and CI puts the checkout at a
-  -- path of the commit's own (ci/place_tree.tl), whose build
-  -- directory is new with it, so a cache there would never be reused:
-  -- CI saves the seed's as it stands.
+  -- compiles by its own cache's path too, and CI saves the seed's as it stands.
   if (child_environment["COSMIC_ZIG_CACHE"] or "") == "" then
     local seed = named("COSMIC_ZIG_CACHE_SEED")
     child_environment["COSMIC_ZIG_CACHE"] = if seed then seed .. "/zig-cache" else BuildPaths.directory(c.root, child_environment) .. "/zig-cache" end
@@ -1113,7 +1110,7 @@ local function checked_suite(c: Context, target: string, work: string,
   -- the run that built it (vendor_libs.zig's `debug_dir` and the generated
   -- map's `-g0`). The checked suite's verdicts are keyed by the core's
   -- image, its debug sections left out (internal/build/core_image.tl). A core
-  -- that names the tree root (per commit in CI, place_tree.tl) or the
+  -- that names the tree root or the
   -- map's zig-cache directory (new on every relink) in what it loads,
   -- such as an assert's __FILE__, would move every key each run and
   -- stand on none. These are plain finds over the core already read

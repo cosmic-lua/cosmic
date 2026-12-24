@@ -83,7 +83,7 @@ meta_keys.rows = {
       "tree at \"/tree\" and the path it was built at only through /proc mount info, which no test reads, so " ..
       "nothing a worker does turns on it but whether it is the worker's own root (internal.build.tree's " ..
       "`standing_of`), which \"/tree\" is, and which is kept; a refusal prints it, a path no test can assert on, " ..
-      "since CI places each checkout at a path of its own. An unsandboxed worker sees the real path, and its " ..
+      "since each checkout has a path of its own. An unsandboxed worker sees the real path, and its " ..
       "key holds where the tree is. ci.artifact_row and eval.artifact_row set or remove it in a copy of an " ..
       "artifact, as CI and the eval place one",
   },

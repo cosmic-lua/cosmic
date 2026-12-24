@@ -198,9 +198,8 @@ end
 --- runs from any working directory, and its build root has a path: one
 --- found in the working directory has none in zig 0.17's own library
 --- (compiler/Maker.zig's `findBuildRoot`), whose cache then keys every
---- file of the tree by its absolute path, and a checkout elsewhere (CI's
---- Linux legs move the tree with every commit) compiles the vendored
---- libraries again. patch/zig-lib/05 fixes that for a bare `zig build`;
+--- file of the tree by its absolute path, and a checkout elsewhere
+--- compiles the vendored libraries again. patch/zig-lib/05 fixes that for a bare `zig build`;
 --- this keeps it fixed where zig runs without that library (`COSMIC_ZIG`,
 --- a `ZIG_LIB_DIR` of the caller's).
 function Zig.build_args(root: string, project: string, output: string,

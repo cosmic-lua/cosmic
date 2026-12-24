@@ -466,8 +466,7 @@
           env: {GH_TOKEN: "${{ github.token }}", CHANGED: "${{ steps.changed.outputs.paths }}"},
           run: "if [ -z \"$CHANGED\" ] || grep -qx ci/cosmic-driver.pin \"$CHANGED\"; then cosmic-ci github-reach; fi",
         },
-        # To a path of this commit's and leg's own, so a test that turns
-        # on the tree's path fails some run (driver.tl place-tree). After
+        # To a path that holds a space (.github/scripts/place-tree.sh). After
         # every hashFiles, which reads the checkout.
         # TODO: move it on the macOS leg alone once no Linux step runs a
         # test unsandboxed: the tree's own suites and "check the pinned CI
@@ -476,8 +475,8 @@
         # `Orchestration.fixture`) see it at its path; the macOS leg has
         # no sandbox at all.
         {
-          name: "move the tree to a path of its own",
-          run: "cosmic-ci place-tree",
+          name: "move the tree to a path with a space",
+          run: "sh ../.github/scripts/place-tree.sh",
         },
         # `product` and a checked suite's job build the checked core's tool in
         # the same build, which stages the tree once.
@@ -748,13 +747,10 @@
           },
         },
         # Whatever failed (a failing verdict takes a passing one out),
-        # where the rows differ from the entry restored. Not the macOS
-        # leg's weekly run: its keys hold the tree's path, which that run
-        # chooses by the commit (driver.tl place-tree), so its rows would
-        # match no other run.
+        # where the rows differ from the entry restored.
         {
           name: "save test verdicts",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && !(github.event_name == 'push' && endsWith(steps.verdicts.outputs.matched-key, github.sha)) && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event_name == 'push' && endsWith(steps.verdicts.outputs.matched-key, github.sha)) && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
@@ -938,12 +934,11 @@
             "restore-keys": "compiles-linux-x86_64-\n",
           },
         },
-        # To a path of this commit's and leg's own, so a test that turns
-        # on the tree's path fails some run (driver.tl place-tree). After
+        # To a path that holds a space (.github/scripts/place-tree.sh). After
         # every hashFiles, which reads the checkout.
         {
-          name: "move the tree to a path of its own",
-          run: "cosmic-ci place-tree",
+          name: "move the tree to a path with a space",
+          run: "sh ../.github/scripts/place-tree.sh",
         },
         {
           name: "build release Cosmic",
@@ -1008,13 +1003,10 @@
           },
         },
         # Whatever failed (a failing verdict takes a passing one out),
-        # where the rows differ from the entry restored. Not the macOS
-        # leg's scheduled runs: its keys hold the tree's path, which such a
-        # run chooses by the commit (driver.tl place-tree), so its rows
-        # would match no other run.
+        # where the rows differ from the entry restored.
         {
           name: "save test verdicts",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event_name == 'schedule' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",

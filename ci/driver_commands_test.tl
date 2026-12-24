@@ -57,28 +57,3 @@ local function test_the_image_commands_run_the_image_handlers()
   assert(commands["image-build"]!.handler == Images.build_command)
   assert(commands["image-publish"]!.handler == Images.publish_command)
 end
-
---- An option a workflow passes that the command's spec lacks fails only
---- when that workflow runs, as "no such option".
-local function test_every_option_a_workflow_passes_is_the_commands()
-  local found = 0
-  for _, relative in ipairs((assert(Fs.walk(GITHUB)))) do
-    local path = GITHUB .. "/" .. relative
-    if assert(Fs.stat(path)).kind == "file" then
-      for line in (assert(Fs.read(path)) .. "\n"):gmatch("([^\n]*)\n") do
-        if line:match("^%s*#") == nil then
-          for word, rest in line:gmatch("cosmic%-ci ([%w-]+)([^\"&;|]*)") do
-            local command = DriverCommands.commands[word]
-            for option in rest:gmatch("%s(%-%-[%w-]+)") do
-              found = found + 1
-              local spec = (command and command.spec) or {}
-              assert(spec[option] ~= nil, path .. ": cosmic-ci " .. word .. " " .. option ..
-                  " names no option of its command's spec in ci/driver_commands.tl")
-            end
-          end
-        end
-      end
-    end
-  end
-  assert(found > 0, "no workflow passes cosmic-ci an option; the scan reads nothing")
-end

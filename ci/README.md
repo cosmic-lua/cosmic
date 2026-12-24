@@ -322,7 +322,6 @@ ci.yml, with its leg actions, runs:
 - `leg-host-id`: [`ci/host_id.tl`]
 - `changed-paths`: [`ci/changed_paths.tl`]
 - `jobs`: [`ci/jobs.tl`], over [`ci/train_suites.tl`]
-- `place-tree`: [`ci/place_tree.tl`]
 - `unentered-join`: [`ci/unentered.tl`]
 
 The other workflows, by job, run:
@@ -489,14 +488,12 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   some hours behind main (`prerelease-next`). The daily run and a manual run stand on the
   verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); a push
   keeps no row of the portable suite, so that suite runs nearly whole.
-  macOS's leg and the checked suites stand on the last daily run's. Sunday's,
+  macOS's leg and the checked suites stand on the last scheduled run's. Sunday's,
   the weekly run, stands on none, runs the fixed-point regression on every leg, and
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
-  keys its verdicts by the tree's path, which stays the leg's own in a
-  run that stands on verdicts and moves with the commit in the weekly run
-  (`driver.tl place-tree`), so its daily run saves verdicts and its
-  weekly run, which saves none, catches a test that turns on the path.
+  keys its verdicts by the tree's path, which is the same in each run
+  (`.github/scripts/place-tree.sh`).
 
 Each job is a plain sequence of steps on one runner, and none waits on
 another but the gate and, on main's push, the suites on `carry`. main's
@@ -516,7 +513,7 @@ outputs too, and `carry-core` saves them under main's own hashes as `train-…`,
 which pull requests and trains restore until main's linux-x86_64 suite has built and
 saved its own, on nothing; main restores none of them. A pull request or a
 train stands on what main's last push saved, and a
-train's checked shares on what the last daily run saved. A row stands
+train's checked shares on what the last scheduled run saved. A row stands
 only for a test whose key is the same, so a cache decides how many tests
 stand, never whether one is right.
 
@@ -721,7 +718,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/jobs.tl`]: jobs.tl
 [`ci/launch.tl`]: launch.tl
 [`ci/orchestration.tl`]: orchestration.tl
-[`ci/place_tree.tl`]: place_tree.tl
 [`ci/prerelease.tl`]: prerelease.tl
 [`ci/prerelease_next.tl`]: prerelease_next.tl
 [`ci/probe_branches.tl`]: probe_branches.tl

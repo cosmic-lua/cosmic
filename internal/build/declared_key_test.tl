@@ -1257,7 +1257,7 @@ local function test_a_program_is_keyed_by_what_it_runs_as(tmp: string)
   assert(select(2, keys()) ~= other, "a file of o/bin's contents left the key")
 end
 
---- The path a tool was built at is no part of what it runs as: CI places each commit's checkout at a path of its
+--- The path a tool was built at is no part of what it runs as: each checkout is at a path of its
 --- own, and a sandboxed worker sees the tree at /tree, never that path. The exception is "/tree" itself, the one
 --- value a worker's own root can equal (internal.build.tree's `standing_of`), which the key keeps.
 local function test_a_program_built_at_another_path_keys_the_same(tmp: string)
