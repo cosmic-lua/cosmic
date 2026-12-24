@@ -53,12 +53,15 @@
 #define START_HERE 256
 /* The most runs of start bytes a search tests a vector at a time. */
 #define RANGES_MAX 4
-/* The most ranges of characters a compile adds to its sets. A Unicode
- * property adds hundreds or thousands (`\pL` about 1,900, twice over), and
- * its time and memory go with them, so a pattern that names thousands is
- * refused here rather than taking seconds and a gigabyte to build. A compile
- * within it takes a few hundred milliseconds at most. */
-#define RANGES_ADDED_MAX (1u << 20)
+/* The most steps a compile takes to build its sets: one for each range of
+ * characters added to a set, and one for each letter looked up to fold its
+ * case. A Unicode property adds hundreds or thousands of ranges (`\pL` about
+ * 1,900, twice over), and under `i` a wide class such as `\D` holds some
+ * 2,800 letters with another case. The time and memory go with them, so a
+ * pattern of thousands is refused here rather than taking seconds and a
+ * gigabyte to build. A compile within it takes a few hundred milliseconds at
+ * most. */
+#define SET_STEPS_MAX (1u << 20)
 /* The most instructions of a program that is tried for a table of its one
  * way (see struct edge), the most edges a state of one has, and the most
  * SAVEs and ASSERTs on an edge. */
@@ -349,8 +352,8 @@ struct compiler {
   size_t nedges, edge_capacity;
   struct inst *path;
   size_t npath, path_capacity;
-  /* The ranges added to sets so far, which RANGES_ADDED_MAX bounds. */
-  size_t ranges_added;
+  /* The steps taken to build sets so far, which SET_STEPS_MAX bounds. */
+  size_t set_steps;
   struct start start;
   const char *error;
   size_t error_at;
@@ -411,10 +414,14 @@ static void release_compiler (void *resource) {
 
 /* ---- sets of characters ---- */
 
+/* Counts one step of building a set, and refuses the pattern past the most. */
+static bool set_step (struct compiler *c) {
+  if (++c->set_steps <= SET_STEPS_MAX) return true;
+  return refuse(c, c->pos, "the pattern's classes are too large: use fewer Unicode properties, or fewer classes under i");
+}
+
 static bool rset_add (struct compiler *c, struct rset *set, u32 lo, u32 hi) {
-  if (++c->ranges_added > RANGES_ADDED_MAX) {
-    return refuse(c, c->pos, "the pattern's classes are too large: fewer Unicode properties, or fewer under i");
-  }
+  if (!set_step(c)) return false;
   if (!grow_into((void **)&set->range, &set->capacity, set->count + 1,
                  sizeof *set->range, c)) {
     return false;
@@ -523,6 +530,7 @@ static bool rset_fold (struct compiler *c, struct rset *set) {
     u32 lo = set->range[i].lo, hi = set->range[i].hi;
     for (size_t k = orbit_at(lo); k < ORBIT_COUNT && unicode_orbits[k][0] <= hi; k++) {
       u32 cp = unicode_orbits[k][0];
+      if (!set_step(c)) return false;
       for (u32 other = unicode_orbits[k][1]; other != cp; other = orbit_next(other)) {
         if (!rset_has(set, count, other) && !rset_add(c, set, other, other)) return false;
       }

@@ -87,8 +87,9 @@
 ---
 --- A pattern is refused at compile time past 65536 bytes, 10000
 --- instructions, 99 groups, a repeat count of 1000, groups nested 200 deep,
---- or about a million ranges of characters in its classes (some 250 of
---- `\pL`). It is also refused where `instructions * (2 * groups + 2)` is
+--- or about a million steps to build its classes: one for each range of
+--- characters, and under `i` one for each letter whose case is folded (some
+--- 250 of `\pL`; under `i`, 150 of `\pL` or 350 of `\D`). It is also refused where `instructions * (2 * groups + 2)` is
 --- more than 131072, or `instructions * (depth + 1)` more than 32768, `depth`
 --- being how deep its repeats of what can match empty are nested.
 --- Offsets are 1-based bytes, as `string.sub` takes them.
