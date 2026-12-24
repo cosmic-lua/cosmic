@@ -22,9 +22,11 @@
 
 local AnalysisSchema = require("internal.build.analysis_schema")
 local CompileGrammar = require("internal.build.compile_grammar")
+local fanout = require("internal.build.compile_fanout")
 local Driver = require("internal.build.driver")
 local Fs = require("cosmic.fs")
 local withheld = require("internal.build.withheld")
+local sys = require("cosmic.sys")
 
 local record Seed
   --- The Lua of a module and the file it was written from.
@@ -39,6 +41,10 @@ local record Seed
     --- The Lua of the module `name`, nil and "" where the tree has no source for it (a binding of C, a declaration
     --- file), nil and why where it has one the compiler refuses.
     module: function(name: string): Module?, string
+    --- Compiles `name` and every module it requires, one after another, in copies of this process, where the host has the
+    --- processors and the memory for some: `module` then answers with what they made. It only saves time: a module no copy made
+    --- is compiled, and refused, when it is asked for.
+    ahead: function(name: string)
     --- The files below the root that decided the modules asked for so far: those read, and those looked for and not
     --- there. The bridge (core/bridge.lua) keys the Lua it keeps by them.
     reads: function(): {string}
@@ -55,6 +61,14 @@ end
 --- The files of the tree that declare the standard library's globals.
 local PRELUDE <const> = AnalysisSchema.prelude_file()
 local STDLIB <const> = AnalysisSchema.stdlib_file()
+
+--- The bytes a copy of [`Seed.Program`]'s `ahead` may hold ([`fanout.copies`]), with room to spare, and the fewest modules
+--- it is made for.
+local COPY_BYTES <const> = 768 * 1024 * 1024
+local LEAST <const> = 24
+
+--- A module a copy made, its name, file and code; or a file it read, with neither name nor code.
+local MADE <const> = "<s4s4s4"
 
 --- The declaration file `file` of the tree at `root`, a source of globals.
 local function declaration(root: string, file: string): Driver.Source
@@ -196,7 +210,75 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     end
     return { file = file, code = emitted.code }, ""
   end
-  return { module = module, reads = function(): {string} return looked_for end }
+  --- What the copies made, by module.
+  local ready: mut {string: Seed.Module} = {}
+  --- Adds to `into` each module `name` reaches that has Lua to write, what it requires first.
+  local function reach(name: string, seen: mut {string: boolean}, into: mut {string})
+    if seen[name] == true then return end
+    seen[name] = true
+    local found = build:parsed(name)
+    if found == nil or found.broken or found.source.dialect == "decl" then return end
+    for _, required in ipairs(found.chunk.requires) do
+      reach(required.module, seen, into)
+    end
+    into[#into + 1] = name
+  end
+  local function ahead(name: string)
+    if globals_refused ~= "" then return end
+    local names: mut {string} = {}
+    reach(name, {}, names)
+    local copies = fanout.copies(#names, sys.cpu_count(), COPY_BYTES, nil, LEAST)
+    if copies == 0 then return end
+    local dir, _ = Fs.mkdtemp("cosmic-seed-")
+    if dir == nil then return end
+    -- Lowered once here, and not in each copy.
+    build:lower({ name })
+    local ran = fanout.run(copies, function(copy: integer)
+      local before = #looked_for
+      local parts: mut {string} = {}
+      for index = copy, #names, copies do
+        local each = assert(names[index])
+        local made, _ = module(each)
+        if made ~= nil then parts[#parts + 1] = string.pack(MADE, each, made.file, made.code) end
+      end
+      -- A file only this copy read decided its modules all the same, so this process names it too.
+      for index = before + 1, #looked_for do
+        parts[#parts + 1] = string.pack(MADE, "", assert(looked_for[index]), "")
+      end
+      assert(Fs.write(dir .. "/" .. tostring(copy), table.concat(parts)))
+    end)
+    for copy = 1, copies do
+      local text = ""
+      if ran.ended[copy] == true then
+        local read, _ = Fs.read(dir .. "/" .. tostring(copy))
+        text = read or ""
+      end
+      local at = 1
+      while at <= #text do
+        local each, file, code, after = string.unpack(MADE, text, at)
+        if each == "" then
+          looked_for[#looked_for + 1] = tostring(file)
+        else
+          ready[tostring(each)] = { file = tostring(file), code = tostring(code) }
+          build:retire(tostring(each))
+        end
+        at = assert(math.tointeger(after))
+      end
+    end
+    local _, _ = Fs.remove_tree(dir)
+  end
+  return {
+    module = function(name: string): Seed.Module?, string
+      local made = ready[name]
+      if made ~= nil then
+        ready[name] = nil
+        return made, ""
+      end
+      return module(name)
+    end,
+    ahead = ahead,
+    reads = function(): {string} return looked_for end,
+  }
 end
 
 return Seed

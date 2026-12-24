@@ -876,6 +876,7 @@ local function searcher_for(stage_two, variables)
     else
       program = program or stage_two.program(root, declared)
       local started = sys.clock_gettime(sys.CLOCK_MONOTONIC) or 0
+      if name == 'internal.build.boot' then program.ahead(name) end
       local module, trouble = program.module(name)
       compile_ns = compile_ns + ((sys.clock_gettime(sys.CLOCK_MONOTONIC) or 0) - started)
       if not module then
