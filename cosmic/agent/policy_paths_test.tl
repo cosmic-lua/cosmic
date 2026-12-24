@@ -303,7 +303,7 @@ local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
   for _, name in ipairs({ "up", "up2" }) do
     assert(Fs.symlink(Fs.dirname(open), open .. "/" .. name))
   end
-  local function asked(mode: string, path: string, opened?: string): Sandbox.Policy?, string
+  local function asked(mode: string, path: string, opened?: string): (Sandbox.Policy) | (nil, Failure)
     local grants: mut {Sandbox.Path} = { { path = path, letters = "rw" } }
     if opened ~= nil then grants[#grants + 1] = { path = open, letters = opened } end
     return Policy.of(dir, { mode = mode, network = false, home = home, grants = grants })
@@ -311,11 +311,11 @@ local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
   for _, mode in ipairs({ "write", "read" }) do
     for _, path in ipairs({ "out/in", dir .. "/out", home .. "/out/in" }) do
       local p, why = asked(mode, path)
-      assert(p == nil and why:find("--grant " .. path .. ": reached through the link", 1, true) ~= nil, mode .. " " .. path .. ": " .. why)
+      assert(p == nil and tostring(why):find("--grant " .. path .. ": reached through the link", 1, true) ~= nil, mode .. " " .. path .. ": " .. tostring(why))
     end
     for _, opened in ipairs({ "rwc", "r" }) do
       local p, why = asked(mode, open .. "/out/in", opened)
-      assert(p == nil and why:find("reached through the link", 1, true) ~= nil, opened .. ": " .. why)
+      assert(p == nil and tostring(why):find("reached through the link", 1, true) ~= nil, opened .. ": " .. tostring(why))
       local inside = assert(asked(mode, open .. "/inner", opened))
       assert(allows(inside, open .. "/in/f", "rw"), opened)
     end
@@ -325,7 +325,7 @@ local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
       for _, outer in ipairs({ "rwc", "r" }) do
         local first: Sandbox.Path = { path = open, letters = outer }
         local p, why = Policy.of(dir, { mode = mode, network = false, home = home, grants = { first, table.unpack(grants, 2) } })
-        assert(p == nil and why:find("/up\", which leads out of", 1, true) ~= nil, outer .. ": " .. why)
+        assert(p == nil and tostring(why):find("/up\", which leads out of", 1, true) ~= nil, outer .. ": " .. tostring(why))
       end
       grants[#grants + 1] = { path = open .. "/up2", letters = "rwc" }
     end
@@ -335,7 +335,7 @@ local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
       assert(Fs.symlink(over, own))
       for _, path in ipairs({ own, own .. "/in" }) do
         local p, why = asked(mode, path)
-        assert(p == nil and why:find("/out\", which leads out of", 1, true) ~= nil, mode .. " " .. path .. ": " .. why)
+        assert(p == nil and tostring(why):find("/out\", which leads out of", 1, true) ~= nil, mode .. " " .. path .. ": " .. tostring(why))
       end
     end
     local own = assert(Fs.absolute(scratch())) .. "/own"
@@ -542,7 +542,7 @@ local function test_a_grant_over_what_is_kept_out_is_refused()
   for _, path in ipairs({ config, kept, config .. "/mcp.json" }) do
     local p, why = Policy.of(dir, { mode = "write", network = false, grants = { { path = path, letters = "rw" } },
       kept_out = { config } })
-    assert(p == nil and why:find("which no tool may change", 1, true) ~= nil, path .. ": " .. why)
+    assert(p == nil and tostring(why):find("which no tool may change", 1, true) ~= nil, path .. ": " .. tostring(why))
   end
   local beside = scratch()
   assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = beside, letters = "r" } },
@@ -575,7 +575,7 @@ local function test_the_cert_file_goes_with_the_network()
   assert((assert(connected.setup).set_env or {})["SSL_CERT_FILE"] == real)
   local p_kept, kept_why = Policy.of(dir, { mode = "write", network = true, grants = {}, cert_file = cert,
     kept_out = { certs } })
-  assert(p_kept == nil and kept_why:find("keeps its sessions", 1, true) ~= nil, kept_why)
+  assert(p_kept == nil and tostring(kept_why):find("keeps its sessions", 1, true) ~= nil, kept_why)
 end
 
 --- c is asked of the directory a file is made in.
