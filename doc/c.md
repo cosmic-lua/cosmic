@@ -58,6 +58,12 @@ The compiler has two faults to write around: no public function may return
 `base.bool`, and one with a `base.io_reader` or `base.io_writer` argument
 may not return a status. Pass slices instead.
 
+C that reads bytes anyone may send can move too, for the proof alone, as
+[`core/protobuf.wuffs`] did. The proof covers what the parser reads, not
+what C makes of the numbers it answers: take a length for C from a slice
+(`rest = rest[.. length]`, then `rest.length()`), so that the compiler
+demands its check.
+
 ## what `cosmic fix` checks
 
 `cosmic fix` writes each C file back in Lua's own layout
@@ -125,4 +131,5 @@ A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 [`internal/build/c/rules.tl`]: ../internal/build/c/rules.tl
 [`internal/build/wuffs_parsers_test.tl`]: ../internal/build/wuffs_parsers_test.tl
 [`internal/build/c_functions.tl`]: ../internal/build/c_functions.tl
+[`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [Wuffs]: https://github.com/google/wuffs
