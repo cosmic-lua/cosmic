@@ -1,0 +1,8 @@
+Write a small job queue in this directory: jobs.tl, a module, and main.tl, which uses it and is run as `cosmic main.tl` (cosmic, Teal, checked). jobs.tl declares its tables with `local schema`, so that the checker knows them, and exports the schema type and the functions; each function takes a handle of that schema type. A job has an id, a kind, a payload (text), a state (queued, running, done or failed, held as an enum in Teal), a count of tries, and an error that may be NULL. The functions: add(db, kind, payload) returns the id; claim(db) takes the oldest queued job, marks it running, adds 1 to its tries, and returns it as a Job record, or nothing when none is queued; finish(db, id) marks it done; fail(db, id, why) puts it back to queued, or marks it failed when it has had 2 tries, and keeps why; all(db) lists the jobs by id. main.tl uses a database in memory, adds the jobs of jobs.csv, whose columns are kind and payload, claims and finishes the first, claims the second and fails it with "no route", claims it again and fails it again with "timed out", claims the third and leaves it running, claims once more and prints `nothing to claim`. Then it prints each job as `id kind payload state tries error`, with `-` for no error:
+```
+nothing to claim
+1 mail ann done 1 -
+2 mail bob failed 2 timed out
+3 scan disk running 1 -
+```
+It must pass `cosmic check .` with no use of the type `any`.

@@ -1,0 +1,10 @@
+Write main.tl in this directory: a cosmic program (Teal, checked), run as `cosmic main.tl`, that reads pipeline.json and broken.json into typed records with cosmic.shape. A pipeline has a name, a list of steps, and `on`, with a day (one of mon, tue, wed, thu, fri, sat, sun) and an integer hour. A step is one of three kinds, told by the key it holds: fetch (a URL, with optional integer retries), run (a list of strings, with an optional env map of strings to strings), or wait (a number of seconds). For pipeline.json it prints a line for the pipeline and one for each step, the env keys sorted. For broken.json it prints the number of faults, then the path of every fault (not just the first) as a JSON Pointer, in the order cosmic.shape gives them. The first six lines must be:
+```
+nightly on mon at 4
+fetch https://example.com/a.csv retries 3
+run sort -u a.csv LC_ALL=C TMP=/tmp
+wait 2.5
+run wc -l
+fetch https://example.com/b.csv retries 0
+```
+and then `broken.json: 6 faults` and the six paths, one a line, such as `/on/day`. It must pass `cosmic check .` with no use of the type `any`.

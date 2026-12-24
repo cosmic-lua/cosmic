@@ -487,6 +487,13 @@ that fixture. A task that changes the fixture's sources is run with `--grant .:r
 sources read-only to its snippets. A task whose truth comes out empty, such as a rename of a name the fixture no longer has, is marked
 unfit, not graded.
 
+A task named `search-<x>` is not in [`Agent.tasks`] but is a directory, `eval/testdata/files/search-<x>`: the prompt,
+what the program that the model writes must print, and the files it starts from. These tasks look for what in cosmic
+makes a model fail or lose turns, so `all` leaves them out, and each run keeps its whole conversation. A new one needs
+no code. Each run has a limit in dollars, and a round is refused where its search runs could spend more than $2
+together. On GitHub, name them in the `tasks` of agent-eval.yml once they are on main, with `reps` 1: its two arms are
+one binary, so they are two runs of each task.
+
 Each tool has its own `HOME` and `XDG_DATA_HOME`, so each keeps its own sessions.db. The report reads from it, for
 each run, the requests (turns), the input, output and cache tokens, the cost, the seconds, and the tool calls (and
 how many of them were run). `<out>/report.md` gives, for each task and tool, the passes and the mean of each number;

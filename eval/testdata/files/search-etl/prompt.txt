@@ -1,0 +1,1 @@
+Port etl.py to main.tl in this directory: a cosmic program (Teal, checked), run as `cosmic main.tl`, that prints the same text. It must pass `cosmic check .` with no use of the type `any`.

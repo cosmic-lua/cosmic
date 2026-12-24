@@ -1,0 +1,10 @@
+books.sql in this directory is the dump of a SQLite database with one table, book (title TEXT, author TEXT, year TEXT, pages INTEGER), made by an old program that kept no schema version. Write main.tl: a cosmic program (Teal, checked), run as `cosmic main.tl`, that makes books.db new from books.sql (in place of any books.db that is there) and then brings that file to a new schema with cosmic.sqlite's migrations. Version 1 is the schema that the file has now. Version 2 has a table author (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE), ids given in order of name, and a table book (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author_id INTEGER NOT NULL, year INTEGER, pages INTEGER), with ids in order of title and a year that is no number made NULL. Version 3 adds to book a column long INTEGER NOT NULL DEFAULT 0, which is 1 where pages is over 300. The same steps must also make a new, empty database. The program then prints, for books.db and then for a new database in memory brought up by the same steps, the schema version, then each book by id as `id|title|author|year|pages|long` with `-` for NULL. The output is:
+```
+version 3
+1|Dune|Frank Herbert|1965|412|1
+2|Emma|Jane Austen|1815|-|0
+3|Persuasion|Jane Austen|1817|249|0
+4|Ubik|Philip K. Dick|-|202|0
+version 3
+```
+It must pass `cosmic check .` with no use of the type `any`.
