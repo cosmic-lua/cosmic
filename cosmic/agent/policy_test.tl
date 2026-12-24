@@ -623,7 +623,7 @@ local function test_what_gits_config_names_is_held()
   end
   assert(allows(p, real .. "/ci/other", "rwc") and allows(p, real .. "/tools/x", "rwc"), "nothing else is held")
   -- The session around the tools does not write them either: its child may not see the user's config that names one.
-  local session = assert(Policy.session(p, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+  local session = assert(Policy.session(p, { work = real, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
   assert(not allows(session, real .. "/.husky/_/pre-commit", "c") and not allows(session, real .. "/.gitconfig", "w"))
   assert(allows(session, real .. "/ci/other", "rwc"))
   local ran = bash("echo x > .husky/_/pre-commit; echo x > .gitconfig; mv .husky was; echo x > ci/check; echo y > ci/new",
