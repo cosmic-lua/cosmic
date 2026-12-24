@@ -18,6 +18,10 @@ void *malloc (size_t size);
 void *calloc (size_t count, size_t size);
 void *realloc (void *block, size_t size);
 
+void *cosmic_wasm_malloc (size_t size);
+void *cosmic_wasm_calloc (size_t count, size_t size);
+void *cosmic_wasm_realloc (void *block, size_t size);
+
 static bool refused (size_t size) {
   if (size <= PTRDIFF_MAX) return false;
   errno = ENOMEM;
