@@ -18,7 +18,9 @@ local KEPT <const> = 1000
 
 --- How many columns the code point `c` takes: 0 for a mark on the one before it, 2 for one of East Asia or an emoji.
 local function cells_of(c: integer): integer
-  if (c >= 0x300 and c <= 0x36F) or (c >= 0x200B and c <= 0x200F) or (c >= 0xFE00 and c <= 0xFE0F) then return 0 end
+  if (c >= 0x300 and c <= 0x36F) or (c >= 0x200B and c <= 0x200F) or (c >= 0xFE00 and c <= 0xFE0F) then
+    return 0
+  end
   if (c >= 0x1100 and c <= 0x115F) or (c >= 0x2E80 and c <= 0xA4CF) or (c >= 0xAC00 and c <= 0xD7A3) or
       (c >= 0xF900 and c <= 0xFAFF) or (c >= 0xFE30 and c <= 0xFE6F) or (c >= 0xFF00 and c <= 0xFF60) or
       (c >= 0x1F300 and c <= 0x1FAFF) or (c >= 0x20000 and c <= 0x3FFFD) then
@@ -246,7 +248,7 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
     local text = state.left .. state.right
     if outcome ~= "more" then state.left, state.right = text, "" end
     local shown, lost = put(output, state:drawn(columns) ..
-      (if outcome == "interrupted" then "^C" else "" end) .. (if outcome == "more" then "" else "\r\n" end))
+        (if outcome == "interrupted" then "^C" else "" end) .. (if outcome == "more" then "" else "\r\n" end))
     if shown == nil then return nil, lost end
     if outcome ~= "more" then
       local lines = history.lines

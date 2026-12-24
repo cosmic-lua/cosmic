@@ -473,7 +473,9 @@ local class Desk
       return { html = Html.raw(Markdown.html(text)) }
     elseif what == "highlight" then
       local text, name = ask["text"], ask["name"]
-      if not (text is string) or not (name is string) then return nil, Failure.new("highlight takes a text and a name") end
+      if not (text is string) or not (name is string) then
+        return nil, Failure.new("highlight takes a text and a name")
+      end
       local language = Highlight.language(name)
       if language == nil then return {} end
       local spans: mut {Json.Value} = {}

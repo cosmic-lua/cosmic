@@ -355,7 +355,9 @@ local DRAWS <const>: {string: boolean} = { ghostty = true, WezTerm = true, ["iTe
 function Proc.draws(fd: integer): boolean
   if not sys.isatty(fd) then return false end
   local term = Env.get("TERM") or ""
-  if term == "dumb" or term:match("^tmux") ~= nil or term:match("^screen") ~= nil then return false end
+  if term == "dumb" or term:match("^tmux") ~= nil or term:match("^screen") ~= nil then
+    return false
+  end
   for _, within in ipairs({ "TMUX", "STY", "ZELLIJ" }) do
     if Env.get(within) ~= nil then return false end
   end
