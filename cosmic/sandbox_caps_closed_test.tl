@@ -140,7 +140,8 @@ end
 --- (`within`), on it (`on`) or above it (`above`, where `up/at` is the upper
 --- directory; `deep`, where it is `up/at/deep`, which the overlay has no
 --- directory of the name of), or on the whole file system (`whole`, and `named` where the
---- overlay has a directory of the upper one's name), which `args[1]/beside`
+--- overlay has a directory of the upper one's name; `stack`, where one at
+--- `own/shown` is beneath it), which `args[1]/beside`
 --- shows as well; a file system beneath it (`beneath`), or two (`two`); an
 --- overlay on it, which one at `own/shown` is over (`over`), or one at the
 --- same place (`same point`); or a bind of a
@@ -167,16 +168,17 @@ test_child.register("hidden", function(args: {string}): integer
   if args[4]!:find("far", 1, true) ~= nil then
     assert(sys.link(base .. "/up/far/file", base .. "/free/file"))
   end
-  local whole = case == "whole" or case == "named"
+  local whole = case == "whole" or case == "named" or case == "stack"
   if whole then assert(testing.mount(base, args[1]! .. "/beside", nil, 0x1000)) end
   local at = "shown"
   if case == "within" then at = "up/at" end
   if case == "on" or case == "above" or case == "over" or case == "same point" or case == "deep" then
     at = "up"
   end
-  if whole then at = "" end
+  if whole and case ~= "stack" then at = "" end
   local why = overlaid(base, if case == "above" then "up/at" elseif case == "deep" then "up/at/deep" else "up" end, at)
   if why == "" and case == "same point" then why = overlaid(base, "up2", "up", "up") end
+  if why == "" and case == "stack" then why = overlaid(base, "up2", "", "shown") end
   if why == "" and case == "over" then why = overlaid(base, "up2", "shown", "up") end
   local over: mut {string} = {}
   if why == "" and (case == "beneath" or case == "same" or case == "two") then
@@ -245,6 +247,8 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
     { "over", "shown/far", "free", "free/file, a file with 2 names" },
     { "over", "shown/far", "up2/at", "" },
     { "same point", "up/far", "free", "free/file, a file with 2 names" },
+    { "stack", "far", "beside/free", "another name of " .. base .. "/beside/up/far/file" },
+    { "stack", "far", "beside/alone", "" },
     { "whole", "far", "beside/free", "another name of " .. base .. "/beside/up/far/file" },
     { "named", "far", "beside/free", "another name of " .. base .. "/beside/up/far/file" },
     { "whole", "far", "beside/alone", "" },

@@ -130,7 +130,8 @@ local function test_a_signal_leaves_no_directory_of_a_sealed_program(tmp: string
 end
 
 --- So it is where the program is given the signal: on a terminal, after which this process ends by it too, and under a
---- nest with no terminal, where the program's status is the run's.
+--- nest with no terminal, where the program's status is the run's, or this process's end where the signal comes before
+--- the program starts.
 local function test_a_signal_passed_on_leaves_no_directory(tmp: string)
   local top = assert(sys.realpath(tmp)) .. "/top"
   assert(Fs.mkdirs(top))
@@ -142,7 +143,9 @@ local function test_a_signal_passed_on_leaves_no_directory(tmp: string)
     env[name] = value
   end
   env["TMPDIR"] = top
-  for _, terminal in ipairs({ true, false }) do
+  -- The running programs first: a host that gives no sandbox skips the test there.
+  for _, case in ipairs({ "terminal", "nest", "early" }) do
+    local terminal = case == "terminal"
     for _, signal in ipairs({ sys.SIGHUP, sys.SIGTERM, sys.SIGINT }) do
       local words: mut {string} = { "sandbox", "--closure", "--", assert(Proc.executable()), "run.tl" }
       local pty: sys.Pty? = nil
@@ -157,8 +160,16 @@ local function test_a_signal_passed_on_leaves_no_directory(tmp: string)
       local started = Test.cosmic(words, { cwd = tmp, env = env, stdin = if pty ~= nil then pty.slave else "null" end,
         stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
       local run <close> = assert(Child.start(started.argv, started.options))
-      local said, _ = assert(run.stdout_stream):read(3)
-      if said == "up\n" then assert(sys.kill(run.pid, signal)) end
+      local said = ""
+      if case == "early" then
+        while #assert(Fs.list(top)) == 0 do
+          assert(not assert(run:try_wait()).finished, "the run ended before it made a directory")
+        end
+      else
+        local got, _ = assert(run.stdout_stream):read(3)
+        if got is string then said = got end
+      end
+      if case == "early" or said == "up\n" then assert(sys.kill(run.pid, signal)) end
       local ended = assert(run:wait())
       if pty ~= nil then
         local _, _ = sys.close(pty.slave)
@@ -169,7 +180,7 @@ local function test_a_signal_passed_on_leaves_no_directory(tmp: string)
         Test.skip(err, ChildPolicy.need(err))
       end
       local told = "signal " .. tostring(signal) .. ": " .. tostring(ended.code) .. ", " .. tostring(ended.signal) .. ": " .. err
-      assert(if terminal then ended.signal == signal else ended.code == 128 + signal end, told)
+      assert(ended.signal == signal or (not terminal and ended.code == 128 + signal), told)
       local left = assert(Fs.list(top))
       assert(#left == 0, told .. table.concat(left, " "))
     end

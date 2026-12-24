@@ -480,9 +480,10 @@ local record Scratch
   mut dir?: string
   mut fd?: integer
   mut file?: integer
-  --- Holds the signals that end this process from before the directory is made until it is removed ([`verb.run`]), or,
-  --- where the program was given each to decide on, until that ends ([`run_here`]).
+  --- Holds the signals that end this process from before the directory is made until it is removed ([`verb.run`]).
   mut guard?: Signal.Guard
+  --- How many signals the guard caught that the program was given to decide on, which do not end this process, or nil.
+  mut decided?: integer
 end
 
 --- The signal that ends this run, 0 for none: one that came since it made a directory.
@@ -735,12 +736,13 @@ local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guar
     end)
     return held_run(argv, opts, guard or own)
   end
-  local result, why = held_run(argv, opts, guard, true)
-  if result == nil then return nil, why end
-  -- A nested program with no terminal decided what each signal meant, so none ends this process. One on a terminal
-  -- does, as [`TermRelay.run`] has it.
-  if guard ~= nil and not terminal then local _, _ = guard:release() end
-  return result, ""
+  return held_run(argv, opts, guard, true)
+end
+
+--- Whether a program under `policy` that [`run_here`] ran decided what each signal it was sent meant, so that none ends
+--- this process: a nested one with no terminal. On a terminal it does, as [`TermRelay.run`] has it.
+local function decides(policy: Sandbox.Policy): boolean
+  return Sandbox.nests(policy) and HeldRun.relays(policy) and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2))
 end
 
 --- The words of a list, or "none".
@@ -975,6 +977,10 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     })
   end
   -- With a result, the program's status is told, and the guard ends this process as it closes ([`verb.run`]).
+  local guard = held.guard
+  if result ~= nil and guard ~= nil and starts and decides(policy) then
+    held.decided = guard:count()
+  end
   local signal = if result == nil then ending(held) else 0 end
   if signal ~= 0 then return 128 + signal end
   if result == nil and not started_here then
@@ -1020,9 +1026,14 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local held: Scratch = {}
   local _ <close> = Defer.new(function()
     remove_scratch(held)
-    -- A signal it caught ends this process now.
+    -- A signal it caught ends this process now, but for those the program decided on.
     local guard = held.guard
-    if guard ~= nil then local _, _ = guard:close() end
+    if guard == nil then return end
+    if guard:count() == held.decided then
+      local _, _ = guard:release()
+    else
+      local _, _ = guard:close()
+    end
   end)
   return execute(argv, io, held)
 end
