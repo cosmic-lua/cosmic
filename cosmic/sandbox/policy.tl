@@ -865,6 +865,9 @@ local DARWIN_SYSTEM_PATHS <const>: {{string}} = {
   { "/private/var/db/dyld", "r" },
   -- /bin/sh reads its own selection from here.
   { "/private/var/select", "r" },
+  -- The system's TLS library ends curl and git over https with exit 1 where it may not read its
+  -- configuration, and they trust the certificates of the other. Both are public.
+  { "/etc/ssl/openssl.cnf", "r" }, { "/etc/ssl/cert.pem", "r" },
   -- No /dev/tty: as on Linux, a child opens no terminal by name, and the
   -- start gives it a session with none besides. One started with a pty
   -- is granted its slave and /dev/tty by the terminal option of the Seatbelt backend.
