@@ -2341,8 +2341,7 @@ static void resolved (void *arg, int status, int timeouts, struct ares_addrinfo 
 }
 
 /* The end of a lookup of records: its status, and the response as
- * c-ares writes it, kept for `answer`. A response that cannot be
- * written ends it with that failure. */
+ * c-ares writes it, kept for `answer`. */
 static void answered (void *arg, ares_status_t status, size_t timeouts, const ares_dns_record_t *response) {
   struct family_query *query = arg;
   (void)timeouts;
@@ -2351,7 +2350,13 @@ static void answered (void *arg, ares_status_t status, size_t timeouts, const ar
   struct resolution *resolution = query->resolution;
   if (status == ARES_SUCCESS && response != NULL) {
     status = ares_dns_write(response, &resolution->answer, &resolution->answer_size);
-    if (status != ARES_SUCCESS) resolution->answer = NULL;
+    /* Out of memory apart, that a response cannot be written is the
+     * name server's fault. For one past 64 KiB once its names are written
+     * whole, c-ares says ARES_EBADQUERY, as it does of a bad argument. */
+    if (status != ARES_SUCCESS) {
+      resolution->answer = NULL;
+      if (status != ARES_ENOMEM) status = ARES_EBADRESP;
+    }
   }
   query->status = (int)status;
   resolution->done = true;
