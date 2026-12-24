@@ -1,5 +1,5 @@
 // Runs cosmic, away from the page's own thread, and passes its lines both ways.
-import {Host, PrivateFiles} from './host.mjs';
+import {Host, PartedBytes, PrivateFiles} from './host.mjs';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 let stream, left = '';
@@ -42,25 +42,24 @@ async function move({from, from_key, pool, key, lock}, module) {
   }
 }
 
-let begin;
+let begin, database;
 const begun = new Promise(done => { begin = done; });
 self.onmessage = ({data}) => {
   if (data.start || data.move) return begin(data);
+  if (data.blob) return database?.take(data.part, data.blob);
   const line = encoder.encode(JSON.stringify(data) + '\n');
   if (stream) stream.push(line); else waiting.push(line);
 };
 
 async function main() {
-  const answer = await fetch('tabos.wasm');
-  if (!answer.ok) throw new Error(`the program did not load (${answer.status})`);
-  const module = await WebAssembly.compileStreaming(answer);
-  const {pool, key, ca, move: change} = await begun;
+  const {pool, key, ca, move: change, module, database: {index, parts}} = await begun;
   if (change) {
     try { await move(change, module); say({moved: true}); } catch (error) { say({why: String(error?.message ?? error)}); }
     return;
   }
+  database = new PartedBytes(index, parts, text => say({event: 'log', text}));
   const files = await PrivateFiles.open(pool, key ? {key, module} : undefined);
-  const host = new Host({args: ['tabos'], env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {})}, schemes: {page},
+  const host = new Host({args: ['tabos', '--database', '/tabos.db'], files: {'/tabos.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {})}, schemes: {page},
     out: (_fd, bytes) => say({event: 'log', text: decoder.decode(bytes).trimEnd()})});
   await host.mount('/data', files);
   const status = await host.run(module);

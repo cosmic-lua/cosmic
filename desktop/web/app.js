@@ -4,6 +4,7 @@ import {Kernel, from64, to64} from './kernel.js';
 import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
 import {FIRST, GUIDE, SAMPLES} from './guide.js';
+import {COSMIC, TAB, rest} from './parts.js';
 import {sky} from './stars.js';
 
 const $ = id => document.getElementById(id);
@@ -28,7 +29,7 @@ function cosmic(what, more = {}) {
 }
 /** Ends the tab's own program, and what waits for it. */
 function halt() {
-  worker?.terminate(); worker = null; joining = up = false;
+  worker?.terminate(); TAB.stop(worker); worker = null; joining = up = false;
   for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
   asked.clear(); kernel.cut();
 }
@@ -137,13 +138,7 @@ const tab = {
   edit: path => edit(path), window: name => open(name),
 };
 
-// The command line, which programs in the terminal run: one module for all of them.
-let module;
-const loading = () => module ??= WebAssembly.compileStreaming(fetch(beside('cosmic.wasm')).then(answer => {
-  if (!answer.ok) throw new Error(`the command line did not load (${answer.status})`);
-  return answer;
-})).then(ready => { kernel.loaded = true; return ready; }).catch(error => { module = null; throw error; });
-const kernel = new Kernel(cosmic, loading);
+const kernel = new Kernel(cosmic, COSMIC);
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -233,7 +228,7 @@ function start(key) {
   mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
   return new Promise((done, fail) => {
     started = done; failed = fail;
-    mine.postMessage({start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined});
+    TAB.start(mine, {start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).catch(fail);
   }).finally(() => { started = () => {}; failed = null; });
 }
 let changing = false;
@@ -256,11 +251,11 @@ async function move(from_key, key, lock) {
     await new Promise((done, fail) => {
       mover.onmessage = ({data}) => data.moved ? done() : fail(new Error(data.why));
       mover.onerror = event => fail(new Error(event.message || 'the worker did not start'));
-      mover.postMessage({move: {from, from_key, pool, key, lock: lock && JSON.stringify(lock)}});
+      TAB.start(mover, {move: {from, from_key, pool, key, lock: lock && JSON.stringify(lock)}}).catch(fail);
     });
     Object.assign(keep, {pool, lock});
   } catch (error) { why = error; }
-  mover.terminate();
+  mover.terminate(); TAB.stop(mover);
   // What is left of the other store goes with the next load.
   await clear(keep.pool).catch(error => note(error.message));
   await start(why ? from_key : key); await resume();
@@ -300,7 +295,7 @@ function splash(title, text, act, does, more = false) {
 async function desktop(key) {
   await start(key);
   $('gate').hidden = true; $('dock').hidden = false;
-  loading().catch(() => {});
+  rest();
   const first = !(await cosmic('files')).files.length && $('desk').clientWidth > 1180;
   navigator.storage.persist?.().catch(() => {});
   if (first) open('guide');

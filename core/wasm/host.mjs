@@ -11,7 +11,7 @@
 // WebSocket, with its subprotocols after a `#`, and `schemes` adds others.
 
 const E = {OK: 0, AGAIN: 6, BADF: 8, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, NOENT: 44,
-  NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, SPIPE: 70, XDEV: 75};
+  NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, ROFS: 69, SPIPE: 70, XDEV: 75};
 const KIND = {device: 2, dir: 3, file: 4, stream: 6};
 const POLL_IN = 1, POLL_OUT = 2;
 const UNREAD_MOST = 64 << 20, UNSENT_MOST = 1 << 20;
@@ -107,6 +107,67 @@ class MemoryBytes {
   flush() {}
 }
 const memoryFiles = {create: () => new MemoryBytes(), move() {}, remove() {}, list: () => []};
+
+/** The bytes of a file that comes in parts, which a program only reads: `index` says how they lie, and `parts` holds
+ *  those that have come, each a Blob. A read of one that has not come loads it while the program waits, so this works
+ *  in a worker alone. */
+export class PartedBytes {
+  /** `index` is what core/wasm/parts.mjs writes, with `url`, the folder of the parts; `say(text)` has why one is not
+   *  to be had. */
+  constructor({url, size, page, per, first}, parts = [], say = console.error) {
+    Object.assign(this, {url, size, page, per, parts: [...parts], say, places: partPlaces({size, page, first})});
+  }
+  /** Takes the part `number`, which has come. */
+  take(number, blob) { this.parts[number] ??= blob; }
+  part(number) {
+    let part = this.parts[number];
+    if (part instanceof Uint8Array) return part;
+    const url = `${this.url}/${number}.wasm`, length = Math.min(this.per, this.places.length - number * this.per) * this.page;
+    try {
+      if (part) part = new Uint8Array(new FileReaderSync().readAsArrayBuffer(part));
+      else part = this.load(url);
+      if (part.length !== length) throw new Error(`it has ${part.length} bytes, not ${length}`);
+    } catch (error) {
+      this.say(`a part of cosmic did not load (${url}): ${error.message}\n`);
+      refuse(E.IO);
+    }
+    return this.parts[number] = part;
+  }
+  /** The part at `url`, asked for three times at most. */
+  load(url) {
+    for (let left = 2; ; left--) try {
+      const request = new XMLHttpRequest();
+      request.open('GET', url, false);
+      request.responseType = 'arraybuffer';
+      request.send();
+      if (request.status !== 200) throw new Error(`the answer is ${request.status}`);
+      return new Uint8Array(request.response);
+    } catch (error) { if (left === 0) throw error; }
+  }
+  read(into, at) {
+    const end = Math.min(at + into.length, this.size);
+    let done = 0;
+    while (at + done < end) {
+      const number = Math.floor((at + done) / this.page), within = (at + done) % this.page, place = this.places[number];
+      const from = (place % this.per) * this.page + within, length = Math.min(this.page - within, end - at - done);
+      into.set(this.part(Math.floor(place / this.per)).subarray(from, from + length), done);
+      done += length;
+    }
+    return done;
+  }
+  write() { refuse(E.ROFS); }
+  resize() { refuse(E.ROFS); }
+  flush() {}
+}
+/** Where each page of a file lies among its parts: the pages `first` names lead, in that order, and the others follow
+ *  in their own. */
+export function partPlaces({size, page, first}) {
+  const places = new Int32Array(Math.ceil(size / page)).fill(-1);
+  let next = 0;
+  for (const number of first) places[number] = next++;
+  for (let number = 0; number < places.length; number++) if (places[number] < 0) places[number] = next++;
+  return places;
+}
 
 // A file of the pool: two places for its header, written in turn so that one
 // of them is whole at every moment, then its bytes. Where the pool has a key,
@@ -530,7 +591,7 @@ export class PrivateFiles {
 }
 
 export class Host {
-  /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory, `out(fd, bytes)` for what the
+  /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory or in parts ([`PartedBytes`]), `out(fd, bytes)` for what the
    *  program prints, and `schemes` (name to `(url, stream) => handler`). */
   constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}} = {}) {
     Object.assign(this, {args, env, out, schemes: {ws: webSocket, wss: webSocket, ...schemes}, inodes: 1, mounts: []});
@@ -538,7 +599,7 @@ export class Host {
     for (const path of ['/', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
     for (const [path, bytes] of Object.entries(files)) {
       this.parents(path);
-      this.nodes.set(path, this.node('file', new MemoryBytes(bytes), memoryFiles));
+      this.nodes.set(path, this.node('file', bytes instanceof PartedBytes ? bytes : new MemoryBytes(bytes), memoryFiles));
     }
     /** What the program reads as its input: `stdin.push(bytes)`, then `stdin.end()`. */
     this.stdin = new Stream(this);

@@ -42,7 +42,6 @@ export class Verbs {
     // An agent's sandbox here is the instance its snippets run in.
     if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
     if (verb === 'agent' && rest[0] === 'chat' && !io.input) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
-    if (!this.kernel.loaded) { io.err('Loading cosmic, 17 MB, once…\n', 'soft'); await this.held(this.kernel.loading()); }
     this.terminal.named?.(['cosmic', ...words].join(' '));
     const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {out: (bytes, fd) => fd === 2 ? io.err(bytes, 'soft') : io.out(bytes)});
     this.stop = () => program.kill();
