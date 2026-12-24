@@ -329,7 +329,8 @@ local SMALL_CHUNK <const> = 4096
 --- between these: less while the server takes it slowly, since what a
 --- write sends counts for [`Request.low_speed_bytes`] once all of it
 --- went, and more once it does not, since small writes make a fast upload
---- slower. A write takes whole strings of the queue, so it may send less.
+--- slower. A write takes whole strings of the queue, but for one longer
+--- than that, so it may send less.
 local PIECE <const> = START_FRAME_SIZE + HEAD_BYTES
 local MOST_PIECE <const> = 4 * PIECE
 --- A write that takes this long is a slow one.
@@ -663,9 +664,13 @@ local function run_writer(c: Connection)
         end
         local began = Clock.monotonic_ns()
         ok, why = c.writer:write(piece)
-        -- Whole strings fill at least half of a piece, unless the queue ends or a longer string follows.
-        if #loaded > 0 and #piece >= PIECE // 2 then
-          most = if Clock.monotonic_ns() - began < SLOW_WRITE_NS then MOST_PIECE else PIECE end
+        if #loaded > 0 then
+          if Clock.monotonic_ns() - began >= SLOW_WRITE_NS then
+            most = PIECE
+          elseif #piece >= PIECE // 2 then
+            -- A smaller write says little by being fast. Of two pieces of whole strings, one is at least this long.
+            most = MOST_PIECE
+          end
         end
         sent = sent + #piece
         if ok then
