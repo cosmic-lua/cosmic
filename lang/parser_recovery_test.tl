@@ -346,7 +346,7 @@ local function test_the_words_the_grammar_adds_name_variables_parameters_functio
         "local record R\n  W: integer\n  mut W2: integer\nend", "local x: function(W: integer): boolean",
         "x = y is T\nW(1)", "x = y as T\nW = 1", "local h: function(): integer\nW(2)", "local function g(): T\n  W(1)\n  return 2\nend",
         "local record R\n  f: function(): T\n  W: integer\n  W2?: T\nend", "local record R\n  W?: integer\nend",
-        "local t = { ...W }", "local t = { ...W.x, k = 1 }", "local t: {W: T, b: T}", "local t: {b: T, W: T}" }) do
+        "local t = { ...W }", "local t = { ...W.x, k = 1 }", "local t = { ...W(), k = 1 }", "local t: {W: T, b: T}", "local t: {b: T, W: T}" }) do
       clean((form:gsub("W", word)))
     end
   end

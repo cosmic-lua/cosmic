@@ -1218,7 +1218,7 @@ local function begins_spread(): boolean
   local after = peek_text(2)
   if t == "is" or t == "as" then
     -- `...is T` tests the vararg, and `...is }` spreads the variable `is`.
-    return after == "}" or after == "," or after == "." or after == "["
+    return after == "}" or after == "," or after == "." or after == "[" or (after == "(" and peek_text(3) == ")")
   end
   return k == "identifier" or k == "string" or k == "integer" or k == "number" or t == "(" or t == "{" or t == "nil" or
     t == "true" or t == "false" or t == "function" or t == "if" or t == "not" or t == "#"
