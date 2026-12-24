@@ -178,7 +178,8 @@ end
 --- it.
 local function mismatch(name: string, index: integer, kind: Kind, wants: string): string
   return "sqlite: row:" .. name .. "(" .. tostring(index) .. "): column " .. tostring(index) .. " is " ..
-    described(kind) .. ", not " .. wants
+    described(kind) .. ", not " .. wants ..
+    (if kind == "null" then ": where it may be NULL, ask row:null(" .. tostring(index) .. ") first" else "" end)
 end
 
 function Stored.count(self: Stored): integer
@@ -1444,7 +1445,9 @@ local class Handle
   --- `"ctes"`), and returns the value it had. A negative
   --- `value` changes nothing, so it reads the limit. A value above the
   --- library's own ceiling raises, naming the ceiling, as does an
-  --- unknown name. `"attached"` starts at 10 and may be raised to 125;
+  --- unknown name. `"attached"` starts at 10 and may be raised to 125; at
+  --- 0 the handle's SQL opens no file, neither by `ATTACH` nor as a `csv`
+  --- table's;
   --- parser_depth, schema, trigger_steps and ctes start at their ceilings.
   --- `"ctes"` (50000) bounds, roughly, the cursors a statement has made
   --- as each common table expression is expanded, so a value refuses a
@@ -1608,7 +1611,7 @@ local function run_ddl(schema: Schema): Handle
   local opened = sqlite.open_result(":memory:", true, nil, nil, true)
   if opened.code ~= OK then error("sqlite: schema: " .. tostring(failed(opened)), 0) end
   local handle = handle_of(opened.handle)
-  -- Nothing but this memory database is written: an `ATTACH` fails.
+  -- Nothing but this memory database is written and no file read: an `ATTACH` fails, and a `csv` table's file.
   local _ = handle:limit("attached", 0)
   local ran, why = handle:exec(schema.ddl)
   if not ran then
@@ -1744,10 +1747,15 @@ local record Sqlite
   CONSTRAINT_FOREIGNKEY: integer
   --- An `extended_code`: a `NOT NULL` column was given NULL.
   CONSTRAINT_NOTNULL: integer
-  --- An `extended_code`: a row has the primary key already.
+  --- An `extended_code`: a row has the primary key already. A
+  --- duplicate row fails with this code or with
+  --- [`Sqlite.CONSTRAINT_UNIQUE`], so a program that asks for a
+  --- duplicate asks for both.
   CONSTRAINT_PRIMARYKEY: integer
   --- An `extended_code`: a row has the values of a `UNIQUE`
-  --- column or index already.
+  --- column or index already. A duplicate row fails with this code or
+  --- with [`Sqlite.CONSTRAINT_PRIMARYKEY`], so a program that asks for a
+  --- duplicate asks for both.
   CONSTRAINT_UNIQUE: integer
 
   --- One parameter value, as a statement's `values` list holds it. An
@@ -2162,10 +2170,16 @@ end
 --- in a `STRICT` table, any read but that of the declared type
 --- (`row:text(1)` of an `INTEGER` column); in another, which keeps a
 --- text it cannot convert in any column, `integer` and `number` of a
---- text column and `integer` of a `REAL` one. A compound select
---- (`UNION`) and an expression are not read. SQL is read where it is
---- a literal or joins literals, until a handle of the schema is sent
---- SQL that may make a table or attach a database, or is migrated: the
+--- text column and `integer` of a `REAL` one. So is a read of a column
+--- its table declares neither `NOT NULL` nor a key, where the SQL is
+--- one plain `SELECT` that names it after no `WHERE`, `ON`, `USING` or
+--- `HAVING`, and the module asks no row for `null`, `kind`, [`as_text`] or
+--- `value` of a column of that number: each read raises on a NULL. The
+--- NULLs that an outer join adds are not told, nor those of a view, a
+--- virtual table or a generated column. A compound select (`UNION`) and
+--- an expression are not read. SQL is read where it is a literal or
+--- joins literals, until a handle of the schema is sent SQL that may
+--- make a table or attach a database, or is migrated: the
 --- rest of the module reads that schema's SQL no more. SQL sent in
 --- another module is not seen. A row is read where it is a
 --- local given `db:one`, an element of a local given `db:rows`, the

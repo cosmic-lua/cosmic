@@ -27,15 +27,13 @@ end
 
 local has = TextFixture.holds
 
---- A project holds no marker: its findings are all refused, and the lines say the count alone, not what a marker holds.
+--- A project holds no marker: its findings are all refused, each in a line, and no line counts them.
 local function test_a_markerless_text_lists_every_finding_without_a_marker_to_add()
   local errors = { finding("nil_not_allowed", 4), finding("nil_not_allowed", 9), finding("view_written", 2) }
   local text = "a()\nb()\n"
   local judged = Ceilings.marked("checked", "a.tl", text, errors, { "nil_not_allowed", "view_written" }, "bodies", true)
-  assert(#judged.lines == 6, all_of(judged))
-  assert(text_of(judged, 2) == "a.tl: 1 error of view_written in its bodies on line 2; follow the fix above", text_of(judged, 2))
-  assert(text_of(judged, 4) == "a.tl: 1 error of nil_not_allowed in its bodies on line 4; follow the fix above", text_of(judged, 4))
-  assert(not has(all_of(judged), "marker"), all_of(judged))
+  assert(#judged.lines == 3 and #judged.unmarked == 3, all_of(judged))
+  assert(not has(all_of(judged), "marker") and not has(all_of(judged), "1 error of"), all_of(judged))
   -- the same errors under a text with markers are told with what is marked
   local marked = Ceilings.marked("checked", "a.tl", text, errors, { "nil_not_allowed", "view_written" }, "bodies")
   assert(has(text_of(marked, 2), ", marked 0; follow the fix above rather than add a marker"), text_of(marked, 2))
@@ -71,7 +69,7 @@ local function test_a_finding_on_a_line_without_a_marker_for_its_code_is_listed_
   assert(#judged.unmarked == 1 and first(judged.unmarked, 1).line == 3 and first(judged.unmarked, 1).count == 1)
   assert(#judged.stale == 0)
   local tree = Ceilings.marked("checked", "a.tl", source, { finding("nil_not_allowed", 3) }, { "nil_not_allowed" }, "bodies", true)
-  assert(text_of(tree, 2) == "a.tl: 1 error of nil_not_allowed in its bodies on line 3; follow the fix above", text_of(tree, 2))
+  assert(#tree.lines == 1, all_of(tree))
 end
 
 local function test_a_marker_whose_finding_is_gone_is_stale_with_the_count_it_holds_too_many()

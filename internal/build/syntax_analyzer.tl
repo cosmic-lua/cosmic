@@ -121,6 +121,10 @@ local record Analyzer
   --- A chunk's doc entries, as [`Analyzer.analysis_of`] gives them but for the module entry's signature, and no more
   --- of its analysis; of a template's compiled source, the entries of that source.
   docs: function(chunk: Ast.Chunk, source: string): {DocEntry}
+
+  --- The text of the doc comment `doc` that the parser attached to a declaration, a line for each comment line, with
+  --- no leader, no `TODO:` and no line only the build reads; "" for none.
+  doc_text: function(doc: {Lexer.Comment}?): string
 end
 
 local type Entry = Analyzer.DocEntry
@@ -302,7 +306,6 @@ local function doc_bodies(run: {Lexer.Comment}): {string}
   return parts
 end
 
---- The text of the doc comment the parser attached to a declaration, one line per comment line, leaders stripped.
 local function doc_text(doc: {Lexer.Comment}?): string
   if doc == nil then
     return ""
@@ -782,10 +785,6 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
         table.insert(out, { symbol = name, source_symbol = name, exported = false, kind = "field",
           signature = member_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
       elseif (member.kind == "Method") then
-        -- TODO: drop the metamethod half of this branch (`__x` is a method of a class), once the tree writes the
-        -- `__close` of a metatable as the metamethod field the new checker takes: the tree writes it as a
-        -- method today, which the checker refuses (`class_metamethod`).
-        --
         -- A method named `__x` is a metamethod, as the field of that name is.
         local meta = member.name.name:sub(1, 2) == "__"
         if pass == (if meta then 2 else 3 end) then
@@ -1926,5 +1925,7 @@ function Analyzer.analyze(source: string, name: string): Analyzer.Analysis?, str
   end
   return analysis, ""
 end
+
+Analyzer.doc_text = doc_text
 
 return Analyzer

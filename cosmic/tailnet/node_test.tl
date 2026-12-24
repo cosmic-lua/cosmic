@@ -977,7 +977,7 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
   local ca_classical: mut {boolean} = {}
   local certs = wiki:certs({
     dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory",
-    request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
+    request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       ca_classical[#ca_classical + 1] = opts.classical == true
       return ca.request(method, url, opts)
     end,
@@ -2938,7 +2938,7 @@ local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp:
   local function made(dir?: string): Tls.Certs
     return host:certs({
       domains = names, dir = tmp .. "/" .. (dir or "certs"), directory = acme_fixture.BASE .. "/directory",
-      request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
+      request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
         if raises then
           raises = false
           error("the CA's client broke")

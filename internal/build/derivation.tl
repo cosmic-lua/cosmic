@@ -127,7 +127,7 @@ end
 --- module it is ([`cosmic.template`]). One it refuses fails the build
 --- with its own `file:line:col` reason. What the compiler last did to a
 --- template stands while the analyzer does ([`internal.build.importer`]'s
---- `forget_stale_analysis`): [`cosmic.template`] is in its closure. The module is written in the new checker's grammar
+--- `forget_stale_analysis`): [`cosmic.template`] is in its closure. The module is written in the checker's grammar
 --- ([`cosmic.template`]'s `Options`).
 local function derive_templates(db: Database, refusal: derivation.Refusal): boolean, string
   local templates, trouble = db:rows(
@@ -439,7 +439,7 @@ function derivation.unparsed(db: Database): {Source}?, string
 end
 
 --- Produces generated inputs and rejects ambiguous import paths before
---- any cached parse or compile can stand for them. The templates are written in the new checker's grammar
+--- any cached parse or compile can stand for them. The templates are written in the checker's grammar
 --- ([`derive_templates`]). `refusal`'s `refused` is set where a failure is the tree's own sources refusing (a template or
 --- guide that does not compile, two files of one import path) and not a trouble of the host (a database).
 function derivation.inputs(db: Database, refusal: derivation.Refusal): boolean, string

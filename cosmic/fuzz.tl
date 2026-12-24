@@ -543,7 +543,6 @@ end
 local function corpus_failed(p: Fuzz.Property, path: string, why: string, input: string): boolean
   error(("fuzz %s: corpus input %s: %s\n  input (hex, %s): %s"):
       format(p.name, path, why, String.counted(#input, "byte"), shown(input)), 0)
-  return false -- checked: unreachable
 end
 
 --- Checks every `.input` file in the property's corpus, in name order,
@@ -851,7 +850,6 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
           format(p.name, where, reason, String.counted(tries, "try", "tries"), stopped, String.counted(#draws, "draw"),
             String.counted(#input, "byte"), String.counted(#smallest, "draw"), String.counted(#small, "byte"),
             shown(small, shown_most), flaky, where_kept(), reproduce, keep_hint(small, keep)), 0)
-      return false -- checked: unreachable
     end
     assert(held or failure())
   end

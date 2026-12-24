@@ -75,6 +75,7 @@ local function test_null_raises_from_every_typed_accessor()
   }) do
     local seen = Test.raises(read)
     assert(seen:find("column 5 is NULL", 1, true), seen)
+    assert(seen:find("where it may be NULL, ask row:null(5) first", 1, true), seen)
   end
 end
 
@@ -169,7 +170,7 @@ local function test_map_builds_a_record_per_row()
       "INSERT INTO t VALUES ('a', 1, NULL), ('b', 2, 'two'), ('c', 3, 'three')"))
   local found = assert(db:map("SELECT name, n, note FROM t WHERE n > ?1 ORDER BY n",
     { { integer = 1 } }, function(r: Sqlite.Row): Entry
-      return { name = r:text(1), n = r:integer(2), note = not r:null(3) and r:text(3) or nil } -- checked: and_ternary
+      return { name = r:text(1), n = r:integer(2), note = if not r:null(3) then r:text(3) else nil end }
     end))
   assert(#found == 2)
   assert(found[1].name == "b" and found[1].n == 2 and found[1].note == "two")

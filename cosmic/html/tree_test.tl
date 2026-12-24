@@ -127,6 +127,38 @@ local function test_a_text_made_to_be_slow_is_refused()
   end
 end
 
+--- Reading `text` is refused for its work.
+local function assert_too_slow(text: string)
+  local page, why = HtmlTree.read(text)
+  assert(page == nil and tostring(why):find("too much work", 1, true) ~= nil)
+end
+
+--- A name or a value of 256 bytes and more takes steps for its length, here and in the two tests below.
+local function test_long_values_made_to_be_slow_are_refused()
+  local fonts: mut {string} = {}
+  for i = 1, 2200 do
+    fonts[i] = ("<font a=%s%04d>"):format(("a"):rep(252), i)
+  end
+  assert_too_slow(table.concat(fonts))
+end
+
+local function test_long_names_of_attributes_made_to_be_slow_are_refused()
+  local fonts: mut {string} = {}
+  for i = 1, 2200 do
+    fonts[i] = ("<font %s=%d>"):format(("a"):rep(256), i)
+  end
+  assert_too_slow(table.concat(fonts))
+end
+
+--- Each end tag passes the open elements twice: by the rules of SVG, and then by those of HTML.
+local function test_long_names_of_elements_made_to_be_slow_are_refused()
+  local tags: mut {string} = { "<svg>" }
+  for i = 1, 4800 do
+    tags[#tags + 1] = (if i <= 3600 then "<%s%04d>" else "</%s%04d>" end):format(("a"):rep(252), i)
+  end
+  assert_too_slow(table.concat(tags))
+end
+
 --- A long name costs an end tag nothing: this took minutes when each compared the name again.
 local function test_long_names_in_svg_are_read()
   local text = "<svg>" .. ("<" .. ("a"):rep(100000) .. ">"):rep(5) .. ("</x>"):rep(125000)

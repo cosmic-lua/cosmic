@@ -13,7 +13,10 @@ local record Row
   text: function(Row, integer): string
   bytes: function(Row, integer): string
   blob: function(Row, integer): string
-  as_text: function(Row, integer): string
+  as_text: function(Row, integer): string?
+  null: function(Row, integer): boolean
+  kind: function(Row, integer): string
+  count: function(Row): integer
 end
 local record Handle
   run: function(Handle, string, ?{integer | string}): boolean
@@ -60,11 +63,12 @@ local function accepted(source: string)
       (if first ~= nil then first.code .. ": " .. first.msg else "" end) .. " in\n" .. source)
 end
 
-local function says(source: string, code: string, text: string)
+local function says(source: string, code: string, text: string, fix?: string)
   local run = Programs.run(source, MODULES)
   local first = run.errors[1]
   assert(first ~= nil and first.code == code and first.msg:find(text, 1, true) ~= nil,
     (if first ~= nil then first.code .. ": " .. first.msg else "no error" end) .. " in\n" .. source)
+  assert(fix == nil or first.fix:find(fix, 1, true) ~= nil, first.fix)
 end
 
 local function test_sql_the_schema_holds_is_accepted()
@@ -234,6 +238,9 @@ local function test_ddl_sqlite_refuses_is_refused()
     "sql_schema", "SQLite refuses the schema's DDL")
   says('local Sqlite = require("cosmic.sqlite")\nlocal Bad <const> = Sqlite.schema("ATTACH \'x.db\' AS x")\nprint(Bad)\n',
     "sql_schema", "too many attached databases")
+  says('local Sqlite = require("cosmic.sqlite")\nlocal schema Bad "CREATE VIRTUAL TABLE temp.x ' ..
+      'USING csv(filename=\'x.csv\'); CREATE TABLE t (y)"\nprint(Sqlite, Bad)\n',
+    "sql_schema", "opens no file")
 end
 
 local function test_a_table_of_an_attached_database_is_not_read()
@@ -301,8 +308,8 @@ local function test_sql_of_several_statements_is_refused_with_exec_as_the_fix()
 end
 
 local ROWS <const> = 'local Sqlite = require("cosmic.sqlite")\n' ..
-  'local schema S "CREATE TABLE docs (id INTEGER PRIMARY KEY, body TEXT NOT NULL, data BLOB, w REAL) ' ..
-  'STRICT; CREATE TABLE loose (n INTEGER, t TEXT, r REAL, b BLOB)"\n' ..
+  'local schema S "CREATE TABLE docs (id INTEGER PRIMARY KEY, body TEXT NOT NULL, data BLOB NOT NULL, w REAL NOT NULL, note TEXT, rank INTEGER) ' ..
+  'STRICT; CREATE TABLE loose (n INTEGER NOT NULL, t TEXT NOT NULL, r REAL NOT NULL, b BLOB)"\n' ..
   'local db = Sqlite.memory({ schema = S })\n'
 
 --- A read of a row from SQL on a handle of a schema is held to the column's declared type.
@@ -346,6 +353,50 @@ local function test_a_loose_table_is_read_by_its_declared_types()
   says(ROWS .. 'local row = db:one("SELECT r FROM loose")\nprint(row:text(1))\n', "sql_column", "declared REAL, so `text` raises")
   says(ROWS .. 'local row = db:one("SELECT data FROM docs")\nprint(row:text(1))\n', "sql_column",
     "declared BLOB in a STRICT table")
+end
+
+--- Tables, and a view, whose columns are no NULL by more than their declaration.
+local VIEWS <const> = 'local Sqlite = require("cosmic.sqlite")\n' ..
+  'local schema S "CREATE TABLE docs (id INTEGER PRIMARY KEY, note TEXT) STRICT; CREATE TABLE tags (k TEXT PRIMARY KEY, tag TEXT, ' ..
+  'note TEXT, \\"\u{e9}lan\\" TEXT, made TEXT AS (coalesce(tag, \'-\')) STORED); CREATE VIEW noted AS SELECT note FROM docs WHERE note > \'\'; ' ..
+  'CREATE VIEW \\"\u{e9}t\u{e9}\\" AS SELECT note FROM docs WHERE note > \'\'; CREATE TEMP VIEW passing AS SELECT note FROM docs WHERE note > \'\'; ' ..
+  'CREATE VIRTUAL TABLE box USING rtree(id, x0, x1)"\n' ..
+  'local db = Sqlite.memory({ schema = S })\n'
+
+--- A read of a column that may be NULL raises on one, so it is refused where the program tests nowhere if it is NULL.
+local function test_a_read_of_a_column_that_may_be_null_is_refused_without_a_test_of_it()
+  says(ROWS .. 'local rows = db:rows("SELECT id, note FROM docs")\nfor _, r in ipairs(rows) do print(r:integer(1), r:text(2)) end\n', "sql_column",
+    "column 2 is docs.note, which may be NULL, and `text` raises on a NULL", "`if r:null(2) then nil else r:text(2) end`")
+  says(ROWS .. 'print(db:map("SELECT rank FROM docs", {}, function(r: Sqlite.Row): integer return r:integer(1) end))\n', "sql_column",
+    "docs.rank, which may be NULL")
+  -- the fix is taken, and so is any test of the column; a test of another column says nothing of it
+  accepted(ROWS .. 'local rows = db:rows("SELECT id, note FROM docs")\nfor _, r in ipairs(rows) do\n' ..
+      '  local note: string? = if r:null(2) then nil else r:text(2) end\n  print(note)\nend\n')
+  -- a test under another name of the row counts, so a helper may make it
+  accepted(ROWS .. 'local function has(row: Sqlite.Row, n: integer): boolean return not row:null(n) end\n' ..
+      'local rows = db:rows("SELECT note FROM docs")\nfor _, r in ipairs(rows) do if has(r, 1) then print(r:text(1)) end end\n')
+  accepted(ROWS .. 'local rows = db:rows("SELECT note FROM docs")\nfor _, r in ipairs(rows) do if r:as_text(1) ~= nil then print(r:text(1)) end end\n')
+  accepted(ROWS .. 'local rows = db:rows("SELECT note FROM docs")\nfor _, r in ipairs(rows) do if r:kind(1) == "text" then print(r:text(1)) end end\n')
+  accepted(ROWS .. 'local rows = db:rows("SELECT note FROM docs")\nfor _, r in ipairs(rows) do\n' ..
+      '  for i = 1, r:count() do if r:null(i) then return end end\n  print(r:text(1))\nend\n')
+  says(ROWS .. 'local rows = db:rows("SELECT note, rank FROM docs")\nfor _, r in ipairs(rows) do if not r:null(2) then print(r:text(1)) end end\n',
+    "sql_column", "docs.note, which may be NULL")
+  -- the SQL that tests the column may leave a NULL out, and an expression has no declaration to go by
+  accepted(ROWS .. 'local row = db:one("SELECT note FROM docs WHERE note IS NOT NULL")\nprint(row:text(1))\n')
+  accepted(ROWS .. 'local row = db:one("SELECT coalesce(note, \'\'), as_is.id FROM docs AS as_is")\nprint(row:text(1), row:integer(2))\n')
+  -- so may each other form of it, by the column's alias too, and a view, whose own SQL is not looked into
+  for _, sql in ipairs({ "SELECT note AS n FROM docs WHERE n IS NOT NULL",
+      "WITH t(n) AS (SELECT note FROM docs) SELECT n FROM t WHERE n IS NOT NULL",
+      "SELECT s.n FROM (SELECT note AS n FROM docs WHERE n > '') AS s", "SELECT note FROM noted",
+      "SELECT docs.note FROM docs JOIN tags USING (note)", "SELECT note, tag FROM docs NATURAL JOIN tags",
+      "SELECT note FROM docs GROUP BY note HAVING note IS NOT NULL", 'SELECT \\"\u{e9}lan\\" FROM tags WHERE \\"\u{e9}lan\\" IS NOT NULL',
+      -- a table of SQLite's own, a generated column and a key are not the program's to declare
+      "SELECT name FROM sqlite_schema", "SELECT made FROM tags", "SELECT k FROM tags",
+      "SELECT x0 FROM box", "SELECT note FROM \\\"\u{e9}t\u{e9}\\\"", "SELECT note FROM passing" }) do
+    accepted(VIEWS .. 'local row = db:one("' .. sql .. '")\nprint(row:' .. (if sql:find("x0", 1, true) ~= nil then "number" else "text" end) .. '(1))\n')
+  end
+  -- a write that returns the column may have set it
+  accepted(ROWS .. 'local row = db:one("UPDATE docs SET note = \'a\' RETURNING note")\nprint(row:text(1))\n')
 end
 
 local function test_the_row_of_map_is_read()
