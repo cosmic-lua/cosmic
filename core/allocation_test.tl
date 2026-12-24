@@ -1398,6 +1398,23 @@ local function test_the_header_code_leaves_nothing_whenever_an_allocation_fails(
   assert(ended > 0, "a text past the inline buffer allocates")
 end
 
+--- A message is read into tables and strings alone, which a refusal leaves to the collector.
+local function test_a_dns_message_leaves_nothing_whenever_an_allocation_fails()
+  local query = Dns.query("example.com", Dns.HTTPS, 1)
+  local answer: Dns.Record = {
+    name = ("a\\000"):rep(20) .. ".example.com", type = Dns.HTTPS, class = Dns.IN, cache_flush = false, ttl_seconds = 1,
+    svcb = { priority = 1, target = ".", mandatory = { 1 }, alpn = { "h2" }, no_default_alpn = true,
+      ipv6hint = { "2001:db8::1" }, others = { [9] = ("x"):rep(100) } },
+  }
+  local message = assert(Dns.encode({ ...Dns.reply(query), answers = { answer } }))
+  local ended = AllocationFixture.under_every_failure(function()
+    local read = assert(Dns.decode(message))
+    assert(#read.answers == 1 and #read.questions == 1)
+    assert(Dns.decode(message:sub(1, -2)) == nil)
+  end)
+  assert(ended > 0, "a message's tables allocate")
+end
+
 --- The plain chunks of a body are joined in Lua's own buffer; a refusal as it is made raises, and leaves nothing.
 local function test_the_chunk_joiner_leaves_nothing_whenever_an_allocation_fails()
   local body = "7d0\r\n" .. ("x"):rep(2000) .. "\r\n"
