@@ -282,3 +282,10 @@ local function bench_contains_miss_1_mib(b: Bench.B)
     local _ = String.contains(BENCH_LINES, "needle")
   end
 end
+
+local function bench_trim_clean(b: Bench.B)
+  local text = ("some words "):rep(400) .. "end"
+  for _ = 1, b.n do
+    local _ = String.trim(text)
+  end
+end
