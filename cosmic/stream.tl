@@ -863,10 +863,11 @@ end
 function Stream.read_all(reader: Stream.Reader): (string) | (nil, Failure)
   local parts: mut {string} = {}
   while true do
-    local chunk, trouble = reader:read(chunk_size)
+    local chunk, trouble = reader:read()
     if chunk == nil then return nil, trouble end
     if chunk == false then
-      return table.concat(parts)
+      -- A stream given in one piece is that piece, not a copy.
+      return if #parts == 1 then parts[1]! else table.concat(parts) end
     end
     parts[#parts + 1] = chunk
   end
