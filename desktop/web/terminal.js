@@ -121,7 +121,7 @@ export class Terminal {
     // A link to `type:` is a line that a click writes at the prompt, as it is read here. To enter it is up to who reads it.
     const parts = text.split(/\x1b\]8;;type:\x07([^\x1b\n]*)\x1b\]8;;\x07/);
     if (parts.length > 1) {
-      for (const [i, part] of parts.entries()) if (i % 2 && part.length < 300 && !/[\p{Cc}\p{Cf}]/u.test(part)) this.add(Object.assign(el('span', 'types'), {textContent: part}), part.length); else if (part) this.put(part, kind);
+      for (const [i, part] of parts.entries()) if (i % 2 && part.length < 300 && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(part)) this.add(Object.assign(el('span', 'types'), {textContent: part}), part.length); else if (part) this.put(part, kind);
       return;
     }
     for (const [i, part] of text.split(/\x1b\[([\d;]*)m/).entries()) {

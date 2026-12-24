@@ -12,6 +12,7 @@
 local Failure = require("cosmic.failure")
 local Home = require("cmd.tabos.home")
 local Json = require("cosmic.json")
+local Hash = require("cosmic.hash")
 local Samples = require("cmd.tabos.samples")
 
 local type Ask = {string: Json.Value}
@@ -71,7 +72,7 @@ local STEPS <const>: {Step} = {
     end },
   { name = "name", words = "It has no name. Write yours before the first comma of its line, and save. Then draw again: `cosmic sky.tl`", line = "edit stars.csv",
     by = { DRAW }, when = function(now: Now): boolean
-      return now.star == "?" and now.has["sky.tl"] == true
+      return now.star ~= "" and now.has["sky.tl"] == true
     end,
     did = function(now: Now): boolean return now.star ~= "" and now.star ~= "?" end, after = "There you are." },
   { name = "lock", words = "This is your place now. A passkey keeps it so: without it nobody gets in, you neither. Or leave the door open, and type `hint`.", line = "cosmic lock",
@@ -106,6 +107,7 @@ local STORY <const> = 7
 --- What is said once after a line that is no step: its name, its pattern, and the words.
 local ASIDES <const>: {{string}} = {
   { "committed", "^git commit", "Only this tab has that. To send it: `cosmic key github`, then `git pr`" },
+  { "tunneled", "^cosmic wireguard up", "You are inside. `cosmic wireguard status`" },
   { "sends", "^cosmic key github$", "Your git can send now: `git push`, or `git pr`" },
 }
 
@@ -128,22 +130,32 @@ end
 
 local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small machine, somewhere in the dark.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" }
 
--- The addresses that read as a sentence, such as use.cosmic.as/a-database: the same desktop and the same files, with
+-- The addresses that read as a sentence, such as use.cosmic.as/your-database: the same desktop and the same files, with
 -- other first words. cards.mjs reads them here, for the previews.
 local SCENES <const>: {string: Scene} = {
-  -- The plain address, with a store that ends with the browser's tab (app.js).
-  ["a-fresh-start"] = { title = PLAIN.title, first = PLAIN.first,
-    motd = "A small machine, somewhere in the dark. Close this tab, and it was never there.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" },
-  ["a-terminal"] = { title = "cosmic, as a terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" },
-  ["a-database"] = { title = "cosmic, as a database", first = "sql",
+  -- The plain address, with a store that begins anew in each tab of the browser (app.js).
+  ["your-fresh-start"] = { title = PLAIN.title, first = PLAIN.first,
+    motd = "A small machine, somewhere in the dark. In another tab, it has never met you.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" },
+  ["your-terminal"] = { title = "cosmic as your terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" },
+  ["your-database"] = { title = "cosmic as your database", first = "sql",
     motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\n' },
-  ["a-tailnet-client"] = { title = "cosmic, as a tailnet client", first = "tailnet",
+  ["your-tailnet-client"] = { title = "cosmic as your tailnet client", first = "tailnet",
     motd = "There are other machines out here. Some may be yours.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\n" },
-  ["a-wireguard-client"] = { title = "cosmic, as a WireGuard client", first = "lock",
-    motd = "A private network, and nothing to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\n" },
-  ["an-agent"] = { title = "cosmic, as an agent", first = "agent",
+  ["your-wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
+    motd = "A private network, and no program to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\n" },
+  ["your-agent"] = { title = "cosmic as your agent", first = "agent",
     motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
 }
+
+--- The first names of these addresses, which links still use.
+local FORMER <const>: {string: string} = { ["a-terminal"] = "your-terminal", ["a-database"] = "your-database",
+  ["a-tailnet-client"] = "your-tailnet-client", ["a-wireguard-client"] = "your-wireguard-client", ["an-agent"] = "your-agent" }
+
+--- What /your-database says where no star is without a name.
+local TABLES <const> = 'Every file here is a table.\n\nType: \27]8;;type:\acosmic sql "SELECT name, magnitude FROM stars" stars.csv\27]8;;\a\n\n'
+
+--- The hash of stars.csv as the versions before the story brought it.
+local FORMER_STARS <const> = "fded01f0093558c28964402302eba95de6d929b6515bd92ac822a181b4e63416"
 
 local HELP <const> = [==[
 hint                            what to try next
@@ -239,13 +251,16 @@ local class Story
   function offer(self, at: integer, now: Now): string
     local step = STEPS[at]!
     self.offered, self.hinted = at, false
-    local words = step.words
+    self.seen["said-" .. step.name] = true
+    local words, line = step.words, step.line
     if step.name == "lock" and now.fresh then
       words = "In a place that stays, a passkey keeps the door. This one goes with the tab, but it can show you how."
     elseif step.name == "sql" and not (now.has["lost.tl"] == true) then
       words = "You can ask the list of stars yourself."
+    elseif step.name == "name" and now.star ~= "?" then
+      words, line = "It has your name now. Draw again.", "cosmic sky.tl"
     end
-    return linked(words) .. "\n\n    " .. typed(step.line) .. "\n"
+    return linked(words) .. "\n\n    " .. typed(line) .. "\n"
   end
 
   --- What `line`, which ended with `status`, did: the words that follow it, or "".
@@ -296,7 +311,6 @@ local class Story
     local at = if follows then self:next(now, self.offered, false) else 0 end
     if at ~= 0 then
       said[#said + 1] = self:offer(at, now)
-      self.seen["said-" .. STEPS[at]!.name] = true
     end
     if #said == 0 then return "" end
     return "\n" .. (table.concat(said, "\n"):gsub("\n*$", "")) .. "\n\n"
@@ -327,7 +341,6 @@ local class Story
     local words = ""
     if at ~= 0 then
       words = self:offer(at, now)
-      self.seen["said-" .. STEPS[at]!.name] = true
       if waits then self.offered = place end
     end
     local quiet = if told then "" else linked("`hint`, when you are lost. `mesg n`, and it is quiet here.") .. "\n" end
@@ -335,15 +348,19 @@ local class Story
     return ("\nBroadcast message from cosmic (somewhere) (%s):\n\n%s%s%s\n"):format(time, words, if words ~= "" and quiet ~= "" then "\n" else "" end, quiet)
   end
 
-  --- What the page shows first: the words of its address `name`, the help, and the stars that are lit. A first visit gets
+  --- What the page shows first: the words of its address `address`, the help, and the stars that are lit. A first visit gets
   --- the files, and so does the first at an address of its own, whose words speak of them. What cannot be kept is no
   --- reason to show nothing: `why` tells the log.
-  function arrive(self, name: string): Ask
+  function arrive(self, address: string): Ask
+    local name = FORMER[address] or address
     local scene = SCENES[name] or PLAIN
     local list, why = self.files:list()
     local bad: Failure? = if list == nil then why else nil end
     local at_name = "at-" .. name
     local named = SCENES[name] ~= nil and not (self.seen[at_name] == true)
+    for former, now_called in pairs(FORMER) do
+      if now_called == name and self.seen["at-" .. former] == true then named = false end
+    end
     if (list ~= nil and #list == 0) or named then
       local ok, trouble = self:bring()
       if ok == nil then bad = trouble end
@@ -355,6 +372,11 @@ local class Story
           self.seen[step.name] = nil
           if step.name ~= "lock" then self.seen["said-" .. step.name] = true end
         end
+      end
+      -- Their own list of stars stays. The sample as it came makes way for the one with the star to find.
+      if Hash.hex_sha256(self:text("stars.csv")) == FORMER_STARS then
+        local ok, trouble = self.files:write("stars.csv", Samples["stars.csv"]!, "text/csv")
+        if ok == nil then bad = trouble end
       end
       self.came = self:text("sky.tl")
       local ok, trouble = self.keys:write("secret.story.sky", self.came)
@@ -371,7 +393,9 @@ local class Story
     end
     local ok, trouble = self:save()
     if ok == nil then bad = trouble end
-    return { title = scene.title, motd = scene.motd, help = HELP, lit = self:lit(), of = #STEPS, why = if bad ~= nil then bad.message else "" end }
+    local now, _ = self:now({})
+    local motd = if scene.first == "sql" and (now == nil or now.star ~= "?") then TABLES else scene.motd end
+    return { name = name, title = scene.title, motd = motd, help = HELP, lit = self:lit(), of = #STEPS, why = if bad ~= nil then bad.message else "" end }
   end
 
   --- Writes the samples that are not here.
@@ -380,6 +404,11 @@ local class Story
       if self.files:read(path) == nil then
         local ok, why = self.files:write(path, body, if path:find("%.csv$") ~= nil then "text/csv" else "text/plain; charset=utf-8" end)
         if ok == nil then return nil, why end
+        if path == "sky.tl" then
+          self.came = body
+          local kept, trouble = self.keys:write("secret.story.sky", body)
+          if kept == nil then return nil, trouble end
+        end
       end
     end
     return true

@@ -73,6 +73,35 @@ local function test_hint_goes_on_where_it_is_asked_twice()
   has(hint(story), "0 of 17")
 end
 
+local function test_a_sample_that_comes_late_is_no_change_of_the_visitor()
+  local story, files = fresh("here ls")
+  assert(files:write("mine.txt", "mine\n", "text/plain"))
+  assert(story:act({ about = "arrive", name = "" }))
+  assert(story:act({ about = "bring" }))
+  has(after(story, "cosmic sky.tl"), "edit sky.tl")
+  assert(not (story.seen["edit"] == true))
+end
+
+local function test_a_name_waits_until_it_is_drawn()
+  local story, files = fresh()
+  assert(story:act({ about = "arrive", name = "" }))
+  for _, line in ipairs({ "ls", "cosmic sky.tl", "cosmic lost.tl" }) do
+    after(story, line)
+  end
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
+  story.seen["edit"], story.seen["check"], story.seen["sql"] = true, true, true
+  has(hint(story), "It has your name now.")
+end
+
+local function test_a_first_name_of_an_address_leads_to_the_new_one()
+  local story, files = fresh("here at-a-database")
+  assert(files:write("mine.txt", "mine\n", "text/plain"))
+  local got = assert(story:act({ about = "arrive", name = "a-database" }))
+  assert(got["name"] == "your-database")
+  assert(files:read("stars.csv") == nil, "a file that was taken away stays away")
+  assert(not tostring(got["motd"]):find("belongs nowhere", 1, true))
+end
+
 local function test_a_message_comes_once()
   local story = fresh()
   assert(story:act({ about = "arrive", name = "" }))
@@ -114,13 +143,13 @@ local function test_a_store_of_an_older_version_gets_no_files_and_no_stars()
   local drawn = after(story, "cosmic sky.tl")
   assert(not drawn:find("Nobody else", 1, true) and drawn:find("edit sky.tl", 1, true) ~= nil, drawn)
   -- Another address speaks of files, and brings those that are missing.
-  assert(story:act({ about = "arrive", name = "a-database" }))
+  assert(story:act({ about = "arrive", name = "your-database" }))
   assert(#assert(files:list()) == 4 and files:read("sky.tl") == "print(1)\n")
 end
 
 local function test_a_place_that_goes_with_the_tab_says_so()
   local story = fresh()
-  has(tostring(assert(story:act({ about = "arrive", name = "a-fresh-start" }))["motd"]), "never there")
+  has(tostring(assert(story:act({ about = "arrive", name = "your-fresh-start" }))["motd"]), "never met you")
   story.offered = 7
   has(tostring(assert(story:act({ about = "hint", fresh = true }))["say"]), "goes with the tab")
 end

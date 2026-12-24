@@ -1,6 +1,6 @@
 // The previews of the addresses in chat apps: for each scene of cmd/tabos/story.tl, and for the bare address, a picture of the
 // sky and a terminal with the scene's first line and command, and the tags that name it. `node cards.mjs DIR INDEX`
-// draws what DIR/cards lacks and writes DIR/NAME.html for each, from the page INDEX.
+// draws what DIR/cards lacks and writes DIR/NAME.html for each, and for its former name, from the page INDEX.
 //
 // Chat apps keep a picture by its address, so its name says what it shows. The page itself loads none. Playwright draws them.
 import {createHash} from 'crypto'; import fs from 'fs'; import {createRequire} from 'module'; import path from 'path';
@@ -13,6 +13,8 @@ const safe = text => text.replace(/[&<>"]/g, one => `&#${one.charCodeAt(0)};`);
 const said = (text, name) => { const [, , held] = new RegExp(`${name} = (["'])((?:\\\\.|(?!\\1).)*)\\1`).exec(text); return held.replace(/\\(27|.)/g, (_, one) => ({n: '\n', 27: '\x1b', a: '\x07'})[one] ?? one); };
 const story = fs.readFileSync(new URL('../cmd/tabos/story.tl', import.meta.url), 'utf8'), [, plain] = /^local PLAIN .*? = (\{.*\})$/m.exec(story);
 const SCENES = [...story.matchAll(/^  \["([a-z-]+)"\] = \{ title = ([^]*?) \},\n/gm)].map(([all, name]) => [name, {title: said(/title = PLAIN/.test(all) ? plain : all, 'title'), motd: said(all, 'motd')}]);
+/** The first names of these addresses, which links still use. */
+const FORMER = Object.fromEntries([.../^local FORMER [^{]*\{[^}]*\} = \{([^}]*)\}/m.exec(story)[1].matchAll(/\["([a-z-]+)"\] = "([a-z-]+)"/g)].map(([, former, name]) => [former, name]));
 /** What a card says: a scene's title, the first paragraph of its words and the line that it offers. */
 function card([name, {title, motd}]) {
   const [line] = motd.trim().split('\n\n'), [, types] = /\x1b\]8;;type:\x07(.*?)\x1b/.exec(motd);
@@ -51,5 +53,6 @@ for (const {name, title, line, file} of all) {
   const tags = [['name', 'description', line], ['property', 'og:type', 'website'], ['property', 'og:site_name', 'cosmic'], ['property', 'og:title', title], ['property', 'og:description', line],
     ['property', 'og:url', SITE + name], ['property', 'og:image', SITE + file], ['property', 'og:image:type', 'image/png'], ['property', 'og:image:width', WIDE], ['property', 'og:image:height', TALL],
     ['property', 'og:image:alt', `A terminal under a night sky. ${line}`], ['name', 'twitter:card', 'summary_large_image']];
-  fs.writeFileSync(path.join(to, `${name || 'index'}.html`), page.replace('<title>cosmic</title>', () => [`<title>${safe(title)}</title>`, ...tags.map(([kind, what, says]) => `<meta ${kind}="${what}" content="${safe(String(says))}">`)].join('\n')));
+  const names = [name || 'index', ...Object.keys(FORMER).filter(former => FORMER[former] === name)];
+  for (const each of names) fs.writeFileSync(path.join(to, `${each}.html`), page.replace('<title>cosmic</title>', () => [`<title>${safe(title)}</title>`, ...tags.map(([kind, what, says]) => `<meta ${kind}="${what}" content="${safe(String(says))}">`)].join('\n')));
 }

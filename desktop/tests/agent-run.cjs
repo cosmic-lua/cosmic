@@ -15,7 +15,7 @@ const PART=process.env.PART??'';
   const {plain,secret}=await t.p.evaluate(async()=>{
    const {bare}=await import([...performance.getEntriesByType('resource')].map(r=>r.name).find(n=>/terminal\.js/.test(n))??'/terminal.js');
    const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));
-   const plain=['~ $ cosmic agent ask "what can you see?"','stars.csv  sky.tl  3 files','ls projects/2026/notes/readme.md','cosmic key anthropic','https://use.cosmic.as/a-terminal'].filter(l=>bare(l)!==l);return {plain,secret};});
+   const plain=['~ $ cosmic agent ask "what can you see?"','stars.csv  sky.tl  3 files','ls projects/2026/notes/readme.md','cosmic key anthropic','https://use.cosmic.as/your-terminal'].filter(l=>bare(l)!==l);return {plain,secret};});
   ok('keeps keys out of what it is told',!secret.length&&!plain.length,{secret,plain});
   await is('looks','for _, w in ipairs(d.look().windows) do print(w.id, w.kind, w.title) end',[],/terminal/);
   await is('arranges','local w = d.look().windows[1]!\nd.arrange({windows={{id=w.id, x=10, y=20, width=500, height=300}}})\nlocal g = d.look().windows[1]!\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);

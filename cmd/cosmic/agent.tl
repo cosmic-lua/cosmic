@@ -37,8 +37,8 @@
 --- (as `cosmic sandbox` relays one), signals are passed on to it, and a
 --- standard stream that is a file is copied through. With --sandbox off
 --- it runs unheld, with your user's rights, as its tools do; with an MCP
---- server that runs unsandboxed too, and says so on standard error. A
---- host that cannot hold it (no user namespaces) refuses the session.
+--- server that runs unsandboxed, or that is reached at a socket, too, and
+--- says so on standard error. A host that cannot hold it (no user namespaces) refuses the session.
 ---
 --- The turn's answer goes to standard output. Each tool call, and what
 --- the model says on the way, go to standard error. `ask --json` and `rpc` print events instead, one JSON
@@ -1687,7 +1687,7 @@ end
 --- The session's own policy ([`Policy.session`]) for `got` in `here`,
 --- whose tools `tools` holds, with the MCP servers `servers`, which reads
 --- the images and clips `media`, each by its real path; `config` made `tools`. It runs
---- unheld with a server whose config runs it unsandboxed; it is refused
+--- unheld with a server whose config runs it unsandboxed or names its socket; it is refused
 --- where a part of the policy cannot be had.
 local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sandbox.Policy, config: Policy.Config,
                               servers: {AgentMcp.Server}, media: {string}): Holding
@@ -1787,7 +1787,7 @@ end
 --- streams are relayed where a child that nests may not hold them (a
 --- terminal, a file open for writing alone), and SIGHUP, SIGINT and SIGTERM are
 --- passed on ([`cosmic.sandbox.held_run`]). Where the session cannot be held it runs
---- unheld for --sandbox off and an MCP server that runs unsandboxed
+--- unheld for --sandbox off and an MCP server that runs unsandboxed or is reached at a socket
 --- (saying why for the server), and is refused otherwise: so too where the
 --- tools' policy or the MCP config fails to be read, as the run would read
 --- it anew and go on unheld if it then could.

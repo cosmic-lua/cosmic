@@ -17,11 +17,11 @@ if (top !== self) { document.body.textContent = 'This page does not run in a fra
 const TAILSCALE = 'https://controlplane.tailscale.com';
 // Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
-/** What the page's address names, such as `a-database`: see cmd/tabos/story.tl. */
-const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
+/** What the page's address names, such as `your-database`: see cmd/tabos/story.tl. */
+let NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
 /** Whether this is the address that begins anew in each tab of the browser, with a store of its own: to see the first minutes again, or to
  *  show them, with nothing of the other store read or changed. */
-const FRESH = NAME === 'a-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
+const FRESH = NAME === 'your-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
 /** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 const beside = name => new URL(name, import.meta.url).href;
 const decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -331,10 +331,10 @@ async function move(from_key, key, lock) {
   await start(why ? from_key : key); await resume();
   if (why) throw why;
 }
-/** Removes the stores but `but`, each whole or not at all. */
-async function clear(but) {
+/** Removes the stores but `but`, each whole or not at all; those of `kind`. */
+async function clear(but, kind = STORE) {
   const root = await navigator.storage.getDirectory(), names = [];
-  for await (const [name] of root.entries()) if (STORE.test(name) && name !== but) names.push(name);
+  for await (const [name] of root.entries()) if (kind.test(name) && name !== but) names.push(name);
   for (const name of names) for (let left = 50; ; left--) {
     try { await root.removeEntry(name, {recursive: true}); break; } catch (error) {
       if (error.name === 'NotFoundError') break;
@@ -372,8 +372,10 @@ async function desktop(key) {
   const all = rest();
   all.catch(() => {});
   scene = await cosmic('story', {about: 'arrive', name: NAME}); open_said = await word('open');
-  document.title = scene.title; if (scene.why) note(scene.why); heaven.light(scene.lit);
+  document.title = scene.title; if (scene.name !== NAME) { NAME = scene.name; history.replaceState(null, '', NAME + location.search + location.hash); } if (scene.why) note(scene.why); heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
+  // What a fresh start left goes, where none is open now.
+  if (!FRESH) navigator.locks.request('tab-fresh', {ifAvailable: true}, lock => lock && clear(null, /^tab-fresh(-\d+)?$/)).catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
   await back(); heaven.open();
   painted().catch(error => note(error.message));
@@ -790,6 +792,8 @@ async function wall() {
 }
 const heaven = sky($('sky'), $('loading'));
 let painting = Promise.resolve(), drawn = 0;
+// A page that a picture stopped does not get to say that it was left.
+addEventListener('pagehide', () => { localStorage['sky.left'] = 'yes'; });
 /** Shows the file sky.svg behind the windows, as an image, in which nothing runs; without one, there are the page's own few stars.
  *  A small one can take for ever to draw, and would stop the page at each start: one that did so twice waits until it is another. */
 function painted() {
@@ -798,7 +802,8 @@ function painted() {
     if (at === drawn) return;
     const fresh = drawn !== 0 || performance.now() > 10_000; drawn = at;
     if (!file || file.size > 4 << 20) return heaven.paint(null);
-    const [last, times] = (await tab.secret('painting')).value.split(' ').map(Number), before = last === at ? times : 0;
+    const [last, times] = (await tab.secret('painting')).value.split(' ').map(Number), before = last === at && !localStorage['sky.left'] ? times : 0;
+    localStorage.removeItem('sky.left');
     if (before > 1) return shellWindow().terminal.say('\nsky.svg stopped this page, so it is not shown. Draw it again, or: rm sky.svg\n\n', 'hint');
     await tab.secret('painting', `${at} ${before + 1}`);
     await heaven.paint(`data:image/svg+xml;base64,${(await cosmic('read', {path: 'sky.svg'})).body}`, fresh);

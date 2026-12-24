@@ -1,10 +1,11 @@
 // Checks core/wasm/host.mjs under Node, with a stand-in for the browser's
 // private storage that can stop at any call:
 //
-//   node core/wasm/host_check.mjs CORE [SECONDS] [PROGRAM]
+//   node core/wasm/host_check.mjs CORE [RUNS] [PROGRAM]
 //
 // CORE is a built core (`bin/zig build wasm`), whose cipher seals the files.
-// It runs for SECONDS, 20 unless told, and prints the seed of what fails.
+// It stops the storage in RUNS runs, 200 unless told, each from a seed of its
+// own, and prints the seed of what fails.
 // PROGRAM is ci/testdata/wasm/cmd/page built with `--arch wasi-wasm32`: it is
 // run too, twice over the same files.
 
@@ -12,7 +13,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Host, PrivateFiles} from './host.mjs';
 
-const [core, seconds = '20', program] = process.argv.slice(2);
+const [core, runs = '200', program] = process.argv.slice(2);
 const module = await WebAssembly.compile(readFileSync(core));
 
 let state = 1;
@@ -239,7 +240,7 @@ function mounts() {
 }
 
 /** A built program waits, reads a stream and keeps its files from one run to the next. */
-async function runs() {
+async function programs() {
   const compiled = await WebAssembly.compile(readFileSync(program));
   const echo = (_, stream) => {
     stream.opened();
@@ -251,24 +252,21 @@ async function runs() {
     host.mount('/data', files);
     const status = await host.run(compiled);
     files.close();
-    assert.equal(Buffer.concat(said).toString(), `turns 1000000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`);
+    assert.equal(Buffer.concat(said).toString(), `turns 1000000 600000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`);
     assert.equal(status, 7);
   }
 }
 
-const until = Date.now() + 1000 * Number(seconds);
 await agrees('plain', {spare: 8});
 await agrees('sealed', sealed);
 await refusals();
 await tampering();
 mounts();
-if (program) await runs();
-let seed = 0;
-while (Date.now() < until) {
-  seed++;
+if (program) await programs();
+for (let seed = 1; seed <= Number(runs); seed++) {
   try { await stops(seed); } catch (error) {
     console.error(`stops: seed ${seed}`);
     throw error;
   }
 }
-console.log(`host_check: PASS (files agree, refusals, changed bytes, ${program ? 'a program, ' : ''}${seed} runs of 4 stops)`);
+console.log(`host_check: PASS (files agree, refusals, changed bytes, ${program ? 'a program, ' : ''}${runs} runs of 4 stops)`);
