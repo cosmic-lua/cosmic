@@ -139,9 +139,9 @@ function Functions.lists_text(ctx: Ctx, alts: {Alt}): string
 end
 local lists_text = Functions.lists_text
 
---- What `at`, the last statement of a function whose end control reaches, leaves of a value that each condition of it reads: the
---- place and the members that no branch took (`v` and `C`, after `if v.kind == "a" then ... elseif v.kind == "b" then ... end`).
---- Nil where it is no such `if`.
+--- A value that the first condition of `at` reads, and the members of it that reach the end of the function, whose last
+--- statement `at` is: `v` and `C`, where the branches for `A` and `B` return. Nil where `at` is no `if`, has an `else`, or every
+--- member may reach the end.
 local function left_out(ctx: Ctx, at: Ast.Node): string?, Type?
   if at.kind ~= "If" or at.else_body ~= nil then return nil, nil end
   local place, left: string?, Type? = nil, nil
@@ -363,9 +363,8 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
         local lists = lists_text(ctx, alts)
         local place, left = left_out(ctx, at)
         report(ctx, "missing_return", at, "control can reach the end of this function, which answers " .. lists .. ", with no " ..
-            "`return`" .. (if place ~= nil and left ~= nil then ": no branch of this `if` takes " .. quoted(place) .. " where it is " ..
-                tq(ctx, left) else "" end),
-          (if left ~= nil then "add a branch for " .. tq(ctx, left) .. ", or " else "" end) .. "end every path with a `return` of " .. lists .. " (or `error(...)`), or declare the function without a return list",
+            "`return`" .. (if place ~= nil and left ~= nil then ": there " .. quoted(place) .. " may be " .. tq(ctx, left) else "" end),
+          (if place ~= nil and left ~= nil then "return where " .. quoted(place) .. " is " .. tq(ctx, left) .. ", or " else "" end) .. "end every path with a `return` of " .. lists .. " (or `error(...)`), or declare the function without a return list",
           { lists })
       end
     elseif narrows ~= nil then

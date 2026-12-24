@@ -3960,14 +3960,18 @@ local function test_a_function_that_ends_after_an_if_is_told_the_member_no_branc
   local tags = "local record A\n  kind: \"a\"\nend\nlocal record B\n  kind: \"b\"\nend\nlocal record C\n  kind: \"c\"\nend\n"
   local e = first_error(tags .. "local function f(v: A | B | C): integer\n  if v.kind == \"a\" then\n    return 1\n  elseif v.kind == \"b\" then\n" ..
       "    return 2\n  end\nend\n", "missing_return")
-  assert(has(e.msg, "no branch of this `if` takes `v` where it is `C`") and has(e.fix, "add a branch for `C`, or end every path"), e.msg .. e.fix)
+  assert(has(e.msg, "with no `return`: there `v` may be `C`") and has(e.fix, "return where `v` is `C`, or end every path"), e.msg .. e.fix)
   local text = first_error("local function f(v: \"x\" | \"y\" | \"z\"): integer\n  if v == \"x\" then\n    return 1\n  end\nend\n", "missing_return")
-  assert(has(text.msg, "takes `v` where it is `\"y\" | \"z\"`"), text.msg)
+  assert(has(text.msg, "there `v` may be `\"y\" | \"z\"`"), text.msg)
   -- Nothing is left out where the branch does not return, nor where the condition says nothing of a value.
   local plain = first_error("local function f(v: \"x\" | \"y\"): integer\n  if v == \"x\" then\n    print(v)\n  end\nend\n", "missing_return")
-  assert(not has(plain.msg, "no branch"), plain.msg)
+  assert(not has(plain.msg, "there `"), plain.msg)
   local number = first_error("local function f(n: integer): integer\n  if n > 1 then\n    return 1\n  end\nend\n", "missing_return")
-  assert(not has(number.msg, "no branch"), number.msg)
+  assert(not has(number.msg, "there `"), number.msg)
+  -- A branch that takes a member and does not return leaves it.
+  local taken = first_error("local function f(v: \"x\" | \"y\" | \"z\"): integer\n  if v == \"x\" then\n    print(v)\n  elseif v == \"y\" then\n" ..
+      "    return 1\n  end\nend\n", "missing_return")
+  assert(has(taken.msg, "there `v` may be `\"x\" | \"z\"`"), taken.msg)
 end
 
 local function test_a_field_that_no_name_is_near_is_told_with_the_fields_there_are()
@@ -3976,6 +3980,14 @@ local function test_a_field_that_no_name_is_near_is_told_with_the_fields_there_a
   assert(has(e.fix, "`Limits` has `timeout_ms: integer?`; its other members: retries; write one of them, or declare `timeout` in `Limits`"), e.fix)
   local near = first_error(opts .. "take({ retrys = 3 })\n", "literal_unknown")
   assert(near.fix == "write `retries`, or declare `retrys` in `Limits`", near.fix)
+  -- Only a field that the literal may still give is told, and a method is none.
+  local given = first_error(opts .. "take({ retries = 1, zzzzzz = 3 })\n", "literal_unknown")
+  assert(given.fix == "`Limits` has: timeout_ms; write one of them, or declare `zzzzzz` in `Limits`", given.fix)
+  local all = first_error(opts .. "take({ retries = 1, timeout_ms = 2, zzzzzz = 3 })\n", "literal_unknown")
+  assert(all.fix == "declare `zzzzzz` in `Limits`", all.fix)
+  local method = first_error("local class K\n  gamma: integer\n  function run(self): integer return self.gamma end\nend\n" ..
+      "local k: K = { gamma = 1, run = function(self: K): integer return self.gamma end }\nprint(k)\n", "literal_unknown")
+  assert(method.fix == "declare `run` in `K`", method.fix)
 end
 
 local function test_two_tests_of_a_place_that_one_operator_decides_are_told_the_other_operator()
@@ -3990,6 +4002,8 @@ local function test_two_tests_of_a_place_that_one_operator_decides_are_told_the_
   -- Where the place is of a type that lacks the text, the operator is not at fault.
   local other = first_error("local function f(k: \"a\" | \"b\", b: boolean): boolean\n  return b or k ~= \"c\"\nend\nprint(f(\"a\", true))\n", "enum_member")
   assert(has(other.fix, "write `\"a\"` or `\"b\"`"), other.fix)
+  local never = first_error("local function f(k: \"a\" | \"b\"): boolean\n  return k ~= \"a\" or k ~= \"c\"\nend\nprint(f(\"a\"))\n", "enum_member")
+  assert(not has(never.fix, "in place"), never.fix)
 end
 
 local function test_a_generic_call_that_lacks_an_argument_is_one_error_that_names_the_type_parameter()
