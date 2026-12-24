@@ -10,6 +10,8 @@ function take() {
   history.replaceState(history.state, '', location.pathname + location.search);
 }
 take();
+/** Whether a link's words wait here, which a reload would lose. */
+export const waiting = () => held !== null;
 
 const LOOPBACK = /^(127\.0\.0\.1|localhost)$/;
 /** Tells `asks` once a link is there, now or later. */

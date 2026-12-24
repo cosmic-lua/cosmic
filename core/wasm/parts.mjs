@@ -6,8 +6,8 @@
 // PROGRAM is what `cosmic build --arch wasi-wasm32` or `cosmic pack` writes. `FOLDER.core.wasm` gets the core it was
 // written on, and FOLDER `index.json` and the parts, `0.wasm` and on, which are named so because web hosts compress a
 // file of that type. RUNS is a module that exports `runs`, the words of each run of the program, and `files`, the texts in
-// the directory they run in: the pages they read lead, in the order they are read, and the first run's are what the page
-// waits for. Without RUNS the program runs once with no words, until it waits.
+// the directory they run in: the pages they read lead, in the order they are read, and those of the first run, or of the
+// first `starts`, are what the page waits for. Without RUNS the program runs once with no words, until it waits.
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -15,7 +15,7 @@ import {Host, partPlaces} from './host.mjs';
 
 const PAGE = 4096, PER = 64, RUN_MOST_MS = 5000;
 const [program, folder, given] = process.argv.slice(2);
-const {runs, files} = given ? await import(pathToFileURL(path.resolve(given))) : {runs: [[]], files: {}};
+const {runs, files, starts = 1} = given ? await import(pathToFileURL(path.resolve(given))) : {runs: [[]], files: {}};
 const bytes = fs.readFileSync(program);
 
 /** The unsigned LEB128 number at `at`, and where what follows it is. */
@@ -84,11 +84,11 @@ async function run(module, words, first) {
 }
 const first = new Set(), module = await WebAssembly.compile(core);
 let start = 0;
-for (const words of runs) {
+for (const [at, words] of runs.entries()) {
   const before = first.size;
   await run(module, words, first);
   console.log(`${words.join(' ')}: ${first.size - before} pages more`);
-  start ||= Math.ceil(first.size / PER);
+  if (at < starts) start = Math.ceil(first.size / PER);
 }
 const index = {size: database.length, page: PAGE, per: PER, start, first: [...first]};
 

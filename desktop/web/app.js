@@ -1,15 +1,16 @@
 // The desktop: its windows, the store and its lock. The tailnet and the files are cosmic's work, in worker.js; what the
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
-import {invitation, invitations} from './invite.js';
+import {invitation, invitations, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
 import {SAMPLES} from './samples.js';
 import {Hints, MOTD} from './hints.js';
 import {SCENES} from './scenes.js';
-import {COSMIC, TAB, early, rest} from './parts.js';
+import {COSMIC, TAB, Unloaded, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
+import {phone} from './phone.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -339,7 +340,9 @@ function splash(title, text, act, does, more = false) {
   $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('over').hidden = !more;
 }
 async function desktop(key) {
-  await start(key);
+  // A fast start says nothing.
+  const slow = setTimeout(() => who('loading'), 3000);
+  try { await start(key); } finally { clearTimeout(slow); if ($('who').textContent === 'loading') who(''); }
   // Known before the tailnet is: its names are never asked of the public.
   kernel.suffix = (await cosmic('hello')).control ? wide((await tab.secret('suffix').catch(() => ({value: ''}))).value) : '';
   $('gate').hidden = true;
@@ -429,7 +432,10 @@ async function kept() {
   if (!navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url)) return;
   const registered = await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), {updateViaCache: 'none'});
   // Asked for on each start, so that one that is to end does so then.
-  registered.update().catch(() => {});
+  await registered.update().catch(() => {});
+  // One that is new takes over first: the one before may not know how this version is kept.
+  const next = registered.installing ?? registered.waiting;
+  if (next) await new Promise(done => { const look = () => { if (/^(activated|redundant)$/.test(next.state)) done(); }; next.addEventListener('statechange', look); look(); });
   (await navigator.serviceWorker.ready).active.postMessage({keep: /([0-9a-f]{10})\/app\.js$/.exec(import.meta.url)[1]});
 }
 
@@ -854,8 +860,9 @@ function browse(url, from) {
 }
 
 async function land() {
-  // Tried again, not loaded again: a link's key, which is held in this page alone, would be lost.
-  if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', begin);
+  // Loaded again, since the other tab may have moved the store to a newer version; but a link's key, which is held in
+  // this page alone, would be lost.
+  if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
   early();
   // What a change of the lock, or an erasing, left when it was cut off.
   const [store] = await stores();
@@ -874,8 +881,8 @@ async function land() {
   await desktop();
 }
 let landing = null;
-function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), true)).finally(() => { landing = null; }); }
-sky($('sky')); begin();
+function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
+sky($('sky')); phone($('desk')); begin();
 
 dropping({
   ready: () => Boolean(hints) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

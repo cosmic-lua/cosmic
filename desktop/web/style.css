@@ -88,7 +88,9 @@ iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light;
 .out { flex: 1; margin: 0; padding: 13px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
 textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: none; color: var(--ink); outline: none; caret-color: var(--blue); }
 
-@media (max-width: 700px) {
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
+  /* phone.js says how much of the page the keyboard leaves. */
+  .typing #desk { top: calc(var(--seen-top) + var(--roof)); bottom: auto; height: calc(var(--seen) - var(--roof)); }
   .window { inset: 0 !important; width: auto !important; height: auto !important; border: 0; border-radius: 0; resize: none; }
-  .window > header { cursor: default; } button { padding: 9px 10px; } .live input, .tools input, textarea { font-size: 16px; }
+  .window > header { cursor: default; } button { padding: 9px 10px; } .tools input, textarea { font-size: 16px; }
 }
