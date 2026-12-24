@@ -879,14 +879,19 @@ local function match_written(ctx: Ctx, solver: Generics.Solver, want: Type, writ
   end
 end
 
---- The position of the argument that is a function literal which writes no return list, where what it returns would give the
+--- Whether the function literal `e` returns a value anywhere.
+local function answers(e: Ast.Exp): boolean
+  return Ast.any(e, function(n: Ast.Node): boolean return n.kind == "Return" and #n.values > 0 end)
+end
+
+--- The position of the argument that is a function literal which returns a value and writes no return list, where what it returns would give the
 --- type parameter `index` of `c`; nil where there is none.
 local function silent_function(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, index: integer): integer?
   for i, a in ipairs(args) do
     local e = peel(a)
     local want = parameter_at(c, off, i)
     local wanted = if want ~= nil then ctx.store:non_nil(want) else nil end
-    if e.kind == "FunctionLit" and e.fn.rets == nil and wanted ~= nil and wanted.tag == "fn" and #wanted.tparams == 0 and
+    if e.kind == "FunctionLit" and e.fn.rets == nil and answers(e) and wanted ~= nil and wanted.tag == "fn" and #wanted.tparams == 0 and
         Generics.names(ctx.store:fn({ params = {}, rets = wanted.rets }))[index] == true then
       return i
     end
