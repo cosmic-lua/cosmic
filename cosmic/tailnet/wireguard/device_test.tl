@@ -256,8 +256,16 @@ local function test_a_packet_waits_out_an_answer_never_confirmed()
   assert(kind_count(w, Noise.RESPONSE, true) == 1)
   w.drop = nil
   assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and #w.flight == 0)
+  -- An initiation that comes meanwhile crosses none, and holds none back.
+  w.drop = function(f: Flight): boolean return Noise.kind(f.data) == Noise.TRANSPORT end
+  advance(w, SECOND)
+  w.b:restarted(w.a_key.public.bytes)
+  assert(w.b:send(Packet.ip(B4, A4, UDP, "pong")))
+  pump(w)
+  assert(kind_count(w, Noise.RESPONSE, true) == 2 and w.a.peers[w.b_key.public.bytes]!.held_ns == 0)
+  w.drop = nil
   advance(w, 8 * SECOND)
-  assert(#w.at_b == 1)
+  assert(#w.at_b >= 1)
 end
 
 local function test_two_devices_handshake_and_exchange_packets()

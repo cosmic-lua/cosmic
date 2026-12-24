@@ -749,8 +749,9 @@ local class Device
     self:handshake_initiated(peer)
   end
 
-  --- Internal: answers the initiation `peer` sent.
-  function send_response(self, peer: Peer)
+  --- Internal: answers the initiation `peer` sent; `crossed` where one of
+  --- this side was under way, whose answer it now drops, as the peer does.
+  function send_response(self, peer: Peer, crossed: boolean)
     peer.last_sent_handshake = self.clock()
     local state = peer.handshake
     if peer.state ~= "initiation_consumed" or state == nil then return end
@@ -770,15 +771,16 @@ local class Device
     self:traversal(peer)
     self:any_sent(peer)
     self:emit(peer, sealed)
-    -- An initiation of this side is under way too, whose answer it now
-    -- drops, as the peer does. One side waits two seconds more, the other
-    -- none or four, so that the next do not cross on a path that takes less
-    -- than two to and fro. None or four, by chance, is for a peer that never
-    -- waits more, as another implementation's: in the end this side does.
-    if peer.timers["retransmit_handshake"] ~= nil then
+    peer.held_ns = 0
+    if crossed then
+      -- One side waits two seconds more, the other none or four, so that
+      -- the next do not cross on a path that takes less than that, but for
+      -- the jitter, to and fro. None or four, by chance, is for a peer that
+      -- never waits more, as another implementation's: in the end this side
+      -- does.
       peer.held_ns = if self.public < peer.public then 2 * SECOND else self.draw:int(0, 1) * 4 * SECOND end
-      self:retry_after_answer(peer)
     end
+    if peer.timers["retransmit_handshake"] ~= nil then self:retry_after_answer(peer) end
   end
 
   --- Internal: makes a session of `peer`'s finished handshake and
@@ -1030,6 +1032,7 @@ local class Device
     end
     local last = peer.last_initiation
     if last ~= nil and now - last <= HANDSHAKE_INITIATION_RATE then return "an initiation flood" end
+    local crossed = peer.state == "initiation_created"
     peer.handshake = state
     peer.last_timestamp = timestamp
     peer.last_initiation = now
@@ -1038,7 +1041,7 @@ local class Device
     peer.received = peer.received + #message
     self:traversal(peer)
     self:any_received(peer)
-    self:send_response(peer)
+    self:send_response(peer, crossed)
     return ""
   end
 
