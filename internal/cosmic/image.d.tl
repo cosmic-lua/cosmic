@@ -19,10 +19,10 @@ local record image
     next: function(Frames, bytes: string): (string | false, integer) | (nil, Failure)
     -- The canvas with a frame of `width` by `height` pixels drawn at `left`
     -- and `top`: blended with what is there where `over`, and cleared before
-    -- the next where `clear`.
+    -- the next where `clear`. nil and a Failure where memory runs out.
     -- Raises where the frame leaves the canvas or `rgba` is not of its size.
     draw: function(Frames, rgba: string, width: integer, height: integer, left: integer, top: integer,
-                   over: boolean, clear: boolean): string
+                   over: boolean, clear: boolean): (string) | (nil, Failure)
     __close: function(Frames, any)
   end
 

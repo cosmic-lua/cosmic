@@ -54,23 +54,24 @@ static void *block_alloc (void *user, void *block, size_t old_size, size_t size)
   return NULL;
 }
 
-/* How many bytes of pixels are given out before a full collection: what a
- * loop that drops each image may hold beside the one it reads. */
+/* The fewest bytes of pixels between two full collections: what a loop that
+ * drops each image may hold beside the one it reads. */
 #define PIXELS_PER_COLLECTION ((lua_Integer)64 << 20)
 
 /* The registry's key for the bytes given out since the last collection. */
 static const char given_key;
 
-/* Tells the collector of `len` bytes of pixels that Lua now owns. It counts
- * its own debt in steps, of which each new object pays one whatever its
- * size, so a few dozen images could fill the memory before one of them is
- * freed. A full collection does not read their bytes, and costs little
- * beside the decoding of as many. May run finalizers. */
+/* Tells the collector of `len` bytes of pixels that Lua now owns. Lua counts
+ * no byte of a block it did not allocate, so without this a loop over images
+ * would fill the memory. A step of the collector does not help: it does the
+ * same little work for any size. A full collection comes once the pixels are
+ * as many as Lua's own memory, so its cost stays in proportion. May run
+ * finalizers. */
 static void pixels_given (lua_State *L, size_t len) {
   lua_rawgetp(L, LUA_REGISTRYINDEX, &given_key);
   lua_Integer given = lua_tointeger(L, -1) + (lua_Integer)len;
   lua_pop(L, 1);
-  bool due = given >= PIXELS_PER_COLLECTION;
+  bool due = given >= PIXELS_PER_COLLECTION && given / 1024 >= lua_gc(L, LUA_GCCOUNT);
   lua_pushinteger(L, due ? 0 : given);
   lua_rawsetp(L, LUA_REGISTRYINDEX, &given_key);
   if (due && lua_gc(L, LUA_GCISRUNNING)) lua_gc(L, LUA_GCCOLLECT);
@@ -132,6 +133,17 @@ static wuffs_base__status decoder_begin (image_format format, void *decoder, siz
 /* The bytes of the pixels of `c`. */
 static size_t canvas_len (const struct canvas *c) {
   return (size_t)c->width * c->height * 4;
+}
+
+/* A copy of the pixels of `c`, which the caller frees, with a NUL after
+ * them; or NULL where memory runs out. */
+static unsigned char *canvas_copy (const struct canvas *c) {
+  size_t len = canvas_len(c);
+  unsigned char *copy = cosmic_malloc(len + 1);
+  if (copy == NULL) return NULL;
+  memcpy(copy, c->pixels, len);
+  copy[len] = '\0';
+  return copy;
 }
 
 /* Makes `c`, which holds nothing, a decoder of the image in `source` with
@@ -316,12 +328,13 @@ static int frames_out_of_memory (lua_State *L, struct frames *f) {
   return cosmic_failure(L, "image: out of memory");
 }
 
-/* Pushes a copy of the canvas. Pushing it may run a finalizer that closes
- * `f`, so it comes last. */
-static void push_canvas (lua_State *L, struct frames *f) {
-  size_t len = canvas_len(&f->canvas);
-  lua_pushlstring(L, (const char *)f->canvas.pixels, len);
-  pixels_given(L, len);
+/* Pushes a copy of the canvas and returns 1; or as [`frames_out_of_memory`].
+ * Pushing it may run a finalizer that closes `f`, so it comes last. */
+static int push_canvas (lua_State *L, struct frames *f) {
+  unsigned char *copy = canvas_copy(&f->canvas);
+  if (copy == NULL) return frames_out_of_memory(L, f);
+  push_block(L, copy, canvas_len(&f->canvas));
+  return 1;
 }
 
 /* frames(format, bytes, max_pixels): the frames of the image, its width and
@@ -395,14 +408,16 @@ static int frames_next (lua_State *L) {
   /* A millisecond is 705600 flicks, so a nanosecond is 441/625 of one. The
    * longest a file can name is under 2^46 flicks. */
   lua_Integer duration = (lua_Integer)(wuffs_base__frame_config__duration(&config) * 625 / 441);
-  push_canvas(L, f);
+  int results = push_canvas(L, f);
+  if (results != 1) return results;
   lua_pushinteger(L, duration);
   return 2;
 }
 
 /* draw(frames, rgba, width, height, left, top, over, clear): the canvas
  * with the frame `rgba` drawn at `left` and `top`, blended with what is
- * there where `over`, and cleared before the next where `clear`. */
+ * there where `over`, and cleared before the next where `clear`; or nil and
+ * a Failure where memory runs out, after which the frames are closed. */
 static int frames_draw (lua_State *L) {
   struct frames *f = check_frames(L);
   struct canvas *c = &f->canvas;
@@ -437,8 +452,7 @@ static int frames_draw (lua_State *L) {
         &swizzler, wuffs_base__make_slice_u8(to, row), none,
         wuffs_base__make_slice_u8((uint8_t *)rgba + y * row, row));
   }
-  push_canvas(L, f);
-  return 1;
+  return push_canvas(L, f);
 }
 
 static const luaL_Reg frames_methods[] = {

@@ -84,7 +84,8 @@ local function gen_apng(src: Fuzz.Source): string
     local left, top = src:int(0, 2), src:int(0, 2)
     out[#out + 1] = chunk("fcTL", string.pack(">I4I4I4I4I4I2I2BB", sequence, math.max(1, width - left), math.max(1, height - top),
       left, top, src:int(0, 9), src:int(0, 3), src:int(0, 2), src:int(0, 1)))
-    local data = assert(Compress.encode("zlib", string.rep("\0" .. Fuzz.bytes(src, 6), 80)))
+    -- The byte is a filter's number, wherever the rows begin.
+    local data = assert(Compress.encode("zlib", string.rep(string.char(src:int(0, 4)), 600)))
     if still or sequence > 0 then
       out[#out + 1] = chunk("fdAT", string.pack(">I4", sequence + 1) .. data)
       sequence = sequence + 2
@@ -98,11 +99,11 @@ local function gen_apng(src: Fuzz.Source): string
 end
 
 local function gen_image(src: Fuzz.Source): string
-  local kind = src:int(0, 5)
+  local kind = src:int(0, 7)
   if kind == 0 then return gen_png(src) end
   if kind == 1 then return gen_gif(src) end
   if kind == 2 then return gen_webp(src) end
-  if kind == 3 then return gen_apng(src) end
+  if kind <= 4 then return gen_apng(src) end
   local bytes = Fuzz.pick(src, WHOLE)
   if src:int(0, 3) > 0 then bytes = Fuzz.mutate(src, bytes, 6) end
   return bytes

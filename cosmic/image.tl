@@ -172,7 +172,8 @@ local function step(self: Frames): (string | false, integer) | (nil, Failure)
   if frame == false then return false, 0 end
   local rgba, trouble = frame_pixels(frame, self.max_pixels)
   if rgba == nil then return nil, trouble end
-  local shown = self.raw:draw(rgba, frame.width, frame.height, frame.left, frame.top, frame.over, frame.clear)
+  local shown, err = self.raw:draw(rgba, frame.width, frame.height, frame.left, frame.top, frame.over, frame.clear)
+  if shown == nil then return nil, err end
   self.at = frame.after
   return shown, frame.duration_ns
 end
@@ -200,8 +201,8 @@ local class Frames
   mut failed?: Failure
 
   --- The next frame, or false after the last. Nil and a Failure for one
-  --- that is corrupt or cut short, where memory to decode it runs out, and
-  --- once closed: the same again from then on.
+  --- that is corrupt or cut short, where memory runs out, and once closed:
+  --- the same again from then on.
   function next(self): (Frame | false) | (nil, Failure)
     local failed = self.failed
     if failed ~= nil then return nil, failed end
@@ -400,7 +401,7 @@ end
 --- The size of the WebP in `bytes`, held to `max_pixels`.
 local function webp_canvas(bytes: string, max_pixels: integer): (integer, integer) | (nil, Failure)
   local width, height = webp_size(bytes)
-  if width == nil or height == nil then
+  if width == nil or height == nil or width == 0 or height == 0 then
     return refuse("the webp header is cut short or names no size")
   end
   if width * height > max_pixels then
@@ -487,7 +488,7 @@ end
 ---       local frame, why = frames:next()
 ---       if frame == nil then error(why) end
 ---       if frame == false then break end
----       print(#frame.image.rgba, frame.duration_ns // 1000000 .. " ms")
+---       print(#frame.image.rgba, frame.duration_ns // 1000000)
 ---     end
 function Image.frames(bytes: string, opts?: Image.DecodeOptions): (Image.Frames) | (nil, Failure)
   local asked = if opts ~= nil then opts.max_pixels else nil end

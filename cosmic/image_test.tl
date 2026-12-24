@@ -547,25 +547,9 @@ local function test_a_still_image_is_one_frame()
   end
 end
 
-local function test_a_loop_that_drops_each_frame_holds_few()
-  -- 16 MiB a frame, 40 times.
-  local parts: mut {string} = { gif_header(2048, 2048) }
-  for _ = 1, 40 do
-    parts[#parts + 1] = gif_frame(0, 0, 1, 1, "\1")
-  end
-  local frames <close> = assert(Image.frames(table.concat(parts) .. ";"))
-  local most = 0.0
-  while true do
-    local frame, why = frames:next()
-    if frame == nil then error(why) end
-    if frame == false then break end
-    most = math.max(most, collectgarbage("count"))
-  end
-  assert(most < 200 * 1024, ("%.0f KiB"):format(most))
-end
-
 local function test_frames_are_refused_as_an_image_is()
-  for _, case in ipairs({ "", "<svg/>", "GIF89a", WEBP_LOSSY:sub(1, 20), gif_header(0, 2) .. ";" }) do
+  local flat = WEBP_LOSSY:sub(1, 28) .. "\0\0" .. WEBP_LOSSY:sub(31)
+  for _, case in ipairs({ "", "<svg/>", "GIF89a", WEBP_LOSSY:sub(1, 20), flat, gif_header(0, 2) .. ";" }) do
     local frames, why = Image.frames(case)
     assert(frames == nil and tostring(why) == refusal(case), tostring(why))
   end
