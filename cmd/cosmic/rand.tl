@@ -341,7 +341,6 @@ verb.spec = {
   name = "rand",
   guide = "more quick tools",
   tests = { "cmd.cosmic.rand_test", "cmd.cosmic.rand_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`rand` prints what it draws and nothing after; it exits 0 when it did, 2 when it refuses its command line, 5 when it cannot read a file or meet a request, a write fails or the entropy source failed.",

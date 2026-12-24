@@ -125,6 +125,25 @@ local function test_a_check_tells_a_syntax_error_that_fix_mends(tmp: string)
   assert(unchanged == source, "a check writes nothing")
 end
 
+--- The missing `end` of an `if` expression is written, and a pattern that ended its long string early gets longer brackets.
+local function test_a_missing_end_and_a_string_ended_early_are_mended(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/user.tl", "local n = if #arg > 0 then 1 else 2\nprint(n, (\"a]\"):find([[[^/]]]))\n"))
+  local out = fix(root, { "user.tl" })
+  assert(out:find("fix: rewrote user.tl:1:35: unclosed: `end` written", 1, true), out)
+  local text = assert(Fs.read(root .. "/user.tl"))
+  assert(text == "local n = if #arg > 0 then 1 else 2 end\nprint(n, (\"a]\"):find([=[[^/]]=]))\n", out .. "\n" .. text)
+  -- One error hides the next: each is mended in its turn.
+  local hidden = "local function f(a: boolean): integer\n  return if a then 1 else 2\nend\nprint(f(true))\n" ..
+    "print((\"x\"):find([[[^/]]]), (\"x\"):find([[[^a]]]))\n"
+  assert(Fs.write(root .. "/two.tl", hidden))
+  out = fix(root, { "two.tl" })
+  text = assert(Fs.read(root .. "/two.tl"))
+  assert(text == "local function f(a: boolean): integer\n  return if a then 1 else 2 end\nend\nprint(f(true))\n" ..
+      "print((\"x\"):find([=[[^/]]=]), (\"x\"):find([=[[^a]]=]))\n", out .. "\n" .. text)
+end
+
 --- A file outside the project is rewritten and laid out too, a rewrite that bares another included, and a check of it says so.
 local function test_a_file_outside_the_project_gets_the_checkers_rewrites(tmp: string)
   local root, file = tmp .. "/project", tmp .. "/apart.tl"

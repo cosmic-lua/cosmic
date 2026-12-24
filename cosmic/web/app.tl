@@ -258,6 +258,12 @@ function App.new(spec: Types.AppSpec): Types.App
       if served ~= nil then return served end
     end
     local outcome = given or Router.lookup(router, req.method, req.segments, req.trailing)
+    local too_large = req.raw.body_refused
+    -- A miss or a redirect needs no body, and says more than the 413.
+    if too_large ~= nil and outcome.kind == "match" then
+      outcome = { kind = "too_large", detail = (too_large.message:gsub("^http: ", "")), handler = outcome.miss or router.miss,
+        mount_path = outcome.mount_path }
+    end
     req.outcome = outcome
     if outcome.kind == "match" then
       req.params = assert(outcome.params)
@@ -450,8 +456,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   -- outcome (a miss, a redirect, a mount of a handler) and for a request
   -- the app refuses before any route runs: a host outside
   -- `trusted_hosts`, or one in the clear under `acme`, which only
-  -- redirects it or answers a challenge. Nil, not 0: a 0 would make the
-  -- app's own refusal (its redirect, its bad host page) a 413. The
+  -- redirects it or answers a challenge. The
   -- request is matched again in `app.handle`: a match does not wait or
   -- raise, and the head's size bounds its cost.
   local router = app.router
@@ -503,7 +508,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
           if trouble ~= nil then sink:line("lifespan cleanup: " .. trouble) end
         end
       end,
-      handle = handle, body_limit = body_limit,
+      handle = handle, refuse = handle, body_limit = body_limit,
       on_stop = function(server: Net.Server)
         app.stopped = true
         -- The daemon stops sending requests before those in flight drain.

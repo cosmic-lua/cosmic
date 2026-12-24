@@ -101,8 +101,6 @@ local record verb
   end
 end
 
-local spec = assert(Verb.spec, "profile has options")
-
 --- Each `--by` word as its list.
 local BYS <const>: {string: verb.By} = {
   ["function"] = "function", stack = "stack", line = "line", span = "span", process = "process", require = "require",
@@ -669,23 +667,9 @@ local function gather(to: verb.Io, words: {string}, only?: integer): Gathered?, 
   return { processes = processes, empty = empty, skipped = skipped }, ""
 end
 
---- `cosmic profile [options] <dir|file|->...`: prints the report of the profiles named, and returns the exit code:
---- 0 ok, 2 a command line it refuses, 5 a file it cannot read, a file named itself that is not a profile, no profile
---- left, or a write that failed. `argv` is the command line, `profile` at slot 1. `io` is where it reads and writes;
---- the process's own when nil.
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local line, trouble = Flags.parse(argv, 2, spec)
-  if line == nil then
-    return Flags.refuser(Verb, "cosmic profile", bare.complainer("profile", (io or standard).err))(tostring(trouble))
-  end
-  return verb.run_parsed(line, io)
-end
-
---- Runs the line `parsed` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
---- `parsed` is the line's options and words. `io` is the streams to use, the
---- process's own by default. Returns the exit code.
-function verb.run_parsed(parsed: Flags.Parsed, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the line Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
+  local parsed = read.line
   local complain = bare.complainer("profile", to.err)
   local refuse = Flags.refuser(Verb, "cosmic profile", complain)
   if #parsed.words == 0 then
@@ -735,13 +719,24 @@ function verb.run_parsed(parsed: Flags.Parsed, io?: verb.Io): integer
   return bare.written(complain, to.out(report))
 end
 
+--- `cosmic profile [options] <dir|file|->...`: prints the report of the profiles named, and returns the exit code:
+--- 0 ok, 2 a command line it refuses, 5 a file it cannot read, a file named itself that is not a profile, no profile
+--- left, or a write that failed. `argv` is the command line, `profile` at slot 1. `io` is where it reads and writes;
+--- the process's own when nil.
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("profile", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `profile` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree, so it is never stale-checked.
 verb.spec = {
   name = "profile",
   guide = "more quick tools",
   tests = { "cmd.cosmic.profile_test", "cmd.cosmic.profile_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
-  parsed = function(read: verb_spec.Read): integer return verb.run_parsed(read.line) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`profile` prints its report and nothing after; it exits 0 when it printed, 2 when it refuses its command line, 5 when it cannot read a file, a file named itself is not a profile, no profile is left, or a write fails.",
   passthrough = "it reads profiles a profiled run wrote, so its exit status is the verdict (cmd/cosmic/profile_test.tl)",

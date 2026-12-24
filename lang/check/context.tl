@@ -379,6 +379,9 @@ local record Ctx
   --- The `and` and `or` operators that were refused, by id: what holds one as a condition says nothing more of it, where
   --- it still has a type ([`Context.kept`]).
   refused_logic: mut {integer: boolean}
+  --- What the operands of an `and` or an `or` said, by the id of the operator, until the operator around it takes them
+  --- ([`Operators.repeats`]).
+  said_operands: mut {integer: mut {string: boolean}}
   --- The type of the right operand of each `and` and `or`, by the id of the operator: as a condition, the right operand
   --- is the one whose value is asked (the left is checked where it is walked).
   right_types: mut {integer: Type}

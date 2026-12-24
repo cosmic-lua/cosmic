@@ -220,7 +220,7 @@ end
 function State.send<T is Some>(self: State<T>, item: T, timeout_ns?: integer): (true) | (false) | (nil, Failure)
   need_item(item)
   Poll.checked_ns(timeout_ns, "channel", "timeout_ns", 2)
-  local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  local deadline = Clock.deadline(timeout_ns)
   give_way()
   if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
   while true do
@@ -240,7 +240,7 @@ end
 
 function State.receive<T is Some>(self: State<T>, timeout_ns?: integer): (T | false) | (nil, Failure)
   Poll.checked_ns(timeout_ns, "channel", "timeout_ns", 2)
-  local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  local deadline = Clock.deadline(timeout_ns)
   give_way()
   if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
   while self.count == 0 do

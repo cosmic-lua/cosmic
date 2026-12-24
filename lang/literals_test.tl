@@ -292,7 +292,7 @@ local function test_each_conversion_with_each_flag_width_and_precision_is_read_a
     for _, flag in ipairs({ "", "-", "+", "#", " ", "0", "-0", "+ " }) do
       for _, size in ipairs({ "", "5", "05", ".3", "5.3", "123", ".123", "5.", ".", "00", "99.99", "100" }) do
         local format = "%" .. flag .. size .. conversion
-        local ok, why = pcall(string.format, format, 1) -- checked: overload_none
+        local ok, why = pcall(string.format, format, 1)
         local lua_refuses = not ok and (has(tostring(why), "invalid conversion") or has(tostring(why), "cannot have modifiers"))
         assert((Literals.format(format).problem ~= nil) == lua_refuses, format .. ": " .. tostring(why))
         checked = checked + 1
@@ -303,7 +303,7 @@ local function test_each_conversion_with_each_flag_width_and_precision_is_read_a
   -- a conversion Lua finds too long: twenty flags are read, twenty-one are not
   for _, count in ipairs({ 20, 21, 22, 30 }) do
     local format = "%" .. string.rep("-", count) .. "d"
-    local ok, why = pcall(string.format, format, 1) -- checked: overload_none
+    local ok, why = pcall(string.format, format, 1)
     assert((Literals.format(format).problem ~= nil) == (not ok), tostring(count) .. ": " .. tostring(why))
   end
 end

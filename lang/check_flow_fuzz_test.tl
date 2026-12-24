@@ -131,6 +131,8 @@ local record Gen
   mut id: integer
   mut fuel: integer
   mut depth: integer
+  --- The tests of the counter written, each of which divides by another number: a test written twice is refused.
+  mut asked: integer
   --- Whether a `break` and a `continue` leave a loop of the function being drawn.
   mut in_loop: boolean
   --- Whether the program holds records `r` and `s` of fixed optional fields, whose paths (`r.a`, `s.leaf.n`) the
@@ -222,7 +224,8 @@ local function cond(g: Gen, scope: Scope, depth: integer, avoid: mut {string}, t
     elseif form == 2 then
       return v .. " == nil", {}
     elseif form == 3 then
-      return "st.count % 2 == 0", {}
+      g.asked = g.asked + 1
+      return "st.count % " .. tostring(1 + g.asked) .. " == 0", {}
     elseif form == 4 then
       return v, { v }
     end
@@ -387,7 +390,7 @@ end
 
 --- A program of the new grammar over locals of type `integer?`: tests, assignments, loops, closures and exits.
 local function gen_locals(src: Fuzz.Source): string
-  local g: Gen = { src = src, lines = {}, id = 0, fuel = 40, depth = 0, in_loop = false, fixed = false }
+  local g: Gen = { src = src, lines = {}, id = 0, fuel = 40, depth = 0, asked = 0, in_loop = false, fixed = false }
   local scope: Scope = { vars = { "a", "b" }, focus = {}, stale = {} }
   gen_block(g, scope, src:int(4, 12))
   return table.concat({
@@ -418,7 +421,7 @@ end
 --- a test narrows, until an assignment of the record replaces what the test was about. The statements are those over locals,
 --- and the paths are drawn as the locals are, tested, read, copied and assigned around.
 local function gen_fixed(src: Fuzz.Source): string
-  local g: Gen = { src = src, lines = {}, id = 0, fuel = 40, depth = 0, in_loop = false, fixed = true }
+  local g: Gen = { src = src, lines = {}, id = 0, fuel = 40, depth = 0, asked = 0, in_loop = false, fixed = true }
   local scope: Scope = { vars = { "a", "r.a", "s.a", "r.leaf.n", "s.leaf.n" }, focus = {}, stale = {} }
   gen_block(g, scope, src:int(4, 12))
   return table.concat({
@@ -531,7 +534,7 @@ local function fuzz_a_program_over_fixed_fields_the_flow_takes_does_not_fail_at_
     name = "flow sound fixed fields",
     -- Under 3 s with coverage; a replaced record is drawn so often that the mutant that stops it ending a test is found by
     -- the 8th draw.
-    iters = iterations(24),
+    iters = iterations(48),
     gen = gen_fixed,
     check = check_fixed,
     requires = { "accepted", "ran", "refused", "narrowed read", "narrowed path read", "replaced a record" },
@@ -781,7 +784,7 @@ local function gen_arrays(src: Fuzz.Source): string
   local out: mut {string} = { ARRAYS_HEAD }
   for count = 1, src:int(1, 3) do
     local n = tostring(count)
-    local g: Gen = { src = src, lines = {}, id = 0, fuel = 30, depth = 0, in_loop = false, fixed = false }
+    local g: Gen = { src = src, lines = {}, id = 0, fuel = 30, depth = 0, asked = 0, in_loop = false, fixed = false }
     for _ = 1, src:int(3, 8) do
       if g.fuel > 0 then
         Arrays.statement(g, Fuzz.pick(src, { "v", "v", "o", "shared" }), nil)
@@ -1202,7 +1205,7 @@ end
 
 --- A program of [`SHAPES_HEAD`] and some shapes.
 local function gen_shapes(src: Fuzz.Source): string
-  local g: Gen = { src = src, lines = {}, id = 0, fuel = 0, depth = 0, in_loop = false, fixed = false }
+  local g: Gen = { src = src, lines = {}, id = 0, fuel = 0, depth = 0, asked = 0, in_loop = false, fixed = false }
   for _ = 1, src:int(2, 5) do
     gen_shape(g)
   end

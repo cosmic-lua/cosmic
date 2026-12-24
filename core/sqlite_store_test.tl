@@ -14,6 +14,9 @@ local function test_a_borrowed_handle_cannot_install_a_busy_callback()
       return nil -- checked: any_use
     end)
     assert(not ok and tostring(reason):find("borrowed handle", 1, true) ~= nil)
+    local set, limit_reason = pcall(db.limit, db, "length", 100)
+    assert(not set and tostring(limit_reason):find("borrowed handle", 1, true) ~= nil)
+    assert(db:limit("length", -1) > 100, "a borrowed handle's limit is read")
     assert(db:exec("SELECT 1"))
     assert(db:close())
   end
