@@ -464,23 +464,23 @@ local function instantiate(store: Store, t: Type, args: {Type}): Type
   end, {})
 end
 
+--- What `make` returns of `t` and `args`, or nil where a type it makes would nest past what the store allows.
+local function within<T>(make: function(Store, T, {Type}): T, store: Store, t: T, args: {Type}): T?
+  local ok, made = pcall(make, store, t, args)
+  if ok then return made end
+  if tostring(made):find("types: a type nested deeper", 1, true) == nil then
+    error(made, 0)
+  end
+  return nil
+end
+
 --- [`instantiate`], or nil where the type it makes would nest past what the store allows.
 -- TODO: refuse a use of a declaration in [`lang.declarations`] whose arguments would make a listing
 -- or an array part nest past the store's depth, and drop this, once the lowering checks the height
 -- that each listing chain adds: until then such a listing or array part is dropped, and a pair
 -- that holds by it is refused.
 local function instantiate_within(store: Store, t: Type, args: {Type}): Type?
-  local made: mut {Type} = {}
-  local ok, why = pcall(function()
-    made[1] = instantiate(store, t, args)
-  end)
-  if ok then
-    return made[1]
-  end
-  if tostring(why):find("types: a type nested deeper", 1, true) == nil then
-    error(why, 0)
-  end
-  return nil
+  return within(instantiate, store, t, args)
 end
 
 --- Raises where the declaration of `n` has no body to read.
@@ -616,17 +616,7 @@ end
 
 --- [`specialize`], or nil where the type it makes would nest past what the store allows.
 local function specialize_within(store: Store, f: Fn, args: {Type}): Fn?
-  local made: mut {Fn} = {}
-  local ok, why = pcall(function()
-    made[1] = specialize(store, f, args)
-  end)
-  if ok then
-    return made[1]
-  end
-  if tostring(why):find("types: a type nested deeper", 1, true) == nil then
-    error(why, 0)
-  end
-  return nil
+  return within(specialize, store, f, args)
 end
 
 -- The relation ---------------------------------------------------------------------------------
