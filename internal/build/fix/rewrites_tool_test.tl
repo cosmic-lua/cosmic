@@ -140,6 +140,32 @@ local function test_a_file_outside_the_project_gets_the_checkers_rewrites(tmp: s
   assert(again:find("0 to fix", 1, true), again)
 end
 
+--- The rewrites keep the mode of a file, in the project and outside it, and leave a link and what it names, saying why.
+--- A file with an error left is not told as fixed.
+local function test_the_rewrites_keep_the_mode_and_leave_a_link(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/other.tl", OTHER))
+  local source = "local n: integer = 1\nprint(\"n=\" .. n)\n"
+  local with_other = "local Other = require(\"other\")\n\nlocal n = Other.thing()\nprint(\"n=\" .. n)\n"
+  for file, text in pairs({ [root .. "/user.tl"] = with_other, [tmp .. "/apart.tl"] = source }) do
+    assert(Fs.write(file, text, 0x180))
+    local out = fix(root, { if text == source then file else "user.tl" end })
+    assert(out:find("fix: rewrote ", 1, true) ~= nil and out:find("refused", 1, true) == nil, out)
+    assert((assert(Fs.stat(file)).mode & 0xfff) == 0x180, "the mode of " .. file)
+  end
+  assert(Fs.write(tmp .. "/real.tl", source))
+  assert(Fs.symlink("real.tl", tmp .. "/link.tl"))
+  local linked = fix(root, { tmp .. "/link.tl" })
+  assert(linked:find("not written: " .. tmp .. "/link.tl is a link; fix its target", 1, true) ~= nil and
+      linked:find("rewrote", 1, true) == nil and linked:find("fixed  ", 1, true) == nil, linked)
+  assert(Fs.readlink(tmp .. "/link.tl") == "real.tl" and Fs.read(tmp .. "/real.tl") == source)
+  assert(Fs.write(tmp .. "/left.tl", source .. "local s: string = 4\nprint(s)\n"))
+  local left = fix(root, { tmp .. "/left.tl" })
+  assert(left:find("fix: rewrote ", 1, true) ~= nil and left:find("fixed  ", 1, true) == nil and
+      left:find("laid out  " .. tmp .. "/left.tl; it does not check (above)", 1, true) ~= nil, left)
+end
+
 --- A file whose errors all have a rewrite builds once they are written: the run passes.
 local function test_a_file_put_right_by_its_rewrites_builds(tmp: string)
   local root = tmp .. "/project"

@@ -55,6 +55,16 @@ local function test_the_summary_names_fix_where_it_mends_an_error(tmp: string)
   assert(wrong.code == 1 and wrong.err:find("error for you", 1, true) == nil, wrong.out .. wrong.err)
 end
 
+--- A static asset is no source, alone or in a tree: a check refuses it as `cosmic fix` does.
+local function test_a_static_asset_is_refused(tmp: string)
+  local root = tmp .. "/loose"
+  assert(Fs.mkdirs(root .. "/static"))
+  assert(Fs.write(root .. "/static/a.tl", 'print(("a"):byte() + 1)\n'))
+  local ran = tool_fixture.cosmic(root, { "check", "static/a.tl" })
+  assert(ran.code == 1 and (ran.out .. ran.err):find("static/a.tl: a static asset", 1, true) ~= nil and
+      ran.err:find("error for you", 1, true) == nil, ran.out .. ran.err)
+end
+
 --- A file that requires a module beside it is checked in its tree, and so is every file once the tree was built.
 local function test_a_file_of_a_project_is_checked_in_its_tree(tmp: string)
   local root = tmp .. "/project"

@@ -7,6 +7,7 @@ local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
 local TreeProgram = require("internal.build.tree_program")
 local Fs = require("cosmic.fs")
+local Put = require("internal.build.fix.put")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
 
@@ -90,16 +91,16 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
         end, function(result: Driver.Outcome?): {Rewrite.Edit}
           return if result ~= nil then Pipeline.edits(result) else {} end
         end, FixRewrites.ROUNDS)
-        for _, line in ipairs(Rewrite.told(file, applied.made)) do
-          told[#told + 1] = line
-        end
+        local why = ""
         if not checking and applied.text ~= text then
-          local ok, write_trouble = Fs.write(path, lay(applied.text, file) or applied.text)
-          if ok then
-            written[#written + 1] = file
-          else
-            local why = tostring(write_trouble)
-            failures[#failures + 1] = why
+          why = Put.over(path, text, lay(applied.text, file) or applied.text)
+          if why == "" then written[#written + 1] = file end
+        end
+        if why ~= "" then
+          failures[#failures + 1] = why
+        else
+          for _, line in ipairs(Rewrite.told(file, applied.made)) do
+            told[#told + 1] = line
           end
         end
       end
