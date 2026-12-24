@@ -167,6 +167,31 @@ local function test_a_response_only_dns_decode_refuses_fails()
   end)
 end
 
+--- A response of some 8,000 bytes whose names all point at one long name. The resolver writes an SRV
+--- record's target whole, and all of them are more than a message holds: the server's fault, not
+--- an argument's.
+local function test_a_response_too_long_once_written_whole_fails()
+  Poll.run(function()
+    local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local port = assert(server.address.port)
+    local answering = Poll.spawn(function()
+      local asked = assert(server:receive())
+      local question = asked.data:sub(13)
+      -- Each at the question's name; the first holds the long name, and the rest point at it.
+      local head = "\xc0\x0c\x00\x21\x00\x01\x00\x00\x00\x3c"
+      local long = ("\x3f" .. ("x"):rep(63)):rep(3) .. "\xc0\x0c"
+      local first = head .. string.pack(">s2", "\0\0\0\0\0\1" .. long)
+      local pointer = string.pack(">I2", 0xc000 | (12 + #question + #head + 8))
+      local rest = head .. string.pack(">s2", "\0\0\0\0\0\1" .. pointer)
+      local header = asked.data:sub(1, 2) .. "\x85\x80\x00\x01" .. string.pack(">I2", 401) .. "\0\0\0\0"
+      assert(server:send(header .. question .. first .. rest:rep(400), asked.address))
+    end)
+    local none, why = Net.lookup("long.example.test", Dns.SRV, at(port))
+    assert(none == nil and why.message == "name server failed", tostring(why))
+    assert(answering:join())
+  end)
+end
+
 local function test_a_param_given_twice_fails()
   with_server(function(port: integer)
     for _, rtype in ipairs({ Dns.HTTPS, Dns.SVCB }) do
