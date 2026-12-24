@@ -316,7 +316,7 @@ static int csv_rows (lua_State *L) {
   check_scan(L, &s);
   luaL_checktype(L, 3, LUA_TTABLE);
   lua_settop(L, 3);
-  size_t width = lua_rawlen(L, 3);
+  size_t width = (size_t)lua_rawlen(L, 3);
   lua_newtable(L);
   lua_newtable(L);
   bool header = true;

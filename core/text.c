@@ -1024,10 +1024,10 @@ static int text_http_field_lines (lua_State *L) {
       size_t len = 0;
       if (lua_type(L, f->index) == LUA_TTABLE) {
         lua_rawgeti(L, f->index, j);
-        len = lua_rawlen(L, -1);
+        len = (size_t)lua_rawlen(L, -1);
         lua_pop(L, 1);
       } else {
-        len = lua_rawlen(L, f->index);
+        len = (size_t)lua_rawlen(L, f->index);
       }
       total += f->name_len + 4 + len;
     }

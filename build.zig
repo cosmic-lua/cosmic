@@ -6,6 +6,8 @@
 //!     bin/zig build boot -Dboot-cores=all
 //!                             every release core, then the boot bridge
 //!
+//!     bin/zig build wasm      the core for wasm32-wasi, core/wasm32-wasi/cosmic-core.wasm
+//!
 //! Everything lands in the install prefix bin/zig hands it: the build
 //! directory internal/build/paths.tl names. Run it through [`bin/zig`], which pins the
 //! compiler and names zig's two caches, which every checkout shares
@@ -16,6 +18,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const vendor_libs = @import("internal/build/vendor_libs.zig");
+const wasm = @import("internal/build/wasm.zig");
 const vendor_symbols = @import("core/vendor_symbols.zig");
 
 /// [`bin/zig.pin`], read at comptime so that it is the one place that names
@@ -654,6 +657,13 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const sources: Sources = .{ .own = own, .vendored = vendor_sources };
+
+    // The core for wasm, apart from `cores`: no portable program carries it.
+    const wasm_core = b.addInstallFile(
+        wasmCore(b, sources, trees).getEmittedBin(),
+        b.fmt("core/{s}/cosmic-core.wasm", .{wasm.target.name}),
+    );
+    b.step("wasm", "build the core for wasm32-wasi").dependOn(&wasm_core.step);
 
     const host_name = hostName(b);
     // Every target's release vendor libraries, as a prerelease publishes them
@@ -1456,6 +1466,16 @@ fn execMdwe(b: *std.Build, target: std.Build.ResolvedTarget, own: *Own) std.Buil
     );
 }
 
+/// Tells a core's own C which core it is.
+fn identify(b: *std.Build, mod: *std.Build.Module, target_record: Target, configuration: Configuration) void {
+    mod.addCMacro("COSMIC_TARGET_ID", b.fmt("{d}", .{target_record.id}));
+    mod.addCMacro("COSMIC_TARGET_NAME", b.fmt("\"{s}\"", .{target_record.name}));
+    mod.addCMacro("COSMIC_CONFIGURATION_ID", b.fmt("{d}", .{configuration.id}));
+    mod.addCMacro("COSMIC_CONFIGURATION_NAME", b.fmt("\"{s}\"", .{configuration.name}));
+    mod.addCMacro("COSMIC_PORTABLE_REQUIRED_TARGET_MASK", b.fmt("UINT64_C({d})", .{requiredTargetMask()}));
+    mod.addCMacro("COSMIC_PORTABLE_RELEASE_CONFIGURATION_ID", b.fmt("{d}", .{release_configuration.id}));
+}
+
 fn core(
     b: *std.Build,
     target_record: Target,
@@ -1541,13 +1561,7 @@ fn core(
     };
     sources.own.add(mod, ownCoreFiles(b, configuration, portable_startup_test_hooks), own_flags);
 
-    mod.addCMacro("COSMIC_TARGET_ID", b.fmt("{d}", .{target_record.id}));
-    mod.addCMacro("COSMIC_TARGET_NAME", b.fmt("\"{s}\"", .{target_record.name}));
-    mod.addCMacro("COSMIC_CONFIGURATION_ID", b.fmt("{d}", .{configuration.id}));
-    mod.addCMacro("COSMIC_CONFIGURATION_NAME", b.fmt("\"{s}\"", .{configuration.name}));
-
-    mod.addCMacro("COSMIC_PORTABLE_REQUIRED_TARGET_MASK", b.fmt("UINT64_C({d})", .{requiredTargetMask()}));
-    mod.addCMacro("COSMIC_PORTABLE_RELEASE_CONFIGURATION_ID", b.fmt("{d}", .{release_configuration.id}));
+    identify(b, mod, target_record, configuration);
     // Last, and uninstrumented, so both links hold the same blocks in the
     // same order: the table is data and adds none.
     switch (native_coverage) {
@@ -1579,6 +1593,43 @@ fn core(
     // same effect from subsections-via-symbols already.
     exe.link_function_sections = true;
     exe.link_data_sections = true;
+    return exe;
+}
+
+/// The core for wasm32-wasi (internal/build/wasm.zig): the core's own C
+/// that needs no process, socket or terminal, and core/wasm/ for the rest.
+fn wasmCore(b: *std.Build, sources: Sources, trees: []const u8) *std.Build.Step.Compile {
+    const configuration = release_configuration;
+    const mod = b.createModule(.{
+        .target = b.resolveTargetQuery(wasm.target.query),
+        .optimize = vendor_libs.coreOptimize(configuration),
+        .link_libc = true,
+        .strip = true,
+        .sanitize_c = .off,
+    });
+    for (libraryIncludes(b, sources.vendored)) |dir| mod.addIncludePath(dir);
+    for (wasm.vendored(b, trees)) |library| mod.addObjectFile(library);
+    for (wasm.libraries) |name| mod.linkSystemLibrary(name, .{});
+    var paths: std.ArrayList([]const u8) = .empty;
+    for (core_sources) |name| {
+        if (wasm.keeps(name)) paths.append(b.allocator, b.fmt("core/{s}", .{name})) catch @panic("OOM");
+    }
+    paths.appendSlice(b.allocator, &.{ "core/testing.c", "core/coverage_map_empty.c", "core/wasm/entry.c", "core/wasm/system.c" }) catch @panic("OOM");
+    sources.own.add(mod, paths.items, &own_c);
+    mod.addAssemblyFile(b.path("core/wasm/longjmp.s"));
+    identify(b, mod, wasm.target, configuration);
+    vendor_libs.harden(b, mod, configuration, sources.vendored.config, true);
+    // By its path in the tree, where zig runs a compile: a flag that held
+    // the checkout's own would compile every file again for each one.
+    wasm.flagged(b, mod, &.{ "-include", "core/wasm/compat.h" });
+    const exe = b.addExecutable(.{ .name = "cosmic-core", .root_module = mod });
+    exe.link_function_sections = true;
+    exe.link_data_sections = true;
+    // As a Linux process's main thread has: Lua's C calls nest to a limit
+    // set for one (LUAI_MAXCCALLS).
+    exe.stack_size = 8 * 1024 * 1024;
+    // Where the writer of a program says where in memory its database is.
+    mod.export_symbol_names = &.{"cosmic_wasm_program"};
     return exe;
 }
 

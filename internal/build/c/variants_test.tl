@@ -9,7 +9,8 @@ local Test = require("cosmic.test")
 local c = require("internal.build.c")
 
 Test.policy{
-  grants = { { path = "build.zig", letters = "r" }, { path = "internal/build/vendor_libs.zig", letters = "r" } },
+  grants = { { path = "build.zig", letters = "r" }, { path = "internal/build/vendor_libs.zig", letters = "r" },
+    { path = "internal/build/wasm.zig", letters = "r" } },
 }
 
 local function test_the_variants_are_build_zigs_targets()
@@ -26,6 +27,21 @@ local function test_the_variants_are_build_zigs_targets()
   end
   assert(n == 3, "build.zig has " .. tostring(n) .. " targets")
   assert(#c.variants == n + 1, "one variant beside the targets, the checked core's")
+end
+
+local function test_the_wasm_variant_is_wasm_zigs()
+  local source = assert(Fs.read("internal/build/wasm.zig"))
+  local id, name = source:match('%.id = (%d+),%s+%.name = "([^"]+)"')
+  assert(id ~= nil and c.wasm.name == name and c.wasm.target == name)
+  local defines = table.concat(c.wasm.defines, " ")
+  assert(defines:find("COSMIC_TARGET_ID=" .. tostring(id) .. " ", 1, true))
+  local flags = assert(source:match("pub const flags = %[_%]%[%]const u8{(.-)\n};"))
+  local count = 0
+  for flag in flags:gmatch('"(%-D[^"]+)"') do
+    count = count + 1
+    assert(defines:find(flag, 1, true), "the wasm variant does not define " .. flag)
+  end
+  assert(count == 4)
 end
 
 local function test_the_checked_variant_has_the_checked_cores_defines()

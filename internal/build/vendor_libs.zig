@@ -764,7 +764,7 @@ pub fn vendorLibraries(
         .files = switch (target.result.cpu.arch) {
             .x86_64 => &aws_lc_files.x86_64_linux_asm,
             .aarch64 => if (aws_lc_linux) &aws_lc_files.aarch64_linux_asm else &aws_lc_files.aarch64_macos_asm,
-            else => @panic("vendor_libs.zig: no AWS-LC assembly for this architecture"),
+            else => &.{},
         },
         .flags = &aws_lc_asm,
     });
