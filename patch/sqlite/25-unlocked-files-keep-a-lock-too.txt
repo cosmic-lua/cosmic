@@ -1,0 +1,8 @@
+file: sqlite3.c
+note: A database opened with no locks of its own (the unix-none VFS, nolock=1) knows no inode, so its close did not wait for the locks another connection of the process holds on the file. Every close of the unix VFS now asks cosmic_unix_keep_fd(); a database with locks has left its descriptor on pUnused before it comes here.
+--- find
+static int closeUnixFile(sqlite3_file *id){
+--- replace
+int cosmic_unix_keep_fd(int,int);
+static int closeUnixFile(sqlite3_file *id){
+--- end

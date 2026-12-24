@@ -167,11 +167,6 @@ function Proxy.authorization(proxy: Proxy.Chosen): string?
   return "Basic " .. Codec.base64(user .. ":" .. proxy.password)
 end
 
---- `host` and `port` as one authority, an IPv6 address in brackets.
-local function at(host: string, port: integer): string
-  return (if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end) .. ":" .. tostring(port)
-end
-
 --- Has each wait of `conn` end by `deadline`.
 local function hold(conn: Net.Conn, deadline: integer?)
   local left = Clock.left(deadline)
@@ -180,7 +175,7 @@ end
 
 --- Has the http or https `proxy` at the end of `conn` tunnel to `host` and `port`.
 local function connected(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
-  local target = at(host, port)
+  local target = Ip.authority(host, port)
   local lines: mut {wire.Line} = { { name = "Host", value = target }, { name = "User-Agent", value = "cosmic" } }
   local authorization = Proxy.authorization(proxy)
   if authorization ~= nil then

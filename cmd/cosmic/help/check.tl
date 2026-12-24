@@ -16,14 +16,15 @@
 ---   each kind. It counts the rest by code and by file, and names the file that
 ---   holds all of it.
 ---
---- A file outside a tree is checked alone, for its types and its layout
---- and not its links, and no tree is built: where no build of the working directory has
+--- A file outside a tree is checked alone, for its types, its layout and
+--- the build's rules for how a function fails, and not its links, and no
+--- tree is built: where no build of the working directory has
 --- passed, and each path is a Teal file that requires only `cosmic.*`
 --- modules and is no test and no `cmd/<name>/main.tl`.
 ---
 --- `--standalone` checks each file alone wherever it is, for its types
---- only: it takes what `cosmic --standalone` runs, and refuses an unused
---- name too.
+--- and those rules only: it takes what `cosmic --standalone` runs, and
+--- refuses an unused name too.
 ---
 --- `--trusted` checks nothing: it lists what the checker takes on trust in
 --- the files named and in each module they require. These are the

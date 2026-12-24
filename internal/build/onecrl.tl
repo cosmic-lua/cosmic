@@ -407,7 +407,7 @@ end
 --- same table. `cosmic pack --refresh` writes a snapshot it fetched through
 --- this too.
 function onecrl.put(db: Sqlite.Handle, qualifier: string, found: {onecrl.Entry}): boolean, string
-  -- SQLite orders and dedupes them: the new checker types no `table.sort` call.
+  -- SQLite orders and dedupes them: the checker types no `table.sort` call.
   local made, made_trouble = db:run("CREATE TEMP TABLE onecrl_put (kind TEXT, name BLOB, value BLOB)", {})
   if not made then
     return false, tostring(made_trouble)
