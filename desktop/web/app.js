@@ -523,7 +523,7 @@ const told = () => tab.secret('seen', [...hints.seen].join(' '));
 const names = async () => new Set((await tab.files()).map(file => file.path));
 async function ran(line, terminal) {
   const before = hints.seen.size, words = hints.after(line.trim(), {files: await names()});
-  if (words) terminal.print(words, 'hint');
+  if (words) terminal.say(words, 'hint');
   if (hints.seen.size > before) await told();
 }
 for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { hints.touched = Date.now(); }, true);

@@ -1,5 +1,8 @@
 // What the word `cosmic` does in a terminal: a few verbs are the page's own work (the tailnet, the lock, the key), and every
 // other is cosmic itself, a program of its own.
+/** The model that `cosmic agent` asks where none is named. */
+const MODEL = 'anthropic/claude-sonnet-5.6';
+
 /** Options of a command of the tab: `--name value`, `--name=value` for those in `takes`, and the words left. */
 function options(words, takes) {
   const got = {}, rest = [];
@@ -42,6 +45,10 @@ export class Verbs {
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // An agent's sandbox here is the instance its snippets run in.
     if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
+    if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => /^(--(model|provider|help)(=|$)|-h$)/.test(word))) {
+      rest.splice(1, 0, '--model', MODEL);
+      if (io.terminal) io.err(`${MODEL} answers; --model names another.\n`, 'soft');
+    }
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
     if (!this.kernel.loaded) { io.err('Loading cosmic, 17 MB, once…\n', 'soft'); await this.held(this.kernel.loading()); }
     this.terminal.named?.(['cosmic', ...words].join(' '));
