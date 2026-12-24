@@ -1390,7 +1390,11 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if c ~= nil and c["type"] == "steer" and text is string and c["attachments"] == nil then
           steers[#steers + 1] = text
         elseif c ~= nil and c["type"] == "abort" then
-          stopping = true
+          -- What was sent before it is not to run either.
+          stopping, queue = true, {}
+          for i = #steers, 1, -1 do
+            table.remove(steers, i)
+          end
         elseif c ~= nil then
           queue[#queue + 1] = c
         end
@@ -1409,6 +1413,8 @@ local function rpc(r: Run, got: Flags.Parsed): integer
           emit(r, { type = "message", past = true, message = message })
         end
         emit(r, { type = "history", messages = #s.messages })
+      elseif c ~= nil and c["type"] == "abort" then
+        -- The turn that it was for has ended.
       elseif c ~= nil then
         local kind, text = c["type"], c["text"]
         local go: Go? = nil

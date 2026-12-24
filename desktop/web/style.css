@@ -66,7 +66,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .text { font: 14px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .window .page { padding: 10px 28px 28px; }
 .window .page :is(h1, h2, h3) { margin: 1.2em 0 .3em; color: var(--ink); font-size: 17px; white-space: normal; } .window .page h1 { font-size: 24px; } .window .page h2 { font-size: 19px; }
-.page p, .page li { max-width: 40em; } .page a { color: var(--link); } .page code { font: .9em var(--mono); } .page pre { padding: 10px 14px; border-radius: 4px; background: #1c1c1c; overflow-x: auto; }
+.page p, .page li { max-width: 40em; } .page :is(a, .link) { color: var(--link); } .link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; } .page code { font: .9em var(--mono); } .page pre { padding: 10px 14px; border-radius: 4px; background: #1c1c1c; overflow-x: auto; }
 .page td, .page th { padding: 3px 14px 3px 0; text-align: left; }
 .picture { flex: 1; min-height: 0; object-fit: contain; }
 .drag #desk { outline: 2px solid var(--blue); outline-offset: -2px; } .drag iframe { pointer-events: none; }

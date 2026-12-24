@@ -14,7 +14,7 @@ export class Chat {
    *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page, id) {
-    Object.assign(this, {page, id, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, told: null});
+    Object.assign(this, {page, id, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
     this.log = el('div', 'talk'); this.log.role = 'log';
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', '', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
@@ -37,10 +37,13 @@ export class Chat {
 
   /** Shows what was said, or asks for what is missing. */
   async open() {
+    const mine = ++this.epoch;
     this.log.replaceChildren();
-    if (!(await this.page.models()).length) return this.keyless();
-    if (this.id !== 0) { this.begin(); await this.ready; }
-    if (!this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
+    const {length} = await this.page.models();
+    if (mine !== this.epoch) return;
+    if (!length) return this.keyless();
+    if (this.id !== 0) await this.started(true);
+    if (mine === this.epoch && !this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
   }
   keyless() {
     this.log.replaceChildren();
@@ -48,12 +51,21 @@ export class Chat {
     const row = this.add(el('p', 'links'));
     for (const [name, says] of [['anthropic', 'Anthropic'], ['openai', 'OpenAI'], ['openrouter', 'OpenRouter']]) { const button = el('button', '', says); button.onclick = () => this.page.key(name); row.append(button); }
   }
-  /** Starts the session `id`: the newest where it is null, and a new one where it is 0. `ready` resolves once it takes messages. */
-  begin() {
+  /** Whether a program is there that takes messages: one is started where there is none. With `show`, what was said comes first. */
+  started(show = false) {
+    return this.starting ??= (async () => {
+      const got = await this.begin(show);
+      // There may be no session to go on with: the next message begins one.
+      if (got !== 'none') return got;
+      this.id = 0;
+      return show ? false : await this.begin(false) === true;
+    })().then(got => { if (!got) this.starting = null; return got; });
+  }
+  /** Starts the session `id`: the newest where it is null, and a new one where it is 0. */
+  begin(show) {
     const {id} = this, of = decoder(), complaints = [], errors = decoder();
-    let text = '', settle;
-    this.started = false;
-    this.ready = new Promise(done => { settle = done; });
+    let text = '', settle, there = false;
+    const ready = new Promise(done => { settle = done; });
     const {agent, program} = this.page.start(['--keep-warm', '0', ...(id ? ['--session', String(id)] : id === 0 ? [] : ['--continue'])], (bytes, fd) => {
       if (this.program !== program) return;
       if (fd === 2) return void complaints.push(errors.decode(bytes, {stream: true}));
@@ -61,42 +73,42 @@ export class Chat {
       for (let cut; (cut = text.indexOf('\n')) >= 0; text = text.slice(cut + 1)) {
         let event;
         try { event = JSON.parse(text.slice(0, cut)); } catch { continue; }
-        if (event.type === 'session') { this.started = true; this.id = event.id; this.page.remember(event.id); if (id !== 0) this.give({type: 'history'}); else settle(true); }
+        if (event.type === 'session') { there = true; this.id = event.id; this.page.remember(event.id); if (show) this.give({type: 'history'}); else settle(true); }
         else if (event.type === 'history') settle(true);
         else this.heard(event);
       }
-    }, this);
+    });
     Object.assign(this, {agent, program});
     program.done.then(status => {
       agent.end();
       if (this.program !== program) return settle(false);
-      this.program = this.agent = null;
-      const why = complaints.join('').replace(/^cosmic: agent: (rpc: )?/gm, '').trim(), busy = this.busy;
+      this.program = this.agent = this.starting = null;
+      if (!there && id !== 0 && status !== 130) return settle('none');
+      const why = complaints.join('').replace(/^cosmic: agent: (rpc: )?/gm, '').trim(), {busy} = this;
       this.rest();
-      // There may be none to go on with.
-      if (!this.started && id !== 0 && status !== 130) { this.id = 0; return settle(true); }
       if (busy && status !== 130) this.bad(why || 'The agent ended.');
       settle(false);
     });
+    return ready;
   }
+  /** Lets go of the program, and of what waits for it. */
+  drop() { this.epoch++; const {program} = this; this.program = this.agent = this.starting = null; program?.kill(130); }
   give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
 
   async say(text) {
-    if (!text.trim() || this.saying) return;
-    if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there with /exit, and write here again.');
-    if (!(await this.page.models()).length) return this.keyless();
-    this.saying = true;
-    try {
-      this.text.value = ''; this.fit();
-      if (this.log.querySelector('.aside:only-child')) this.log.replaceChildren();
-      const steers = this.busy;
-      this.sent.push({text, node: this.add(el('div', 'mine', text))}); this.down();
-      if (!steers) this.work();
-      if (!this.program) { this.begin(); await this.ready; if (!this.program) this.begin(); await this.ready; }
-      if (!this.program) return;
-      this.agent.noes = 0;
-      this.give({type: steers && this.busy ? 'steer' : 'prompt', text});
-    } finally { this.saying = false; }
+    if (!text.trim() || this.stopped) return;
+    if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
+    const mine = this.epoch, {length} = await this.page.models();
+    if (mine !== this.epoch) return;
+    if (!length) return this.keyless();
+    if (this.text.value === text) { this.text.value = ''; this.fit(); }
+    if (this.log.querySelector('.aside:only-child')) this.log.replaceChildren();
+    const steers = this.busy;
+    this.sent.push({text, node: this.add(el('div', 'mine', text))}); this.down();
+    if (!steers) this.work();
+    if (!await this.started() || mine !== this.epoch) return;
+    this.agent.forgive();
+    this.give({type: steers && this.busy ? 'steer' : 'prompt', text});
   }
   /** The turn begins: its line says what goes on. */
   work() {
@@ -114,7 +126,7 @@ export class Chat {
     this.turn.says.textContent = said;
   }
   rest(late = false) {
-    this.busy = false; this.halt.hidden = true; clearTimeout(this.stopping);
+    this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping);
     this.live?.remove(); this.live = null; this.calls.clear();
     const {turn} = this;
     this.turn = null; this.page.working();
@@ -136,17 +148,22 @@ export class Chat {
   /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
   stop() {
     if (!this.busy || this.stopped) return;
-    this.stopped = true; this.give({type: 'abort'});
-    if (this.turn) this.turn.says.textContent = 'Stopping…';
-    const {program} = this;
-    this.stopping = setTimeout(() => { if (this.busy && this.program === program) program?.kill(130); }, STOP_MS);
+    this.stopped = true; this.epoch++; this.turn.says.textContent = 'Stopping…';
+    const {program} = this, end = () => { if (this.busy && this.program === program) { this.drop(); this.rest(); this.note('Stopped.'); } };
+    this.give({type: 'abort'});
+    this.stopping = setTimeout(end, STOP_MS);
   }
   /** Lets go of the program, where no turn runs: another may take the session. */
-  leave() { if (this.busy) return; const {program} = this; this.program = null; program?.kill(130); }
-  /** Goes on with the newest session, as a terminal left it. */
-  follow() { if (this.busy || this.saying) return; this.leave(); this.id = null; this.open(); }
-  fresh() { this.stop(); const {program} = this; this.program = null; this.rest(); program?.kill(130); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
-  shut() { const {program} = this; this.program = null; this.busy = false; clearTimeout(this.stopping); program?.kill(130); }
+  leave() { if (!this.busy) this.drop(); }
+  /** Shows the session as a terminal left it: this one, or, where nothing was said here, the newest. */
+  follow(same) {
+    if (this.busy) return;
+    const empty = !this.log.querySelector('.mine, .theirs');
+    if (!same && !empty) return;
+    this.drop(); if (empty) this.id = null; this.open();
+  }
+  fresh() { this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
+  shut() { this.drop(); this.busy = false; clearTimeout(this.stopping); }
 
   heard(event) {
     if (event.type === 'message') return this.message(event.message, event.past);
@@ -165,12 +182,13 @@ export class Chat {
   }
   end_in_sight() { const {log} = this; if (log.scrollHeight - log.scrollTop - log.clientHeight < 120) this.down(); }
   message({role, content}, past = false) {
-    const text = words_of(content), {turn} = this;
+    // What was said before stands above what the person has written since.
+    const text = words_of(content), {turn} = this, at_end = past ? this.sent[0]?.node ?? null : null;
     if (role === 'assistant') {
       this.live?.remove(); this.live = null;
-      if (text.trim()) this.theirs(text, turn?.line ?? null);
+      if (text.trim()) this.theirs(text, past ? at_end : turn?.line ?? null);
       for (const {id, input} of blocks_of(content, 'tool_use')) {
-        if (!turn) continue;
+        if (!turn || past) continue;
         const code = el('pre', '', typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2));
         turn.line.append(code); turn.ran++; this.calls.set(id, code);
         if (!turn.did.length) turn.says.textContent = 'Working…';
@@ -182,8 +200,9 @@ export class Chat {
       this.calls.get(id)?.after(node); this.calls.delete(id);
     }
     if (!text.trim()) return;
+    if (past) return void this.add(el('div', 'mine', text), at_end);
     const at = this.sent.findIndex(one => text.includes(one.text));
-    if (at >= 0) this.sent.splice(0, at + 1); else if (past) this.add(el('div', 'mine', text));
+    if (at >= 0) this.sent.splice(0, at + 1);
   }
   /** What the agent said, laid out by cosmic: its place is kept while that is done. */
   theirs(text, before) {

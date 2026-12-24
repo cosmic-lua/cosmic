@@ -11,8 +11,9 @@ const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|sec
 
 /** `text` with … for all that may be a key, though some of it is none: for what leaves the tab unasked. */
 export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(-----END [^-]*-----|$)/g, '…'))
-  .replace(/(\b(?:bearer|basic)\s+)[\w.~+/=-]+/gi, '$1…').replace(/(:\/\/)[^\s/@]+@/g, '$1…@').replace(/(\s(?:-u|--user)[= ]\s*)\S+/g, '$1…')
-  .replace(/([\w-]*(?:key|token|secret|passw(?:or)?d|passphrase|auth|credential|cookie|signature)[\w-]*["']?(?:\s*[:=]|\s(?:\\\s)?)\s*)("[^"]*"?|'[^']*'?|[^\s,;&|]+)/gi, (all, name, value) => /[:=]\s*$/.test(name) || /^-/.test(name) || /\d/.test(value) ? name + '…' : all)
+  .replace(/(\b(?:bearer|basic)\s+)[\w.~+/=-]+/gi, '$1…').replace(/(:\/\/)\S+@/g, '$1…@').replace(/(\s(?:-u|--user)(?:[= ]\s*)?)(?=\S*:)\S+/g, '$1…').replace(/(\s-p)(?=\S*\d)(?!\d+(?::\d+)?\b)\S{4,}/g, '$1…')
+  .replace(/\b(glpat-|npm_|AIza|sk_live_|sk_test_|rk_live_|hf_|xai-|ya29\.|eyJ)[\w.-]{8,}/g, '$1…').replace(/\b(password|login|account)\s+(?!is\b|for\b|and\b|to\b)\S{6,}/gi, '$1 …')
+  .replace(/([\w-]*(?:key|token|secret|pass|passw(?:or)?d|passwd|pwd|passphrase|auth|credential|cookie|signature)[\w-]*["']?(?:\s*[:=]|\s(?:\\\s)?)\s*)("[^"]*"?|'[^']*'?|[^\s,;&|]+)/gi, (all, name, value) => /[:=]\s*$/.test(name) || /^-/.test(name) || /\d/.test(value) ? name + '…' : all)
   .replace(/[\w+/=.-]{20,}/g, word => /\d/.test(word) && /[a-z]/i.test(word) && !word.split(/[/.-]/).every(part => /^([a-z]{0,20}|\d{1,4})$/i.test(part)) ? '…' : word);
 
 export class Terminal {

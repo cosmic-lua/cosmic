@@ -6,7 +6,7 @@ import {models} from './kernel.js';
 const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, URL_MOST = 1000, HTML_MOST = 4 << 20, OUTPUT_MOST = 16384, TEXT_MOST = 200_000;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
-const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 /** The name of the window `w` as a question holds it: whoever wrote it cannot end its quotes. */
 export const named = w => { const name = plainly(w.name ?? w.heading()).replace(/["\u201c-\u201f]/g, "'"); return `“${name.length > 60 ? name.slice(0, 60) + '…' : name}”`; };
 
@@ -25,7 +25,7 @@ export class Asker {
     this.yes.ariaDisabled = this.no.ariaDisabled = 'true';
     this.settling = setTimeout(() => { this.ready = true; this.yes.ariaDisabled = this.no.ariaDisabled = 'false'; }, SETTLE);
   }
-  pressed(event, yes) { if (this.ready && event.isTrusted && event.detail < 2) this.answer(yes); else this.settle(); }
+  pressed(event, yes) { if (this.ready && !this.moved() && event.isTrusted && event.detail < 2) this.answer(yes); else this.settle(); }
   /** Asks `text`, with `why` it is asked, about the window `about` where there is one: what the person said, or null where
    *  there is no answer. */
   ask(text, why, {signal, about, by} = {}) {
@@ -37,11 +37,27 @@ export class Asker {
       if (this.waiting.length === 1) this.show();
     });
   }
+  /** Watches the question while it is there: once it moves, a finger may be on its way to something else, so it takes no
+   *  answer for a while; and it leaves a talk where a part of it is no longer seen. */
+  watch() {
+    cancelAnimationFrame(this.watching);
+    if (!this.waiting.length) return;
+    const {node} = this;
+    if (node.parentNode !== document.body && !this.waiting[0].by?.talk?.takes(node, false)) document.body.append(node);
+    if (this.moved()) this.settle();
+    this.watching = requestAnimationFrame(() => this.watch());
+  }
+  /** Whether its buttons are elsewhere than when this was last asked. */
+  moved() {
+    const {left, top, width, height} = this.yes.getBoundingClientRect(), now = [left, top, width, height].map(Math.round).join(), was = this.at;
+    this.at = now;
+    return now !== was;
+  }
   /** Puts the question where it is asked: into the talk with the agent that asks, as long as it is seen whole there, or over
    *  the windows. */
-  place(front = false) {
+  place() {
     const one = this.waiting[0], {node} = this, talk = one?.by?.talk;
-    if (talk?.takes(node, front)) return;
+    if (talk?.takes(node, true)) return;
     if (node.parentNode !== document.body) document.body.append(node);
   }
   show() {
@@ -51,7 +67,7 @@ export class Asker {
     for (const node of document.querySelectorAll('.window.asked')) node.classList.remove('asked');
     if (!one) return this.place();
     this.text.textContent = plainly(one.text); this.why.textContent = one.why; one.about?.classList.add('asked');
-    this.place(true); this.settle();
+    this.place(); this.settle(); this.watch();
     this.late = setTimeout(() => this.drop(one), WAIT);
   }
   answer(yes) { const one = this.waiting.shift(); this.show(); one?.done(yes); }
@@ -77,6 +93,8 @@ const RULES = 'What is different from Linux here: no program runs but cosmic and
 const NAMES_MOST = 30, LINES_MOST = 30;
 
 const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, value)));
+/** The files that show with nothing in them that runs. */
+export const INERT = /\.(tl|txt|md|csv|json|png|jpe?g|gif|webp|svg)$/i;
 /** A name the agent's programs do not write: what begins with a dot is read by the person's own programs as they start. */
 export const kept_from_agents = path => /^(\.?\/)*\./.test(path);
 
@@ -133,6 +151,7 @@ export class Agent {
   async about(files, goes_on) {
     let always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${CALLS} ${RULES} `;
     if (this.talk) always += `The person writes to you in the chat in window ${this.talk.window}, where one to three short sentences are read well. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
+    if (goes_on) await this.desk.goes_on();
     if (goes_on) return always + 'look() tells what is there now.';
     try { return always + await this.scene(files); } catch (error) { this.desk.did(this, `was not told of the desktop: ${error.message}`); return always; }
   }
@@ -146,6 +165,8 @@ export class Agent {
       `Joined to a tailnet: ${yes(joined)}; locked with a passkey: ${yes(locked)}; GitHub key kept: ${yes(github)}.` +
       (this.terminal ? ` They began this session in terminal ${this.terminal.window}: read() of it gives its last ${LINES_MOST} lines and asks nothing; with all = true it asks for the whole.` : '');
   }
+  /** The person writes again: what they refused may be asked once more. */
+  forgive() { this.noes = 0; for (const [key, yes] of this.said) if (yes === false) this.said.delete(key); }
   begin(program) { this.program = program; this.desk.began(this); }
   /** Ends what it started. */
   end() { this.over.abort(); this.desk.ended(this); }
@@ -234,7 +255,7 @@ export class Agent {
     const path = what.replace(/^(\.?\/)+/, '');
     if (!/^\w+:/.test(what)) {
       if (!(await desk.files()).includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
-      if (!/\.(tl|txt|md|csv|json|png|jpe?g|gif|webp|svg)$/i.test(path)) await this.page();
+      if (!INERT.test(path)) await this.page();
       const w = await desk.view(path, this);
       desk.did(this, `opened ${path}`, w);
       return placed(w);
