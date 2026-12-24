@@ -1,0 +1,149 @@
+file: src/ltablib.c
+note: table.sort with no order function sorts a list of strings, or one of integers, apart from the table: upstream reads and writes the table by the C API at each step, and compares through lua_compare. The memory it works in is freed before it returns; where there is none, the table is sorted in place.
+--- find
+static int sort (lua_State *L) {
+--- replace
+/* a value being sorted: 'key' orders it, and texts with one key are read on */
+typedef struct SortItem {
+  lua_Unsigned key;
+  IdxT place;  /* where it was in the table */
+} SortItem;
+
+typedef struct SortText {
+  const char *s;
+  size_t l;
+} SortText;
+
+
+static int sortbefore (const SortItem *a, const SortItem *b,
+                       const SortText *texts) {
+  const SortText *x, *y;
+  int order;
+  if (a->key != b->key) return a->key < b->key;
+  if (texts == NULL) return 0;
+  x = &texts[a->place - 1]; y = &texts[b->place - 1];
+  order = memcmp(x->s, y->s, (x->l < y->l) ? x->l : y->l);
+  return (order != 0) ? order < 0 : x->l < y->l;
+}
+
+
+/* a run that is sorted by insertion, before runs are merged */
+#define SORTRUN		8
+
+/* below this many values the table is sorted in place, which needs no memory */
+#define SORTLEAST	16
+
+/* Merge sort of 'a', with 'b' as large; returns the one with the result. */
+static SortItem *sortitems (SortItem *a, SortItem *b, size_t n,
+                            const SortText *texts) {
+  size_t lo, width;
+  for (lo = 0; lo < n; lo += SORTRUN) {
+    size_t i, hi = (n - lo < SORTRUN) ? n : lo + SORTRUN;
+    for (i = lo + 1; i < hi; i++) {
+      SortItem item = a[i];
+      size_t j = i;
+      for (; j > lo && sortbefore(&item, &a[j - 1], texts); j--)
+        a[j] = a[j - 1];
+      a[j] = item;
+    }
+  }
+  for (width = SORTRUN; width < n; width *= 2) {
+    SortItem *t;
+    for (lo = 0; lo < n; lo += 2 * width) {
+      size_t mid = (n - lo < width) ? n : lo + width;
+      size_t hi = (n - lo < 2 * width) ? n : lo + 2 * width;
+      size_t i = lo, j = mid, k = lo;
+      if (mid < hi && sortbefore(&a[mid], &a[mid - 1], texts)) {
+        while (i < mid && j < hi)
+          b[k++] = sortbefore(&a[j], &a[i], texts) ? a[j++] : a[i++];
+      }
+      while (i < mid) b[k++] = a[i++];
+      while (j < hi) b[k++] = a[j++];
+    }
+    t = a; a = b; b = t;
+  }
+  return a;
+}
+
+
+/*
+** Sorts t[1..n], values of 'kind', in the memory at 'a'. Raises nothing
+** and runs no collector: it reads with no conversion, and writes only to
+** places the table has.
+*/
+static int sortwithin (lua_State *L, IdxT n, int kind, SortItem *a) {
+  IdxT i;
+  size_t same = 0;
+  SortItem *b = a + n;
+  SortText *texts = (kind == LUA_TSTRING) ? (SortText *)(b + n) : NULL;
+  for (i = 0; i < n; i++) {
+    if (lua_rawgeti(L, 1, (lua_Integer)i + 1) != kind) return 0;
+    a[i].place = i + 1;
+    if (texts != NULL) {
+      size_t k = 0;
+      texts[i].s = lua_tolstring(L, -1, &texts[i].l);
+      if (i == 0) same = texts[0].l;
+      else if (same > texts[i].l) same = texts[i].l;
+      while (k < same && texts[i].s[k] == texts[0].s[k]) k++;
+      same = k;
+    }
+    else if (lua_isinteger(L, -1))
+      a[i].key = l_castS2U(lua_tointeger(L, -1)) ^ ((lua_Unsigned)1 << 63);
+    else return 0;
+    lua_pop(L, 1);
+  }
+  for (i = 0; texts != NULL && i < n; i++) {  /* the bytes past the start all share */
+    size_t k;
+    a[i].key = 0;
+    for (k = same; k < same + 8; k++)
+      a[i].key = a[i].key << 8 | (k < texts[i].l ? (unsigned char)texts[i].s[k] : 0u);
+  }
+  a = sortitems(a, b, n, texts);
+  if (texts == NULL) {
+    for (i = 0; i < n; i++) {
+      lua_pushinteger(L, l_castU2S(a[i].key ^ ((lua_Unsigned)1 << 63)));
+      lua_rawseti(L, 1, (lua_Integer)i + 1);
+    }
+    return 1;
+  }
+  for (i = 0; i < n; i++) {  /* move each cycle of places round */
+    IdxT to = i + 1, from;
+    if (a[i].place == to) continue;
+    lua_rawgeti(L, 1, to);
+    while ((from = a[to - 1].place) != i + 1) {
+      lua_rawgeti(L, 1, from);
+      lua_rawseti(L, 1, to);
+      a[to - 1].place = to;
+      to = from;
+    }
+    lua_rawseti(L, 1, to);
+    a[to - 1].place = to;
+  }
+  return 1;
+}
+
+
+/*
+** Sorts t[1..n] when they are all strings or all integers, whose order
+** runs no code; 0, with nothing changed, when they are not, or when
+** there is no memory to do it in.
+*/
+static int sortplain (lua_State *L, IdxT n) {
+  int kind, sorted;
+  size_t size;
+  void *ud, *space;
+  lua_Alloc alloc = lua_getallocf(L, &ud);
+  if (n < SORTLEAST || lua_type(L, 1) != LUA_TTABLE || lua_getmetatable(L, 1)) return 0;
+  kind = lua_rawgeti(L, 1, 1);
+  if (kind != LUA_TSTRING && !lua_isinteger(L, -1)) return 0;
+  size = n * (2 * sizeof(SortItem) + (kind == LUA_TSTRING ? sizeof(SortText) : 0));
+  space = alloc(ud, NULL, 0, size);
+  if (space == NULL) return 0;
+  sorted = sortwithin(L, n, kind, (SortItem *)space);
+  alloc(ud, space, size, 0);
+  return sorted;
+}
+
+
+static int sort (lua_State *L) {
+--- end

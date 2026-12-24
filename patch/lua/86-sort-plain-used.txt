@@ -1,0 +1,9 @@
+file: src/ltablib.c
+note: Where a list of strings or integers is sorted apart from its table (patch/lua/85-sort-plain.txt).
+--- find
+    auxsort(L, 1, (IdxT)n, 0);
+--- replace
+    if (lua_isnil(L, 2) && sortplain(L, (IdxT)n)) return 0;
+    lua_settop(L, 2);
+    auxsort(L, 1, (IdxT)n, 0);
+--- end
