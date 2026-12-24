@@ -19,12 +19,12 @@ function Example.read()
   local seen: mut {string} = {}
   local done = false
   assert(Sse.read(function(): (string | false) | (nil, Failure) return response:read() end,
-    function(data: string): (boolean) | (nil, Failure)
-      if data == "[DONE]" then
+    function(event: Sse.Received): (boolean) | (nil, Failure)
+      if event.data == "[DONE]" then
         done = true
         return false
       end
-      seen[#seen + 1] = data
+      seen[#seen + 1] = event.data
       return true
     end))
   for _, data in ipairs(seen) do
@@ -38,8 +38,25 @@ end
 --- left out.
 function Example.events()
   local events = Sse.events("event: tick\r\ndata: 1\r\n\r\nid: 7\ndata: 2\n\ndata: 3\n")
-  print(table.concat(events, ", ")) -- 1, 2
-  assert(#events == 2 and events[1] == "1" and events[2] == "2")
+  for _, event in ipairs(events) do
+    print(event.event, event.data)
+  end
+  assert(#events == 2 and events[1]!.event == "tick" and events[1]!.data == "1")
+  assert(events[2]!.event == "message" and events[2]!.id == "7")
+end
+
+--- A client that goes on where a lost connection stopped: it sends the
+--- last id it saw back, and waits as long as the server asked.
+function Example.Received()
+  local headers: mut {string: string | {string}} = {}
+  local wait_ms = 1000
+  for _, event in ipairs(Sse.events("retry: 50\nid: 41\ndata: one\n\ndata: two\n\nid: 42\ndata: cut")) do
+    local id = event.id
+    if id ~= nil then headers["Last-Event-ID"] = id end
+    wait_ms = event.retry_ms or wait_ms
+  end
+  print(headers["Last-Event-ID"], wait_ms) -- 41 50
+  assert(headers["Last-Event-ID"] == "41" and wait_ms == 50)
 end
 
 --- An event written for the wire: a data line for every line of the text,

@@ -600,8 +600,8 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     return true
   end
 
-  local ok, why = Sse.read(read, function(data: string): (boolean) | (nil, Failure)
-    local fine, act_why = act(data)
+  local ok, why = Sse.read(read, function(event: Sse.Received): (boolean) | (nil, Failure)
+    local fine, act_why = act(event.data)
     if not fine then return nil, act_why end
     return not done
   end, { partial = true, max_bytes = 64 * 1024 * 1024 })
