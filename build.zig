@@ -735,7 +735,8 @@ pub fn build(b: *std.Build) void {
     // selected by its private launcher.
     //
     // It is built for the shipped triple, static musl on Linux and
-    // libSystem on macOS, never the build host's own libc: the libc under
+    // libSystem on macOS (glibc under `-Daddress-sanitizer` alone,
+    // [`addressTarget`]), never the build host's own libc: the libc under
     // test is then the one that ships (zig's lib/c and musl, whose printf
     // measures a string with core/strnlen.c, where glibc's used its own); its
     // floats are the release core's, where glibc's libm picked FMA
@@ -1116,7 +1117,7 @@ const closure_checked = [_][]const u8{
 /// for each target a core ships for (their `#if` branches keep different
 /// includes) and with the checked core's defines, over every C file a core
 /// is built from. None is zig's native target: that takes the build
-/// machine's libc, which no core links.
+/// machine's libc, whose headers no core is compiled with.
 ///
 /// Both steps are cached, for each checkout: the compiler runs at the tree's
 /// root and is given paths under it, so its list names no checkout, but
@@ -1251,9 +1252,10 @@ fn checkAddresses(b: *std.Build, mod: *std.Build.Module, config: vendor_libs.Con
     // A fortified copy checks the object it writes alone, and by a call the
     // runtime does not see. mimalloc is linked for the calls the core makes
     // to it by name, and is not malloc: the runtime's is. SQLite's lookaside
-    // hands out slots of its own, whose ends the runtime does not know.
+    // and the first pages of its page cache are slots of one block, whose
+    // ends the runtime does not know.
     const unfortified = [_][]const u8{"-U_FORTIFY_SOURCE"};
-    const checked = unfortified ++ [_][]const u8{ "-fsanitize=address", "-fno-omit-frame-pointer", "-DSQLITE_DEFAULT_LOOKASIDE=0,0" };
+    const checked = unfortified ++ [_][]const u8{ "-fsanitize=address", "-fno-omit-frame-pointer", "-DSQLITE_DEFAULT_LOOKASIDE=0,0", "-DSQLITE_DEFAULT_PCACHE_INITSZ=0" };
     const mimalloc = unfortified ++ [_][]const u8{ "-UMI_MALLOC_OVERRIDE", "-UMI_LIBC_MUSL" };
     for (mod.link_objects.items) |object| switch (object) {
         .c_source_file => |file| file.flags = std.mem.concat(b.allocator, []const u8, &.{ file.flags, &checked }) catch @panic("OOM"),
@@ -1624,9 +1626,9 @@ fn hostTarget(b: *std.Build) Target {
         // The shipped target this host runs: the one the bridge boots
         // with, and the one the checked core is built for. The host's ABI
         // is not matched: it names only the libc the build machine has
-        // (gnu on a glibc runner, musl on Alpine, none on macOS), which no
-        // core links, and every shipped Linux core is static musl, which
-        // runs on either libc's host.
+        // (gnu on a glibc runner, musl on Alpine, none on macOS), and every
+        // shipped Linux core is static musl, which runs on either libc's
+        // host.
         if (target.query.os_tag == host.os.tag and
             target.query.cpu_arch == host.cpu.arch) return target;
     }

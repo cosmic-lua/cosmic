@@ -563,4 +563,11 @@ const char *__asan_default_options (void) {
   return "detect_leaks=0:allocator_may_return_null=1:print_legend=0:malloc_context_size=6:"
          "stack_trace_format='#%n %f:%l'";
 }
+
+/* This runtime's handlers of undefined behavior take the place of zig's,
+ * which end the program. Its own only print, unless told to. */
+const char *__ubsan_default_options (void);
+const char *__ubsan_default_options (void) {
+  return "halt_on_error=1:print_stacktrace=1";
+}
 #endif

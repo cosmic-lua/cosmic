@@ -1,4 +1,4 @@
--- fuzz.yml's run: every property fuzzed on the checked core, from the
+-- fuzz.yml's run: the properties it names, or every one, fuzzed on the checked core, from the
 -- checkout's root, its output kept in `$RUNNER_TEMP/fuzz.out`, then written to the
 -- job's log and summed up on the run's page, which says what failed.
 -- FUZZ_SEED and FUZZ_ITERS come from the job, and so do the tests to fuzz.
@@ -212,7 +212,7 @@ local function reading(path: string, use: function(Next))
   if not called then error(raised, 0) end
 end
 
---- Fuzzes every property `r.root` holds on its checked core, writing
+--- Fuzzes the properties of `r.selectors`, or every one `r.root` holds, on its checked core, writing
 --- the output to `$temp/fuzz.out`, then to `r.log`, and returns the
 --- status: 124 where the run was ended at its limit.
 function Fuzz.execute(r: Fuzz.Run): integer

@@ -45,6 +45,10 @@ runtime for them.
 - An input too short for a wide loop never enters it, so a generator must draw
   some long ones.
 - A cache of freed blocks hides a fault from the runtime. The core's own
-  (core/surface.c) and SQLite's lookaside are off in this core.
+  (core/surface.c), SQLite's lookaside and its first cached pages are off in
+  this core. A page's header lies after the page in one block, so a write a
+  few bytes past a page stays unseen.
+- The runtime warns once, on standard error, of a child started on a stack
+  of its own (core/spawn.c). The warning names no fault.
 - The runtime's version is Ubuntu 24.04's, apart from zig's own clang. A zig
   whose checks need a newer one fails to link, by a version symbol.

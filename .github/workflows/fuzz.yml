@@ -6,7 +6,7 @@
   # The only run that fuzzes: CI's, which gate a merge, set FUZZ_ITERS=0
   # and check only each property's corpus (ci/orchestration.tl).
   # This one draws a seed of its own each week, from the run's id, and
-  # fuzzes on the checked core, so the properties keep meeting inputs no
+  # fuzzes on a checked core, so the properties keep meeting inputs no
   # run has checked. A failure's report names the `FUZZ_CASE` that checks
   # its input again anywhere, the failing inputs are kept as an artifact
   # to add to testdata/fuzz/ once fixed (cosmic/fuzz.tl), and the
@@ -58,13 +58,13 @@
         matrix: {
           include: [
             {core: "checked", options: "", tests: "", seconds: "120", sandbox: "1"},
-            # Not the checker's and the build's properties, which are Teal
-            # and take most of the time. Unsandboxed: this core is linked
+            # Not the checker's properties and most of the build's, which are
+            # Teal and take most of the time. Unsandboxed: this core is linked
             # against glibc, whose loader a sandboxed worker does not have.
             {
               core: "address",
               options: "-Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a",
-              tests: "core cosmic cmd internal/cosmic lang/lexer_fuzz_test.tl",
+              tests: "core cosmic cmd internal/cosmic internal/build/locator_fuzz_test.tl lang/lexer_fuzz_test.tl",
               seconds: "60",
               sandbox: "0",
             },
@@ -95,7 +95,7 @@
       # among them) to the container, so the fuzz step sets FUZZ_* from these.
       env: {
         # "1": fail where a worker could not be sandboxed, rather than fuzz
-        # unconfined as this job did in a job container.
+        # unconfined as this job did in a job container. "0": unconfined.
         COSMIC_TEST_SANDBOX: "${{ matrix.sandbox }}",
         COSMIC_FUZZ_OPTIONS: "${{ matrix.options }}",
         COSMIC_FUZZ_TESTS: "${{ matrix.tests }}",

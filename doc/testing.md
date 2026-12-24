@@ -1188,8 +1188,8 @@ the full contract.
 - `FUZZ_SEED` and `FUZZ_ITERS` (64 by default) choose the inputs.
 - `FUZZ_SECONDS` bounds the seconds a property spends drawing (none by
   default): past them, with 64 inputs drawn, it stops, says how many it
-  drew and is held to those. The weekly `fuzz.yml` sets 120, for the
-  properties whose every input costs a tenth of a second or more.
+  drew and is held to those. The weekly `fuzz.yml` sets 120, and 60 in its
+  second job, for the properties whose every input costs a tenth of a second or more.
   Prefer it to a `max_iters` guessed from a measurement. Where it is set,
   a test's deadline is ten times it (10 s at least) unless `--timeout` or
   `COSMIC_TEST_TIMEOUT` names one, and a deadline named no longer than
@@ -1223,13 +1223,16 @@ the full contract.
   with a seed of its own. A failure is a red run whose summary lists it.
 - A second job of `fuzz.yml` runs the properties that reach the core's C
   on a checked core that also has AddressSanitizer. It stops at a read or a
-  write past a block, or of a freed one. Draw some inputs longer than 64
-  bytes, or the wide loops of the core's C are never entered. To have that
+  write past a block, or of a freed one. Draw some inputs of 64 bytes
+  and more: the wide loops of the core's C take 32 or 64 at a time, and a
+  shorter input never enters them. To have that
   core on Ubuntu 24.04 (x86_64), run
   `sudo sh .github/scripts/address-sanitizer.sh`, then
   `bin/zig build sanitized -Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a`,
   then the build directory's `sanitized/bin/cosmic test --fuzz-deep` with
-  `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker has no glibc to load.
+  the tests to fuzz and `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker
+  has no glibc to load. The tests that compare a program's standard error
+  fail on it, for the runtime writes a warning there.
   The next `bin/zig build sanitized` puts the plain checked core back.
 - Once a failure is fixed, keep its input in
   `testdata/fuzz/<property>/` as the report says. `run` checks that
