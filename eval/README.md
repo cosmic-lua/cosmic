@@ -495,7 +495,7 @@ cents, which it can pass by its last request, and a round is refused where those
 one binary, so they are two runs of each task.
 
 The task `long-letters` is there for what a long conversation loses. Its 24 letters are about 180,000 tokens, which the
-agent must read whole, so the conversation is summed up at least once on the way. The prompt also gives facts to hold on
+agent must read whole, so `cosmic agent` sums the conversation up at least once on the way. The prompt also gives facts to hold on
 to, which the second prompt asks for. `all` leaves it out, as a run costs several times what another does. The report
 says how many times a run was summed up: a run with none says nothing of compaction.
 

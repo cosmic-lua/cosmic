@@ -216,13 +216,23 @@ local function maybe_text(row: Sqlite.Row, i: integer): string?
   return row:text(i)
 end
 
+--- Whether the runs of `db` say how many times each was summed up: those an older eval kept do not.
+local function counts_compactions(db: Runs.Store): boolean
+  local found, _ = db:rows("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'compactions'")
+  return found ~= nil and #found > 0
+end
+
 --- Opens the database at `path`, made with its tables where it is new. Many processes may share it: one for each
 --- arm of a round.
 function Runs.open(path: string): (Runs.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
   if db == nil then return nil, "runs database " .. tostring(why) end
   local made, made_why = db:transact(function(): (true) | (nil, Failure)
-    return db:exec(DDL)
+    local laid, laid_why = db:exec(DDL)
+    if not laid then return nil, laid_why end
+    -- A database an older eval made has no such column.
+    if counts_compactions(db) then return true end
+    return db:exec("ALTER TABLE runs ADD COLUMN compactions INTEGER")
   end)
   if not made then
     local _, _ = db:close()
@@ -353,9 +363,14 @@ function Runs.put(db: Runs.Store, round: string, arm: Runs.Arm, model: string, r
 end
 
 local COLUMNS <const> = "arm, task, rep, grade, why, wall, requests, input, output, cache_read, cache_write, cost, " ..
-  "seconds, tools, runs, refused, first_read, resends, sorts, codes, causes, layers, guesses, helpers, printed, start, subagents, compactions"
+  "seconds, tools, runs, refused, first_read, resends, sorts, codes, causes, layers, guesses, helpers, printed, start, subagents"
 
---- The result a row of `COLUMNS` holds.
+--- [`COLUMNS`] and the runs' compactions, as `db`, which may be an older eval's and open to be read alone, has them.
+local function columns_of(db: Runs.Store): string
+  return COLUMNS .. (if counts_compactions(db) then ", coalesce(compactions, 0)" else ", 0" end)
+end
+
+--- The result a row of [`columns_of`] holds.
 local function result_of(row: Sqlite.Row): Runs.Result
   local result: Runs.Result = { tool = row:text(1), task = row:text(2), rep = row:integer(3), grade = row:text(4),
     why = maybe_text(row, 5), wall = row:number(6) }
@@ -376,7 +391,7 @@ end
 --- on skips. False and why where the database cannot say (it is locked, say): a run taken for not committed would be
 --- paid for twice.
 function Runs.known(db: Runs.Store, round: string, arm: string, task: string, rep: integer): (true, Runs.Result?) | (false, string)
-  local found, why = db:rows("SELECT " .. COLUMNS .. " FROM runs WHERE round = ?1 AND arm = ?2 AND task = ?3 AND rep = ?4",
+  local found, why = db:rows("SELECT " .. columns_of(db) .. " FROM runs WHERE round = ?1 AND arm = ?2 AND task = ?3 AND rep = ?4",
     { { text = round }, { text = arm }, { text = task }, { integer = rep } })
   if found == nil then return false, "runs database: " .. tostring(why) end
   local row = found[1]
@@ -386,7 +401,7 @@ end
 
 --- Every run of `round`, in the order they were committed.
 function Runs.results(db: Runs.Store, round: string): ({Runs.Result}) | (nil, string)
-  local found, why = db:rows("SELECT " .. COLUMNS .. " FROM runs WHERE round = ?1 ORDER BY rowid", { { text = round } })
+  local found, why = db:rows("SELECT " .. columns_of(db) .. " FROM runs WHERE round = ?1 ORDER BY rowid", { { text = round } })
   if found == nil then return nil, tostring(why) end
   local results: mut {Runs.Result} = {}
   for _, row in ipairs(found) do

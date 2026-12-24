@@ -94,6 +94,23 @@ local function test_an_earlier_round_is_found_by_tool_with_its_causes_and_the_ne
   assert(empty == nil and empty_why:find("round new has no runs", 1, true) ~= nil, tostring(empty_why))
 end
 
+local function test_a_database_of_before_compactions_were_counted_is_read_and_goes_on(tmp: string)
+  local path = tmp .. "/runs.db"
+  local db = assert(Runs.open(path))
+  assert(Runs.begin(db, { id = "r1", model = "haiku", reps = 2, fixture = "/f" }, { { name = "a", sha = "s", path = "/c" } }))
+  assert(Runs.put(db, "r1", { name = "a", sha = "s", path = "/c" }, "haiku", result("a", "todos", 1, "pass", 2)))
+  assert(db:exec("ALTER TABLE runs DROP COLUMN compactions"))
+  assert(db:close())
+  local old = assert(Sqlite.open(path))
+  assert(assert(assert(Runs.results(old, "r1"))[1]).spent!.compactions == 0)
+  assert(old:close())
+  local again = assert(Runs.open(path))
+  assert(Runs.put(again, "r1", { name = "a", sha = "s", path = "/c" }, "haiku", result("a", "todos", 2, "pass", 2)))
+  local all = assert(Runs.results(again, "r1"))
+  assert(all[1]!.spent!.compactions == 0 and all[2]!.spent!.compactions == 3)
+  assert(again:close())
+end
+
 local function test_a_file_that_is_no_runs_database_is_refused_as_one(tmp: string)
   local json = tmp .. "/results.json"
   assert(Fs.write(json, '[{"tool":"a","task":"t","refused":3,"causes":{"lang: x":2},"layers":{"lang":2}}]\n'))

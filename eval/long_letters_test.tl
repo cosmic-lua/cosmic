@@ -35,7 +35,7 @@ local function test_the_letters_outgrow_a_conversation_and_ask_what_the_prompt_n
     asked[ask] = true
   end
   assert(#assert(Fs.list(tmp .. "/letters")) == 24)
-  -- Past 150,000 tokens, where every model's conversation has been summed up, at some 4.3 bytes a token.
+  -- Past 150,000 tokens, where cosmic agent has summed up a conversation of any model, at some 4.3 bytes a token.
   assert(bytes > 700000, tostring(bytes))
   for _, ask in ipairs({ "refund", "repair", "replacement", "address", "invoice", "cancel" }) do
     assert(asked[ask] == true, ask)
