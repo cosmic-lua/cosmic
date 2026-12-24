@@ -1,4 +1,4 @@
---- The lexer of the new checker's grammar ([`lang.lexer`]): the token of
+--- The lexer of the checker's grammar ([`lang.lexer`]): the token of
 --- each lexical form, its place, and each form the grammar refuses with its
 --- code and the fix it gives. Every source here is also held to
 --- [`lang.lexer_cover`], which asks that its tokens and comments tile it.

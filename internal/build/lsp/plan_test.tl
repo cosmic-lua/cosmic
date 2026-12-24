@@ -127,7 +127,7 @@ local function test_a_text_is_refused_in_a_builds_words_and_its_requires_are_fou
   end
 end
 
---- A refusal each grammar words its own way is the one the new checker words: a `global` in a program is no declaration there
+--- A refusal each grammar words its own way is the one the checker words: a `global` in a program is no declaration there
 --- but a syntax error ([`lang.parser`]).
 local function test_a_global_in_a_program_is_a_syntax_error_of_the_new_parser()
   local planned = syntax_read.plan_of("g.tl", "global G_X: integer\nreturn {}\n", "g", "module", false, false)

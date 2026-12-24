@@ -674,7 +674,7 @@ input to the build, never to the runtime. one database holds:
   so a checker building another tree against this binary can type
   what it requires. Two rows are no module: `lang.prelude` and
   `lang.stdlib`. they are the text of [`lang/prelude.d.tl`] and of
-  [`lang/stdlib.d.tl`], the globals the new checker types a project
+  [`lang/stdlib.d.tl`], the globals the checker types a project
   against ([`internal/build/checker_declarations.tl`]).
 - **catalog**: the errors a program can meet. there is one row per
   literal `return nil, ...` or `return false, ...` message under a

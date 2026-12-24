@@ -1,4 +1,4 @@
---- The records the new checker ([`lang.check`]) infers for a table literal of named items with no type to check it
+--- The records the checker ([`lang.check`]) infers for a table literal of named items with no type to check it
 --- against: a field for each item, of the type of its value, `mut` where the program writes it through the local that
 --- holds the literal. Such a record is below a declared record of the same fields, joins with another, and reads as a
 --- map of strings to its fields.

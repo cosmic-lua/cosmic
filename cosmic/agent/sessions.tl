@@ -342,47 +342,47 @@ end
 --- to date ([`Sqlite.Handle.migrate`]: two runs that make it at once take
 --- turns); a newer program's, or another program's, is refused. `:memory:` is a database of the run alone. Nil
 --- and why.
-function Sessions.open(path: string): Sqlite.Handle?, string
+function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   local file = path ~= ":memory:"
   if file then
     local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
-    if not made then return nil, "sessions: " .. tostring(made_why) end
+    if not made then return nil, Failure.within(made_why, "sessions") end
   end
   local opened, why = Sqlite.open(path, { writable = true, create = true })
-  if opened == nil then return nil, "sessions: " .. tostring(why) end
+  if opened == nil then return nil, Failure.within(why, "sessions") end
   local db = opened
-  local function refused(trouble: string): nil, string
+  local function refused(trouble: Failure): (nil, Failure)
     local _, _ = db:close()
-    return nil, "sessions: " .. path .. ": " .. trouble
+    return nil, Failure.within(Failure.about(trouble, path), "sessions")
   end
   if file then
     local held, held_why = Fs.chmod(path, 0x180)
-    if not held then return refused(tostring(held_why)) end
+    if not held then return refused(held_why) end
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
   local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY })
-  if migrated == nil then return refused(tostring(migrate_why)) end
+  if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
   -- switch, which is no reason to fail.
   local _, _ = db:wal()
-  return db, ""
+  return db
 end
 
 --- A new session in `cwd` with `model`, begun at `seconds` (Unix time):
 --- its id, or nil and why.
-function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer): integer?, string
+function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer): (integer) | (nil, Failure)
   local ok, why = db:run("INSERT INTO sessions (cwd, started, model) VALUES (?1, ?2, ?3)",
     { { text = cwd }, { integer = seconds }, { text = model } })
-  if not ok then return nil, tostring(why) end
-  return db:last_insert_rowid(), ""
+  if not ok then return nil, why end
+  return db:last_insert_rowid()
 end
 
 --- A new session in `cwd` with `model`, begun at `seconds` (Unix time), that holds all session `from` kept: its
 --- messages, its tools' outputs (so a turn it left unfinished settles as it would), the branches it pushed, and whether
 --- its last turn ended; its id, or nil and why. All or none, in one transaction.
-function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer): integer?, string
+function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer): (integer) | (nil, Failure)
   local made: integer? = nil
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
     local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended)
@@ -404,8 +404,8 @@ function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: str
     end
     return true
   end)
-  if not transacted then return nil, tostring(transact_why) end
-  return made, ""
+  if not transacted then return nil, transact_why end
+  return assert(made)
 end
 
 --- Each repository session `id` pushed to, each branch it pushed there, and the commit it pushed last (as
@@ -437,9 +437,9 @@ end
 
 --- Keeps `message` as the next of session `id`, and `model` as the
 --- session's last, in one transaction.
-function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model: string): boolean, string
+function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model: string): (true) | (nil, Failure)
   local text, why = Json.encode(message)
-  if text == nil then return false, tostring(why) end
+  if text == nil then return nil, why end
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
     local ok, run_why = db:run([[INSERT INTO messages (session, seq, message)
       SELECT ?1, coalesce(max(seq), 0) + 1, ?2 FROM messages WHERE session = ?1]],
@@ -447,70 +447,72 @@ function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model
     if not ok then return nil, run_why end
     return db:run("UPDATE sessions SET model = ?2 WHERE id = ?1", { { integer = id }, { text = model } })
   end)
-  if not transacted then return false, tostring(transact_why) end
-  return true, ""
+  if not transacted then return nil, transact_why end
+  return true
 end
 
---- The newest session in `cwd` that holds a message, or nil where it
---- has none (why is "" then).
-function Sessions.latest(db: Sqlite.Handle, cwd: string): integer?, string
+--- The newest session in `cwd` that holds a message, or false where it
+--- has none.
+function Sessions.latest(db: Sqlite.Handle, cwd: string): (integer | false) | (nil, Failure)
   local rows, why = db:rows([[SELECT id FROM sessions s WHERE cwd = ?1
     AND EXISTS (SELECT 1 FROM messages m WHERE m.session = s.id) ORDER BY id DESC LIMIT 1]], { { text = cwd } })
-  if rows == nil then return nil, tostring(why) end
+  if rows == nil then return nil, why end
   local row = rows[1]
-  if row == nil then return nil, "" end
-  return row:integer(1), ""
+  if row == nil then return false end
+  return row:integer(1)
 end
 
 --- Session `id`, its messages in order: or nil and why, where there is
 --- no such session.
-function Sessions.load(db: Sqlite.Handle, id: integer): Sessions.Loaded?, string
+function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil, Failure)
   local found, why = db:rows("SELECT model, restarts, ended FROM sessions WHERE id = ?1",
     { { integer = id } })
-  if found == nil then return nil, tostring(why) end
+  if found == nil then return nil, why end
   local row = found[1]
-  if row == nil then return nil, "no session " .. tostring(id) end
+  if row == nil then return nil, Failure.new("no session " .. tostring(id)) end
   local texts, rows_why = db:map("SELECT message FROM messages WHERE session = ?1 ORDER BY seq",
     { { integer = id } }, function(r: Sqlite.Row): string return r:text(1) end)
-  if texts == nil then return nil, tostring(rows_why) end
+  if texts == nil then return nil, rows_why end
   local out: mut {Json.Value} = {}
   for _, t in ipairs(texts) do
     local m, bad = Json.decode(t, { null_value = Json.null })
-    if m == nil then return nil, "session " .. tostring(id) .. ": " .. tostring(bad) end
+    if m == nil then return nil, Failure.within(bad, "session " .. tostring(id)) end
     out[#out + 1] = m
   end
-  return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }, ""
+  return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }
 end
 
 --- Keeps the whole output of a tool's call in session `id`: its id,
 --- or nil and why.
-function Sessions.output(db: Sqlite.Handle, id: integer, o: Sessions.Output): integer?, string
+function Sessions.output(db: Sqlite.Handle, id: integer, o: Sessions.Output): (integer) | (nil, Failure)
   local call: Sqlite.Value = if o.call ~= nil then { text = o.call } else {} end
   local ok, why = db:run([[INSERT INTO outputs (session, tool, input, text, is_error, call)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6)]], { { integer = id }, { text = o.tool }, { text = o.input }, { text = o.text },
       { integer = if o.is_error then 1 else 0 end }, call })
-  if not ok then return nil, tostring(why) end
-  return db:last_insert_rowid(), ""
+  if not ok then return nil, why end
+  return db:last_insert_rowid()
 end
 
 --- Keeps `text` as what the model read of output `id`, where that is
 --- less than the whole.
-function Sessions.shown(db: Sqlite.Handle, id: integer, text: string): boolean, string
+function Sessions.shown(db: Sqlite.Handle, id: integer, text: string): (true) | (nil, Failure)
   local answered, answer_why = db:run("UPDATE outputs SET shown = ?2 WHERE id = ?1", { { integer = id }, { text = text } })
-  if not answered then return false, tostring(answer_why) end
-  return answered, ""
+  if not answered then return nil, answer_why end
+  return answered
 end
 
 --- The result of the tool call `call` in session `id`, as the model
---- read it: nil where nothing did (why is "" then).
-function Sessions.answer(db: Sqlite.Handle, id: integer, call: string): Sessions.Answer?, string
+--- read it: false where nothing did.
+function Sessions.answer(db: Sqlite.Handle, id: integer, call: string): (Sessions.Answer | false) | (nil, Failure)
   local found, why = db:map([[SELECT coalesce(shown, text), is_error FROM outputs
     WHERE session = ?1 AND call = ?2 ORDER BY id DESC LIMIT 1]], { { integer = id }, { text = call } },
     function(r: Sqlite.Row): Sessions.Answer
       return { text = r:text(1), is_error = r:integer(2) ~= 0 }
     end)
-  if found == nil then return nil, tostring(why) end
-  return found[1], ""
+  if found == nil then return nil, why end
+  local answer = found[1]
+  if answer == nil then return false end
+  return answer
 end
 
 local function int(v?: integer): Sqlite.Value
@@ -525,7 +527,7 @@ end
 
 --- Keeps request `r` of session `id`, its system prompt once: the
 --- request's id, or nil and why.
-function Sessions.request(db: Sqlite.Handle, id: integer, r: Sessions.Request): integer?, string
+function Sessions.request(db: Sqlite.Handle, id: integer, r: Sessions.Request): (integer) | (nil, Failure)
   local made: integer? = nil
   local ok, why = db:transact(function(): (true) | (nil, Failure)
     local kept, kept_why = db:run("INSERT OR IGNORE INTO systems (digest, text) VALUES (digest('sha256', ?1), ?1)",
@@ -551,17 +553,17 @@ function Sessions.request(db: Sqlite.Handle, id: integer, r: Sessions.Request): 
     made = db:last_insert_rowid()
     return true
   end)
-  if not ok or made == nil then return nil, tostring(why) end
-  return made, ""
+  if not ok then return nil, why end
+  return assert(made)
 end
 
 --- Keeps how often session `id`'s last turn was started again, and
 --- whether it ended for good.
-function Sessions.mark(db: Sqlite.Handle, id: integer, restarts: integer, ended: boolean): boolean, string
+function Sessions.mark(db: Sqlite.Handle, id: integer, restarts: integer, ended: boolean): (true) | (nil, Failure)
   local answered, answer_why = db:run("UPDATE sessions SET restarts = ?2, ended = ?3 WHERE id = ?1",
     { { integer = id }, { integer = restarts }, { integer = if ended then 1 else 0 end } })
-  if not answered then return false, tostring(answer_why) end
-  return answered, ""
+  if not answered then return nil, answer_why end
+  return answered
 end
 
 --- The words of a user's message: its text, or "" where it is tool results.
@@ -577,7 +579,7 @@ local function words(text: string): string
 end
 
 --- The newest `n` sessions in `cwd`, newest first.
-function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Summary}?, string
+function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): ({Sessions.Summary}) | (nil, Failure)
   local answered, answer_why = db:map([[SELECT s.id, datetime(s.started, 'unixepoch', 'localtime'), s.model,
       (SELECT count(*) FROM messages m WHERE m.session = s.id),
       coalesce((SELECT message FROM messages m WHERE m.session = s.id AND m.seq = 1), '{}'),
@@ -589,8 +591,8 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
       return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
         first = words(r:text(5)), cost = r:number(6), context = r:integer(7) }
     end)
-  if not answered then return nil, tostring(answer_why) end
-  return answered, ""
+  if not answered then return nil, answer_why end
+  return answered
 end
 
 --- The text of a tool result's content: a string, or the text of its blocks.
@@ -637,13 +639,13 @@ end
 ---     assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
 ---     local history = assert(Sessions.read(db, id))
 ---     print(history.messages[1]!.parts[1]!.text) -- hi
-function Sessions.read(db: Sqlite.Handle, id: integer): Sessions.History?, string
+function Sessions.read(db: Sqlite.Handle, id: integer): (Sessions.History) | (nil, Failure)
   local found, why = db:rows([[SELECT cwd, datetime(started, 'unixepoch'), model,
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0)
     FROM sessions s WHERE id = ?1]], { { integer = id } })
-  if found == nil then return nil, tostring(why) end
+  if found == nil then return nil, why end
   local row = found[1]
-  if row == nil then return nil, "no session " .. tostring(id) end
+  if row == nil then return nil, Failure.new("no session " .. tostring(id)) end
   local loaded, load_why = Sessions.load(db, id)
   if loaded == nil then return nil, load_why end
   local usages, usage_why = db:map([[SELECT seq, coalesce(served, model), ms, coalesce(input_tokens, 0),
@@ -655,7 +657,7 @@ function Sessions.read(db: Sqlite.Handle, id: integer): Sessions.History?, strin
       if not r:null(8) then usage.cost = r:number(8) end
       return usage
     end)
-  if usages == nil then return nil, tostring(usage_why) end
+  if usages == nil then return nil, usage_why end
   local by_seq: mut {integer: Sessions.Usage} = {}
   -- A reply asked for again (a retry, a resumed turn) adds to the message's usage.
   for _, u in ipairs(usages) do
@@ -692,7 +694,7 @@ function Sessions.read(db: Sqlite.Handle, id: integer): Sessions.History?, strin
       usage = if role == "assistant" then by_seq[seq] else nil end })
   end
   return { id = id, cwd = row:text(1), started = row:text(2), model = row:text(3), cost = row:number(4),
-    messages = messages }, ""
+    messages = messages }
 end
 
 return Sessions

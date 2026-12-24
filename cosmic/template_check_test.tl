@@ -156,7 +156,7 @@ return fmt
 ]]
 
 --- A stage that returns two values, a value that may be absent and its reason, which is the only shape of more than one result
---- an exported function may have (the discipline of the new checker refuses any other).
+--- an exported function may have (the discipline of the checker refuses any other).
 local MULTI <const> = [[
 local record multi
   pair: function(s: string): string?, string
@@ -210,7 +210,7 @@ local function build(tmp: string, case: string, files: {string: string}): {strin
   if result == nil then
     return nil, trouble
   end
-  -- The new checker goes on past a module it refuses, to name them all.
+  -- The checker goes on past a module it refuses, to name them all.
   if #result.refused > 0 then
     return nil, table.concat(result.refused, "\n")
   end
@@ -918,11 +918,11 @@ local function test_a_range_with_bindings_reads_its_list_once(tmp: string)
   assert(out == "1a2b|1a2b|ab|3", out)
 end
 
---- Whatever the suite asks for, the new checker builds each form of a template, with no ceiling: ranges and `with`, a stage of
+--- Whatever the suite asks for, the checker builds each form of a template, with no ceiling: ranges and `with`, a stage of
 --- another module, a condition on a boolean or an optional, and every context a slot can stand in.
 local function test_every_form_of_a_template_builds_with_the_new_checker(tmp: string)
   -- One project holds a template for each form, so that the standard library is read once for all of them: each is a module
-  -- of its own, and the new checker names every one it refuses.
+  -- of its own, and the checker names every one it refuses.
   local files: {string: string} = { ["data.tl"] = DATA, ["fmt.tl"] = FMT, ["util/string.tl"] = UTIL, ["multi.tl"] = MULTI,
     ["form1.tmpl"] = HEAD .. "<ul>{{range .items}}<li>{{.name}}</li>{{end}}</ul>\n",
     ["form2.tmpl"] = HEAD .. "{{range $i, $x := .list}}{{$i}}{{$x}}{{else}}none{{end}}\n",
@@ -942,7 +942,7 @@ local function test_every_form_of_a_template_builds_with_the_new_checker(tmp: st
   end
 end
 
---- The guarantee is the new checker's too: a slot of a wrong safe type is refused, as an error on the template's line.
+--- The guarantee is the checker's too: a slot of a wrong safe type is refused, as an error on the template's line.
 local function test_the_new_checker_refuses_a_slot_of_the_wrong_safe_type(tmp: string)
   local lua, trouble = project(tmp, "wrong", "{{type Page from data}}\n<p>fine</p>\n<a href=\"{{.h}}\">x</a>\n")
   assert(lua == nil and trouble:find("page.tmpl:3:", 1, true) ~= nil and

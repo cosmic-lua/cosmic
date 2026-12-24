@@ -1,4 +1,4 @@
---- The code generator of the new checker's grammar:
+--- The code generator of the checker's grammar:
 --- the syntax tree [`lang.parser`] builds, written as Lua.
 ---
 --- A statement on source line N lands on line N, types are erased, and every construct is written in one layout: the
