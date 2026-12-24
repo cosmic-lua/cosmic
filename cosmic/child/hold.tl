@@ -4,6 +4,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
@@ -37,6 +38,8 @@ local record Held
   --- The temporary directory made for the child, "" for none: made by
   --- [`make_tmp`], the last step before the spawn.
   mut tmp: string
+  --- Where `tmp` is in a directory of root's own ([`make_tmp`]), a descriptor of that directory; else nil.
+  mut tmp_above?: integer
   --- Whether the policy asks for one: not under `isolate` file, whose
   --- /tmp is a tmpfs of the sandbox's own.
   wants_tmp: boolean
@@ -1182,34 +1185,105 @@ function Hold.layer_text(grants: {raw_process.Grant}): string
   return table.concat(parts)
 end
 
+--- The name of `tmp` in the directory `above` holds, through the descriptor.
+local function tmp_in(above: integer): string
+  return "/proc/self/fd/" .. tostring(above) .. "/tmp"
+end
+
+--- Whether `above` holds a directory such as [`own_tmp`] makes: this user's, 0711 and empty. "" or why not.
+local function fresh(above: integer): string
+  local st, unread = sys.fstat(above)
+  if st == nil then return unread end
+  local names, unlisted = Fs.list("/proc/self/fd/" .. tostring(above))
+  if names == nil then return tostring(unlisted) end
+  if st.uid ~= sys.geteuid() or (st.mode & 0x1ff) ~= 0x1c9 or #names > 0 then
+    return "it is not the directory this process made"
+  end
+  return ""
+end
+
+--- Makes a directory in `parent` that stays this process's own, and in it `tmp`, which is given to `user`. The first
+--- is held open as `held`'s `tmp_above`. It has its mode from the start, and what is at its name by the time it is
+--- opened is neither changed nor removed unless it is `fresh`. The path of `tmp`, or nil and why, with nothing left.
+local function own_tmp(parent: string, user: MappedUser, held: Held): string?, string
+  local bytes, dry = sys.entropy(8)
+  if bytes == nil then return nil, dry end
+  local outer = parent .. "/cosmic-sandbox-" .. bytes:gsub(".", function(byte: string): string
+    return ("%02x"):format(byte:byte()!)
+  end)
+  local umask = sys.umask(0)
+  local made, unmade = sys.mkdir(outer, 0x1c9)
+  local _ = sys.umask(umask)
+  if not made then return nil, outer .. ": " .. unmade end
+  local above, shut = sys.open_dir(outer)
+  if above == nil then return nil, outer .. ": " .. shut end
+  local why = fresh(above)
+  if why ~= "" then
+    local _, _ = sys.close(above)
+    return nil, outer .. ": " .. why
+  end
+  local inner, uninner = sys.mkdirat(above, "tmp", 0x1c0)
+  if inner then
+    local given, ungiven = sys.lchown(tmp_in(above), user.uid, user.gid)
+    if given then
+      held.tmp_above = above
+      return outer .. "/tmp", ""
+    end
+    uninner = ungiven
+    local _, _ = sys.rmdirat(above, "tmp")
+  end
+  local _, _ = sys.remove_held(above, outer)
+  local _, _ = sys.close(above)
+  return nil, outer .. ": " .. uninner
+end
+
+--- Removes what [`Hold.make_tmp`] made: the directory `tmp`, through `above` where it is not nil, and `above`'s own,
+--- by the name it has now ([`sys.remove_held`]). `above` is closed.
+function Hold.remove_tmp(tmp: string, above?: integer): (true) | (nil, Failure)
+  if above == nil then return Fs.remove_tree(tmp) end
+  local emptied, trouble = Fs.remove_tree(tmp_in(above))
+  local removed, why, errno = sys.remove_held(above, Fs.dirname(tmp))
+  local _, _ = sys.close(above)
+  if emptied == nil then return nil, trouble end
+  if not removed and errno ~= sys.ENOENT then
+    return nil, Failure.of_errno(errno, why, Fs.dirname(tmp))
+  end
+  return true
+end
+
 --- Makes the temporary directory a policy's `tmp` asks for, as an absolute
 --- path whatever TMPDIR is (the child may start in another directory),
 --- grants it `rwc` and names it in TMPDIR, unless the policy's own TMPDIR
 --- stays (`keeps_tmpdir`); it is the child's user's,
 --- where that is not this process's. "" or why not.
+--- The links above it are followed before it is made, and none after: its
+--- name is the one it is granted, given and removed by.
+--- A root caller's program runs as another user: its directory is `tmp` in one
+--- that stays root's (0711), which this process holds open and reaches it by
+--- until it is removed ([`Hold.remove_tmp`]).
 function Hold.make_tmp(held: Held): string
-  local dir, trouble = Fs.mkdtemp("cosmic-sandbox-")
-  if dir == nil then return "tmp: " .. tostring(trouble) end
-  local real, real_trouble = sys.realpath(dir)
-  if real == nil then
-    local _, _ = Fs.remove_tree(dir)
-    return "tmp: " .. dir .. ": " .. real_trouble
-  end
+  local parent = Fs.temp_dir()
+  local above, above_trouble = sys.realpath(parent)
+  if above == nil then return "tmp: " .. parent .. ": " .. above_trouble end
+  local within = if above == "/" then "" else above end
   local user = held.user
+  local made: string? = nil
+  local trouble = ""
   if user ~= nil then
-    local given, given_trouble = sys.chown(real, user.uid, user.gid)
-    if not given then
-      local _, _ = Fs.remove_tree(dir)
-      return "tmp: " .. real .. ": " .. given_trouble
-    end
+    made, trouble = own_tmp(within, user, held)
+  else
+    local dir, why = sys.mkdtemp(within .. "/cosmic-sandbox-XXXXXX")
+    made, trouble = dir, within .. ": " .. (why or "")
   end
+  if made == nil then return "tmp: " .. trouble end
+  local real: string = made
   held.tmp = real
   if held.seatbelt == true then
     -- The profile grants the directory through a parameter, left for this.
     assert(held.sandbox.seatbelt).parameters[assert(held.tmp_parameter)] = real -- checked: view_written
   else
     local grants = assert(held.sandbox.grants)
-    grants[#grants + 1] = { path = real, access = "rwc" } -- checked: view_written
+    grants[#grants + 1] = { path = real, access = "rwcn" } -- checked: view_written
     local layer = held.layer
     if layer ~= nil then layer[#layer + 1] = { path = real, access = "rwc" } end
   end

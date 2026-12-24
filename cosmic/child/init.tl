@@ -1411,7 +1411,9 @@ local function remove_tmp(self: Handle): string
   local dir = self._tmp
   if dir == nil then return "" end
   self._tmp = nil
-  local removed, why = Fs.remove_tree(dir)
+  local above = self._tmp_above
+  self._tmp_above = nil
+  local removed, why = Hold.remove_tmp(dir, above)
   if not removed then
     return "child: the policy's tmp " .. dir .. " was not removed: " .. tostring(why)
   end
@@ -2067,6 +2069,8 @@ local class Handle
   --- The temporary directory a policy's `tmp` made for the child, removed
   --- once the child is settled; nil for none.
   mut _tmp: string?
+  --- The descriptor [`Hold.remove_tmp`] takes with it, or nil.
+  mut _tmp_above: integer?
   --- The directory of the certificates the program is to trust, removed once
   --- the child is settled ([`internal.cosmic.relay_start`]'s `secured`); nil
   --- for none.
@@ -2240,7 +2244,7 @@ local function make_handle(pid: integer, process_group: boolean, limit: integer,
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
     _explicit_close = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
-    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
+    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _tmp_above = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
     _seatbelt = nil, resolved = resolved,
   }
   -- Owned only once the handle is made, with its finalizer, so the finalizer covers the child from then.
@@ -4522,7 +4526,7 @@ end
 --- Removes what a start that failed had made for its child: the directory
 --- of `tmp`, and `cgroup`.
 local function unmake(held: Held?, cgroup: Cgroup.Made?)
-  if held ~= nil and held.tmp ~= "" then local _, _ = Fs.remove_tree(held.tmp) end
+  if held ~= nil and held.tmp ~= "" then local _, _ = Hold.remove_tmp(held.tmp, held.tmp_above) end
   if cgroup ~= nil then
     local _, _ = sys.close(cgroup.procs)
     local _ = require("cosmic.child.cgroup").remove(cgroup.path)
@@ -4659,7 +4663,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   if timeout ~= Child.FOREVER then deadline = now() + timeout end
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
     opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
-  if held ~= nil and held.tmp ~= "" then h._tmp = held.tmp end
+  if held ~= nil and held.tmp ~= "" then h._tmp, h._tmp_above = held.tmp, held.tmp_above end
   if cgroup ~= nil then
     h._cgroup = cgroup.path
     local _, _ = sys.close(cgroup.procs)
