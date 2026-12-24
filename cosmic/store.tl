@@ -657,7 +657,8 @@ local function write_database(names: {string}, file: string, main: string?,
   for _, name in ipairs(names) do
     present[name] = true
   end
-  local out, open_trouble = Sqlite.open(file, { writable = true })
+  -- The file is read back at once and removed, so no write of it waits for the disk.
+  local out, open_trouble = Sqlite.open(file, { writable = true, synchronous = "off" })
   if out == nil then
     return false, tostring(open_trouble)
   end
