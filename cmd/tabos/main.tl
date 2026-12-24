@@ -145,6 +145,7 @@ local class Desk
       end,
       log = function(line: string) self:event("log", { text = line }) end }
     self.node = node
+    local _, _ = self.keys:write("tab.down", "")
     Poll.spawn(function()
       local ok, why = node:up(Clock.seconds(1800))
       if self.node ~= node then return end
@@ -156,7 +157,6 @@ local class Desk
       end
       self.up = true
       local _, _ = self.keys:write("tab.control", control)
-      local _, _ = self.keys:write("tab.down", "")
       local _, _ = self.keys:write("tab.name", name)
       if key is string then local _, _ = self.keys:write("tab.key", key) end
       local serve, _ = self.keys:read("tab.serve")
@@ -414,15 +414,19 @@ local class Desk
   end
 
   --- Closes the node and goes on without one; the next join is the same machine again.
-  function down(self): (Ask) | (nil, Failure)
+  --- `again` where that join follows at once: the tab still counts as on its tailnet, and what an exit node carries
+  --- goes no other way meanwhile.
+  function down(self, again: boolean): (Ask) | (nil, Failure)
     local node = self.node
     if node == nil then return nil, Failure.new("this tab is not on a tailnet") end
     local site = self.site
     self.site, self.node, self.up = nil, nil, false
     if site ~= nil then local _, _ = site:close() end
     node:close()
-    local ok, why = self.keys:write("tab.down", "yes")
-    if ok == nil then return nil, why end
+    if not again then
+      local ok, why = self.keys:write("tab.down", "yes")
+      if ok == nil then return nil, why end
+    end
     self:event("down", { why = "" })
     return {}
   end
@@ -440,10 +444,10 @@ local class Desk
     if what == "hello" then
       local control, name, key = self.keys:read("tab.control"), self.keys:read("tab.name"), self.keys:read("tab.key")
       local down, router = self.keys:read("tab.down"), self.keys:read("secret.openrouter")
-      return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "",
+      return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "", exit = self:way_out(),
         openrouter = words(router) ~= "" }
     elseif what == "down" then
-      return self:down()
+      return self:down(ask["again"] == true)
     elseif what == "dial" then
       local host, port = ask["host"], ask["port"]
       if not (host is string) or not (port is integer) then
