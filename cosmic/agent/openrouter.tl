@@ -269,7 +269,10 @@ local function chat_messages(input: Provider.Input): {Json.Value}
         -- The model's reasoning goes back as it came, so a reasoning model keeps its thinking across tool turns.
         -- Only to the model that wrote it: another reads its signatures as none of its own.
         local thought = message["reasoning_details"]
-        if thought ~= nil and message["reasoning_model"] == input.model then
+        -- What OpenAI's own API gave ([`cosmic.agent.openai`]) names blocks, and is no record this one takes.
+        local first = Json.object_of((Json.array_of(thought) or {})[1])
+        if thought ~= nil and message["reasoning_model"] == input.model and not (first ~= nil and
+            (first["block"] ~= nil or first["type"] == "reasoning")) then
           sent["reasoning_details"] = thought
         end
         out[#out + 1] = sent

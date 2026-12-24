@@ -18,6 +18,7 @@ local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local agent = require("cmd.cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
+local Keys = require("cosmic.agent.keys")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
@@ -572,6 +573,30 @@ local function test_the_model_or_the_keys_choose_the_provider()
   assert(by == "Bearer o gpt-6-luna" and url == "https://api.openai.com/v1/responses", by .. url)
   local other = cli({ "ask", "--continue", "--provider", "anthropic", "x" }, KEYED, {})
   assert(other.code == Flags.REFUSED and other.err:find("is one of --provider openai", 1, true) ~= nil, other.err)
+  -- A model whose name says no provider is sent to none by a guess.
+  asked({ "ask", "--provider", "openai", "--model", "mine", "x" }, both)
+  local unsaid = cli({ "ask", "--continue", "x" }, KEYED, {})
+  assert(unsaid.code == Flags.REFUSED and unsaid.err:find("model mine does not say whose it is", 1, true) ~= nil, unsaid.err)
+  url, by = asked({ "ask", "--continue", "--provider", "openai", "x" }, both)
+  assert(by == "Bearer o mine" and url == "https://api.openai.com/v1/responses", by .. url)
+
+  -- A kept key signs too, after any that the environment holds, and no program that the tools start is given it.
+  for provider, key in pairs({ anthropic = "sk-ant-0123456789abcdef", openrouter = "sk-or-v1-0123456789abcdef" }) do
+    assert(Keys.keep(home .. "/.config/cosmic/agent-keys.json", provider, key))
+  end
+  url, by = asked({ "ask", "x" }, {})
+  assert(by == "sk-ant-0123456789abcdef " .. Agent.MODELS.opus, by)
+  url, by, err = asked({ "ask", "x" }, { OPENAI_API_KEY = "o" })
+  assert(by == "Bearer o gpt-6.2-sol", by .. err)
+  -- No grant gives the tools the file, nor the one that a link in its place leads to.
+  local elsewhere = scratch()
+  assert(cli({ "policy", "--grant", elsewhere .. ":r" }, {}, {}).code == 0)
+  assert(Fs.rename(home .. "/.config/cosmic/agent-keys.json", elsewhere .. "/keys.json"))
+  assert(Fs.symlink(elsewhere .. "/keys.json", home .. "/.config/cosmic/agent-keys.json"))
+  for _, dir in ipairs({ home .. "/.config", elsewhere }) do
+    local policed = cli({ "policy", "--grant", dir .. ":r" }, {}, {})
+    assert(policed.code ~= 0, policed.out)
+  end
   local keyless = cli({ "ask", "--model", "gpt-6-luna", "x" }, KEYED, {})
   assert(keyless.code == Flags.UNDONE and keyless.err:find("set OPENAI_API_KEY", 1, true) ~= nil, keyless.err)
 end

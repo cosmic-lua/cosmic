@@ -438,8 +438,11 @@ local function mcp_servers(r: Run, got: Flags.Parsed): {AgentMcp.Server}?, strin
   return servers, ""
 end
 
+--- The variable that names the providers whose key was kept, and not set by the user: a session held is told it.
+local KEPT <const> = "COSMIC_AGENT_KEPT"
+
 --- What the tools may not reach, which no PATH entry and no grant may give: cosmic's data and cache directories, and
---- the directories of the MCP config, the default and `named`.
+--- the directories of the MCP config, the default and `named`, and of the kept keys.
 local function kept_out(r: Run, named?: string): {string}
   local out: mut {string} = {}
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
@@ -456,6 +459,10 @@ local function kept_out(r: Run, named?: string): {string}
     local real, _ = Fs.absolute(absolute)
     if real ~= nil then out[#out + 1] = Fs.dirname(real) end
   end
+  -- The kept keys lie beside the default config, and may be a link to elsewhere too.
+  local keys = Keys.path(r.io.env)
+  local real_keys, _ = Fs.absolute(keys or "")
+  if keys ~= nil and real_keys ~= nil then out[#out + 1] = Fs.dirname(real_keys) end
   return out
 end
 
@@ -638,13 +645,21 @@ local function provider_named(name: string): string?
   return if OpenAI.MODELS[name] ~= nil or name:sub(1, 4) == "gpt-" then "openai" else nil end
 end
 
---- The providers that the environment holds a credential of, in the order one is picked in.
+--- The providers there is a credential of, in the order one is picked in: those the user set in the environment, then
+--- those whose key `cosmic agent key` kept ([`with_kept`]).
 local function signed_in(r: Run): {string}
+  local signed: {string: boolean} = { anthropic = Auth.from(r.io.env, "") ~= nil, openai = OpenAI.sign(r.io.env) ~= nil,
+    openrouter = OpenRouter.sign(r.io.env) ~= nil }
+  local kept = " " .. (r.io.env(KEPT) or "") .. " "
   local out: mut {string} = {}
-  if Auth.from(r.io.env, "") ~= nil then out[#out + 1] = "anthropic" end
-  if OpenAI.sign(r.io.env) ~= nil then out[#out + 1] = "openai" end
-  if OpenRouter.sign(r.io.env) ~= nil then out[#out + 1] = "openrouter" end
-  return out
+  local later: mut {string} = {}
+  for _, name in ipairs(Keys.PROVIDERS) do
+    if signed[name] == true then
+      local into = if kept:find(" " .. name .. " ", 1, true) ~= nil then later else out end
+      into[#into + 1] = name
+    end
+  end
+  return table.move(later, 1, #later, #out + 1, out)
 end
 
 --- The backend `got` names: --provider, else COSMIC_AGENT_PROVIDER, else the provider the model's name says (`kept`, the
@@ -664,6 +679,10 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): (Backend) | (n
   if asked == nil and kept ~= nil and named ~= nil and of ~= nil and of ~= named and not elsewhere then
     return nil, { why = "the session's model " .. kept .. " is one of --provider " .. of .. ": use that, or name another " ..
         "with --model", code = bare.refused }
+  end
+  if asked == nil and kept ~= nil and named == nil and of == nil then
+    return nil, { why = "the session's model " .. kept .. " does not say whose it is: name its provider with --provider",
+      code = bare.refused }
   end
   local chosen = named or of or (if name == nil then signed_in(r)[1] else nil end) or "anthropic"
   if chosen == "openai" then
@@ -1755,7 +1774,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   end
   table.sort(env)
   local held_to, why = Policy.session(tools, { work = here, keeps = keeps, reads = reads, connect = connect, env = env,
-    set_env = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD) }, servers = held_servers })
+    set_env = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "" }, servers = held_servers })
   return { policy = held_to, why = tostring(why), unheld = false }
 end
 
@@ -1805,7 +1824,8 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: this program: " .. tostring(missing))
     return bare.undone
   end
-  local handed, hand_why = Auth.hand()
+  -- A kept key is in no environment ([`with_kept`]).
+  local handed, hand_why = Auth.hand(r.io.env)
   if handed == nil then
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
@@ -2172,7 +2192,7 @@ local function key(r: Run, got: Flags.Parsed): integer
     return bare.undone
   end
   local said = if given == nil then "Forgotten.\n" else "Kept in " .. path .. ". " ..
-      "It goes to " .. provider .. " alone; the agent's tools cannot read it.\n" end
+      "It goes to " .. provider .. " alone. The agent's sandboxed tools cannot read it.\n" end
   return bare.written(r.complain, r.io.out(said))
 end
 
@@ -2181,10 +2201,31 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   worker = worker, key = key,
 }
 
+--- `io` with the keys that `cosmic agent key` keeps in what its `env` reads, where that has no credential of their
+--- provider. The process's environment is not given them, so that nothing it starts inherits one, under `--sandbox off`
+--- too.
+local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
+  local path = Keys.path(io.env)
+  if path == nil then return io end
+  local unset, why = Keys.unset(path, io.env)
+  if unset == nil then
+    complain("the kept keys: " .. tostring(why))
+    return io
+  end
+  local names: mut {string} = {}
+  for _, provider in ipairs(Keys.PROVIDERS) do
+    if unset[Keys.VARIABLES[provider] or ""] ~= nil then names[#names + 1] = provider end
+  end
+  return { ...io, env = function(name: string): string?
+    if name == KEPT then return table.concat(names, " ") end
+    return unset[name] or io.env(name)
+  end }
+end
+
 --- Runs the subcommand Flags.dispatch read (`read`), as [`verb.run`] says.
 local function run_read(read: verb_spec.Read, io?: verb.Io): integer
-  local to = io or standard
-  local complain = bare.complainer("agent", to.err)
+  local given = io or standard
+  local complain = bare.complainer("agent", given.err)
   -- The process's own run takes the secrets another agent handed it, and
   -- moves its own out of the memory another process reads of its
   -- environment (D077: on macOS any process of the user that no sandbox
@@ -2197,18 +2238,9 @@ local function run_read(read: verb_spec.Read, io?: verb.Io): integer
     end
   end
   local sub = assert(read.path[1], "Flags.dispatch refuses a line that names no subcommand")
-  if io == nil then
-    -- What `cosmic agent key` keeps, for a run that asks a model. One held already was handed it.
-    local path = if (SESSIONS[sub] == true or sub == "serve") and Env.get("COSMIC_AGENT_HELD") ~= "1" then Keys.path(Env.get) else nil end
-    if path ~= nil then
-      local unset, why = Keys.unset(path, Env.get)
-      if unset == nil then complain("the kept keys: " .. tostring(why)) end
-      for name, value in pairs(unset or {}) do
-        assert(Env.set(name, value))
-      end
-    end
-    Auth.hide_secrets()
-  end
+  if io == nil then Auth.hide_secrets() end
+  -- A run held already was handed them.
+  local to = if SESSIONS[sub] == true and given.env("COSMIC_AGENT_HELD") ~= "1" then with_kept(given, complain) else given end
   local parsed, argv = read.line, read.argv
   -- An unset shell variable gives these an empty value, which names nothing or, for --grant, the working directory.
   for _, option in ipairs({ "--audio", "--connect", "--grant", "--image", "--mcp", "--run-text", "--uncap" }) do

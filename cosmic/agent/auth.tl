@@ -186,17 +186,17 @@ end
 --- Hands each of [`Auth.SECRETS`] that is set to a child that calls [`Auth.take`], by a descriptor and not by its
 --- environment, so that no secret is ever in the memory the child starts with: the child's own [`Auth.hide_secrets`]
 --- moves one only once its code runs. Nil and why where they do not fit a pipe, which takes them whole before
---- the child is there to read them.
+--- the child is there to read them. `read`, where given, reads the secrets in the environment's place.
 ---
 ---     local handed = assert(Auth.hand())
 ---     local child = Child.start(argv, { env = handed.env, fds = handed.fds, timeout_ns = Child.FOREVER })
 ---     handed.release()
-function Auth.hand(): (Auth.Handed) | (nil, Failure)
+function Auth.hand(read?: function(string): string?): (Auth.Handed) | (nil, Failure)
   local env = Env.all()
   -- `NAME=value` and a NUL each, as an environment is written: a value is any bytes but a NUL.
   local parts: mut {string} = {}
   for _, name in ipairs(Auth.SECRETS) do
-    local value = env[name]
+    local value = if read ~= nil then read(name) else env[name] end
     if value ~= nil then parts[#parts + 1] = name .. "=" .. value .. "\0" end
     env[name] = nil
   end

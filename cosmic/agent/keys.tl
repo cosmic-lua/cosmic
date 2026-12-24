@@ -3,12 +3,13 @@
 --- beside the agent's MCP config: a directory that the agent's tools are given by no grant ([`cosmic.agent.policy`]), and a
 --- file that its user alone reads.
 ---
---- A run reads them as it starts, and holds each as if its variable were set ([`Keys.VARIABLES`]), so a key goes where a
---- variable's does: to its provider's API, and to no tool. A credential in the environment comes first.
+--- A run reads them as it starts, and signs with each as if its variable were set ([`Keys.VARIABLES`]): the key goes to
+--- its provider's API. The environment is not given it, so no program the run starts inherits it. With `--sandbox off` the
+--- tools have the user's rights, and can read the file. A credential in the environment comes first.
 ---
 ---     local path = assert(Keys.path(Env.get))
 ---     assert(Keys.keep(path, "openai", "sk-..."))
----     for name, key in pairs(assert(Keys.unset(path, Env.get))) do assert(Env.set(name, key)) end
+---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do print(name, #key) end
 
 local Auth = require("cosmic.agent.auth")
 local Failure = require("cosmic.failure")
@@ -83,10 +84,12 @@ function Keys.keep(path: string, provider: string, key?: string): (true) | (nil,
   end
   local text, text_why = Json.encode(rows)
   if text == nil then return nil, text_why end
-  return Fs.save(path, text .. "\n", 0x180)
+  -- The file a link leads to, and not the link: a key forgotten is then gone.
+  local real, _ = Fs.absolute(path)
+  return Fs.save(real or path, text .. "\n", 0x180)
 end
 
---- The variables to set for the keys in the file `path`, where `env` holds no credential of their provider.
+--- The variables that stand for the keys in the file `path`, where `env` holds no credential of their provider.
 function Keys.unset(path: string, env: function(string): string?): ({string: string}) | (nil, Failure)
   local keys, why = Keys.read(path)
   if keys == nil then return nil, why end

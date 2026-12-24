@@ -54,7 +54,7 @@ export ANTHROPIC_API_KEY="$(cat ~/.config/anthropic/key)"
 
 Or let the agent keep it: `cosmic agent key anthropic` asks for the key,
 does not show it, and writes it to a file that you alone can read and that
-the agent's tools cannot. `cosmic agent key` says which keys are set, and
+the agent's sandboxed tools cannot. `cosmic agent key` says which keys are set, and
 `cosmic agent key anthropic --clear` forgets one. It takes `openai` and
 `openrouter` too. A key in the environment comes first. With no
 key, the agent stops before it sends anything, and exits 5:
@@ -480,7 +480,7 @@ These flags change it:
   the same tree too, and a link a command makes to `dir` from elsewhere is
   renamed.
 - `--sandbox off`: no sandbox. The tools get your user's rights and
-  environment, your API key included.
+  environment, a key that is set in it included, and can read the file of the kept keys.
 
 With no network, a fetch fails, and the model says so:
 

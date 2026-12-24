@@ -1324,9 +1324,9 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
       return call(s, r, warming, cut)
     end
     -- Thinking holds for the instructions and tools it came under. A session gone on with may have others: an AGENTS.md
-    -- changed since, other options, another cosmic. It goes on without that thinking.
-    if provider.diagnoses and got.status == 400 and not s.drops_thinking and
-        said:find("bound to a different conversation", 1, true) ~= nil then
+    -- changed since, other options, another cosmic, or a key that cannot read it. It goes on without that thinking.
+    local refusal = provider.refuses_thinking
+    if refusal ~= nil and got.status == 400 and not s.drops_thinking and said:find(refusal, 1, true) ~= nil then
       s.drops_thinking = true
       return call(s, r, warming, cut)
     end
@@ -1673,7 +1673,9 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
     end
   end
   local summed = table.concat(words, "\n")
-  if summary == nil and reply["stop_reason"] ~= "max_tokens" and summed:match("^%s*$") == nil then
+  -- A refusal's words sum up nothing.
+  local whole = reply["stop_reason"] ~= "max_tokens" and reply["stop_reason"] ~= "refusal"
+  if summary == nil and whole and summed:match("^%s*$") == nil then
     summary = { type = "compaction", content = summed }
   end
   if summary == nil then return "cut off", nil end

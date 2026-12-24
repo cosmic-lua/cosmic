@@ -4,6 +4,7 @@ local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
 local Json = require("cosmic.json")
 local OpenAI = require("cosmic.agent.openai")
+local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Streamed = require("cosmic.agent.stream")
 local Test = require("cosmic.test")
@@ -27,8 +28,8 @@ local function asking(messages: {Json.Value}): Provider.Input
     messages = messages, max_tokens = 9, stream = true, session = "s1" }
 end
 
-local function sent(messages: {Json.Value}): string
-  return (assert(Json.encode(OpenAI.provider.body(asking(messages)))))
+local function sent(messages: {Json.Value}, model?: string): string
+  return (assert(Json.encode(OpenAI.provider.body({ ...asking(messages), model = model or "gpt-6-luna" }))))
 end
 
 local function test_the_key_and_the_base_url_come_from_the_environment()
@@ -108,9 +109,19 @@ local function test_a_streamed_reply_is_one_message_and_goes_back_in_its_order()
       '{"content":"I look.","phase":"commentary","role":"assistant","type":"message"},' ..
       '{"encrypted_content":"BB","id":"rs2","summary":[],"type":"reasoning"},' ..
       '{"arguments":"{\\"code\\":\\"x\\"}","call_id":"c1","name":"run","type":"function_call"}]'), back)
+  -- Reasoning that the API could not read is left out, the words' phase is not.
+  local dropped = assert(Json.encode(OpenAI.provider.body({ ...asking({ kept }), model = "gpt-6-luna", drops_thinking = true })))
+  assert(not has(dropped, "encrypted_content\":") and has(dropped, '"phase":"commentary"'), dropped)
   kept["reasoning_model"] = "gpt-6.2-sol"
   local other = sent({ kept })
   assert(not has(other, "encrypted_content\":") and has(other, '"I look."') and has(other, '"function_call"'), other)
+
+  -- Neither this API nor OpenRouter's chat is sent the reasoning that the other gave of a model by the same name.
+  local chat = assert(Json.encode(OpenRouter.provider.body({ ...asking({ kept }), model = "gpt-6.2-sol" })))
+  assert(has(chat, "I look.") and not has(chat, "reasoning_details"), chat)
+  kept["reasoning_details"] = Json.array({ { type = "reasoning.encrypted", data = "AA", index = 0 } })
+  local moved = sent({ kept }, "gpt-6.2-sol")
+  assert(not has(moved, "reasoning.encrypted\"") and has(moved, '"I look."') and has(moved, '"function_call"'), moved)
 end
 
 local function test_a_reply_that_is_cut_off_or_broken_says_so()
@@ -123,6 +134,8 @@ local function test_a_reply_that_is_cut_off_or_broken_says_so()
   assert(cut["stop_reason"] == "max_tokens" and has(tostring(assert(Json.object_of(cut["bad_calls"]))["c9"]), "not a JSON object"))
   -- Reasoning that nothing follows is not sent back.
   assert(assert(Json.encode(cut["reasoning_details"]!)) == '[{"block":1}]')
+  local unsaid = assert(OpenAI.provider.message(reading(event('{"type":"response.incomplete","response":{"status":"incomplete"}}'))))
+  assert(unsaid["stop_reason"] == "max_tokens")
 
   local refused = assert(OpenAI.provider.message(reading(event('{"type":"response.output_item.done","output_index":0,"item":' ..
       '{"type":"message","content":[{"type":"refusal","refusal":"I will not."}]}}') ..

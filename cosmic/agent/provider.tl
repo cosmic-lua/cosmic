@@ -57,7 +57,8 @@ local record Provider
     --- The id of the last reply, for a provider that diagnoses its cache; nil for none, "" to ask for it again.
     last_reply?: string
     --- Whether thinking that came under other instructions or tools than the request has is dropped, not refused, by a
-    --- provider that binds it to them (the Messages API).
+    --- provider that binds it to them (the Messages API); or not sent, to one that cannot read it (OpenAI, for a key of
+    --- another organization).
     drops_thinking?: boolean
     --- What names the conversation, the same for each of its requests, for a provider that routes a conversation
     --- to the server that holds its cache (OpenRouter; the Messages API needs none); nil for a session kept nowhere.
@@ -84,6 +85,9 @@ local record Provider
   warms: boolean
   --- Whether a reply says why the cache missed, against the reply before.
   diagnoses: boolean
+  --- What its refusal (HTTP 400) of thinking that the conversation holds says: the request then goes again, and says
+  --- `drops_thinking`. Nil for one that refuses none.
+  refuses_thinking?: string
   --- Whether the model can be sent audio (a block of type `input_audio`).
   takes_audio: boolean
   --- Whether a reply's usage holds its `cost`, in USD, so no price table is needed.
