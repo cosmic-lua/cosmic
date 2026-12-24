@@ -10,6 +10,7 @@ import {SCENES} from './scenes.js';
 import {COSMIC, TAB, Unloaded, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
+import {editor} from './highlight.js';
 import {IOS, PHONE, phone} from './phone.js';
 
 const $ = id => document.getElementById(id);
@@ -168,6 +169,8 @@ const tab = {
     await move(await Lock.open(), undefined, null);
   }),
   erase: () => erase(), secret: (name, value) => cosmic('secret', {name, value}),
+  /** What each part of `text`, a file of that name, is: see highlight.js. */
+  colors: async (text, name) => (await cosmic('highlight', {text, name})).spans,
   // The programs' own home, of names with a dot, is not shown.
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => from64((await cosmic('read', {path})).body),
@@ -668,13 +671,14 @@ async function browseOut(to) { if (await known(new URL(to).hostname).catch(() =>
 async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
-  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array(), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
+  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array();
+  const {node, text, draw} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path;
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
-  if (draft !== undefined) { text.value = draft; w.unsaved = true; }
-  tools.append(save); w.body.replaceChildren(tools, text);
+  if (draft !== undefined) w.unsaved = true;
+  tools.append(save); w.body.replaceChildren(tools, node); draw();
 }
 let terminals = 0;
 /** The terminal in front, or a new one where there is none, or where `another` is asked for. */

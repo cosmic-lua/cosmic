@@ -1,0 +1,274 @@
+// Checks core/wasm/host.mjs under Node, with a stand-in for the browser's
+// private storage that can stop at any call:
+//
+//   node core/wasm/host_check.mjs CORE [SECONDS] [PROGRAM]
+//
+// CORE is a built core (`bin/zig build wasm`), whose cipher seals the files.
+// It runs for SECONDS, 20 unless told, and prints the seed of what fails.
+// PROGRAM is ci/testdata/wasm/cmd/page built with `--arch wasi-wasm32`: it is
+// run too, twice over the same files.
+
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {Host, PrivateFiles} from './host.mjs';
+
+const [core, seconds = '20', program] = process.argv.slice(2);
+const module = await WebAssembly.compile(readFileSync(core));
+
+let state = 1;
+const random = below => {
+  state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+  return (state >>> 8) % below;
+};
+
+// The storage. A call after the stop fails, as nothing runs then. `room` is
+// what the disk still takes.
+const pools = new Map(), storage = {stopped: false, calls: Infinity, room: Infinity};
+class Stop extends Error {}
+const resized = (bytes, size) => {
+  const copy = new Uint8Array(size);
+  copy.set(bytes.subarray(0, size));
+  return copy;
+};
+const written = (bytes, from, at) => {
+  const copy = resized(bytes, Math.max(bytes.length, at + from.length));
+  copy.set(from, at);
+  return copy;
+};
+const step = () => {
+  if (storage.stopped || storage.calls-- <= 0) {
+    storage.stopped = true;
+    throw new Stop();
+  }
+};
+class Handle {
+  constructor(file) {
+    if (file.held) throw new DOMException('held', 'NoModificationAllowedError');
+    this.file = file;
+    file.held = true;
+  }
+  getSize() { return this.file.bytes.length; }
+  read(into, {at}) {
+    const part = this.file.bytes.subarray(at, at + into.length);
+    into.set(part);
+    return part.length;
+  }
+  write(from, {at}) {
+    step();
+    const more = Math.max(0, at + from.length - this.file.bytes.length);
+    if (more > storage.room) {
+      if (random(2)) throw new DOMException('full', 'QuotaExceededError');
+      from = from.subarray(0, Math.max(0, from.length - (more - storage.room)));
+    }
+    storage.room -= Math.max(0, at + from.length - this.file.bytes.length);
+    this.file.waiting.push({from: from.slice(), at});
+    this.file.bytes = written(this.file.bytes, from, at);
+    return from.length;
+  }
+  truncate(size) {
+    step();
+    storage.room += this.file.bytes.length - size;
+    this.file.waiting.push({size});
+    this.file.bytes = resized(this.file.bytes, size);
+  }
+  flush() {
+    step();
+    this.file.kept = this.file.bytes;
+    this.file.waiting = [];
+  }
+  close() { this.file.held = false; }
+}
+const fileHandle = file => ({kind: 'file', createSyncAccessHandle: async () => new Handle(file)});
+const directory = files => ({
+  getFileHandle: async name => {
+    if (!files.has(name)) files.set(name, {bytes: new Uint8Array(), kept: new Uint8Array(), waiting: [], held: false});
+    return fileHandle(files.get(name));
+  },
+  async *entries() { for (const [name, file] of [...files]) yield [name, fileHandle(file)]; },
+});
+const root = {getDirectoryHandle: async name => {
+  if (!pools.has(name)) pools.set(name, new Map());
+  return directory(pools.get(name));
+}};
+Object.defineProperty(globalThis, 'navigator', {value: {storage: {getDirectory: async () => root}}, configurable: true});
+
+/** What is there after a stop: all that the calls did, or, after a loss of power, what each file had at its last flush
+ *  and any of the calls since, whole, cut short at a sector, or with zeros for its bytes. */
+function afterStop(power) {
+  for (const file of [...pools.values()].flatMap(files => [...files.values()])) {
+    if (power) {
+      file.bytes = file.kept;
+      for (const {from, at, size} of file.waiting) {
+        const fate = random(5);
+        if (fate === 0) continue;
+        if (size !== undefined) file.bytes = resized(file.bytes, size);
+        else if (fate === 1) file.bytes = written(file.bytes, from.subarray(0, 512 * random(Math.ceil(from.length / 512) + 1)), at);
+        else file.bytes = written(file.bytes, fate === 2 ? from.map(() => 0) : from, at);
+      }
+    }
+    Object.assign(file, {kept: file.bytes, waiting: [], held: false});
+  }
+  Object.assign(storage, {stopped: false, calls: Infinity, room: Infinity});
+}
+
+const key = new Uint8Array(32).fill(7), sealed = {key, module, spare: 8};
+const contents = file => {
+  const bytes = new Uint8Array(file.size);
+  assert.equal(file.read(bytes, 0), file.size);
+  return bytes;
+};
+const isFull = error => error.errno === 51 || error.name === 'QuotaExceededError';
+
+/** One change of a file of `pool`, as a program makes them, and the same of `model`, name to bytes. */
+function change(pool, model) {
+  const path = '/f' + random(5), named = pool.named, before = model.get(path) ?? new Uint8Array();
+  const file = named.get(path) ?? pool.create(path, 'file');
+  model.set(path, before);
+  const kind = random(12);
+  if (kind < 6) {
+    const at = random(4) ? random(before.length + 1) : random(20000), from = new Uint8Array(1 + random(random(3) ? 300 : 12000)).fill(1 + random(255));
+    file.write(from, at);
+    model.set(path, written(before, from, at));
+  } else if (kind < 8) {
+    const size = random(15000);
+    file.resize(size);
+    model.set(path, resized(before, size));
+  } else if (kind < 9) {
+    file.flush();
+  } else if (kind < 10) {
+    pool.remove(file, path);
+    pool.release(file);
+    model.delete(path);
+  } else {
+    const to = '/f' + random(5), old = named.get(to);
+    if (to === path) return;
+    pool.move(file, path, to);
+    if (old) {
+      pool.remove(old, null);
+      pool.release(old);
+    }
+    model.set(to, before);
+    model.delete(path);
+  }
+}
+
+/** A pool holds what the program wrote, over many openings. */
+async function agrees(name, how) {
+  const model = new Map();
+  for (let opening = 0; opening < 12; opening++) {
+    const pool = await PrivateFiles.open(name, how);
+    assert.deepEqual(new Map(pool.list().map(({path, bytes}) => [path, contents(bytes)])), model);
+    for (let i = 0; i < 60; i++) {
+      change(pool, model);
+      for (const [path, bytes] of model) assert.equal(pool.named.get(path).size, bytes.length);
+    }
+    pool.close();
+  }
+}
+
+/** After a stop at any call, every file a sealed pool names can be read, and all it holds is what one commit kept. */
+async function stops(seed) {
+  state = seed;
+  pools.clear();
+  const power = seed % 3 > 0, full = seed % 4 === 0;
+  let last = [new Map()];
+  for (let opening = 0; opening < 4; opening++) {
+    const pool = await PrivateFiles.open('p', sealed);
+    const found = new Map(pool.list().map(({path, bytes}) => [path, contents(bytes)]));
+    // Names change at once and bytes at a commit, so bytes are held to what some commit had under any name.
+    if (!full) for (const bytes of found.values()) {
+      assert(last.some(kept => [...kept.values(), new Uint8Array()].some(one => Buffer.compare(one, bytes) === 0)), 'a file holds what no commit kept');
+    }
+    const model = new Map(found), commit = pool.commit;
+    last = [new Map(found)];
+    pool.commit = function () {
+      last.push(new Map([...this.named].map(([path, file]) => [path, contents(file)])));
+      commit.call(this);
+    };
+    storage.calls = random(200);
+    if (full) storage.room = random(100000);
+    try {
+      for (let i = 0; i < 100; i++) {
+        try { change(pool, model); } catch (error) { if (!isFull(error)) throw error; }
+      }
+      storage.stopped = true;
+    } catch (error) { if (!(error instanceof Stop)) throw error; }
+    afterStop(power);
+  }
+}
+
+async function refusals() {
+  const refused = async (name, how, words) => {
+    await assert.rejects(PrivateFiles.open(name, how), error => error.message.includes(words) || assert.fail(error.message));
+    for (const file of pools.get(name)?.values() ?? []) assert(!file.held, 'a refused opening holds a file');
+  };
+  await refused('sealed', {}, 'are sealed');
+  await refused('sealed', {key: new Uint8Array(32), module}, 'another key');
+  await refused('sealed', {key: new Uint8Array(3), module}, '32 bytes');
+  await refused('plain', {key, module}, 'no mark of a key');
+  const pool = await PrivateFiles.open('sealed', sealed);
+  await assert.rejects(PrivateFiles.open('sealed', sealed), /open in another tab/);
+  pool.close();
+}
+
+/** A changed byte, and a block put in another's place, is an I/O error. */
+async function tampering() {
+  const pool = await PrivateFiles.open('tampered', sealed), a = pool.create('/a-long-name', 'file'), b = pool.create('/b', 'file');
+  const words = new TextEncoder().encode('secret words '.repeat(1000));
+  for (const file of [a, b]) file.write(words, 0);
+  pool.commit();
+  for (const {bytes} of pools.get('tampered').values()) assert(!Buffer.from(bytes).includes('secret') && !Buffer.from(bytes).includes('long-name'));
+  const whole = a.handle.file.bytes, start = 8192, block = 4096 + 40;
+  const refused = (what, bytes) => {
+    a.handle.file.bytes = bytes;
+    a.last = null;
+    assert.throws(() => contents(a), {errno: 29}, what);
+  };
+  for (let at = start; at < whole.length; at += 97) refused(`byte ${at}`, whole.map((byte, i) => i === at ? byte ^ 1 : byte));
+  refused('a block moved', written(whole, whole.subarray(start + block, start + 2 * block), start));
+  refused('a block of another file', written(whole, b.handle.file.bytes.subarray(start, start + block), start));
+  a.handle.file.bytes = whole;
+  a.last = null;
+  assert.deepEqual(contents(a), words);
+  pool.close();
+}
+
+function mounts() {
+  const host = new Host();
+  assert.throws(() => host.mount('/', {list: () => []}), /directory of their own/);
+}
+
+/** A built program waits, reads a stream and keeps its files from one run to the next. */
+async function runs() {
+  const compiled = await WebAssembly.compile(readFileSync(program));
+  const echo = (_, stream) => {
+    stream.opened();
+    return {write: bytes => { setTimeout(() => stream.push(bytes), 5); }, close() {}};
+  };
+  for (const visit of [1, 2]) {
+    const said = [], host = new Host({args: ['page'], schemes: {echo}, out: (_, bytes) => said.push(bytes)});
+    const files = await PrivateFiles.open('program', sealed);
+    host.mount('/data', files);
+    const status = await host.run(compiled);
+    files.close();
+    assert.equal(Buffer.concat(said).toString(), `turns 1000000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`);
+    assert.equal(status, 7);
+  }
+}
+
+const until = Date.now() + 1000 * Number(seconds);
+await agrees('plain', {spare: 8});
+await agrees('sealed', sealed);
+await refusals();
+await tampering();
+mounts();
+if (program) await runs();
+let seed = 0;
+while (Date.now() < until) {
+  seed++;
+  try { await stops(seed); } catch (error) {
+    console.error(`stops: seed ${seed}`);
+    throw error;
+  }
+}
+console.log(`host_check: PASS (files agree, refusals, changed bytes, ${program ? 'a program, ' : ''}${seed} runs of 4 stops)`);

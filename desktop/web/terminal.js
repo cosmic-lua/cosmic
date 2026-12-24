@@ -1,11 +1,12 @@
 // A terminal window: what was printed, then the line being typed. Programs print to it and read the line.
 import {from64} from './kernel.js';
 import {raster} from './drop.js';
+import {Colors} from './highlight.js';
 const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
 const el = (name, className) => Object.assign(document.createElement(name), {className});
 
 /** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
-const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)=)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
+const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
   .replace(/\b(tskey-|sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA)[\w-]{8,}/g, '$1…');
 
 export class Terminal {
@@ -14,16 +15,18 @@ export class Terminal {
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' '});
     this.input.setAttribute('autocorrect', 'off');
-    this.live.append(this.prompt, this.input); this.node.append(this.out, this.live); body.append(this.node);
+    const line = el('span', 'line'), back = el('span', 'colors');
+    line.append(back, this.input); this.hues = new Colors(this.input, back, null);
+    this.live.append(this.prompt, line); this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
     this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
-    this.input.onkeydown = event => this.key(event);
+    this.input.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
     this.input.onpaste = event => {
       const text = event.clipboardData.getData('text');
       if (!text.includes('\n')) return;
       event.preventDefault();
       const lines = (this.input.value.slice(0, this.input.selectionStart) + text).replace(/\r/g, '').split('\n');
-      this.input.value = lines.pop();
+      this.input.value = lines.pop(); this.hues.draw();
       this.queue.push(...lines); this.next();
     };
   }
@@ -113,8 +116,14 @@ export class Terminal {
   }
   /** What it shows, for `back`, but for a key that a line held: the last of the text with its colors, and of the lines typed. */
   kept(most = 40_000) {
-    const text = [];
-    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const part = masked(node.textContent.slice(-left)); left -= part.length; text.unshift([node.className, part]); }
+    const all = [], text = [];
+    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const part = node.textContent.slice(-left); left -= part.length; all.push([node.className, part]); }
+    // A key and its name may be in two colors, so a line is masked as a whole, and one that holds a key loses its colors.
+    const put = (name, part) => { if (text.at(-1)?.[0] === name) text.at(-1)[1] += part; else if (part) text.push([name, part]); };
+    let line = [];
+    const end = () => { const whole = line.map(([, part]) => part).join(''), said = masked(whole); if (said !== whole) put(line[0][0], said); else for (const [name, part] of line) put(name, part); line = []; };
+    for (const [name, part] of all.reverse()) for (const piece of part.split(/(?<=\n)/)) { line.push([name, piece]); if (piece.endsWith('\n')) end(); }
+    end();
     return {text, past: this.past.slice(-200).map(masked)};
   }
   back({text, past}) {
@@ -165,7 +174,12 @@ export class Terminal {
   next() { while (this.queue.length && (this.asking || this.program || this.idle)) this.enter(this.queue.shift()); }
   enter(line) {
     const hidden = this.asking?.hidden;
-    this.put(`${this.tail}${hidden ? '' : line}\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; this.down();
+    // A line that holds a key is one text, which `kept` can mask.
+    const parts = !hidden && this.typed?.line === line && masked(line) === line ? this.typed.parts : null;
+    this.typed = null;
+    if (parts) { this.put(this.tail, 'typed'); for (const [part, kind] of parts) this.add(Object.assign(el('span', kind ? 'h-' + kind : 'typed'), {textContent: part}), part.length); this.put('\n', ''); }
+    else this.put(`${this.tail}${hidden ? '' : line}\n`, 'typed');
+    this.tail = ''; this.prompt.textContent = ''; this.down();
     if (this.asking) { const {done} = this.asking; this.asking = null; this.input.type = 'text'; return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
     this.at = this.past.length;
@@ -177,6 +191,7 @@ export class Terminal {
     if (event.key === 'Enter' && !event.isComposing) {
       take();
       const line = input.value; input.value = '';
+      this.typed = {line, parts: this.hues.parts(line)};
       this.queue.push(line); this.next();
       if (this.queue.length) this.down();
     } else if (event.ctrlKey && event.key === 'c' && getSelection().isCollapsed && input.selectionStart === input.selectionEnd) {

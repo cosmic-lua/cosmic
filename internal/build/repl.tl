@@ -342,7 +342,7 @@ local class Session
     if not ok then return { outcome = "raised", text = tostring(values[1]) } end
     self.cells = cells
     if lead == "" then
-      self.text = self.text .. (implied or "") .. entry .. "\n"
+      self.text = self.text .. (implied or "") .. " " .. entry .. "\n"
     elseif implied ~= "" then
       self.text = self.text .. (implied or "") .. "\n"
     end

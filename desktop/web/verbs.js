@@ -49,9 +49,12 @@ export class Verbs {
     if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
     this.terminal.named?.(['cosmic', ...words].join(' '));
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {typed: true, draws: io.draws, env: {...io.env, PWD: io.cwd}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {typed: true, draws: io.draws, env: {...io.env, PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program);
-    const status = await program.done;
+    const typed = verb === 'repl' && io.terminal;
+    if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));
+    let status;
+    try { status = await program.done; } finally { if (typed) this.terminal.hues.by(null); }
     this.terminal.named?.('');
     await this.kernel.saving;
     return status;

@@ -102,6 +102,7 @@ const own_warnings = [_][]const u8{
 const own_c = [_][]const u8{ "-std=c11", debug_dir } ++ own_warnings;
 
 const core_sources = [_][]const u8{
+    "address.c",
     "assertions.c",
     "bigint.c",
     "boot.c",

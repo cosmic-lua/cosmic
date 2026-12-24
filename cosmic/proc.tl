@@ -355,7 +355,9 @@ local DRAWS <const>: {string: boolean} = { ghostty = true, WezTerm = true, ["iTe
 function Proc.draws(fd: integer): boolean
   if not sys.isatty(fd) then return false end
   local term = Env.get("TERM") or ""
-  if term == "dumb" or term:match("^tmux") ~= nil or term:match("^screen") ~= nil then return false end
+  if term == "dumb" or term:match("^tmux") ~= nil or term:match("^screen") ~= nil then
+    return false
+  end
   for _, within in ipairs({ "TMUX", "STY", "ZELLIJ" }) do
     if Env.get(within) ~= nil then return false end
   end
@@ -364,6 +366,12 @@ function Proc.draws(fd: integer): boolean
   -- Konsole names itself by this alone, and a terminal started from it inherits that.
   if program == nil then return Env.get("KONSOLE_VERSION") ~= nil end
   return DRAWS[program] == true
+end
+
+--- Whether to color what is printed to a stream: it is a terminal, not one that says it is `dumb`, and the person has not
+--- set `NO_COLOR` (https://no-color.org).
+function Proc.color(fd: integer): boolean
+  return Proc.tty(fd) and (Env.get("NO_COLOR") or "") == "" and Env.get("TERM") ~= "dumb"
 end
 
 --- Replaces this process with the program `argv[1]` names, run with

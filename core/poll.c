@@ -110,7 +110,7 @@ COSMIC_SYSCALL(poll, 3) {
     slot[i] = -1;
 #if defined(__wasm__)
     /* WASI has no question of a descriptor that asks for nothing. */
-    if (events == 0) fd = -1;
+    if (events == 0 || fd == COSMIC_NEVER_READY) fd = -1;
 #endif
     if (fd >= 0) {
       entries[watched].fd = (int)fd;
@@ -135,5 +135,9 @@ COSMIC_SYSCALL(poll, 3) {
   block->given = given;
   if (cosmic_wait_parks(L, fds, given, timeout < 0 ? -1 : (int64_t)timeout * 1000000))
     return lua_yieldk(L, 0, 0, poll_resumed);
+#if defined(__wasm__)
+  /* Nothing can end this wait, and WASI's poll refuses it by another name. */
+  if (given == 0 && timeout < 0) return cosmic_fail(L, EDEADLK);
+#endif
   return poll_answered(L, (int)timeout);
 }
