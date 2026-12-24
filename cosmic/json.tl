@@ -328,9 +328,6 @@ local record Json
   --- or an object of these, nested as deep as [`Json.depth_limit`] allows. [`Json.encode`] and `Web.json`
   --- take it, so `Json.encode({ name = "x", n = 1, tags = { "a", "b" } })` is checked as it is written.
   --- A record, a class or a nil is none of its arms: see [`Json.encode_any`]. What [`Json.decode`] returns is a [`Json.Value`].
-  ---
-  --- The fork reads this declaration, and every parameter that takes it, as `any`; the checker reads `string | number | boolean |
-  --- Json.Null | Json.Number | {Json.Value} | {string: Json.Value}`.
   type Value = string | number | boolean | Json.Null | Json.Number | {Json.Value} | {string: Json.Value}
 
   --- A path to one value inside another, as Lua steps: each a member's

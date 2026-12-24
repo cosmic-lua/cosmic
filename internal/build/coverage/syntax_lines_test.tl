@@ -1,4 +1,4 @@
---- Tests of [`internal.build.coverage.syntax_lines`]: the executable lines of a source in the new grammar, and the
+--- Tests of [`internal.build.coverage.syntax_lines`]: the executable lines of a source in cosmic's grammar, and the
 --- `executable` table ([`internal.build.analysis_schema`]'s) that a parse fills, so a run where a module's source has not changed
 --- reads from `build.db` instead of reparsing it.
 local Compiled = require("internal.cosmic.compiled")

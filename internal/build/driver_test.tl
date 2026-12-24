@@ -22,7 +22,7 @@ local function nothing(_file: string): boolean
   return false
 end
 
---- A build over `files` (pairs of a path and its text, in the new grammar) with the small library of the checker's tests as
+--- A build over `files` (pairs of a path and its text, in cosmic's grammar) with the small library of the checker's tests as
 --- its globals, of a project outside cosmic's tree where `project`.
 local function build_of(files: {{string}}, project?: boolean): Driver.Build, Driver.Index
   local index = Driver.index(files, nothing)

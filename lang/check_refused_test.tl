@@ -1,8 +1,5 @@
---- The programs the fork accepts and the checker refuses, as questions of expressions: the pinned holes of
---- internal/build/teal_test.tl, translated into the grammar. The comment of each test names the test of that file that
---- pins the hole, and each program is refused with the code of the rule that closes it. A hole that is a relation
---- question is [`lang.relation_refused_test`]'s, one of flow (a narrowing the fork loses at a join, a function that
---- reaches its end) waits for the flow piece, and the metatables are the class piece's.
+--- The programs stock Teal accepts and the checker refuses, as questions of expressions. Each program is refused with
+--- the code of the rule that closes the hole. A hole that is a relation question is [`lang.relation_refused_test`]'s.
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
 
@@ -29,8 +26,8 @@ local function accepted(source: string)
       " in\n" .. source)
 end
 
--- `test_as_and_is_forge_a_never_function`: a cast makes a function that returns a never function, and `is` on
--- untrusted data or on a record tests what no tag says.
+-- A cast makes a function that returns a never function, and `is` on untrusted data or on a record tests what no
+-- tag says.
 local function test_a_cast_and_a_test_of_a_function_type_or_a_record_forge_nothing()
   refused("local v = print as function(): never\n", "cast_refused", "`as` is not in the language")
   local records = "local record P\n  die: function(): never\nend\nlocal record Q\n  die: function()\nend\n"
@@ -41,8 +38,7 @@ local function test_a_cast_and_a_test_of_a_function_type_or_a_record_forge_nothi
     "a record leaves nothing to test")
 end
 
--- `test_an_untyped_value_is_told_the_check_and_the_cast`: untrusted data is read and stored by no program, and the
--- error gives the validator.
+-- Untrusted data is read and stored by no program, and the error gives the validator.
 local function test_untrusted_data_is_neither_read_nor_assigned_to_a_type()
   local decoded = "local function decode(_s: string): any, string\n  error(\"x\")\nend\n"
   refused(decoded .. "local cfg = decode(\"\")\nlocal x = cfg.cmd\n", "any_use", "`cfg` is untrusted data (`any`)")
@@ -52,9 +48,8 @@ local function test_untrusted_data_is_neither_read_nor_assigned_to_a_type()
   refused("local function f(a: any)\n  print(a .. \"x\", a + 1, a < 2, -a)\nend\n", "any_use any_use any_use any_use")
 end
 
--- `test_a_literal_nil_is_refused_for_a_parameter_that_does_not_take_it` and
--- `test_an_argument_that_may_be_nil_is_refused_for_any_parameter`: nil is given only where it is declared taken,
--- whatever the callee: a function, a method, a function field, a rest parameter.
+-- Nil is given only where it is declared taken, whatever the callee: a function, a method, a function field, a
+-- rest parameter.
 local function test_a_value_that_may_be_nil_is_no_argument_for_a_parameter_that_does_not_take_it()
   local head = "local function find(): string?\n  return nil\nend\nlocal s = find()\n" ..
     "local function greet(name: string): string\n  return name\nend\n"
@@ -71,8 +66,7 @@ local function test_a_value_that_may_be_nil_is_no_argument_for_a_parameter_that_
   accepted(head .. "local function open(name: any)\nend\nopen(s)\nopen(nil)\n")
 end
 
--- `test_an_operand_that_may_be_nil_is_refused` and `test_a_conjunction_with_a_nil_left_operand_may_be_nil`: no
--- operator takes an optional, and `x and y` gives its left operand when that is nil.
+-- No operator takes an optional, and `x and y` gives its left operand when that is nil.
 local function test_a_value_that_may_be_nil_is_no_operand()
   local head = "local record R\n  name?: string\n  n?: integer\n  items?: {string}\nend\nlocal r: R = {}\n" ..
     "local function find(): string?\n  return nil\nend\nlocal s = find()\n"
@@ -100,8 +94,8 @@ local function test_a_numeric_for_bound_that_may_be_nil_is_refused()
   accepted(head .. "for i = 1, n or 0 do\nend\n")
 end
 
--- `test_a_literal_omitting_a_required_field_is_refused` and `test_a_nested_literal_and_an_interface_are_checked`: a
--- literal gives every field of its record that is not omittable, to any depth, and an interface is made by a class.
+-- A literal gives every field of its record that is not omittable, to any depth, and an interface is made by a
+-- class.
 local function test_a_literal_gives_every_field_its_record_needs()
   local person = "local record Person\n  name: string\n  age: integer\n  nick?: string\nend\n"
   refused(person .. "local p: Person = {}\n", "literal_missing", "this literal of `Person` leaves out `name` and `age`")
@@ -118,8 +112,7 @@ local function test_a_literal_gives_every_field_its_record_needs()
   accepted("local record Box<T>\n  value: T\n  note?: string\nend\nlocal b: Box<string> = { value = \"a\" }\n")
 end
 
--- `test_a_literal_takes_never_from_its_context`: a function literal takes its returns from the position, a `never`
--- one included, and so cannot return.
+-- A function literal takes its returns from the position, a `never` one included, and so cannot return.
 local function test_a_function_literal_in_a_position_that_never_returns_cannot_return()
   local seam = "local record Seam\n  exit: function(status?: integer): never\nend\n"
   refused(seam .. "local s: Seam = { exit = function(_) return end }\n", "return_unexpected",
@@ -129,15 +122,15 @@ local function test_a_function_literal_in_a_position_that_never_returns_cannot_r
   accepted(plain .. "local s: Seam = { exit = function(_) print(\"x\") end }\n")
 end
 
--- `test_a_never_function_neither_returns_nor_reaches_its_end`: a function declared `never` returns nothing.
+-- A function declared `never` returns nothing.
 local function test_a_never_function_has_no_return()
   refused("local function f(): never\n  return 1\nend\n", "return_unexpected")
   refused("local function f(m: string): never\n  if m == \"\" then\n    return\n  end\n  error(m)\nend\n", "return_unexpected")
   accepted("local function f(m: string): never\n  error(m)\nend\n")
 end
 
--- `test_an_optional_field_admits_nil` and `test_an_optional_field_in_nested_and_generic_records`: an optional field
--- is read as optional and written as its type; its methods and fields are read after a test, and the test is flow's.
+-- An optional field is read as optional and written as its type; its methods and fields are read after a test, and
+-- the test is flow's.
 local function test_an_optional_field_is_read_as_optional_and_written_as_its_type()
   local declared = "local record R\n  mut name?: string\nend\nlocal r: R = {}\n"
   accepted(declared .. "r.name = nil\nr.name = \"x\"\n")
@@ -150,8 +143,8 @@ local function test_an_optional_field_is_read_as_optional_and_written_as_its_typ
   refused(callback .. "r.done(1)\n", "nil_not_allowed", "`r.done` is `(function(integer))?`, so it may be nil, and it is called")
 end
 
--- `test_rawset_refuses_a_record`: `rawset` is generic, and a record is no map in the relation, so the call is refused
--- with the parameter as the function declares it.
+-- `rawset` is generic, and a record is no map in the relation, so the call is refused with the parameter as the
+-- function declares it.
 local function test_a_generic_call_that_takes_a_record_for_a_map_is_refused()
   local r = Programs.run("local record R\n  name: string\nend\nlocal r: R = { name = \"a\" }\n" ..
       "local function rawset<K is Key, V>(m: {K: V}, k: K, v: V)\nend\nrawset(r, \"name\", 1)\n")
@@ -160,8 +153,7 @@ local function test_a_generic_call_that_takes_a_record_for_a_map_is_refused()
   assert(refusal.msg:find("where `{string: integer}` is wanted as argument 1 of `rawset`: a record is not a map", 1, true) ~= nil, refusal.msg)
 end
 
--- `test_a_wrong_call_through_a_typed_variable_is_refused`: a callee's parameters hold wherever the function came
--- from: an alias, a function in a literal, a field.
+-- A callee's parameters hold wherever the function came from: an alias, a function in a literal, a field.
 local function test_a_function_is_called_with_its_parameters_wherever_it_came_from()
   local head = "local function greet(name: string): string\n  return name\nend\nlocal alias = greet\n"
   refused(head .. "local a = alias(1)\n", "not_assignable", "`1` is `integer`, where `string` is wanted as argument 1 of `alias`")

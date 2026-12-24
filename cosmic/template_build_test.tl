@@ -5,7 +5,7 @@
 --- [`importer.compile`], as the build does for any project.
 
 -- The project is built with the checker, which holds it to no ceiling: the Teal that [`cosmic.template`] writes is the
--- new grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
+-- grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
 local Test = require("cosmic.test")
@@ -280,7 +280,7 @@ local function test_a_records_module_that_returns_a_value_builds_when_a_stage_re
   assert(text_of(lua, "page", { title = "t" }) == "T")
 end
 
---- The checker builds a template and holds the guarantee: the Teal [`cosmic.template`] writes for it is the new grammar's,
+--- The checker builds a template and holds the guarantee: the Teal [`cosmic.template`] writes for it is the grammar's,
 --- which a project is held to with no ceiling.
 local function test_a_template_builds_and_is_held_to_its_slots_by_the_checker(tmp: string)
   local lua, trouble = project(tmp, "new-ok", { ["data.tl"] = DATA,

@@ -1,6 +1,6 @@
---- `cosmic docs`, `uses` and `sql` in a project written in the new grammar, as the tool runs them: a lookup builds the project as it stands before it prints ([`internal.build.rebuild`]), and that build reads the
+--- `cosmic docs`, `uses` and `sql` in a project written in cosmic's grammar, as the tool runs them: a lookup builds the project as it stands before it prints ([`internal.build.rebuild`]), and that build reads the
 --- sources with the checker's syntax tree, so a symbol declared with `mut` or `name?: T` is found, and so is a call through
---- a method. The project is the project of testdata/projects/new_grammar.
+--- a method. The project is the project of testdata/projects/current_forms.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -9,7 +9,7 @@ local Test = require("cosmic.test")
 --- The program itself, which this test starts, and the project of testdata/projects it reads.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/projects", letters = "r" } } }
 
---- A module of the fixture's project that declares what only the new grammar spells: `mut width` and `label?: string`, and a
+--- A module of the fixture's project that declares what only the grammar spells: `mut width` and `label?: string`, and a
 --- method, `grow`, that a value of the nested record `Shapes.Box` is called through (a call through a value is found by its
 --- type, which a record the module is does not need: [`internal.build.syntax_receivers`]).
 local SHAPES <const> = [==[
@@ -177,7 +177,7 @@ end
 --- then keeps up to date, and the module `shapes` added after, so that only a lookup has seen it.
 local function started(tmp: string, name: string): string
   local root = tmp .. "/" .. name
-  assert(Fs.copy_tree("testdata/projects/new_grammar", root))
+  assert(Fs.copy_tree("testdata/projects/current_forms", root))
   local result, out, err = ran(root, tmp, { "test" })
   assert(result.ok, out .. err)
   assert(Fs.write(root .. "/shapes.tl", SHAPES))
@@ -197,7 +197,7 @@ local function holds(text: string, word: string)
   assert(text:find(word, 1, true) ~= nil, word .. " is not in: " .. text)
 end
 
-local function test_docs_finds_a_symbol_declared_with_what_only_the_new_grammar_spells(tmp: string)
+local function test_docs_finds_a_symbol_declared_with_what_only_the_grammar_spells(tmp: string)
   local root = started(tmp, "docs")
   -- `shapes` was added after the build: the lookup builds the project as it stands, with the checker
   local box, box_err = looked_up(root, tmp, { "docs", "Box" })
@@ -275,7 +275,7 @@ local function test_a_call_through_a_class_value_is_a_use_of_the_method_it_calls
       "Tank.top_up\tvessels_test.tl\t5\n", rows)
 end
 
-local function test_db_and_sql_read_the_rows_the_new_checkers_syntax_tree_made(tmp: string)
+local function test_db_and_sql_read_the_rows_the_checkers_syntax_tree_made(tmp: string)
   local root = started(tmp, "rows")
   -- the lookup makes the rows; `sql` stages nothing, and reads them
   holds((looked_up(root, tmp, { "docs", "Box" })), "shapes Shapes.Box")
@@ -292,7 +292,7 @@ local function test_db_and_sql_read_the_rows_the_new_checkers_syntax_tree_made(t
   holds(parsed, "\n1\n")
 end
 
-local function test_a_lookup_answers_from_the_last_build_when_the_new_checker_refuses_a_module(tmp: string)
+local function test_a_lookup_answers_from_the_last_build_when_the_checker_refuses_a_module(tmp: string)
   local root = started(tmp, "refused")
   holds((looked_up(root, tmp, { "docs", "Box" })), "shapes Shapes.Box")
   local text = assert(Fs.read(root .. "/shapes.tl"))

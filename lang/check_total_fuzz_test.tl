@@ -1,7 +1,7 @@
 --- The checker never raises, whatever it is given. Programs are drawn by the generator of the totality property
 --- ([`internal.build.check_draws`]: a well-formed program over the narrowing work's shapes, one in three cut and flipped at random
---- bytes) and checked two ways: put in the new grammar ([`lang.check_drawn`]), which most of the well-formed ones are taken
---- for, and as they are, which for most is text the new grammar's parser has never seen. Each is read, scoped, lowered and
+--- bytes) and checked two ways: put in cosmic's grammar ([`lang.check_drawn`]), which most of the well-formed ones are taken
+--- for, and as they are, which for most is text the grammar's parser has never seen. Each is read, scoped, lowered and
 --- checked, and none of them raises; each error it gives has a code, a message and a place inside the source. The corpus of
 --- programs that once raised a checker (`testdata/fuzz/checker-total`) is checked first, even at `FUZZ_ITERS=0`.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl). A few draws run by default so that the test fits a few
@@ -65,7 +65,7 @@ local function unplaced(run: Programs.Run, lines: integer): string?
   return nil
 end
 
---- Checks `source`, in the new grammar, and counts what it was: a program, refused or taken, or not one. Raises what the
+--- Checks `source`, in cosmic's grammar, and counts what it was: a program, refused or taken, or not one. Raises what the
 --- checker raises, which [`Fuzz.run`] reports (and attributes to its budget when the checker stops terminating).
 local function never_raises(source: string, how: string): boolean, string
   made.count = made.count + 1
@@ -103,7 +103,7 @@ end
 
 local function fuzz_the_checker_never_raises_and_places_its_errors(): Fuzz.Target
   return Fuzz.target({
-    name = "new checker total",
+    name = "checker total",
     iters = iterations(),
     corpus = "testdata/fuzz/checker-total",
     gen = drawn.any,

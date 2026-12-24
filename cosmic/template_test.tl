@@ -1774,7 +1774,7 @@ end
 
 --- The module a template compiles to is written in the checker's grammar: its output list, where it has one, is `mut`, and the module
 --- returns a local of a record type that declares `render`, which a project is held to with no ceiling.
-local function test_a_template_is_written_in_the_new_grammar()
+local function test_a_template_is_written_in_the_grammar()
   local made = assert(Template.compile("{{type T from m.t}}{{mode text}}\nhi {{.x}}", "t.tmpl"))
   assert(made:find("\nlocal s1: string do local v: string | number = d.x s1 = _text(v) end return \"\\nhi \" .. s1 end", 1, true) ~= nil, made)
   made = assert(Template.compile("{{type T from m.t}}{{mode text}}\n{{if .a}}hi{{end}}", "t.tmpl"))

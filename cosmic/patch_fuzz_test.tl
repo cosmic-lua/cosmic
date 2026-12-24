@@ -44,8 +44,9 @@ end
 local made = 0
 
 --- A root with files, directories and links, and beside it files that no patch may touch. Returns the root and the
---- directory that holds the lot.
+--- directory that holds the lot. The tree before it is removed: a long run would else end with as many as inputs.
 local function prepare(tmp: string): string, string
+  assert(Fs.remove_tree(tmp .. "/t" .. tostring(made)))
   made = made + 1
   local base = tmp .. "/t" .. tostring(made)
   assert(Fs.mkdirs(base .. "/root/sub"))

@@ -1,4 +1,4 @@
---- Fuzz properties for the code generator ([`lang.codegen`]). A program of the new grammar drawn from the shapes of
+--- Fuzz properties for the code generator ([`lang.codegen`]). A program of the grammar drawn from the shapes of
 --- Lua's statements and expressions, with a line break in the middle of an expression now and then, and the programs of
 --- [`lang.scopes_programs`], are written as Lua by the generator: it does not refuse a program that parses, the Lua loads
 --- (but for what Lua itself refuses in a program drawn without regard to it), and every line of the source is a line of
@@ -425,7 +425,7 @@ local function execute(lua: string): {any}?, string
   return { chunk() }, ""
 end
 
---- Runs the generator's Lua for `source`, a program of the new grammar, and returns what that Lua returns.
+--- Runs the generator's Lua for `source`, a program of the grammar, and returns what that Lua returns.
 local function generated_run(source: string): {any}?, string
   local parsed = Parser.parse(Lexer.lex(source, "r.tl"), "r.tl", "tl")
   if #parsed.errors > 0 then
@@ -450,7 +450,7 @@ local function alike(a: {any}, b: {any}): boolean
   return true
 end
 
---- Asserts the program of the new grammar `new` returns what the plain Lua `reference` does.
+--- Asserts the program of the grammar `new` returns what the plain Lua `reference` does.
 local function same_run(new: string, reference: string): boolean, string
   local mine, why = generated_run(new)
   if mine == nil then

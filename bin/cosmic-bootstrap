@@ -9,7 +9,7 @@
 # `exec` of this script -- against its own embedded standard library,
 # so neither the tree's state nor its build directory matters to it.
 #
-# What this runs is written in the new checker's grammar, which the release
+# What this runs is written in the checker's grammar, which the release
 # reads by default. `--standalone` on a file of this
 # checkout is refused unless ci/bootstrap-files.txt lists it (below);
 # `bin/cosmic check` type-checks the listed files on the pinned

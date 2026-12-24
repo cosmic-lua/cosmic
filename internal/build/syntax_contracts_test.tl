@@ -834,7 +834,7 @@ local FAILURE_MODULES <const>: {string: string} = {
   ["cosmic.failure"] = "local class Failure\n  message: string\nend\nreturn Failure\n",
 }
 
---- A function that answers its value alone or a failure, as the new grammar's convention writes it.
+--- A function that answers its value alone or a failure, as the grammar's convention writes it.
 local UNION <const> = table.concat({
   "local Failure = require('cosmic.failure')",
   "local function f(n: integer): (integer) | (nil, Failure)",

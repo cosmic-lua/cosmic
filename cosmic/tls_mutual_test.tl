@@ -50,7 +50,8 @@ local function served(certs: Tls.Certs, failures: mut {string}, body: function(p
     serve = function(conn: Net.Conn)
       local done, why = conn:handshake()
       if not done then
-        failures[#failures + 1] = why
+        local said = tostring(why)
+        failures[#failures + 1] = said
         return
       end
       local _, _ = conn:write(described(conn:tls()) .. "\n")
@@ -226,7 +227,8 @@ local function test_the_server_decodes_a_clients_certificate_once_per_connection
     serve = function(conn: Net.Conn)
       local done, why = conn:handshake()
       if not done then
-        failures[#failures + 1] = why
+        local said = tostring(why)
+        failures[#failures + 1] = said
         return
       end
       local first = conn:tls()
@@ -262,7 +264,8 @@ local function test_a_tls_call_before_the_handshake_does_not_mask_the_client()
       local early_peer = if early ~= nil then early.peer else nil end
       local done, why = conn:handshake()
       if not done then
-        failures[#failures + 1] = why
+        local said = tostring(why)
+        failures[#failures + 1] = said
         return
       end
       local info = conn:tls()

@@ -84,7 +84,7 @@ local commands: {string:Command} = {
     usage = "", handler = Find.command },
   ["place-tree"] = { about = "move the checkout to the path this commit and leg choose, or back",
     usage = "[--name | --restore]", spec = PlaceTree.spec(), options = PlaceTree.command },
-  ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, each alone, and compile the seed's stdlib files",
+  ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in cosmic's grammar, each alone, and compile the seed's stdlib files",
     usage = "[ROOT]", handler = Islands.command },
   platform = { about = "run one phase of this worker's platform job",
     usage = "PHASE [checked]", handler = Orchestration.platform },

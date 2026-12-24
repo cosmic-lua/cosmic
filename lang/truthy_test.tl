@@ -9,7 +9,7 @@ local Truthy = require("lang.truthy")
 
 Test.policy{}
 
---- The expression `text` is, read in the new grammar.
+--- The expression `text` is, read in cosmic's grammar.
 local function expression(text: string): Ast.Exp
   local parsed = Parser.parse(Lexer.lex("return " .. text .. "\n", "t.tl"), "t.tl", "tl")
   assert(#parsed.errors == 0, text)

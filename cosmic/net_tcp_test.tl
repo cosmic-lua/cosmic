@@ -5,6 +5,7 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
 local sys = require("cosmic.sys")
+local raw = require("internal.cosmic.socket")
 local Clock = require("cosmic.clock")
 
 --- Each listener here is on the worker's own loopback, and 127.0.0.2 is
@@ -301,4 +302,21 @@ local function test_write_span_sends_a_span_of_a_string()
   assert(client:shutdown("write"))
   local got = assert(Stream.read_all(accepted))
   assert(got == "bcdf", got)
+end
+
+--- A connection the peer reset fails its read with the errno, and every
+--- later read with the same failure; a write then fails with its own.
+local function test_a_reset_connection_keeps_the_errno()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local client <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+  local accepted <close> = assert(server:accept())
+  assert(raw.reset_on_close(accepted.fd))
+  assert(accepted:close())
+  local data, why = client:read()
+  assert(data == nil and why.kind == "system" and sys.errno_name(why.errno) == "ECONNRESET", tostring(why))
+  assert(tostring(why) == RESET, tostring(why))
+  local again, again_why = client:read()
+  assert(again == nil and again_why == why, tostring(again_why))
+  local wrote, unsent = client:write("more")
+  assert(not wrote and unsent.kind == "system" and sys.errno_name(unsent.errno) == "EPIPE", tostring(unsent))
 end

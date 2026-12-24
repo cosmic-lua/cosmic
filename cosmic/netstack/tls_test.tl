@@ -77,18 +77,19 @@ local function test_a_name_the_certificate_does_not_hold_is_refused()
   over_stacks(function(conn: Net.Conn)
     local ok, why = conn:serve_tls(certs())
     -- The client's alert came over the stack, and says why.
-    local line = tostring(ok) .. ": " .. why
+    local line = tostring(why)
+    assert(not ok, "the handshake is done")
     said[#said + 1] = line
   end, function(conn: Net.Conn)
     local ok, why = conn:start_tls(trusting(), "elsewhere.test")
-    assert(not ok and why:find("is not trusted", 1, true) ~= nil, why)
+    assert(not ok and why.message:find("is not trusted", 1, true) ~= nil, why)
     local data, again = conn:read()
-    assert(data == nil and tostring(again) == why, tostring(again))
+    assert(data == nil and again == why, tostring(again))
     local wrote, still = conn:write("x")
-    assert(not wrote and tostring(still) == why, tostring(still))
+    assert(not wrote and still == why, tostring(still))
     Test.raises(function() local _, _ = conn:start_tls(trusting(), "localhost") end, "already over TLS")
   end)
-  assert(#said == 1 and said[1]:find("false", 1, true) == 1 and said[1]:find("alert", 1, true) ~= nil,
+  assert(#said == 1 and said[1]:find("alert", 1, true) ~= nil,
     table.concat(said, ","))
 end
 
@@ -103,11 +104,11 @@ local function test_a_connection_tls_could_not_start_on_sends_nothing_after()
   end, function(conn: Net.Conn)
     -- A client that verifies, given no name to verify against.
     local ok, refused = conn:start_tls(trusting())
-    assert(not ok and refused:find("needs a server name", 1, true) ~= nil, refused)
+    assert(not ok and refused.message:find("needs a server name", 1, true) ~= nil, refused)
     local wrote, why = conn:write("secret")
-    assert(not wrote and tostring(why) == refused, tostring(why))
+    assert(not wrote and why == refused, tostring(why))
     local data, again = conn:read()
-    assert(data == nil and tostring(again) == refused, tostring(again))
+    assert(data == nil and again == refused, tostring(again))
   end)
   assert(read == false, "the peer read what went out in the clear")
 end
@@ -120,7 +121,7 @@ local function test_a_connection_whose_certificates_do_not_load_sends_nothing_af
     local ok, refused = conn:serve_tls(bad)
     assert(not ok)
     local wrote, why = conn:write("secret")
-    assert(not wrote and tostring(why) == refused, tostring(why))
+    assert(not wrote and why == refused, tostring(why))
   end, function(conn: Net.Conn)
     local got, why = conn:read()
     if got == nil then error(tostring(why)) end
@@ -189,7 +190,7 @@ local function test_a_dialed_connections_timeout_bounds_its_handshake()
     do
       local conn <close> = assert(a:dial("100.64.0.2", 443, { timeout_ns = Clock.ms(300) }))
       local ok, why = conn:start_tls(trusting(), "localhost")
-      assert(not ok and why:find("timed out", 1, true) ~= nil, why)
+      assert(not ok and why.kind == "timeout", why)
     end
     local took = Clock.monotonic_ns() - started
     assert(took < Clock.seconds(5), tostring(took))

@@ -1,5 +1,6 @@
 --- The page of an entry: its heading, its type's source, the members it lists and those it inherits of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
 
+local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
@@ -79,7 +80,7 @@ end
 --- page hands out (an alias, a base) stands for the record it points at
 --- even when that record is not itself a public symbol.
 local function first_declared(view: View, sql: string,
-                              args: {Sqlite.Value}): Entry?, string
+                              args: {Sqlite.Value}): (Entry | false) | (nil, Failure)
   for _, db in ipairs(view.databases) do
     local documented, documented_trouble = has_docs(db)
     if documented == nil then
@@ -88,21 +89,20 @@ local function first_declared(view: View, sql: string,
     if documented then
       local rows, trouble = db:rows(sql, args)
       if rows == nil then
-        return nil, tostring(trouble)
+        return nil, trouble
       end
-      if #rows > 0 then
-        return entries_of(rows)[1], ""
-      end
+      local first = entries_of(rows)[1]
+      if first ~= nil then return first end
     end
   end
-  return nil, ""
+  return false
 end
 
 --- The fields, methods, metamethods, values and types declared directly
 --- under `target`, as its own module documents them, less any
 --- named `_...` that is no metamethod: what a type alias or a base record
 --- hands to its users.
-local function members_under(view: View, target: Entry): {Entry}?, string
+local function members_under(view: View, target: Entry): ({Entry}) | (nil, Failure)
   local out: mut {Entry} = {}
   for _, db in ipairs(view.databases) do
     local documented, documented_trouble = has_docs(db)
@@ -116,7 +116,7 @@ local function members_under(view: View, target: Entry): {Entry}?, string
           "(d.kind = 'method' AND d.source_symbol GLOB ?3)) ORDER BY d.id",
         { text(target.module), text(target.source_symbol .. ".*"), text(target.source_symbol .. ":*") })
       if rows == nil then
-        return nil, tostring(trouble)
+        return nil, trouble
       end
       for _, member in ipairs(entries_of(rows)) do
         -- A class's method is `Lid:open`; as a member it is `Lid.open`.
@@ -130,11 +130,11 @@ local function members_under(view: View, target: Entry): {Entry}?, string
         end
       end
       if #out > 0 then
-        return out, ""
+        return out
       end
     end
   end
-  return out, ""
+  return out
 end
 
 --- The rows of `view` that [`internal.cosmic.alias_members`] follows a
@@ -142,23 +142,25 @@ end
 function Pages.type_source(view: View): alias_members.Source<Entry>
   local types = "(d.kind IN ('record', 'interface', 'enum') OR d.signature GLOB 'type * = *') "
   return {
-    declared = function(module: string, name: string): Entry?, string
+    declared = function(module: string, name: string): (Entry | false) | (nil, Failure)
       return first_declared(view,
         "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND d.source_symbol = ?2 " ..
           "AND " .. types .. "ORDER BY d.id LIMIT 1",
         { text(module), text(name) })
     end,
-    exported = function(module: string, name: string): Entry?, string
+    exported = function(module: string, name: string): (Entry | false) | (nil, Failure)
       -- The module's record hands out its own `Item` (`items.Item`), not a type `Item` its file declares beside it.
       return first_declared(view,
         "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND d.symbol = ?2 " ..
           "AND d.exported = 1 AND " .. types .. "ORDER BY d.source_symbol = d.symbol, d.id LIMIT 1",
         { text(module), text(name) })
     end,
-    bound = function(module: string, name: string): string?, string
+    bound = function(module: string, name: string): (string | false) | (nil, Failure)
       local cached = view.bound
       if cached ~= nil then
-        return cached[module .. "\n" .. name], ""
+        local held = cached[module .. "\n" .. name]
+        if held == nil then return false end
+        return held
       end
       local bound: mut {string: string} = {}
       for _, db in ipairs(view.databases) do
@@ -168,9 +170,11 @@ function Pages.type_source(view: View): alias_members.Source<Entry>
         end
       end
       view.bound = bound
-      return bound[module .. "\n" .. name], ""
+      local read = bound[module .. "\n" .. name]
+      if read == nil then return false end
+      return read
     end,
-    under = function(target: Entry): {Entry}?, string
+    under = function(target: Entry): ({Entry}) | (nil, Failure)
       return members_under(view, target)
     end,
     as_member = function(owner: Entry, member: Entry, name: string, alias?: string): Entry
@@ -195,7 +199,7 @@ end
 local call_line = Pages.call_line
 
 --- Whether `item` is a field that is called ([`alias_members.is_call`]); nil and why when a database cannot be read.
-function Pages.is_call_field(view: View, item: Entry): boolean?, string
+function Pages.is_call_field(view: View, item: Entry): (boolean) | (nil, Failure)
   return alias_members.is_call(type_source(view), item)
 end
 local is_call_field = Pages.is_call_field
@@ -203,15 +207,15 @@ local is_call_field = Pages.is_call_field
 --- Whether `item` is a field a reader calls: one its module hands out itself ([`Shape.into`], [`sys.read`]), or a method of a
 --- record (its first parameter is the record: `Stream.Reader.read(Reader, ...)`). A function a record only holds, for the
 --- module to call ([`Http.Options.dial`]), is none. Nil and why when a database cannot be read.
-function Pages.is_offered(view: View, item: Entry): boolean?, string
-  if item.kind ~= "field" then return false, "" end
+function Pages.is_offered(view: View, item: Entry): (boolean) | (nil, Failure)
+  if item.kind ~= "field" then return false end
   local handed, trouble = used_as(view, item)
-  if handed == nil and trouble ~= "" then return nil, trouble end
-  if (handed or item.symbol):find(".", 1, true) ~= nil then
+  if handed == nil then return nil, trouble end
+  if (if handed ~= false then handed else item.symbol end):find(".", 1, true) ~= nil then
     local first = item.signature:match("^[%w_ ]+%??: function[^(]*%(([%w_.]+)")
     if first == "self" then first = item.signature:match("%(self: ([%w_.]+)") end
     if first == nil or last_name(first) ~= last_name(parent_of(item.source_symbol)) then
-      return false, ""
+      return false
     end
   end
   return is_call_field(view, item)
@@ -241,12 +245,12 @@ end
 --- they list what their target does; [`Http.GetOptions`] extends one, so it
 --- lists what it inherits after its own. Empty for a declaration that
 --- stands for nothing.
-local function inherited_lines(view: View, entry: Entry): {string}?, string
+local function inherited_lines(view: View, entry: Entry): ({string}) | (nil, Failure)
   local lines: mut {string} = {}
   local references: {string} = {}
   if entry.symbol ~= "" then references = alias_members.references(entry) end
   if #references == 0 then
-    return lines, ""
+    return lines
   end
   local own: mut {string: boolean} = {}
   if entry.kind == "record" or entry.kind == "interface" then
@@ -311,19 +315,19 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
   emit(inherited .. "methods:", methods)
   emit(inherited .. "metamethods:", metamethods)
   emit(inherited .. "types:", types)
-  return lines, ""
+  return lines
 end
 
 --- How long the notes of a compact page run, longest first: each page takes the longest that keeps it in its size.
 local COMPACT_NOTES <const>: {integer} = { NOTE_LIMIT, 70, 45, 0 }
 
--- Doc.compact, its failure in words: "" for a module that lists no call.
-function Pages.compact_text(view: View, entry: Entry, most: integer): string?, string
-  local declared, trouble = across(view, function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+-- [`Doc.compact`] of a module's entry: false for a module that lists no call.
+function Pages.compact(view: View, entry: Entry, most: integer): (string | false) | (nil, Failure)
+  local declared, trouble = across(view, function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
     return declared_in(db, public, entry.module)
   end, entry_module)
   if declared == nil then return nil, trouble end
-  local members, members_trouble = across(view, function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+  local members, members_trouble = across(view, function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
     return members_of(db, public, entry.module)
   end, entry_module)
   if members == nil then return nil, members_trouble end
@@ -344,8 +348,8 @@ function Pages.compact_text(view: View, entry: Entry, most: integer): string?, s
   for _, member in ipairs(members) do
     local name = member.source_symbol
     local handed, handed_trouble = used_as(view, member)
-    if handed == nil and handed_trouble ~= "" then return nil, handed_trouble end
-    local own = (handed or member.symbol):find(".", 1, true) == nil
+    if handed == nil then return nil, handed_trouble end
+    local own = (if handed ~= false then handed else member.symbol end):find(".", 1, true) == nil
     if member.kind == "field" and own and named[name] ~= true then
       local called, called_trouble = is_call_field(view, member)
       if called == nil then return nil, called_trouble end
@@ -357,7 +361,7 @@ function Pages.compact_text(view: View, entry: Entry, most: integer): string?, s
     end
   end
   local first = calls[1]
-  if first == nil then return nil, "" end
+  if first == nil then return false end
   local head = heading(entry)
   local about = String.trim(link_text.unlinked(entry.text))
   about = about:match("^(.-)\n%s*\n") or about
@@ -373,13 +377,13 @@ function Pages.compact_text(view: View, entry: Entry, most: integer): string?, s
       lines[#lines + 1] = call_line(item) .. (if note ~= "" then " -- " .. note else "" end)
     end
     page = head .. "\n" .. table.concat(lines, "\n") .. tail
-    if #page <= most then return page, "" end
+    if #page <= most then return page end
   end
   local names: mut {string} = {}
   for _, item in ipairs(calls) do
     names[#names + 1] = item.source_symbol
   end
-  return head .. "\n" .. table.concat(names, ", ") .. tail, ""
+  return head .. "\n" .. table.concat(names, ", ") .. tail
 end
 
 --- How many places use `entry` and link to it, in words; "" for none. A use of a module is a `require` of it.
@@ -390,8 +394,8 @@ local function referred(entry: Entry): string
   return if entry.links > 0 then used .. " and linked from " .. tostring(entry.links) else used end
 end
 
--- Doc.render, its failure in words.
-function Pages.render_text(view: View, entry: Entry): {string}?, string
+-- [`Doc.render`].
+function Pages.render(view: View, entry: Entry): ({string}) | (nil, Failure)
   local first_line = heading(entry)
   local lines: mut {string} = { first_line }
   if entry.kind == "example" then
@@ -402,12 +406,12 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
     for line in String.lines(ex.source) do
       lines[#lines + 1] = if #line > 0 then "    " .. line else "" end
     end
-    return lines, ""
+    return lines
   end
   if entry.kind == "removed" then
     -- A name that is gone has no declaration to show, only what its
     -- module's catalog says to write instead.
-    return { first_line, "  " .. entry.text }, ""
+    return { first_line, "  " .. entry.text }
   end
   if entry.kind == "section" then
     -- A guide's section is its heading and its text, as written.
@@ -415,15 +419,15 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
     for line in String.lines(link_text.unlinked(entry.text)) do
       lines[#lines + 1] = if #line > 0 then "  " .. line else "" end
     end
-    return lines, ""
+    return lines
   end
   if entry.kind == "code" then
     -- A code has no declaration, only its row: what emits it, its rule, why it holds and the fix.
     local title, rule, why, fix = entry.text:match("^([^\n]*)\nrule: ([^\n]*)\nwhy: ([^\n]*)\nfix: ([^\n]*)$")
     if title == nil or rule == nil or why == nil or fix == nil then
-      return { heading(entry), "  " .. entry.text }, ""
+      return { heading(entry), "  " .. entry.text }
     end
-    return { heading(entry), "  " .. title, "  rule: " .. rule, "  why: " .. why, "  fix: " .. fix }, ""
+    return { heading(entry), "  " .. title, "  rule: " .. rule, "  why: " .. why, "  fix: " .. fix }
   end
   if entry.symbol ~= "" then
     -- `local` says only how the module spelled a declaration it hands
@@ -455,7 +459,7 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
   local pointed: string?
   if entry.symbol == "" then
     local declared, declared_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+      function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
         return declared_in(db, public, entry.module)
       end, entry_module)
     if declared == nil then
@@ -466,7 +470,7 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
       return nil, count_trouble
     end
     local members, members_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+      function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
         return members_of(db, public, entry.module)
       end, entry_module)
     if members == nil then
@@ -557,7 +561,7 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
   if entry.symbol ~= "" and (entry.kind == "record" or entry.kind == "interface" or
       entry.kind == "enum") then
     local members, members_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+      function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
         return members_of(db, public, entry.module)
       end, entry_module)
     if members == nil then
@@ -629,14 +633,14 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
       -- A member of the record the module's value is typed as is asked
       -- for by the module's name, which no other module's shares.
       local used, used_trouble = used_as(view, entry)
-      if used == nil and used_trouble ~= "" then
+      if used == nil then
         return nil, used_trouble
       end
       lines[#lines + 1] = "  " .. said .. "; cosmic uses " ..
-        (if used ~= nil then entry.module .. "." .. used else entry.source_symbol end)
+        (if used ~= false then entry.module .. "." .. used else entry.source_symbol end)
     end
     local examples, examples_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Example}?, string
+      function(db: Sqlite.Handle, public: boolean): ({Example}) | (nil, Failure)
         return examples_for(db, public, entry.module, entry.source_symbol)
       end, function(_: Example): string return entry.module end)
     if examples == nil then
@@ -662,7 +666,7 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
         table.concat(more, ", ")
     end
   end
-  return lines, ""
+  return lines
 end
 
 return Pages

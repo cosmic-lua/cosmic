@@ -920,7 +920,7 @@ end
 
 --- Whatever the suite asks for, the checker builds each form of a template, with no ceiling: ranges and `with`, a stage of
 --- another module, a condition on a boolean or an optional, and every context a slot can stand in.
-local function test_every_form_of_a_template_builds_with_the_new_checker(tmp: string)
+local function test_every_form_of_a_template_builds_with_the_checker(tmp: string)
   -- One project holds a template for each form, so that the standard library is read once for all of them: each is a module
   -- of its own, and the checker names every one it refuses.
   local files: {string: string} = { ["data.tl"] = DATA, ["fmt.tl"] = FMT, ["util/string.tl"] = UTIL, ["multi.tl"] = MULTI,
@@ -943,7 +943,7 @@ local function test_every_form_of_a_template_builds_with_the_new_checker(tmp: st
 end
 
 --- The guarantee is the checker's too: a slot of a wrong safe type is refused, as an error on the template's line.
-local function test_the_new_checker_refuses_a_slot_of_the_wrong_safe_type(tmp: string)
+local function test_the_checker_refuses_a_slot_of_the_wrong_safe_type(tmp: string)
   local lua, trouble = project(tmp, "wrong", "{{type Page from data}}\n<p>fine</p>\n<a href=\"{{.h}}\">x</a>\n")
   assert(lua == nil and trouble:find("page.tmpl:3:", 1, true) ~= nil and
       trouble:find("SafeHtml", 1, true) ~= nil and trouble:find("(not_assignable)", 1, true) ~= nil, tostring(trouble))

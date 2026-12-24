@@ -338,7 +338,7 @@ local record Declarations
     -- TODO: write the statics into the row of the declaration, once the rows of the checker are written: a
     -- module that imports it reads them from the program until then.
     statics: mut {Decl: {string: Types.Field}}
-    --- The fields of a record of a module in the new grammar that are never nil and that no statement of the module gives
+    --- The fields of a record of a module in cosmic's grammar that are never nil and that no statement of the module gives
     --- the table of its functions (`function R.m(...)` or `R.m = ...` at the top level), by name: the table holds nil for
     --- each. A value of the record holds them: `size: integer`, or `m: function(self: R, ...)` that the constructor fills.
     --- False for one that a statement gives, but below a `return` that may hand the table out: only a module that requires

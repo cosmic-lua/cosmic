@@ -689,7 +689,7 @@ end
 local record Page n?: integer x?: string e?: {string} end
 
 --- What `body`, an html template, renders to for `page`: the module generated
---- in the new grammar, written as Lua by [`internal.build.compile_grammar`] (which writes it
+--- in cosmic's grammar, written as Lua by [`internal.build.compile_grammar`] (which writes it
 --- whether or not the checker likes what it reads), run against the real [`cosmic.html`].
 local function render(body: string, page: Page): string
   local out, why = Template.compile(HEAD .. body, "t.tmpl", { dialects = nil })
