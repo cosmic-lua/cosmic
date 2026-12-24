@@ -31,6 +31,8 @@ links the result to a runner path
 `.github/actions/cosmic-driver` action, which restores that cache and
 runs `.github/scripts/cosmic-driver.sh`, which stages ci/ and writes a second
 wrapper, `cosmic-ci`, that runs [`ci/driver.tl`] there: CI runs `cosmic-ci ...`.
+On a pull request and a train the gate, which runs after every other job, has the
+script stage only [`ci/gate.tl`], its two commands, and what that requires.
 `COSMIC_BOOTSTRAP` names another host in place of the pin's, as it does for
 bin/zig; it is refused alongside `COSMIC_BOOTSTRAP_VERIFY`, which asks for the
 pin's own.
@@ -706,6 +708,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/failures.tl`]: failures.tl
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
+[`ci/gate.tl`]: gate.tl
 [`ci/github_reach.tl`]: github_reach.tl
 [`ci/hand_over.tl`]: hand_over.tl
 [`ci/host_id.tl`]: host_id.tl

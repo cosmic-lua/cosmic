@@ -2605,9 +2605,17 @@ local function test_a_train_refuses_its_own_refs_caches()
   assert(recheck["if"] == ON_TRAIN and recheck["continue-on-error"] == nil and
       map_of(recheck.env)["GH_TOKEN"] == "${{ github.token }}" and
       (recheck.run or ""):find("cosmic-ci ref-caches", 1, true) ~= nil and fetch["if"] == "github.event_name == 'pull_request' || " .. ON_TRAIN and
-      (fetch.run or ""):find("cosmic-driver.sh", 1, true) ~= nil and fetch_at < recheck_at and recheck_at < passed_at and
+      fetch.run == "sh ../.github/scripts/cosmic-driver.sh gate" and fetch_at < recheck_at and recheck_at < passed_at and
       passed_at < action_at and action["if"] == FULL_RUNS,
     "the gate checks the train's ref's caches otherwise")
+  -- That driver is ci/gate.tl, which knows two commands: a step that runs another waits for the whole driver.
+  for _, step in ipairs(ci.steps) do
+    for word in (step.run or ""):gmatch("cosmic%-ci ([%w-]+)") do
+      assert(word == "ref-caches" or word == "unentered-join" or
+          (step["if"] or ""):find("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", 1, true) ~= nil,
+        "the gate runs " .. word .. " on a driver that has no such command: " .. tostring(step["if"]))
+    end
+  end
   -- On a train the gate restores nothing: each restore it has runs on other events alone.
   for _, step in ipairs(ci.steps) do
     local uses = step.uses or ""
