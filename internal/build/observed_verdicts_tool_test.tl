@@ -244,12 +244,12 @@ local function check_rolled_back(tmp: string, more: string, fail: function(proje
   assert(after:find("flagged", 1, true), after)
 end
 
---- A failing run whose records a trigger on `coverage` keeps out of the database, raising as `refusal` says.
+--- A failing run whose records a trigger on `coverage_modules` keeps out of the database, raising as `refusal` says.
 local function check_refused(tmp: string, refusal: string)
   check_rolled_back(tmp, "", function(project: Project, flag: string)
     assert(Fs.write(flag .. ".hang", ""))
     local records = support.build_dir(project.root) .. "/build.db"
-    edit(records, "CREATE TRIGGER refuse BEFORE INSERT ON coverage BEGIN SELECT RAISE(" .. refusal ..
+    edit(records, "CREATE TRIGGER refuse BEFORE INSERT ON coverage_modules BEGIN SELECT RAISE(" .. refusal ..
         ", 'no coverage today'); END")
     local failed = project:run("failed", true)
     assert(failed:find("flagged", 1, true) and failed:find("no coverage today", 1, true), failed)

@@ -52,17 +52,17 @@ local function test_recording_error_rolls_back_every_table(tmp: string)
   local handle = assert(work.open(tmp))
   assert(work.commit(handle))
   assert(handle.db:exec([[CREATE TEMP TRIGGER reject_coverage
-    BEFORE INSERT ON coverage BEGIN SELECT RAISE(ABORT, 'injected'); END]]))
+    BEFORE INSERT ON coverage_modules BEGIN SELECT RAISE(ABORT, 'injected'); END]]))
   assert(work.begin(handle))
   assert(handle.db:exec("INSERT INTO runs VALUES ('p', 't', 1, '', 1, 'k', 1, 1)"))
   assert(handle.db:exec("INSERT INTO verdicts VALUES ('k', 1, 1, 1, 1)"))
   assert(handle.db:exec("INSERT INTO test_runs VALUES (1)"))
-  local inserted, trouble = handle.db:exec("INSERT INTO coverage VALUES (1, 'p', 1, 1)")
+  local inserted, trouble = handle.db:exec("INSERT INTO coverage_modules VALUES (1, 'p', '1', '1')")
   assert(not inserted and tostring(trouble):find("injected", 1, true) ~= nil)
   assert(work.abort(handle))
   local reopened = assert(Sqlite.open(support.build_dir(tmp) .. "/build.db"))
   for _, table_name in ipairs({
-      "runs", "verdicts", "test_runs", "coverage", "hits_by_test",
+      "runs", "verdicts", "test_runs", "coverage_modules", "hits_by_test",
   }) do
     assert(count(reopened, table_name) == 0, table_name .. " must roll back")
   end
@@ -93,7 +93,7 @@ local function test_assertion_failure_records_atomically(tmp: string)
   assert(handle.db:exec("INSERT INTO runs VALUES ('p', 't', 0, 'asserted', 1, 'k', 1, 1)"))
   assert(handle.db:exec("INSERT INTO verdicts VALUES ('k', 0, 1, 1, 1)"))
   assert(handle.db:exec("INSERT INTO test_runs VALUES (1)"))
-  assert(handle.db:exec("INSERT INTO coverage VALUES (1, 'p', 1, 1)"))
+  assert(handle.db:exec("INSERT INTO coverage_modules VALUES (1, 'p', '1', '1')"))
   assert(work.close(handle))
 
   local reopened = assert(Sqlite.open(support.build_dir(tmp) .. "/build.db"))
