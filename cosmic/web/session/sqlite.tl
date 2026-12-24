@@ -61,8 +61,8 @@ local record SessionSqlite
     sweep_interval_ns?: integer
     --- The most rows one sweep deletes (500).
     sweep_limit?: integer
-    --- Set journal mode WAL, synchronous NORMAL and a 250 ms busy timeout
-    --- on the handle (true); false leaves the connection as it is.
+    --- Set journal mode WAL and a 250 ms busy timeout on the handle
+    --- (true); false leaves the connection as it is.
     configure?: boolean
     --- The least time between two notes of a session as seen, its time and
     --- its client address, which [`SessionSqlite.list`] shows, in
@@ -573,7 +573,7 @@ CREATE INDEX IF NOT EXISTS %s_subject ON %s (subject) WHERE subject IS NOT NULL;
 end
 
 --- Opens the table (created if missing) on `db`, a writable handle, and
---- sets WAL, `synchronous=NORMAL` and a 250 ms busy timeout unless
+--- sets WAL and a 250 ms busy timeout unless
 --- `configure` is false. A table an earlier version made gains the
 --- columns of public ids, labels and last-seen, and each of its sessions
 --- a public id, once, at the first open; a binding that names who is logged
@@ -591,8 +591,6 @@ function SessionSqlite.store(db: Sqlite.Handle, opts?: SessionSqlite.Options): (
     -- A memory database stays as it is.
     local switched, mode_why = db:wal()
     if not switched then return nil, Failure.within(mode_why, "sessions") end
-    local ok, why = db:exec("PRAGMA synchronous=NORMAL")
-    if not ok then return nil, Failure.within(why, "sessions") end
     db:busy_timeout(Clock.ms(250))
   end
   local sweep_interval_ns, seen_interval_ns = o.sweep_interval_ns, o.seen_interval_ns

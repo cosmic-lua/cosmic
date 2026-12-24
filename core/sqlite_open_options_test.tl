@@ -15,6 +15,13 @@ local figure = SqliteFixture.figure
 
 local raises_saying = SqliteFixture.raises_saying
 
+local function test_a_file_opens_to_keep_every_commit(tmp: string)
+  for _, wal in ipairs({ false, true }) do
+    local db <close> = assert(Sqlite.open(("%s/%s.db"):format(tmp, tostring(wal)), { writable = true, wal = wal }))
+    assert(figure(db, "PRAGMA synchronous") == 3)
+  end
+end
+
 local function test_a_file_opens_in_wal_mode_with_its_synchronous(tmp: string)
   local db = assert(Sqlite.open(tmp .. "/w.db", { writable = true, wal = true, synchronous = "normal" }))
   assert(answer(db, "PRAGMA journal_mode") == "wal")

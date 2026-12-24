@@ -377,7 +377,7 @@ end
 --- `library` ([`example_checks.library`]), nil where it could not be read.
 local function shown_examples(root: string, db: Build, library: string?): {string}
   local paths = build_paths.resolve(root)
-  local memo, _ = Sqlite.open(paths.translate_check, { writable = true })
+  local memo, _ = Sqlite.open(paths.translate_check, { writable = true, synchronous = "normal" })
   local kept: example_checks.Kept? = nil
   local held: Sqlite.Handle? = nil
   if memo ~= nil and library ~= nil then

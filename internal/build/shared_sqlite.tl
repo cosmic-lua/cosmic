@@ -124,6 +124,9 @@ function shared_sqlite.open(path: string, prepare: function(Sqlite.Handle): (boo
   if not journal then return fail(journal_trouble) end
   local timed, time_trouble = db:exec("PRAGMA busy_timeout = " .. tostring(-(-wait_ns // MS)))
   if not timed then return fail(shared_sqlite.unsettled("set the busy timeout", time_trouble)) end
+  -- A cache may lose its last commits with the power.
+  local synced, sync_trouble = db:exec("PRAGMA synchronous = NORMAL")
+  if not synced then return fail(shared_sqlite.unsettled("set synchronous", sync_trouble)) end
   local prepared, prepare_trouble = prepare(db)
   if not prepared then return fail(prepare_trouble) end
   return db, ""

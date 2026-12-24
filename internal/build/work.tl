@@ -622,6 +622,12 @@ local function opened(root: string, dir: string?, wait: boolean,
     if logged == "busy" then return { handle = nil, other_schema = nil }, "" end
     return nil, path .. ": " .. log_trouble
   end
+  -- What a build writes is made again where the power took its last commits.
+  local synced, sync_trouble = db:exec("PRAGMA synchronous = NORMAL")
+  if not synced then
+    local _, _ = db:close()
+    return nil, path .. ": " .. tostring(sync_trouble)
+  end
 
   -- Before the tables are made, which would write this module's into a
   -- file of another schema.
