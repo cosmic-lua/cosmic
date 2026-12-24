@@ -308,11 +308,13 @@ local record Stream
     --- The permission bits (the low 12 are written). Defaults to 0644
     --- for a file, 0755 for a directory and 0777 for a symlink.
     mode?: integer
-    --- Modification time in Unix epoch seconds; defaults to 0. Ignored
-    --- (the archive's own zero) when the writer is `deterministic`. A
-    --- zip's own resolution is two seconds, and only 1980 through 2107
-    --- is representable -- anything outside that is clamped to its
-    --- nearer end, 0 to 1980-01-01.
+    --- Modification time in Unix epoch seconds; defaults to the archive's
+    --- own zero, which is 0 for a tar and 1980-01-01 for a zip. Ignored
+    --- (that zero) when the writer is `deterministic`. A zip holds a time
+    --- from 1970 to 2038 to the second, in UTC, in an extra field. For
+    --- any other time, and for a reader that knows no such field, it has
+    --- a DOS date and time, here in UTC too: they count two seconds, and
+    --- a time outside 1980 through 2107 becomes the nearer end of that.
     mtime?: integer
     --- The body's size, for a file whose body is a [`Stream.Reader`]: required
     --- by a tar, whose header states it before the body, and optional
