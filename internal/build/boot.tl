@@ -180,7 +180,11 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
   -- A source the compile refuses before it checks (one that does not parse, a reserved directory) is told through
   -- `outcome`, which says so: as much the tree's refusal as a checker's finding.
   local outcome = importer.telling()
-  local result, compile_trouble = importer.compile_tree(handle, false, shared_compiles.for_build(), outcome)
+  local needs: importer.Wanted? = nil
+  if Env.get("COSMIC_BOOT_TESTS") == "0" and Env.get("COSMIC_BOOT_WHOLE") ~= "1" then
+    needs = importer.but_tests
+  end
+  local result, compile_trouble = importer.compile_tree(handle, false, shared_compiles.for_build(), outcome, needs)
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local moved_paths, _ = work.moved_since_stage(handle)
@@ -220,7 +224,11 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
     end
     return nil, true
   end
-  local database_path = output.projection
+  -- With the tests left out, what is written is no projection of the tree: the tool is carried from it, as it would be
+  -- from the projection. The projection an earlier build left stays, as beside a tool a rebuild wrote, and
+  -- the run this boot is for, or the next that reads one, builds its own.
+  local whole = result.apart == nil
+  local database_path = if whole then output.projection else output.part end
   local written, write_trouble =
     writer.write_result(handle, database_path, result)
   local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled,

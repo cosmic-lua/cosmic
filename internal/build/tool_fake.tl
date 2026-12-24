@@ -2,6 +2,7 @@
 --- [`cosmic.fake`] main. What it does is the JSON [`Fake.given`] reads,
 --- in this order, each step only where its field is given:
 ---
+--- - `tests`: writes `[$COSMIC_BOOT_TESTS]` and a newline to it.
 --- - `handed`: writes `[$COSMIC_REBUILD_LOCK_HANDED]` and a newline to
 ---   that file;
 --- - `write_args`: writes its arguments, joined by spaces, and a newline
@@ -37,6 +38,7 @@ local sys = require("cosmic.sys")
 --- What a placed copy is given.
 local record Given
   handed?: string
+  tests?: string
   write_args?: string
   append_args?: string
   stdout?: string
@@ -76,6 +78,9 @@ local function main(argv: {string}): integer
   local given, trouble = Shape.decode_into(Fake.given() or "{}", GIVEN.spec)
   if given == nil then return fail(tostring(trouble)) end
   local args = table.concat(argv, " ") .. "\n"
+  if given.tests ~= nil then
+    assert(Fs.write(given.tests, "[" .. (Env.get("COSMIC_BOOT_TESTS") or "") .. "]\n"))
+  end
   if given.handed ~= nil then
     assert(Fs.write(given.handed, "[" .. (Env.get("COSMIC_REBUILD_LOCK_HANDED") or "") .. "]\n"))
   end

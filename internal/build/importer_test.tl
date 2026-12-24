@@ -3103,6 +3103,74 @@ local function test_modules_compiled_in_copies_are_those_one_process_compiles()
     assert(told[1]))
 end
 
+--- A compile whose caller needs a part of the tree leaves the rest out where more of it than [`importer.few`] waits, keeps
+--- what the part requires, and counts what it left. What is written of it says so and is no projection of the tree, nor
+--- does a tool carry the mark. The next compile of the whole tree makes the rest and no more, and is whole; so is one
+--- asked for a part with nothing left to compile, and one whose caller cannot name its part.
+local function test_a_part_of_the_tree_is_compiled_and_never_taken_for_the_whole()
+  local files: mut {string:string} = {
+    ["base.tl"] = "local record Base end\nreturn Base\n",
+    ["middle.tl"] = 'local base = require("base")\nlocal record Middle end\nlocal _ = base\nreturn Middle\n',
+    ["one_test.tl"] = 'local middle = require("middle")\nlocal function test_it()\n  local _ = middle\nend\n',
+  }
+  for index = 1, 4 do
+    files["other" .. tostring(index) .. "_test.tl"] = "local function test_it()\n  print(1)\nend\n"
+  end
+  local root = assert(write_fixture("part", files))
+  local handle = assert(work.open(root))
+  local layout = build_paths.under(handle.dir)
+  local function compiled(wanted: importer.Wanted): importer.Result
+    assert(work.stage(handle, { own = false }))
+    local result = assert(importer.compile(handle, "part-test", false, nil, nil, nil, nil, wanted))
+    assert(#result.refused == 0, table.concat(result.refused, "\n"))
+    return result
+  end
+  local function one(_: Sqlite.Handle, modules: {importer.Module}): {string:boolean}?, string
+    if #modules == 0 then return nil, "no module" end
+    return { ["one_test"] = true }, ""
+  end
+  local function unknown(_: Sqlite.Handle, modules: {importer.Module}): {string:boolean}?, string
+    return nil, if #modules == 0 then "no module" else "" end
+  end
+  local few = importer.few
+  importer.few = 4
+  local under = compiled(one)
+  assert(under.apart == nil and #under.modules == 7, "four modules were left out, which are few")
+  assert(work.rollback(handle))
+  importer.few = 3
+  local part = compiled(one)
+  assert(table.concat(part.apart or {}, " ") == "other1_test other2_test other3_test other4_test" and part.compiled == 3,
+    table.concat(part.apart or {}, " ") .. ", " .. tostring(part.compiled))
+  local names: mut {string} = {}
+  for _, m in ipairs(part.modules) do
+    names[#names + 1] = m.path
+  end
+  assert(table.concat(names, " ") == "base middle one_test", table.concat(names, " "))
+  local planned = assert(handle.db:rows("SELECT path FROM plan"))
+  assert(#planned == 3, tostring(#planned))
+  local refused, why = writer.write_result(handle, layout.projection, part)
+  assert(not refused and why == "a build that left out 4 modules is no projection of the tree", why)
+  assert(not assert(Fs.status(layout.projection)).exists)
+  assert(writer.write_result(handle, layout.part, part))
+  assert(writer.carried(layout.part, root .. "/carried.db"))
+  local function mark(path: string): string?
+    local db = assert(Sqlite.open(path))
+    local row = db:one("SELECT value FROM meta WHERE key = '" .. writer.part_key .. "'")
+    assert(db:close())
+    return if row ~= nil then row:text(1) else nil end
+  end
+  assert(mark(layout.part) == "4", "what was written of a part does not say so")
+  assert(mark(root .. "/carried.db") == nil, "a tool carries the mark of a part")
+  local whole = compiled(unknown)
+  assert(whole.apart == nil and whole.compiled == 4 and whole.cached == 3, tostring(whole.compiled))
+  assert(writer.write_result(handle, layout.projection, whole))
+  assert(mark(layout.projection) == nil)
+  local again = compiled(one)
+  importer.few = few
+  assert(again.apart == nil and #again.modules == 7 and again.compiled == 0, "a tree that stands was left in part")
+  assert(work.close(handle))
+end
+
 --- A run of a file stops at the first module the file needs that does not build, so once a copy says that module
 --- is refused, and every module before it is said to be compiled, refused or left, the copies are told to compile no
 --- more: here each of the forty modules after it waits for that word, and the copies make none of them, where

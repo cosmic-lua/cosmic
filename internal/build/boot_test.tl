@@ -8,6 +8,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Stream = require("cosmic.stream")
@@ -16,6 +17,7 @@ local artifact = require("internal.build.artifact")
 local boot = require("internal.build.boot")
 local build_paths = require("internal.build.paths")
 local exit_status = require("internal.build.exit_status")
+local importer = require("internal.build.importer")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "lang/prelude.d.tl", letters = "r" }, { path = "lang/stdlib.d.tl", letters = "r" } } }
 
@@ -317,4 +319,49 @@ local function test_assemble_refuses_without_a_stamp(tmp: string)
   assert(Fs.remove(build_paths.under(build_directory).carried .. ".stamp"))
   assert(run("--assemble", records_path, build_directory) == 1)
   assert(tool_of(build_directory) == "previous tool")
+end
+
+--- A boot told to leave the tests out writes the carried database of a boot of the whole tree, byte for byte, a guide's
+--- page and an example among what it holds, though it compiled no test but the one that a comment links to. It leaves the projection where it was, and
+--- writes what it carried from beside it. COSMIC_BOOT_WHOLE overrides it.
+local function test_a_boot_that_leaves_the_tests_out_writes_the_same_tool(tmp: string)
+  local root = small_tree(tmp, {
+    ["internal/build/thing.tl"] = "local record Thing end\nreturn Thing\n",
+    ["internal/build/thing_test.tl"] = "local function test_it()\n  local _ = require(\"internal.build.thing\")\nend\n",
+    ["internal/build/left_test.tl"] = "local function test_it()\n  print(1)\nend\n",
+    ["cosmic/kept.tl"] = "--- A kept module, which [`internal.build.thing_test`] names.\n\nlocal record Kept\n  --- Three.\n  three: function(): integer\nend\n\n" ..
+      "function Kept.three(): integer\n  return 3\nend\n\nreturn Kept\n",
+    ["cosmic/kept_example.tl"] = "local Kept = require(\"cosmic.kept\")\n\nlocal record Example end\n\n" ..
+      "--- Counts to three.\nfunction Example.three()\n  print(Kept.three())\n  -- Output: 3\nend\n\nreturn Example\n",
+    ["doc/guides/count.md"] = "# Count\n\nTo three.\n\n```teal\nprint(3)\n```\n\n```text\n3\n```\n",
+  })
+  local few = importer.few
+  importer.few = 0
+  --- The compiled count of a stage in the environment `left`, and what it carried.
+  local function staged(name: string, tests: string, whole: string): integer, string, build_paths.Layout
+    local layout = build_paths.under(tmp .. "/" .. name)
+    assert(Fs.mkdirs(layout.directory))
+    assert(Fs.write(tmp .. "/" .. name .. ".tsv", records))
+    local code, said = 1, ""
+    assert(Env.with("COSMIC_BOOT_TESTS", tests, function()
+      assert(Env.with("COSMIC_BOOT_WHOLE", whole, function()
+        code, said = capturing(layout.directory, function(): integer
+          return boot(root, { "--boot", root, "/nonexistent-seed", "--stage", "x86", tmp .. "/" .. name .. ".tsv",
+            layout.directory })
+        end)
+      end))
+    end))
+    assert(code == 0, said)
+    local stamp = assert(Fs.read(layout.carried .. ".stamp"))
+    return assert(math.tointeger(stamp:match("\ncompiled=(%d+)\n"))), assert(Fs.read(layout.carried)), layout
+  end
+  local all, carried_whole = staged("whole", "", "")
+  local rest, carried_apart, apart = staged("apart", "0", "")
+  local told, carried_told, forced = staged("forced", "0", "1")
+  importer.few = few
+  assert(all - rest == 1, tostring(all) .. " and " .. tostring(rest))
+  assert(carried_whole == carried_apart, "the tool of a boot without the tests is another")
+  assert(not assert(Fs.status(apart.projection)).exists, "a part of the tree stands as its projection")
+  assert(assert(Fs.status(apart.part)).exists)
+  assert(told == all and carried_told == carried_whole and assert(Fs.status(forced.projection)).exists)
 end

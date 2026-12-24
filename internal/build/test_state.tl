@@ -488,7 +488,8 @@ local record test_state
     --- only where it is and whether it must be written.
     stores: mut {string:string}
     --- What a run of some modules needs to tell the others' stores from those no module names
-    --- ([`internal.build.test_key`]'s `sweep_others`); nil in a run of every one.
+    --- ([`internal.build.test_key`]'s `sweep_others`); nil in a run of every one, and in one that
+    --- left tests out of its build.
     mut others?: Others
     --- What sealing the databases of the workers that run on one needs,
     --- made the first time one is: the directory they are written in, the
