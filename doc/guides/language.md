@@ -411,7 +411,7 @@ nothing reports. Four ways to read that name the case instead (`index_may_be_nil
 
 A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. So does a loop that
 counts down, `for i = #xs, 1, -1 do`. A loop that never counts as it is written (`for i =
-3, 1 do`, a step of 0), or only for a list of one item (`for i = #xs, 1 do` with no step), is `loop_never_counts`. A read holds when the loop runs between a literal of 1 or more and `#xs` of a local
+3, 1 do`, a step of 0), or only for a list of at most one item (`for i = #xs, 1 do` with no step), is `loop_never_counts`. A read holds when the loop runs between a literal of 1 or more and `#xs` of a local
 `xs`, its step is a literal or left out, and the body cannot change `xs`. Where other code may name `xs`, that last means:
 
 - It calls only functions that run no code of the program. `assert` and `type` run none, whatever they are given.
