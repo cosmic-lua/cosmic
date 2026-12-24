@@ -42,8 +42,8 @@
 --- the old name: it names each place there and exits 1. It changes no
 --- code block of a Markdown file: it names each line of a Teal one that
 --- has `.Old` or `:Old`, in the files that name the module or a type
---- that has the member. Search
---- those for its other forms, such as a key of a table literal.
+--- that has the member. Search those for its other forms, such as a key
+--- of a table literal.
 ---
 --- Links and their definitions are all that it writes to a Markdown or
 --- Zig file: it never reflows or re-indents one. `cosmic check` is the
