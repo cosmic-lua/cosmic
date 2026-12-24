@@ -368,7 +368,7 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- named here does not. A file of a new name counts until it is named here, so one that is forgotten costs time, never
 --- a stale projection.
 local apart_from_projections <const>: {string} = {
-  "ares_config", "assertions", "bigint", "boot", "cache_owner", "cache_owner_test", "chunks", "cipher", "coverage",
+  "assertions", "bigint", "boot", "cache_owner", "cache_owner_test", "chunks", "cipher", "coverage",
   "coverage_map", "coverage_map_empty", "csv", "delta", "dns", "entry", "environment", "environment_test", "exec_mdwe",
   "executable", "fault", "fields", "hook", "hpack", "html", "image", "lexer", "main", "namespace_calls", "portable",
   "process", "profile", "promises", "promises_calls", "protobuf", "sandbox", "sandbox_root", "sandbox_rules", "sign",
