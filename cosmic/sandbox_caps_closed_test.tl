@@ -143,7 +143,9 @@ end
 --- overlay has a directory of the upper one's name; `stack`, where one at
 --- `own/shown` is beneath it, and `plain stack` where a plain directory
 --- holds both; `spelled`, where the upper one is named with a `..`; `part`,
---- where a bind of `far` in an overlay at `args[1]/part` is there), which `args[1]/beside`
+--- where a bind of `far` in an overlay at `args[1]/part` is there; `first`,
+--- where an overlay's lower directory is in one that a bind hides it by, and
+--- `args[1]/also` shows it), which `args[1]/beside`
 --- shows as well; a file system beneath it (`beneath`), or two (`two`); an
 --- overlay on it, which one at `own/shown` is over (`over`), or one at the
 --- same place (`same point`); or a bind of a
@@ -195,6 +197,14 @@ test_child.register("hidden", function(args: {string}): integer
   end
   if why == "" and case == "same point" then why = overlaid(base, "up2", "up", "up") end
   if why == "" and stack then why = overlaid(base, "up2", "", "shown") end
+  if why == "" and case == "first" then
+    why = overlaid(base, "up2", "../part", "shown/far")
+    if why == "" then
+      assert(testing.mount(base .. "/shown", args[1]! .. "/beside", nil, 0x1000))
+      assert(testing.mount(args[1]! .. "/part", args[1]! .. "/also", nil, 0x1000))
+      assert(testing.mount(base .. "/shown/plain", args[1]! .. "/part", nil, 0x1000))
+    end
+  end
   if why == "" and case == "over" then why = overlaid(base, "up2", "shown", "up") end
   local over: mut {string} = {}
   if why == "" and (case == "beneath" or case == "same" or case == "two") then
@@ -212,7 +222,7 @@ test_child.register("hidden", function(args: {string}): integer
     return 0
   end
   local function named(path: string): string
-    return if path:sub(1, 7) == "beside/" then args[1]! .. "/" .. path else base .. "/" .. path end
+    return if path:sub(1, 7) == "beside/" or path:sub(1, 5) == "also/" then args[1]! .. "/" .. path else base .. "/" .. path end
   end
   local words: mut {string} = {}
   for cap in args[4]!:gmatch("%S+") do
@@ -237,6 +247,7 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
   assert(Fs.mkdirs(base .. "/again"))
   assert(Fs.mkdirs(base .. "/beside"))
   assert(Fs.mkdirs(base .. "/part"))
+  assert(Fs.mkdirs(base .. "/also"))
   -- A case, its caps, its grant, and what is said: "" that the cap is held.
   local own = base .. "/own"
   local hides = ", which the mount at " .. own .. "/up"
@@ -270,6 +281,8 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
     { "plain stack", "far", "beside/alone", "" },
     { "part", "file", "beside/up/far", "beside/up/far/file, which a mount makes another name of cap" },
     { "part", "file", "beside/alone", "" },
+    { "first", "also/file", "beside/far", "beside/far/file, which a mount makes another name of cap" },
+    { "first", "also/file", "beside/plain", "" },
     { "spelled", "far", "beside/free", "another name of " .. base .. "/beside/up/far/file" },
     { "whole", "far", "beside/free", "another name of " .. base .. "/beside/up/far/file" },
     { "named", "far", "beside/free", "another name of " .. base .. "/beside/up/far/file" },

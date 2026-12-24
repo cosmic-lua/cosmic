@@ -1548,7 +1548,8 @@ end
 --- hides, with what lies on it, and, for a hidden one, those beneath the
 --- one that hides it: they were there as it was mounted, so its sources may
 --- lie on them. `over` is the devices of the file systems that hide it, or
---- hide one that does: they were not there yet, so no source lies on them.
+--- hide one that does: they may not have been there yet, so a source may lie
+--- on what they hide as well.
 local record Mount
   id: string
   parent: string
@@ -2069,9 +2070,9 @@ local function source_places(path: string, mount: Mount, by_point: {string:mut {
   while true do
     if hidden ~= nil and #at < #hidden.point then nearest = false end
     for _, each in ipairs(by_point[at] or {}) do
-      if each.dev ~= mount.dev and mount.over[each.dev] == nil then
+      if each.dev ~= mount.dev then
         add(each, nearest)
-        nearest = false
+        if mount.over[each.dev] == nil then nearest = false end
       end
     end
     if at == "/" or at == "." then return out end
@@ -2558,6 +2559,10 @@ local function roots_of(source: string, shown: string, mount: Mount, by_point: {
   if hidden ~= nil then add(hidden, true) end
   local holds = mount_at(top, by_point)
   while holds ~= nil and (holds.dev == mount.dev or mount.over[holds.dev] == true) and holds.point ~= "/" do
+    -- One that hides the mount now may have held the source as it was mounted, where it was there first.
+    if holds.dev ~= mount.dev and (hidden == nil or #holds.point >= #hidden.point) then
+      add(holds, false)
+    end
     holds = mount_at(Fs.dirname(holds.point), by_point)
   end
   -- One above what the mount hides did not hold the source.
