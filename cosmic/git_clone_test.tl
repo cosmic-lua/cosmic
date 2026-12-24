@@ -162,6 +162,13 @@ end
 local function test_set_config(tmp: string)
   local repo = assert(Git.init(tmp .. "/repo"))
   local file = repo.gitdir .. "/config"
+  assert(Fs.write(tmp .. "/hand", "[user]\n\temail = a@example.com\n[core]\n\tpager = cat", 384))
+  assert(sys.symlink("hand", tmp .. "/linked"))
+  assert(Git.set_config(tmp .. "/linked", "user.name", "Ann"))
+  assert(Git.set_config(tmp .. "/linked", "User.Email", "b@example.com"))
+  assert(Fs.read(tmp .. "/hand") ==
+      '[user]\n\tEmail = "b@example.com"\n[core]\n\tpager = cat\n[user]\n\tname = "Ann"\n')
+  assert((assert(sys.lstat(tmp .. "/hand")).mode & 0x1FF) == 384 and assert(sys.lstat(tmp .. "/linked")).kind == "link")
   assert(Git.set_config(file, "user.name", "First"))
   assert(Git.set_config(file, "user.name", 'A "B" \\ #c'))
   assert(Git.set_config(file, "user.email", "a@example.com"))
@@ -172,4 +179,58 @@ local function test_set_config(tmp: string)
   local author = assert(repo:commit_info(made)).author
   assert(author.name == 'A "B" \\ #c' and author.email == "a@example.com", author.name)
   assert(Git.set_config(file, "name", "x") == nil and Git.set_config(file, "user.name", "a\nb") == nil)
+end
+
+--- A name git would read as a comment stays whole in the clone's config, and with a depth no ref names a branch that did
+--- not come.
+local function test_a_cut_clone_of_an_odd_name(tmp: string)
+  local from = assert(Git.open(GitFixture.scratch(tmp, "from")))
+  local disk: Disk = { from = from, oids = reached(from, THIRD),
+    told = { refs = { ["refs/heads/main"] = THIRD, ["refs/heads/fix#12;x"] = THIRD, ["refs/heads/HEAD"] = THIRD },
+      head = "refs/heads/main" } }
+  local opts: Git.CloneOptions = { carrier = disk, timeout_ns = Clock.seconds(30), branch = "fix#12;x", depth = 1 }
+  local repo = assert(Git.clone(URL, tmp .. "/repo", opts))
+  local text = assert(Fs.read(repo.gitdir .. "/config"))
+  assert(text:find('fetch = "+refs/heads/fix#12;x:refs/remotes/origin/fix#12;x"', 1, true) ~= nil, text)
+  assert(repo:ref_value("refs/remotes/origin/HEAD") == false)
+  local whole = assert(Git.clone(URL, tmp .. "/whole", { carrier = disk, timeout_ns = Clock.seconds(30) }))
+  assert(whole:ref_value("refs/remotes/origin/HEAD") == "ref: refs/remotes/origin/main")
+end
+
+--- A repository with no commit gives an empty one that knows where it came from.
+local function test_clone_of_an_empty_repository(tmp: string)
+  local from = assert(Git.open(GitFixture.scratch(tmp, "from")))
+  local disk: Disk = { from = from, told = { refs = {}, head = nil }, oids = {} }
+  local repo = assert(Git.clone(URL, tmp .. "/repo", { carrier = disk, timeout_ns = Clock.seconds(30) }))
+  assert(repo:head() == false and repo:remote_url("origin") == URL)
+end
+
+--- A switch that cannot make its branch, or whose branch another worktree is on, changes nothing.
+local function test_switch_that_is_refused_changes_nothing(tmp: string)
+  local from = assert(Git.open(GitFixture.scratch(tmp, "from")))
+  local tip = assert(from:rev("HEAD"))
+  local opts = options(from, tip)
+  local repo = assert(Git.clone(URL, tmp .. "/repo", opts))
+  assert(Fs.write(repo.gitdir .. "/refs/heads/feat", tip .. "\n"))
+  assert(Fs.mkdirs(repo.gitdir .. "/refs/remotes/origin/feat"))
+  assert(Fs.write(repo.gitdir .. "/refs/remotes/origin/feat/x", THIRD .. "\n"))
+  local _, beside = repo:switch("feat/x", ANN)
+  assert(tostring(beside):find("feat/x cannot be a branch beside feat", 1, true) ~= nil, tostring(beside))
+  assert(repo:head_ref() == "refs/heads/main" and #assert(repo:status()).staged == 0)
+  local other = assert(repo:worktree_add(tmp .. "/other", "HEAD"))
+  assert(other:switch("feat", ANN))
+  local _, taken = repo:switch("feat", ANN)
+  assert(tostring(taken):find("another worktree", 1, true) ~= nil, tostring(taken))
+  local _, main = other:switch("main", ANN)
+  assert(tostring(main):find("another worktree", 1, true) ~= nil, tostring(main))
+  assert(repo:switch("other", ANN))
+  assert(assert(Fs.read(repo.gitdir .. "/config")):find('[branch "other"]\n\tremote = origin', 1, true) ~= nil)
+end
+
+--- What git ends with a commit of its own is not ended with another.
+local function test_commit_in_the_middle_of_a_merge(tmp: string)
+  local repo = assert(Git.open(GitFixture.scratch(tmp, "repo")))
+  assert(Fs.write(repo.gitdir .. "/MERGE_HEAD", THIRD .. "\n"))
+  local _, why = repo:commit({ message = "m\n", author = ANN, committer = ANN, allow_empty = true })
+  assert(tostring(why):find("in the middle of a merge", 1, true) ~= nil, tostring(why))
 end

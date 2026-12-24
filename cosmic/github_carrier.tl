@@ -21,8 +21,11 @@
 ---
 --- It has limits git does not. GitHub answers 60 requests an hour without
 --- a token, and a clone takes four and one for each commit past the first.
---- One fetch brings at most [`GithubCarrier.MOST_COMMITS`] commits. Tags are not told, and
---- a branch is not made to go back or removed.
+--- One fetch brings at most [`GithubCarrier.MOST_COMMITS`] commits and 1 GiB of files. Tags are not told, and
+--- a branch is not made to go back or removed. A commit with an `encoding` or a
+--- `mergetag` cannot be made again from what the API tells, nor a tree with a
+--- name that is not UTF-8: a fetch that needs one is refused. So is a push of
+--- a signed commit, and one to a repository with no commit.
 --- @public
 
 local Codec = require("cosmic.codec")
@@ -57,6 +60,10 @@ local refuse <const> = Failure.refuser("github")
 
 --- The most bytes of one API reply: a blob of 100 MB, GitHub's largest, in base64.
 local REPLY_MOST <const> = 150 * 1024 * 1024
+--- The most bytes of files one fetch brings, as over git's own protocol.
+local FILES_MOST <const> = 1 << 30
+--- The longest commit message to try with two zones that differ, some 7000 hashes of it.
+local MESSAGE_MOST <const> = 64 * 1024
 --- How many files are asked for at once.
 local AT_ONCE <const> = 16
 --- The most branches read, 100 to a page.
@@ -141,6 +148,7 @@ local function commit_bytes(oid: string, fields: {string: Json.Value}): string?
     local found = tried(zone, zone)
     if found ~= nil then return found end
   end
+  if #message > MESSAGE_MOST then return nil end
   for _, a in ipairs(ZONES) do
     for _, b in ipairs(ZONES) do
       local found = if a ~= b then tried(a, b) else nil end
@@ -223,7 +231,7 @@ local class Carrier is Git.Carrier
           ", or no such object in it; a private one needs a token", 404)
     end
     if (why.code == 403 or why.code == 429) and self.token == "" then
-      return nil, Failure.coded(why.message .. "; with a token GitHub answers 5000 requests an hour, not 60", why.code!)
+      return nil, Failure.coded(why.message .. "; GitHub answers 60 requests an hour without a token, and 5000 with one", why.code!)
     end
     return nil, why
   end
@@ -384,7 +392,7 @@ local class Carrier is Git.Carrier
 
   --- Brings `files`, [`AT_ONCE`] at a time, into `objects`.
   function all_files(self, files: {File}, objects: mut {Git.Carried.Item}): (true) | (nil, Failure)
-    local next_one, done = 1, 0
+    local next_one, done, bytes = 1, 0, 0
     local failed: Failure? = nil
     local progress = self.opts.progress
     Poll.within(function()
@@ -398,6 +406,11 @@ local class Carrier is Git.Carrier
             local data, why = self:file(file)
             if data == nil then
               failed = failed or why
+              return
+            end
+            bytes = bytes + #data
+            if bytes > FILES_MOST then
+              failed = failed or Failure.new("github: the files to bring hold more than 1 GiB")
               return
             end
             objects[#objects + 1] = { kind = "blob", data = data }
@@ -446,7 +459,7 @@ local class Carrier is Git.Carrier
       brought = brought + 1
       if brought > GithubCarrier.MOST_COMMITS then
         return refuse("more than " .. tostring(GithubCarrier.MOST_COMMITS) ..
-            " commits to bring, which GitHub's API is too slow for; ask for the newest with a depth")
+            " commits to bring, which GitHub's API is too slow for; ask for the newest alone with a depth (`--depth`)")
       end
       if self.told[oid] == nil and (depth == nil or depth > 1) then
         local ok, why = self:learn(oid)
@@ -524,6 +537,15 @@ local class Carrier is Git.Carrier
   function put_commit(self, repo: Git.Repo, oid: string): (true) | (nil, Failure)
     local c, why = repo:commit_info(oid)
     if c == nil then return nil, why end
+    local whole, wtrouble = repo:read(oid)
+    if whole == nil then return nil, wtrouble end
+    for line in (whole.data:match("^(.-)\n\n") or ""):gmatch("[^\n]+") do
+      local field = line:match("^(%a%S*) ")
+      if field ~= nil and field ~= "tree" and field ~= "parent" and field ~= "author" and field ~= "committer" then
+        return refuse("commit " .. oid .. " holds a field GitHub's API does not take (" .. field ..
+            (if field == "gpgsig" then ", its signature" else "" end) .. "): push it with git")
+      end
+    end
     local function who(p: Git.Person): {string: Json.Value}
       local sign, hours, minutes = p.tz:match("^([+-])(%d%d)(%d%d)$")
       local offset = (math.tointeger(tonumber(hours or "0")) or 0) * 3600 + (math.tointeger(tonumber(minutes or "0")) or 0) * 60

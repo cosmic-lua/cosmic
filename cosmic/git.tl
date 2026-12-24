@@ -461,7 +461,9 @@ local record Git
     write_tree: function(Repo): (string) | (nil, Failure)
     --- Commits the index on top of HEAD, moves HEAD's branch (or a
     --- detached HEAD) to the new commit, and writes its reflogs.
-    --- Returns the new commit's oid.
+    --- Returns the new commit's oid. Refused while git is in the middle of a
+    --- merge, a cherry-pick or a revert, which git's own commit ends. No
+    --- hook runs and nothing is signed.
     commit: function(Repo, opts: CommitOptions): (string) | (nil, Failure)
     --- The value of the ref `name` itself, loose or packed: an oid,
     --- `ref: <name>` for a symbolic ref (`refs/remotes/origin/HEAD`), which
@@ -565,8 +567,9 @@ local record Git
     --- Moves HEAD to the branch `name`, and the index and the worktree to
     --- its commit's files, as `git switch name` does. Where there is no such
     --- branch but `refs/remotes/origin/name` is there, the branch is made at
-    --- it first. Refused as [`fast_forward`] refuses, so with any change to
-    --- a tracked file, which git would carry over where it can.
+    --- it, with `origin`'s as its upstream. Refused as [`fast_forward`]
+    --- refuses, so with any change to a tracked file, which git would carry
+    --- over where it can, and where another worktree has the branch.
     switch: function(Repo, name: string, who?: Person): (true) | (nil, Failure)
     --- Merges the commit `rev` names into HEAD's, as `git merge` does, and
     --- makes the index and the worktree the result. Returns HEAD's commit
@@ -2287,6 +2290,53 @@ end
 
 local function drop_lock(lock: string)
   local _, _ = Fs.remove(lock)
+end
+
+--- `value` as a config file's value, quoted: nil where one line cannot hold it.
+local function config_quoted(value: string): string?
+  if value:find("[%c]") ~= nil then return nil end
+  return '"' .. value:gsub('[\\"]', "\\%0") .. '"'
+end
+
+--- What the config says of the branch `name` that follows `origin`'s of
+--- that name, one [`valid_ref`] takes, which holds no control character.
+local function upstream(name: string): string
+  return "[branch " .. config_quoted(name)! .. "]\n\tremote = origin\n\tmerge = " .. config_quoted("refs/heads/" .. name)! .. "\n"
+end
+
+--- Puts what `change` makes of the config file at `path` in its place,
+--- under its lock and with its mode: `change` is given the text, "" for no
+--- file, its last line ended. A link stays a link to the file changed.
+local function change_config(path: string, change: function(text: string): string): (true) | (nil, Failure)
+  local real, _ = Fs.absolute(path)
+  local file = real or path
+  local lock, ltrouble = take_lock({}, file, "")
+  if lock == nil then return nil, ltrouble end
+  local text, trouble = Fs.read(file)
+  if text == nil then
+    if trouble.errno ~= sys.ENOENT then
+      drop_lock(lock)
+      return nil, trouble
+    end
+    text = ""
+  end
+  if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
+  local old, _ = sys.stat(file)
+  local mode = if old ~= nil then old.mode & 0x1FF else nil end
+  local wrote, wtrouble = Fs.write(lock, change(text), mode or FILE_MODE)
+  if not wrote then
+    drop_lock(lock)
+    return nil, wtrouble
+  end
+  local new, _ = sys.lstat(lock)
+  if mode ~= nil and new ~= nil and (new.mode & 0x1FF) ~= mode then
+    local set, _, errno = sys.chmod(lock, mode)
+    if not set then
+      drop_lock(lock)
+      return nil, Failure.system(errno, lock)
+    end
+  end
+  return commit_lock(lock)
 end
 
 ------------------------------------------------------------------
@@ -5060,6 +5110,55 @@ local class Repository is Git.Repo
     return commit_lock(lock)
   end
 
+  --- Refused where a worktree other than this one is on the branch `ref`:
+  --- a commit in one would leave the other's files behind its HEAD.
+  function elsewhere(self, ref: string): (true) | (nil, Failure)
+    local listed, trouble = self:worktrees()
+    if listed == nil then return nil, trouble end
+    local dirs: mut {string} = { self.commondir }
+    for _, w in ipairs(listed) do
+      dirs[#dirs + 1] = w.gitdir
+    end
+    local own, _ = Fs.absolute(self.gitdir)
+    for _, dir in ipairs(dirs) do
+      local at, _ = Fs.absolute(dir)
+      if at ~= own then
+        local head, _ = read_small(dir .. "/HEAD")
+        if head ~= nil and head:gsub("%s+$", "") == "ref: " .. ref then
+          return refuse("the branch " .. ref:gsub("^refs/heads/", "") .. " is checked out in another worktree, whose files are in " .. dir)
+        end
+      end
+    end
+    return true
+  end
+
+  --- Refused where the new ref `ref` cannot stand beside those there: git
+  --- keeps no `a` beside an `a/b`. The empty directory a removed `a/b`
+  --- leaves is taken out.
+  function room_for(self, ref: string): (true) | (nil, Failure)
+    local beneath, trouble = self:refs_under(ref .. "/")
+    if beneath == nil then return nil, trouble end
+    local other = beneath[1]
+    local above = ref:match("^(refs/[^/]+/.+)/[^/]+$")
+    while other == nil and above ~= nil do
+      local value, vtrouble = self:ref_value(above)
+      if value == nil then return nil, vtrouble end
+      if value ~= false then other = above end
+      above = above:match("^(refs/[^/]+/.+)/[^/]+$")
+    end
+    if other ~= nil then
+      return refuse(ref:gsub("^refs/heads/", "") .. " cannot be a branch beside " .. other:gsub("^refs/heads/", ""))
+    end
+    for _, path in ipairs({ self:ref_path(ref), self.commondir .. "/logs/" .. ref }) do
+      local there, _ = sys.lstat(path)
+      if there ~= nil and there.kind == "dir" then
+        local gone, _, errno = sys.rmdir(path)
+        if not gone then return nil, Failure.system(errno, path) end
+      end
+    end
+    return true
+  end
+
   function switch(self, name: string, given?: Git.Person): (true) | (nil, Failure)
     local ref = "refs/heads/" .. name
     if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
@@ -5068,6 +5167,10 @@ local class Repository is Git.Repo
     local from, ftrouble = self:head_ref()
     if from == nil then return nil, ftrouble end
     if from == ref then return true end
+    local free, mtrouble = self:midway()
+    if not free then return nil, mtrouble end
+    local alone, etrouble = self:elsewhere(ref)
+    if not alone then return nil, etrouble end
     local head, htrouble = self:head()
     if head == nil then return nil, htrouble end
     if head == false then return refuse("HEAD has no commit yet to switch from") end
@@ -5081,6 +5184,8 @@ local class Repository is Git.Repo
       if tracked == false then
         return refuse("no branch " .. name .. ", here or fetched from origin")
       end
+      local room, rtrouble = self:room_for(ref)
+      if not room then return nil, rtrouble end
       target = tracked
       made = true
     end
@@ -5100,6 +5205,17 @@ local class Repository is Git.Repo
     local _ <close> = Defer.new(function()
       if head_held then drop_lock(head_lock) end
     end)
+    -- Held before a file changes: a branch that cannot be made leaves them all.
+    local made_lock: string? = nil
+    if made then
+      local lock, rtrouble = self:lock_ref(ref, nil, target)
+      if lock == nil then return nil, rtrouble end
+      made_lock = lock
+    end
+    local _ <close> = Defer.new(function()
+      local lock = made_lock
+      if lock ~= nil then drop_lock(lock) end
+    end)
     local wrote, wtrouble = self:checkout_tree(old, new, "switch", index_lock)
     if wrote == nil then return nil, wtrouble end
     if wrote then
@@ -5107,8 +5223,10 @@ local class Repository is Git.Repo
       local committed, ctrouble = commit_lock(index_lock)
       if not committed then return nil, ctrouble end
     end
-    if made then
-      local set, strouble = self:update_ref(ref, nil, target, "branch: Created from origin/" .. name, who, false)
+    if made_lock ~= nil then
+      local lock = made_lock
+      made_lock = nil
+      local set, strouble = self:finish_ref(lock, ref, nil, target, "branch: Created from origin/" .. name, who, false)
       if not set then return nil, strouble end
     end
     local was = if from ~= false then from:gsub("^refs/heads/", "") else head end
@@ -5118,7 +5236,16 @@ local class Repository is Git.Repo
         format_person(who) .. "\tcheckout: moving from " .. was .. " to " .. name .. "\n")
     if not logged then return nil, atrouble end
     head_held = false
-    return commit_lock(head_lock)
+    local there, there_trouble = commit_lock(head_lock)
+    if not there then return nil, there_trouble end
+    if not made then return true end
+    local up, uptrouble = change_config(self.commondir .. "/config", function(text: string): string
+      return text .. upstream(name)
+    end)
+    if not up then
+      return nil, Failure.within(uptrouble, "git: on " .. name .. ", but its upstream was not written")
+    end
+    return true
   end
 
   --- Holds the index's lock for the whole commit, as git does, so no
@@ -5133,8 +5260,22 @@ local class Repository is Git.Repo
     return oid
   end
 
+  --- Refused in the middle of what git ends with a commit of its own: of
+  --- two parents, or of another's author.
+  function midway(self): (true) | (nil, Failure)
+    for name, what in pairs({ MERGE_HEAD = "merge", CHERRY_PICK_HEAD = "cherry-pick", REVERT_HEAD = "revert" }) do
+      local there, _ = sys.lstat(self.gitdir .. "/" .. name)
+      if there ~= nil then
+        return refuse("git is in the middle of a " .. what .. ": end it with git, or drop it with `git " .. what .. " --abort`")
+      end
+    end
+    return true
+  end
+
   function commit_held(self, opts: Git.CommitOptions): (string) | (nil, Failure)
     if opts.message:gsub("%s", "") == "" then return refuse("an empty commit message") end
+    local free, mtrouble = self:midway()
+    if not free then return nil, mtrouble end
     local ref, rtrouble = self:head_ref()
     if ref == nil then return nil, rtrouble end
     local target = if ref ~= false then ref else "HEAD" end
@@ -6696,7 +6837,10 @@ local class Repository is Git.Repo
       if ref == "refs/heads/*" then
         branches_asked = true
         for _, name in ipairs(names) do
-          if name:find("^refs/heads/.") ~= nil then take(name, ad.refs[name]!) end
+          -- One named HEAD would be kept where the remote's HEAD is.
+          if name:find("^refs/heads/.") ~= nil and name ~= "refs/heads/HEAD" then
+            take(name, ad.refs[name]!)
+          end
         end
       elseif is_oid(ref) then
         if advertised_oids[ref] == nil and not by_hash then
@@ -8434,12 +8578,6 @@ function Git.open(path?: string, opts?: Git.OpenOptions): (Git.Repo) | (nil, Fai
   return Late.open(path, opts)
 end
 
---- `value` as a config file's value, quoted: nil where one line cannot hold it.
-local function config_quoted(value: string): string?
-  if value:find("[%c]") ~= nil then return nil end
-  return '"' .. value:gsub('[\\"]', "\\%0") .. '"'
-end
-
 --- Makes an empty repository at `path`, as `git init` does, its HEAD naming
 --- the branch `branch` (`main` where nil), which has no commit yet. `path`
 --- and the directories above it are made where they are missing; one that
@@ -8508,7 +8646,9 @@ end
 --- at `path`, as `git clone` does: its branches as `refs/remotes/origin/*`,
 --- `origin` in the config, and the branch its HEAD names, or
 --- `opts.branch`, checked out. `path` must not exist, or be an empty
---- directory. A failure takes out what it made. It runs nothing the
+--- directory. A failure takes out what it made there, but not directories
+--- above it. A repository with no commit yet gives an empty one that names
+--- its `origin`. It runs nothing the
 --- repository holds: no hook, no filter. A repository with a submodule, or
 --- whose attributes ask for a filter, is refused once its files are to be
 --- written, as [`Repo.fast_forward`] refuses it.
@@ -8531,7 +8671,9 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
     if there.kind ~= "dir" then return refuse(top .. " exists and is not a directory") end
     local inside, itrouble = Fs.list(top)
     if inside == nil then return nil, itrouble end
-    if #inside > 0 then return refuse(top .. " exists and is not empty") end
+    if #inside > 0 then
+      return refuse(top .. " exists and is not empty; remove it first if a clone stopped half way left it")
+    end
   end
   local empty, etrouble = Git.init(top, branch)
   if empty == nil then return nil, etrouble end
@@ -8547,23 +8689,44 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
     return nil, why
   end
   local one = if branch ~= nil then "refs/heads/" .. branch else "HEAD" end
-  local got, ftrouble = empty:fetch(url, if opts.depth ~= nil then { one } else { one, "refs/heads/*" } end, {
-    headers = opts.headers, timeout_ns = opts.timeout_ns, classical = opts.classical, carrier = opts.carrier,
-    limits = opts.limits, remote = "origin", depth = opts.depth, script = opts.script, sent = opts.sent,
-  })
-  if got == nil then return undo(nil, ftrouble) end
+  local function fetched(refs: {string}): (Git.Fetched) | (nil, Failure)
+    return empty:fetch(url, refs, {
+      headers = opts.headers, timeout_ns = opts.timeout_ns, classical = opts.classical, carrier = opts.carrier,
+      limits = opts.limits, remote = "origin", depth = opts.depth, script = opts.script, sent = opts.sent,
+    })
+  end
+  local file = empty.gitdir .. "/config"
+  --- Writes `origin` in the config, `which` the branches to fetch from it, and `short` as a branch that follows it.
+  local function configured(which: string, short: string): (true) | (nil, Failure)
+    return change_config(file, function(text: string): string
+      return text .. '[remote "origin"]\n\turl = ' .. quoted .. "\n\tfetch = " ..
+        config_quoted("+refs/heads/" .. which .. ":refs/remotes/origin/" .. which)! .. "\n" .. upstream(short)
+    end)
+  end
+  local got, ftrouble = fetched(if opts.depth ~= nil then { one } else { one, "refs/heads/*" } end)
+  if got == nil then
+    -- A repository with no commit has no HEAD to bring, and no branch.
+    if one ~= "HEAD" or ftrouble.errno ~= 0 or ftrouble.code ~= nil then
+      return undo(nil, ftrouble)
+    end
+    local all, _ = fetched({ "refs/heads/*" })
+    if all == nil or next(all.refs) ~= nil then return undo(nil, ftrouble) end
+    local set, strouble = configured("*", "main")
+    if not set then return undo(nil, strouble) end
+    local repo, otrouble = Late.open(top, { plain = true })
+    if repo == nil then return undo(nil, otrouble) end
+    return repo
+  end
   local ref = if branch ~= nil then "refs/heads/" .. branch else got.head end
   if ref == nil then
-    return undo(refuse(url .. " says no branch of its HEAD; name one with opts.branch"))
+    return undo(refuse(url .. " says no branch of its HEAD: name the branch to check out"))
   end
   local short = ref:gsub("^refs/heads/", "")
   local brought = if opts.depth ~= nil then short else "*" end
-  local file = empty.gitdir .. "/config"
-  local set, strouble = Fs.append(file, '[remote "origin"]\n\turl = ' .. quoted .. "\n\tfetch = +refs/heads/" .. brought ..
-      ":refs/remotes/origin/" .. brought .. "\n[branch " .. config_quoted(short)! .. "]\n\tremote = origin\n\tmerge = " ..
-      config_quoted(ref)! .. "\n")
+  local set, strouble = configured(brought, short)
   if not set then return undo(nil, strouble) end
-  if got.head ~= nil then
+  -- Only where the clone has the branch: with a depth it is not brought beside another.
+  if got.head ~= nil and (opts.depth == nil or got.head == ref) then
     local marked, mtrouble = Fs.write(empty.gitdir .. "/refs/remotes/origin/HEAD",
       "ref: refs/remotes/origin/" .. got.head:sub(#"refs/heads/" + 1) .. "\n", FILE_MODE)
     if not marked then return undo(nil, mtrouble) end
@@ -8577,9 +8740,42 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
   return repo
 end
 
---- Adds `name` (`user.email`), set to `value`, to the config file at
---- `path`, which is made where it is missing: git takes the last value a
---- file gives. An open [`Git.Repo`] keeps the config it was opened with.
+--- The config `text` with `key` of `section` set to `quoted`: in place of
+--- the last line that sets it, where that is a line of its own, else in a
+--- section at the end, since git takes the last value.
+local function with_setting(text: string, section: string, key: string, quoted: string): string
+  local lines: mut {string} = {}
+  local within, continued = false, false
+  local at: integer? = nil
+  for line in text:gmatch("[^\n]*\n") do
+    lines[#lines + 1] = line
+    local more = line:find("\\\r?\n$") ~= nil
+    if not continued then
+      local rest = line
+      if line:find("^%s*%[") ~= nil then
+        local named, after = line:match("^%s*%[%s*([%w.-]+)%s*%](.*)$")
+        within = named ~= nil and named:lower() == section:lower()
+        rest = after or ""
+      end
+      local set = rest:match("^%s*(%a[%w-]*)")
+      if within and set ~= nil and set:lower() == key:lower() then
+        at = if rest == line and not more then #lines else nil end
+      end
+    end
+    continued = more
+  end
+  local setting = "\t" .. key .. " = " .. quoted .. "\n"
+  if at ~= nil and lines[at] ~= nil then
+    lines[at] = setting
+    return table.concat(lines)
+  end
+  return text .. "[" .. section .. "]\n" .. setting
+end
+
+--- Sets `name` (`user.email`) to `value` in the config file at `path`,
+--- which is made where it is missing: git takes the last value a file
+--- gives, so that one is changed. An open [`Git.Repo`] keeps the config it
+--- was opened with.
 function Git.set_config(path: string, name: string, value: string): (true) | (nil, Failure)
   local section, key = name:match("^(%a[%w-]*)%.(%a[%w-]*)$")
   local quoted = config_quoted(value)
@@ -8589,7 +8785,9 @@ function Git.set_config(path: string, name: string, value: string): (true) | (ni
   if quoted == nil then
     return refuse("a value with a control character does not fit in a config file")
   end
-  return Fs.append(path, "[" .. section .. "]\n\t" .. key .. " = " .. quoted .. "\n")
+  return change_config(path, function(text: string): string
+    return with_setting(text, section!, key!, quoted!)
+  end)
 end
 
 --- What the config `files` name on the file system that git obeys, with

@@ -14,7 +14,7 @@
 --- - `status` lists what changed. `diff [path...]` prints the changes since the last commit, staged or not, as `git diff
 ---   HEAD` does. `log` prints the commits, newest first.
 --- - `add <path>...` stages files, and `.` all that changed here. `commit -m <message>` commits what is staged, and `-a`
----   first stages each tracked file that changed.
+---   first stages each tracked file that changed. It runs no hook and signs nothing, whatever the config says.
 --- - `switch <branch>` goes to another branch, and `switch -c <branch>` makes one. It is refused while a tracked file has
 ---   changes.
 --- - `fetch [origin [branch...]]` brings the remote's new commits, `pull` also merges them (`--rebase`: puts yours on
@@ -95,7 +95,10 @@ local command: Flags.Command = {
     pull = {
       usage = "[options] [origin [branch]]",
       about = "fetch, and merge what came",
-      spec = { ["--rebase"] = { about = "put your commits on top of what came" } },
+      spec = {
+        ["--rebase"] = { about = "put your commits on top of what came" },
+        ["--depth"] = { value = "n", about = "bring the newest n commits only", integer = { min = 1 } },
+      },
     },
     push = {
       usage = "[options] [origin [branch]]",

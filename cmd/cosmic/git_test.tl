@@ -186,3 +186,29 @@ local function test_init_and_the_global_config(tmp: string)
   holds(assert(Fs.read(tmp .. "/global")), 'name = "Ann"')
   fails(w, 5, "no remote named origin", "push")
 end
+
+--- `add` says why it stages nothing: an ignored file, a repository inside this one. `.` leaves such a repository out.
+local function test_add_says_what_it_leaves_out(tmp: string)
+  local w = world(tmp)
+  cloned(w)
+  GitFixture.put(w.cwd, ".gitignore", "*.log\n")
+  GitFixture.put(w.cwd, "a.log", "a\n")
+  GitFixture.put(w.cwd, "b.txt", "b\n")
+  GitFixture.empty(w.cwd .. "/inner")
+  GitFixture.loose_commit(w.cwd .. "/inner", {})
+  fails(w, 5, "a.log is ignored", "add", "b.txt", "a.log")
+  assert(passes(w, "status"):find("to be committed", 1, true) == nil)
+  fails(w, 5, "inner is a repository of its own", "add", "inner")
+  fails(w, 0, "inner/ is a repository of its own, and is left out", "add", ".")
+  holds(passes(w, "status"), "new        b.txt\nnot tracked (`git add`):\n  inner/")
+  passes(w, "add", "b.txt")
+end
+
+--- On a branch origin was not seen to have, a fetch in a cut clone brings the branch the clone was made of.
+local function test_fetch_on_a_new_branch(tmp: string)
+  local w = world(tmp)
+  cloned(w)
+  passes(w, "switch", "-c", "topic")
+  holds(passes(w, "fetch"), "origin/main is at ")
+  holds(passes(w, "pull", "--depth", "2", "origin", "main"), ": topic is at ")
+end

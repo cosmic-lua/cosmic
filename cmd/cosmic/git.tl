@@ -25,6 +25,7 @@ local Git = require("cosmic.git")
 local Github = require("cosmic.github")
 local GithubCarrier = require("cosmic.github_carrier")
 local Http = require("cosmic.http")
+local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
 local TerminalText = require("internal.build.terminal_text")
 local Time = require("cosmic.time")
@@ -331,27 +332,39 @@ local function log(run: Run): integer
   return say(run, table.concat(out, "\n"))
 end
 
---- Stages each change `takes` takes: how many, or nil after a complaint.
-local function stage(run: Run, repo: Git.Repo, takes: function(path: string, tracked: boolean): boolean): integer?
-  local now, why = repo:status()
-  if now == nil then
-    local _ = undone(run, why)
-    return nil
-  end
+--- Stages each path of `now` that `takes` takes: false after a complaint. A repository inside this one is left out, and said to be.
+local function stage(run: Run, repo: Git.Repo, now: Git.Status, takes: function(path: string, tracked: boolean): boolean): boolean
   local paths: mut {string} = {}
   for _, change in ipairs(now.unstaged) do
     if takes(change.path, true) then paths[#paths + 1] = change.path end
   end
+  for _, path in ipairs(now.unmerged) do
+    if takes(path, true) then paths[#paths + 1] = path end
+  end
   for _, path in ipairs(now.untracked) do
-    if takes(path, false) then paths[#paths + 1] = path end
+    if takes(path, false) then
+      if path:sub(-1) == "/" then
+        run.complain(path .. " is a repository of its own, and is left out")
+      else
+        paths[#paths + 1] = path
+      end
+    end
   end
-  if #paths == 0 then return 0 end
-  local added, awhy = repo:add(paths)
-  if not added then
-    local _ = undone(run, awhy)
-    return nil
+  if #paths == 0 then return true end
+  local added, why = repo:add(paths)
+  if added then return true end
+  local _ = undone(run, why)
+  return false
+end
+
+--- Whether git keeps the file at `path`: it is in HEAD's commit, or staged.
+local function tracked(repo: Git.Repo, now: Git.Status, path: string): boolean
+  for _, change in ipairs(now.staged) do
+    if change.path == path then return true end
   end
-  return #paths
+  if now.head == nil then return false end
+  local files, _ = repo:files("HEAD")
+  return files == nil or files[path] ~= nil
 end
 
 local function add(run: Run): integer
@@ -362,27 +375,44 @@ local function add(run: Run): integer
   if repo == nil then return bare.undone end
   local paths = paths_of(run, repo)
   if paths == nil then return bare.undone end
+  local now, why = repo:status()
+  if now == nil then return undone(run, why) end
+  local changed: mut {string} = { table.unpack(now.unmerged) }
+  for _, change in ipairs(now.unstaged) do
+    changed[#changed + 1] = change.path
+  end
+  for _, path in ipairs(now.untracked) do
+    changed[#changed + 1] = path
+  end
   for i, path in ipairs(paths) do
     -- A path that names nothing at all is a slip; one that names only what is staged already is done.
-    local there, _ = sys.lstat(repo.worktree .. "/" .. path)
-    local known, why = repo:status()
-    if known == nil then return undone(run, why) end
-    local gone = false
-    for _, change in ipairs(known.unstaged) do
-      gone = gone or path == "" or Fs.within(change.path, path)
+    local found = path == ""
+    for _, other in ipairs(changed) do
+      found = found or Fs.within(other, path)
+      if other == path .. "/" then
+        run.complain(assert(run.line.words[i]) .. " is a repository of its own, and cannot be added to this one")
+        return bare.undone
+      end
     end
-    if there == nil and not gone then
-      run.complain(assert(run.line.words[i]) .. ": no such file")
-      return bare.undone
+    if not found then
+      local there, _ = sys.lstat(repo.worktree .. "/" .. path)
+      if there == nil then
+        run.complain(assert(run.line.words[i]) .. ": no such file")
+        return bare.undone
+      end
+      if there.kind ~= "dir" and not tracked(repo, now, path) then
+        run.complain(assert(run.line.words[i]) .. " is ignored: a pattern of .gitignore, or of git's other ignore files, names it")
+        return bare.undone
+      end
     end
   end
-  local count = stage(run, repo, function(changed: string, _: boolean): boolean
+  local done = stage(run, repo, now, function(changed_path: string, _: boolean): boolean
     for _, path in ipairs(paths) do
-      if path == "" or Fs.within(changed, path) then return true end
+      if path == "" or Fs.within(changed_path, path) then return true end
     end
     return false
   end)
-  return if count ~= nil then bare.ok else bare.undone end
+  return if done then bare.ok else bare.undone end
 end
 
 local function commit(run: Run): integer
@@ -393,13 +423,19 @@ local function commit(run: Run): integer
   if message:match("%S") == nil then return run.misused("commit takes the message as -m <text>") end
   local repo = here(run)
   if repo == nil then return bare.undone end
-  if run.line.set["-a"] == true and stage(run, repo, function(_: string, tracked: boolean): boolean
-    return tracked
-  end) == nil then
-    return bare.undone
-  end
   local now, swhy = repo:status()
   if now == nil then return undone(run, swhy) end
+  if #now.unmerged > 0 then
+    run.complain(assert(now.unmerged[1]) .. " is in conflict: mend it, then `git add` it")
+    return bare.undone
+  end
+  if run.line.set["-a"] == true then
+    if not stage(run, repo, now, function(_: string, known: boolean): boolean return known end) then
+      return bare.undone
+    end
+    now, swhy = repo:status()
+    if now == nil then return undone(run, swhy!) end
+  end
   if #now.staged == 0 then
     run.complain("nothing is staged: `git add <path>` stages a file, and `git commit -a` every tracked one that changed")
     return bare.undone
@@ -428,13 +464,31 @@ local function switch(run: Run): integer
   return say(run, "on branch " .. plain(name))
 end
 
---- Fetches `refs` of origin (none: the branch HEAD is on for a cut history, else every branch), or nil after a complaint.
+--- The branches a fetch that names none brings: every one, but of a cut history the one HEAD is on, or, where origin was
+--- not seen to have that, the one the clone was made of. Nil where neither is known.
+local function followed(repo: Git.Repo): string?
+  if not repo:shallow() then return "refs/heads/*" end
+  local ref, _ = repo:head_ref()
+  if ref ~= nil and ref ~= false then
+    local seen, _ = repo:ref_value((ref:gsub("^refs/heads/", "refs/remotes/origin/")))
+    if seen ~= nil and seen ~= false then return ref end
+  end
+  local head, _ = repo:ref_value("refs/remotes/origin/HEAD")
+  local name = if head ~= nil and head ~= false then head:match("^ref: refs/remotes/origin/(.+)$") else nil end
+  return if name ~= nil then "refs/heads/" .. name else nil end
+end
+
+--- Fetches `refs` of origin (none: [`followed`]), or nil after a complaint.
 local function bring(run: Run, repo: Git.Repo, refs: {string}, depth?: integer): Git.Fetched?
   local remote = origin(run, repo, false)
   if remote == nil then return nil end
   if #refs == 0 then
-    local ref, _ = repo:head_ref()
-    refs = { if repo:shallow() and ref ~= nil and ref ~= false then ref else "refs/heads/*" end }
+    local branch = followed(repo)
+    if branch == nil then
+      run.complain("origin is not known to have this branch: `git fetch origin <branch>` says which to bring")
+      return nil
+    end
+    refs = { branch }
   end
   local got, why = repo:fetch(remote.url, refs, { headers = remote.headers, timeout_ns = TIMEOUT, remote = "origin",
     carrier = remote.carrier, classical = remote.github ~= nil, depth = depth })
@@ -472,10 +526,14 @@ local function pull(run: Run): integer
   if repo == nil then return bare.undone end
   local branch = names[1] or branch_of(run, repo)
   if branch == nil then return bare.undone end
-  if bring(run, repo, { "refs/heads/" .. branch }) == nil then return bare.undone end
+  if bring(run, repo, { "refs/heads/" .. branch }, run.line.integers["--depth"]) == nil then
+    return bare.undone
+  end
   local rev = "refs/remotes/origin/" .. branch
   local function done(oid: string, how: string): integer
-    return say(run, how .. ": " .. plain(branch) .. " is at " .. oid:sub(1, 8))
+    local on, _ = repo:head_ref()
+    local name = if on ~= nil and on ~= false then on:gsub("^refs/heads/", "") else "HEAD" end
+    return say(run, how .. ": " .. plain(name) .. " is at " .. oid:sub(1, 8))
   end
   if run.line.set["--rebase"] == true then
     local oid, how = repo:rebase(rev)
@@ -557,7 +615,13 @@ local function pr(run: Run): integer
   local base = run.line.values["--base"] or
     (if default ~= nil and default ~= false then default:match("^ref: refs/remotes/origin/(.+)$") else nil end)
   if base == nil then
-    return run.misused("the clone does not say the remote's default branch: name one with --base")
+    local about, awhy = Github.get(run.to.token, github, "", { timeout_ns = TIMEOUT, request = run.to.request })
+    if about == nil then return undone(run, awhy) end
+    base = Json.string_of((Json.object_of(about) or {})["default_branch"])
+  end
+  if base == nil then
+    run.complain("GitHub does not say the repository's default branch: name one with --base")
+    return bare.undone
   end
   if base == branch then
     run.complain("you are on " .. branch .. ", the branch to merge into: `git switch -c <branch>` takes your commits to a new one")
