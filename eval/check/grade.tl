@@ -245,17 +245,13 @@ local function step(g: Grade, label: string, work: function(out: integer): boole
   due(g)
   g.steps = g.steps + 1
   local log = g.logs .. "/check-" .. tostring(g.steps) .. ".out"
-  -- TODO: open through Fs.open_read and Fs.open_write once
-  -- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
-  -- Fs.File: this file runs on the pinned release, whose Fs.open_read
-  -- returns an integer.
-  local out, trouble = sys.open(log, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
+  local out, trouble = Fs.open_write(log)
   if out == nil then
-    fail(g, label .. ": " .. log .. ": " .. trouble)
+    fail(g, label .. ": " .. tostring(trouble))
     return false
   end
-  local passed = work(out)
-  local _, _ = Fs.close(out)
+  local passed = work(out.fd)
+  local _, _ = out:close()
   due(g)
   if passed then
     ok(label)
@@ -688,12 +684,12 @@ end
 local function serves(g: Grade, args: {string}, log?: string): Served?
   local what = g.name .. " " .. table.concat(args, " ")
   local out_path = g.logs .. "/" .. (log or "check-serve.out")
-  local out = assert(sys.open(out_path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4))
+  local out = assert(Fs.open_write(out_path))
   -- The server runs until the grade ends it, with no limit of its own.
-  local options: Child.Options = { cwd = g.empty, env = {}, stdout = out, stderr = out,
+  local options: Child.Options = { cwd = g.empty, env = {}, stdout = out.fd, stderr = out.fd,
     stdin = if g.null_stdin then "null" else nil end, timeout_ns = Child.FOREVER }
   local server, trouble = Child.start(argv_of(g, args), options)
-  local _, _ = Fs.close(out)
+  local _, _ = out:close()
   if server == nil then
     fail(g, what .. " did not start: " .. tostring(trouble))
     return nil

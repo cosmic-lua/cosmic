@@ -20,7 +20,6 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
-local sys = require("cosmic.sys")
 
 local record Round
   --- What the command line asked for.
@@ -310,7 +309,7 @@ end
 --- The System that runs commands for real.
 local function real_system(): Round.System
   local handles: mut {integer: Child.Handle} = {}
-  local streams: mut {integer: integer} = {}
+  local streams: mut {integer: Fs.File} = {}
   local started = 0
   return {
     run = function(argv: {string}): Round.Output
@@ -320,19 +319,16 @@ local function real_system(): Round.System
       return { code = Child.shell_status(result), text = result.stdout or "" }
     end,
     start = function(argv: {string}, log: string): integer?
-      -- TODO: open through Fs.open_write once ci/cosmic-driver.pin names
-      -- a release whose Fs.open_write returns an Fs.File: this file runs
-      -- on the pinned release, whose Fs.open_write returns an integer.
-      local fd, _ = sys.open(log, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
-      if fd == nil then return nil end
-      local handle, _ = Child.start(argv, { stdout = fd, stderr = fd, stdin = "null", timeout_ns = Child.FOREVER })
+      local out, _ = Fs.open_write(log)
+      if out == nil then return nil end
+      local handle, _ = Child.start(argv, { stdout = out.fd, stderr = out.fd, stdin = "null", timeout_ns = Child.FOREVER })
       if handle == nil then
-        local _, _ = Fs.close(fd)
+        local _, _ = out:close()
         return nil
       end
       started = started + 1
       handles[started] = handle
-      streams[started] = fd
+      streams[started] = out
       return started
     end,
     wait = function(numbers: {integer}): Round.Done
@@ -348,7 +344,7 @@ local function real_system(): Round.System
       end
       local result, _ = done:wait()
       local stream = assert(streams[finished], "wait_any answered a handle that start made")
-      local _, _ = Fs.close(stream)
+      local _, _ = stream:close()
       local code = 127
       if result ~= nil then code = Child.shell_status(result) end
       return { id = finished, code = code }

@@ -3,7 +3,6 @@ local Clock = require("cosmic.clock")
 local DriverFixture = require("ci.driver_fixture")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Descriptor = require("ci.descriptor")
 local Hash = require("cosmic.hash")
 local Maps = require("ci.maps")
 local Proc = require("cosmic.proc")
@@ -39,12 +38,12 @@ end
 
 local function call(argv: {string}, cwd: string, output: string,
                     extra?: {string:string}): Child.Result
-  local fd = assert(Descriptor.open_write(output))
+  local file = assert(Fs.open_write(output))
   local result, trouble = Child.run(argv, {
-    cwd = cwd, env = environment(extra), stdout = fd, stderr = fd,
+    cwd = cwd, env = environment(extra), stdout = file.fd, stderr = file.fd,
     process_group = true, timeout_ns = Child.FOREVER,
   })
-  assert(Fs.close(fd))
+  assert(file:close())
   return (assert(result, trouble))
 end
 

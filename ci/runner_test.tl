@@ -1,7 +1,6 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Descriptor = require("ci.descriptor")
 local Runner = require("ci.runner")
 local Seams = require("ci.seams")
 local Test = require("cosmic.test")
@@ -51,8 +50,8 @@ local function test_runner_owns_input_and_retained_output(tmp: string)
   })
   assert(outcome.code == 0 and assert(Fs.read(tmp .. "/out")) == "input bytes")
   assert(assert(Fs.read(tmp .. "/err")) == "error-bytes")
-  local reopened = assert(Descriptor.open_write(tmp .. "/out"))
-  local closed, _ = Fs.close(reopened)
+  local reopened = assert(Fs.open_write(tmp .. "/out"))
+  local closed, _ = reopened:close()
   assert(closed, "retained output descriptor remained open")
   local unopenable: Runner.Request = {
     argv = { "/bin/sh", "-c", "exit 0" }, cwd = tmp, output = tmp .. "/missing/out",
@@ -119,12 +118,12 @@ end
 
 local function test_execute_passes_more_descriptors(tmp: string)
   assert(Fs.write(tmp .. "/eight", "on eight"))
-  local fd = assert(Descriptor.open_read(tmp .. "/eight"))
+  local file = assert(Fs.open_read(tmp .. "/eight"))
   local outcome = Runner.execute({
     argv = { "/bin/sh", "-c", "cat <&8" }, cwd = tmp,
-    output = tmp .. "/out", fds = { [8] = fd },
+    output = tmp .. "/out", fds = { [8] = file.fd },
   })
-  assert(Fs.close(fd))
+  assert(file:close())
   assert(outcome.code == 0 and assert(Fs.read(tmp .. "/out")) == "on eight",
     "the child did not read the descriptor it was given")
 end

@@ -1,7 +1,6 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Descriptor = require("ci.descriptor")
 local Seams = require("ci.seams")
 local StackSample = require("ci.stack_sample")
 
@@ -36,32 +35,32 @@ local function limited(value: string): string
 end
 
 --- Opens the files `request` names and builds the options its child is
---- started with; the descriptors are the caller's to close. Raises, with
+--- started with; the files are the caller's to close. Raises, with
 --- none left open, when a file cannot be opened.
-local function prepare(request: Runner.Request): Child.Options, {integer}
+local function prepare(request: Runner.Request): Child.Options, {Fs.File}
   local record Opened
     mut input?: integer
     mut output?: integer
     mut error?: integer
   end
   local fds_opened: Opened = {}
+  local files: mut {Fs.File} = {}
+  local function held(file: Fs.File): integer
+    files[#files + 1] = file
+    return file.fd
+  end
   local opened, open_failure = pcall(function(): boolean
     local input = request.input
-    if input then fds_opened.input = assert(Descriptor.open_read(input)) end
+    if input then fds_opened.input = held(assert(Fs.open_read(input))) end
     local output = request.output
-    if output then fds_opened.output = assert(Descriptor.open_write(output)) end
+    if output then fds_opened.output = held(assert(Fs.open_write(output))) end
     local request_error = request.error
-    if request_error then fds_opened.error = assert(Descriptor.open_write(request_error)) end
+    if request_error then fds_opened.error = held(assert(Fs.open_write(request_error))) end
     return true
   end)
-  local input_fd, output_fd, error_fd = fds_opened.input, fds_opened.output, fds_opened.error
-  local descriptors: mut {integer} = {}
-  for _, fd in ipairs({ input_fd or -1, output_fd or -1, error_fd or -1 }) do
-    if fd >= 0 then descriptors[#descriptors + 1] = fd end
-  end
   if not opened then
-    for _, fd in ipairs(descriptors) do
-      local _, _ = Fs.close(fd)
+    for _, file in ipairs(files) do
+      local _, _ = file:close()
     end
     error(open_failure)
   end
@@ -78,15 +77,15 @@ local function prepare(request: Runner.Request): Child.Options, {integer}
     fds = copy
   end
   local options: Child.Options = { cwd = request.cwd, process_group = true, env = request.env,
-    timeout_ns = limit or Child.FOREVER, stdin = input_fd, stdout = output_fd, stderr = error_fd, fds = fds }
-  return options, descriptors
+    timeout_ns = limit or Child.FOREVER, stdin = fds_opened.input, stdout = fds_opened.output, stderr = fds_opened.error, fds = fds }
+  return options, files
 end
 
---- Closes `descriptors`, raising the last failure after closing them all.
-local function release(descriptors: {integer})
+--- Closes `files`, raising the last failure after closing them all.
+local function release(files: {Fs.File})
   local close_ok, close_trouble = true, ""
-  for _, fd in ipairs(descriptors) do
-    local ok, why = Fs.close(fd)
+  for _, file in ipairs(files) do
+    local ok, why = file:close()
     if not ok then close_ok, close_trouble = false, tostring(why) end
   end
   if not close_ok then error(close_trouble) end
@@ -154,7 +153,7 @@ local function sampled(argv: {string}, options: Child.Options, sample: string): 
 end
 
 function Runner.execute(request: Runner.Request): Runner.Outcome
-  local options, descriptors = prepare(request)
+  local options, files = prepare(request)
   local started = Clock.monotonic_ns()
   local called: Called = {}
   local ok, raised = pcall(function()
@@ -168,7 +167,7 @@ function Runner.execute(request: Runner.Request): Runner.Outcome
   end)
   if not ok then called.raised = tostring(raised) end
   local elapsed = Clock.monotonic_ns() - started
-  release(descriptors)
+  release(files)
   return judged(called, elapsed)
 end
 

@@ -156,10 +156,10 @@ local function open(w: World, numbers: {integer}, ...: string)
     w.git["log --reverse --no-merges --format=%an <%ae> base.." .. head] = "A <a@b>\n"
     w.git["diff --name-only --no-renames -z base " .. head] = "a.tl\0"
     w.git[bumps_of(head)] = ""
-    w.git["merge-tree --write-tree --no-messages " .. MAIN .. " " .. head] = "tree" .. head .. "\n"
+    w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " " .. head] = "7ee" .. head .. "\n"
     w.git[landed_line(number)] = ""
   end
-  w.git["rev-parse " .. MAIN .. "^{tree}"] = "maintree\n"
+  w.git["rev-parse " .. MAIN .. "^{tree}"] = "3a17ee\n"
   w.git["diff --cached --quiet"] = "!"
   w.get["pulls?state=open&base=main&sort=created&direction=asc&per_page=100"] = "[" .. table.concat(items, ",") .. "]"
 end
@@ -250,7 +250,7 @@ local function test_one_put_off_is_told_anew()
   w.get["issues/1/comments?per_page=100"] = "[" .. own(8, "x") .. "]"
   -- Someone deleted it meanwhile.
   w.status["DELETE issues/comments/8"] = 404
-  w.git["merge-tree --write-tree --no-messages " .. MAIN .. " aa1"] = "maintree\n"
+  w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa1"] = "3a17ee\n"
   step(w)
   assert(#w.api == 2 and at(w.api, "POST issues/1/comments") == 1 and at(w.api, "DELETE issues/comments/8") == 2,
     table.concat(w.api, "|"))
@@ -1724,8 +1724,7 @@ local function test_a_train_is_built_by_hand()
   Test.raises(function() hand(w, "1", "2") end, "#2 was put off")
   w.get["issues/2/comments?per_page=100"] = "[]"
   -- One that is not ready, or conflicts, stops it, and nothing is said on it.
-  w.git["merge-tree --write-tree --no-messages " .. MAIN .. " aa2"] = "!"
-  w.git["diff --name-only --diff-filter=U"] = "a.tl\n"
+  w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa2"] = "!abc\na.tl\n"
   Test.raises(function() hand(w, "1", "2") end, "#2: This branch conflicts with main")
   w.get["pulls/2"] = pull(2):gsub('"draft":false', '"draft":true')
   Test.raises(function() hand(w, "1", "2") end, "#2 cannot board: it is a draft")
@@ -2529,13 +2528,49 @@ local function test_a_conflict_is_put_off_only_where_it_is_with_main()
   local w = world()
   w.get["git/matching-refs/heads/train/run-"] = "[]"
   open(w, { 1, 2, 3 })
-  w.git["merge-tree --write-tree --no-messages " .. MAIN .. " aa1"] = "!"
+  w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa1"] = "!abc\na.tl\nb.tl\n"
   w.git["merge --squash aa2"] = "!"
-  w.git["diff --name-only --diff-filter=U"] = "a.tl\nb.tl\n"
   local said = step(w)
   assert(said == "put off: #1\nleft for the next train: #2\ntrain/run-77-1 holds 1: #3", said)
   assert(assert(w.api[1]):find("a.tl\\n    b.tl", 1, true) ~= nil, w.api[1])
   assert(#w.api == 1 and at(w.ran, "reset --quiet --hard HEAD") ~= nil)
+end
+
+--- GitHub runs no checks on one that conflicts with main and says nothing, so the train tells its owner, once a head. One
+--- whose checks have not begun, or that whoever may push here has not approved, is told nothing.
+local function test_a_conflict_no_check_tells_of_is_put_off()
+  local list <const> = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
+  local cases: {string:function(World)} = {
+    ["not ready, it conflicts with main"] = function(_: World) end,
+    ["not ready, its checks have not passed"] = function(w: World)
+      w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa1"] = "abc\n"
+    end,
+    ["not ready, its head was put off"] = function(w: World) stands(w, 1, "off") end,
+    ["not ready, who opened it may not push here"] = function(w: World)
+      w.get[list] = (w.get[list] or ""):gsub('"ann"', '"bob"')
+      w.get["pulls/1/reviews?per_page=100"] = "[]"
+    end,
+  }
+  for want, change in pairs(cases) do
+    local w = world()
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    open(w, { 1 })
+    for _, name in ipairs({ "gate", "ci" }) do
+      w.get["commits/aa1/check-runs?check_name=" .. name .. "&filter=latest&per_page=100"] = '{"check_runs":[]}'
+    end
+    w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa1"] = "!abc\na.tl\nb.tl\n"
+    change(w)
+    local said = step(w)
+    assert(said:find(want, 1, true) == 1, said)
+    assert(at(w.ran, "fetch --no-tags origin aa1") ~= nil, table.concat(w.ran, "\n"))
+    if want:find("conflicts", 1, true) ~= nil then
+      local told = w.api[1] or ""
+      assert(#w.api == 1 and told:find("POST issues/1/comments", 1, true) == 1 and told:find("<!-- off aa1 -->", 1, true) ~= nil and
+          told:find("conflicts with main, in:\\n\\n    a.tl\\n    b.tl", 1, true) ~= nil, table.concat(w.api, "|"))
+    else
+      assert(#w.api == 0, table.concat(w.api, "|"))
+    end
+  end
 end
 
 --- A branch that bumped the harness's epoch before it held main's bump boards only with a token of neither.
@@ -2551,7 +2586,7 @@ local function test_a_bump_that_met_mains_keeps_neither_value()
     open(w, { 1 })
     w.git[bumps_of("aa1")] = "\0c0de\n\n@@ -1 +1 @@\n-" .. epoch_file("before") .. "+" .. epoch_file(bumped)
     w.git["show " .. MAIN .. ":" .. EPOCH_FILE] = epoch_file("main")
-    w.git["show treeaa1:" .. EPOCH_FILE] = epoch_file(kept)
+    w.git["show 7eeaa1:" .. EPOCH_FILE] = epoch_file(kept)
     w.git['log --max-count=1 --format=%H -S"main" ' .. MAIN .. " -- " .. EPOCH_FILE] = "ab1e\n"
     w.git["merge-base --is-ancestor ab1e c0de"] = if after == true then "" else "!" end
     local said = step(w)
@@ -2575,7 +2610,7 @@ local function test_one_that_cannot_board_keeps_no_other_off()
   local w = world()
   w.get["git/matching-refs/heads/train/run-"] = "[]"
   open(w, { 1, 2, 3 })
-  w.git["merge-tree --write-tree --no-messages " .. MAIN .. " aa1"] = "maintree\n"
+  w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa1"] = "3a17ee\n"
   w.git["merge-base " .. MAIN .. " aa2"] = "!"
   local said = step(w)
   assert(said:find("put off: #1\n::warning::train: #2 did not board: ", 1, true) == 1, said)

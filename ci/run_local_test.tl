@@ -536,7 +536,9 @@ local function test_fixed_point_is_skipped_unless_the_caller_runs_it(tmp: string
   for name, value in pairs(env) do
     if name ~= "COSMIC_CI_FIXED_POINT" then unset[name] = value end
   end
-  assert(invoke(root, unset, { "build" }) == 0)
+  local names_it <const> = "COSMIC_CI_FIXED_POINT=run runs it"
+  local built, build_said = invoke(root, unset, { "build" })
+  assert(built == 0 and build_said:find(names_it, 1, true) == nil, build_said)
   local trace = assert(env["TRACE"]) .. ".env"
   assert(assert(Fs.read(trace)):find("\nfixed_point=skip\n", 1, true), "an unset COSMIC_CI_FIXED_POINT was not skip")
   assert(assert(Fs.read(trace)):find("\ncore_salt=bytes\n", 1, true), "a phase's `cosmic check` would skip what main's passed")
@@ -544,6 +546,10 @@ local function test_fixed_point_is_skipped_unless_the_caller_runs_it(tmp: string
   assert(assert(Fs.read(trace)):find("\nfixed_point=run\n", 1, true), "the caller's COSMIC_CI_FIXED_POINT was replaced")
   assert(invoke(root, Maps.with(unset, { COSMIC_CI_FIXED_POINT = "" }), { "build" }) == 0)
   assert(assert(Fs.read(trace)):find("\nfixed_point=\n", 1, true), "the caller's empty COSMIC_CI_FIXED_POINT was replaced")
+  local fixed, fixtures_said = invoke(root, unset, { "fixtures" })
+  assert(fixed == 0 and fixtures_said:find(names_it, 1, true) ~= nil, "a skip was not said: " .. fixtures_said)
+  local ran, ran_said = invoke(root, Maps.with(unset, { COSMIC_CI_FIXED_POINT = "run" }), { "fixtures" })
+  assert(ran == 0 and ran_said:find(names_it, 1, true) == nil, ran_said)
 end
 
 --- A run stands on the verdicts, and builds on the zig cache, that the checkout's last run left in its state, though

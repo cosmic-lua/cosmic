@@ -292,18 +292,6 @@ local function read_inputs(root: string, name: string): Inputs?, string
   return inputs, ""
 end
 
---- `path` opened with `flags`, `mode` for a file it makes: its descriptor,
---- or nil and why, naming the path.
--- TODO: open through Fs.open_read and Fs.open_write once
--- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
--- Fs.File: bin/zig runs this module on the pinned release, whose
--- Fs.open_read returns an integer.
-local function opened(path: string, flags: integer, mode: integer): integer?, string
-  local fd, why = sys.open(path, flags, mode)
-  if fd == nil then return nil, path .. ": " .. why end
-  return fd, ""
-end
-
 --- Writes `data` to a new file at `path` with exactly `mode`, and syncs
 --- it, its mode included, before closing it.
 -- One fsync per file rather than one syncfs(2): it costs about half a
@@ -311,23 +299,23 @@ end
 -- else dirty on the filesystem, and macOS has none.
 local function write_synced(path: string, data: string,
                             mode: integer): boolean, string
-  local fd, trouble = opened(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, mode)
-  if fd == nil then
-    return false, trouble
+  local file, trouble = Fs.open_write(path, mode)
+  if file == nil then
+    return false, tostring(trouble)
   end
-  local put, put_why = Fs.put(fd, data)
+  local put, put_why = Fs.put(file.fd, data)
   local ok, failure = put == true, if put then "" else tostring(put_why) end
   if ok then
     -- Its failure names the path already; the rest are prefixed below.
     local moded, mode_trouble = Fs.chmod(path, mode)
     if not moded then
-      local _, _ = Fs.close(fd)
+      local _, _ = file:close()
       return false, tostring(mode_trouble)
     end
-    local fsync_ok, fsync_why = Fs.fsync(fd)
+    local fsync_ok, fsync_why = Fs.fsync(file.fd)
     ok, failure = fsync_ok == true, if fsync_ok then "" else tostring(fsync_why) end
   end
-  local closed, close_trouble = Fs.close(fd)
+  local closed, close_trouble = file:close()
   if ok and not closed then
     ok, failure = false, tostring(close_trouble)
   end
@@ -339,12 +327,12 @@ end
 
 --- Syncs the directory at `path`: its entries and its mode.
 local function sync_dir(path: string): boolean, string
-  local fd, trouble = opened(path, sys.O_RDONLY, 0)
-  if fd == nil then
-    return false, trouble
+  local file, trouble = Fs.open_read(path)
+  if file == nil then
+    return false, tostring(trouble)
   end
-  local synced, sync_why = Fs.fsync(fd)
-  local closed, close_why = Fs.close(fd)
+  local synced, sync_why = Fs.fsync(file.fd)
+  local closed, close_why = file:close()
   if not synced then return false, path .. ": " .. tostring(sync_why) end
   if not closed then return false, path .. ": " .. tostring(close_why) end
   return true, ""

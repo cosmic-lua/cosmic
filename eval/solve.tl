@@ -311,14 +311,10 @@ function Solve.installed(): (string, Solve.Program) | (nil, string)
   if claude == nil then return nil, "claude: " .. tostring(ctrouble) end
   local resolved, rtrouble = Fs.absolute(claude)
   if resolved == nil then return nil, tostring(rtrouble) end
-  -- TODO: open through Fs.open_read and Fs.open_write once
-  -- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
-  -- Fs.File: this file runs on the pinned release, whose Fs.open_read
-  -- returns an integer.
-  local fd, otrouble = sys.open(resolved, sys.O_RDONLY)
-  if fd == nil then return nil, resolved .. ": " .. otrouble end
-  local head, htrouble = Fs.take(fd, 256)
-  local _, _ = Fs.close(fd)
+  local file, otrouble = Fs.open_read(resolved)
+  if file == nil then return nil, tostring(otrouble) end
+  local head, htrouble = Fs.take(file.fd, 256)
+  local _, _ = file:close()
   if head == nil then return nil, tostring(htrouble) end
   local program, gtrouble = Solve.program(resolved, head, function(name: string): string?
     local found: string = name
@@ -376,11 +372,11 @@ function Solve.main(argv: {string}): integer
     return 2
   end
   local policy = Solve.policy(arena, program, Solve.host_reads(env, true), env, api, exists)
-  local outputs: mut {integer} = {}
+  local outputs: mut {Fs.File} = {}
   for _, name in ipairs({ "transcript.jsonl", "stderr" }) do
-    local out, wtrouble = sys.open(arena .. "/" .. name, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
+    local out, wtrouble = Fs.open_write(arena .. "/" .. name)
     if out == nil then
-      complain(arena .. "/" .. name .. ": " .. wtrouble)
+      complain(tostring(wtrouble))
       return 2
     end
     outputs[#outputs + 1] = out
@@ -398,13 +394,13 @@ function Solve.main(argv: {string}): integer
   local result, trouble = Child.run(command, {
     cwd = arena .. "/project",
     stdin = "null",
-    stdout = outputs[1],
-    stderr = outputs[2],
+    stdout = assert(outputs[1]).fd,
+    stderr = assert(outputs[2]).fd,
     timeout_ns = Clock.seconds(options.timeout),
     policy = policy,
   })
   for _, out in ipairs(outputs) do
-    local _, _ = Fs.close(out)
+    local _, _ = out:close()
   end
   local status: integer
   if result ~= nil then
