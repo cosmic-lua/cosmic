@@ -792,6 +792,16 @@ function Todos.search(db: Sqlite.Handle, query: string): ({Todos.Todo}) | (nil, 
   return out
 end
 
+--- Rewrites the file of the item `title` where the statement `db` ran last changed it: how many items that changed.
+local function saved_change(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+  local count = db:changes()
+  if count == 1 then
+    local saved, bad = Todos.save(db, dir, title)
+    if not saved then return nil, Failure.new(tostring(bad)) end
+  end
+  return count
+end
+
 --- Stamps an item: "picked" (`by` names who), "done" (`by` is the PR or
 --- commit that fixed it, or nil) or "dropped" (`by` is the reason).
 --- Returns how many items it stamped: 0 when none has the title or it is already stamped.
@@ -816,12 +826,7 @@ function Todos.stamp(db: Sqlite.Handle, dir: string, title: string, which: strin
   end
   local ok, why = db:run(sql, values)
   if not ok then return nil, why end
-  local count = db:changes()
-  if count == 1 then
-    local saved, bad = Todos.save(db, dir, title)
-    if not saved then return nil, Failure.new(tostring(bad)) end
-  end
-  return count
+  return saved_change(db, dir, title)
 end
 
 --- Clears the pick of an open item whose thread let it go, so `rank` offers
@@ -886,12 +891,7 @@ function Todos.verify(db: Sqlite.Handle, dir: string, title: string, verdict: st
   local ok, why = db:run("UPDATE todo SET verified_at = ?2, verified_as = ?3, verified_evidence = ?4 WHERE title = ?1",
     { title, Todos.now(), verdict, evidence })
   if not ok then return nil, why end
-  local count = db:changes()
-  if count == 1 then
-    local saved, bad = Todos.save(db, dir, title)
-    if not saved then return nil, Failure.new(tostring(bad)) end
-  end
-  return count
+  return saved_change(db, dir, title)
 end
 
 local EFFORT_COST <const> = { S = 1, M = 2, L = 4 }
@@ -960,12 +960,7 @@ function Todos.unblock(db: Sqlite.Handle, dir: string, title: string): (integer)
   if not there then return 0 end
   local ok, why = db:run("UPDATE todo SET blocked_by = '' WHERE title = ?1 AND blocked_by != ''", { title })
   if not ok then return nil, why end
-  local count = db:changes()
-  if count == 1 then
-    local saved, bad = Todos.save(db, dir, title)
-    if not saved then return nil, Failure.new(tostring(bad)) end
-  end
-  return count
+  return saved_change(db, dir, title)
 end
 
 --- How to tell that an item made from a code TODO is fixed, as `promote` writes it.
@@ -995,12 +990,7 @@ function Todos.relink(db: Sqlite.Handle, dir: string, title: string, old: string
   end
   local ok, why = db:run("UPDATE todo SET code_ref = ?2, check_how = ?3 WHERE title = ?1", { title, key, check })
   if not ok then return nil, why end
-  local count = db:changes()
-  if count == 1 then
-    local saved, bad = Todos.save(db, dir, title)
-    if not saved then return nil, Failure.new(tostring(bad)) end
-  end
-  return count
+  return saved_change(db, dir, title)
 end
 
 --- The score of a triaged item: `impact * group weight / size`, with size 1 for S, 2
@@ -1014,12 +1004,8 @@ function Todos.score(todo: Todos.Todo): number
   return (todo.impact * weight) / (EFFORT_COST[todo.effort] or 4)
 end
 
---- Open, triaged items, best score first (see [`Todos.score`]); ties go to the older item. `group` names the only
---- group to rank; nil ranks all. `limit` is the most items returned.
-function Todos.rank(db: Sqlite.Handle, group: string?, limit: integer): ({Todos.Todo}) | (nil, Failure)
-  local rows, why = db:rows(SELECT .. " WHERE id IN (SELECT id FROM todo_state WHERE state = 'open') " ..
-      "AND impact > 0 AND (?1 IS NULL OR group_name = ?1) ORDER BY created_at, id", { nullable(group) })
-  if rows == nil then return nil, why end
+--- The items of `rows`, highest score first.
+local function by_score(rows: {Sqlite.Row}): mut {Todos.Todo}
   local found: mut {Todos.Todo} = {}
   for _, row in ipairs(rows) do
     found[#found + 1] = todo_of(row)
@@ -1027,6 +1013,16 @@ function Todos.rank(db: Sqlite.Handle, group: string?, limit: integer): ({Todos.
   table.sort(found, function(a: Todos.Todo, b: Todos.Todo): boolean
     return Todos.score(a) > Todos.score(b)
   end)
+  return found
+end
+
+--- Open, triaged items, best score first (see [`Todos.score`]); ties go to the older item. `group` names the only
+--- group to rank; nil ranks all. `limit` is the most items returned.
+function Todos.rank(db: Sqlite.Handle, group: string?, limit: integer): ({Todos.Todo}) | (nil, Failure)
+  local rows, why = db:rows(SELECT .. " WHERE id IN (SELECT id FROM todo_state WHERE state = 'open') " ..
+      "AND impact > 0 AND (?1 IS NULL OR group_name = ?1) ORDER BY created_at, id", { nullable(group) })
+  if rows == nil then return nil, why end
+  local found = by_score(rows)
   local out: mut {Todos.Todo} = {}
   for at = 1, math.min(limit, #found) do
     out[#out + 1] = found[at]
@@ -1085,14 +1081,7 @@ function Todos.members(db: Sqlite.Handle, by: string, name: string): ({Todos.Tod
   local rows, why = db:rows(SELECT .. " WHERE " .. column .. " = ?1 AND id IN (SELECT id FROM todo_state WHERE state = 'open') " ..
       "ORDER BY created_at, id", { name })
   if rows == nil then return nil, why end
-  local found: mut {Todos.Todo} = {}
-  for _, row in ipairs(rows) do
-    found[#found + 1] = todo_of(row)
-  end
-  table.sort(found, function(a: Todos.Todo, b: Todos.Todo): boolean
-    return Todos.score(a) > Todos.score(b)
-  end)
-  return found
+  return by_score(rows)
 end
 
 local function short(text: string, most: integer): string
@@ -1170,12 +1159,7 @@ function Todos.seen(db: Sqlite.Handle, dir: string, title: string, sighting: str
   local ok, why = db:run("UPDATE todo SET evidence = evidence || char(10) || ?2 WHERE title = ?1",
     { title, "Seen again (" .. Todos.now() .. "): " .. sighting })
   if not ok then return nil, why end
-  local count = db:changes()
-  if count == 1 then
-    local saved, bad = Todos.save(db, dir, title)
-    if not saved then return nil, Failure.new(tostring(bad)) end
-  end
-  return count
+  return saved_change(db, dir, title)
 end
 
 --- Changes the fields of one item named in `changes` (any of "area", "source_thread",

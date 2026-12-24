@@ -386,13 +386,6 @@ function source.outside(src: source.View): boolean
   return where ~= nil and not where.project
 end
 
---- The device and inode of the file at `path`, or "" where there is none.
-local function identity_of(path: string): string
-  local st, _ = Fs.stat(path)
-  if st == nil then return "" end
-  return tostring(st.dev) .. ":" .. tostring(st.ino)
-end
-
 --- The read handle on the database, opened once there is one to open.
 --- It waits on no lock: in write-ahead mode a read never needs to. In
 --- rollback mode -- a file no run of this tool has opened since an
@@ -406,7 +399,7 @@ local function database(src: source.View): Sqlite.Handle?, string
   if db ~= nil then return db, "" end
   local path = src.working
   if path == nil then return nil, "" end
-  local identity = identity_of(path)
+  local identity = work.identity_of(path)
   if identity == "" then return nil, "" end
   local opened, trouble = Sqlite.open(path)
   if opened == nil then
@@ -541,7 +534,7 @@ local function reopened(src: source.View): Reopening
   local db, path = src.db, src.working
   if path == nil then return "kept" end
   if db ~= nil then
-    local identity = identity_of(path)
+    local identity = work.identity_of(path)
     if identity == "" or identity == src.identity then return "kept" end
     let_go(src)
     src.tally.reopened = src.tally.reopened + 1

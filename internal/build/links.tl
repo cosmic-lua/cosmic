@@ -156,31 +156,6 @@ end
 local type Known = links.Known
 local type Rewritten = links.Rewritten
 
---- The path from the directory `from` to `to`, both from the root.
-local function relative_path(from: string, to: string): string
-  local from_parts: mut {string} = {}
-  for part in from:gmatch("[^/]+") do
-    from_parts[#from_parts + 1] = part
-  end
-  local to_parts: mut {string} = {}
-  for part in to:gmatch("[^/]+") do
-    to_parts[#to_parts + 1] = part
-  end
-  local common = 0
-  while common < #from_parts and common < #to_parts - 1 and
-      from_parts[common + 1] == to_parts[common + 1] do
-    common = common + 1
-  end
-  local out: mut {string} = {}
-  for _ = common + 1, #from_parts do
-    out[#out + 1] = ".."
-  end
-  for index, part in ipairs(to_parts) do
-    if index > common then out[#out + 1] = part end
-  end
-  return table.concat(out, "/")
-end
-
 --- The file from the root that a link to `target` names: the file
 --- itself, or the one that declares its symbol.
 local function file_of(target: link_resolve.Target): string
@@ -482,7 +457,7 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
       local meant = link_resolve.meant(resolver, absolute, link.target, declared, true)
       if meant ~= nil then
         labels[key] = link.text
-        wanted[key] = relative_path(here, file_of(meant))
+        wanted[key] = link_resolve.relative_path(here, file_of(meant))
       elseif previous ~= nil and previous_label ~= nil then
         labels[key] = previous_label
         wanted[key] = previous.target

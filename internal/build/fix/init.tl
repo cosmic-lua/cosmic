@@ -365,17 +365,17 @@ local function skip(entry: string): boolean
   return Fs.basename(entry):sub(1, 1) == "."
 end
 
---- Every Teal source under `root`, as paths relative to it. Declaration files count: their links and notes are read like
---- any other source's. Returns nil and what went wrong where the tree
---- cannot be read.
-local function sources(root: string): {string}?, string
+--- Every file under `root` whose name ends in `extension` (`.tl` by default), as paths relative to it. Declaration files
+--- are among the `.tl` ones: their links and notes are read like any other source's. Returns nil and what went wrong
+--- where the tree cannot be read.
+local function sources(root: string, extension?: string): {string}?, string
   local files, trouble = Fs.walk(root, { skip = skip })
   if files == nil then
     return nil, tostring(trouble)
   end
   local out: mut {string} = {}
   for _, file in ipairs(files) do
-    if String.ends_with(file, ".tl") then
+    if String.ends_with(file, extension or ".tl") then
       out[#out + 1] = file
     end
   end
@@ -386,14 +386,11 @@ end
 --- a `testdata/` directory, which the build never makes a module of
 --- ([`internal.build.derivation`]) and a test may keep broken on purpose.
 local function template_sources(root: string): {string}?, string
-  local files, trouble = Fs.walk(root, { skip = skip })
-  if files == nil then
-    return nil, tostring(trouble)
-  end
+  local files, trouble = sources(root, ".tmpl")
+  if files == nil then return nil, trouble end
   local out: mut {string} = {}
   for _, file in ipairs(files) do
-    if String.ends_with(file, ".tmpl") and file:sub(1, 9) ~= "testdata/" and
-        file:find("/testdata/", 1, true) == nil then
+    if file:sub(1, 9) ~= "testdata/" and file:find("/testdata/", 1, true) == nil then
       out[#out + 1] = file
     end
   end

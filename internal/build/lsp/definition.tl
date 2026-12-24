@@ -242,21 +242,10 @@ end
 --- of the one it is after, each nil where the checker's text has none.
 local function tokens_at(tokens: Lexer.Tokens, next_byte: integer?, last_byte: integer?): {integer}
   local out: mut {integer} = {}
-  local count = Lexer.count(tokens)
   --- The last token that starts at or before `at`, if `at` is one of its bytes.
   local function holding(at: integer?): integer?
     if at == nil then return nil end
-    local low, high = 1, count
-    local found: integer = 0
-    while low <= high do
-      local middle = (low + high) // 2
-      if Lexer.offset(tokens, middle) <= at then
-        found = middle
-        low = middle + 1
-      else
-        high = middle - 1
-      end
-    end
+    local found = lines.token_before(tokens, at)
     if found == 0 or at >= Lexer.offset(tokens, found) + Lexer.length(tokens, found) then
       return nil
     end
