@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -73,7 +74,7 @@ local function test_a_closed_socket_refuses_and_closes_again()
   assert(socket:close())
   assert(socket:close())
   local sent, send_why = socket:send("x", to)
-  assert(not sent and send_why.message == "net: the socket is closed", send_why)
+  assert(not sent and send_why.kind == "closed" and send_why.message == "net: the socket is closed", send_why)
   local packet, receive_why = socket:receive()
   assert(packet == nil and receive_why.message == "net: the socket is closed", receive_why)
 end
@@ -157,6 +158,16 @@ local function test_what_is_no_datagram_raises()
   Test.raises(function() local _, _ = socket:receive(-1) end, "timeout_ns")
 end
 
+--- A failure of the system keeps its errno: a port in use, and a descriptor that is no listening socket.
+local function test_a_refused_socket_keeps_the_errno()
+  local socket <close> = bound()
+  local taken, why = Net.datagram(socket.address)
+  assert(taken == nil and why.kind == "system" and sys.errno_name(why.errno) == "EADDRINUSE", tostring(why))
+  assert(tostring(why):find("^127%.0%.0%.1:%d+: Address in use$") ~= nil, tostring(why))
+  local listener, refused = Net.listener_from(socket.fd)
+  assert(listener == nil and refused.kind == "system" and refused.errno ~= 0, tostring(refused))
+end
+
 --- A datagram past 65535 bytes raises, and one the system refuses (to
 --- the broadcast address, which a socket must be let send to) fails at
 --- once: a send that waited and tried again would spin until the
@@ -165,7 +176,7 @@ local function test_a_datagram_too_large_raises_and_one_refused_fails_at_once()
   local sender <close> = bound()
   Test.raises(function() local _, _ = sender:send(string.rep("x", 65536), sender.address) end, "at most 65535 bytes")
   local none, why = sender:send("x", Net.udp("255.255.255.255", 9))
-  assert(none == nil and why.kind == "other", tostring(why))
+  assert(none == nil and why.kind == "system" and why.errno == sys.EACCES, tostring(why))
 end
 
 --- Lookups one after another in a run, each against a server that answers at once: c-ares closes each lookup's socket

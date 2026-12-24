@@ -11,6 +11,7 @@ local Mdns = require("cosmic.mdns")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 --- Every search asks a responder bound on the worker's own loopback.
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -2042,6 +2043,7 @@ local function test_a_responder_fails_where_its_group_or_its_port_cannot_be_had(
   local held = assert(holder.address.port)
   local unbound, unbound_why = Mdns.responder(good, { address = PUBLISHED_AT, port = held, via = { LOOPBACK } })
   assert(unbound == nil and unbound_why.message:find("0.0.0.0:" .. tostring(held) .. ": ", 1, true) == 1, tostring(unbound_why))
+  assert(unbound_why.kind == "system" and sys.errno_name(unbound_why.errno) == "EADDRINUSE", unbound_why.kind)
 end
 
 local function test_a_cancelled_tasks_responder_ends_with_cancelled_and_a_closed_one_with_true()
