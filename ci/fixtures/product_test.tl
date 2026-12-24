@@ -25,6 +25,7 @@ Test.policy{
     { path = "o/fixtures/product/cores/x86_64-linux-musl/cosmic-core", letters = "r" },
     { path = "o/fixtures/product/cores/aarch64-linux-musl/cosmic-core", letters = "r" },
     { path = "o/fixtures/product/cores/aarch64-macos/cosmic-core", letters = "r" },
+    { path = "o/fixtures/product/cores/wasm32-wasi/cosmic-core", letters = "r" },
     { path = "o/fixtures/product/cores/x86_64-linux-musl/cosmic-unzstd", letters = "r" },
     { path = "o/fixtures/product/cores/aarch64-linux-musl/cosmic-unzstd", letters = "r" },
     { path = "o/fixtures/product/cores/aarch64-macos/cosmic-unzstd", letters = "r" },
@@ -58,7 +59,7 @@ local function check_hashes(product: string)
   for _, target in ipairs(Fixture.targets(product .. "/targets.tsv")) do
     assert(target.kind == "release", "product target is not release")
     names[#names + 1] = "cores/" .. target.name .. "/cosmic-core"
-    names[#names + 1] = "cores/" .. target.name .. "/cosmic-unzstd"
+    if target.launched then names[#names + 1] = "cores/" .. target.name .. "/cosmic-unzstd" end
   end
   local seen: mut {string:boolean} = {}
   for _, name in ipairs(names) do

@@ -54,7 +54,7 @@ local function test_the_libraries_compile_from_keyed_files_alone()
   local _, named = build:gsub("vendor_libs%.vendorLibraries", "")
   assert(named == 1, "build.zig names vendorLibraries " .. tostring(named) .. " times: the checked core's alone is not keyed")
   for call in build:gmatch("vendorLibraries%(([^\n]*)") do
-    assert(call:find("^b, checked_target, sanitized_configuration, ") ~= nil, "a release library not of releaseLibraries: " .. call)
+    assert(call:find("^b, sanitized_configuration, ") ~= nil, "a release library not of releaseLibraries: " .. call)
   end
 end
 
@@ -162,7 +162,7 @@ end
 --- A tree with each of the key's inputs, and its manifest.
 local function tree(tmp: string): string, string
   local root = tmp .. "/tree"
-  for _, dir in ipairs({ "/bin", "/internal/build", "/core/darwin-compat/SystemConfiguration",
+  for _, dir in ipairs({ "/bin", "/internal/build", "/core",
       "/patch/zig-lib/std" }) do
     assert(Fs.mkdirs(root .. dir))
   end
@@ -218,8 +218,8 @@ local function test_the_key_moves_with_the_libraries_inputs_only(tmp: string)
   moves("AWS-LC's file lists")
   assert(Fs.write(root .. "/patch/zig-lib/std/x.zig.patch", "patch 2"))
   moves("a zig library patch")
-  local missing, why = VendorLibs.key(root, (manifest:gsub("cares\t[^\n]*\n", "")))
-  assert(missing == nil and why == "the manifest names no patched cares", why)
+  local missing, why = VendorLibs.key(root, (manifest:gsub("zstd\t[^\n]*\n", "")))
+  assert(missing == nil and why == "the manifest names no patched zstd", why)
 end
 
 --- A pin is a key line and a line per bundle; any other line is refused.
