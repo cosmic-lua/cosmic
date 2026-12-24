@@ -10,6 +10,7 @@
 --- eval/ from this script's own path.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Log = require("cosmic.log")
 local sys = require("cosmic.sys")
 
 local record Arena
@@ -180,7 +181,7 @@ function Arena.lay(eval: string, task: string, binary: string, dir: string): str
 end
 
 local function complain(message: string)
-  local _, _ = Fs.put(Fs.stderr, "arena: " .. message .. "\n")
+  Log.new("arena"):complain(message)
 end
 
 --- @param argv the words after the script's path
@@ -188,7 +189,7 @@ end
 local function run(argv: {string}, program: string): integer
   local task, binary, dir = argv[1], argv[2], argv[3]
   if task == nil or binary == nil or dir == nil or argv[4] ~= nil then
-    local _, _ = Fs.put(Fs.stderr, "usage: eval/arena <task> <cosmic-binary> <dir>\n")
+    complain("usage: eval/arena <task> <cosmic-binary> <dir>")
     return 2
   end
   local script, strouble = Fs.absolute(program)
@@ -206,7 +207,7 @@ local function run(argv: {string}, program: string): integer
     complain(trouble)
     return 2
   end
-  local _, _ = Fs.put(Fs.stdout, "arena: " .. laid .. " (task " .. task .. ")\n")
+  print("arena: " .. laid .. " (task " .. task .. ")")
   return 0
 end
 

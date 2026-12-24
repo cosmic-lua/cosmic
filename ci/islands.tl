@@ -31,6 +31,7 @@
 local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -231,14 +232,14 @@ end
 function Islands.command(argv: {string}): integer
   local root = argv[1] or Env.all()["GITHUB_WORKSPACE"]
   if root == nil or root == "" then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: name the checkout: check-islands ROOT, or set GITHUB_WORKSPACE\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: name the checkout: check-islands ROOT, or set GITHUB_WORKSPACE\n")
     return 2
   end
   local code = Islands.verdict(root)
   if code ~= 0 then return code end
   local refusal = Islands.project(".", Env.all())
   if refusal ~= nil then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. refusal .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. refusal .. "\n")
     return 1
   end
   return 0
@@ -249,23 +250,23 @@ function Islands.verdict(root: string): integer
   local list = root .. "/ci/islands.txt"
   local text, trouble = Fs.read(list)
   if text == nil then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. list .. ": " .. tostring(trouble) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. list .. ": " .. tostring(trouble) .. "\n")
     return 2
   end
   local listed = Islands.paths(text)
   if #listed > 0 then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. list .. " lists " .. table.concat(listed, ", ") ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. list .. " lists " .. table.concat(listed, ", ") ..
         ", which the pinned release would read as Teal; the list is empty now\n")
     return 1
   end
   local files, why = Islands.files(root)
   if files == nil then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. why .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. why .. "\n")
     return 1
   end
   local pin, pin_trouble = Fs.read(root .. "/ci/cosmic-driver.pin")
   if pin == nil then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. root .. "/ci/cosmic-driver.pin: " .. tostring(pin_trouble) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. root .. "/ci/cosmic-driver.pin: " .. tostring(pin_trouble) .. "\n")
     return 2
   end
   local report = Islands.check(root, files, Env.all())
@@ -276,12 +277,12 @@ function Islands.verdict(root: string): integer
     -- A host program of the driver (a test) runs another cosmic, which is no copy of the release.
     local self = if Launch.cosmic() == nil then (Proc.executable()) else nil end
     local stale = if self ~= nil then Islands.unpinned(self, pin) else "" end
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. String.counted(#complaints, "island") ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. String.counted(#complaints, "island") ..
         " not clean under the pinned cosmic-driver (ci/cosmic-driver.pin, release " .. pin:sub(1, 12) ..
         "):\n  " .. indented .. "\n" .. (if stale ~= "" then "check-islands: " .. stale .. "\n" else "" end))
     return 1
   end
-  local _, _ = Fs.put(Fs.stdout, "check-islands: " .. String.counted(checked, "file") ..
+  local _, _ = Descriptor.put(Descriptor.stdout, "check-islands: " .. String.counted(checked, "file") ..
       " type-check under the pinned cosmic-driver\n")
   return 0
 end

@@ -1,8 +1,8 @@
 --- The CI driver: runs one of its commands ([`ci.driver_commands`]), as
 --- the workflows' `cosmic-ci` does.
+local Descriptor = require("ci.descriptor")
 local DriverCommands = require("ci.driver_commands")
 local Flags = require("cosmic.flags")
-local Fs = require("cosmic.fs")
 
 return function(argv: {string}): integer
   local dispatched: mut {string:Flags.Command} = {}
@@ -22,11 +22,11 @@ return function(argv: {string}): integer
   end
   local ran, why = Flags.dispatch(argv, 1, dispatched, "driver.tl")
   if ran == nil then
-    local _, _ = Fs.put(Fs.stderr, "driver.tl: " .. tostring(why) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "driver.tl: " .. tostring(why) .. "\n")
     return 2
   end
   if ran.help ~= "" then
-    local _, _ = Fs.put(Fs.stdout, ran.help .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stdout, ran.help .. "\n")
   end
   return ran.code
 end

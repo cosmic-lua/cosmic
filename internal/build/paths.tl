@@ -24,11 +24,12 @@
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Log = require("cosmic.log")
 local Project = require("cosmic.project")
 local sys = require("cosmic.sys")
 
 local cache_dir = Fs.cache_dir
-local dirname, mkdirs, put = Fs.dirname, Fs.mkdirs, Fs.put
+local dirname, mkdirs = Fs.dirname, Fs.mkdirs
 local stat, mkdir, getuid = sys.stat, sys.mkdir, sys.getuid
 local hex_sha256 = Hash.hex_sha256
 local project_directory = Project.directory
@@ -353,23 +354,25 @@ end
 --- this file standalone before the project's modules have been built:
 --- `[--prepare] <project-root>`, `--prepare` making it first ([`prepare`]).
 function paths.main(argv: {string}): integer
+  local log = Log.new("internal/build/paths.tl")
   local making = argv[1] == "--prepare"
   local at = if making then 2 else 1 end
   local project = argv[at]
   if project == nil or argv[at + 1] ~= nil then
-    local _, _ = put(Fs.stderr, "usage: internal/build/paths.tl [--prepare] <project-root>\n")
+    log:complain("usage: internal/build/paths.tl [--prepare] <project-root>")
     return 2
   end
   local resolve = directory_of
   if making then resolve = prepare end
   local directory, trouble = resolve(project)
   if directory == nil then
-    local _, _ = put(Fs.stderr, "internal/build/paths.tl: " .. trouble .. "\n")
+    log:complain(trouble)
     return 1
   end
-  local printed, print_trouble = put(Fs.stdout, directory .. "\n")
-  if not printed then
-    local _, _ = put(Fs.stderr, tostring(print_trouble) .. "\n")
+  local line = directory .. "\n"
+  local printed, print_trouble = sys.write(1, line)
+  if printed ~= #line then
+    log:complain(if printed == nil then print_trouble else "the write to standard output was cut short" end)
     return 1
   end
   return 0

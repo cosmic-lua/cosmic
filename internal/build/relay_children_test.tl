@@ -84,7 +84,7 @@ test_child.register("serve", function(argv: {string}): integer
     assert(http:close())
     assert(proxy:close())
   end)
-  local _, _ = Fs.put(Fs.stdout, table.concat(lines, "\n"))
+  local _, _ = Fs.stdout:write(table.concat(lines, "\n"))
   return 0
 
 end)

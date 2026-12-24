@@ -73,8 +73,8 @@ local function test_the_checker_refuses_a_file_with_a_place_a_code_and_the_repla
   -- a removed library is told what to write instead, for the field used
   chunk, trouble = compile(tmp, "old.tl", 'return function(): integer\n  io.stderr:write("x")\n  return 0\nend\n')
   assert(chunk == nil and trouble:find("old.tl:2:3: `io` is not declared (unknown_variable): io.stderr is not available: " ..
-      "use Fs.stderr, a descriptor: Fs.put(Fs.stderr, text), which answers a result to discard on purpose: " ..
-      'local _, _ = Fs.put(Fs.stderr, text .. "\\n")', 1, true) ~= nil, trouble)
+      "use Fs.stderr, a descriptor: Fs.stderr:write(text), which answers a result to discard on purpose: " ..
+      'local _, _ = Fs.stderr:write(text .. "\\n")', 1, true) ~= nil, trouble)
   -- a float into an integer accumulator is told how to hold it
   chunk, trouble = compile(tmp, "acc.tl", "local peak = 0\npeak = peak + 1.5\nreturn peak\n")
   assert(chunk == nil and trouble:find("acc.tl:2:8: `peak + 1.5` is `number`, where `integer` is wanted in the assignment to " ..

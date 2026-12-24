@@ -63,7 +63,7 @@ local function test_a_removed_field_says_what_replaced_it()
   assert(trouble:find('use Env.get(name) (local Env = require("cosmic.env"))', 1, true) ~= nil,
     trouble)
   trouble = raised('io.stderr:write("x")')
-  assert(trouble:find("Fs.put(Fs.stderr, text)", 1, true) ~= nil, trouble)
+  assert(trouble:find("Fs.stderr:write(text)", 1, true) ~= nil, trouble)
   trouble = raised("return debug.traceback()")
   assert(trouble:find("Errors.trace(message, level)", 1, true) ~= nil, trouble)
   trouble = raised("return os.frobnicate")

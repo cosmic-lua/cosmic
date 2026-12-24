@@ -27,12 +27,12 @@ local Time = require("cosmic.time")
 return function(): integer
   local z, why = Time.local_zone()
   if z == nil then
-    local _, _ = Fs.put(Fs.stdout, "nil " .. tostring(why) .. "\n")
+    local _, _ = Fs.stdout:write("nil " .. tostring(why) .. "\n")
     return 1
   end
   local again = assert(Time.local_zone())
   local only, _ = Time.zone("Test/Here")
-  local _, _ = Fs.put(Fs.stdout, tostring(z.name) .. " " .. tostring(Time.civil(0, z).offset) .. " " .. tostring(rawequal(z, again)) ..
+  local _, _ = Fs.stdout:write(tostring(z.name) .. " " .. tostring(Time.civil(0, z).offset) .. " " .. tostring(rawequal(z, again)) ..
     " " .. tostring(only) .. "\n")
   return 0
 end

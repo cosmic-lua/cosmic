@@ -65,14 +65,14 @@ bare.empty_file = "an empty file name"
 --- bytes did not all go, so a run can say so: its exit status is its
 --- only verdict.
 function bare.out(text: string): boolean, string
-  local wrote, why = Fs.put(Fs.stdout, text)
+  local wrote, why = Fs.stdout:write(text)
   if not wrote then return false, tostring(why) end
   return true, ""
 end
 
 --- Writes one complaint line to standard error, adding its newline.
 function bare.err(line: string)
-  local _, _ = Fs.put(Fs.stderr, line .. "\n")
+  local _, _ = Fs.stderr:write(line .. "\n")
 end
 
 --- The function a run of the verb `name` complains through: `line` goes

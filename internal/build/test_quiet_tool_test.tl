@@ -70,11 +70,11 @@ local function test_a_cancelled_run_tells_what_failed(tmp: string)
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["TMPDIR"] = tmp
   local output = tmp .. "/said"
-  local fd = assert(Fs.open_write(output)):release()
+  local out = assert(Fs.open_write(output))
   local start = Test.cosmic({ "test", "--quiet", "--jobs", "1" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = "null", stderr = fd })
+    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = "null", stderr = out.fd })
   local handle <close> = assert(Child.start(start.argv, start.options))
-  assert(Fs.close(fd))
+  assert(out:close())
   local deadline = Clock.monotonic_ns() + Clock.seconds(60)
   while not assert(Fs.status(marker)).exists do
     assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))

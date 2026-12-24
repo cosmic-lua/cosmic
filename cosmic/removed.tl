@@ -74,14 +74,14 @@ local replacements: {string:string} = {
     "check one file with Fs.status(path) or Fs.stat(path) (" .. fs ..
     "), find a program on PATH with Proc.find(name) (" .. proc ..
     "), and load a module with require(name), which reads the database",
-  ["io.write"] = "use Fs.put(Fs.stdout, text), which answers a result to discard on purpose: " ..
-    "local _, _ = Fs.put(Fs.stdout, text) (" .. fs .. ")",
-  ["io.stdout"] = "use Fs.stdout, a descriptor: Fs.put(Fs.stdout, text) (" .. fs .. ")",
-  ["io.stderr"] = "use Fs.stderr, a descriptor: Fs.put(Fs.stderr, text), which answers a result to discard on " ..
-    'purpose: local _, _ = Fs.put(Fs.stderr, text .. "\\n") (' .. fs .. "); a program's own complaints are " ..
+  ["io.write"] = "use Fs.stdout:write(text), which answers a result to discard on purpose: " ..
+    "local _, _ = Fs.stdout:write(text) (" .. fs .. ")",
+  ["io.stdout"] = "use Fs.stdout, an Fs.File: Fs.stdout:write(text) (" .. fs .. ")",
+  ["io.stderr"] = "use Fs.stderr, an Fs.File: Fs.stderr:write(text), which answers a result to discard on " ..
+    'purpose: local _, _ = Fs.stderr:write(text .. "\\n") (' .. fs .. "); a program's own complaints are " ..
     "Log.new(name):complain(text) of cosmic.log, which adds the name and the newline",
-  ["io.stdin"] = "use Fs.stdin, a descriptor: Fs.take(Fs.stdin, count) (" .. fs .. ")",
-  ["io.read"] = "use Fs.take(Fs.stdin, count) for standard input, or " ..
+  ["io.stdin"] = "use Fs.stdin, an Fs.File: Fs.stdin:read(count) (" .. fs .. ")",
+  ["io.read"] = "use Fs.stdin:read(count) for standard input, or " ..
     "Fs.read(path) for a whole file (" .. fs .. ")",
   ["io.open"] = "use Fs.read(path) or Fs.write(path, data) for a whole file, " ..
     "or Fs.open_read(path) or Fs.open_write(path) for an Fs.File (" .. fs ..
@@ -89,18 +89,18 @@ local replacements: {string:string} = {
   ["io.lines"] = "use Fs.read(path) and String.lines(text), which keeps blank lines (" .. fs .. "; " ..
     string_ .. "), or Stream.open(path) to read in chunks (" .. stream .. ")",
   ["io.close"] = "use f:close() on an Fs.File, or hold it in a <close> variable (" .. fs .. ")",
-  ["io.output"] = "use Fs.put(Fs.stdout, text), or Fs.put(f.fd, text) for a " ..
+  ["io.output"] = "use Fs.stdout:write(text), or f:write(text) for a " ..
     "file from Fs.open_write(path) (" .. fs .. ")",
-  ["io.input"] = "use Fs.take(Fs.stdin, count), or Fs.read(path) for a " ..
+  ["io.input"] = "use Fs.stdin:read(count), or Fs.read(path) for a " ..
     "whole file (" .. fs .. ")",
-  ["io.flush"] = "Fs.put writes straight to its descriptor, so there is " ..
+  ["io.flush"] = "f:write(data) of an Fs.File writes straight to its descriptor, so there is " ..
     "nothing to flush (" .. fs .. ")",
   ["io.tmpfile"] = "use Fs.mkdtemp(prefix) for a private directory, then " ..
     "Fs.open_write(dir .. \"/name\") (" .. fs .. ")",
   ["io.popen"] = "use Child.run(argv, { timeout_ns = limit, stdout = \"capture\" }); argv is a " ..
     "list, run without a shell or a PATH search (" .. child .. ")",
   ["io.type"] = "an Fs.File's fd is -1 once it is closed; a bare descriptor is a " ..
-    "plain integer, and the number Fs.close frees may name the next file " ..
+    "plain integer, and the number closing it frees may name the next file " ..
     "opened, so keep track of what was closed (" .. fs .. ")",
   ["os.getenv"] = "use Env.get(name) (" .. env .. ")",
   ["os.exit"] = "use Proc.exit(status) (" .. proc .. ")",

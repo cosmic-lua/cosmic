@@ -32,7 +32,7 @@ if not begun then
 end
 print("held")
 local wait = %d
-if wait < 0 then local _, _ = Fs.take(Fs.stdin, 1) else local _, _ = Clock.sleep(wait) end
+if wait < 0 then local _, _ = Fs.stdin:read(1) else local _, _ = Clock.sleep(wait) end
 ]]
 
 local flock_tool = [[
@@ -47,7 +47,7 @@ if not locked then
 end
 print("held")
 local wait = %d
-if wait < 0 then local _, _ = Fs.take(Fs.stdin, 1) else local _, _ = Clock.sleep(wait) end
+if wait < 0 then local _, _ = Fs.stdin:read(1) else local _, _ = Clock.sleep(wait) end
 ]]
 
 local function start(root: string, wait_ns: integer, flock?: boolean): Child.Handle, string
@@ -101,7 +101,7 @@ local Fs = require("cosmic.fs")
 local Zig = require("internal.build.zig")
 Zig.with_lock(%q, { COSMIC_REBUILD_LOCK_HANDED = %q }, function(_: {string:string}): integer
   print("held")
-  local _, _ = Fs.take(Fs.stdin, 1)
+  local _, _ = Fs.stdin:read(1)
   return 0
 end)
 ]]
@@ -235,7 +235,7 @@ local signal = guard:take()
 local _, _ = guard:release()
 assert(status == 1 and signal == sys.SIGTERM)
 print("cancelled")
-local _, _ = Fs.take(Fs.stdin, 1)
+local _, _ = Fs.stdin:read(1)
 ]]
   local command = Test.cosmic({ "-e", script:format(build_paths.required(root)) },
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "stream" })

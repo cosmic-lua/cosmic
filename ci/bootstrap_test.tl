@@ -44,7 +44,7 @@ local function call(argv: {string}, cwd: string, output: string,
     cwd = cwd, env = environment(extra), stdout = fd, stderr = fd,
     process_group = true, timeout_ns = Child.FOREVER,
   })
-  assert(Fs.close(fd))
+  assert(Descriptor.close(fd))
   return (assert(result, trouble))
 end
 

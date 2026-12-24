@@ -72,7 +72,7 @@ end
 local function test_both_streams_are_fair_under_small_repeated_budgets()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
-for _ = 1, 256 do assert(Fs.put(1, "abcd")) assert(Fs.put(2, "WXYZ")) end]],
+for _ = 1, 256 do assert(Fs.stdout:write("abcd")) assert(Fs.stderr:write("WXYZ")) end]],
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stream", capture_limit = 17 })
   local out, err = Stream.collect(), Stream.collect()
   local opts = { ...options(out, 3), stderr = err }
@@ -120,9 +120,9 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Signal = require("cosmic.signal")
 local guard = assert(Signal.guard())
-assert(Fs.put(1, "ready"))
+assert(Fs.stdout:write("ready"))
 while guard:cancelled() == 0 do local _, _ = Clock.sleep(Clock.ms(1)) end
-assert(Fs.put(1, "last"))
+assert(Fs.stdout:write("last"))
 local released, _ = guard:release()
 assert(released ~= 0)]])
   assert(Test.chunk(assert(h.stdout_stream)) == "ready")
@@ -383,7 +383,7 @@ end
 local function test_merged_stderr_uses_only_stdout_sink()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
-assert(Fs.put(1, "first")) assert(Fs.put(2, "second"))]],
+assert(Fs.stdout:write("first")) assert(Fs.stderr:write("second"))]],
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stdout" })
   local out = Stream.collect()
   assert(finish(h, options(out, 2)) == 11 and out:result() == "firstsecond")
@@ -392,7 +392,7 @@ end
 local function test_eof_does_not_claim_a_still_running_child_finished()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
-assert(Fs.close(1)) assert(Fs.take(0, 1))]],
+assert(Fs.stdout:close()) local _ = Fs.stdin:read(1)!]],
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   local got = h:drain(options(Stream.collect()))
   assert(got ~= nil and got.kind == "eof") -- checked: compare_disjoint
@@ -436,7 +436,7 @@ local function test_escaped_writer_is_drained_after_the_leader_exits(tmp: string
   local h <close> = escaped(tmp, [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local _, _ = Clock.sleep(Clock.ms(50)) assert(Fs.put(1, "late"))]])
+local _, _ = Clock.sleep(Clock.ms(50)) assert(Fs.stdout:write("late"))]])
   local out = Stream.collect()
   assert(finish(h, options(out)) == 4 and out:result() == "late")
   assert(assert(h:wait()).ok)
@@ -466,7 +466,7 @@ local function test_shielded_drain_continues_after_task_cancel()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
 
-assert(Fs.take(0, 1)) assert(Fs.put(1, "finished"))]],
+local _ = Fs.stdin:read(1)! assert(Fs.stdout:write("finished"))]],
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   Poll.run(function()
     local got: Child.DrainResult? = nil
@@ -485,7 +485,7 @@ end
 
 local function test_tiny_budgets_alternate_when_both_queues_are_ready()
   local h <close> = start([[local Fs = require("cosmic.fs")
-assert(Fs.put(1, "abcd")) assert(Fs.put(2, "WXYZ"))]],
+assert(Fs.stdout:write("abcd")) assert(Fs.stderr:write("WXYZ"))]],
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stream" })
   assert(assert(h:wait()).ok)
   local out, err = Stream.collect(), Stream.collect()
@@ -501,7 +501,7 @@ end
 
 local function test_missing_stdout_sink_cannot_fall_back_to_stderr_sink()
   local h <close> = start([[local Fs = require("cosmic.fs")
-assert(Fs.put(1, "output")) assert(Fs.put(2, "error"))]],
+assert(Fs.stdout:write("output")) assert(Fs.stderr:write("error"))]],
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stream" })
   assert(assert(h:wait()).ok)
   local out, err = Stream.collect(), Stream.collect()

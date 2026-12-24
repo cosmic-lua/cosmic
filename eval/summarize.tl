@@ -22,6 +22,8 @@
 --- repository is found from this script's path, with every link resolved.
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Log = require("cosmic.log")
+local Stream = require("cosmic.stream")
 
 local record Summarize
 end
@@ -289,7 +291,7 @@ function Summarize.report(transcript: string, repo: string): string
 end
 
 local function complain(message: string)
-  local _, _ = Fs.put(Fs.stderr, "eval/summarize: " .. message .. "\n")
+  Log.new("eval/summarize"):complain(message)
 end
 
 --- @param argv the words after the script's path
@@ -297,7 +299,7 @@ end
 local function run(argv: {string}, program: string): integer
   local transcript = argv[1]
   if transcript == nil or argv[2] ~= nil then
-    local _, _ = Fs.put(Fs.stderr, "usage: eval/summarize <transcript.jsonl>\n")
+    complain("usage: eval/summarize <transcript.jsonl>")
     return 2
   end
   local script, strouble = Fs.absolute(program)
@@ -315,7 +317,7 @@ local function run(argv: {string}, program: string): integer
     complain(tostring(trouble))
     return 1
   end
-  local _, _ = Fs.put(Fs.stdout, Summarize.report(text, repo))
+  local _, _ = Stream.to_fd(1):write(Summarize.report(text, repo))
   return 0
 end
 

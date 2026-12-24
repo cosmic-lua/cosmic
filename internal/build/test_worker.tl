@@ -425,11 +425,12 @@ end
 
 --- Writes `line` to stderr, as cosmic's own complaints are: the
 --- worker's trouble before or after its test, which the runner captures
---- with its test's output. The write is taken as it loads, ahead of any
---- test that could replace it on the shared `Fs` table.
-local put = Fs.put
+--- with its test's output. The stream is taken as this loads, ahead of
+--- any test that could replace it on the shared `Fs` table, as `from_fd` is.
+local stderr = Fs.stderr
+local from_fd = Fs.from_fd
 local function complain(line: string)
-  local _, _ = put(2, "cosmic: " .. line .. "\n")
+  local _, _ = stderr:write("cosmic: " .. line .. "\n")
 end
 
 --- What the test's own calls hand the runner while it loads and runs: the
@@ -2612,7 +2613,7 @@ local function fork_tests(names: {string}, tested: function(string): string, chi
     end
   end
   if why ~= "" then
-    local _, _ = put(relay, "unforkable " .. hex(why) .. "\n")
+    local _, _ = from_fd(relay):write("unforkable " .. hex(why) .. "\n")
     return 0
   end
   -- What is still to write the runner, in order. The runner is one process that records each result as it reads
@@ -2688,8 +2689,8 @@ local function fork_tests(names: {string}, tested: function(string): string, chi
       local _, _ = sys.close(output.writer)
       -- What the copy read is in its own report, as its worker's would be: it tells it nowhere else.
       if children ~= nil then Coverage.children(children) end
-      if preface ~= nil and preface ~= "" then local _, _ = put(1, preface) end
-      local wrote, write_trouble = put(relay, tested(name))
+      if preface ~= nil and preface ~= "" then local _, _ = Fs.stdout:write(preface) end
+      local wrote, write_trouble = from_fd(relay):write(tested(name))
       if not wrote then
         complain("the test report: " .. tostring(write_trouble))
         return 2
@@ -3204,7 +3205,7 @@ function worker.run(argv: {string}): integer
   if forks ~= nil then
     -- A module that did not load forks nothing: each of its tests' workers says so of its own load.
     if not loaded then
-      local _, _ = put(worker.report_fd, "unforkable " .. hex("its module did not load") .. "\n")
+      local _, _ = from_fd(worker.report_fd):write("unforkable " .. hex("its module did not load") .. "\n")
       return 0
     end
     local spelled: mut {string} = {}
@@ -3214,7 +3215,7 @@ function worker.run(argv: {string}): integer
     if status ~= nil then return status end
     return 0
   end
-  local wrote, trouble = put(worker.report_fd, tested(name))
+  local wrote, trouble = from_fd(worker.report_fd):write(tested(name))
   if not wrote then
     complain("the test report: " .. tostring(trouble))
     return 2

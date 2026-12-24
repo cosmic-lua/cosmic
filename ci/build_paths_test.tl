@@ -21,7 +21,7 @@ local function test_resolution_uses_the_child_environment_and_source_checkout(tm
   local checkout, project = tmp .. "/source tree", tmp .. "/application"
   assert(Fs.mkdirs(project))
   source(checkout, [[
-  assert(Fs.put(Fs.stdout, assert(Env.get("COSMIC_BUILD_HOME")) .. "/" .. Fs.basename(assert(_argv[1])) .. "\n"))
+  assert(Descriptor.put(Descriptor.stdout, assert(Env.get("COSMIC_BUILD_HOME")) .. "/" .. Fs.basename(assert(_argv[1])) .. "\n"))
   return 0
 ]], true)
   local a, b = { COSMIC_BUILD_HOME = tmp .. "/a" }, { COSMIC_BUILD_HOME = tmp .. "/b" }
@@ -33,7 +33,7 @@ end
 
 local function test_a_failed_resolver_is_not_used_as_a_directory(tmp: string)
   source(tmp, [[
-  assert(Fs.put(Fs.stderr, "invalid build home\n"))
+  assert(Descriptor.put(Descriptor.stderr, "invalid build home\n"))
   return 2
 ]])
   Test.raises(function() BuildPaths.directory(tmp, {}) end, "invalid build home")
@@ -41,7 +41,7 @@ end
 
 local function test_extra_output_is_refused(tmp: string)
   source(tmp, [[
-  assert(Fs.put(Fs.stdout, "/first\n/second\n"))
+  assert(Descriptor.put(Descriptor.stdout, "/first\n/second\n"))
   return 0
 ]])
   Test.raises(function() BuildPaths.directory(tmp, {}) end, "did not print one path")

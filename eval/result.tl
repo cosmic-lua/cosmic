@@ -13,6 +13,7 @@
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
+local Log = require("cosmic.log")
 local Time = require("cosmic.time")
 
 local record Result
@@ -259,7 +260,7 @@ function Result.encode(fields: {string: Json.Value}): string?, string
 end
 
 local function complain(message: string)
-  local _, _ = Fs.put(Fs.stderr, "result: " .. message .. "\n")
+  Log.new("result"):complain(message)
 end
 
 local USAGE <const> = "usage: eval/result <arena> [--grade-exit N] [--grade-log PATH] [--model M] " ..
@@ -362,7 +363,7 @@ local function run(argv: {string}, program: string): integer
     complain(tostring(wtrouble))
     return 1
   end
-  local _, _ = Fs.put(Fs.stdout, "result: " .. directory .. "/result.json\n")
+  print("result: " .. directory .. "/result.json")
   return 0
 end
 

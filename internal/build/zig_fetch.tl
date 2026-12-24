@@ -41,6 +41,8 @@ local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
+local Log = require("cosmic.log")
+local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
 local SECOND <const> = Clock.seconds(1)
@@ -182,7 +184,7 @@ local function real_sleep(ns: integer)
 end
 
 local function say_on_stderr(line: string)
-  local _, _ = Fs.put(Fs.stderr, "bin/zig: " .. line .. "\n")
+  Log.new("bin/zig"):complain(line)
 end
 
 --- The options of one download, held to native nanosecond limits (no
@@ -348,8 +350,8 @@ function ZigFetch.seeded(work: string, seed: string, name: string): string?
     if entry:find("^lib%-") == nil and entry:sub(1, 1) ~= "." then
       local copied, why = Fs.copy_tree(from .. "/" .. entry, to .. "/" .. entry)
       if not copied then
-        local _, _ = Fs.put(Fs.stderr, "internal/build/zig_fetch.tl: could not copy " .. from .. ", so downloading: " ..
-            tostring(why) .. "\n")
+        Log.new("internal/build/zig_fetch.tl"):complain("could not copy " .. from .. ", so downloading: " ..
+            tostring(why))
         return nil
       end
     end
@@ -406,7 +408,7 @@ end
 function ZigFetch.main(argv: {string}): integer
   local cache, install, version, host = argv[1], argv[2], argv[3], argv[4]
   if cache == nil or install == nil or version == nil or host == nil then
-    local _, _ = Fs.put(Fs.stdout,
+    local _, _ = Stream.to_fd(1):write(
       "usage: internal/build/zig_fetch.tl <cache> <install> <version> <host> <sha256>")
     return 2
   end
@@ -414,7 +416,7 @@ function ZigFetch.main(argv: {string}): integer
   local zig, trouble = ZigFetch.install(cache, install, version, host, argv[5],
     if seed:sub(1, 1) == "/" then seed else nil end)
   if zig == nil then
-    local _, _ = Fs.put(Fs.stdout, trouble)
+    local _, _ = Stream.to_fd(1):write(trouble)
     return 1
   end
   return 0

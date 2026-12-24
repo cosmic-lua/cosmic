@@ -204,6 +204,6 @@ local function test_a_failed_pump_does_not_close_a_reused_descriptor()
     assert(chunk == nil and tostring(trouble) == "child: the reader is closed", trouble)
   end)
   local replacement_value = replacement
-  if replacement_value ~= nil then assert(Fs.close(replacement_value)) end
+  if replacement_value ~= nil then assert(sys.close(replacement_value)) end
   assert(ok, tostring(why))
 end

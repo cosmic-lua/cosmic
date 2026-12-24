@@ -29,9 +29,11 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Log = require("cosmic.log")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -107,7 +109,7 @@ local function within(g: Grade, ns: integer): integer
 end
 
 local function say(line: string)
-  local _, _ = Fs.put(Fs.stdout, "check: " .. line .. "\n")
+  print("check: " .. line)
 end
 
 local function ok(line: string)
@@ -255,7 +257,7 @@ local function step(g: Grade, label: string, work: function(out: integer): boole
     return false
   end
   local passed = work(out)
-  local _, _ = Fs.close(out)
+  local _, _ = sys.close(out)
   due(g)
   if passed then
     ok(label)
@@ -269,7 +271,7 @@ local function step(g: Grade, label: string, work: function(out: integer): boole
     text = text .. "\n"
   end
   for line in text:gmatch("([^\n]*)\n") do
-    local _, _ = Fs.put(Fs.stdout, "check:   " .. line .. "\n")
+    print("check:   " .. line)
   end
   return false
 end
@@ -298,7 +300,7 @@ local function command_step(g: Grade, argv: {string}, cwd: string,
     local result, trouble = Child.run(argv, { cwd = cwd, env = environment, stdout = out, stderr = "stdout",
       timeout_ns = within(g, Clock.seconds(120)) })
     if result == nil then
-      local _, _ = Fs.put(out, tostring(trouble) .. "\n")
+      local _, _ = Stream.to_fd(out):write(tostring(trouble) .. "\n")
       return false
     end
     return status(result) == 0
@@ -693,7 +695,7 @@ local function serves(g: Grade, args: {string}, log?: string): Served?
   local options: Child.Options = { cwd = g.empty, env = {}, stdout = out, stderr = out,
     stdin = if g.null_stdin then "null" else nil end, timeout_ns = Child.FOREVER }
   local server, trouble = Child.start(argv_of(g, args), options)
-  local _, _ = Fs.close(out)
+  local _, _ = sys.close(out)
   if server == nil then
     fail(g, what .. " did not start: " .. tostring(trouble))
     return nil
@@ -2569,7 +2571,7 @@ local function grade_checks(g: Grade, task: Task, testdata: string): boolean
   step(g, "evidence reset " .. db, function(out: integer): boolean
     local reset, trouble = Grader.reset_evidence(db)
     if not reset then
-      local _, _ = Fs.put(out, trouble .. "\n")
+      local _, _ = Stream.to_fd(out):write(trouble .. "\n")
     end
     return reset
   end)
@@ -2577,10 +2579,10 @@ local function grade_checks(g: Grade, task: Task, testdata: string): boolean
   step(g, "evidence check " .. db, function(out: integer): boolean
     local evidence, trouble = Grader.evidence(db)
     if evidence == nil then
-      local _, _ = Fs.put(out, trouble .. "\n")
+      local _, _ = Stream.to_fd(out):write(trouble .. "\n")
       return false
     end
-    local _, _ = Fs.put(out, "evidence: " .. tostring(evidence.tests) .. " tests, " ..
+    local _, _ = Stream.to_fd(out):write("evidence: " .. tostring(evidence.tests) .. " tests, " ..
         tostring(evidence.examples) .. " examples\n")
     return evidence.tests > 0 and evidence.examples > 0
   end)
@@ -2696,8 +2698,8 @@ function Grader.run(argv: {string}, program: string): integer
       names[#names + 1] = each
     end
     table.sort(names)
-    local _, _ = Fs.put(Fs.stderr, "usage: eval/check/<task> <dir>, where <task> is one of " ..
-        table.concat(names, ", ") .. "\n")
+    Log.new("grade"):complain("usage: eval/check/<task> <dir>, where <task> is one of " ..
+        table.concat(names, ", "))
     return 2
   end
   local script, trouble = Fs.absolute(program)
@@ -2706,7 +2708,7 @@ function Grader.run(argv: {string}, program: string): integer
   if here == nil then
     local said = program .. ": expected to run as .../eval/check/grade.tl"
     if script == nil then said = tostring(trouble) end
-    local _, _ = Fs.put(Fs.stderr, "grade: " .. said .. "\n")
+    Log.new("grade"):complain(said)
     return 2
   end
   -- The steps run in other directories, and name the arena's files.

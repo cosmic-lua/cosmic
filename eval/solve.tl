@@ -12,6 +12,7 @@
 --- only.
 local Child = require("cosmic.child")
 local Flags = require("cosmic.flags")
+local Log = require("cosmic.log")
 local Signal = require("cosmic.signal")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -275,7 +276,7 @@ function Solve.status(result: Child.Result): integer
 end
 
 local function complain(message: string)
-  local _, _ = Fs.put(Fs.stderr, "solve: " .. message .. "\n")
+  Log.new("solve"):complain(message)
 end
 
 local function now(): string
@@ -317,9 +318,9 @@ function Solve.installed(): (string, Solve.Program) | (nil, string)
   -- returns an integer.
   local fd, otrouble = sys.open(resolved, sys.O_RDONLY)
   if fd == nil then return nil, resolved .. ": " .. otrouble end
-  local head, htrouble = Fs.take(fd, 256)
-  local _, _ = Fs.close(fd)
-  if head == nil then return nil, tostring(htrouble) end
+  local head, htrouble = sys.read(fd, 256)
+  local _, _ = sys.close(fd)
+  if head == nil then return nil, htrouble end
   local program, gtrouble = Solve.program(resolved, head, function(name: string): string?
     local found: string = name
     if name:sub(1, 1) ~= "/" then
@@ -338,7 +339,7 @@ function Solve.main(argv: {string}): integer
   local options, usage_trouble = Solve.parse(argv)
   if options == nil then
     complain(usage_trouble)
-    local _, _ = Fs.put(Fs.stderr, USAGE .. "\n")
+    complain(USAGE)
     return 2
   end
   local arena, atrouble = Fs.absolute(options.arena)
@@ -404,7 +405,7 @@ function Solve.main(argv: {string}): integer
     policy = policy,
   })
   for _, out in ipairs(outputs) do
-    local _, _ = Fs.close(out)
+    local _, _ = sys.close(out)
   end
   local status: integer
   if result ~= nil then

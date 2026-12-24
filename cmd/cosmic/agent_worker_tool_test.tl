@@ -33,7 +33,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "/bin/sh", letters = "
 --- past its bound (ci/flaky-tests.md, 2026-11-25), and only these lines can say in which step.
 local STEP_START = Clock.monotonic_ns()
 local function step(what: string)
-  local _, _ = Fs.put(Fs.stderr, "step " .. tostring((Clock.monotonic_ns() - STEP_START) // 1000000) .. " ms: " ..
+  local _, _ = Fs.stderr:write("step " .. tostring((Clock.monotonic_ns() - STEP_START) // 1000000) .. " ms: " ..
       what .. "\n")
 end
 
@@ -268,7 +268,7 @@ local function test_an_answer_holds_any_bytes_and_a_large_value_and_the_snippet_
   local split = run(w, "print(string.rep(\"a\", 16383) .. \"\u{e9}\" .. string.rep(\"b\", 70000))\n")
   local split_out = tostring(split["output"])
   assert(split_out:sub(16383, 16384) == "a\n" and split_out:find("\u{FFFD}", 1, true) == nil, split_out:sub(16380, 16420))
-  local Fs_take = "local Fs = require(\"cosmic.fs\")\nlocal got, _ = Fs.take(Fs.stdin, 100)\nreturn got == \"\"\n"
+  local Fs_take = "local Fs = require(\"cosmic.fs\")\nlocal got, _ = Fs.stdin:read(100)\nreturn got == false\n"
   local read = run(w, Fs_take, 10)
   assert(read["ok"] == true and read["value"] == true, shown(read))
   assert(w.started == 1, "one worker answered all")

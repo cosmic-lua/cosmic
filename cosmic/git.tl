@@ -2158,6 +2158,7 @@ local function take_lock(c: Config, path: string, data: string): (string) | (nil
     end
     return nil, Failure.system(errno, lock)
   end
+  local file = Fs.from_fd(fd)
   local function share(): (true) | (nil, Failure)
     local st, _, st_errno = sys.fstat(fd)
     if st == nil then return nil, Failure.system(st_errno, lock) end
@@ -2167,10 +2168,10 @@ local function take_lock(c: Config, path: string, data: string): (string) | (nil
       local set, _, set_errno = sys.fchmod(fd, mode)
       if not set then return nil, Failure.system(set_errno, lock) end
     end
-    return Fs.put(fd, data)
+    return file:write(data)
   end
   local ok, trouble = share()
-  local closed, ctrouble = Fs.close(fd)
+  local closed, ctrouble = file:close()
   if not ok then
     local _, _ = Fs.remove(lock)
     return nil, trouble
@@ -2669,7 +2670,7 @@ local function remote_exchange(r: Remote, path: string, most: integer, body?: st
     if got > most then return refuse(target .. " sent more than " .. size_text(most)) end
     local fd = staged
     if fd ~= nil then
-      local wrote, wtrouble = Fs.put(fd, chunk)
+      local wrote, wtrouble = Fs.from_fd(fd):write(chunk)
       if not wrote then return nil, Failure.within(wtrouble, "git: a fetch's reply") end
     else
       parts[#parts + 1] = chunk
@@ -2865,8 +2866,9 @@ local function write_entry(d: Fs.Dir, name: string, mode: string, data: string):
     local fd, _, errno = sys.openat(d.fd, name, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
       if mode == "100755" then DIR_MODE else FILE_MODE end)
     if fd == nil then return nil, Failure.system(errno, d.path .. "/" .. name) end
-    local wrote, wtrouble = Fs.put(fd, data)
-    local closed, ctrouble = Fs.close(fd)
+    local file = Fs.from_fd(fd)
+    local wrote, wtrouble = file:write(data)
+    local closed, ctrouble = file:close()
     if wrote and closed then return true end
     local _, _ = d:remove(name)
     return nil, Failure.within(if not wrote then wtrouble else ctrouble! end, d.path .. "/" .. name)
@@ -4117,8 +4119,9 @@ local class Repository is Git.Repo
     -- Only stat data changes, which no extension kept holds.
     local kept = extension("TREE", index.cache_tree) .. extension("REUC", index.resolve_undo) ..
       extension("UNTR", index.untracked_cache)
-    local ok, _ = Fs.put(fd, index_bytes(entries, smudged, index.version, kept))
-    local closed, _ = Fs.close(fd)
+    local file = Fs.from_fd(fd)
+    local ok, _ = file:write(index_bytes(entries, smudged, index.version, kept))
+    local closed, _ = file:close()
     if ok and closed then
       local _, _ = commit_lock(lock)
     else
@@ -4593,8 +4596,9 @@ local class Repository is Git.Repo
       extension("UNTR", if same_paths then index.untracked_cache else nil end)
     local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
     if fd == nil then return nil, Failure.system(errno, lock) end
-    local ok, wtrouble = Fs.put(fd, index_bytes(entries, smudged, index.version, kept))
-    local closed, ctrouble = Fs.close(fd)
+    local file = Fs.from_fd(fd)
+    local ok, wtrouble = file:write(index_bytes(entries, smudged, index.version, kept))
+    local closed, ctrouble = file:close()
     if not ok then return nil, wtrouble end
     if not closed then return nil, ctrouble end
     return true

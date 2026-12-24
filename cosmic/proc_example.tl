@@ -16,7 +16,7 @@ local Example = {} -- checked: literal_needs_type
 --- Colour and progress lines are for a person at a terminal: when
 --- standard output is a pipe or a file, write plain lines instead.
 function Example.tty()
-  if Proc.tty(Fs.stdout) then
+  if Proc.tty(Fs.stdout.fd) then
     print("\27[1mbold, for a terminal\27[0m")
   else
     print("plain, for a pipe or a file")

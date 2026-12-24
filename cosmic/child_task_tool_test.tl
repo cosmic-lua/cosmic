@@ -180,7 +180,7 @@ local function test_a_wait_in_a_task_is_woken_by_its_exit_watch()
     -- Not grouped: a grouped start makes an adopting process, whose waits
     -- wake every second to reap orphans, and so look.
     local h <close> = assert(module.start(lua(
-      'local Fs = require("cosmic.fs") while assert(Fs.take(0, 4096)) ~= "" do end',
+      'local Fs = require("cosmic.fs") while Fs.stdin:read(4096)! ~= false do end',
       { timeout_ns = Child.FOREVER, stdin = "stream", process_group = false })))
     local exited = assert(exit_watch(h.pid))
     local waiter = Poll.spawn(function()
@@ -227,7 +227,7 @@ local function test_every_child_started_here_has_an_exit_watch()
   Poll.run(function()
     for _ = 1, 3 do
       local h <close> = assert(module.start(lua(
-        'local Fs = require("cosmic.fs") while assert(Fs.take(0, 4096)) ~= "" do end',
+        'local Fs = require("cosmic.fs") while Fs.stdin:read(4096)! ~= false do end',
         { timeout_ns = Child.FOREVER, stdin = "stream", process_group = false })))
       assert(assert(h.stdin_stream):close())
       assert(assert(h:wait()).ok)
@@ -523,8 +523,8 @@ local function test_streams_in_a_task_let_the_others_run()
     local input = string.rep("0123456789", 20000)
     local ticks = ticking(function()
       local h <close> = assert(module.start(lua(
-        'local Fs = require("cosmic.fs") assert(Fs.put(1, "a")) ' .. sleep(200) ..
-          'assert(Fs.put(1, "b"))', { timeout_ns = Child.FOREVER, stdout = "stream" })))
+        'local Fs = require("cosmic.fs") assert(Fs.stdout:write("a")) ' .. sleep(200) ..
+          'assert(Fs.stdout:write("b"))', { timeout_ns = Child.FOREVER, stdout = "stream" })))
       local reader = assert(h.stdout_stream)
       while true do
         local chunk, why = reader:read()
@@ -537,8 +537,8 @@ local function test_streams_in_a_task_let_the_others_run()
       assert(assert(h:wait()).ok)
       fed = assert(module.run(lua(
         'local Fs = require("cosmic.fs") ' .. sleep(100) ..
-          'while true do local s = assert(Fs.take(0, 65536)) if s == "" then break end ' ..
-          'assert(Fs.put(1, s)) end', { timeout_ns = Child.FOREVER, input = input, stdout = "capture" })))
+          'while true do local s = Fs.stdin:read(65536)! if s == false then break end ' ..
+          'assert(Fs.stdout:write(s)) end', { timeout_ns = Child.FOREVER, input = input, stdout = "capture" })))
     end)
     assert(table.concat(got) == "ab", table.concat(got, "|"))
     local echoed = assert(fed, "the child never answered")
@@ -643,9 +643,9 @@ local function test_a_write_whose_stream_closes_meanwhile_writes_nothing_else(tm
     end)
     assert(Clock.sleep(Clock.ms(50)))
     assert(stream:close())
-    local fd = assert(Fs.open_write(victim)):release()
+    local out = assert(Fs.open_write(victim))
     assert(writer:join(Clock.seconds(5)))
-    assert(Fs.close(fd))
+    assert(out:close())
   end)
   assert(wrote ~= true and tostring(why) == "child: the writer is closed", tostring(why))
   assert(assert(Fs.read(victim)) == "", "the write went on into another file")
