@@ -79,7 +79,7 @@ local WAITS <const> = [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 return function(): integer
-  assert(Fs.put(Fs.stdout, "up\n"))
+  assert(Fs.stdout:write("up\n"))
   assert(Clock.sleep(Clock.seconds(60)))
   return 0
 end

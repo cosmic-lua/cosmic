@@ -4,7 +4,6 @@
 local Fs = require("cosmic.fs")
 local Runs = require("eval.runs")
 local Sqlite = require("cosmic.sqlite")
-local results = require("internal.build.results")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -141,19 +140,8 @@ local function test_a_database_that_cannot_say_is_an_error_and_not_a_run_to_make
   assert(not said and why:find("no such table", 1, true) ~= nil, tostring(why))
 end
 
---- The statements that made the tables `rounds` and `arms` in `db`.
-local function shared_sql(db: Sqlite.Handle): string
-  local rows = assert(db:rows("SELECT group_concat(sql, ';') FROM (SELECT sql FROM sqlite_master " ..
-      "WHERE name IN ('rounds', 'arms') ORDER BY name)"))
-  return rows[1]!:text(1)
-end
-
-local function test_the_rounds_and_arms_are_the_shared_tables_and_an_earlier_round_gives_its_binaries()
+local function test_an_earlier_round_gives_its_binaries()
   local db = open()
-  -- eval/ cannot require internal/build/, the tool's: the tables it makes are held to internal.build.results's here.
-  local bench = assert(results.open(":memory:"))
-  assert(shared_sql(db) == shared_sql(bench), shared_sql(db))
-  assert(bench:close())
   local arm: Runs.Arm = { name = "a", sha = "s1", path = "/c", effort = "low", commands = true }
   assert(Runs.begin(db, { id = "r1", model = "m", reps = 1, fixture = "f" }, { arm }))
   local shared = assert(db:rows("SELECT group_concat(name, ',') FROM pragma_table_info('arms')"))

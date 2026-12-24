@@ -84,12 +84,12 @@ end
 --- The status `work` returns and what it writes to [`Fs.stderr`], kept beside `build_directory`.
 local function capturing(build_directory: string, work: function(): integer): integer, string
   local path = build_directory .. ".stderr"
-  local fd = assert(Fs.open_write(path)):release()
+  local out = assert(Fs.open_write(path))
   local real = Fs.stderr
-  Fs.stderr = fd -- checked: field_fixed
+  Fs.stderr = out -- checked: field_fixed
   local ok, code = pcall(work)
   Fs.stderr = real -- checked: field_fixed
-  assert(Fs.close(fd))
+  assert(out:close())
   assert(ok, tostring(code))
   return code as integer, (assert(Fs.read(path))) -- checked: cast_refused
 end

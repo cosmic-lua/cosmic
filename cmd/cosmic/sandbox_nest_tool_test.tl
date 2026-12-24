@@ -33,7 +33,7 @@ local function test_a_nesting_program_reads_and_writes_files_open_for_one_way_al
   local chunk = 'local Fs = require("cosmic.fs") local Proc = require("cosmic.proc") ' ..
     'local Stream = require("cosmic.stream") print("out") ' ..
     'local _, _ = Stream.copy(Stream.from_fd(0), Stream.to_fd(1)) ' ..
-    'local _, _ = Fs.put(Fs.stderr, "err\\n") Proc.exit(3)'
+    'local _, _ = Fs.stderr:write("err\\n") Proc.exit(3)'
   local started = Test.cosmic({ "sandbox", "--isolate", "file", "--cwd", "/", "--promise", "nest", "--grant", program .. ":rx",
     "--", program, "-e", chunk }, { cwd = tmp, stdin = in_fd, stdout = out_fd, stderr = err_fd,
       timeout_ns = Clock.seconds(60) })
@@ -98,7 +98,7 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local top = arg[1]!
 local moved = 0
-assert(Fs.put(Fs.stdout, "ready\n"))
+assert(Fs.stdout:write("ready\n"))
 while not assert(Fs.status(top .. "/../stop")).exists do
   for _, name in ipairs(assert(Fs.list(top))) do
     if name:find("^cosmic%-root%-") ~= nil then

@@ -116,7 +116,7 @@ local function test_an_exit_watch_is_readable_once_its_child_exits()
   Test.raises(function() local _, _ = process.exit_watch(0) end, "pid is out of range")
   local ends = assert(sys.pipe())
   local started = Test.cosmic({ "-e",
-    'local Fs = require("cosmic.fs") while assert(Fs.take(0, 4096)) ~= "" do end' })
+    'local Fs = require("cosmic.fs") while Fs.stdin:read(4096)! ~= false do end' })
   local pid = process.spawn({ path = assert(started.argv[1], "Test.cosmic puts the executable first"), argv = started.argv, environment = started.options.env,
     stdin = ends.reader, fds = TestSandboxFixture.spawn_fds(started) })
   local _, _ = sys.close(ends.reader)

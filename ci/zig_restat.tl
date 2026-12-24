@@ -30,6 +30,7 @@
 -- cache-same-contents-hit of cosmic-lua/zig, not yet sent upstream).
 
 local Child = require("cosmic.child")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -294,8 +295,8 @@ function ZigRestat.restat_command(_argv: {string}): integer
   local workspace = Env.all()["GITHUB_WORKSPACE"]
   local root = if workspace ~= nil and workspace ~= "" then workspace else "." end
   local command = ZigRestat.run(assert(Fs.absolute(root)), seed .. "/zig-cache", kept)
-  if command.out ~= "" then local _, _ = Fs.put(Fs.stdout, command.out) end
-  if command.err ~= "" then local _, _ = Fs.put(Fs.stderr, command.err) end
+  if command.out ~= "" then local _, _ = Descriptor.put(Descriptor.stdout, command.out) end
+  if command.err ~= "" then local _, _ = Descriptor.put(Descriptor.stderr, command.err) end
   return command.code
 end
 

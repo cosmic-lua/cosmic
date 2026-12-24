@@ -62,7 +62,7 @@ function Signer.handle(request: Server.Request, base: string, word: string, env:
   if request.path:match("^/v1/") == nil then return refused(404, "no such path") end
   local signs, unsigned = Credential.signed(env, env["ANTHROPIC_API_KEY"] or "")
   if signs == nil then
-    local _, _ = Fs.put(Fs.stderr, "eval/signer: " .. unsigned .. "\n")
+    local _, _ = Fs.stderr:write("eval/signer: " .. unsigned .. "\n")
     return refused(500, "no credential")
   end
   local headers = passed_on(request.headers)
@@ -80,7 +80,7 @@ function Signer.handle(request: Server.Request, base: string, word: string, env:
     body = if has_body then request.body else nil end, body_length = if has_body then request.length else nil end,
     timeout_ns = REPLY_NS, low_speed_bytes = 0 })
   if answer == nil then
-    local _, _ = Fs.put(Fs.stderr, "eval/signer: " .. tostring(why) .. "\n")
+    local _, _ = Fs.stderr:write("eval/signer: " .. tostring(why) .. "\n")
     return refused(502, "the API could not be reached")
   end
   return { status = answer.status, headers = passed_on(answer.headers), body = answer }
@@ -120,12 +120,12 @@ end
 function Signer.main(argv: {string}): integer
   local command = if argv[1] == "--" then { table.unpack(argv, 2) } else argv end
   if #command == 0 then
-    local _, _ = Fs.put(Fs.stderr, "usage: bin/cosmic eval/signer.tl -- COMMAND [ARG...]\n")
+    local _, _ = Fs.stderr:write("usage: bin/cosmic eval/signer.tl -- COMMAND [ARG...]\n")
     return 2
   end
   local status, why = Signer.run(command, Env.all(), API)
   if status == nil then
-    local _, _ = Fs.put(Fs.stderr, "eval/signer: " .. tostring(why) .. "\n")
+    local _, _ = Fs.stderr:write("eval/signer: " .. tostring(why) .. "\n")
     return 1
   end
   return status
