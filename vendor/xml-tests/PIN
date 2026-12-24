@@ -1,0 +1,9 @@
+version 3.0.0
+url https://registry.npmjs.org/@xml-conformance-suite/test-data/-/test-data-3.0.0.tgz
+sha256 27ee6fa17e4371147756d8f4d3c1463b0bfcd4ace6cd3680ee4ced2c02889795
+strip package/build/dist/xmlconf/
+keep eduni/namespaces/xmlconf.xml
+keep eduni/namespaces/1.0/*.xml
+kind test
+license LicenseRef-Freely-Redistributable
+notice eduni/namespaces/xmlconf.xml
