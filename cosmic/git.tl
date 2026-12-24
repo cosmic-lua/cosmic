@@ -1134,10 +1134,22 @@ local KNOWN_EXTENSIONS: {string:boolean} = {
 -- ignore rules
 ------------------------------------------------------------------
 
+--- At most `most` bytes of the file at `path`, a link followed: nil where no regular file is there or it cannot be read.
+--- A worktree holds what others put there: a FIFO is not waited for, as [`Fs.read`] would.
+local function file_text(path: string, most: integer): string?
+  local real, _ = sys.realpath(path)
+  if real == nil then return nil end
+  local dir, _ = Fs.dir(Fs.dirname(real))
+  if dir == nil then return nil end
+  local text, _ = dir:read(Fs.basename(real), most)
+  dir:close()
+  return text
+end
+
 --- The text of the small file at `path` that a repository keeps one line in, with no space at its end: nil for one
 --- that cannot be read, that is empty, or that is longer than a path or a ref with its words can be.
 local function small_line(path: string): string?
-  local text, _ = Fs.read(path, 8193)
+  local text = file_text(path, 8193)
   if text == nil or #text > 8192 then return nil end
   return text:match("^.*%S")
 end
@@ -1160,7 +1172,7 @@ end
 
 --- What the packed-refs file in `common` gives the ref `ref`, or nil.
 local function packed_oid(common: string, ref: string): string?
-  local packed, _ = Fs.read(common .. "/packed-refs", MAX_OBJECT + 1)
+  local packed = file_text(common .. "/packed-refs", MAX_OBJECT + 1)
   if packed == nil or #packed > MAX_OBJECT then return nil end
   for line in packed:gmatch("[^\n]+") do
     local oid, name = line:match("^(%x+) (.+)$")
@@ -6549,10 +6561,14 @@ local class Repository is Git.Repo
         dir = Fs.dirname(dir)
       end
     end
+    -- Those of them that keep a tracked file.
+    local staying_dirs: mut {string:boolean} = {}
     for path in pairs(old) do
+      local stays = going[path] == nil
       local dir = Fs.dirname(path)
       while dir ~= "." and dir ~= "" and dir ~= "/" do
         tracked_dirs[dir] = true
+        if stays then staying_dirs[dir] = true end
         dir = Fs.dirname(dir)
       end
     end
@@ -6679,16 +6695,9 @@ local class Repository is Git.Repo
           -- system, and a directory of tracked files that all go.
           if old[prefix] ~= nil or (fold and going_folded[prefix:lower()] == true) then break end
           if seen.is_dir and tracked_dirs[prefix] == true and untracked_dirs[prefix] == nil then
-            local stays = false
-            for p in pairs(old) do
-              if p:sub(1, #prefix + 1) == prefix .. "/" and going[p] == nil then
-                stays = true
-                break
-              end
-            end
             -- An ignored file left there would stop the directory's
             -- removal, and so the write, after the first change.
-            if not stays then
+            if staying_dirs[prefix] == nil then
               local left, ltrouble = self:left_in(prefix, going_keys, going_dirs, fold)
               if left == nil then return nil, ltrouble end
               if left ~= false then
@@ -7180,12 +7189,18 @@ local class Repository is Git.Repo
         end
         return counts, n
       end
-      local fresh_lines: mut {{string:integer}} = {}
+      -- The files of `fresh` that hold each line, each followed by how often: a pair costs the lines both hold.
+      local holders: mut {string:mut {integer}} = {}
       local fresh_counts: mut {integer} = {}
       for i, path in ipairs(fresh) do
         local counts, n = lines_of(side[path]!.oid)
         if counts == nil then return nil, n end
-        fresh_lines[i] = counts
+        for line, k in pairs(counts) do
+          local held: mut {integer} = holders[line] or {}
+          held[#held + 1] = i
+          held[#held + 1] = k
+          holders[line] = held
+        end
         fresh_counts[i] = n
       end
       -- Every pair at least half alike, as git scores them (the lines
@@ -7195,17 +7210,20 @@ local class Repository is Git.Repo
         if base[path]!.mode ~= "120000" and base[path]!.oid ~= EMPTY_BLOB then
           local counts, n = lines_of(base[path]!.oid)
           if counts == nil then return nil, n end
-          for i = 1, #fresh do
-            local m = fresh_counts[i]!
-            if n > 0 and m > 0 then
-              local shared = 0
-              for line, k in pairs(counts) do
-                shared = shared + math.min(k, fresh_lines[i]![line] or 0)
+          local shared: mut {integer:integer} = {}
+          for line, k in pairs(counts) do
+            local held = holders[line]
+            if held ~= nil then
+              for at = 1, #held, 2 do
+                local i = held[at]!
+                shared[i] = (shared[i] or 0) + math.min(k, held[at + 1]!)
               end
-              local score = shared / math.max(n, m)
-              if score >= 0.5 then
-                pairs_found[#pairs_found + 1] = { from = path, to = fresh[i]!, score = score }
-              end
+            end
+          end
+          for i, both in pairs(shared) do
+            local score = both / math.max(n, fresh_counts[i]!)
+            if score >= 0.5 then
+              pairs_found[#pairs_found + 1] = { from = path, to = fresh[i]!, score = score }
             end
           end
         end
@@ -7825,6 +7843,7 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
     if head == nil and (herrno == sys.ENOENT or herrno == sys.ENOTDIR) then return false end
     return dot_git
   end
+  if st.kind ~= "file" then return refuse("neither a directory nor a file", dot_git) end
   local text, trouble = Fs.read(dot_git)
   if text == nil then return nil, trouble end
   local target = text:match("^gitdir: (.-)%s*$")
