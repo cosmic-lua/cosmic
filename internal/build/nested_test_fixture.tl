@@ -37,9 +37,6 @@ end
 
 --- Runs `cosmic test` with `words` after it as `opts` says, and returns how it ended and what it said. A run that
 --- could not be started or supervised raises, saying why.
---- @param words the words after `test`
---- @param opts where and how it runs
---- @return its end and its output
 function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Options): nested_test_fixture.Ran
   local env: mut {string:string} = {}
   if opts.env ~= nil then

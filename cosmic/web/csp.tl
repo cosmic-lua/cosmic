@@ -24,7 +24,6 @@ local DIRECTIVE <const> = "^[a-z][a-z0-9-]*$"
 --- and connections and nothing else: no inline script or style, no plugins,
 --- no `<base>`, forms only to this origin, never framed. Put `{nonce}` in
 --- `script-src` to allow the layout's inline scripts.
---- @return Csp.Policy The policy
 function Csp.htmx_default(): Csp.Policy
   return { directives = {
     ["default-src"] = { "'self'" },
@@ -42,10 +41,8 @@ end
 
 --- The policy as a header value: directives in name order, each name then
 --- its sources, joined by "; ". Raises for a name or source that could
---- end its directive, and for a "{nonce}" source with no `nonce`.
---- @param p Csp.Policy The policy
---- @param nonce string | nil The request's nonce, base64url
---- @return string The header value
+--- end its directive, and for a "{nonce}" source with no `nonce`. `nonce`
+--- is the request's nonce, base64url.
 function Csp.format(p: Csp.Policy, nonce?: string): string
   local names: mut {string} = {}
   for name in pairs(p.directives) do

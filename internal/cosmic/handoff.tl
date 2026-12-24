@@ -41,12 +41,10 @@ end
 
 --- Makes a pair of connected sockets and sends one end over `channel`,
 --- waiting for a full one until `deadline`; both ends are closed where it
---- is not sent. In a task of [`Poll.run`].
---- @param channel integer The unix stream socket to send over, nonblocking
---- @param deadline integer When to give up, on [`Clock.monotonic_ns`]
---- @param stopped? function(): boolean Whether to give up now, asked after each wait
---- @return Handoff.Passed|nil Both ends
---- @return string Why there are none, "" otherwise
+--- is not sent. In a task of [`Poll.run`]. `channel` is the unix stream socket to
+--- send over, nonblocking. `deadline` is when to give up, on [`Clock.monotonic_ns`].
+--- `stopped` is whether to give up now, asked after each wait. Returns both ends, or
+--- nil and why there are none, "" otherwise.
 function Handoff.pass(channel: integer, deadline: integer, stopped?: function(): boolean): Handoff.Passed?, string
   local pair, pair_why = raw.pair()
   if pair == nil then return nil, "a socket pair: " .. pair_why end

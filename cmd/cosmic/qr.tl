@@ -188,8 +188,8 @@ end
 --- SVG, or writes it to a file, or with `read` prints the text of a code drawn,
 --- and returns the exit code: 0 ok, 1 a text too large or a drawing it
 --- cannot read, 2 a command line it refuses, 5 an input or a write it could not use.
---- @param argv the command line, `qr` at slot 1
---- @param io where text is read and written; the process's own when nil
+--- `argv` is the command line, `qr` at slot 1. `io` is where text is read and
+--- written; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("qr", Verb, argv, function(read: verb_spec.Read): integer

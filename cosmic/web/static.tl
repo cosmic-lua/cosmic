@@ -282,9 +282,8 @@ local function answer(req: Types.Request, asset: Assets.Asset, control: string, 
 end
 
 --- A handler serving `opts.source`. Mount it, which strips its prefix
---- from the path it sees: [`StaticFiles.mount`] does.
---- @param opts Options | nil Where the files come from and how they are cached
---- @return Types.Handler The handler
+--- from the path it sees: [`StaticFiles.mount`] does. `opts` is where the
+--- files come from and how they are cached.
 function StaticFiles.handler(opts?: StaticFiles.Options): Types.Handler
   local o: StaticFiles.Options = opts or {}
   local source = o.source or Assets.default()
@@ -363,11 +362,7 @@ end
 --- hidden file, or one past
 --- 16 MiB, a 404 through the app's error page ([`Response.abort`]). The
 --- file is read whole, and read and hashed again only once its size or
---- time changes.
---- @param req Types.Request The request
---- @param path string The file
---- @param opts FileOptions | nil Its Cache-Control and more headers
---- @return Types.Response The response
+--- time changes. `opts` is its Cache-Control and more headers.
 function StaticFiles.file(req: Types.Request, path: string, opts?: StaticFiles.FileOptions): Types.Response
   local o: StaticFiles.FileOptions = opts or {}
   if req.method ~= "GET" and req.method ~= "HEAD" then
@@ -398,9 +393,7 @@ end
 --- read from disk is hashed again when it changes, so a page rendered after
 --- an edit names the new content. Nil and a Failure for a path the source
 --- does not hold: a `href` to a typo is found when the page is made.
---- @param source Assets.Source Where the files come from
---- @param prefix string The mount's full prefix, "/static"
---- @param path string The asset's path, "css/app.css"
+--- `prefix` is the mount's full prefix, "/static".
 function StaticFiles.url(source: Assets.Source, prefix: string, path: string): (string) | (nil, Failure)
   local asset, why = source:get(path)
   if asset == nil then return nil, why end
@@ -422,10 +415,8 @@ end
 --- The route for `prefix` serving `opts.source`: [`Web.mount_handler`]
 --- over [`StaticFiles.handler`], named "static", whose `url_for` takes a
 --- `path` parameter and resolves to the fingerprinted URL
---- ([`StaticFiles.url`]).
---- @param prefix string The prefix, "/static"
---- @param opts Options | nil Where the files come from and how they are cached
---- @return Types.Route The mount
+--- ([`StaticFiles.url`]). `opts` is where the files come from and how they are
+--- cached.
 function StaticFiles.mount(prefix: string, opts?: StaticFiles.Options): Types.Route
   local source: Assets.Source = (opts and opts.source) or Assets.default()
   local o: StaticFiles.Options = {

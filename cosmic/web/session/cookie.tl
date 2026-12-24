@@ -50,8 +50,6 @@ local DEPTH <const> = Session.MAX_DEPTH + 1
 
 --- The store: see this module's description. Raises for no key, a key
 --- [`Secret.check`] refuses, or more than five.
---- @param opts SessionCookie.Options The keys
---- @return Session.Store The store
 function SessionCookie.store(opts: SessionCookie.Options): Session.Store
   local supplied = opts.keys
   if #supplied < 1 or #supplied > 5 then

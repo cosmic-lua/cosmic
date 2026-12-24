@@ -159,12 +159,13 @@ function Rewrite.fixed<R>(text: string, check: function(text: string): R, edits_
   return { text = now, made = made, checked = result }
 end
 
---- What `made` changed in the file `file`, a line for each: `file:y:x: code: `was` -> `now``.
+--- What `made` changed in the file `file`, a line for each: `file:y:x: code: `was` -> `now``, with a space for each line break.
 function Rewrite.told(file: string, made: {Rewrite.Made}): {string}
   local out: mut {string} = {}
   for _, m in ipairs(made) do
-    out[#out + 1] = file .. ":" .. tostring(m.y) .. ":" .. tostring(m.x) .. ": " .. m.code .. ": `" .. m.was .. "` -> `" ..
-      m.now .. "`"
+    local was, now = m.was:gsub("\n%s*", " "), m.now:gsub("\n%s*", " ")
+    out[#out + 1] = file .. ":" .. tostring(m.y) .. ":" .. tostring(m.x) .. ": " .. m.code .. ": `" .. was .. "` -> `" ..
+      now .. "`"
   end
   return out
 end

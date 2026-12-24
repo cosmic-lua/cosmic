@@ -156,6 +156,8 @@ COSMIC_SYSCALL(open, 3);
 /*
  * --- Creates a fresh file beside `path`, exclusively, and returns its open
  * --- descriptor and name. The requested mode has ordinary umask semantics.
+ * --- The name is that of `path` and `.writing.<pid>.<n>`, or that ending
+ * --- alone where the file system takes no name so long.
  * ---@param path string the destination the temporary file will neighbor
  * ---@param mode? integer the creation mode, default 0o644
  * ---@return TemporaryFile|nil file the created file, or nil on failure

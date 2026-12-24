@@ -63,11 +63,10 @@ local function unread_as_option(path: string): string
 end
 
 --- The tree a command line's verb runs in and its command line for it,
---- or nil when it runs where it was started.
---- @param argv the command line, the verb at slot 1
---- @param options the verb's options, as [`cmd.cosmic.cli`] names them in `verbs`
---- @param home the home directory, or nil for none, where the climb ends
---- @param named `COSMIC_TREE`, or nil: the root, `.` for the working directory
+--- or nil when it runs where it was started. `argv` is the command line, the verb
+--- at slot 1. `options` is the verb's options, as [`cmd.cosmic.cli`] names them
+--- in `verbs`. `home` is the home directory, or nil for none, where the climb
+--- ends. `named`: `COSMIC_TREE`, or nil: the root, `.` for the working directory.
 function tree_root.move(argv: {string},
                         options: {string:boolean | Flags.Option}, home: string?,
                         named?: string): tree_root.Answer

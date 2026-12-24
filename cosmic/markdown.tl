@@ -782,18 +782,14 @@ end
 ---
 --- Each block ends with a newline. Nothing in `text` can add an element,
 --- an attribute or a script the dialect does not make (see the module's
---- text). The work is linear in `#text`.
---- @param text string Markdown, UTF-8
---- @return Html.SafeHtml The markup
+--- text). The work is linear in `#text`. `text`: Markdown, UTF-8.
 function Markdown.html(text: string): Html.SafeHtml
   return Html.trust(Walk.blocks(lines_of(text), 0, false, { left = MAX_PADDING }))
 end
 
 --- `text` as inline HTML alone, with no `<p>` and no block: for a title, a
 --- label or one line of a table. A `#` or a `>` at its start is text.
---- Line breaks in `text` stay line breaks.
---- @param text string Markdown, UTF-8
---- @return Html.SafeHtml The markup
+--- Line breaks in `text` stay line breaks. `text`: Markdown, UTF-8.
 function Markdown.inline(text: string): Html.SafeHtml
   return Html.trust(inline(trim(cleaned(text)), false, 0))
 end

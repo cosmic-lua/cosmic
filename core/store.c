@@ -20,6 +20,7 @@
 #include "check.h"
 #include "cipher.h"
 #include "fail.h"
+#include "fields.h"
 #include "lauxlib.h"
 #include "compress.h"
 #include "coverage.h"
@@ -286,6 +287,7 @@ static const struct raw_value {
   {"internal.cosmic.text", cosmic_open_text, 1},
   {"internal.cosmic.csv", cosmic_open_csv, 1},
   {"internal.cosmic.chunks", cosmic_open_chunks, 1},
+  {"internal.cosmic.fields", cosmic_open_fields, 1},
   {"internal.cosmic.image", cosmic_open_image, 1},
   {"internal.cosmic.delta", cosmic_open_delta, 1},
   {"internal.cosmic.hpack", cosmic_open_hpack, 1},

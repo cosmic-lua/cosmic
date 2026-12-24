@@ -446,6 +446,12 @@ local function spec_error(field: string, wanted: string): never
   error("http: spec." .. field .. " must be " .. wanted, 4)
 end
 
+--- `v` as a table, or nil when it is none.
+local function table_of(v: any): {any: any}? -- declared: key_type
+  if v is {any: any} then return v end -- declared: key_type
+  return nil
+end
+
 --- Raises, naming the field, where `spec` is no [`Server.ServeSpec`]; an
 --- address [`Net.serve`] checks itself. Raises in a task too, where no
 --- server can run. `serving` where it is
@@ -486,13 +492,15 @@ local function checked_spec(spec: any, serving: boolean)
     end
   end
   local listeners = spec.listeners -- checked: any_use
-  if not (listeners == nil and (listening or serving)) and (not listeners is {any} or (#listeners == 0 and not listening)) then
+  local listed = table_of(listeners)
+  if not (listeners == nil and (listening or serving)) and (listed == nil or (#listed == 0 and not listening)) then
     spec_error("listeners", "a list of one address or more, where `listening` gives none")
   end
   if type(spec.handle) ~= "function" then spec_error("handle", "a function of a request") end -- checked: any_use
-  local limits = spec.limits -- checked: any_use
-  if limits ~= nil then
-    if not limits is {any: any} then -- declared: key_type
+  local given = spec.limits -- checked: any_use
+  if given ~= nil then
+    local limits = table_of(given)
+    if limits == nil then
       spec_error("limits", "a table")
     else
       for key, value in pairs(limits) do
@@ -667,9 +675,10 @@ local function reply_trouble(reply: any): (true) | (nil, Failure)
   if not (status is integer and (status == 101 or status >= 200) and status <= 999) then
     return nil, Failure.new("the reply's status must be an integer from 200 to 999, or 101 with upgrade")
   end
-  local headers = reply.headers -- checked: any_use
-  if headers ~= nil then
-    if not headers is {any: any} then -- declared: key_type
+  local given = reply.headers -- checked: any_use
+  if given ~= nil then
+    local headers = table_of(given)
+    if headers == nil then
       return nil, Failure.new("the reply's headers must be a table")
     end
     for name, value in pairs(headers) do
@@ -696,8 +705,9 @@ local function reply_trouble(reply: any): (true) | (nil, Failure)
     end
   end
   local body = reply.body -- checked: any_use
+  local reader = table_of(body)
   if body ~= nil and not body is string and
-      not (body is {any: any} and type(body.read) == "function" and type(body.close) == "function") then -- declared: key_type
+      not (reader ~= nil and type(reader.read) == "function" and type(reader.close) == "function") then
     return nil, Failure.new("the reply's body must be nil, a string or a Stream.Reader")
   end
   local length, close = reply.length, reply.close -- checked: any_use*2
@@ -761,9 +771,8 @@ end
 ---     assert(Server.check({ status = 200, body = "hi" }))
 ---     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
 ---     assert(not ok and tostring(why):find("Content-Length", 1, true) ~= nil)
---- @param reply Server.Reply The handler's result
---- @param method string | nil The request's method
---- @return true | false True, or nil and a Failure saying why it cannot be sent
+---
+--- Returns true, or nil and a Failure saying why it cannot be sent.
 function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Failure)
   local checked, trouble = checked_reply(reply, method)
   if checked == nil then return nil, trouble end
@@ -772,8 +781,6 @@ end
 
 --- The reason phrase of `status` as the server writes it ("Not Found"),
 --- or "" for a status it does not name.
---- @param status integer An HTTP status
---- @return string Its phrase
 function Server.reason(status: integer): string
   return wire.reason(status)
 end
@@ -808,9 +815,7 @@ local CODINGS <const>: {string} = { "zstd", "gzip" }
 --- client naming `identity` with a weight above every coding's is
 --- given "identity"; one that leaves it unnamed is given a
 --- coding it accepts before it. An empty header accepts identity alone.
---- @param header string | nil The request's Accept-Encoding
---- @param offered {string} | nil The codings the caller can write
---- @return string | nil The coding, "identity", or nil for none
+--- `offered` is the codings the caller can write.
 function Server.encoding(header: string?, offered?: {string}): string?
   local choices = offered or CODINGS
   if header == nil then return "identity" end
@@ -1803,9 +1808,9 @@ end
 ---       assert(got.body == "hi")
 ---     end))
 ---     assert(#said == 0)
---- @param spec the server, as [`Server.serve`] takes it but for those three fields
---- @param fn what runs, in a task of the server's run, once it listens
---- @return what the server passed to `on_error`, in order; nil and a failure where it could not serve
+---
+--- `spec` is the server, as [`Server.serve`] takes it but for those three fields. Returns what the server passed to
+--- `on_error`, in order; nil and a failure where it could not serve.
 function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Address)): ({string}) | (nil, Failure)
   checked_spec(spec, true)
   local troubles: mut {string} = {}

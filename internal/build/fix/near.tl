@@ -185,8 +185,6 @@ end
 
 --- The index of `known`, made once to hand [`near.notes`] for each of
 --- many modules compared with the same library.
---- @param known {near.Known} The library's symbols
---- @return near.Index
 function near.index(known: {near.Known}): near.Index
   local named: mut {string: integer} = {}
   local named_in: mut {string: mut {string: integer}} = {}

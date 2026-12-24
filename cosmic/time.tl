@@ -343,8 +343,8 @@ end
 --- is not. It reads back what [`Time.fraction_text`] writes of a nonzero `ns` given no `digits`.
 ---
 ---     Time.fraction_ns("5") -- 500000000
---- @param digits string The digits after a decimal point
---- @return integer | nil The nanoseconds, 0 to 999999999
+---
+--- `digits` are the digits after a decimal point.
 function Time.fraction_ns(digits: string): integer?
   if #digits < 1 or #digits > 9 or digits:find("[^0-9]") ~= nil then return nil end
   return fraction_ns(digits)
@@ -366,9 +366,6 @@ end
 ---
 ---     Time.fraction_text(500000000)    -- "5"
 ---     Time.fraction_text(500000000, 3) -- "500"
---- @param ns integer Nanoseconds past a second
---- @param digits integer | nil How many digits to write
---- @return string The digits
 function Time.fraction_text(ns: integer, digits?: integer): string
   if ns < 0 or ns >= NS then
     error("time: fraction_text takes 0 to 999999999 nanoseconds, not " .. tostring(ns), 2)
@@ -1181,12 +1178,11 @@ end
 --- read, so a name gives the same rules on every host, whatever tz
 --- release it has or whether it has one at all. Nil and a [`Failure`] when
 --- `name` is no zone name (absolute, with a `..` part, or with a
---- character other than letters, digits and `_+-./`) or the binary
---- carries no such zone. An empty `name` raises. A zone is read once a
+--- character other than letters, digits and `_+-./`), when it is empty, or when the binary
+--- carries no such zone. A zone is read once a
 --- process and the same [`Zone`] returned from then on, and a name found
 --- to be no zone is not looked for again.
 function Time.zone(name: string): (Time.Zone) | (nil, Failure)
-  if name == "" then error("time: the zone name is empty", 2) end
   local zone, why = zone_of(name)
   if zone == nil then return nil, Failure.new("time: " .. why) end
   return zone
@@ -1440,10 +1436,6 @@ end
 --- `Time.instant(-2, 500000000)`. Raises for an `ns` outside 0 to 999999999.
 ---
 ---     print(Time.instant(1700000000, 500000000)!) -- 1700000000500000000
---- @param s integer Whole seconds since 1970
---- @param ns integer Nanoseconds past them
---- @return integer | nil The nanoseconds since 1970
---- @return Failure | nil Why the moment is outside what an integer holds
 function Time.instant(s: integer, ns: integer): (integer) | (nil, Failure)
   if ns < 0 or ns >= NS then
     error("time: instant takes 0 to 999999999 nanoseconds past a second, not " .. tostring(ns), 2)
@@ -1453,7 +1445,7 @@ function Time.instant(s: integer, ns: integer): (integer) | (nil, Failure)
   return at
 end
 
---- The nanoseconds `c` names on the calendar of `zone`, UTC's by
+--- The nanoseconds `c`, written as a [`Time.Wall`], names on the calendar of `zone`, UTC's by
 --- default, or nil and a [`Failure`] naming which field is out of its range (month 13,
 --- February 30, hour 24), or that the moment is outside what an integer
 --- holds. Nothing is normalized: day 32 is refused,

@@ -132,12 +132,10 @@ end
 --- a later one, so a project's build is responsible for its own
 --- modules and the binary for the standard library. The project's own
 --- is left out where other code than this process's wrote it
---- ([`writer.other_code`]), as where it cannot be read.
---- @param store the store's databases, [`Store.databases()`] unless the
---- caller hands it others, as a test of databases of its own does
---- @param at the project's directory, the working directory when nil
---- @param known what the caller knows of the project, which `at` is then
----   not read for
+--- ([`writer.other_code`]), as where it cannot be read. `store` is the store's databases,
+--- [`Store.databases()`] unless the caller hands it others, as a test of databases of its
+--- own does. `at` is the project's directory, the working directory when nil. `known` is
+--- what the caller knows of the project, which `at` is then not read for.
 function docs.databases(store?: {Sqlite.Handle}, at?: string, known?: docs.Known): docs.Sources
   local out: mut {Sqlite.Handle} = {}
   local public: mut {boolean} = {}
@@ -228,8 +226,8 @@ local function closed_in(db: Sqlite.Handle): {string: string}
 end
 
 --- [`Doc.view`] over `databases` as the tool asks it: with the tool's verbs for its commands and the modules of
---- a tree marked by who may require them ([`closed_in`]).
---- @param public which databases, by index, are public sources
+--- a tree marked by who may require them ([`closed_in`]). `public` is which databases, by index, are public
+--- sources.
 function docs.view(databases: {Sqlite.Handle}, public?: {boolean}): Doc.View?, string
   local view, trouble = Doc.view(databases, public)
   if view == nil then

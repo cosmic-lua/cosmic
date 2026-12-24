@@ -285,7 +285,7 @@ local function test_a_written_png_reads_back_the_same()
     local mixed = { width = width, height = height, rgba = noise(width * height * 4) }
     local opaque = { width = width, height = height, rgba = (mixed.rgba:gsub("(...).", "%1\255")) }
     for colour, image in pairs({ [6] = mixed, [2] = opaque }) do
-      for _, level in ipairs({ 0, 6, 9 }) do
+      for _, level in ipairs({ 1, 6, 9 }) do
         local bytes = assert(Image.encode(image, { level = level }))
         -- A picture with no transparency is written without an alpha.
         assert(bytes:byte(26) == colour)
@@ -328,7 +328,7 @@ local function test_pixels_that_are_not_an_image_raise()
     local _, _ = Image.encode({ width = 1, height = 1, rgba = "\0\0\0\0\0" })
   end))
   local dot = { width = 1, height = 1, rgba = "\0\0\0\0" }
-  assert(Test.raises(function() local _, _ = Image.encode(dot, { level = 11 }) end, "image: level must be 0 to 10"))
+  assert(Test.raises(function() local _, _ = Image.encode(dot, { level = 10 }) end, "image: level must be 1 to 9"))
   -- Sides whose product wraps to nothing.
   assert(Test.raises(function()
     local _, _ = Image.encode({ width = 1 << 32, height = 1 << 32, rgba = "" })

@@ -228,28 +228,57 @@ function Naming.owner(decl: Decl): string
   return if Naming.language(decl.module) and name:sub(1, 4) == "std." then name:sub(5) else name end
 end
 
---- The type that `e` was declared with, where it is a local, a field of a record or a class, or an element of a collection
---- reached from one, whatever a test says of it at this place. Nil for any other expression.
+--- The type that the declaration of `owner` gives its member `name`, or nil where it gives none or several.
+local function member_type(ctx: Ctx, owner: Type, name: string): Type?
+  local held = ctx.store:non_nil(owner)
+  if held.tag ~= "named" then return nil end
+  local index = members_index(ctx, held.decl, held.value)
+  local list = if index ~= nil then index.by_name[name] else nil end
+  local member = if list ~= nil and #list == 1 then list[1] else nil end
+  return if member ~= nil then put_in(ctx, held, member.type) else nil end
+end
+
+--- The type of the first value that the function `f` answers where it succeeds. Nil where `f` is generic, or answers values
+--- of several types.
+local function answered_type(f: Type?): Type?
+  if f == nil or f.tag ~= "fn" or #f.tparams > 0 then return nil end
+  local found: Type? = nil
+  for _, alt in ipairs(f.rets) do
+    local first = alt.items[1]
+    if first ~= nil and first.tag ~= "nil" then
+      if found ~= nil and found ~= first then return nil end
+      found = first
+    end
+  end
+  return found
+end
+
+--- The type that `e` was declared with, where it is a local, a field of a record or a class, an element of a collection or
+--- the first value of a call reached from one, whatever a test says of it at this place. Nil for any other expression, and
+--- for a call of a generic or an overloaded function.
 local function declared_type(ctx: Ctx, e: Ast.Node): Type?
   local at = peel(e)
   if at.kind == "Name" then
     local id = at.binding
     return if id ~= nil then ctx.vars[id] else nil end
+  elseif at.kind == "Call" then
+    local callee, only = peel(at.callee), at.args[1]
+    -- `e!` is `must(e)`: the value of `e`.
+    if callee.kind == "Name" and callee.binding == nil then
+      return if callee.text == "must" and only ~= nil then declared_type(ctx, only) else nil end
+    end
+    return answered_type(declared_type(ctx, callee))
+  elseif at.kind == "MethodCall" then
+    local receiver = declared_type(ctx, at.object)
+    return if receiver ~= nil then answered_type(member_type(ctx, receiver, at.name)) else nil end
   elseif at.kind ~= "Field" and at.kind ~= "Index" then
     return nil
   end
   local above = declared_type(ctx, at.object)
   if above == nil then return nil end
+  if at.kind == "Field" then return member_type(ctx, above, at.name) end
   local owner = ctx.store:non_nil(above)
-  if at.kind == "Index" then
-    return if owner.tag == "array" then owner.element elseif owner.tag == "map" then owner.value else nil end
-  elseif owner.tag ~= "named" then
-    return nil
-  end
-  local index = members_index(ctx, owner.decl, owner.value)
-  local held = if index ~= nil then index.by_name[at.name] else nil end
-  local member = if held ~= nil then held[1] else nil end
-  return if member ~= nil then put_in(ctx, owner, member.type) else nil end
+  return if owner.tag == "array" then owner.element elseif owner.tag == "map" then owner.value else nil end
 end
 
 --- The declarations that write the field `name` of `decl`, each with the type it gives it, added to `out`: `decl` itself where

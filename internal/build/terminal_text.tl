@@ -74,9 +74,9 @@ end
 --- and 0x7f -- as `\xHH`, so a name, a cell or a header never moves the
 --- terminal or starts a line of its own. Bytes from 0x80 on, valid UTF-8
 --- or not, pass through as they are unless `options.strict_utf8`.
---- `options` chooses the spellings of backslash, tab, newline and return.
---- @param text the text to make safe to print
---- @param options `named`, `keep_tab_newline` and `strict_utf8`; all off when nil
+--- `options` chooses the spellings of backslash, tab, newline and return. `text`
+--- is the text to make safe to print. `options`: `named`, `keep_tab_newline` and
+--- `strict_utf8`; all off when nil.
 function TerminalText.escape(text: string, options?: TerminalText.Options): string
   local named = options ~= nil and options.named == true
   local keep_tab_newline = options ~= nil and options.keep_tab_newline == true

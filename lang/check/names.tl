@@ -26,13 +26,16 @@ local record Names
 end
 
 --- Checks the arguments of a call that is not typed, with no type expected of them: a literal there
---- has none to be checked against.
-function Names.unchecked_arguments(ctx: Ctx, args: {Ast.Exp})
+--- has none to be checked against. Answers the type of the first, invalid where there is none.
+function Names.unchecked_arguments(ctx: Ctx, args: {Ast.Exp}): Type
+  local first: Type? = nil
   ctx.lenient = ctx.lenient + 1
   for _, a in ipairs(args) do
-    local _ = ctx.walk.expr(ctx, a, nil)
+    local t = ctx.walk.expr(ctx, a, nil)
+    first = first or t
   end
   ctx.lenient = ctx.lenient - 1
+  return first or ctx.invalid
 end
 
 --- The lists of values of an expression whose type is unknown: any number of `invalid`.

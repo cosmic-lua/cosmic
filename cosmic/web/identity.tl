@@ -105,8 +105,6 @@ Identity.OIDC = Request.key("oidc.identity")
 Identity.PASSKEY = Request.key("passkeys.identity")
 
 --- Who `req` comes from, by each way there is.
---- @param req Types.Request The request
---- @return Identity.Who Who it comes from
 function Identity.who(req: Types.Request): Identity.Who
   return {
     tailnet = req:get(Identity.TAILNET),

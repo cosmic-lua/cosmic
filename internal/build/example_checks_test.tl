@@ -6,7 +6,9 @@
 -- worker's hold by the checker's [`Store.source`].
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
+local build_schema = require("internal.build.schema")
 local check_memo = require("internal.build.check_memo")
+local fanout = require("internal.build.compile_fanout")
 local Test = require("cosmic.test")
 local example_checks = require("internal.build.example_checks")
 local fixture = require("internal.build.docs_fixture")
@@ -445,7 +447,7 @@ local function test_a_refused_block_that_moved_is_told_at_its_new_place(dir: str
   local text = with_block('local doc = assert(Json.decode("1"))')
   local function run(source_text: string): {string}
     assert(check_memo.prepare(memo, "example"))
-    local lines = found_in_comments(dir, source_text, { memo = memo, salt = "one" })
+    local lines = found_in_comments(dir, source_text, example_checks.kept_in(memo, "one"))
     check_memo.finish(memo, "example")
     return lines
   end
@@ -473,7 +475,7 @@ local function test_an_example_whose_key_stands_is_taken_from_the_memo(dir: stri
   })
   local function run(salt: string): {string}
     assert(check_memo.prepare(memo, "example"))
-    local lines = example_checks.run(db, dir, { "fixture" }, { memo = memo, salt = salt })
+    local lines = example_checks.run(db, dir, { "fixture" }, example_checks.kept_in(memo, salt))
     check_memo.finish(memo, "example")
     return lines
   end
@@ -486,4 +488,60 @@ local function test_an_example_whose_key_stands_is_taken_from_the_memo(dir: stri
   local other = run("two")
   assert(table.concat(other, "\n") == table.concat(first, "\n"), table.concat(other, "\n"))
   assert(memo:close())
+end
+
+--- The rows of the memo `memo`, but the one that says that copies ran under the salt "one".
+local function rows_of(memo: Sqlite.Handle): string, integer
+  local out: mut {string} = {}
+  for _, row in ipairs(assert(memo:rows("SELECT key, value FROM check_memo WHERE kind = 'example' AND key <> ?1 ORDER BY key",
+      { { text = check_memo.key("one", "ran", "") } }))) do
+    out[#out + 1] = row:text(1) .. " " .. row:text(2)
+  end
+  return table.concat(out, "\n"), #out
+end
+
+--- Copies of the process keep the rows that one run keeps, and the run after them tells the same findings; under one salt
+--- they are made once.
+local function test_copies_keep_what_one_run_keeps(dir: string)
+  local refusing = (good:gsub('local Fs = require%("cosmic.fs"%)\n', ""))
+  local text = with_block('local doc = Json.decode("1")!')
+  assert(Fs.mkdirs(dir .. "/cosmic"))
+  assert(Fs.mkdirs(dir .. "/doc/guides"))
+  assert(Fs.mkdirs(dir .. "/built"))
+  local files: {string: string} = { ["cosmic/thing_example.tl"] = refusing, ["cosmic/thing.tl"] = text }
+  for name, held in pairs(files) do
+    assert(Fs.write(dir .. "/" .. name, held))
+  end
+  assert(Fs.write(dir .. "/doc/guides/fixture.md", source("# Fixture", "", "```teal", "print(Fs)", "```")))
+  local db = fixture.database(dir .. "/built", files)
+  local path = dir .. "/built/" .. assert(assert(Fs.list(dir .. "/built"))[1], "the fixture wrote its database")
+  local guides: {string} = { "fixture" }
+  local alone, shared = assert(Sqlite.memory()), assert(Sqlite.memory())
+  assert(check_memo.prepare(alone, "example"))
+  local first = example_checks.run(db, dir, guides, example_checks.kept_in(alone, "one"))
+  assert(#first >= 2 and rows_of(alone) ~= "", table.concat(first, "\n"))
+  check_memo.finish(alone, "example")
+  assert(check_memo.prepare(shared, "example"))
+  local kept = example_checks.kept_in(shared, "one")
+  local function fanned(): integer
+    return example_checks.fan(function(): build_schema.Build?
+      local opened, _ = Sqlite.open(path, { schema = build_schema.Build })
+      return opened
+    end, dir, guides, kept)
+  end
+  local meminfo, ended = fanout.meminfo, fanout.ended_well
+  fanout.meminfo = "MemAvailable: 67108864 kB\n"
+  local made = fanned()
+  local forked = fanout.ended_well > ended
+  ended = fanout.ended_well
+  local again = fanned()
+  fanout.meminfo = meminfo
+  if not forked then Test.skip("no copy of the process can be forked here", "processors") end
+  -- Each row by one copy: copies that each made every row would make more.
+  local _, count = rows_of(alone)
+  assert(made == count, tostring(made) .. " rows made for " .. tostring(count))
+  assert(again == 0 and fanout.ended_well == ended, "copies were made again under one salt")
+  assert(rows_of(shared) == rows_of(alone), rows_of(shared) .. "\nalone:\n" .. rows_of(alone))
+  local told = example_checks.run(db, dir, guides, kept)
+  assert(table.concat(told, "\n") == table.concat(first, "\n"), table.concat(told, "\n"))
 end

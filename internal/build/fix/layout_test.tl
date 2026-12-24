@@ -192,7 +192,11 @@ end
 local function test_a_statements_semicolon_is_deleted()
   lays("x = 1;\n", "x = 1\n")
   lays("x = 1; y = 2;; -- c\nif x then f(); end;\n", "x = 1\ny = 2 -- c\nif x then f() end\n")
-  lays("local f = g;\n(f)(1)\n", "local f = g\n(f)(1)\n")
+  -- One before a `(` stays: Lua could read a call of the value before it.
+  lays("local f = g;\n(f)(1)\n", "local f = g;\n(f)(1)\n")
+  lays("f(1);; -- c\n(f)(1);\n", "f(1); -- c\n(f)(1)\n")
+  lays("local n = g;\n(f)(n); (f)(2)\n", "local n = g;\n(f)(n);\n(f)(2)\n")
+  lays("local n = 1; (f)(n) -- checked: cast_refused\n", "local n = 1; (f)(n) -- checked: cast_refused\n")
   -- The break before a deleted `;` moves to the token after it, and a comment before it lines up with that token.
   lays("-- c\n;return\n", "-- c\nreturn\n")
   lays("do\n  x = 1\n  -- c\n  ;y = 2\nend\n", "do\n  x = 1\n  -- c\n  y = 2\nend\n")
@@ -218,7 +222,7 @@ end
 local function test_a_deleted_semicolon_joins_no_comment_to_a_doc_comment()
   lays("x = 1\n; -- c\nlocal y = 2\n", "x = 1\n; -- c\nlocal y = 2\n")
   lays("x = 1\n-- c\n;local y = 2\n", "x = 1\n-- c\n;\nlocal y = 2\n")
-  lays("x = 1\n-- c\n;;\nlocal function f() end\n", "x = 1\n-- c\n; ;\nlocal function f() end\n")
+  lays("x = 1\n-- c\n;;\nlocal function f() end\n", "x = 1\n-- c\n;;\nlocal function f() end\n")
   lays("x = 1\n; -- a\n-- b\nlocal y = 2\n", "x = 1\n; -- a\n-- b\nlocal y = 2\n")
   lays("do\n  x = 1\n  ; -- c\n  local y = 2\nend\n", "do\n  x = 1\n  ; -- c\n  local y = 2\nend\n")
   -- A comment after the `;`'s line is the declaration's doc comment already, and stays one.

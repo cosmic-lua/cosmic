@@ -78,13 +78,12 @@ local function test_raw_zlib_gzip_roundtrip_one_big_chunk()
 end
 
 local function test_raw_zlib_gzip_roundtrip_a_block_flushed_at_the_finish()
-  -- 31,745 bytes (31 KiB + 1) that do not compress: past 31 KiB of
-  -- buffered codes miniz flushes a block as the finish drains its
-  -- lookahead, and gives out that block's last bytes before the final
-  -- block, which must still follow.
+  -- Bytes that do not compress, just past the tokens of one block
+  -- (16,384): the finish drains the lookahead, which ends a block on the
+  -- way, and the final block must still follow.
   local bytes: mut {string} = {}
   local x = 1
-  for i = 1, 31745 do
+  for i = 1, 16385 do
     x = (x * 1103515245 + 12345) & 0xffffffff
     bytes[i] = string.char((x >> 16) & 0xff)
   end
@@ -216,33 +215,31 @@ local function test_a_flush_gives_out_all_that_went_in()
   local shared, reads <close> = assert(raw_compress.deflater("raw")), assert(raw_compress.inflater("raw"))
   for _, plain in ipairs(inputs) do
     local alone <close> = assert(raw_compress.deflater("raw"))
-    local packed = assert(alone:update(plain)) .. assert(alone:flush())
+    local packed = assert(alone:update(plain)) .. alone:flush()
     assert(packed:sub(-4) == "\0\0\255\255", tostring(#plain))
     -- What follows a flush, another flush too, ends the stream well.
-    packed = packed .. assert(alone:flush()) .. assert(alone:update("z")) .. assert(alone:finish())
+    packed = packed .. alone:flush() .. assert(alone:update("z")) .. assert(alone:finish())
     assert(Compress.decode("raw", packed) == plain .. "z", tostring(#plain))
     -- One stream flushed over and over gives each input by itself.
-    local piece = assert(shared:update(plain)) .. assert(shared:flush())
+    local piece = assert(shared:update(plain)) .. shared:flush()
     assert(reads:update(piece) == plain and not reads:pending(), tostring(#plain))
   end
   assert(shared:finish())
 end
 
---- A deflater of a smaller window makes no match further back than it, and matches what is well within. Random
+--- A deflater of a smaller window makes no match further back than it, and one just as far. Random
 --- bytes that repeat only one past the window hardly get shorter; however they are fed and flushed, they inflate to themselves.
 local function keeps_to_its_window(level: integer)
   for bits = 9, 15 do
     local window = 1 << bits
-    -- The least reach: the window less what a call codes and looks ahead at.
-    local near = if bits == 15 then 30000 else window - window // 8 - 258 end
-    for _, period in ipairs({ near, window + 1 }) do
+    for _, period in ipairs({ window, window + 1 }) do
       local plain = random_like(period):rep(200000 // period)
       for _, step in ipairs({ 100, 250, 5000, #plain }) do
         local deflater = assert(raw_compress.deflater("raw", level, bits))
         local parts: mut {string} = {}
         for at = 1, #plain, step do
           parts[#parts + 1] = assert(deflater:update(plain:sub(at, at + step - 1)))
-          if step == 250 or step == 5000 then parts[#parts + 1] = assert(deflater:flush()) end
+          if step == 250 or step == 5000 then parts[#parts + 1] = deflater:flush() end
         end
         parts[#parts + 1] = assert(deflater:finish())
         local packed = table.concat(parts)
@@ -259,20 +256,90 @@ local function keeps_to_its_window(level: integer)
 end
 
 local function test_a_deflater_keeps_to_its_window()
-  -- Level 1 is a path of its own in some builds of miniz; 6 is the default.
+  -- Level 1 takes the first match it finds, 6, the default, puts it off, and 9 for longer.
   keeps_to_its_window(1)
   keeps_to_its_window(6)
+  keeps_to_its_window(9)
   Test.raises(function() local _, _ = raw_compress.deflater("raw", nil, 8) end, "window_bits must be 9 to 15")
   Test.raises(function() local _, _ = raw_compress.deflater("raw", nil, 16) end, "window_bits must be 9 to 15")
 end
 
+--- Puts `list` in an order that looks random and is the same on every run.
+local function shuffle(list: mut {integer})
+  local bytes = random_like(3 * #list)
+  for i = #list, 2, -1 do
+    local j = (bytes:byte(3 * i - 2)! | (bytes:byte(3 * i - 1)! << 8)) % i + 1
+    list[i], list[j] = list[j]!, list[i]!
+  end
+end
+
+--- The three ways deflate writes a block, by its first three bits: bytes that do not compress are stored, a few are
+--- written with the fixed codes, and text with codes made for it. The last input is made so that the
+--- lengths of its code would take 8 bits at best in their own code, which may have 7.
+local function test_a_block_is_written_the_smallest_way()
+  -- How many byte values, all odd, take each length of code: a value is seen 1 << (12 - length) times.
+  local lengths: mut {integer} = {}
+  for length, values in ipairs({ 0, 0, 4, 1, 2, 14, 21, 3, 8, 5, 36 }) do
+    for _ = 1, values do
+      lengths[#lengths + 1] = length
+    end
+  end
+  shuffle(lengths)
+  local steep: mut {integer} = {}
+  for value, length in ipairs(lengths) do
+    for _ = 1, 1 << (12 - length) do
+      steep[#steep + 1] = 2 * value - 1
+    end
+  end
+  shuffle(steep)
+  local record Case
+    name: string
+    plain: string
+    kind: integer
+    most: integer
+  end
+  local cases: {Case} = {
+    { name = "nothing", plain = "", kind = 1, most = 2 },
+    { name = "a word", plain = "hello", kind = 1, most = 7 },
+    { name = "random", plain = random_like(16000), kind = 0, most = 16005 },
+    { name = "text", plain = Codec.hex(random_like(8000)), kind = 2, most = 8800 },
+    { name = "steep", plain = string.char(table.unpack(steep)), kind = 2, most = 2860 },
+  }
+  for _, case in ipairs(cases) do
+    for level = 1, 9 do
+      local packed = assert(Compress.encode("raw", case.plain, { level = level }))
+      local first = packed:byte(1)
+      assert((first! & 1) == 1 and ((first! >> 1) & 3) == case.kind, ("%s: %d"):format(case.name, first))
+      assert(#packed <= case.most, ("%s: %d bytes"):format(case.name, #packed))
+      assert(Compress.decode("raw", packed) == case.plain, case.name)
+    end
+  end
+end
+
+--- What a deflater writes follows from its input, its level and where it was flushed: not from how the input was split,
+--- nor from what the compressor it reuses held before.
+local function test_a_deflaters_bytes_do_not_follow_the_split()
+  local text = Codec.hex(random_like(9000)):rep(5) .. random_like(50000) .. ("ab"):rep(40000) .. Codec.hex(random_like(40000))
+  for _, format in ipairs(formats) do
+    for level = 1, 9, 4 do
+      local whole = assert(Compress.encode(format, text, { level = level }))
+      for _, size in ipairs({ 997, 32768, 100000 }) do
+        assert(Compress.encode(format, random_like(size)))
+        local packed, trouble = drive(assert(Compress.encoder(format, { level = level })), text, size)
+        assert(trouble == "" and packed == whole, ("%s, level %d, %d at a time"):format(format, level, size))
+      end
+      assert(Compress.decode(format, whole) == text, format)
+    end
+  end
+end
+
 local function test_only_a_deflater_is_flushed()
   local gzip = assert(raw_compress.deflater("gzip"))
-  local packed = assert(gzip:flush()) .. assert(gzip:update("one")) .. assert(gzip:flush()) .. assert(gzip:finish())
+  local packed = gzip:flush() .. assert(gzip:update("one")) .. gzip:flush() .. assert(gzip:finish())
   assert(Compress.decode("gzip", packed) == "one")
-  Test.raises(function() local _, _ = gzip:flush() end, "finished")
+  Test.raises(function() local _ = gzip:flush() end, "finished")
   local inflater = assert(raw_compress.inflater("raw"))
-  Test.raises(function() local _, _ = inflater:flush() end, "only a deflater")
+  Test.raises(function() local _ = inflater:flush() end, "only a deflater")
 end
 
 --- The core's codec makes its Failure through cosmic.failure, requiring
@@ -987,8 +1054,8 @@ end
 local function test_argument_shape_errors_raise()
   Test.raises(function() local _, _ = Compress.decoder("brotli" as Compress.Format) end) -- checked: cast_refused
   Test.raises(function() local _, _ = Compress.encoder("brotli" as Compress.EncodeFormat) end) -- checked: cast_refused
-  Test.raises(function() local _, _ = Compress.encoder("raw", { level = 11 }) end)
-  Test.raises(function() local _, _ = Compress.encoder("raw", { level = -1 }) end)
+  Test.raises(function() local _, _ = Compress.encoder("raw", { level = 10 }) end)
+  Test.raises(function() local _, _ = Compress.encoder("raw", { level = 0 }) end)
   Test.raises(function() local _, _ = Compress.decoder("xz", { max_memory = 0 }) end)
   Test.raises(function() local _, _ = Compress.decoder("zstd", { max_window = 1023 }) end)
   Test.raises(function() local _, _ = Compress.encoder("zstd", { level = 0 }) end)
@@ -998,8 +1065,8 @@ local function test_argument_shape_errors_raise()
   assert((assert(Compress.encoder("zstd", { level = 19 }))))
   local dec = assert(Compress.decoder("raw"))
   Test.raises(function() local _, _ = dec:update("x", 0) end)
-  assert((assert(Compress.encoder("raw", { level = 0 }))))
-  assert((assert(Compress.encoder("raw", { level = 10 }))))
+  assert((assert(Compress.encoder("raw", { level = 1 }))))
+  assert((assert(Compress.encoder("raw", { level = 9 }))))
 end
 
 local function test_a_failed_stream_throws_afterward()
@@ -1674,8 +1741,8 @@ end
 --- blaming the caller.
 local function test_a_value_out_of_range_raises_from_the_caller()
   local cases: {Case} = {
-    { words = "gzip level must be 0 to 10, not 11", call = function()
-      local _, _ = Compress.encode("gzip", "x", { level = 11 })
+    { words = "gzip level must be 1 to 9, not 10", call = function()
+      local _, _ = Compress.encode("gzip", "x", { level = 10 })
     end },
     { words = "zstd level must be 1 to 19, not 0", call = function()
       local _, _ = Compress.encoder("zstd", { level = 0 })

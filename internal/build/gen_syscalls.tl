@@ -472,8 +472,8 @@ end
 
 --- Reads every annotated call, class and alias out of the header. The
 --- lists travel together in one record, so a fallible read stays two
---- slots: the record, or nil and why.
---- @param header the whole text of core/syscalls.h
+--- slots: the record, or nil and why. `header` is the whole text of
+--- core/syscalls.h.
 function generator.read(header: string): Declarations?, string
   local calls: mut {Call} = {}
   local classes: mut {Class} = {}
@@ -668,8 +668,8 @@ generator.targets = {
 }
 
 --- The Teal declaration of the module the header describes: `target`'s
---- (by default the syscall table's, [`cosmic.sys`]).
---- @param header the whole text of the target's header
+--- (by default the syscall table's, [`cosmic.sys`]). `header` is the
+--- whole text of the target's header.
 function generator.declaration(header: string, target?: Target): string?, string
   target = target or syscalls_target
   local found, trouble = generator.read(header)
@@ -792,8 +792,6 @@ end
 --- of every class with a descriptor field ([`generator.descriptor_field`])
 --- that is in neither its `field_cases` nor its `unread_classes`, that
 --- its test fails until it has one.
---- @param headers each header's text, by its path in the tree
---- @param fd_test the text of core/artifact_fd_test.tl
 function generator.prechecked(headers: {string:string}, fd_test?: string): generator.Prechecked
   local cases = if fd_test ~= nil then fd_test_keys(fd_test, "cases") else nil end
   local none: {string:boolean} = {}

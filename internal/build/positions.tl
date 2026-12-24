@@ -162,14 +162,10 @@ end
 ---
 --- Declarations (`.d.tl`) never reach this check: `collect` leaves
 --- them out, and `internal/cosmic/`'s are guarded by the reserved
---- `internal.cosmic.` namespace, which no ordinary `require` satisfies.
---- @param modules every module the tree holds, with its requires
---- @param standing what the tree is to the running tool: cosmic's own tree may define `cosmic.*` and holds what that
----   reserves
---- @param carried whether the running binary carries a row of a module,
----   which tells a project tree's Teal `internal.cosmic.*` from a raw table
---- @param library what the running binary records of the library's modules; nil where it records nothing, and no
----   module of the library is then refused as private
+--- `internal.cosmic.` namespace, which no ordinary `require` satisfies. `carried` is whether the running binary
+--- carries a row of a module, which tells a project tree's Teal `internal.cosmic.*` from a raw table. `library` is
+--- what the running binary records of the library's modules; nil where it records nothing, and no module of the
+--- library is then refused as private.
 function positions.check(modules: {positions.Module}, standing: tree.Standing,
                          carried?: function(name: string): boolean, library?: positions.Library): boolean, string
   local found = positions.violations(modules, standing, carried, library)
