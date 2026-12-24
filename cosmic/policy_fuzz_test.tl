@@ -77,8 +77,8 @@ local function gen_policy(src: Fuzz.Source): {string:any}
   if src:int(0, 2) == 0 then
     put(fields, "limits", { open_files = Fuzz.pick(src, NUMBERS), file_bytes = Fuzz.pick(src, NUMBERS),
       tmp_bytes = if src:int(0, 1) == 0 then Fuzz.pick(src, NUMBERS) else nil end,
-      cpu_seconds = src:int(0, 1) == 0 and Fuzz.pick(src, NUMBERS) or nil, -- checked: and_ternary
-      processes = src:int(0, 1) == 0 and Fuzz.pick(src, NUMBERS) or nil }) -- checked: and_ternary
+      cpu_seconds = if src:int(0, 1) == 0 then Fuzz.pick(src, NUMBERS) else nil end,
+      processes = if src:int(0, 1) == 0 then Fuzz.pick(src, NUMBERS) else nil end })
   end
   if src:int(0, 6) == 0 then put(fields, "extra", 1) end
   return fields
