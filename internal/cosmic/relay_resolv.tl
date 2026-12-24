@@ -5,6 +5,7 @@
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local Ip = require("internal.cosmic.ip")
 local Poll = require("cosmic.poll")
 local Address = require("cosmic.relay.address")
 
@@ -223,8 +224,7 @@ end
 --- brackets when IPv6, its port and, for a link-local server, its
 --- interface after a "%".
 function resolv.server_entry(server: resolv.Endpoint): string
-  local host = if server.host:find(":", 1, true) then "[" .. server.host .. "]" else server.host end
-  local entry = host .. ":" .. tostring(server.port)
+  local entry = Ip.authority(server.host, server.port)
   if server.interface ~= nil then entry = entry .. "%" .. server.interface end
   return entry
 end

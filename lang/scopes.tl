@@ -1,4 +1,4 @@
---- The scope builder of the new checker's grammar: it walks the tree
+--- The scope builder of the checker's grammar: it walks the tree
 --- [`lang.parser`] builds and says, for every name that refers to something,
 --- which [`Binding`](lang.ast) it refers to, and what the program does to each
 --- binding: read it, assign it, capture it in a function.
