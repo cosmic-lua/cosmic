@@ -139,6 +139,16 @@ function Functions.lists_text(ctx: Ctx, alts: {Alt}): string
 end
 local lists_text = Functions.lists_text
 
+--- Whether a function that returns `alts` may return no value: one of its lists is empty.
+local function may_end(alts: {Alt}): boolean
+  for _, alt in ipairs(alts) do
+    if #alt.items == 0 then
+      return true
+    end
+  end
+  return false
+end
+
 --- A value that the first condition of `at` reads, and the members of it that reach the end of the function, whose last
 --- statement `at` is: `v` and `C`, where the branches for `A` and `B` return. Nil where `at` is no `if`, has an `else`, or every
 --- member may reach the end.
@@ -160,16 +170,6 @@ local function left_out(ctx: Ctx, at: Ast.Node): string?, Type?
     return false
   end)
   return place, left
-end
-
---- Whether a function that returns `alts` may return no value: one of its lists is empty.
-local function may_end(alts: {Alt}): boolean
-  for _, alt in ipairs(alts) do
-    if #alt.items == 0 then
-      return true
-    end
-  end
-  return false
 end
 
 --- The type of the place `key` in `f`: what it was narrowed to, else `declared`.

@@ -388,7 +388,7 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
     end
     local wanted = if missing ~= nil then tq(ctx, missing.type) else "" end
     local original = if declared ~= nil then declared.params[n + off + 1] else nil end
-    if declared ~= nil and original ~= nil and missing ~= nil and Refusals.names_invalid(missing.type) then
+    if declared ~= nil and original ~= nil and missing ~= nil and names_invalid(missing.type) then
       local shown = Calls.shown(ctx, declared, original.type)
       local tparam = if original.type.tag == "var" then declared.tparams[original.type.index + 1] else nil end
       local bounds: {Type} = if tparam ~= nil then tparam.bounds or {} else {} end
