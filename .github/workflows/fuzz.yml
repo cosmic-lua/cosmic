@@ -3,8 +3,8 @@
 {
   name: "fuzz",
 
-  # The only run that fuzzes: CI's, which gate a merge, set FUZZ_ITERS=0
-  # and check only each property's corpus (ci/orchestration.tl).
+  # The run that searches: CI's suites, which gate a merge, draw only a few
+  # inputs of one seed for each property (ci/orchestration.tl).
   # This one draws a seed of its own each week, from the run's id, and
   # fuzzes on a checked core, so the properties keep meeting inputs no
   # run has checked. A failure's report names the `FUZZ_CASE` that checks

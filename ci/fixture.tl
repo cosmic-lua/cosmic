@@ -380,7 +380,7 @@ end
 ---   tests (orchestration.tl's `fixture_test`), which the nested
 ---   `cosmic test` runs in self_rebuild_test inherit, since a rebuild
 ---   there exceeds the runner's 10 s default.
---- - FUZZ_ITERS: 0 on every operation (orchestration.tl's `environment`),
+--- - FUZZ_ITERS: 0 on every operation but the suites (orchestration.tl's `environment`),
 ---   so a nested run draws no fuzz inputs.
 --- - COSMIC_BOOTSTRAP_ATTEMPTS, COSMIC_BOOTSTRAP_VERIFY, SSL_CERT_FILE,
 ---   SSL_CERT_DIR, CURL_CA_BUNDLE and the proxy variables (HTTPS_PROXY,

@@ -536,6 +536,7 @@ end
 local function fuzz_a_mut_collection_is_invariant_and_a_view_is_not_below_it(): Fuzz.Target
   return Fuzz.target({
     name = "relation mut",
+    cost = 5,
     gen = gen_draws,
     check = function(input: string): boolean, string
       local w = Programs.world()
@@ -592,6 +593,7 @@ end
 local function fuzz_the_laws_of_a_union_hold(): Fuzz.Target
   return Fuzz.target({
     name = "relation union",
+    cost = 5,
     gen = gen_draws,
     check = function(input: string): boolean, string
       local w = Programs.world()
@@ -760,6 +762,7 @@ end
 local function fuzz_a_reason_agrees_with_the_answer_and_names_a_pair_that_is_not_related(): Fuzz.Target
   return Fuzz.target({
     name = "relation reasons",
+    cost = 3,
     gen = gen_draws,
     check = function(input: string): boolean, string
       local w = Programs.world()
@@ -812,6 +815,7 @@ end
 local function fuzz_a_judge_that_has_settled_other_pairs_and_another_store_agree(): Fuzz.Target
   return Fuzz.target({
     name = "relation caches and stores",
+    cost = 3,
     gen = gen_draws,
     check = function(input: string): boolean, string
       local w = Programs.world()
@@ -1013,6 +1017,7 @@ end
 local function fuzz_the_path_of_a_refusal_leads_to_the_pair_it_names(): Fuzz.Target
   return Fuzz.target({
     name = "relation refusal paths",
+    cost = 3,
     gen = gen_long,
     check = function(input: string): boolean, string
       local w = Programs.world()
@@ -1083,6 +1088,7 @@ end
 local function fuzz_a_pair_with_variables_is_settled_for_its_binders_and_the_relation_stays_transitive(): Fuzz.Target
   return Fuzz.target({
     name = "relation variables under binders",
+    cost = 5,
     gen = gen_long,
     check = function(input: string): boolean, string
       local w = Programs.world()

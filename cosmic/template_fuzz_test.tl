@@ -1028,6 +1028,7 @@ end
 local function fuzz_a_cut_in_the_text_does_not_move_where_a_slot_lands(): Fuzz.Target
   return Fuzz.target({
     name = "template cut",
+    cost = 3,
     gen = gen_cut,
     requires = { "agreed", "cut refused", "raw text", "script slot refused", "range", "with", "arms", "string" },
     shares = { agreed = 0.2, ["raw text"] = 0.3, ["cut refused"] = 0.05, ["script slot refused"] = 0.02 },

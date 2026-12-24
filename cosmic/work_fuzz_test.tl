@@ -163,6 +163,7 @@ end
 local function in_proportion(name: string, readers: {Reader}): Fuzz.Target
   return Fuzz.target({
     name = name,
+    cost = 5,
     -- The readers in Teal read some 700 KB for an input that is judged at every size.
     budget = 500000000,
     gen = function(src: Fuzz.Source): string
