@@ -31,7 +31,7 @@ local TYPES <const>: {string:string} = {
   wasm = "application/wasm", pdf = "application/pdf", zip = "application/zip",
   gz = "application/gzip",
   mp3 = "audio/mpeg", mp4 = "video/mp4", webm = "video/webm", ogg = "audio/ogg",
-  wav = "audio/wav",
+  wav = "audio/wav", m4a = "audio/mp4", flac = "audio/flac", opus = "audio/ogg",
 }
 
 --- Whether bytes of `content_type` shrink under gzip: text, and the
@@ -59,8 +59,30 @@ function Mime.of(path: string): string
   return (if ext ~= nil then TYPES[ext] else nil end) or "application/octet-stream"
 end
 
---- The media type the first bytes of `data` say it is, whatever its name: `image/png`, `image/jpeg`, `image/gif`,
---- `image/webp`, `audio/wav` or `audio/mpeg` (MP3, with an ID3 tag or from its first frame); nil for anything else.
+--- The words that begin the first packet of an Ogg file of sound: Opus, Vorbis.
+local OGG_SOUNDS <const>: {string} = { "OpusHead", "\1vorbis" }
+
+--- Whether `data`, a whole MP4 file, says that it holds sound and no pictures. Its brand may say so (`M4A`, `M4B`). A
+--- phone's recording often has the brand of a video, so where it does not, the kinds of its tracks are read.
+local function mp4_sound(data: string): boolean
+  local brand = data:sub(9, 12)
+  if brand == "M4A " or brand == "M4B " then return true end
+  local sound = false
+  local at = data:find("hdlr", 13, true)
+  while at ~= nil do
+    -- A version and flags, then four bytes that are 0, stand ahead of the kind.
+    local kind = data:sub(at + 12, at + 15)
+    if kind == "vide" then return false end
+    if kind == "soun" then sound = true end
+    at = data:find("hdlr", at + 4, true)
+  end
+  return sound
+end
+
+--- The media type the bytes of `data` say it is, whatever its name: `image/png`, `image/jpeg`, `image/gif`,
+--- `image/webp`, `audio/wav`, `audio/mpeg` (MP3, with an ID3 tag or from its first frame), `audio/flac`, `audio/ogg`
+--- (Opus or Vorbis) or `audio/mp4` (M4A: an MP4 file of sound alone); nil for anything else. The first bytes are
+--- enough, but for an MP4 file whose brand is not M4A's: its tracks may be described at its end, so pass it whole.
 ---
 ---     assert(Mime.sniff("\137PNG\r\n\26\n...") == "image/png")
 function Mime.sniff(data: string): string?
@@ -74,6 +96,15 @@ function Mime.sniff(data: string): string?
     if form == "WAVE" then return "audio/wav" end
   end
   if data:sub(1, 3) == "ID3" then return "audio/mpeg" end
+  if data:sub(1, 4) == "fLaC" then return "audio/flac" end
+  if data:sub(1, 4) == "OggS" then
+    -- The first page holds one packet: 27 bytes and one length stand ahead of it.
+    for _, word in ipairs(OGG_SOUNDS) do
+      if data:sub(29, 28 + #word) == word then return "audio/ogg" end
+    end
+    return nil
+  end
+  if data:sub(5, 8) == "ftyp" then return if mp4_sound(data) then "audio/mp4" else nil end end
   -- A frame without a tag starts with eleven set bits, then a version (not the reserved 1) and a layer
   -- (not 0, which ADTS AAC has).
   local first, second = data:byte(1, 2)

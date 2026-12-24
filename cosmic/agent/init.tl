@@ -813,9 +813,10 @@ end
 
 --- About how many tokens an image is to a model, whatever its bytes.
 local IMAGE_TOKENS <const> = 1600
---- How many bytes of base64 of a sound are about a token, by its format, at 32 tokens a second: MP3 speech of 32
---- kbit/s, and WAV of 16 kHz, one channel (a WAV of a higher rate counts for more than it is).
-local SOUND_BYTES <const>: {string: integer} = { mp3 = 167, wav = 1333 }
+--- How many bytes of base64 of a sound are about a token, by its format, at 32 tokens a second: MP3 and M4A speech of
+--- 32 kbit/s, Ogg speech of 16 kbit/s, and WAV and FLAC of 16 kHz, one channel (a higher rate counts for more than it
+--- is).
+local SOUND_BYTES <const>: {string: integer} = { mp3 = 167, m4a = 167, ogg = 83, flac = 667, wav = 1333 }
 
 --- About how many tokens a message's content is to a model (its thinking left out).
 local function tokens_in(content?: Json.Value): integer

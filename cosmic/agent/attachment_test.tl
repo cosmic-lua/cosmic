@@ -32,7 +32,7 @@ local function test_the_first_bytes_say_what_an_attachment_is()
   local none, why = Attachment.new("hello")
   assert(none == nil and has(why, "neither an image") and has(why, "nor audio"), why)
   local aac, aac_why = Attachment.new("\255\241\80\128rest", "audio")
-  assert(aac == nil and has(aac_why, "not audio") and has(aac_why, "neither WAV nor MP3"), aac_why)
+  assert(aac == nil and has(aac_why, "not audio") and has(aac_why, "none of WAV, MP3, M4A, Ogg or FLAC"), aac_why)
 end
 
 local function test_a_kind_asked_for_refuses_the_other()
@@ -75,6 +75,19 @@ local function test_the_block_holds_the_bytes_in_base64()
     image)
   local sound = assert(Json.encode(Attachment.block((assert(Attachment.new(WAV))))))
   assert(sound == '{"input_audio":{"data":"' .. Codec.base64(WAV) .. '","format":"wav"},"type":"input_audio"}', sound)
+end
+
+local function test_each_sound_is_named_by_the_format_openrouter_takes()
+  local sounds: {string: string} = {
+    wav = WAV, mp3 = "ID3\4\0\0rest", flac = "fLaC\0\0\0\34", m4a = "\0\0\0\28ftypM4A \0\0\2\0",
+    ogg = "OggS\0\2" .. string.rep("\0", 20) .. "\1\19OpusHead\1",
+  }
+  for format, data in pairs(sounds) do
+    local item = assert(Attachment.new(data, "audio"))
+    assert(Attachment.check({ item }))
+    local text = assert(Json.encode(Attachment.block(item)))
+    assert(has(text, '"format":"' .. format .. '"'), text)
+  end
 end
 
 local function test_a_prompt_takes_at_most_twenty_images_and_five_clips()

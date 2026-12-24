@@ -11,8 +11,9 @@
 --- The kind is found by the first bytes ([`Mime.sniff`]), not by the
 --- name. An image is PNG, JPEG, GIF or WebP, and at most 3.75 MiB (5 MiB
 --- in base64, the most the Messages API takes for one); a prompt takes at
---- most 20 images and 20 MiB of them. A sound is WAV or MP3, and at most
---- 10 MiB; a prompt takes at most 5 sounds and 20 MiB of them
+--- most 20 images and 20 MiB of them. A sound is WAV, MP3, M4A,
+--- Ogg (Opus or Vorbis) or FLAC, and at most 10 MiB; it is sent as it is,
+--- and not each model takes each format. A prompt takes at most 5 sounds and 20 MiB of them
 --- ([`Attachment.LIMITS`]).
 ---
 --- The conversation keeps an image as the Messages API writes it, a
@@ -45,7 +46,8 @@ local record Attachment
   record Item
     --- Its kind, from its media type.
     kind: Attachment.Kind
-    --- `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `audio/wav` or `audio/mpeg`.
+    --- `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `audio/wav`, `audio/mpeg`, `audio/mp4`, `audio/ogg`
+    --- or `audio/flac`.
     media_type: string
     --- The file's bytes, as they are (not base64).
     data: string
@@ -90,17 +92,19 @@ Attachment.LIMITS = {
     size = "3.75 MiB, which is 5 MiB in base64, the API's most",
     convert = "it is none of PNG, JPEG, GIF or WebP (convert it, for example to PNG)" },
   audio = { max_bytes = 10 * 1024 * 1024, max_count = 5, max_total = 20 * 1024 * 1024, noun = "clip",
-    size = "10 MiB", convert = "it is neither WAV nor MP3 (convert it, for example with `ffmpeg -i in.m4a out.mp3`)" },
+    size = "10 MiB", convert = "it is none of WAV, MP3, M4A, Ogg or FLAC (convert it, for example with `ffmpeg -i in.wma out.mp3`)" },
 }
 
 --- The kind of each media type an attachment may be.
 local KINDS <const>: {string: Attachment.Kind} = {
   ["image/png"] = "image", ["image/jpeg"] = "image", ["image/gif"] = "image", ["image/webp"] = "image",
-  ["audio/wav"] = "audio", ["audio/mpeg"] = "audio",
+  ["audio/wav"] = "audio", ["audio/mpeg"] = "audio", ["audio/mp4"] = "audio", ["audio/ogg"] = "audio",
+  ["audio/flac"] = "audio",
 }
 
 --- The format OpenRouter names a sound of each media type by.
-local FORMATS <const>: {string: string} = { ["audio/wav"] = "wav", ["audio/mpeg"] = "mp3" }
+local FORMATS <const>: {string: string} = { ["audio/wav"] = "wav", ["audio/mpeg"] = "mp3", ["audio/mp4"] = "m4a",
+  ["audio/ogg"] = "ogg", ["audio/flac"] = "flac" }
 
 --- The limits of `kind`.
 local function limits_of(kind: Attachment.Kind): Attachment.Limits
@@ -111,7 +115,7 @@ end
 local function not_of(kind?: Attachment.Kind): string
   if kind == "image" then return "not an image: " .. Attachment.LIMITS.image.convert end
   if kind == "audio" then return "not audio: " .. Attachment.LIMITS.audio.convert end
-  return "neither an image (PNG, JPEG, GIF or WebP) nor audio (WAV or MP3)"
+  return "neither an image (PNG, JPEG, GIF or WebP) nor audio (WAV, MP3, M4A, Ogg or FLAC)"
 end
 
 --- The attachment `data` is, or nil and why: its media type is read from its first bytes. Where `kind` is given, an
@@ -240,7 +244,7 @@ function Attachment.check(items: {Attachment.Item}): boolean, string
     local kind = KINDS[item.media_type]
     if kind == nil or kind ~= item.kind then
       return false, "attachment " .. tostring(i) .. " is " .. item.media_type .. ": use image/png, image/jpeg, " ..
-        "image/gif, image/webp, audio/wav or audio/mpeg"
+        "image/gif, image/webp, audio/wav, audio/mpeg, audio/mp4, audio/ogg or audio/flac"
     end
     local limits = limits_of(kind)
     if #item.data > limits.max_bytes then
