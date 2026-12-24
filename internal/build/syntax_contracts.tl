@@ -347,10 +347,6 @@ local function is_require(n: Ast.Node): boolean
   return false
 end
 
-local function is_function(n: Ast.Node): boolean
-  return (n.kind == "LocalFunction") or (n.kind == "Function") or (n.kind == "FunctionLit") or (n.kind == "Method")
-end
-
 --- What the rules read of a function: its parameters, return list and body.
 local record Parts
   params: {Ast.Param}
@@ -672,7 +668,7 @@ local function returns_of(run: Run, body: Ast.Block): {Ast.Return}
       out[#out + 1] = n
     end
     for _, child in ipairs(known(run.index.kids, Node.base(n).id)) do
-      if not is_function(child) then
+      if not Node.is_function(child) then
         go(child)
       end
     end
@@ -2079,7 +2075,7 @@ local function binding_call_in(run: Run, body: Ast.Block): string?
       end
     end
     for _, child in ipairs(known(run.index.kids, Node.base(n).id)) do
-      if not is_function(child) then
+      if not Node.is_function(child) then
         local found = go(child)
         if found ~= nil then
           return found
@@ -2569,7 +2565,7 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
         report(run, "failure_dropped", token_of(n), callee_text(n) .. ": its error slot is dropped",
           "bind both results, wrap it in assert(...), or return it whole")
       end
-    elseif is_function(n) then
+    elseif Node.is_function(n) then
       local parts = parts_of(n)
       if parts ~= nil then
         check_function(run, n, parts, stood[Node.base(n).id] == true)

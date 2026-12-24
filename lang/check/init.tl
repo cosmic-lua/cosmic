@@ -558,26 +558,6 @@ end
 
 -- Expressions: the spine --------------------------------------------------------------------
 
---- The expressions whose first operand the walk descends into, in place of recursing.
-local function spine_child(node: Ast.Exp): Ast.Exp?
-  if (node.kind == "Binary") then
-    return node.left
-  elseif (node.kind == "Field") then
-    return node.object
-  elseif (node.kind == "Index") then
-    return node.object
-  elseif (node.kind == "Call") then
-    return node.callee
-  elseif (node.kind == "MethodCall") then
-    return node.object
-  elseif (node.kind == "IsTest") then
-    return node.value
-  elseif (node.kind == "Cast") then
-    return node.value
-  end
-  return nil
-end
-
 --- The type of the read of a name: the type the facts hold of it, else the type it was declared with. A local that
 --- no path has assigned yet is refused (`not_assigned`) and taken as assigned from there on. Where no path comes, as in the
 --- condition of a `repeat` whose body always returns, none leaves it unassigned.
@@ -734,7 +714,7 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
   local base = #ctx.spine
   local node: Ast.Exp = e
   while true do
-    local nxt = spine_child(node)
+    local nxt = Ast.left_of(node)
     if nxt == nil then
       break
     end
@@ -1626,7 +1606,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       if not base.mut then
         report(ctx, "view_written", target, subject(ctx, target.object) .. " is a view " .. tq(ctx, base) .. ", so " ..
             subject(ctx, target) .. " cannot be assigned", Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)),
-          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
+          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object),
+          Writes.view_cause(ctx, target.object, "mut " .. show(ctx, base)))
       end
       return value, true
     elseif read.tag ~= "invalid" then
@@ -1657,7 +1638,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
           report(ctx, "view_written", target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, target) ..
               " cannot be assigned",
             Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)) .. read_out(ctx, target, base),
-            { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
+            { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object),
+            Writes.view_cause(ctx, target.object, "mut " .. show(ctx, base)))
         else
           -- The values say whether the write may leave a hole, which is an `array_hole` beside this error: see below.
           pending[#pending + 1] = { target = target, at = at, owner = owner, base = base, view = true, integral = integral }
@@ -1677,7 +1659,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         report(ctx, "view_written", target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, target) ..
             " cannot be assigned",
           Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)) .. read_out(ctx, target, base),
-          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
+          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object),
+          Writes.view_cause(ctx, target.object, "mut " .. show(ctx, base)))
       end
       return base.value, true
     elseif (base.tag == "named") and (base.decl.kind == "record" or base.decl.kind == "class") then
@@ -1899,7 +1882,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
           " cannot be assigned", Naming.declare_mut(ctx, p.target.object, destination, destination ~= plain) .. read_out(ctx, p.target, base),
-        { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
+        { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end,
+        Writes.view_cause(ctx, p.target.object, destination))
     end
     if not leaves_no_hole(p) then
       Writes.report_hole(ctx, vals, p, Tests.element_shown(ctx, p.target, p.base))

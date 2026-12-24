@@ -122,8 +122,8 @@ local record Zip
   type EntryOptions = Stream.EntryOptions
 
   record WriterOptions
-    --- Every entry's timestamp becomes 1980-01-01 00:00:00, so the
-    --- same tree zips to the same bytes.
+    --- Every entry's timestamp becomes 1980-01-01 00:00:00, with no
+    --- extra field, so the same tree zips to the same bytes.
     deterministic?: boolean
     --- How many bytes precede this zip in the file it is written into
     --- (an executable it is appended to, say): every offset the zip
@@ -979,29 +979,50 @@ local function zip64_extra(values: {integer}): string
   return string.pack("<I2I2" .. string.rep("I8", #values), 1, 8 * #values, table.unpack(values))
 end
 
+--- An entry's time, as both of its headers hold it.
+local record Stamp
+  dos_time: integer
+  dos_date: integer
+  --- An "extended timestamp" extra field with the time in UTC, or "".
+  utc: string
+end
+
+--- 1980-01-01 00:00:00, with no extra field.
+local NO_TIME: Stamp = { dos_time = 0, dos_date = 0x21, utc = "" }
+
+--- The [`Stamp`] of `mtime`, in Unix epoch seconds: of no time when it is
+--- nil or the writer is deterministic. The extra field holds the times that
+--- all tools read alike, from 1970 to 2038.
+local function stamp_of(self: EntryWriter, mtime?: integer): Stamp
+  if mtime == nil or self.deterministic then return NO_TIME end
+  local dos_date, dos_time = unix_to_dos(mtime)
+  local utc = if mtime >= 0 and mtime <= 0x7FFFFFFF then string.pack("<I2I2I1I4", EXTENDED_TIME, 5, 1, mtime) else "" end
+  return { dos_time = dos_time, dos_date = dos_date, utc = utc }
+end
+
 --- A local file header. Sizes that do not fit 32 bits become the
 --- 0xFFFFFFFF sentinel, with both real sizes in a zip64 extra field
 --- (a local header's zip64 field always holds both).
-local function local_header(name: string, method: integer, dos_time: integer, dos_date: integer,
+local function local_header(name: string, method: integer, stamp: Stamp,
                             crc: integer, csize: integer, usize: integer, flags?: integer, wide?: boolean): string
-  local extra = ""
+  local extra = stamp.utc
   local version = if method == ZSTD then VERSION_ZSTD else VERSION_DEFAULT end
   if wide == true or usize >= U32_MAX or csize >= U32_MAX then
-    extra = zip64_extra({ usize, csize })
+    extra = zip64_extra({ usize, csize }) .. extra
     -- Whenever the field is there, the fields it stands for are the
     -- sentinel (a streamed entry's, which announces zip64 before it
     -- knows either size, included).
     usize, csize, version = U32_MAX, U32_MAX, math.max(version, VERSION_ZIP64)
   end
-  return LFH_SIG .. string.pack("<I2I2I2I2I2I4I4I4I2I2", version, flags or 0, method, dos_time,
-    dos_date, crc, csize, usize, #name, #extra) .. name .. extra
+  return LFH_SIG .. string.pack("<I2I2I2I2I2I4I4I4I2I2", version, flags or 0, method, stamp.dos_time,
+    stamp.dos_date, crc, csize, usize, #name, #extra) .. name .. extra
 end
 
 --- A central directory header. Each of the uncompressed size, the
 --- compressed size and the local header offset that does not fit 32
 --- bits becomes the sentinel, with its real value in the zip64 extra
 --- field, in that order.
-local function central_header(name: string, method: integer, dos_time: integer, dos_date: integer,
+local function central_header(name: string, method: integer, stamp: Stamp,
                               crc: integer, csize: integer, usize: integer, ext_attrs: integer, local_offset: integer,
                               flags?: integer): string
   local wide: mut {integer} = {}
@@ -1017,11 +1038,11 @@ local function central_header(name: string, method: integer, dos_time: integer, 
     wide[#wide + 1] = local_offset
     local_offset = U32_MAX
   end
-  local extra = zip64_extra(wide)
+  local extra = zip64_extra(wide) .. stamp.utc
   local version = if method == ZSTD then VERSION_ZSTD else VERSION_DEFAULT end
   if #wide > 0 then version = math.max(version, VERSION_ZIP64) end
-  return CDFH_SIG .. string.pack(CDFH_FIELDS, UNIX_MADE_BY, version, flags or 0, method, dos_time,
-    dos_date, crc, csize, usize, #name, #extra, 0, 0, 0, ext_attrs, local_offset) .. name .. extra
+  return CDFH_SIG .. string.pack(CDFH_FIELDS, UNIX_MADE_BY, version, flags or 0, method, stamp.dos_time,
+    stamp.dos_date, crc, csize, usize, #name, #extra, 0, 0, 0, ext_attrs, local_offset) .. name .. extra
 end
 
 --- What an entry's body came to, which its central directory record
@@ -1101,7 +1122,7 @@ end
 --- A string body, compressed up front so its CRC32 and sizes go in
 --- the local header. Fills `done` with what it came to.
 local function write_whole(self: EntryWriter, path: string, data: string, method: integer,
-                           dos_time: integer, dos_date: integer, done: Written): (true) | (nil, Failure)
+                           stamp: Stamp, done: Written): (true) | (nil, Failure)
   local payload = data
   done.crc, done.usize = sums.crc32(data), #data
   if method == 8 then
@@ -1116,7 +1137,7 @@ local function write_whole(self: EntryWriter, path: string, data: string, method
     payload = packed
   end
   done.csize = #payload
-  local ok, trouble = put(self, local_header(path, method, dos_time, dos_date, done.crc, done.csize,
+  local ok, trouble = put(self, local_header(path, method, stamp, done.crc, done.csize,
     done.usize))
   if not ok then return nil, trouble end
   return put(self, payload)
@@ -1127,8 +1148,7 @@ end
 local record Streamed
   path: string
   method: integer
-  dos_time: integer
-  dos_date: integer
+  stamp: Stamp
   local_offset: integer
   type_bits: integer
   mode: integer
@@ -1140,8 +1160,8 @@ end
 --- Starts a body whose CRC32 and sizes are known only once it is all
 --- written: its local header, and the writer that compresses and counts
 --- it. `hint` is the size `opts.size` promised, if any.
-local function begin_streamed(self: EntryWriter, path: string, method: integer, dos_time: integer,
-                              dos_date: integer, type_bits: integer, mode: integer, hint: integer?):
+local function begin_streamed(self: EntryWriter, path: string, method: integer, stamp: Stamp,
+                              type_bits: integer, mode: integer, hint: integer?):
     (Streamed) | (nil, Failure)
   local encoder: Compress.Stream?
   if method == 8 then
@@ -1155,7 +1175,7 @@ local function begin_streamed(self: EntryWriter, path: string, method: integer, 
   end
   local wide = hint ~= nil and hint >= STREAM_ZIP64_AT
   local local_offset = self.offset
-  local ok, trouble = put(self, local_header(path, method, dos_time, dos_date, 0, 0, 0,
+  local ok, trouble = put(self, local_header(path, method, stamp, 0, 0, 0,
     FLAG_DESCRIPTOR, wide))
   if not ok then return nil, trouble end
   local done: Written = { crc = 0, usize = 0, csize = 0 }
@@ -1166,7 +1186,7 @@ local function begin_streamed(self: EntryWriter, path: string, method: integer, 
     too_big = "zip: " .. path .. ": a streamed entry of 4 GiB or more needs opts.size",
   }
   local made: Streamed = {
-    path = path, method = method, dos_time = dos_time, dos_date = dos_date,
+    path = path, method = method, stamp = stamp,
     local_offset = local_offset, type_bits = type_bits, mode = mode, hint = hint, done = done,
     feed = feed,
   }
@@ -1197,7 +1217,7 @@ local function finish_streamed(self: EntryWriter, st: Streamed): (true) | (nil, 
     end
   local ok, trouble = put(self, descriptor)
   if not ok then return nil, trouble end
-  table.insert(self.cd_parts, central_header(st.path, st.method, st.dos_time, st.dos_date, done.crc,
+  table.insert(self.cd_parts, central_header(st.path, st.method, st.stamp, done.crc,
     done.csize, done.usize, attributes(st.type_bits, st.mode), st.local_offset, FLAG_DESCRIPTOR))
   self.count = self.count + 1
   return true
@@ -1275,24 +1295,23 @@ end
 --- the central directory record that lists it. `hint` is a streamed
 --- body's promised size.
 local function put_entry(self: EntryWriter, path: string, body: string | Stream.Reader,
-                         method_name: Zip.Method, type_bits: integer, mode: integer, mtime: integer,
+                         method_name: Zip.Method, type_bits: integer, mode: integer, mtime?: integer,
                          hint?: integer): (true) | (nil, Failure)
   local refusal = refusal_of(self, path)
   if refusal ~= nil then return nil, refusal end
   local method = assert(METHOD_NUMBERS[method_name])
-  local dos_date, dos_time = 0x21, 0
-  if not self.deterministic then dos_date, dos_time = unix_to_dos(mtime) end
+  local stamp = stamp_of(self, mtime)
   if body is string then
     local local_offset = self.offset
     local done: Written = { crc = 0, usize = 0, csize = 0 }
-    local ok, trouble = write_whole(self, path, body, method, dos_time, dos_date, done)
+    local ok, trouble = write_whole(self, path, body, method, stamp, done)
     if not ok then return nil, trouble end
-    table.insert(self.cd_parts, central_header(path, method, dos_time, dos_date, done.crc,
+    table.insert(self.cd_parts, central_header(path, method, stamp, done.crc,
       done.csize, done.usize, attributes(type_bits, mode), local_offset, 0))
     self.count = self.count + 1
     return true
   end
-  local st, strouble = begin_streamed(self, path, method, dos_time, dos_date, type_bits, mode, hint)
+  local st, strouble = begin_streamed(self, path, method, stamp, type_bits, mode, hint)
   if st == nil then return nil, strouble end
   local copied, ctrouble = Stream.copy(body, st.feed)
   if copied == nil then
@@ -1332,7 +1351,7 @@ local class EntryWriter is Zip.Writer
       return nil, Failure.new("zip: a file's path ends in /: " .. path)
     end
     return put_entry(self, path, data, opts.method or "deflate", S_IFREG, opts.mode or 0x1a4,
-      opts.mtime or 0, opts.size)
+      opts.mtime, opts.size)
   end
 
   function file_writer(self, path: string, opts?: Zip.EntryOptions): (Stream.Writer) | (nil, Failure)
@@ -1347,9 +1366,7 @@ local class EntryWriter is Zip.Writer
     local method_name: Zip.Method = opts.method or "deflate"
     local refusal = refusal_of(self, path)
     if refusal ~= nil then return nil, refusal end
-    local dos_date, dos_time = 0x21, 0
-    if not self.deterministic then dos_date, dos_time = unix_to_dos(opts.mtime or 0) end
-    local st, why = begin_streamed(self, path, assert(METHOD_NUMBERS[method_name]), dos_time, dos_date, S_IFREG,
+    local st, why = begin_streamed(self, path, assert(METHOD_NUMBERS[method_name]), stamp_of(self, opts.mtime), S_IFREG,
       opts.mode or 0x1a4, size)
     if st == nil then return nil, why end
     local body: BodyWriter = { owner = self, streamed = st, ended = false, outcome = nil }
@@ -1360,7 +1377,7 @@ local class EntryWriter is Zip.Writer
   function add_dir(self, path: string, opts?: Zip.EntryOptions): (true) | (nil, Failure)
     opts = opts or {}
     local dirpath = if path:sub(-1) == "/" then path else path .. "/" end
-    return put_entry(self, dirpath, "", "store", S_IFDIR, opts.mode or 0x1ed, opts.mtime or 0)
+    return put_entry(self, dirpath, "", "store", S_IFDIR, opts.mode or 0x1ed, opts.mtime)
   end
 
   function add_symlink(self, path: string, target: string, opts?: Zip.EntryOptions): (true) | (nil, Failure)
@@ -1374,7 +1391,7 @@ local class EntryWriter is Zip.Writer
     local refusal = nul_refusal(target, "in the target of symlink " .. path)
     if refusal ~= "" then return nil, Failure.new(refusal) end
     opts = opts or {}
-    return put_entry(self, path, target, "store", S_IFLNK, opts.mode or 0x1ff, opts.mtime or 0)
+    return put_entry(self, path, target, "store", S_IFLNK, opts.mode or 0x1ff, opts.mtime)
   end
 
   function close(self): (true) | (nil, Failure)

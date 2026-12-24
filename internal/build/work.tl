@@ -469,7 +469,7 @@ local function create(db: Sqlite.Handle, path: string, wait: boolean, doing?: st
 end
 
 --- The device and inode of the file at `path`, or "" where there is none.
-local function identity_of(path: string): string
+function work.identity_of(path: string): string
   local st, _ = Fs.stat(path)
   if st == nil then return "" end
   return tostring(st.dev) .. ":" .. tostring(st.ino)
@@ -506,7 +506,7 @@ end
 --- meanwhile: the file at `path` is then that run's, and is kept. False
 --- and why where the removal fails.
 local function let_go_of_another_schema(db: Sqlite.Handle, path: string, file: string): boolean, string
-  if identity_of(path) == file then
+  if work.identity_of(path) == file then
     local removed, remove_trouble = Fs.remove(path)
     if not removed then
       local _, _ = db:close()
@@ -586,7 +586,7 @@ local function opened(root: string, dir: string?, wait: boolean,
   local path = build_paths.under(out).working
   -- Before the open, and once it has written: a file put at the path
   -- between the two is opened anew.
-  local before = identity_of(path)
+  local before = work.identity_of(path)
   local db, open_trouble = Sqlite.open(path, { writable = true })
   if db == nil then
     return nil, tostring(open_trouble)
@@ -612,7 +612,7 @@ local function opened(root: string, dir: string?, wait: boolean,
   -- opened anew. SQLite refuses to write to the file it opened once
   -- moved ("attempt to write a readonly database"), and a file removed
   -- under a run is one it would build in unlinked.
-  local file = identity_of(path)
+  local file = work.identity_of(path)
   if file == "" or (before ~= "" and file ~= before) then
     local _, _ = db:close()
     return opened(root, dir, wait, remake, locked, doing)
@@ -705,7 +705,7 @@ local function opened(root: string, dir: string?, wait: boolean,
   -- held it meanwhile may have removed the file, which this run would
   -- then build in unlinked and lose; or stamped a fresh one with another
   -- schema, which the stamp below would keep.
-  if identity_of(path) ~= file then
+  if work.identity_of(path) ~= file then
     local _, _ = db:close()
     return opened(root, dir, wait, remake, locked, doing)
   end

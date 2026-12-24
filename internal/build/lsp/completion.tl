@@ -259,22 +259,11 @@ end
 
 --- The token of `tokens` that holds byte `at` of the text, else the first after it, else the last.
 local function token_near(tokens: Lexer.Tokens, at: integer): integer
-  local count = Lexer.count(tokens)
-  local low, high = 1, count
-  local found = 0
-  while low <= high do
-    local middle = (low + high) // 2
-    if Lexer.offset(tokens, middle) <= at then
-      found = middle
-      low = middle + 1
-    else
-      high = middle - 1
-    end
-  end
+  local found = lines.token_before(tokens, at)
   if found > 0 and at < Lexer.offset(tokens, found) + Lexer.length(tokens, found) then
     return found
   end
-  return math.min(found + 1, count)
+  return math.min(found + 1, Lexer.count(tokens))
 end
 
 --- How often a text uses a name, a member (a name after `.` or `:`) and a module (the string of a `require`), by name.

@@ -262,11 +262,9 @@ local function test_a_pull_request_that_is_not_ready_stays_out()
   local w = world()
   w.get["git/matching-refs/heads/train/run-"] = "[]"
   open(w, { 1, 2, 3, 4, 5 })
-  local checks = "/check-runs?check_name=%s&filter=latest&per_page=100"
-  w.get["commits/aa3" .. checks:format("gate")] = CHECK:format("failure", "github-actions")
-  w.get["commits/aa3" .. checks:format("ci")] = '{"check_runs":[]}'
-  w.get["commits/aa4" .. checks:format("gate")] = CHECK:format("success", "another-app")
-  w.get["commits/aa4" .. checks:format("ci")] = '{"check_runs":[]}'
+  local checks = "/check-runs?check_name=gate&filter=latest&per_page=100"
+  w.get["commits/aa3" .. checks] = CHECK:format("failure", "github-actions")
+  w.get["commits/aa4" .. checks] = CHECK:format("success", "another-app")
   w.get["pulls?state=open&base=main&sort=created&direction=asc&per_page=100"] = "[" ..
     pull(1):gsub('"draft":false', '"draft":true') .. "," ..
     pull(2):gsub("owner/repo", "fork/repo") .. "," .. pull(3) .. "," .. pull(4) .. "," ..
@@ -591,8 +589,7 @@ local function test_a_train_with_a_strange_commit_is_dropped()
   assert(at(w.api, "POST actions/runs/3/cancel") ~= nil, table.concat(w.api, "|"))
 end
 
---- The newest check decides: a cancelled or skipped one says nothing, and
---- `ci` is read only where there is no `gate`.
+--- The newest check decides: a cancelled or skipped one says nothing.
 local function test_the_newest_gate_decides()
   local one <const> = '{"status":"completed","conclusion":"%s","started_at":"2026-12-22T0%d:00:00Z","app":{"slug":"github-actions"}}'
   local function checks(...: string): string
@@ -603,20 +600,18 @@ local function test_the_newest_gate_decides()
     return '{"check_runs":[' .. table.concat(items, ",") .. "]}"
   end
   local cases: {{string|boolean}} = {
-    { checks("success", "cancelled", "skipped"), checks(), true },
-    { checks("failure", "success"), checks(), true },
-    { checks("success", "failure"), checks(), false },
-    { checks("failure"), checks("success"), false },
-    { checks("cancelled"), checks("success"), true },
-    { checks(), checks("success"), true },
+    { checks("success", "cancelled", "skipped"), true },
+    { checks("failure", "success"), true },
+    { checks("success", "failure"), false },
+    { checks("cancelled"), false },
+    { checks(), false },
   }
   for i, case in ipairs(cases) do
     local w = world()
     w.get["git/matching-refs/heads/train/run-"] = "[]"
     open(w, { 1 })
     w.get["commits/aa1/check-runs?check_name=gate&filter=latest&per_page=100"] = tostring(case[1])
-    w.get["commits/aa1/check-runs?check_name=ci&filter=latest&per_page=100"] = tostring(case[2])
-    assert((step(w):find("holds 1: #1", 1, true) ~= nil) == case[3], "case " .. tostring(i))
+    assert((step(w):find("holds 1: #1", 1, true) ~= nil) == case[2], "case " .. tostring(i))
   end
 end
 
@@ -2555,9 +2550,7 @@ local function test_a_conflict_no_check_tells_of_is_put_off()
     local w = world()
     w.get["git/matching-refs/heads/train/run-"] = "[]"
     open(w, { 1 })
-    for _, name in ipairs({ "gate", "ci" }) do
-      w.get["commits/aa1/check-runs?check_name=" .. name .. "&filter=latest&per_page=100"] = '{"check_runs":[]}'
-    end
+    w.get["commits/aa1/check-runs?check_name=gate&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.git[merge] = "!abc\na.tl\nb.tl\n"
     change(w)
     local said = step(w)
