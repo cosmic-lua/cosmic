@@ -328,9 +328,14 @@ static void cosine_parts (const float *a, const float *b, size_t n,
  * and summed in the same eight lanes as above; the widening is exact, so
  * the sums are those of the floats the halves stand for. The lanes are
  * written as vectors: the loops above, with a half read in each, are
- * vectorized as eight scalar chains and shuffled into place. */
+ * vectorized as eight scalar chains and shuffled into place.
+ *
+ * `half` is clang's `__fp16`, not `_Float16`, which clang refuses for
+ * WebAssembly: it only stores a half, and any arithmetic on one is on the
+ * float it widens to, which is all that is done here. */
 typedef float lanes_f __attribute__((vector_size(LANES * sizeof(float))));
-typedef _Float16 lanes_h __attribute__((vector_size(LANES * sizeof(_Float16))));
+typedef __fp16 half;
+typedef half lanes_h __attribute__((vector_size(LANES * sizeof(half))));
 
 static float sum_vector (lanes_f v) {
   float s[LANES];
@@ -344,13 +349,23 @@ static lanes_f load_f (const float *p) {
   return v;
 }
 
-static lanes_f load_h (const _Float16 *p) {
+/* TODO: once clang converts a vector of halves to floats for WebAssembly,
+ * drop its branch: `__builtin_convertvector` widens them there as 16-bit
+ * integers. Its loop is not for the other targets: for x86_64, clang breaks
+ * it up into pairs in [`stored_length`]. */
+static lanes_f load_h (const half *p) {
+#if defined(__wasm__)
+  float wide[LANES];
+  for (size_t k = 0; k < LANES; k++) wide[k] = (float)p[k];
+  return load_f(wide);
+#else
   lanes_h h;
   memcpy(&h, p, sizeof h);
   return __builtin_convertvector(h, lanes_f);
+#endif
 }
 
-static float dot_f16 (const _Float16 *a, const float *b, size_t n) {
+static float dot_f16 (const half *a, const float *b, size_t n) {
   lanes_f s = {0};
   size_t i = 0;
   for (; i + LANES <= n; i += LANES) s += load_h(a + i) * load_f(b + i);
@@ -359,7 +374,7 @@ static float dot_f16 (const _Float16 *a, const float *b, size_t n) {
   return total;
 }
 
-static float squared_l2_f16 (const _Float16 *a, const float *b, size_t n) {
+static float squared_l2_f16 (const half *a, const float *b, size_t n) {
   lanes_f s = {0};
   size_t i = 0;
   for (; i + LANES <= n; i += LANES) {
@@ -508,13 +523,13 @@ __attribute__((cold, noinline)) static double squared_l2_wide (const float *a, c
   return total;
 }
 
-__attribute__((cold, noinline)) static double dot_f16_wide (const _Float16 *a, const float *b, size_t n) {
+__attribute__((cold, noinline)) static double dot_f16_wide (const half *a, const float *b, size_t n) {
   double total = 0.0;
   for (size_t i = 0; i < n; i++) total += (double)(float)a[i] * (double)b[i];
   return total;
 }
 
-__attribute__((cold, noinline)) static double squared_l2_f16_wide (const _Float16 *a, const float *b, size_t n) {
+__attribute__((cold, noinline)) static double squared_l2_f16_wide (const half *a, const float *b, size_t n) {
   double total = 0.0;
   for (size_t i = 0; i < n; i++) {
     double d = (double)(float)a[i] - (double)b[i];
@@ -1118,6 +1133,15 @@ static bool fits (size_t n, size_t size) {
   return n <= SIZE_MAX / size;
 }
 
+/* The length of the table at `index`, for each entry of which the caller
+ * holds up to `size` bytes; raises where so many bytes have no size_t.
+ * A table with holes can say any length, however little it holds. */
+static size_t table_length (lua_State *L, int index, size_t size) {
+  lua_Unsigned length = lua_rawlen(L, index);
+  if (length > SIZE_MAX / size) luaL_error(L, "not enough memory");
+  return (size_t)length;
+}
+
 /* Half precision's largest magnitude is 65504; a float of 65520 or more
  * rounds to infinity. */
 #define HALF_LIMIT 65520.0f
@@ -1138,7 +1162,7 @@ static double stored_length (const struct corpus *c, size_t row) {
   switch (c->storage) {
     case F32: return length_of((const float *)c->data + row * dims, dims);
     case F16: {
-      const _Float16 *v = (const _Float16 *)c->data + row * dims;
+      const half *v = (const half *)c->data + row * dims;
       double squares = 0.0;
       size_t i = 0;
       /* Widened eight at a time, as a scan does; summed in order. */
@@ -1160,8 +1184,8 @@ static double store_row (struct corpus *c, size_t row, const float *v) {
   switch (c->storage) {
     case F32: memcpy((float *)c->data + row * dims, v, dims * sizeof *v); break;
     case F16: {
-      _Float16 *out = (_Float16 *)c->data + row * dims;
-      for (size_t i = 0; i < dims; i++) out[i] = (_Float16)v[i];
+      half *out = (half *)c->data + row * dims;
+      for (size_t i = 0; i < dims; i++) out[i] = (half)v[i];
       break;
     }
     default: {
@@ -1176,7 +1200,7 @@ static double store_row (struct corpus *c, size_t row, const float *v) {
 
 /* The bytes one number takes in a corpus or a block of `storage`. */
 static size_t element_size (enum storage storage) {
-  return storage == F32 ? sizeof(float) : storage == F16 ? sizeof(_Float16) : 1;
+  return storage == F32 ? sizeof(float) : storage == F16 ? sizeof(half) : 1;
 }
 
 /* 1 over a stored vector's length. A length too small to invert in a
@@ -1378,7 +1402,8 @@ static size_t slot_of (int64_t id, size_t slots) {
  * pushed userdata. Sets `*eligible` to the rows it keeps. */
 static unsigned char *allow_mask (lua_State *L, const struct corpus *c,
                                   int index, size_t *eligible) {
-  size_t n = lua_rawlen(L, index);
+  /* Under 4 slots an id, of 9 bytes each. */
+  size_t n = table_length(L, index, 36);
   size_t slots = 16;
   while (slots < 2 * n) slots *= 2;
   size_t key_offset = (slots + 7) / 8 * 8;
@@ -1459,25 +1484,25 @@ static double int8_squares (double key) {
 INLINE static float row_dot (const struct corpus *c, size_t row, const float *v) {
   size_t at = row * c->dims;
   if (c->storage == F32) return dot((const float *)c->data + at, v, c->dims);
-  return dot_f16((const _Float16 *)c->data + at, v, c->dims);
+  return dot_f16((const half *)c->data + at, v, c->dims);
 }
 
 static double row_dot_wide (const struct corpus *c, size_t row, const float *v) {
   size_t at = row * c->dims;
   if (c->storage == F32) return dot_wide((const float *)c->data + at, v, c->dims);
-  return dot_f16_wide((const _Float16 *)c->data + at, v, c->dims);
+  return dot_f16_wide((const half *)c->data + at, v, c->dims);
 }
 
 INLINE static float row_squares (const struct corpus *c, size_t row, const float *v) {
   size_t at = row * c->dims;
   if (c->storage == F32) return squared_l2((const float *)c->data + at, v, c->dims);
-  return squared_l2_f16((const _Float16 *)c->data + at, v, c->dims);
+  return squared_l2_f16((const half *)c->data + at, v, c->dims);
 }
 
 static double row_squares_wide (const struct corpus *c, size_t row, const float *v) {
   size_t at = row * c->dims;
   if (c->storage == F32) return squared_l2_wide((const float *)c->data + at, v, c->dims);
-  return squared_l2_f16_wide((const _Float16 *)c->data + at, v, c->dims);
+  return squared_l2_f16_wide((const half *)c->data + at, v, c->dims);
 }
 
 /* The dot product of an int8 row's codes and the query's. It is exact but
@@ -1671,13 +1696,13 @@ static int corpus_search (lua_State *L) {
   query_init(&query, q, dims, c->storage,
              c->storage == INT8 ? lua_newuserdatauv(L, 2 * dims + 1, 0) : NULL);
 
-  size_t limit = (size_t)k < eligible ? (size_t)k : eligible;
+  size_t limit = (uint64_t)k < eligible ? (size_t)k : eligible;
   struct heap heap = {0};
   heap.items = lua_newuserdatauv(L, (limit + 1) * sizeof *heap.items, 0);
   heap.limit = limit;
 
   struct rows rows = {c->count, NULL, mask};
-  if (candidates > 0 && (size_t)candidates < eligible
+  if (candidates > 0 && (uint64_t)candidates < eligible
       && !first_pass(L, c, q, (size_t)candidates, &rows)) {
     return interrupted(L);
   }
@@ -1700,7 +1725,7 @@ static int corpus_search (lua_State *L) {
 
 static int vector_pack (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
-  size_t n = lua_rawlen(L, 1);
+  size_t n = table_length(L, 1, 1);
   luaL_argcheck(L, n >= 1, 1, "a vector has at least 1 dimension");
   luaL_argcheck(L, n <= MAX_DIMS, 1, "a vector has at most 16000 dimensions");
   float *out = lua_newuserdatauv(L, n * sizeof *out + 1, 0);
@@ -1789,7 +1814,7 @@ static const float *row_floats (const struct corpus *c, size_t i, float *scratch
   switch (c->storage) {
     case F32: return (const float *)c->data + i * dims;
     case F16: {
-      const _Float16 *v = (const _Float16 *)c->data + i * dims;
+      const half *v = (const half *)c->data + i * dims;
       for (size_t d = 0; d < dims; d++) scratch[d] = (float)v[d];
       return scratch;
     }
@@ -1853,17 +1878,18 @@ static int corpus_kmeans (lua_State *L) {
   lua_Integer k = luaL_checkinteger(L, 2);
   uint64_t rng = (uint64_t)luaL_checkinteger(L, 3);
   lua_Integer iterations = luaL_checkinteger(L, 4);
-  luaL_argcheck(L, k >= 1 && (size_t)k <= c->count, 2,
+  luaL_argcheck(L, k >= 1 && (uint64_t)k <= c->count, 2,
                 "k is from 1 to the number of vectors");
   luaL_argcheck(L, iterations >= 1, 4, "iterations is at least 1");
   size_t dims = c->dims, n = c->count, kk = (size_t)k;
-  luaL_argcheck(L, kk * dims <= ((size_t)1 << 30) && n <= ((size_t)1 << 30), 2,
+  luaL_argcheck(L, (uint64_t)kk * dims <= ((size_t)1 << 30) && n <= ((size_t)1 << 30), 2,
                 "too large");
   size_t directed = 0;
   for (size_t i = 0; i < n; i++) if (c->inverse[i] != 0.0f) directed++;
   if (directed == 0) return luaL_error(L, "no vector has a direction to cluster");
-  size_t words = 2 * kk * dims + n + n + kk + dims;
-  float *scratch = lua_newuserdatauv(L, words * sizeof(float), 0);
+  uint64_t words = 2 * (uint64_t)kk * dims + n + n + kk + dims;
+  if (words > SIZE_MAX / sizeof(float)) return luaL_error(L, "not enough memory");
+  float *scratch = lua_newuserdatauv(L, (size_t)words * sizeof(float), 0);
   float *cent = scratch;
   float *sums = cent + kk * dims;
   float *best = sums + kk * dims;
@@ -1964,12 +1990,12 @@ static int vector_nearest (lua_State *L) {
   size_t vlen;
   const char *vs = luaL_checklstring(L, 2, &vlen);
   lua_Integer want = luaL_checkinteger(L, 3);
-  size_t k = lua_rawlen(L, 1);
+  size_t k = table_length(L, 1, sizeof(struct hit));
   luaL_argcheck(L, k >= 1, 1, "there are no centroids");
   luaL_argcheck(L, vlen % sizeof(float) == 0 && vlen > 0, 2,
                 "a vector is a whole number of 4-byte floats");
   luaL_argcheck(L, want >= 1, 3, "n is at least 1");
-  if ((size_t)want > k) want = (lua_Integer)k;
+  if ((uint64_t)want > k) want = (lua_Integer)k;
   size_t dims = vlen / sizeof(float);
   float *q = lua_newuserdatauv(L, vlen + sizeof(float), 0);
   memcpy(q, vs, vlen);
@@ -2063,7 +2089,9 @@ static uint64_t pad8 (uint64_t n) {
 }
 
 /* Where each section starts. `count` is at most 2^32 and `dims` 16000, so
- * nothing here overflows 64 bits. */
+ * nothing here overflows 64 bits; a block is held only where `total` is
+ * within SQLite's limit on a value, or is a length in memory, so each fits
+ * a size_t of 32 bits too. */
 static struct block_layout layout_of (enum storage storage, uint64_t dims, uint64_t count) {
   struct block_layout l;
   l.inverse = BLOCK_HEADER + count * sizeof(int64_t);
@@ -2287,7 +2315,7 @@ static void block_final (sqlite3_context *ctx) {
     return;
   }
   struct block_layout l = layout_of(s->storage, s->dims, s->count);
-  unsigned char *out = cosmic_calloc(1, l.total);
+  unsigned char *out = cosmic_calloc(1, (size_t)l.total);
   if (out == NULL) {
     sqlite3_result_error_nomem(ctx);
     block_release(s);
@@ -2302,7 +2330,7 @@ static void block_final (sqlite3_context *ctx) {
   memcpy(out + BLOCK_HEADER, s->ids, s->count * sizeof *s->ids);
   memcpy(out + l.inverse, s->inverse, s->count * sizeof *s->inverse);
   if (s->storage == INT8) memcpy(out + l.codes, s->codes, s->count * sizeof *s->codes);
-  memcpy(out + l.data, s->data, l.total - l.data);
+  memcpy(out + l.data, s->data, (size_t)(l.total - l.data));
   block_release(s);
   sqlite3_result_blob64(ctx, out, l.total, cosmic_free);
 }
@@ -2632,7 +2660,7 @@ static bool numbers_below (const struct corpus *b, float limit, float *scratch) 
     for (size_t i = 0; i < n; i++) bad |= !(fabsf(v[i]) < limit);
   }
   else if (b->storage == F16) {
-    const _Float16 *v = b->data;
+    const half *v = b->data;
     for (size_t i = 0; i < n; i++) bad |= !(fabsf((float)v[i]) < limit);
   }
   else {
@@ -2680,7 +2708,7 @@ static bool codes_consistent (const struct corpus *b) {
 static void quantize_stored (const struct corpus *c, size_t row, unsigned char *bits) {
   size_t dims = c->dims, i = 0;
   if (c->storage == F16) {
-    const _Float16 *v = (const _Float16 *)c->data + row * dims;
+    const half *v = (const half *)c->data + row * dims;
     PACK_SIGNS((float)v[i + k] > 0.0f)
   }
   else {
