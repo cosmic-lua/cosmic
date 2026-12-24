@@ -53,7 +53,7 @@ function keys(desk) {
 /** Undoes what iOS makes of quotes and hyphens while they are typed: a shell and a program need them plain, prose does not. */
 function plain(event) {
   const {target} = event;
-  if (event.isComposing || event.inputType === 'insertFromPaste' || !FANCY.test(event.data ?? '') || (target.tagName === 'TEXTAREA' && /\.(md|txt)$/.test(target.closest('.window').querySelector('h2').textContent))) return;
+  if (event.isComposing || event.inputType === 'insertFromPaste' || !FANCY.test(event.data ?? '') || /\.(md|txt)$/i.test(target.dataset.path ?? '')) return;
   const at = target.selectionStart, from = Math.max(0, at - event.data.length), typed = target.value.slice(from, at);
   target.setRangeText([...typed].map(one => PLAIN[one] ?? one).join(''), from, at, 'end');
 }

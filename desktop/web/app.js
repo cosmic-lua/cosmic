@@ -78,7 +78,7 @@ const on = {
     if (later.length) trying().catch(() => {});
     for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
     if (top) front(top);
-    if (PHONE.matches && top?.node.contains(at)) at.focus({preventScroll: true});
+    if (PHONE.matches && at !== document.activeElement && top?.node.contains(at)) at.focus({preventScroll: true});
   },
   down({why}) {
     joining = up = false; link = null; who(''); refresh('machines');
@@ -644,6 +644,7 @@ async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
   const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array(), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
+  text.dataset.path = path;
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
