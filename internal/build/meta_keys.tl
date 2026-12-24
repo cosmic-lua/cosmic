@@ -77,7 +77,7 @@ meta_keys.rows = {
     readers = {
       "ci.artifact_row", "ci.fixture", "cmd.cosmic.agent_worker", "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version",
       "eval.artifact_row", "internal.build.fresh_tool", "internal.build.identity",
-      "internal.build.reboot", "internal.build.tree", "internal.build.writer",
+      "internal.build.page_tool", "internal.build.reboot", "internal.build.tree", "internal.build.writer",
     },
     why = "the checkout's own path (internal.build.identity's `record_fingerprint`). A sandboxed worker sees the " ..
       "tree at \"/tree\" and the path it was built at only through /proc mount info, which no test reads, so " ..
@@ -85,7 +85,7 @@ meta_keys.rows = {
       "`standing_of`), which \"/tree\" is, and which is kept; a refusal prints it, a path no test can assert on, " ..
       "since each checkout has a path of its own. An unsandboxed worker sees the real path, and its " ..
       "key holds where the tree is. ci.artifact_row and eval.artifact_row set or remove it in a copy of an " ..
-      "artifact, as CI and the eval place one",
+      "artifact, as CI and the eval place one; internal.build.page_tool sets it in the copy of its program it puts in a tree's place",
   },
   {
     key = "projected", class = "tree_wide",

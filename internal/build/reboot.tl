@@ -43,6 +43,7 @@ local identity = require("internal.build.identity")
 local artifact = require("internal.build.artifact")
 local importer = require("internal.build.importer")
 local refusals = require("internal.build.refusals")
+local page_tool = require("internal.build.page_tool")
 local plural = require("internal.build.plural")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local stale_reason = require("internal.build.stale_reason")
@@ -141,6 +142,9 @@ end
 
 --- What a tool stale against the core says when it does not boot.
 local function core_refusal(): string
+  if page_tool.in_page then
+    return "the tool is stale, and only zig, which no page runs, boots another: build this tree on a machine of its own"
+  end
   return "the tool is stale; run " ..
     table.concat(reboot.boot_command("bin/zig", host_only_tool()), " ")
 end
@@ -180,6 +184,7 @@ local function sanitized(root: string, tool?: string): boolean
 end
 
 --- Whether a tool stale against the core boots it: unless
+--- it runs in a page, which has no zig ([`internal.build.page_tool`]), or
 --- `COSMIC_AUTO_BOOT` is "0", which a caller that wants the refusal
 --- (a fixture holding the artifact still, say) sets.
 function reboot.auto_boot(environment?: {string:string}): boolean
@@ -187,6 +192,7 @@ function reboot.auto_boot(environment?: {string:string}): boolean
   if environment ~= nil then
     value = environment["COSMIC_AUTO_BOOT"]
   else
+    if page_tool.in_page then return false end
     value = Env.read("COSMIC_AUTO_BOOT")
   end
   return value ~= "0"
@@ -256,6 +262,12 @@ local function state_of(handle: work.Handle, seen?: reboot.Seen): reboot.State?,
     return "fresh", ""
   end
   if fingerprint.image == (meta_of("image_hash", seen) or "") then
+    return "teal", ""
+  end
+  if page_tool.in_page then
+    -- The tool rebuilt from here records the tree's core as its own, so this is said once for each change.
+    log:complain("the tree's C, or what it is built with, is not that of the cosmic this page runs, and no zig runs here: " ..
+        "the tree's Teal is built and run on this page's core, so a change to C is not tested here")
     return "teal", ""
   end
   return "core", ""
