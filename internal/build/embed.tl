@@ -1005,7 +1005,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     end
     manifest_write(root, held)
   end
-  -- The new checker reads the project in this process.
+  -- The checker reads the project in this process.
   local tool = require("internal.build.code_identity").coded()
   local asked: importer.Outcome = outcome or { refused = false }
   local result, compile_trouble = importer.compile(handle, tool, false, shared_compiles.for_build(), nil, nil, asked)
@@ -1023,7 +1023,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     if refusal ~= "" and report == nil then return refusal .. "\n" .. trouble end
     return trouble
   end
-  -- A compile with the new checker goes on past a module it refuses, to name them all. A program whose requires all
+  -- A compile with the checker goes on past a module it refuses, to name them all. A program whose requires all
   -- compiled is made of the modules that did, read from a projection file of its own, so that `sql` and
   -- `docs` go on reading from the last tree that compiled whole.
   local source = project

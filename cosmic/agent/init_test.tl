@@ -181,7 +181,7 @@ local function test_the_loop_says_why_it_stops()
     local s = Agent.new({ model = Agent.MODELS.sonnet, effort = "low", sign = sign or keyed("k"),
       base_url = "https://api.test", system = "", cwd = "/", send = send })
     local ok, why = s:prompt("hi")
-    return ok, why, a
+    return ok == true, tostring(why), a
   end
   local ok, why = once({ text_reply("no", "refusal") })
   assert(not ok and why == "the model refused", why)
@@ -205,9 +205,9 @@ local function test_the_loop_says_why_it_stops()
   assert(sent(a, 1)["model"] == "claude-sonnet-5-6")
   local unsigned = Auth.from(function(_: string): string? return nil end, "https://api.test", nil)
   assert(unsigned == nil)
-  local failing = function(): {string: string}?, string
+  local failing = function(): ({string: string}) | (nil, Failure)
     local _, refusal = Auth.from(function(_: string): string? return nil end, "https://api.test")
-    return nil, refusal
+    return nil, assert(refusal)
   end
   ok, why = once({ text_reply("hi") }, failing)
   assert(not ok and why:find("no credential") ~= nil, why)
@@ -262,7 +262,7 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   -- the next request too. A second refusal for it ends the turn.
   local bound = "400 messages.1.content.0: The block is bound to a different conversation"
   local s3, a3, db3 = kept({ bound, text_reply("ok"), text_reply("more") })
-  assert(s3:prompt("go") and s3:prompt("on") and #a3.sent == 3)
+  assert(s3:prompt("go") == true and s3:prompt("on") == true and #a3.sent == 3)
   local drops = '"block_binding":{"prefix_mismatch_behavior":"drop_block"}'
   assert(said_whole(a3, 1):find("block_binding", 1, true) == nil and said_whole(a3, 2):find(drops, 1, true) ~= nil and
       said_whole(a3, 3):find(drops, 1, true) ~= nil, said_whole(a3, 2))
@@ -270,7 +270,7 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   assert(betas:find("thinking-binding-controls-2026-08-01", 1, true) ~= nil, betas)
   local s4, a4 = kept({ bound, bound })
   local went, went_why = s4:prompt("go")
-  assert(not went and #a4.sent == 2 and went_why:find("different conversation", 1, true) ~= nil, went_why)
+  assert(not went and #a4.sent == 2 and tostring(went_why):find("different conversation", 1, true) ~= nil, went_why)
   -- The headers sent, less the key; and how soon the reply began.
   local asked = assert(db:rows("SELECT request_headers, first_ms, build FROM requests WHERE status = 200"))
   local sent_headers = assert(asked[1]):text(1)
@@ -361,7 +361,7 @@ local function test_warm_sends_the_last_request_again_asking_for_nothing()
   -- A refusal is said, and kept; no warm request follows it, as it would only repeat it.
   status, answer = 400, "stream cannot be true when max_tokens is 0"
   local ok, why = s:warm()
-  assert(not ok and why == "HTTP 400: stream cannot be true when max_tokens is 0", why)
+  assert(not ok and tostring(why) == "HTTP 400: stream cannot be true when max_tokens is 0", why)
   assert(#assert(db:rows("SELECT id FROM requests")) == 3 and s.sent_ns == nil)
   assert(s:warm())
   assert(#bodies == 2)
@@ -373,7 +373,7 @@ local function test_a_compacting_reply_is_not_kept_warm()
   local s, a = kept({ { content = { { type = "compaction", content = "before" }, { type = "text", text = "hi" } },
     stop_reason = "end_turn" } })
   assert(s:prompt("go"))
-  assert(s.sent_ns == nil and s:warm())
+  assert(s.sent_ns == nil and s:warm() == true)
   assert(#a.sent == 1)
 end
 
@@ -391,7 +391,7 @@ local function test_a_turn_ends_where_its_budget_is_spent()
   local seen = agent_fixture.events()
   s.on = seen.on
   local ok, why = s:prompt("go")
-  assert(not ok and why == Agent.BUDGET_SPENT .. ": 2 requests, of 2", why)
+  assert(not ok and tostring(why) == Agent.BUDGET_SPENT .. ": 2 requests, of 2", why)
   assert(#a.sent == 2 and #seen.tools == 1 and not s:unfinished() and s.spent)
   local answered = s.messages[#s.messages]
   assert(answered ~= nil)
@@ -401,24 +401,24 @@ local function test_a_turn_ends_where_its_budget_is_spent()
   s, a = kept({ calling("t1", 10), calling("t2", 10), text_reply("never") })
   s.budget = { tokens = 50 }
   ok, why = s:prompt("go")
-  assert(not ok and why == Agent.BUDGET_SPENT .. ": 60 tokens, of 50" and #a.sent == 2, why)
+  assert(not ok and tostring(why) == Agent.BUDGET_SPENT .. ": 60 tokens, of 50" and #a.sent == 2, why)
   -- cost: at sonnet's prices, 1000000 output tokens are $10.
   s, a = kept({ { content = { say_call("t1", "") }, stop_reason = "tool_use",
     usage = { input_tokens = 0, output_tokens = 1000000 } }, text_reply("never") }, nil, "claude-sonnet-5-6")
   s.budget = { cost = 5 }
   ok, why = s:prompt("go")
-  assert(not ok and why == Agent.BUDGET_SPENT .. ": $10.0000, of $5.0000" and #a.sent == 1, why)
+  assert(not ok and tostring(why) == Agent.BUDGET_SPENT .. ": $10.0000, of $5.0000" and #a.sent == 1, why)
   -- time: none left sends no request at all.
   s, a = kept({ text_reply("never") })
   s.budget = { seconds = 0 }
   ok, why = s:prompt("go")
-  assert(not ok and why:find(Agent.BUDGET_SPENT .. ": ", 1, true) == 1 and why:find("of 0 s", 1, true) ~= nil, why)
+  assert(not ok and tostring(why):find(Agent.BUDGET_SPENT .. ": ", 1, true) == 1 and tostring(why):find("of 0 s", 1, true) ~= nil, why)
   assert(#a.sent == 0)
   -- time: less than none sends none either, and more than an integer holds is no limit.
   s, a = kept({ text_reply("never") })
   s.budget = { seconds = -1e300 }
   ok, why = s:prompt("go")
-  assert(not ok and why:find(Agent.BUDGET_SPENT .. ": ", 1, true) == 1 and #a.sent == 0, why)
+  assert(not ok and tostring(why):find(Agent.BUDGET_SPENT .. ": ", 1, true) == 1 and #a.sent == 0, why)
   s, a = kept({ text_reply("one") })
   s.budget = { seconds = 1e300 }
   ok, why = s:prompt("go")
@@ -428,12 +428,12 @@ local function test_a_turn_ends_where_its_budget_is_spent()
   s.budget = { seconds = 1 }
   local began = Clock.monotonic_ns()
   ok, why = s:prompt("go")
-  assert(not ok and why:find(Agent.BUDGET_SPENT .. ": ", 1, true) == 1 and #a.sent == 1, why)
+  assert(not ok and tostring(why):find(Agent.BUDGET_SPENT .. ": ", 1, true) == 1 and #a.sent == 1, why)
   assert(Clock.monotonic_ns() - began < Clock.seconds(10))
   -- A turn that ends inside its budget is a turn like any other; each prompt has its own.
   s, a = kept({ text_reply("one"), text_reply("two") })
   s.budget = { turns = 1 }
-  assert(s:prompt("go") and s:prompt("again") and #a.sent == 2 and not s.spent)
+  assert(s:prompt("go") == true and s:prompt("again") == true and #a.sent == 2 and not s.spent)
 end
 
 --- Words in a reply that also calls a tool are told as on the way (`calls`); the turn's last words are not.
@@ -493,22 +493,22 @@ local function test_a_turn_left_unfinished_is_resumed()
   assert(s:resume())
   assert(#a.sent == 1 and seen.texts[1] == "finished" and not s:unfinished())
   local ok, why = s:resume()
-  assert(not ok and why == "no unfinished turn", why)
+  assert(not ok and tostring(why) == "no unfinished turn", why)
   -- A turn is started again at most RESTARTS times.
   s, a, db = kept({ "down", "down", "down", "down", "down", "down" }, { { role = "user", content = "go" } })
   for _ = 1, RESTARTS do
     assert(not s:resume())
   end
   ok, why = s:resume()
-  assert(not ok and why:find("5 times", 1, true) ~= nil and #a.sent == RESTARTS, why)
+  assert(not ok and tostring(why):find("5 times", 1, true) ~= nil and #a.sent == RESTARTS, why)
   local loaded = assert(Sessions.load(db, assert(s.id)))
   assert(loaded.restarts == RESTARTS and not loaded.ended)
   -- A turn the model ended, empty or refused, is not taken up again.
   s = kept({ { content = Json.array(), stop_reason = "end_turn" }, text_reply("no", "refusal") })
-  assert(s:prompt("go") and not s:unfinished())
+  assert(s:prompt("go") == true and not s:unfinished())
   assert(not s:prompt("again") and not s:unfinished())
   ok, why = s:prompt("  ")
-  assert(not ok and why == "the prompt is blank", why)
+  assert(not ok and tostring(why) == "the prompt is blank", why)
   s, a, db = kept({ "down", "down", "down", "down", "down", "down" }, { { role = "user", content = "go" } })
   for _ = 1, RESTARTS do
     assert(not s:resume())
@@ -516,7 +516,7 @@ local function test_a_turn_left_unfinished_is_resumed()
   -- A new prompt starts the count again.
   local _, fine = api({ text_reply("fine") })
   s.send = fine
-  assert(s:prompt("again") and s.restarts == 0)
+  assert(s:prompt("again") == true and s.restarts == 0)
 end
 
 --- An Http.Response is a reply's body as it is: a streamed reply and a failed one, each read from a canned
@@ -547,8 +547,8 @@ local function test_an_http_response_is_read_as_a_replys_body()
   local s = Agent.new({ sign = keyed("k"), base_url = "http://api.test", system = "sys", cwd = scratch(), send = send })
   local ok, why = s:prompt("hi")
   local last = assert(Json.encode(s.messages[#s.messages]!))
-  assert(ok and last:find("over http", 1, true) ~= nil, why .. " " .. last)
+  assert(ok and last:find("over http", 1, true) ~= nil, tostring(why) .. " " .. last)
   script = refused
   local again, failed = s:prompt("again")
-  assert(not again and failed:find("HTTP 401: {\"error\":{\"type\":\"authentication_error\"", 1, true) ~= nil, failed)
+  assert(not again and tostring(failed):find("HTTP 401: {\"error\":{\"type\":\"authentication_error\"", 1, true) ~= nil, failed)
 end

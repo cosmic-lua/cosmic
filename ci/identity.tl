@@ -212,9 +212,9 @@ local function traded(env: {string:string}, jwt: string): string?, string
     end
     return env[name]
   end, env["ANTHROPIC_BASE_URL"] or AUDIENCE)
-  if sign == nil then return nil, why end
+  if sign == nil then return nil, tostring(why) end
   local headers, refused = sign()
-  if headers == nil then return nil, refused end
+  if headers == nil then return nil, tostring(refused) end
   local token = (headers["authorization"] or ""):match("^Bearer (.+)$")
   if token == nil then return nil, "the trade gave no bearer token" end
   return token, ""

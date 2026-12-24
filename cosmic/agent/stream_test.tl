@@ -37,7 +37,7 @@ local function test_a_streamed_reply_is_put_back_together()
       '"id":"m","stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}', text)
   local failed, why = Streamed.message(reading(wire:sub(1, 200) .. "\n\ndata: {\"type\":\"error\",\"error\":" ..
       "{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"))
-  assert(failed == nil and why == "the stream failed: overloaded_error: Overloaded", why)
+  assert(failed == nil and tostring(why) == "the stream failed: overloaded_error: Overloaded", why)
   -- CRLF split across reads; a last event with no blank line after; a call with no input.
   local crlf = wire:gsub("\n\n", "\r\n\r\n")
   local cr = assert(crlf:find("\r\n\r\n", 100, true))
@@ -66,5 +66,5 @@ local function test_a_streamed_reply_is_put_back_together()
   assert(told:find('"bad_calls":{"t":"its input is not a JSON object', 1, true) ~= nil and
       told:find('"input":{}', 1, true) ~= nil, told)
   local cut, cut_why = Streamed.message(reading(wire:sub(1, 300)))
-  assert(cut == nil and cut_why:find("ended before its message did", 1, true) ~= nil, cut_why)
+  assert(cut == nil and tostring(cut_why):find("ended before its message did", 1, true) ~= nil, cut_why)
 end

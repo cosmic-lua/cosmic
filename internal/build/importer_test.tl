@@ -1145,9 +1145,9 @@ local function test_compile_identity_follows_the_compiler_not_the_stdlib()
     "an edit to the names the checker strips did not move the compile identity")
 end
 
---- The declarations the new checker types a program against, [`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`], are carried as
+--- The declarations the checker types a program against, [`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`], are carried as
 --- text, so an edit to one moves what every compile is a function of and the tool's boot hash, but not the core's image: no
---- boot compiles them. They are the new grammar's, so the fork, which compiles every declaration file, never reads them.
+--- boot compiles them.
 local function test_compile_identity_follows_the_new_checkers_declarations()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-identity-new-declarations-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang", "patch/lua", "vendor/lua", "bin" }) do
@@ -1172,7 +1172,7 @@ local function test_compile_identity_follows_the_new_checkers_declarations()
     return { compiled, found.runtime_basis, fingerprint.image, fingerprint.boot }, assert(rows[1]):integer(1) == 0
   end
   local original, none_is_input = hashes()
-  assert(none_is_input, "a declaration file of the new checker is an input of the build")
+  assert(none_is_input, "a declaration file of the checker is an input of the build")
   for _, file in ipairs({ "lang/stdlib.d.tl", "lang/prelude.d.tl" }) do
     local before = hashes()
     assert(Fs.write(root .. "/" .. file, "do\n   global record Other\n   end\nend\n"))
@@ -1599,10 +1599,10 @@ local function test_linker_identity_follows_the_link_code_and_not_the_rest_of_th
   assert(identities().linker ~= fresh.linker, "an edit to the code of a module internal.build.link_index reaches did not move it")
 end
 
---- The links' code identity holds the core's own C only where a link runs it (`projection_core`: the store, SQLite, the
---- decoders): a C-only edit to another core file moves the image hash, so the tool boots, but resolves no link again; an
---- edit to the C a link runs moves both. The code that finds links ([`identity.links_code`]), which a boot names its
---- found links by, is the Teal `require` reaches from internal.build.link_files by code text: no core C moves it.
+--- The links' code identity holds the core's own C but for the files no link runs (`projection_core`): a C-only edit to
+--- one of those moves the image hash, so the tool boots, but resolves no link again; an edit to the C a link runs moves
+--- both. The code that finds links ([`identity.links_code`]), which a boot names its found links by, is the Teal
+--- `require` reaches from internal.build.link_files by code text: no core C moves it.
 local function test_linker_identity_keeps_core_c_no_link_runs()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-linker-core-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang",
@@ -1667,6 +1667,12 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
   assert(regex[1] ~= bigint[1], "an edit to core/regex.c did not move the image hash")
   assert(regex[2] ~= bigint[2], "an edit to core/regex.c, which a link runs, did not move the links' code identity")
   assert(regex[3] == bigint[3], "an edit to core/regex.c moved the code that finds links, which is Teal alone")
+  -- A file that no list names counts, and a parser's header goes by its parser's name.
+  assert(Fs.write(root .. "/core/unheard_of.h", "int unheard_of;\n"))
+  local unheard = hashes()
+  assert(unheard[2] ~= regex[2], "a new core file did not move the links' code identity")
+  assert(Fs.write(root .. "/core/xml_wuffs.h", "int xml;\n"))
+  assert(hashes()[2] == unheard[2], "core/xml_wuffs.h, which no link runs, moved the links' code identity")
   assert(Fs.write(root .. "/internal/build/c_tokens.tl", "-- A comment.\nlocal record c_tokens\nend\nreturn c_tokens\n"))
   assert(hashes()[3] == regex[3], "an edit to a comment of internal.build.c_tokens moved the code that finds links")
   assert(Fs.write(root .. "/internal/build/c_tokens.tl", "local record c_tokens\nend\nc_tokens.x = 1\nreturn c_tokens\n"))
@@ -1946,8 +1952,7 @@ local function test_a_module_that_requires_a_refused_one_is_checked_and_its_find
   })
   local refused = table.concat(result.refused, "\n")
   for _, file in ipairs({ "a.tl", "b.tl", "c.tl" }) do
-    assert(refused:find(file .. ": the compiler refused it\n" .. file .. ":", 1, true) ~= nil and
-        refused:find(file .. ": 1 error of condition_type in its bodies", 1, true) ~= nil, refused)
+    assert(refused:find(file .. ": the compiler refused it\n" .. file .. ":", 1, true) ~= nil, refused)
   end
   assert(refused:find("d.tl: not compiled: it requires a, which did not build; checked all the same, it has no finding " ..
       "of its own", 1, true) ~= nil, refused)

@@ -1198,8 +1198,12 @@ struct encoding {
   /* Whether to write RFC 8785's form: keys in the order of their UTF-16
    * code units, and each number as ECMAScript writes the double nearest. */
   bool canonical;
-  /* The most bytes of compact text it writes; 0 for no limit. */
+  /* The length of compact text past which it writes no other value; 0 for
+   * no limit. */
   size_t max_len;
+  /* The two array marks, which the registry holds alive. */
+  const void *array_mark;
+  const void *holes_mark;
 };
 
 /* Records why the value cannot be encoded, and returns -1 for the
@@ -1214,25 +1218,37 @@ static int refuse_memory (struct encoding *e) {
   return refuse(e, "out of memory");
 }
 
-static int put (struct encoding *e, const char *s, size_t n) {
+/* The text's room made larger, for `n` bytes more. */
+static __attribute__((noinline)) int grow (struct encoding *e, size_t n) {
+  size_t room = e->cap == 0 ? 256 : e->cap;
+  while (room - e->len < n) {
+    if (room > SIZE_MAX / 2) return refuse_memory(e);
+    room *= 2;
+  }
+  char *grown = cosmic_realloc(e->p, room);
+  if (grown == NULL) return refuse_memory(e);
+  e->p = grown;
+  e->guard->resource = grown;
+  e->cap = room;
+  return 0;
+}
+
+/* Sees to it that `n` bytes, 1 or more, may be written at `e->p + e->len`. */
+static inline int make_room (struct encoding *e, size_t n) {
+  return n <= e->cap - e->len ? 0 : grow(e, n);
+}
+
+static inline int put_byte (struct encoding *e, char c) {
+  if (make_room(e, 1) < 0) return -1;
+  e->p[e->len++] = c;
+  return 0;
+}
+
+static inline int put (struct encoding *e, const char *s, size_t n) {
   /* Nothing to copy, and `e->p` is still NULL before the first byte:
    * memcpy takes no null pointer, even for no bytes. */
   if (n == 0) return 0;
-  if (e->max_len != 0 && n > e->max_len - e->len) {
-    return refuse(e, "longer than the limit");
-  }
-  if (e->p == NULL || n > e->cap - e->len) {
-    size_t room = e->cap == 0 ? 256 : e->cap;
-    while (room - e->len < n) {
-      if (room > SIZE_MAX / 2) return refuse_memory(e);
-      room *= 2;
-    }
-    char *grown = cosmic_realloc(e->p, room);
-    if (grown == NULL) return refuse_memory(e);
-    e->p = grown;
-    e->guard->resource = grown;
-    e->cap = room;
-  }
+  if (make_room(e, n) < 0) return -1;
   memcpy(e->p + e->len, s, n);
   e->len += n;
   return 0;
@@ -1255,102 +1271,180 @@ static int put_break (struct encoding *e, int depth) {
  * scan below takes sixteen bytes a step with no runtime dispatch. */
 typedef unsigned char bytes16 __attribute__((vector_size(16)));
 
-/* Whether any of the sixteen bytes at `s` must be escaped in a JSON
+/* Whether any of the sixteen bytes of `v` must be escaped in a JSON
  * string: a control byte, `"` or `\`, or, when `ascii`, one 0x80 or
  * above. */
-static bool any_special (const unsigned char *s, bool ascii) {
-  bytes16 v;
-  memcpy(&v, s, sizeof v);
+static inline bool any_special (bytes16 v, bool ascii) {
   bytes16 hit = (bytes16)((v < 0x20) | (v == '"') | (v == '\\'));
   if (ascii) hit |= (bytes16)(v >= 0x80);
   return __builtin_reduce_or(hit) != 0;
 }
 
+/* The words below hold a string's first byte in their lowest. */
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "every target is little-endian");
+
+#define EACH_BYTE(b) (UINT64_C(0x0101010101010101) * (b))
+
+/* The first eight bytes of the `n` at `u`, with 0 past their end. */
+static inline uint64_t word_at (const unsigned char *u, size_t n) {
+  if (n >= 8) {
+    uint64_t word;
+    memcpy(&word, u, 8);
+    return word;
+  }
+  if (n >= 4) {
+    uint32_t low, high;
+    memcpy(&low, u, 4);
+    memcpy(&high, u + n - 4, 4);
+    return low | (uint64_t)high << 8 * (n - 4);
+  }
+  if (n == 0) return 0;
+  return u[0] | (uint64_t)u[n / 2] << 8 * (n / 2) | (uint64_t)u[n - 1] << 8 * (n - 1);
+}
+
+/* How many of `word`'s bytes stand before the first that any_special
+ * tells of, 8 for all. A subtraction borrows only from a byte past one it
+ * marks, so the lowest mark is right. */
+static inline size_t plain_bytes (uint64_t word, bool ascii) {
+  uint64_t hit = (word - EACH_BYTE(0x20)) | ((word ^ EACH_BYTE('"')) - EACH_BYTE(1)) |
+                 ((word ^ EACH_BYTE('\\')) - EACH_BYTE(1));
+  hit &= ~word;
+  if (ascii) hit |= word;
+  hit &= EACH_BYTE(0x80);
+  return hit == 0 ? 8 : (size_t)__builtin_ctzll(hit) / 8;
+}
+
 static const char hex[] = "0123456789abcdef";
 
+/* Writes `unit` as \uXXXX, six bytes, at `out`. */
+static void write_unit (char *out, uint32_t unit) {
+  out[0] = '\\';
+  out[1] = 'u';
+  out[2] = hex[unit >> 12];
+  out[3] = hex[unit >> 8 & 0xf];
+  out[4] = hex[unit >> 4 & 0xf];
+  out[5] = hex[unit & 0xf];
+}
+
+/* The code point of the UTF-8 sequence at `s`, which is well formed. */
+static uint32_t code_point (const unsigned char *s) {
+  if (s[0] < 0x80) return s[0];
+  if (s[0] < 0xe0) return (uint32_t)(s[0] & 0x1f) << 6 | (s[1] & 0x3f);
+  if (s[0] < 0xf0) {
+    return (uint32_t)(s[0] & 0x0f) << 12 | (uint32_t)(s[1] & 0x3f) << 6 |
+           (s[2] & 0x3f);
+  }
+  return (uint32_t)(s[0] & 0x07) << 18 | (uint32_t)(s[1] & 0x3f) << 12 |
+         (uint32_t)(s[2] & 0x3f) << 6 | (s[3] & 0x3f);
+}
+
+/* The most bytes one step of put_utf8_string writes past what it has read:
+ * a surrogate pair's two escapes, the closing quote, and the rest of the
+ * eight bytes it copies at once. */
+#define STRING_SLACK 24
+
+/* The room put_float asks for: more than a number is long, and than the
+ * slack of a string. */
+#define SCALAR_ROOM 64
+_Static_assert(STRING_SLACK <= SCALAR_ROOM, "a text's last string fits in json_format's first room");
+
 /* s[0..n), which is UTF-8, as a JSON string: quoted, with what JSON must
- * escape escaped, and every byte from 0x80 up too when `e->ascii`. The
- * bytes between two escapes are copied in one step, found sixteen at a
- * time. */
+ * escape escaped, and every byte from 0x80 up too when `e->ascii`. */
 static int put_utf8_string (struct encoding *e, const char *s, size_t n) {
   const unsigned char *u = (const unsigned char *)s;
-  if (PUT_LITERAL(e, "\"") < 0) return -1;
-  size_t start = 0;
+  const bool ascii = e->ascii;
+  if (n > SIZE_MAX / 2) return refuse_memory(e);
+  if (make_room(e, n + STRING_SLACK) < 0) return -1;
+  char *out = e->p + e->len;
+  *out++ = '"';
   size_t i = 0;
-  while (i < n) {
-    if (n - i >= 16 && !any_special(u + i, e->ascii)) {
+  for (;;) {
+    /* Here `n - i` bytes and the slack, less the opening quote, fit at
+     * `out`. */
+    while (n - i >= 16) {
+      bytes16 v;
+      memcpy(&v, u + i, 16);
+      memcpy(out, &v, 16);
+      if (any_special(v, ascii)) break;
+      out += 16;
       i += 16;
-      continue;
     }
-    unsigned char c = u[i];
-    if (e->ascii && c >= 0x80) {
-      /* The string is UTF-8, so the sequence is whole. */
-      if (put(e, s + start, i - start) < 0) return -1;
-      uint32_t code;
-      size_t extra = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : 1;
-      code = c & (0x3f >> extra);
-      for (size_t k = 1; k <= extra; k++) {
-        code = code << 6 | (u[i + k] & 0x3f);
-      }
-      i += extra + 1;
-      start = i;
-      char escape[12];
-      enum { escape_length = 6 };
-      if (code >= 0x10000) {
-        uint32_t high = 0xd800 + ((code - 0x10000) >> 10);
-        code = 0xdc00 + ((code - 0x10000) & 0x3ff);
-        snprintf(escape, sizeof escape, "\\u%04x", (unsigned)high);
-        if (put(e, escape, escape_length) < 0) return -1;
-      }
-      snprintf(escape, sizeof escape, "\\u%04x", (unsigned)code);
-      if (put(e, escape, escape_length) < 0) return -1;
-      continue;
-    }
-    if (c >= 0x20 && c != '"' && c != '\\') {
-      i++;
-      continue;
-    }
-    if (put(e, s + start, i - start) < 0) return -1;
-    i++;
-    start = i;
-    char escape[6] = {'\\', 0, 0, 0, 0, 0};
-    size_t length = 2;
-    switch (c) {
-      case '"': escape[1] = '"'; break;
-      case '\\': escape[1] = '\\'; break;
-      case '\b': escape[1] = 'b'; break;
-      case '\f': escape[1] = 'f'; break;
-      case '\n': escape[1] = 'n'; break;
-      case '\r': escape[1] = 'r'; break;
-      case '\t': escape[1] = 't'; break;
-      default:
-      escape[1] = 'u';
-      escape[2] = '0';
-      escape[3] = '0';
-      escape[4] = hex[c >> 4];
-      escape[5] = hex[c & 0xf];
-      length = 6;
+    const uint64_t word = word_at(u + i, n - i);
+    memcpy(out, &word, 8);
+    const size_t plain = plain_bytes(word, ascii);
+    if (plain >= n - i) {
+      out += n - i;
       break;
     }
-    if (put(e, escape, length) < 0) return -1;
+    out += plain;
+    i += plain;
+    if (plain == 8) continue;
+    const unsigned char c = u[i];
+    if (c >= 0x80) {
+      uint32_t code = code_point(u + i);
+      i += c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2;
+      if (code >= 0x10000) {
+        write_unit(out, 0xd800 + ((code - 0x10000) >> 10));
+        out += 6;
+        code = 0xdc00 + ((code - 0x10000) & 0x3ff);
+      }
+      write_unit(out, code);
+      out += 6;
+    } else {
+      i++;
+      char name;
+      switch (c) {
+        case '"': name = '"'; break;
+        case '\\': name = '\\'; break;
+        case '\b': name = 'b'; break;
+        case '\f': name = 'f'; break;
+        case '\n': name = 'n'; break;
+        case '\r': name = 'r'; break;
+        case '\t': name = 't'; break;
+        default: name = 'u'; break;
+      }
+      if (name == 'u') {
+        write_unit(out, c);
+        out += 6;
+      } else {
+        *out++ = '\\';
+        *out++ = name;
+      }
+    }
+    e->len = (size_t)(out - e->p);
+    if (make_room(e, n - i + STRING_SLACK) < 0) return -1;
+    out = e->p + e->len;
   }
-  if (put(e, s + start, n - start) < 0) return -1;
-  return PUT_LITERAL(e, "\"");
+  *out++ = '"';
+  e->len = (size_t)(out - e->p);
+  return 0;
+}
+
+/* Whether the `n` bytes at `s` are few and all ASCII, as most keys are: to
+ * see that takes less than the call that checks UTF-8. */
+static inline bool short_ascii (const unsigned char *s, size_t n) {
+  if (n > 16) return false;
+  uint64_t bytes = word_at(s, n);
+  if (n > 8) bytes |= word_at(s + n - 8, 8);
+  return (bytes & EACH_BYTE(0x80)) == 0;
 }
 
 /* s[0..n) as a JSON string, refused when it is not UTF-8. */
 static int put_string (struct encoding *e, const char *s, size_t n) {
-  if (!cosmic_utf8_valid((const unsigned char *)s, n)) {
+  const unsigned char *u = (const unsigned char *)s;
+  if (!short_ascii(u, n) && !cosmic_utf8_valid(u, n)) {
     return refuse(e, "cannot encode a string that is not UTF-8");
   }
+  if (e->max_len != 0 && n > e->max_len) return refuse(e, "longer than the limit");
   return put_utf8_string(e, s, n);
 }
 
 static int put_float (struct encoding *e, double f);
 
 static int put_integer (struct encoding *e, lua_Integer n) {
-  char text[20]; /* the lowest integer has a sign and 19 digits */
-  char *start = text + sizeof text;
+  enum { MOST = 20 }; /* the lowest integer has a sign and 19 digits */
+  char text[2 * MOST] = {0};
+  char *start = text + MOST;
   lua_Unsigned rest = n < 0 ? 0 - (lua_Unsigned)n : (lua_Unsigned)n;
   for (; rest >= 10; rest /= 100) {
     unsigned pair = (unsigned)(rest % 100);
@@ -1359,7 +1453,12 @@ static int put_integer (struct encoding *e, lua_Integer n) {
   }
   if (rest != 0 || n == 0) *--start = (char)('0' + rest);
   if (n < 0) *--start = '-';
-  return put(e, start, (size_t)(text + sizeof text - start));
+  if (make_room(e, MOST) < 0) return -1;
+  /* One fixed length, which the compiler writes in place of a call; what
+   * it copies past the digits is written over. */
+  memcpy(e->p + e->len, start, MOST);
+  e->len += (size_t)(text + MOST - start);
+  return 0;
 }
 
 static int put_number (struct encoding *e, int idx) {
@@ -1389,12 +1488,13 @@ static bool is_json_number (const char *s, size_t n);
 static int put_array (struct encoding *e, int idx, lua_Integer top,
                       int depth) {
   lua_State *L = e->L;
-  if (PUT_LITERAL(e, "[") < 0) return -1;
+  const int slot = lua_gettop(L) + 1;
+  if (put_byte(e, '[') < 0) return -1;
   for (lua_Integer i = 1; i <= top; i++) {
-    if (i > 1 && PUT_LITERAL(e, ",") < 0) return -1;
+    if (i > 1 && put_byte(e, ',') < 0) return -1;
     if (put_break(e, depth + 1) < 0) return -1;
     lua_rawgeti(L, idx, i);
-    int status = put_value(e, lua_gettop(L), depth + 1);
+    int status = put_value(e, slot, depth + 1);
     lua_pop(L, 1);
     if (status < 0) {
       prepend_index(&e->path, (size_t)(i - 1));
@@ -1402,20 +1502,20 @@ static int put_array (struct encoding *e, int idx, lua_Integer top,
     }
   }
   if (put_break(e, depth) < 0) return -1;
-  return PUT_LITERAL(e, "]");
+  return put_byte(e, ']');
 }
 
 /* One member: the key of the `n` bytes at `s`, the value at `value`. */
-static int put_member_bytes (struct encoding *e, const char *s, size_t n,
-                             int value, int first, int depth) {
-  if (!first && PUT_LITERAL(e, ",") < 0) return -1;
+static int put_member (struct encoding *e, const char *s, size_t n,
+                       int value, int first, int depth) {
+  if (!first && put_byte(e, ',') < 0) return -1;
   if (put_break(e, depth + 1) < 0) return -1;
   if (put_string(e, s, n) < 0) {
     if (!e->out_of_memory) refuse(e, "cannot encode a key that is not UTF-8");
     return -1;
   }
-  if (PUT_LITERAL(e, ":") < 0) return -1;
-  if (e->pretty && PUT_LITERAL(e, " ") < 0) return -1;
+  if (put_byte(e, ':') < 0) return -1;
+  if (e->pretty && put_byte(e, ' ') < 0) return -1;
   if (put_value(e, value, depth + 1) < 0) {
     prepend_key(&e->path, s, n);
     return -1;
@@ -1423,51 +1523,23 @@ static int put_member_bytes (struct encoding *e, const char *s, size_t n,
   return 0;
 }
 
-/* One member: the key at `key`, the value at `value`. */
-static int put_member (struct encoding *e, int key, int value, int first,
-                       int depth) {
-  size_t n;
-  const char *s = lua_tolstring(e->L, key, &n);
-  return put_member_bytes(e, s, n, value, first, depth);
-}
-
-/* The first eight bytes of `s`, of `n`, as a big-endian number with 0
- * past its end: two keys whose heads differ are in the order of their
+/* The first eight bytes of the `n` at `s` as a big-endian number, with 0
+ * past their end: two keys whose heads differ are in the order of their
  * heads, so most comparisons read no bytes. */
 static inline uint64_t key_head (const char *s, size_t n) {
-  unsigned char b[8] = {0};
-  memcpy(b, s, n < 8 ? n : 8);
+  return __builtin_bswap64(word_at((const unsigned char *)s, n));
+}
+
+/* One key of an object being sorted: its bytes, which the object holds
+ * alive, its head, and where its value is (the key, where only the keys
+ * are listed): `slot` of the stack, or position `at` of a list. */
+struct sorted_key {
+  const char *s;
+  size_t n;
   uint64_t head;
-  memcpy(&head, b, 8);
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-  head = __builtin_bswap64(head);
-#endif
-  return head;
-}
-
-/* Orders two keys, by their bytes, of `xn` and `yn`, whose heads
- * key_head gave: by the heads, then, when they tie, by the bytes past
- * them and the lengths. */
-static inline int compare_keys (uint64_t xh, const char *x, size_t xn,
-                                uint64_t yh, const char *y, size_t yn) {
-  if (xh != yh) return xh < yh ? -1 : 1;
-  size_t n = xn < yn ? xn : yn;
-  int c = memcmp(x, y, n);
-  if (c != 0) return c;
-  return (xn > yn) - (xn < yn);
-}
-
-/* The code point of the UTF-8 sequence at `s`, which is well formed. */
-static uint32_t code_point (const unsigned char *s) {
-  if (s[0] < 0x80) return s[0];
-  if (s[0] < 0xe0) return (uint32_t)(s[0] & 0x1f) << 6 | (s[1] & 0x3f);
-  if (s[0] < 0xf0) {
-    return (uint32_t)(s[0] & 0x0f) << 12 | (uint32_t)(s[1] & 0x3f) << 6 |
-           (s[2] & 0x3f);
-  }
-  return (uint32_t)(s[0] & 0x07) << 18 | (uint32_t)(s[1] & 0x3f) << 12 |
-         (uint32_t)(s[2] & 0x3f) << 6 | (s[3] & 0x3f);
-}
+  lua_Integer at;
+  int slot;
+};
 
 /* The order RFC 8785 sorts keys in: by their UTF-16 code units. It is
  * the order of their code points, which is UTF-8's byte order, but for
@@ -1492,25 +1564,54 @@ static int compare_utf16 (const char *a, size_t an, const char *b, size_t bn) {
   return (x > y) - (x < y);
 }
 
-/* One key of an object being sorted: its bytes, which the object holds
- * alive, its head, and the position of its value in the list of values. */
-struct sorted_key {
-  const char *s;
-  size_t n;
-  uint64_t head;
-  lua_Integer at;
-};
-
-static int compare_canonical (const void *a, const void *b) {
-  const struct sorted_key *x = a;
-  const struct sorted_key *y = b;
-  return compare_utf16(x->s, x->n, y->s, y->n);
+/* Whether `x` goes before `y`: by their bytes, eight at a time, then by
+ * their lengths, or as compare_utf16 orders them when `canonical`. */
+static inline bool key_before (const struct sorted_key *x, const struct sorted_key *y, bool canonical) {
+  if (canonical) return compare_utf16(x->s, x->n, y->s, y->n) < 0;
+  if (x->head != y->head) return x->head < y->head;
+  const size_t least = x->n < y->n ? x->n : y->n;
+  for (size_t i = 8; i < least; i += 8) {
+    const uint64_t a = key_head(x->s + i, x->n - i);
+    const uint64_t b = key_head(y->s + i, y->n - i);
+    if (a != b) return a < b;
+  }
+  return x->n < y->n;
 }
 
-static int compare_sorted (const void *a, const void *b) {
-  const struct sorted_key *x = a;
-  const struct sorted_key *y = b;
-  return compare_keys(x->head, x->s, x->n, y->head, y->s, y->n);
+/* Puts `key` in its place among the `n` sorted ones at `keys`, which has
+ * room for it. */
+static inline void insert_key (struct sorted_key *keys, size_t n, struct sorted_key key, bool canonical) {
+  while (n > 0 && key_before(&key, &keys[n - 1], canonical)) {
+    keys[n] = keys[n - 1];
+    n--;
+  }
+  keys[n] = key;
+}
+
+/* Sorts the `n` keys at `keys`, with `n` more of room at `spare`: runs of
+ * eight, then merged two by two. Answers which of the two holds them. */
+static struct sorted_key *sort_keys (struct sorted_key *keys, struct sorted_key *spare, size_t n, bool canonical) {
+  enum { RUN = 8 };
+  for (size_t start = 0; start < n; start += RUN) {
+    const size_t length = n - start < RUN ? n - start : RUN;
+    for (size_t i = 1; i < length; i++) insert_key(keys + start, i, keys[start + i], canonical);
+  }
+  for (size_t run = RUN; run < n; run *= 2) {
+    for (size_t start = 0; start < n; start += 2 * run) {
+      size_t x = start;
+      const size_t middle = n - start < run ? n : start + run;
+      size_t y = middle;
+      const size_t end = n - middle < run ? n : middle + run;
+      for (size_t to = start; to < end; to++) {
+        const bool second = x == middle || (y < end && key_before(&keys[y], &keys[x], canonical));
+        spare[to] = second ? keys[y++] : keys[x++];
+      }
+    }
+    struct sorted_key *merged = spare;
+    spare = keys;
+    keys = merged;
+  }
+  return keys;
 }
 
 /* The most members an object is written of from the stack: each one's
@@ -1518,61 +1619,46 @@ static int compare_sorted (const void *a, const void *b) {
  * place, with no second lookup of a value by its key. */
 #define STACKED_MEMBERS 32
 
-/* One member of a small object being sorted: its key's bytes, which
- * live in the key on the stack, and the slot of that key; the value is
- * the slot above it. */
-struct stacked_member {
-  const char *s;
-  size_t n;
-  int slot;
-};
+/* What put_small_object answers for a table that is not one. */
+#define NOT_SMALL 1
 
-/* The object at `idx`, which has `count` string keys and nothing else and
- * no more than STACKED_MEMBERS of them, its members in byte order of
- * their keys. */
-static int put_small_object (struct encoding *e, int idx, lua_Integer count,
-                             int depth) {
+/* The table at `idx`, its members in byte order of their keys, where it is
+ * an object of no more than STACKED_MEMBERS: it is walked once. Writes
+ * nothing and answers NOT_SMALL for any other table. Kept out of its caller,
+ * so that a nested array holds no room for members on the C stack. */
+static __attribute__((noinline)) int put_small_object (struct encoding *e, int idx, int depth) {
   lua_State *L = e->L;
-  struct stacked_member members[STACKED_MEMBERS];
-  /* `count` is at most STACKED_MEMBERS, which put_object sees to. */
+  struct sorted_key members[STACKED_MEMBERS];
   luaL_checkstack(L, 2 * STACKED_MEMBERS + 2, "JSON nests too deeply");
-  int base = lua_gettop(L);
+  const int base = lua_gettop(L);
   int n = 0;
   lua_pushnil(L);
   while (lua_next(L, idx) != 0) {
-    if (n == count) {
+    if (n == STACKED_MEMBERS || lua_type(L, -2) != LUA_TSTRING) {
       lua_settop(L, base);
-      return refuse(e, "cannot encode a table changed while it is read");
+      return NOT_SMALL;
     }
-    /* The key, the value, and a copy of the key that the next step takes. */
-    lua_pushvalue(L, -2);
-    struct stacked_member m;
-    m.slot = lua_gettop(L) - 2;
+    struct sorted_key m;
+    m.at = 0;
+    m.slot = base + 1 + 2 * n;
     m.s = lua_tolstring(L, m.slot, &m.n);
-    /* Insertion sort: a record has a few members. Unlike put_object's,
-     * it reads no key heads: for a few members, making each head costs
-     * more than the compares it saves. */
-    int at = n;
-    while (at > 0) {
-      const struct stacked_member *before = &members[at - 1];
-      size_t least = before->n < m.n ? before->n : m.n;
-      int c = e->canonical ? compare_utf16(before->s, before->n, m.s, m.n) : memcmp(before->s, m.s, least);
-      if (c < 0 || (c == 0 && before->n < m.n)) break;
-      members[at] = *before;
-      at--;
-    }
-    members[at] = m;
+    m.head = key_head(m.s, m.n);
+    /* The key, the value, and a copy of the key that the next step takes. */
+    lua_pushvalue(L, m.slot);
+    insert_key(members, (size_t)n, m, e->canonical);
     n++;
   }
+  if (put_byte(e, '{') < 0) return -1;
   for (int i = 0; i < n; i++) {
-    if (put_member(e, members[i].slot, members[i].slot + 1, i == 0, depth) < 0) {
+    const struct sorted_key *m = &members[i];
+    if (put_member(e, m->s, m->n, m->slot + 1, i == 0, depth) < 0) {
       lua_settop(L, base);
       return -1;
     }
   }
   lua_settop(L, base);
-  if (count > 0 && put_break(e, depth) < 0) return -1;
-  return PUT_LITERAL(e, "}");
+  if (n > 0 && put_break(e, depth) < 0) return -1;
+  return put_byte(e, '}');
 }
 
 /* The object at `idx`, which has `count` string keys and nothing else,
@@ -1580,11 +1666,10 @@ static int put_small_object (struct encoding *e, int idx, lua_Integer count,
 static int put_object (struct encoding *e, int idx, lua_Integer count,
                        int depth) {
   lua_State *L = e->L;
-  if (PUT_LITERAL(e, "{") < 0) return -1;
-  if (count <= STACKED_MEMBERS) return put_small_object(e, idx, count, depth);
+  if (put_byte(e, '{') < 0) return -1;
   luaL_checkstack(L, 4, "JSON nests too deeply");
   struct sorted_key *keys =
-      lua_newuserdatauv(L, (size_t)count * sizeof *keys, 0);
+      lua_newuserdatauv(L, 2 * (size_t)count * sizeof *keys, 0);
   /* The values as they are met, each read back by its key's position:
    * no key is made again to look its value up. The keys' bytes live in
    * the object, which is on the stack and which encoding does not change
@@ -1602,13 +1687,14 @@ static int put_object (struct encoding *e, int idx, lua_Integer count,
     keys[n].s = lua_tolstring(L, -1, &keys[n].n);
     keys[n].head = key_head(keys[n].s, keys[n].n);
     keys[n].at = n;
+    keys[n].slot = 0;
     n++;
   }
-  qsort(keys, (size_t)n, sizeof *keys, e->canonical ? compare_canonical : compare_sorted);
+  keys = sort_keys(keys, keys + count, (size_t)n, e->canonical);
   for (lua_Integer i = 0; i < n; i++) {
     lua_rawgeti(L, list, keys[i].at + 1);
     int status =
-        put_member_bytes(e, keys[i].s, keys[i].n, lua_gettop(L), i == 0, depth);
+        put_member(e, keys[i].s, keys[i].n, lua_gettop(L), i == 0, depth);
     lua_pop(L, 1);
     if (status < 0) {
       lua_settop(L, list - 2);
@@ -1616,8 +1702,8 @@ static int put_object (struct encoding *e, int idx, lua_Integer count,
     }
   }
   lua_settop(L, list - 2);
-  if (count > 0 && put_break(e, depth) < 0) return -1;
-  return PUT_LITERAL(e, "}");
+  if (put_break(e, depth) < 0) return -1;
+  return put_byte(e, '}');
 }
 
 /* The lowest index of 1..top the array at `idx` holds nothing at. */
@@ -1654,6 +1740,15 @@ static int array_mark (lua_State *L, int idx) {
   return mark;
 }
 
+/* As array_mark, with the marks that `e` holds in place of two lookups by
+ * name for each table. */
+static int encoded_mark (struct encoding *e, int idx) {
+  if (!lua_getmetatable(e->L, idx)) return 0;
+  const void *mark = lua_topointer(e->L, -1);
+  lua_pop(e->L, 1);
+  return mark == e->array_mark ? 1 : mark == e->holes_mark ? 2 : 0;
+}
+
 /* A table is an object when every key is a string, and an array when
  * every key is an integer from 1 up or it carries the array mark; an
  * empty unmarked table is an object. Anything else is refused. An array
@@ -1669,8 +1764,12 @@ static int put_table (struct encoding *e, int idx, int depth) {
     return -1;
   }
   luaL_checkstack(L, 6, "JSON nests too deeply");
-  int mark = array_mark(L, idx);
+  int mark = encoded_mark(e, idx);
   int marked = mark != 0;
+  if (!marked) {
+    int status = put_small_object(e, idx, depth);
+    if (status != NOT_SMALL) return status;
+  }
   lua_Integer count = 0;
   lua_Integer strings = 0;
   lua_Integer top = 0;
@@ -1730,6 +1829,7 @@ static int put_table (struct encoding *e, int idx, int depth) {
 
 static int put_value (struct encoding *e, int idx, int depth) {
   lua_State *L = e->L;
+  if (e->max_len != 0 && e->len > e->max_len) return refuse(e, "longer than the limit");
   switch (lua_type(L, idx)) {
     case LUA_TNIL:
     return PUT_LITERAL(e, "null");
@@ -1751,7 +1851,7 @@ static int put_value (struct encoding *e, int idx, int depth) {
       lua_getiuservalue(L, idx, 1);
       size_t n;
       const char *s = lua_tolstring(L, -1, &n);
-      int status = put_raw_number(e, s, n);
+      int status = e->max_len != 0 && n > e->max_len ? refuse(e, "longer than the limit") : put_raw_number(e, s, n);
       lua_pop(L, 1);
       return status;
     }
@@ -2624,6 +2724,19 @@ static long long checked_width (lua_State *L, int arg) {
   return (long long)width;
 }
 
+/* Pushes the `null` stand-in, which stays where it is while `e` writes, and
+ * notes the marks that tables are compared with. */
+static void push_standins (struct encoding *e) {
+  lua_State *L = e->L;
+  luaL_getmetatable(L, ARRAY_TYPE);
+  e->array_mark = lua_topointer(L, -1);
+  luaL_getmetatable(L, HOLES_TYPE);
+  e->holes_mark = lua_topointer(L, -1);
+  lua_pop(L, 2);
+  lua_getfield(L, LUA_REGISTRYINDEX, NULL_KEY);
+  e->null_index = lua_gettop(L);
+}
+
 /* encode(value, layout?, max_depth?, ascii?, width?): `value` as JSON
  * text, and "", laid out as `layout` names, `fractured` in lines of
  * `width`. nil and a message when it holds something JSON cannot say. */
@@ -2638,8 +2751,7 @@ static int json_encode (lua_State *L) {
   e.ascii = lua_toboolean(L, 4);
   long long width = checked_width(L, 5);
   lua_settop(L, 5);
-  lua_getfield(L, LUA_REGISTRYINDEX, NULL_KEY);
-  e.null_index = lua_gettop(L);
+  push_standins(&e);
   e.guard = cosmic_guard_push(L, cosmic_free);
   if (put_value(&e, 1, 0) < 0 ||
       (layout == LAYOUT_FRACTURED && lay_fractured(&e, width) < 0)) {
@@ -2659,7 +2771,7 @@ static int json_encode (lua_State *L) {
 
 /* The most bytes of compact text `print` shows a table as: a table
  * past it (a large one, or a few subtables each reached many times) is
- * shown by its address, so a print is never a large allocation. */
+ * shown by its address, so what a print shows is never much longer. */
 #define SHOW_MAX_LEN (1024 * 1024)
 
 /* show(value): `value` as `fractured` JSON text of at most SHOW_MAX_LEN
@@ -2671,10 +2783,9 @@ static int json_show (lua_State *L) {
   e.max_depth = DEFAULT_DEPTH;
   e.max_len = SHOW_MAX_LEN;
   lua_settop(L, 1);
-  lua_getfield(L, LUA_REGISTRYINDEX, NULL_KEY);
-  e.null_index = lua_gettop(L);
+  push_standins(&e);
   e.guard = cosmic_guard_push(L, cosmic_free);
-  if (put_value(&e, 1, 0) < 0 || lay_fractured(&e, 120) < 0) {
+  if (put_value(&e, 1, 0) < 0 || e.len > SHOW_MAX_LEN || lay_fractured(&e, 120) < 0) {
     lua_pushnil(L);
     return 1;
   }
@@ -2797,7 +2908,8 @@ static int put_float (struct encoding *e, double f) {
   char digits[2 * MOST] = {0};
   int point;
   int count = cosmic_shortest_digits(f, digits, &point);
-  char out[64];
+  if (make_room(e, SCALAR_ROOM) < 0) return -1;
+  char *out = e->p + e->len;
   int used = 0;
   if (signbit(f)) out[used++] = '-';
   if (point >= count && point <= 21) {
@@ -2836,7 +2948,8 @@ static int put_float (struct encoding *e, double f) {
     if (exponent >= 10) out[used++] = (char)('0' + exponent / 10 % 10);
     out[used++] = (char)('0' + exponent % 10);
   }
-  return put(e, out, (size_t)used);
+  e->len += (size_t)used;
+  return 0;
 }
 
 /* What goes before an element of the innermost of the `depth` containers
@@ -2967,8 +3080,7 @@ static int json_format (lua_State *L) {
   lua_settop(L, 9);
   luaL_getmetatable(L, ARRAY_TYPE);
   r.array_index = lua_gettop(L);
-  lua_getfield(L, LUA_REGISTRYINDEX, NULL_KEY);
-  e.null_index = lua_gettop(L);
+  push_standins(&e);
   r.null_index = e.null_index;
   push_reader(&r);
   int reader = lua_gettop(L);
@@ -2980,11 +3092,11 @@ static int json_format (lua_State *L) {
   e.guard = cosmic_guard_push(L, cosmic_free);
   /* The text written again is about as long as the text read, so its
    * room is made once rather than grown by doubling. A failed allocation
-   * leaves the room to `put`, which grows it or refuses for want of
+   * leaves the room to `grow`, which makes it or refuses for want of
    * memory. */
-  e.p = cosmic_malloc(r.len + 16);
+  e.p = cosmic_malloc(r.len + SCALAR_ROOM);
   if (e.p != NULL) {
-    e.cap = r.len + 16;
+    e.cap = r.len + SCALAR_ROOM;
     e.guard->resource = e.p;
   }
   int status = canonical ? put_value(&e, value, 0) : put_reading(&e, &r);
@@ -3041,23 +3153,6 @@ static int compare_integers (const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 
-/* One string key of a table being listed: its bytes, which the table
- * holds alive, its first eight bytes as a big-endian number (0 past its
- * end), and where it is kept: its position in the list of keys as
- * they were met, or its slot on the stack. */
-struct listed_key {
-  const char *s;
-  size_t n;
-  uint64_t head;
-  lua_Integer slot;
-  int stack;
-};
-
-static int compare_listed (const void *a, const void *b) {
-  const struct listed_key *x = a, *y = b;
-  return compare_keys(x->head, x->s, x->n, y->head, y->s, y->n);
-}
-
 /* The most keys listed with no allocation of room to sort them in. */
 #define LISTED_ON_STACK 64
 
@@ -3090,13 +3185,13 @@ static void push_sorted_keys (lua_State *L, int idx, lua_Integer n,
    * bytes, and then set in its place by the sorted order: on the stack
    * for a few keys, else in a table. */
   int small = n <= LISTED_ON_STACK;
-  struct listed_key stacked[LISTED_ON_STACK];
-  struct listed_key *keys = stacked;
+  struct sorted_key stacked[LISTED_ON_STACK];
+  struct sorted_key *keys = stacked;
   int met = 0;
   if (small) {
     luaL_checkstack(L, LISTED_ON_STACK + 4, "JSON table scan");
   } else {
-    keys = lua_newuserdatauv(L, (size_t)n * sizeof *keys, 0);
+    keys = lua_newuserdatauv(L, 2 * (size_t)n * sizeof *keys, 0);
     lua_createtable(L, n > INT_MAX ? INT_MAX : (int)n, 0);
     met = lua_gettop(L);
   }
@@ -3105,36 +3200,30 @@ static void push_sorted_keys (lua_State *L, int idx, lua_Integer n,
   while (lua_next(L, idx) != 0) {
     lua_pop(L, 1);
     if (lua_type(L, -1) != LUA_TSTRING || at >= n) continue;
-    struct listed_key k;
+    struct sorted_key k;
     k.s = lua_tolstring(L, -1, &k.n);
     k.head = key_head(k.s, k.n);
     if (small) {
       /* The key stays below the copy that the next step takes. */
       lua_pushvalue(L, -1);
-      k.stack = lua_gettop(L) - 1;
-      k.slot = 0;
-      /* Insertion sort: a record has a few members. */
-      lua_Integer i = at;
-      while (i > 0 && compare_listed(&keys[i - 1], &k) > 0) {
-        keys[i] = keys[i - 1];
-        i--;
-      }
-      keys[i] = k;
+      k.at = 0;
+      k.slot = lua_gettop(L) - 1;
+      insert_key(keys, (size_t)at, k, false);
     } else {
-      k.slot = at + 1;
-      k.stack = 0;
+      k.at = at + 1;
+      k.slot = 0;
       lua_pushvalue(L, -1);
-      lua_rawseti(L, met, k.slot);
+      lua_rawseti(L, met, k.at);
       keys[at] = k;
     }
     at++;
   }
-  if (!small) qsort(keys, (size_t)at, sizeof *keys, compare_listed);
+  if (!small) keys = sort_keys(keys, keys + n, (size_t)at, false);
   for (lua_Integer i = 0; i < at; i++) {
     if (small) {
-      lua_pushvalue(L, keys[i].stack);
+      lua_pushvalue(L, keys[i].slot);
     } else {
-      lua_rawgeti(L, met, keys[i].slot);
+      lua_rawgeti(L, met, keys[i].at);
     }
     lua_rawseti(L, out, i + 1);
   }

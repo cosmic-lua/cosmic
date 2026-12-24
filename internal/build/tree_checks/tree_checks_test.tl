@@ -460,12 +460,10 @@ local function test_a_public_failure_in_words_is_refused(dir: string)
       "function inner.read(): string?, string return nil, \"no\" end",
       "return inner"),
   })
-  local found = tree_failures.worded(db, {})
+  local found = tree_failures.worded(db)
   assert(#found == 2, table.concat(found, "\n"))
   assert(support.nth(found, 1):find("^cosmic/thing%.tl:5: cosmic%.thing Part%.bytes answers a failure") ~= nil, found[1])
   assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read answers a failure") ~= nil, found[2])
-  found = tree_failures.worded(db, { "cosmic.thing Part.bytes", "cosmic.thing read", "cosmic.thing open" })
-  assert(#found == 1 and found[1]:find("^cosmic%.thing open is listed") ~= nil, table.concat(found, "\n"))
 end
 
 --- A length of time names its unit, as a field or a parameter.
@@ -1164,13 +1162,15 @@ end
 
 --- Every check runs, each line named by its check: a projection with
 --- none of the tree's own anchors, stand-ins, docs or quieted records
---- fails each check that expects them, and a public member with no doc
---- comment fails the rendered docs.
+--- fails each check that expects them, a public member with no doc
+--- comment fails the rendered docs, and one that answers its failure in
+--- words the worded failures.
 local function test_a_run_names_each_check(dir: string)
   local db = fixture.database(dir, {
     ["internal/build/thing.tl"] = source("local record thing", "end", "return thing"),
     ["cosmic/bare.tl"] = source("--- Bare.", "local record Bare", "end",
-      "function Bare.go()", "end", "return Bare"),
+      "function Bare.go()", "end", "function Bare.worded(): integer?, string", "  return nil, \"no\"", "end",
+      "return Bare"),
   })
   local seen: mut {string: boolean} = {}
   for _, line in ipairs(tree_checks.run(db)) do

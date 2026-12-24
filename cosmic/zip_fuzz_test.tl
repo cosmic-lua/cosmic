@@ -248,8 +248,7 @@ local function gen_laid_out(src: Fuzz.Source): string
     local name = gen_path(src)
     local attrs = Fuzz.pick(src, ATTRS)
     if attrs == ATTRS[2] and src:int(0, 1) == 1 then name = name .. "/" end
-    local data = attrs == ATTRS[3] and gen_path(src) or -- checked: and_ternary
-      string.rep(Fuzz.bytes(src, 8), src:int(0, 20))
+    local data = if attrs == ATTRS[3] then gen_path(src) else string.rep(Fuzz.bytes(src, 8), src:int(0, 20)) end
     local method = Fuzz.pick(src, { 0, 8, 8, 93, 12 })
     local body = data
     if method == 8 then
@@ -296,7 +295,7 @@ local function gen_laid_out(src: Fuzz.Source): string
     end
     local z64: Rec = { fields = fmts, values = vals, tail = "" }
     local extra_len = #before + (if #wide > 0 then #packed(z64) else 0 end)
-    local comment = src:int(0, 3) == 0 and Fuzz.bytes(src, 8) or "" -- checked: and_ternary
+    local comment = if src:int(0, 3) == 0 then Fuzz.bytes(src, 8) else "" end
     centrals[#centrals + 1] = {
       fields = CDFH_FIELDS,
       values = { "PK\1\2", UNIX_MADE_BY, 20, 0, method, 0, 0x21, crc, csize, usize, #name,

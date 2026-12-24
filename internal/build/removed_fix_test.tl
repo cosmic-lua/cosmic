@@ -1,4 +1,4 @@
---- Tests of [`internal.build.removed_fix`]: the new checker's error for each name [`cosmic.removed`] lists carries what to write
+--- Tests of [`internal.build.removed_fix`]: the checker's error for each name [`cosmic.removed`] lists carries what to write
 --- instead as its fix, and an error about any other
 --- name keeps the checker's own fix.
 local Driver = require("internal.build.driver")
