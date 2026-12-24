@@ -436,14 +436,14 @@ local class Desk
       if node == nil then return nil, why end
       local wanted, bad = asked(ask)
       if wanted == nil then return nil, bad end
-      local reply, body, final, cookies = self.sites:fetch(node, wanted)
+      local reply, body, final, cookies, site = self.sites:fetch(node, wanted)
       if reply == nil then return nil, body end
       local headers: mut {string: Json.Value} = {}
       for name, value in pairs(reply.headers) do
         if name ~= "set-cookie" then headers[name] = value end
       end
       return { status = reply.status, type = reply.headers["content-type"] or "", url = final, body = Codec.base64(body),
-        headers = headers, cookies = cookies }
+        headers = headers, cookies = cookies, site = site }
     elseif what == "stream" then
       return self:stream(ask)
     elseif what == "unstream" then
@@ -465,9 +465,15 @@ local class Desk
       self.sites:take(parts, (line:gsub("[\r\n]", "")), true)
       return {}
     elseif what == "lookup" then
-      local host = ask["host"]
-      local node = self.node
-      return { address = if host is string and node ~= nil and self.up then node:lookup(host) or "" else "" end }
+      -- A numeric address is of the tailnet where a machine there has it.
+      local host, node = ask["host"], self.node
+      if not (host is string) or node == nil or not self.up then return { address = "" } end
+      local address = node:lookup(host) or ""
+      if address == host then
+        local who = node:whois(host)
+        if who == nil or who == false then address = "" end
+      end
+      return { address = address }
     elseif what == "ping" then
       local host = ask["host"]
       if not (host is string) then return nil, Failure.new("ping takes a host") end
