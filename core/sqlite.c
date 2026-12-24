@@ -921,6 +921,23 @@ static bool foreign_header (sqlite3 *db) {
   return memcmp(head, magic, sizeof head) != 0;
 }
 
+/* Pushes a handle of `db`, with no wait and no limit set. */
+static struct handle *push_handle (lua_State *L, sqlite3 *db, bool borrowed) {
+  struct handle *h = lua_newuserdatauv(L, sizeof *h, 0);
+  memset(h, 0, sizeof *h);
+  h->db = db;
+  h->borrowed = borrowed;
+  h->born = disowned_times;
+  h->busy_ms = -1;
+  h->deadline_ms = -1;
+  h->pause_ms = 1;
+  h->run_ms = -1;
+  h->run_deadline_ms = -1;
+  h->stop = STOP_NONE;
+  luaL_setmetatable(L, HANDLE_TYPE);
+  return h;
+}
+
 static int open_database (lua_State *L, bool result) {
   size_t path_len;
   const char *path = luaL_checklstring(L, 1, &path_len);
@@ -948,26 +965,8 @@ static int open_database (lua_State *L, bool result) {
     flags |= SQLITE_OPEN_URI;
   }
 
-  struct handle *h = lua_newuserdatauv(L, sizeof *h, 0);
+  struct handle *h = push_handle(L, NULL, false);
   int handle_index = lua_gettop(L);
-  h->db = NULL;
-  h->borrowed = 0;
-  h->born = disowned_times;
-  h->busy_ms = -1;
-  h->deadline_ms = -1;
-  h->pause_ms = 1;
-  h->cancelled = false;
-  h->run_ms = -1;
-  h->run_deadline_ms = -1;
-  h->stop = STOP_NONE;
-  h->cached = 0;
-  h->rules = 0;
-  h->reads_only = false;
-  h->denied = 0;
-  h->parks = false;
-  h->parked = false;
-  h->parked_on = NULL;
-  luaL_setmetatable(L, HANDLE_TYPE);
 
   /* The program's own file named through a descriptor of it
    * (/proc/self/fd/<n>) opens here, past cosmic.sys's `open` refusal
@@ -1399,25 +1398,7 @@ static int handle_gc (lua_State *L) {
 /* A handle on a connection its owner -- the store -- opened and closes:
  * [`Store.databases()`] hands these out. */
 void cosmic_sqlite_push_borrowed (lua_State *L, sqlite3 *db) {
-  struct handle *h = lua_newuserdatauv(L, sizeof *h, 0);
-  h->db = db;
-  h->borrowed = 1;
-  h->born = disowned_times;
-  h->busy_ms = -1;
-  h->deadline_ms = -1;
-  h->pause_ms = 1;
-  h->cancelled = false;
-  h->run_ms = -1;
-  h->run_deadline_ms = -1;
-  h->stop = STOP_NONE;
-  h->cached = 0;
-  h->rules = 0;
-  h->reads_only = false;
-  h->denied = 0;
-  h->parks = false;
-  h->parked = false;
-  h->parked_on = NULL;
-  luaL_setmetatable(L, HANDLE_TYPE);
+  (void)push_handle(L, db, true);
 }
 
 static int handle_changes (lua_State *L) {
@@ -1453,6 +1434,8 @@ static int handle_limit (lua_State *L) {
   struct handle *h = checked_handle(L);
   const char *name = luaL_checkstring(L, 2);
   int value = cosmic_checkint(L, 3);
+  /* The limits are the owner's: one lowered refuses the store's own reads. */
+  if (h->borrowed && value >= 0) return luaL_error(L, "sqlite: cannot set a limit on a borrowed handle");
   for (int i = 0; limit_names[i].name != NULL; i++) {
     if (strcmp(name, limit_names[i].name) == 0) {
       int id = limit_names[i].id;

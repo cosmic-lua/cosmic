@@ -1232,6 +1232,11 @@ local class Handle
   --- SQLite's `SQLITE_READONLY` (8), and an immutable one says the mode stayed as it
   --- was. A borrowed handle raises.
   ---
+  --- The handles of the file share its `-shm` file, mapped into memory: a
+  --- program that may write that file can end this one with SIGBUS, by
+  --- making the file shorter. So keep a database in this mode where only
+  --- programs you trust can write.
+  ---
   ---     local db = assert(Sqlite.open(path, { writable = true }))
   ---     assert(db:wal())
   function wal(self): (true) | (nil, Failure)
@@ -1460,7 +1465,8 @@ local class Handle
   --- lower value makes a file that holds more unreadable, and 0 reads
   --- none. `"trigger_steps"` bounds the statements of one trigger, those
   --- a schema already holds included. `"parser_depth"` acts as 50 below
-  --- 50, though it reads back as set.
+  --- 50, though it reads back as set. A borrowed handle's limits are only
+  --- read: a value of 0 or more raises.
   function limit(self, name: string, value: integer): integer
     return self.connection:limit(name, value)
   end
