@@ -1,11 +1,11 @@
 // The previews of the addresses in chat apps: for each scene of web/scenes.js, and for the bare address, a picture of the
 // sky and a terminal with the scene's first line and command, and the tags that name it. `node cards.mjs DIR INDEX`
-// draws what DIR/cards lacks and writes DIR/NAME.html for each, from the page INDEX.
+// draws what DIR/cards lacks and writes DIR/NAME.html for each, and for its former name, from the page INDEX.
 //
 // Chat apps keep a picture by its address, so its name says what it shows. The page itself loads none. Playwright draws them.
 import {createHash} from 'crypto'; import fs from 'fs'; import {createRequire} from 'module'; import path from 'path';
 import {MOTD} from './web/hints.js';
-import {SCENES} from './web/scenes.js';
+import {FORMER, SCENES} from './web/scenes.js';
 
 const SITE = 'https://use.cosmic.as/', WIDE = 1200, TALL = 630, web = new URL('web/', import.meta.url).pathname;
 const [, , to, index] = process.argv, page = fs.readFileSync(index, 'utf8');
@@ -49,5 +49,6 @@ for (const {name, title, line, file} of all) {
   const tags = [['name', 'description', line], ['property', 'og:type', 'website'], ['property', 'og:site_name', 'cosmic'], ['property', 'og:title', title], ['property', 'og:description', line],
     ['property', 'og:url', SITE + name], ['property', 'og:image', SITE + file], ['property', 'og:image:type', 'image/png'], ['property', 'og:image:width', WIDE], ['property', 'og:image:height', TALL],
     ['property', 'og:image:alt', `A terminal under a night sky. ${line}`], ['name', 'twitter:card', 'summary_large_image']];
-  fs.writeFileSync(path.join(to, `${name || 'index'}.html`), page.replace('<title>cosmic</title>', () => [`<title>${safe(title)}</title>`, ...tags.map(([kind, what, says]) => `<meta ${kind}="${what}" content="${safe(String(says))}">`)].join('\n')));
+  const names = [name || 'index', ...Object.keys(FORMER).filter(former => FORMER[former] === name)];
+  for (const each of names) fs.writeFileSync(path.join(to, `${each}.html`), page.replace('<title>cosmic</title>', () => [`<title>${safe(title)}</title>`, ...tags.map(([kind, what, says]) => `<meta ${kind}="${what}" content="${safe(String(says))}">`)].join('\n')));
 }

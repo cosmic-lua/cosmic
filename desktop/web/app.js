@@ -7,7 +7,7 @@ import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
 import {SAMPLES} from './samples.js';
 import {Hints, MOTD} from './hints.js';
-import {SCENES} from './scenes.js';
+import {FORMER, SCENES} from './scenes.js';
 import {COSMIC, TAB, Unloaded, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
@@ -21,7 +21,8 @@ const TAILSCALE = 'https://controlplane.tailscale.com';
 // Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
 /** What the page's address names: see scenes.js. */
-const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1), SCENE = Object.hasOwn(SCENES, NAME) ? SCENES[NAME] : {motd: MOTD, files: Object.keys(SAMPLES), next: []};
+const PATH = location.pathname.replace(/\.html$/, '').split('/').at(-1), NAME = Object.hasOwn(FORMER, PATH) ? FORMER[PATH] : PATH, SCENE = Object.hasOwn(SCENES, NAME) ? SCENES[NAME] : {motd: MOTD, files: Object.keys(SAMPLES), next: []};
+if (PATH !== NAME) history.replaceState(null, '', NAME + location.search + location.hash);
 /** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 const beside = name => new URL(name, import.meta.url).href;
 const decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -371,7 +372,7 @@ async function desktop(key) {
   all.catch(() => {});
   hints = new Hints(new Set((await tab.secret('seen').catch(() => ({value: ''}))).value.split(' ').filter(Boolean)), SCENE.next);
   // A scene brings its files once; the plain address does so on a first visit alone.
-  const scene = 'at-' + NAME, first = SCENE.title ? !hints.seen.has(scene) : !hints.seen.size && !(await cosmic('files')).files.length;
+  const scene = 'at-' + NAME, were = Object.keys(FORMER).filter(name => FORMER[name] === NAME).map(name => 'at-' + name), first = SCENE.title ? ![scene, ...were].some(name => hints.seen.has(name)) : !hints.seen.size && !(await cosmic('files')).files.length;
   navigator.storage.persist?.().catch(() => {});
   if (first) await sampled(SCENE.files).catch(error => note(error.message));
   hints.seen.add('here'); if (SCENE.title) { hints.seen.add(scene); document.title = SCENE.title; } told().catch(() => {});
