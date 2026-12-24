@@ -579,7 +579,9 @@ COSMIC_SYSCALL(open_temporary, 2) {
     int length = snprintf(temporary, sizeof temporary, "%.*s.writing.%ld.%lu",
                           kept, path, (long)getpid(), number);
     if (length < 0 || (size_t)length >= sizeof temporary) {
-      return cosmic_fail(L, ENAMETOOLONG);
+      if (length < 0 || kept == directory) return cosmic_fail(L, ENAMETOOLONG);
+      kept = directory;
+      continue;
     }
     lua_pushstring(L, temporary);
     lua_setfield(L, -2, "path");
@@ -590,6 +592,12 @@ COSMIC_SYSCALL(open_temporary, 2) {
       return 1;
     }
     if (errno == ENAMETOOLONG && kept != directory) {
+      /* A name that is too long by itself fails here, before a byte is
+       * written, and not at the rename. */
+      struct stat there;
+      if (lstat(path, &there) != 0 && errno == ENAMETOOLONG) {
+        return cosmic_fail(L, errno);
+      }
       kept = directory;
     } else if (errno != EEXIST) {
       return cosmic_fail(L, errno);
