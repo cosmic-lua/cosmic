@@ -263,7 +263,8 @@ end
 
 --- [`generated_of`] and what the modules `sites` (the document's `require`s) are refused for ([`broken`]), where `listed` says
 --- which the stage lists and `written` gives the text of one. Where neither refuses anything, a marker whose finding is gone is
---- refused ([`add_stale`]): an error, here or in a module required, can take away the finding of a marker that is needed.
+--- refused ([`add_stale`]): an error, here or in a module required here, can take away the finding of a marker that is needed. One
+--- further away is not looked for.
 function syntax_read.generated(compiled: build_module.Plan, pipeline: Pipeline.Built,
                                hints: function(): {Sqlite.Handle}, {boolean}, sites: {Site},
                                listed: function(name: string): boolean,
