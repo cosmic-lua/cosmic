@@ -224,6 +224,25 @@ local function test_sort_gives_a_comparator_the_elements_alone()
     end, "enough")
     assert(list[1] == -1 and list[n] == -n)
   end
+  -- an `__lt` is given the elements alone too, wherever in the list the first with one stands
+  for _, n in ipairs({ 8, 50 }) do
+    local seen = Test.raises(function()
+      assert(load(([[
+        local list, seen = {}, {}
+        local metatable = { __lt = function(a, b)
+          seen[type(a) .. " " .. type(b)] = true
+          for i = #list, 1, -1 do list[i] = nil end
+          return false
+        end }
+        list[1] = 1
+        for i = 2, %d do list[i] = setmetatable({}, metatable) end
+        table.sort(list)
+        assert(not next(seen, next(seen)) or not (seen["nil nil"] or seen["nil table"] or seen["table nil"]))
+        error("sorted " .. #list, 0)
+      ]]):format(n)))()
+    end)
+    assert(seen == "sorted " .. tostring(n), seen)
+  end
   -- an order that says each is before the other ends, whatever it leaves
   for _, n in ipairs({ 16, 17 }) do
     local list: mut {integer} = {}

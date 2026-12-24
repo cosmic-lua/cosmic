@@ -180,9 +180,15 @@ end
 function Naming.call(ctx: Ctx, node: Ast.Node): string
   local text = text_of(ctx, node)
   if text:sub(-3) == "..." then
-    local open = text:find("(", 1, true)
-    if open ~= nil then
-      return text:sub(1, open) .. "...)"
+    -- The callee may hold calls of its own (`f(1).g(...)`), whose parentheses are not this call's.
+    local callee: string? = nil
+    if node.kind == "Call" then
+      callee = text_of(ctx, node.callee)
+    elseif node.kind == "MethodCall" then
+      callee = text_of(ctx, node.object) .. ":" .. node.name
+    end
+    if callee ~= nil and callee:find("...", 1, true) == nil then
+      return callee .. "(...)"
     end
   end
   return text
@@ -411,8 +417,8 @@ function Naming.members_told(ctx: Ctx, t: Type, name: string, close: string, may
     end
   end
   local owner = quoted(Naming.owner(t.decl))
-  local told = if #typed > 0 then owner .. " has " .. table.concat(typed, ", ") .. "; " ..
-      (if #rest > 0 then "its other members: " else "" end) else owner .. " has: " end
+  local told = if #typed > 0 then owner .. " has " .. table.concat(typed, ", ") ..
+      (if #rest > 0 then "; its other members: " else "" end) else owner .. " has: " end
   if #rest > 0 then
     told = told .. table.concat(rest, ", ") .. (if more > 0 then ", and " .. tostring(more) .. " more" else "" end)
   end

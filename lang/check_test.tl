@@ -1568,6 +1568,17 @@ local function test_a_field_none_is_near_lists_the_members_in_its_fix()
   assert(has(many, " and 2 more"), many)
 end
 
+local function test_a_long_call_is_cut_after_its_own_callee()
+  local open = "local record H\n  two: function(string): (string) | (nil, string)\nend\n" ..
+    "local class C\n  n: integer\n  function two(self, s: string): (string) | (nil, string) return nil, s end\nend\n" ..
+    "local function h(_: integer): H error(\"no\") end\nlocal function c(_: integer): C error(\"no\") end\n"
+  local long = "\"" .. ("a"):rep(80) .. "\""
+  for call, shown in pairs({ ["h(1).two("] = "h(1).two(...)", ["c(1):two("] = "c(1):two(...)" }) do
+    local fix = error_of(open .. call .. long .. ")\n", "failure_ignored").fix
+    assert(has(fix, "`local v, why = " .. shown .. "`") and has(fix, "`" .. shown .. "!`"), fix)
+  end
+end
+
 local function test_a_pcall_taken_as_a_value_in_a_test_file_names_test_raises()
   local source = "local function f()\nend\nlocal ok = pcall(f)\n"
   local in_test = Programs.runner()(source, "t_test")
@@ -4161,6 +4172,8 @@ local function test_a_field_that_no_name_is_near_is_told_with_the_fields_there_a
   local opts = "local record Limits\n  timeout_ms?: integer\n  retries?: integer\nend\nlocal function take(o: Limits) print(o.retries) end\n"
   local e = first_error(opts .. "take({ timeout = 3 })\n", "literal_unknown")
   assert(has(e.fix, "`Limits` has `timeout_ms: integer?`; its other members: retries; write one of them, or declare `timeout` in `Limits`"), e.fix)
+  local only = first_error("local record Limits\n  timeout_ms?: integer\nend\nlocal o: Limits = { timeout = 3 }\n", "literal_unknown")
+  assert(only.fix == "`Limits` has `timeout_ms: integer?`; write one of them, or declare `timeout` in `Limits`", only.fix)
   local near = first_error(opts .. "take({ retrys = 3 })\n", "literal_unknown")
   assert(near.fix == "write `retries`, or declare `retrys` in `Limits`", near.fix)
   -- Only a field that the literal may still give is told, and a method is none.
