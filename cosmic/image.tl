@@ -657,7 +657,7 @@ local ESCAPE_MOST <const> = 4096
 --- WezTerm, Konsole and Warp read, and cosmic's own desktop. [`Proc.draws`] says whether a stream is
 --- such a terminal; another may show nothing, or stray characters. The
 --- picture keeps its proportion in at most `opts.columns` by `opts.rows`
---- cells, and is made no larger than it is but to fill its last column. One with more pixels than a
+--- cells, and is made no larger than it is but to fill its last column or row. One with more pixels than a
 --- sharp screen shows there is made smaller first. Nil and a Failure where
 --- memory runs out. Raises as [`Image.encode`].
 ---
@@ -671,10 +671,10 @@ function Image.text(pixels: Image.Pixels, opts?: Image.TextOptions): (string) | 
   if columns < 1 or rows < 1 then error("image: columns and rows must be at least 1", 2) end
   local wide, high = pixels.width / CELL_WIDTH, pixels.height / CELL_HEIGHT
   local scale = math.min(1.0, columns / wide, rows / high)
-  -- One side is named, and the terminal finds the other: the width, or the rows where it has them all.
+  -- One side is named, and the terminal finds the other: the width, or the height where that width would make it too high.
   -- A width in whole columns may be more than the picture's, and its height then more than the rows.
   local across = math.min(columns, math.ceil(wide * scale))
-  local side = if (across / wide) * high > rows then "r=" .. tostring(rows) else "c=" .. tostring(across) end
+  local side = if (across / wide) * high > rows then "r=" .. tostring(math.min(rows, math.ceil(high * scale))) else "c=" .. tostring(across) end
   local drawn = pixels
   if scale * SHARP < 1 then
     local small, why = Image.resize(pixels, math.max(1, math.floor(pixels.width * scale * SHARP)),

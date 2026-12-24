@@ -947,6 +947,7 @@ local function test_text_keeps_a_picture_in_its_cells()
   assert(of(400, 1600, { columns = 80, rows = 10 }) == "c=5 80x320", of(400, 1600, { columns = 80, rows = 10 }))
   -- A whole column would be 192 rows of it.
   assert(of(1, 384) == "r=24 1x384", of(1, 384))
+  assert(of(1, 200) == "r=13 1x200", of(1, 200))
   assert(of(100, 384) == "r=24 100x384", of(100, 384))
   assert(of(2, 9000, { rows = 2 }) == "r=2 1x64", of(2, 9000, { rows = 2 }))
   local wrong: {Image.TextOptions} = { { columns = 0 }, { rows = 0 } }
