@@ -474,6 +474,7 @@ local function response_of(head: wire.Parsed, body: string): Message.Response
     values = values_of(head), body = body }
 end
 
+--- `read` as [`Message.reader`] answers it, its message under its kind.
 local function either_read(read: Outcome): Message.Read
   local head = read.head
   local kind = head and head.kind
@@ -563,7 +564,10 @@ function Message.response_steps(opts?: Message.Options): Message.StepReader
     lengthless = o.lengthless,
   }, "response")
   local parser = wire.parser(grammar)
+  local final: Message.Step? = nil
   local function step_of(event: wire.Event): Message.Step
+    local kept = final
+    if kept ~= nil then return kept end
     local step = event.step
     if step == "more" then return { status = "more", next = event.next, reason = "" } end
     if step == "data" then
@@ -574,7 +578,8 @@ function Message.response_steps(opts?: Message.Options): Message.StepReader
       return { status = "head", next = event.next, reason = "", response = response_of(head, "") }
     end
     local stepped: Message.Stepped = if step == "done" then "done" elseif step == "empty" then "empty" else "refused" end
-    return { status = stepped, next = event.next, reason = event.reason }
+    final = { status = stepped, next = event.next, reason = event.reason }
+    return assert(final)
   end
   return {
     feed = function(_: Message.StepReader, chunk: string, from?: integer): Message.Step

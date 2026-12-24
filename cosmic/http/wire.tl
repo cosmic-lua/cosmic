@@ -448,7 +448,8 @@ local record Target
   authority?: string
 end
 
---- Whether `value` is a Host value (RFC 9110 7.2): empty, or a name or
+--- Whether `value` is a Host value (RFC 9110 7.2), as a request's Host
+--- header and an HTTP/2 request's `:authority` are held to: empty, or a name or
 --- an IPv4 address, or an IPv6 address in brackets, then a port from 0
 --- to 65535 or not, as [`Url.parse`] reads an authority. A name holds
 --- letters, digits and `-._~!$&'()*+;=`: the reg-name of RFC 3986 less
