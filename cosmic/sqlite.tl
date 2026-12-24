@@ -178,7 +178,8 @@ end
 --- it.
 local function mismatch(name: string, index: integer, kind: Kind, wants: string): string
   return "sqlite: row:" .. name .. "(" .. tostring(index) .. "): column " .. tostring(index) .. " is " ..
-    described(kind) .. ", not " .. wants
+    described(kind) .. ", not " .. wants ..
+    (if kind == "null" then ": where it may be NULL, ask row:null(" .. tostring(index) .. ") first" else "" end)
 end
 
 function Stored.count(self: Stored): integer
@@ -2167,10 +2168,16 @@ end
 --- in a `STRICT` table, any read but that of the declared type
 --- (`row:text(1)` of an `INTEGER` column); in another, which keeps a
 --- text it cannot convert in any column, `integer` and `number` of a
---- text column and `integer` of a `REAL` one. A compound select
---- (`UNION`) and an expression are not read. SQL is read where it is
---- a literal or joins literals, until a handle of the schema is sent
---- SQL that may make a table or attach a database, or is migrated: the
+--- text column and `integer` of a `REAL` one. So is a read of a column
+--- its table declares neither `NOT NULL` nor a key, where the SQL is
+--- one plain `SELECT` that names it after no `WHERE`, `ON`, `USING` or
+--- `HAVING`, and the module asks no row for `null`, `kind`, [`as_text`] or
+--- `value` of a column of that number: each read raises on a NULL. The
+--- NULLs that an outer join adds are not told, nor those of a view, a
+--- virtual table or a generated column. A compound select (`UNION`) and
+--- an expression are not read. SQL is read where it is a literal or
+--- joins literals, until a handle of the schema is sent SQL that may
+--- make a table or attach a database, or is migrated: the
 --- rest of the module reads that schema's SQL no more. SQL sent in
 --- another module is not seen. A row is read where it is a
 --- local given `db:one`, an element of a local given `db:rows`, the
