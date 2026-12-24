@@ -26,7 +26,7 @@ local function open_read(path: string): integer?, string
 end
 
 local record Local
-  --- The calls into the host that a test stands another in for: the new checker holds a library's functions
+  --- The calls into the host that a test stands another in for: the checker holds a library's functions
   --- fixed, so [`Local.calls`] hands out this record, which the run reads each call from. This file runs
   --- standalone on the pinned library and cannot require a module of its own project to hold them.
   record Calls

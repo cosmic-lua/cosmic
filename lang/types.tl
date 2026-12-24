@@ -1,4 +1,4 @@
---- The type store of the new checker:
+--- The type store of the checker:
 --- the forms a type takes, a [`Store`] that interns them so that
 --- equal types are one object and equality is `==`, the normal form of a union,
 --- the spelling of a type in the grammar's own words (what an error prints), and

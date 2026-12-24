@@ -2324,7 +2324,7 @@ local function select_tests(ctx: Run): integer?
   if #unmatched > 0 or #unfound > 0 then
     local _, _ = work.close(assert(ctx.handle))
     if #unmatched > 0 then
-      -- A module the compile refused (the new checker's) has no tests to match: its refusals say why, those it rests
+      -- A module the compile refused (the checker's) has no tests to match: its refusals say why, those it rests
       -- on first.
       local explained = TestSelection.explained(result.refused, result.refusal_roots or {}, unmatched)
       local refused = explained.matched
