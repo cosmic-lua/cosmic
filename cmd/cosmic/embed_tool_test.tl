@@ -20,6 +20,7 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local artifact = require("internal.build.artifact")
 local embed = require("internal.build.embed")
+local wasm_core_fixture = require("internal.build.wasm_core_fixture")
 local tree = require("internal.build.tree")
 local BuildHelp = require("cmd.cosmic.help.build")
 local build_verb = require("cmd.cosmic.build")
@@ -2545,16 +2546,17 @@ local function test_a_projects_test_of_its_help_reads_the_documentation_it_decla
   assert(ran.code == 0 and ran.stdout:find("6 tests passed", 1, true) ~= nil, ran.stdout .. ran.stderr)
 end
 
---- A tool that carries a core for each of three systems, stood in by byte strings that no machine runs: it
+--- A tool that carries a core for each of three systems and for wasm, stood in by bytes that nothing runs: it
 --- is enough to tell which core a native program carries.
 local function carrying_tool(): embed.Portable
   local records = table.concat({
     "1\t1\trelease\tx86\tLinux\tx86_64",
     "2\t1\trelease\tarm\tLinux\taarch64",
     "3\t1\trelease\tmac\tDarwin\tarm64",
+    "32\t1\trelease\twasm\twasi\twasm32",
   }, "\n") .. "\n"
   local prefix = assert(artifact.prefix(records, {
-    x86 = "CORE-x86\0one", arm = "CORE-arm\0two", mac = "CORE-mac\0three",
+    x86 = "CORE-x86\0one", arm = "CORE-arm\0two", mac = "CORE-mac\0three", wasm = wasm_core_fixture.core(),
   }))
   return {
     prefix = function(): string?, string return prefix, "" end,
@@ -2597,4 +2599,20 @@ local function test_arch_writes_the_native_program_with_that_systems_core(tmp: s
     tostring(refused.code) .. refused.stderr)
   assert(refused.stderr:find("not compile", 1, true) == nil and refused.stderr:find("integer", 1, true) == nil,
     refused.stderr)
+end
+
+--- `--arch wasi-wasm32` writes each program as a wasm module, in the place of a native one.
+local function test_arch_writes_a_wasm_program(tmp: string)
+  write_two_programs(tmp)
+  local tool = carrying_tool()
+  local out = tmp .. "/dist"
+  local built = build_on(tool, tmp, { "build", "--arch", "wasi-wasm32", "-o", out })
+  assert(built.code == 0, tostring(built.code) .. built.stderr)
+  local bin = support.build_dir(tmp) .. "/bin"
+  for _, name in ipairs({ "one", "two" }) do
+    local program = assert(Fs.read(bin .. "/" .. name))
+    assert(String.starts_with(program, "\0asm") and String.contains(program, "SQLite format 3\0"),
+      name .. " holds no database")
+    assert(program == assert(Fs.read(out .. "/" .. name)), name .. " differs from the built one")
+  end
 end

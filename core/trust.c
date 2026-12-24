@@ -179,7 +179,7 @@ static bool add_cert_file (void) {
    * or a FIFO, which has none, hold no certificates. */
   if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
     size_t size = (size_t)st.st_size;
-    unsigned char *text = cosmic_malloc(size);
+    unsigned char *text = (uint64_t)st.st_size > (uint64_t)SIZE_MAX ? NULL : cosmic_malloc(size);
     if (text == NULL) {
       ok = false;
     } else {

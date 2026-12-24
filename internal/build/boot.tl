@@ -325,7 +325,7 @@ end
 --- `carried.db` or records the stamp does not name, so the step graph is not
 --- all that pairs the two, and its `boot: ` summary reports both halves.
 --- An assembly stores each release core compressed beside the decoder stub
---- of its target ([`internal.build.paths.stub`]), the one CI verifies; the checked
+--- of its target ([`internal.build.paths.stub`]; the core for wasm has none), the one CI verifies; the checked
 --- core stays raw, as does everything of a `--host-only` boot.
 --- A leading `--host-only` (before `--stage` or `--assemble`) says the tool
 --- carries the host's raw core alone: the assembly reads no other, and puts
@@ -337,7 +337,7 @@ end
 --- ([`internal.build.embed`]). Without it every raw core is read and the tool is the
 --- one CI verifies, byte for byte as it has been.
 --- Slots 8 through 10 of an assembly optionally name the checked raw core,
---- the four-entry record file and the directory the checked tool is written
+--- the record file with its entry added and the directory the checked tool is written
 --- to: `bin/zig build sanitized` writes it over the database the release
 --- core's stage left, which does not turn on the core that staged it. `argv` is the
 --- command line: slot 5 is the host target, slot 6 the generated release target
@@ -418,7 +418,7 @@ local function boot(root: string, argv: {string}): integer
         return 1
       end
       images[target] = image
-      if not host_only then
+      if not host_only and artifact.launched(math.tointeger(tonumber(id)) or 0) then
         local stub, stub_failure = Fs.read(build_paths.stub(working, target))
         if stub == nil then
           log:complain("boot: " .. tostring(stub_failure))
