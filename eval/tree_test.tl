@@ -296,11 +296,12 @@ local function test_an_arm_of_pi_is_held_and_graded_alike(dir: string)
   lay(dir, { "x" }, { "tree-cert-mode" })
   local f = fake(0.1, function(_: string, put_back: boolean): boolean return put_back end)
   local held: mut {string} = {}
+  assert(Fs.mkdirs(dir .. "/pi"))
   local world: Tree.World = { ...f.world, installed = function(runner: string): (string, Solve.Program) | (nil, string)
     assert(runner == "pi")
-    return "/usr/bin/pi", { reads = { "/usr/bin" }, path = {} }
+    return dir .. "/pi/pi", { reads = { dir .. "/pi" }, path = {} }
   end, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer, policy?: Sandbox.Policy): Agent.Output
-    if argv[1] ~= "/usr/bin/pi" then return f.world.run(argv, cwd, env, seconds) end
+    if argv[1] ~= dir .. "/pi/pi" then return f.world.run(argv, cwd, env, seconds) end
     for _, grant in ipairs(Sandbox.paths((assert(policy, "it has no sandbox")))) do
       held[#held + 1] = grant.path .. "=" .. grant.letters
     end
@@ -312,7 +313,7 @@ local function test_an_arm_of_pi_is_held_and_graded_alike(dir: string)
   end }
   assert(Tree.main({ "--arm", "cosmic=x", "--arm", "p=x", "--runner", "p=pi", "--model", "claude-haiku-5-5", "--out", dir,
     "--tasks", "tree-cert-mode", "--reps", "1", "--round-usd", "9" }, world) == 0, table.concat(f.said, "\n"))
-  assert((" " .. table.concat(held, " ") .. " "):find(" /usr/bin=rx ", 1, true) ~= nil, table.concat(held, " "))
+  assert((" " .. table.concat(held, " ") .. " "):find(" " .. dir .. "/pi=rx ", 1, true) ~= nil, table.concat(held, " "))
   local report = assert(Fs.read(dir .. "/report.md"))
   assert(report:find("p=claude-haiku-5-5 (Pi)", 1, true) ~= nil and report:find("p: 0 of 1 passed; $0.2500", 1, true) ~= nil, report)
   local none, why = Tree.parse({ "--arm", "p=x", "--runner", "pi", "--provider", "openrouter", "--out", dir, "--round-usd", "9" })
