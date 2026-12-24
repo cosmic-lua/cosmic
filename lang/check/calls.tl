@@ -1093,13 +1093,15 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
     end
   end
   -- A parameter that an argument left out would give is not a second mistake: the arity is reported.
-  local short = arity_problem(c, off, prep.count, prep.tail ~= nil or prep.lists ~= nil) == "too few"
+  if loud and arity_problem(c, off, prep.count, prep.tail ~= nil or prep.lists ~= nil) == "too few" then
+    unbound = {}
+  end
   for _, i in ipairs(unbound) do
     local letter = quoted(Calls.parameter_name(ctx, c, i))
     local msg = name .. " is generic, and nothing fixes its type parameter " .. letter .. ": no argument has it, and the " ..
       "call is not expected to answer it"
     problems[#problems + 1] = msg
-    if loud and not short then
+    if loud then
       report(ctx, "cannot_infer", node, msg,
         "type the result, so the call is expected to have the type (`local v: T = " .. callee .. "(...)`), or pass an " ..
           "argument that has it", { Types.display(c, ctx.binders, ctx.fn_names) })
