@@ -165,7 +165,8 @@ const tab = {
   lock: () => change(async () => {
     if (keep.lock) throw new Error('this tab is locked with a passkey already');
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
-    const {key, lock} = await Lock.make();
+    const {signal} = Lock.over, {key, lock} = await Lock.make(signal);
+    signal.throwIfAborted();
     await move(undefined, key, lock);
   }),
   unlock: () => change(async () => {
@@ -227,8 +228,8 @@ const Lock = {
     const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
     return crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode('tab wrap 1')}, base, {name: 'AES-GCM', length: 256}, false, [use]);
   },
-  async secret(id) {
-    const got = await navigator.credentials.get({signal: this.over.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
+  async secret(id, signal = this.over.signal) {
+    const got = await navigator.credentials.get({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
       allowCredentials: [{type: 'public-key', id}], userVerification: 'required', extensions: {prf: {eval: {first: this.salt}}}}});
     const found = got.getClientExtensionResults().prf?.results?.first;
     if (!found) throw new Error('This passkey cannot make a key (no PRF). Another browser or passkey may.');
@@ -236,16 +237,18 @@ const Lock = {
     if (secret?.length !== 32) throw new Error(`This passkey's answer has a form that this page does not know (${FORM.name(found)}).`);
     return secret;
   },
-  async make() {
-    const made = await navigator.credentials.create({signal: this.over.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
+  async make(signal) {
+    const made = await navigator.credentials.create({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
       rp: {id: location.hostname, name: 'cosmic'}, user: {id: crypto.getRandomValues(new Uint8Array(16)), name: 'cosmic', displayName: 'cosmic'},
       pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -8}, {type: 'public-key', alg: -257}],
       authenticatorSelection: {residentKey: 'preferred', userVerification: 'required'}, extensions: {prf: {}}}});
     const id = FORM.bytes(made.rawId) ?? FORM.bytes(made.id);
     try {
+      // One that answers for the browser may not have heard that this is over.
+      signal.throwIfAborted();
       if (!id) throw new Error(`The new passkey's name has a form that this page does not know (${FORM.name(made.rawId)}).`);
       // Asked the way an unlock will ask, not taken from the answer above: what is locked with it can then be opened.
-      return await this.seal(id, await this.secret(id));
+      return await this.seal(id, await this.secret(id, signal));
     } catch (error) {
       // Nothing uses the passkey: its keeper may drop it.
       if (id) PublicKeyCredential.signalUnknownCredential?.({rpId: location.hostname, credentialId: to64(id).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')}).catch(() => {});
