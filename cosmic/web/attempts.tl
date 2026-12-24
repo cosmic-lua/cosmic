@@ -394,8 +394,6 @@ end
 --- honors the app's `trusted_proxy`.
 ---
 ---     local wait_ns = login:wait_ns(Attempts.client_key(req))
---- @param req Types.Request The request
---- @return string The key
 function Attempts.client_key(req: Types.Request): string
   local client = req.client
   if client == nil then return "-" end
