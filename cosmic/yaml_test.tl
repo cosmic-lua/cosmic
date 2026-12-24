@@ -62,7 +62,7 @@ local function test_a_word_that_readers_dispute_is_refused()
     ["-0x1F"] = "in decimal", ["0x1_F"] = "in decimal", ["1_000"] = "without _", ["1_0.5"] = "without _",
     ["1e3"] = "as in 1.0e+3", ["1.5e3"] = "as in 1.0e+3", ["12e-3"] = "as in 1.0e+3", ["12:30"] = "in decimal", ["-.5"] = "a digit before the point", ["-.5e+3"] = "a digit before the point",
     [".5_0"] = "without _", ["1_0.5e+3"] = "without _", ["1._e+0"] = "without _", ["1:30.5_0"] = "in decimal",
-    ["1:30:59"] = "in decimal", ["1_0:30"] = "in decimal", ["1:30:59.5"] = "in decimal", ["0x8000000000000000"] = "past 2^63 - 1", ["1.0e+400"] = "past the largest", [("1"):rep(400)] = "past the largest",
+    ["1:30:59"] = "in decimal", ["1_0:30"] = "in decimal", ["1:30:59.5"] = "in decimal", ["0x8000000000000000"] = "past 2^63 - 1", ["1.0e+400"] = "write .inf", ["-1.0e+400"] = "write -.inf", ["0x_"] = "in decimal", [("1"):rep(400)] = "past the largest",
   }
   -- In quotes, or as a key, each is text.
   all_read{ ["a: 'no'"] = '{"a":"no"}', ["on: 1\n010: 2"] = '{"010":2,"on":1}', ["{no: 1, 1e3: 2}"] = '{"1e3":2,"no":1}' }
@@ -80,7 +80,7 @@ local function test_what_is_left_out_says_what_to_write()
     ["a: 'x"] = "has no closing '", ['a: "x'] = 'has no closing "', ['"\\q"'] = "no such escape", ['"\\ud800"'] = "names no character",
     ['"\\x4"'] = "2 hexadecimal digits", ["a: [1, 2"] = "this [ is not closed", ["a: [1 2, 3}"] = "a , or ] is missing",
     ["{a}"] = "needs a colon, a space", ["{a:1}"] = "needs a colon, a space", ["[a,,b]"] = "take the comma out",
-    ["a:\n|\n  x"] = "a block cannot open here", ["[a,#b\n c]"] = "a space before its #", ["a: 1\n... x"] = "only a comment", ["a:\n    b: 1\n  c: 2"] = "indented by 2", ["- a\nb"] = "needs a - and a space",
+    ["a:\n|\n  x"] = "a block cannot open here", ["{a: |\n  x}"] = "cannot stand inside {}", ["[a,#b\n c]"] = "a space before its #", ["a: 1\n... x"] = "only a comment", ["a:\n    b: 1\n  c: 2"] = "indented by 2", ["- a\nb"] = "needs a - and a space",
     ["a: 'x'y"] = "more on the line", ["a: |x\n  b"] = "a block opens with", ["a: [\nb]"] = "needs more indentation",
     ["a:\n- {}\n b: 2"] = "indented by 1", ["a: x\n  b: y"] = "inside a value of several lines",
   }
@@ -109,6 +109,7 @@ end
 local function test_a_failure_names_the_place()
   assert(refusal("a: 1\n\u{E9}\u{E9}: @x\n"):find("^yaml: line 2, column 5: ") ~= nil)
   assert(refusal("\u{FEFF}a: @"):find("^yaml: line 1, column 4: ") ~= nil)
+  assert(refusal("a: 1\n\u{FEFF}b: @"):find("^yaml: line 2, column 5: ") ~= nil)
   assert(refusal("a: 1\r\nb: no\r\n"):find("^yaml: line 2, column 4: ") ~= nil)
   assert(refusal("a:\n  b: [1,\n    2\n"):find("^yaml: line 2, column 6: this %[") ~= nil)
 end

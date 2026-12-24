@@ -191,10 +191,10 @@ local function disputed(word: string): string?
   local signless = word:gsub("^[+-]", "")
   local signed = signless ~= word
   if signless:find("^%.?%d") == nil then return nil end
-  -- YAML 1.1 passes over `_` in a number.
+  -- YAML 1.1 passes over `_` in a number. Its readers differ on where one may stand, and some take it anywhere.
   local body = signless:gsub("_", "")
   local spaced = body ~= signless
-  if body:find("^0b[01]+$") ~= nil or (body:find("^0o[0-7]+$") ~= nil and not signed and not spaced) or
+  if body:find("^0b[01]+$") ~= nil or (spaced and body:find("^0[bx]$") ~= nil) or (body:find("^0o[0-7]+$") ~= nil and not signed and not spaced) or
       (body:find("^0x%x+$") ~= nil and (signed or spaced)) then
     return "the number in decimal"
   end
@@ -248,7 +248,8 @@ local function resolve(r: Reader, word: string, at: integer): Json.Value?
       word:find("^[+-]?%d+%.%d*[eE][+-]%d+$") ~= nil or word:find("^[+-]?%.%d+[eE][+-]%d+$") ~= nil then
     local number = tonumber(word)
     if number == math.huge or number == -math.huge then
-      return refuse(r, at, "a number is past the largest there is: write .inf for infinity, or quote it for the text")
+      return refuse(r, at, "a number is past the largest there is: write " .. (if word:sub(1, 1) == "-" then "-.inf" else ".inf" end) ..
+          " for infinity, or quote it for the text")
     end
     return number
   end
@@ -276,6 +277,8 @@ local function opens_plain(r: Reader, flow: boolean): boolean
     refuse(r, at, "anchors and aliases are not read: write the value out where it is used, or quote text that opens with " .. mark)
   elseif mark == "!" then
     refuse(r, at, "tags are not read: leave the tag out, or quote text that opens with !")
+  elseif flow and (byte == LITERAL or byte == FOLDED) then
+    refuse(r, at, "a " .. mark .. " block cannot stand inside {} or []: put the text in quotes, or write the collection line by line")
   elseif byte == LITERAL or byte == FOLDED then
     refuse(r, at, "a block cannot open here: put the " .. mark .. " after its key's colon or its item's -, or quote text that opens " ..
         "with it")
@@ -919,7 +922,8 @@ local function read(text: string, opts: Yaml.Options?): Json.Value?, string
   local before = r.text:sub(1, r.why_at - 1)
   local _, lines = before:gsub("\n", "")
   -- A byte order mark is no character of the first line.
-  local line = (before:match("[^\n]*$") or ""):gsub("^\u{FEFF}", "")
+  local line = before:match("[^\n]*$") or ""
+  if lines == 0 then line = line:gsub("^\u{FEFF}", "") end
   -- A byte that opens a character, so that text before a broken one still counts.
   local _, characters = line:gsub("[^\128-\191]", "")
   return nil, ("yaml: line %d, column %d: %s"):format(lines + 1, characters + 1, r.why)
