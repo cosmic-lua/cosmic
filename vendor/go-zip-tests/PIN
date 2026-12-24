@@ -1,0 +1,10 @@
+version e4ef5a2941fbe65c5157153d13fd6fcc334d6ed0
+url https://github.com/golang/go/archive/e4ef5a2941fbe65c5157153d13fd6fcc334d6ed0.tar.gz
+sha256 413526cceab5119644e97dc8bd13a334fc3b19320784313bfa02c16fab069573
+strip go-e4ef5a2941fbe65c5157153d13fd6fcc334d6ed0/
+keep LICENSE
+keep src/archive/zip/testdata/*.zip
+keep src/archive/zip/testdata/*.zip.base64
+kind test
+license BSD-3-Clause
+notice LICENSE

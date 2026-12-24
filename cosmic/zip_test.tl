@@ -254,9 +254,13 @@ local function test_a_shortened_central_directory_is_refused()
   local raw, eocd = three_entry_zip()
   local size = rd32(raw, eocd + 12)
   -- Too short for three entries of no name, and long enough for that but not for the names they have.
-  local short, short_why = Zip.open_string(patch(raw, eocd + 12, le32(size - 10)))
+  local function cut(bytes: integer): string
+    local patched = patch(raw, eocd + 12, le32(size - bytes))
+    return patched:sub(1, eocd - 1 - bytes) .. patched:sub(eocd)
+  end
+  local short, short_why = Zip.open_string(cut(10))
   assert(short == nil and tostring(short_why):find("cannot fit", 1, true) ~= nil, tostring(short_why))
-  local r, trouble = Zip.open_string(patch(raw, eocd + 12, le32(size - 1)))
+  local r, trouble = Zip.open_string(cut(1))
   assert(r == nil and tostring(trouble):find("zip: malformed central directory", 1, true) ~= nil, tostring(trouble))
 end
 
@@ -371,13 +375,47 @@ local function test_an_entry_past_the_end_of_the_archive_is_refused_at_open(tmp:
   end
 end
 
-local function test_a_forged_end_record_inside_the_comment_is_not_taken_for_the_real_one()
+--- Which end record a reader takes must leave no choice: a comment that holds one, or that the file cuts short, is refused.
+local function test_an_archive_with_two_ends_or_a_cut_one_is_refused()
   local raw = three_entry_zip()
-  local fake = "PK\5\6" .. le16(0) .. le16(0) .. le16(0) .. le16(0) .. le32(0) .. le32(0) ..
-    le16(0)
-  local forged = raw:sub(1, #raw - 2) .. le16(#fake) .. fake
-  local r = assert(Zip.open_string(forged))
-  assert(#assert(r:entries()) == 3)
+  local bare = raw:sub(1, #raw - 2)
+  local fake = "PK\5\6" .. ("\0"):rep(18)
+  local r, why = Zip.open_string(bare .. le16(#fake) .. fake)
+  assert(r == nil and tostring(why) == "zip: the archive's comment holds another end of central directory record", tostring(why))
+  r, why = Zip.open_string(bare .. le16(5) .. "four")
+  assert(r == nil and tostring(why) == "zip: the end of central directory record's comment is cut short", tostring(why))
+  for _, rest in ipairs({ le16(4) .. "four", le16(4) .. "four and more", le16(0) .. "more" }) do
+    assert(#assert(assert(Zip.open_string(bare .. rest)):entries()) == 3)
+  end
+end
+
+--- Bit 0 of an entry's flags says that its body is encrypted.
+local function test_an_encrypted_entry_is_listed_and_not_opened()
+  local raw = three_entry_zip()
+  local at = assert(raw:find("PK\1\2", 1, true))
+  local entry = assert(assert(Zip.open_string(patch(raw, at + 8, le16(1)))):entries())[1]!
+  assert(entry.encrypted)
+  local body, why = entry:open()
+  assert(body == nil and tostring(why) == "zip: the entry is encrypted", tostring(why))
+end
+
+local function test_an_encrypted_symlink_is_other_and_hides_no_entry()
+  local c = Stream.collect()
+  local w = Zip.writer(c)
+  assert(w:add_symlink("link", "target"))
+  assert(w:add_file("file", "x"))
+  assert(w:close())
+  local raw = c:result()
+  local at = assert(raw:find("PK\1\2", 1, true))
+  local entries = assert(assert(Zip.open_string(patch(raw, at + 8, le16(1)))):entries())
+  assert(entries[1]!.kind == "other" and entries[1]!.linkpath == "" and entries[2]!.kind == "file")
+end
+
+local function test_bytes_between_the_directory_and_its_end_record_are_refused()
+  local raw = three_entry_zip()
+  local at = assert(raw:find("PK\5\6", 1, true))
+  local reader, why = Zip.open_string(raw:sub(1, at - 1) .. "x" .. raw:sub(at))
+  assert(reader == nil and tostring(why):find("does not end at its end record", 1, true) ~= nil, tostring(why))
 end
 
 local function test_a_nul_byte_in_an_entry_name_is_refused()
