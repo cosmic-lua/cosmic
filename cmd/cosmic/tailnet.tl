@@ -18,8 +18,8 @@
 ---
 --- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
 --- node that could not join, a port that could not be listened at, or a
---- password file that could not be read or that its group or others may
---- read; for `browse`, also no browser found, or a managed policy that
+--- password file that could not be read, that holds none, or that its
+--- group or others may read; for `browse`, also no browser found, or a managed policy that
 --- sets its proxy.
 --- Complaints go to standard error as `cosmic: tailscale: ...`.
 
@@ -32,11 +32,11 @@ local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
-local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Proxy = require("cosmic.tailnet.proxy")
+local ProxyLine = require("cmd.cosmic.proxy_line")
 local Rand = require("cosmic.rand")
 local TerminalText = require("internal.build.terminal_text")
 local bare = require("internal.build.bare")
@@ -434,18 +434,6 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   return bare.ok
 end
 
---- Reads `path` whole, refused where its group or others may read it.
-local function standard_read(path: string): string?, string
-  local st, trouble = Fs.stat(path)
-  if st == nil then return nil, tostring(trouble) end
-  if (st.mode & 0x3f) ~= 0 then
-    return nil, path .. ": its group or others may read it (chmod 600 it)"
-  end
-  local text, why = Fs.read(path, 4096)
-  if text == nil then return nil, tostring(why) end
-  return text, ""
-end
-
 --- Whether the policy file at `path` names a proxy setting: Chromium's
 --- (`ProxyMode`, `ProxyServer`, `ProxyPacUrl`, `ProxySettings`), or
 --- Firefox's `Proxy`, or one of its preferences (`network.proxy.type`).
@@ -498,7 +486,7 @@ end
 
 local standard: verb.Io = {
   err = bare.err,
-  read = standard_read,
+  read = ProxyLine.secret,
   data_dir = function(): string?, string
     local dir, why = Fs.data_dir("cosmic", { make = false })
     if dir == nil then return nil, tostring(why) end
@@ -515,7 +503,7 @@ local standard: verb.Io = {
       local wrote, why3 = Fs.write_new(path, Codec.hex(bytes) .. "\n", 384)
       if wrote == nil and why3.errno ~= sys.EEXIST then return nil, tostring(why3) end
     end
-    return standard_read(path)
+    return ProxyLine.secret(path)
   end,
   last = shared.last,
   launch = shared.run,
@@ -637,11 +625,8 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   end
   local browse = sub == "browse"
   local listen = parsed.values["--listen"]!
-  local bytes, port = Ip.endpoint(listen)
-  if bytes == nil or port == 0 then
-    return nil, { why = "--listen takes a numeric host:port, such as 127.0.0.1:1080 or [::1]:1080", code = bare.refused }
-  end
-  local host = Ip.text(bytes)
+  local at, astray_listen = ProxyLine.listen(listen)
+  if at == nil then return nil, { why = astray_listen, code = bare.refused } end
   local node, astray = node_of(io, parsed)
   if node == nil then return nil, astray end
   local hostname, state, ephemeral = node.hostname, node.state, node.ephemeral == true
@@ -664,30 +649,22 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
     return nil, { why = "--password-file: an empty file name", code = bare.refused }
   end
   if file ~= nil then
-    local text, why = io.read(file)
-    if text == nil then return nil, { why = "--password-file: " .. why, code = bare.undone } end
-    local first = text:match("^[^\n]*")!:gsub("\r$", "")
-    if #first == 0 or #first > 255 then
-      return nil, { why = "--password-file: its first line is the password, 1 to 255 bytes", code = bare.refused }
-    end
+    local first, why = ProxyLine.password(io.read, file)
+    if first == nil then return nil, { why = "--password-file: " .. why, code = bare.undone } end
     password = first
   elseif browse then
     local kept = state! .. "/proxy-password"
-    local text, why = io.secret(kept)
-    if text == nil then
+    local first, why = ProxyLine.password(io.secret, kept)
+    if first == nil then
       return nil, { why = "the browser's password: " .. why, code = bare.undone }
     end
-    local first = text:match("^[^\n]*")!:gsub("\r$", "")
-    if #first == 0 or #first > 255 then
-      return nil, { why = kept .. ": its first line is the password, 1 to 255 bytes", code = bare.undone }
-    end
     password = first
-  elseif not Net.loopback(host) then
+  elseif not Net.loopback(at.address.host!) then
     return nil, { why = "a proxy off the loopback (--listen " .. listen ..
         ") acts as this node's user for whoever reaches it: give --password-file", code = bare.refused }
   end
   return {
-    listen = Net.tcp(host, port), shown = Ip.endpoint_text(bytes, port), hostname = hostname,
+    listen = at.address, shown = at.shown, hostname = hostname,
     state = state, ephemeral = ephemeral, password = password, control_url = parsed.values["--control-url"],
     kept = node.kept, browser = browser, profile = profile, exit_node = exit_node,
   }, { why = "", code = bare.ok }
