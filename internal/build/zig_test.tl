@@ -503,6 +503,11 @@ local function test_a_boot_says_how_long_a_holder_has_held_the_lock(tmp: string)
   for _, said in ipairs({ short, tool_short }) do
     assert(said:find("is running its tests (it has held the lock for 3", 1, true) and said:find(" s)", 1, true), said)
   end
+  -- One dated centuries from now says no time.
+  assert(Fs.set_mtime(file, 10413792000))
+  for _, said in ipairs({ Zig.holder(output), rebuild_lock.holder(root) }) do
+    assert(said:sub(-#" is running its tests") == " is running its tests", said)
+  end
 end
 
 --- A lock file this process cannot write would lock nothing (SQLite
