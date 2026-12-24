@@ -106,6 +106,7 @@ local show = Context.show
 local subject = Context.subject
 local text_of = Context.text_of
 local tq = Context.tq
+local untrusted = Context.untrusted
 local view = Context.view
 
 local Refusals = require("lang.check.refusals")
@@ -334,7 +335,7 @@ local function edges(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.State, Flow.Sta
     return Narrowing.truthy_edges(ctx, f, at)
   elseif (at.kind == "Call") or (at.kind == "MethodCall") then
     local g = ctx.guards[at.id]
-    local p = g ~= nil and place_of(ctx, f, g.arg) or nil -- checked: and_ternary
+    local p = if g ~= nil then place_of(ctx, f, g.arg) else nil end
     if g ~= nil and p ~= nil then
       return Narrowing.is_edges(ctx, f, p, g.to)
     end
@@ -412,13 +413,13 @@ local function after_call(ctx: Ctx, node: Ast.Node, callee: Ast.Exp?, alts: {Alt
     return
   end
   local alt = alts[1]
-  local narrows = #alts == 1 and alt.narrows or nil -- checked: and_ternary, nil_not_allowed
+  local narrows = if #alts == 1 then alt.narrows else nil end -- checked: nil_not_allowed
   if narrows == nil then
     return
   end
   local target: Ast.Exp? = args[narrows.param]
   if receiver ~= nil then
-    target = narrows.param == 1 and receiver or args[narrows.param - 1] -- checked: and_ternary
+    target = if narrows.param == 1 then receiver else args[narrows.param - 1] end
   end
   if target == nil then
     return
@@ -606,7 +607,7 @@ local function read_name(ctx: Ctx, e: Ast.Name, expected: Type?): Type
   end
   if Flow.has_facts(ctx.flow) then
     local key = path_key(ctx, e)
-    local fact = key ~= nil and Flow.fact(ctx.flow, key) or nil -- checked: and_ternary
+    local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
     if fact ~= nil then
       Narrowing.note_narrowed(ctx, e, fact.declared, fact.type)
       return fact.type
@@ -642,7 +643,7 @@ local function leaf(ctx: Ctx, e: Ast.Exp, expected: Type?): Type
     return Operators.if_expression(ctx, e, expected)
   elseif (e.kind == "Vararg") then
     local rest = vararg_rest(ctx, e)
-    return rest.tag == "invalid" and rest or store:optional(rest) -- checked: and_ternary
+    return if rest.tag == "invalid" then rest else store:optional(rest) end
   end
   return ctx.invalid
 end
@@ -661,7 +662,7 @@ local function apply(ctx: Ctx, n: Ast.Exp, t: Type, expected: Type?, wants_lists
     Writes.note_move(ctx, n, base, n.name)
     if ctx.flow.paths > 0 and read.tag ~= "invalid" then
       local key = path_key(ctx, n)
-      local fact = key ~= nil and Flow.fact(ctx.flow, key) or nil -- checked: and_ternary
+      local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
       if fact ~= nil then
         Narrowing.note_narrowed(ctx, n, fact.declared, fact.type)
         return fact.type, nil
@@ -1238,7 +1239,7 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
   -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
   -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
   -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
-  if (call.kind == "Call" or call.kind == "MethodCall") and ctx.plain_calls[call.id] ~= true then
+  if (call.kind == "Call" or call.kind == "MethodCall") and ctx.plain_calls[call.id] == nil then
     for _, given in ipairs(call.args) do
       local at = peel(given)
       local id = if at.kind == "Name" then at.binding else nil end
@@ -1262,7 +1263,7 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
     end
   end
   if tie == nil then
-    tie = { mark = tostring(first) .. "_" .. tostring(#(ctx.ties[first] or {})), ids = ids, lists = alts }
+    tie = { mark = tostring(first) .. "_" .. tostring(#(ctx.ties[first] or {})), ids = ids, lists = alts, ruled_out = {} }
     for _, id in ipairs(ids) do
       local made = ctx.ties[id] or {}
       made[#made + 1] = tie
@@ -1274,10 +1275,11 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
   end
 end
 
---- How many errors are reported that may say a type is not what the program meant: those in the body of a function leave its
---- type as it is written.
-local function untrusted(ctx: Ctx): integer
-  return #ctx.errors - ctx.body_errors
+--- Whether the lists the call `value` returns are what its function declares, where `reported` errors had been told before
+--- it was checked: an error in an argument (`sleep(n // 10 * 9)`) leaves a plain function's lists as they are, and no local
+--- that takes them may be told a second error for it. One in what gave the function (`make(x):get()`) may have made its type.
+local function lists_stand(ctx: Ctx, value: Ast.Exp?, reported: integer): boolean
+  return untrusted(ctx) == reported or (value ~= nil and ctx.plain_calls[peel(value).id] == reported)
 end
 
 --- Ties the locals the assignment `s` gives the values `vals` of one call ([`tie_locals`]). Each keeps the type it is
@@ -1477,8 +1479,8 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       ctx.vars[b.id] = ctx.invalid
     end
     declare_local(ctx, b.id, false)
-    local given = want ~= nil and t ~= nil and counted and not (held ~= nil and held.closure_assigned) and -- checked: and_ternary
-      value_narrowing(ctx, t, want) or nil
+    local given = if want ~= nil and t ~= nil and counted and not (held ~= nil and held.closure_assigned) then
+      value_narrowing(ctx, t, want) else nil end
     if given ~= nil and want ~= nil then
       ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, b.id), given, want)
     end
@@ -1490,7 +1492,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
   end
   local alts, only = vals.lists, s.values[1]
   if counted and next(wants) == nil and alts ~= nil and #alts > 1 and only ~= nil and #s.values == 1 and #s.bindings > 1 and
-      untrusted(ctx) == reported then
+      lists_stand(ctx, only, reported) then
     local ids: mut {integer} = {}
     for i, b in ipairs(s.bindings) do
       ids[i] = b.id
@@ -1891,7 +1893,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       local destination = "mut " .. show(ctx, base)
       local plain = destination
       local element = if base.tag == "array" then base.element else nil end
-      if element ~= nil and not leaves_no_hole(p) then
+      if element ~= nil and not Writes.is_append(p.target) and not leaves_no_hole(p) then
+        -- An append is told apart below, where its value may run code: a map has no length to append at.
         destination = "mut {integer: " .. show(ctx, element) .. "}"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
@@ -2007,7 +2010,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       end
     end
   end
-  if vals ~= nil and untrusted(ctx) == reported then
+  if vals ~= nil and lists_stand(ctx, s.values[1], reported) then
     tie_assigned(ctx, s, vals)
   end
 end
@@ -2133,7 +2136,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
       end
     end
     if #types > 0 then
-      wants[i] = #types == 1 and types[1] or ctx.store:union(types) -- checked: and_ternary
+      wants[i] = if #types == 1 then types[1] else ctx.store:union(types) end
     end
   end
   for _, alt in ipairs(candidates) do
@@ -2474,7 +2477,7 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   if step_node ~= nil then
     step = numeric_bound(ctx, step_node, "step")
   end
-  ctx.vars[s.var.id] = (from == 1 and step == 1) and ctx.store.integer or ctx.store.number -- checked: and_ternary
+  ctx.vars[s.var.id] = if from == 1 and step == 1 then ctx.store.integer else ctx.store.number end
   if Writes.counts_up(s) then
     ctx.positive[s.var.id] = true
   end
@@ -2784,7 +2787,7 @@ local function declaration_bodies(ctx: Ctx, node: Ast.Node, decl: Decl?)
   if (node.kind == "Record") or (node.kind == "Interface") or (node.kind == "Class") then
     members = node.members
   end
-  local body = decl ~= nil and decl.body or nil -- checked: and_ternary
+  local body = if decl ~= nil then decl.body else nil end
   local binder = decl ~= nil and body ~= nil and #body.tparams > 0
   if binder and decl ~= nil and body ~= nil then
     local names: mut {string} = {}
@@ -2855,7 +2858,7 @@ local function function_statement(ctx: Ctx, s: Ast.Function)
     return
   end
   local owner = name_value(ctx, head)
-  local waiting = (owner.tag == "named") and ctx.pending[owner.decl] or nil -- checked: and_ternary
+  local waiting = if owner.tag == "named" then ctx.pending[owner.decl] else nil end
   if #s.path == 2 and head.binding ~= nil and head.binding == ctx.module_table then
     ctx.initialized[s.path[2].text] = true
   end
@@ -3175,8 +3178,9 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
-    ternaries = {}, refused_logic = {}, said_operands = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    said_operands = {},
+    ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

@@ -15,6 +15,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Fields = require("cosmic.http.fields")
 local H1 = require("cosmic.http.h1")
 local type H2 = require("cosmic.http.h2")
@@ -745,16 +746,6 @@ local function lease_of(held: Shared): Lease
   return { held = held, over = false }
 end
 
---- The mark of an [`Opening`], taken away however its request ends.
-local class Mark
-  opening: Opening
-
-  function __close(self)
-    strike(openings, self.opening)
-    self.opening.over:notify_all()
-  end
-end
-
 --- A connection of `use` that takes one more request at once: one with
 --- requests on it, unless `alone`, else one kept idle; nil where there
 --- is none whose server was heard from within `within`.
@@ -781,7 +772,10 @@ local function begun(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, use: U
   local run = this_run()
   local opening: Opening = { use = use, run = run, over = Poll.notifier(), made = false }
   openings[#openings + 1] = opening
-  local _mark <close>: Mark = { opening = opening }
+  local _mark <close> = Defer.new(function()
+    strike(openings, opening)
+    opening.over:notify_all()
+  end)
   local conn, why = reached(hop, opts, proxy, "h2", by)
   if conn == nil then return nil, why end
   local info = conn:tls()
@@ -1018,7 +1012,7 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
   end
   local request: H1.Request = {
     method = hop.method, target = target, fields = lines,
-    body = body, length = sent.length, host = parts.host, port = port, closing = connection ~= nil and H1.closes(connection),
+    body = body, length = sent.length, host = parts.host, port = port, closing = Fields.lists(connection, "close"),
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES,
       low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS },
     body_first = scripted,
@@ -1049,20 +1043,11 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
   end
 end
 
---- Closes a body however its reader ends.
-local class Skipping
-  body: Stream.Reader
-
-  function __close(self)
-    local _, _ = self.body:close()
-  end
-end
-
 --- Closes a redirect's body, read to its end first where that keeps its
 --- connection and `size`, what is left of it, is short. A body of any
 --- other connection may have no end.
 local function skip(body: Stream.Reader, size: integer?)
-  local _held <close>: Skipping = { body = body }
+  local _held <close> = Defer.new(function() local _, _ = body:close() end)
   if size == nil or (size > MOST_SKIPPED and size ~= math.maxinteger) then return end
   local left = MOST_SKIPPED
   while left > 0 do
