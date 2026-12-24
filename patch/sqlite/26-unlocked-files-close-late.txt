@@ -1,0 +1,13 @@
+file: sqlite3.c
+note: The close of the record before this one.
+--- find
+  if( pFile->h>=0 ){
+    robust_close(pFile, pFile->h, __LINE__);
+    pFile->h = -1;
+  }
+--- replace
+  if( pFile->h>=0 ){
+    if( cosmic_unix_keep_fd(pFile->h, 0)==0 ) robust_close(pFile, pFile->h, __LINE__);
+    pFile->h = -1;
+  }
+--- end

@@ -527,7 +527,7 @@ struct csv_cursor {
 };
 
 static void source_close (struct source *in) {
-  if (in->fd >= 0) close(in->fd);
+  if (in->fd >= 0) cosmic_close_file(in->fd);
   in->fd = -1;
   sqlite3_free(in->window);
   in->window = NULL;
@@ -604,6 +604,8 @@ static int source_open (struct source *in, const struct csv_table *table, char *
     scan_start(&in->scan, table->text, table->size, table->delimiter, false);
     return SQLITE_OK;
   }
+  if (sqlite3_limit(in->db, SQLITE_LIMIT_ATTACHED, -1) == 0)
+    return fail(message, "a connection that may attach no database opens no file: its \"attached\" limit is 0");
   COSMIC_RETRY(in->fd, open(table->path, O_RDONLY | O_CLOEXEC));
   if (in->fd < 0)
     return fail(message, "cannot open the file: %s", cosmic_errno_describe(errno, NULL));

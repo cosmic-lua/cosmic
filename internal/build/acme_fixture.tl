@@ -290,8 +290,8 @@ end
 
 local function new_server(): Server
   local server: Server = {
-    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Reply?, string
-      return nil, "not yet"
+    request = function(_m: string, _u: string, _o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+      return nil, Failure.new("not yet")
     end,
     account = nil,
     nonces = {},
@@ -585,8 +585,8 @@ local function new_server(): Server
     error("no such resource: " .. url)
   end
 
-  server.request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
-    return handle(method, url, opts), ""
+  server.request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    return handle(method, url, opts)
   end
   return server
 end

@@ -29,7 +29,7 @@
 --- errno 0, when the path is not within the directory.
 ---
 --- The syscall table itself is [`cosmic.sys`]. A call this module does not
---- wrap -- `chdir`, `pread`, `umask` and others -- is there, and
+--- wrap -- `getcwd` (the current directory), `chdir`, `pread`, `umask` and others -- is there, and
 --- `cosmic docs cosmic.sys` lists every one.
 
 local Env = require("cosmic.env")

@@ -614,9 +614,14 @@ session in use does. Two arms on one commit compare the two agents. The report s
 what of its cost its subagents spent. Its "refused" are tool calls that failed, and a run past `--timeout` counts as
 having spent `--run-usd` with either agent, as nobody says what the request that was cut off cost. `--provider openrouter` sends either agent to OpenRouter.
 
-On GitHub, agent-eval.yml runs such a round for `cosmic agent` with Haiku on two commits of main (`old`, `new`), in 4 jobs of
-two tasks. With `runner` claude, Claude Code works in `new`, which may be the same commit. Each agent has its own default effort for Haiku: low for `cosmic agent`, medium for Claude Code. Both commits must hold #6391, the last of the tasks to land. A run lasts longer than the access token of a job, so [`eval/signer.tl`] stands between the agents and the API, and signs
-each request in with the token of that moment. The log of each job holds its runs.db.
+On GitHub, agent-eval.yml runs such a round for `cosmic agent` with Haiku on two commits of main (`old`, `new`). With
+`runner` claude, Claude Code works in `new`, which may be the same commit. Each agent has its own default effort for
+Haiku: low for `cosmic agent`, medium for Claude Code. Both commits must hold #6391, the last of the tasks to land.
+
+The round is 8 jobs of two tasks. The two slowest tasks rebuild cosmic in each run, so `--part` shares their reps among
+five of the jobs. `usd` is the most that the whole round may spend: each job has a share by its reps, so give more than you
+expect to pay, and dispatch a new round in place of a re-run, which is refused. A run lasts longer than the access token of a job, so [`eval/signer.tl`] stands between the agents and the
+API, and signs each request in with the token of that moment. The log of each job holds its runs.db.
 
 [`eval/claude.tl`]: claude.tl
 [`eval/signer.tl`]: signer.tl

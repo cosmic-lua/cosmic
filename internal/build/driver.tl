@@ -1,4 +1,4 @@
---- The driver of the new checker: one program built over the modules of a build, and for each module the result a
+--- The driver of the checker: one program built over the modules of a build, and for each module the result a
 --- build, a check of the tree or `cosmic compile` reads.
 ---
 --- A [`Driver.Build`] holds one [`Declarations.Program`], the store of every type, and asks its *providers* for the
