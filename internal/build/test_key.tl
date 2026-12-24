@@ -313,15 +313,8 @@ local function binary_tables(): string?, string
     local databases = Store.databases()
     local binary = databases[#databases]
     if binary ~= nil then
-      local has_web, web_trouble = binary:rows(
-        "SELECT 1 FROM sqlite_master WHERE name = 'web_assets'")
-      if has_web == nil then
-        looked.trouble = tostring(web_trouble)
-      else
-        -- A binary from before the table has no assets to key on.
-        local value, value_trouble = binary:rows(schema.tables_digest("", #has_web > 0))
-        looked.value, looked.trouble = value, if value ~= nil then "" else tostring(value_trouble) end
-      end
+      local value, value_trouble = binary:rows(schema.tables_digest(""))
+      looked.value, looked.trouble = value, if value ~= nil then "" else tostring(value_trouble) end
     end
   end)
   local rows = looked.value
@@ -1110,19 +1103,12 @@ end
 --- and its stub, in order of path; then each declaration it holds, by its
 --- source. Nil and why where `db` cannot be read.
 function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
-  local query = "SELECT path, lower(hex(source_hash)), lower(hex(sha256(chunk(bytecode)))), " ..
-    "coalesce((SELECT group_concat(requires, ' ' ORDER BY requires) FROM decl_imports d " ..
-    "WHERE d.path = modules.path), '')"
-  -- With its stub ([`base_fill`] carries it), where the program has
-  -- them: a program from before `stubs` has no such table to read.
-  local rows, _ = db:rows(query ..
-      ", coalesce((SELECT lower(hex(sha256(source))) FROM stubs s WHERE s.path = modules.path), '') " ..
+  local rows, rows_trouble = db:rows("SELECT path, lower(hex(source_hash)), lower(hex(sha256(chunk(bytecode)))), " ..
+      "coalesce((SELECT group_concat(requires, ' ' ORDER BY requires) FROM decl_imports d " ..
+      "WHERE d.path = modules.path), ''), " ..
+      "coalesce((SELECT lower(hex(sha256(source))) FROM stubs s WHERE s.path = modules.path), '') " ..
       "FROM modules ORDER BY path")
-  if rows == nil then
-    local plain, trouble = db:rows(query .. " FROM modules ORDER BY path")
-    if plain == nil then return nil, tostring(trouble) end
-    rows = plain
-  end
+  if rows == nil then return nil, tostring(rows_trouble) end
   local out: mut {{string}} = {}
   for i, row in ipairs(rows) do
     out[i] = row:texts()
@@ -2357,33 +2343,15 @@ local function open_filling(path: string, attached: {{string}}): Sqlite.Handle?,
   return db, ""
 end
 
---- Runs each of `statements` on `db` that reads no table of the attached program that `absent` names, nor of the
---- attached closure where `closure_absent` names it.
-local function run_fill(db: Sqlite.Handle, statements: {string}, absent: {string:boolean},
-                        closure_absent?: {string:boolean}): (true) | (nil, Failure)
+--- Runs each of `statements` on `db`, but for those that read the attached closure's `places` where it is `placeless`.
+local function run_fill(db: Sqlite.Handle, statements: {string}, placeless?: boolean): (true) | (nil, Failure)
   for _, statement in ipairs(statements) do
-    local reads = statement:match("program%.([%w_]+)")
-    local from_closure = statement:match("closure%.([%w_]+)")
-    local skipped = (reads ~= nil and absent[reads] == true) or
-      (from_closure ~= nil and closure_absent ~= nil and closure_absent[from_closure] == true)
-    if not skipped then
+    if placeless ~= true or statement:find("closure%.places%f[^%w_]") == nil then
       local done, done_trouble = db:exec(statement)
       if not done then return nil, Failure.new(tostring(done_trouble)) end
     end
   end
   return true
-end
-
---- The tables of the program attached to `db` that a program from before them has no such table to carry.
-local function absent_of(db: Sqlite.Handle): {string:boolean}?, Failure
-  local held, held_trouble = db:rows(
-    "SELECT name FROM program.sqlite_master WHERE type = 'table' AND name IN ('web_assets', 'stubs', 'places')")
-  if held == nil then return nil, held_trouble end
-  local absent: mut {string:boolean} = { web_assets = true, stubs = true, places = true }
-  for _, row in ipairs(held) do
-    absent[row:text(1)] = nil
-  end
-  return absent, Failure.new("")
 end
 
 --- Writes the base of the run's sealed databases ([`base_fill`], [`data_fill`]) from the program's own database
@@ -2415,11 +2383,9 @@ local function write_base(sealing: Sealing, whole: string, narrowed: boolean): s
       local all, all_trouble = db:exec(library_whole)
       if not all then return nil, Failure.new(tostring(all_trouble)) end
     end
-    local absent, absent_trouble = absent_of(db)
-    if absent == nil then return nil, absent_trouble end
-    local based, based_trouble = run_fill(db, base_fill, absent)
+    local based, based_trouble = run_fill(db, base_fill)
     if not based then return nil, based_trouble end
-    return run_fill(db, data_fill, absent)
+    return run_fill(db, data_fill)
   end)
   local _, _ = db:exec("DETACH program")
   local _, _ = db:exec("DETACH whole")
@@ -2477,8 +2443,6 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
   local db: Sqlite.Handle = opened
   local function fill(): boolean, string
     local filled, fill_trouble = db:transact(function(): (true) | (nil, Failure)
-      local absent, absent_trouble = absent_of(db)
-      if absent == nil then return nil, absent_trouble end
       if library ~= nil then
         local ok, why = db:exec("CREATE TEMP TABLE extra (path TEXT PRIMARY KEY)")
         if not ok then return nil, Failure.new(tostring(why)) end
@@ -2487,7 +2451,7 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
               "(SELECT 1 FROM main.modules WHERE path = ?1)", { { text = name } })
           if not named then return nil, name_trouble end
         end
-        local carried, carry_trouble = run_fill(db, base_fill, absent)
+        local carried, carry_trouble = run_fill(db, base_fill)
         if not carried then return nil, carry_trouble end
       end
       -- A pure closure store leaves out the tables of text-derived rows ([`internal.build.closure_store`]'s `write`).
@@ -2495,10 +2459,9 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
         "SELECT name FROM closure.sqlite_master WHERE type = 'table' AND name = 'places'")
       if carried == nil then return nil, carried_trouble end
       local left_out = #carried == 0
-      local closed, closed_trouble = run_fill(db, closure_fill, absent,
-        if left_out then { places = true } else nil end)
+      local closed, closed_trouble = run_fill(db, closure_fill, left_out)
       if not closed then return nil, closed_trouble end
-      local data, data_trouble = run_fill(db, data_fill, absent)
+      local data, data_trouble = run_fill(db, data_fill)
       if not data then return nil, data_trouble end
       if left_out then
         -- A pure worker's database says so and holds none of the tables its closure store withholds: a query of one fails
