@@ -559,7 +559,7 @@ end
 --- A statement that runs a metamethod of `mm` or `mm2`, each of which writes
 --- (a field or the global) as the prologue drew it. The record declares them
 --- all, so the checker sees what runs; a metatable it was not told of is a
---- limit of the checker (internal/build/checker_narrowing_test.tl pins it).
+--- limit of the checker.
 local function meta_stmt(g: Gen): string
   local k = g.src:int(0, 5)
   if k == 0 then return "st.sink = st.sink + (mm + mm2).v" end
@@ -716,8 +716,7 @@ local function guarded_use(g: Gen, v: Vis, depth: integer)
   local p = Fuzz.pick(g.src, pool)
   local form = g.src:int(0, 6)
   -- A function that clears the place, declared before the test: one declared
-  -- inside the branch is dropped at a call for another reason
-  -- (internal/build/checker_narrowing_test.tl pins that limit).
+  -- inside the branch is dropped at a call for another reason.
   local helper: string? = nil
   if g.src:int(0, 1) == 0 then
     helper = fresh(g, "p")
@@ -1216,9 +1215,15 @@ local function prologue(g: Gen)
   emit("local clo_g = closer(function() G = nil end)")
 end
 
---- A well-formed program: the header, and a call of a function of the
---- statements drawn, which returns `st.sink`.
-local function gen_program(src: Fuzz.Source): string
+--- The program of `text`, the header, and `body`, the statements of a
+--- function that it calls.
+local function whole(text: string, body: string): string
+  return text .. "local function main(): integer\n" .. body .. "\nend\nlocal _ = main()\n"
+end
+
+--- A header, and well-formed statements to follow it, the last of which
+--- returns `st.sink`.
+local function gen_parts(src: Fuzz.Source): string, string
   local g: Gen = { src = src, lines = {}, id = 0, fuel = 45, depth = 0, calm = src:int(0, 3) == 0, want_continue = false,
     fn = 0, shapes = false, budget = 0, drawn = 0 }
   g.shapes = src:int(0, 3) == 0
@@ -1285,16 +1290,23 @@ local function gen_program(src: Fuzz.Source): string
     add(g, "end")
   end
   g.lines[#g.lines + 1] = "return st.sink"
-  return text .. "local function main(): integer\n" .. table.concat(g.lines, "\n") .. "\nend\nlocal _ = main()\n"
+  return text, table.concat(g.lines, "\n")
 end
 
---- A program, one in three edited at random bytes.
+--- A well-formed program.
+local function gen_program(src: Fuzz.Source): string
+  local text, body = gen_parts(src)
+  return whole(text, body)
+end
+
+--- A program, one in three edited at random bytes: of the whole, or of the
+--- statements alone, so that one cut between two of them is a program still.
 local function gen_any(src: Fuzz.Source): string
-  local text = gen_program(src)
-  if src:int(0, 2) == 0 then
-    return Fuzz.mutate(src, text, 3)
-  end
-  return text
+  local text, body = gen_parts(src)
+  local edited = src:int(0, 5)
+  if edited == 0 then return Fuzz.mutate(src, whole(text, body), 3) end
+  if edited == 1 then body = Fuzz.mutate(src, body, 3) end
+  return whole(text, body)
 end
 
 local record programs
