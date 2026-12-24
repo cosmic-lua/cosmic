@@ -88,7 +88,7 @@
 --- asked that.
 --- A request that has an identity is also made to a host name of the tailnet
 --- (an address, "localhost", one label, a `.ts.net` name, or one of
---- `hosts`; see [`Web.tailnet`]'s options), or it is 403: a page of another
+--- `hosts`; or, where the app sets `trusted_hosts`, one of those alone), or it is 403: a page of another
 --- site cannot use the visitor's identity through a name it controls that
 --- the browser resolves to this node (DNS rebinding). An unsafe request
 --- of such a request must come from this origin, by the `Origin`, `Referer`
@@ -240,8 +240,9 @@ local record Tailnet
     cache_ns?: integer
     --- Host names besides an address, "localhost", a name of one label (a
     --- MagicDNS short name) and a `.ts.net` name that a request with an
-    --- identity may be made to, in lowercase; any other 403s. Ignored where
-    --- the app sets `trusted_hosts`, which is checked first.
+    --- identity may be made to, in lowercase; any other 403s. Where the app
+    --- sets `trusted_hosts`, those are the only hosts it may be made to, and
+    --- this is ignored.
     hosts?: {string}
   end
 end
@@ -529,7 +530,9 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   -- Whether the Host a request with an identity was made to is a name of
   -- this node: DNS rebinding makes a name of another site reach it.
   local function host_ok(req: Types.Request): boolean
-    if req.app.spec.trusted_hosts ~= nil then return true end
+    -- The app's own refusal of a host comes after its middleware, which must not run with the identity.
+    local trusted = req.app.spec.trusted_hosts
+    if trusted ~= nil then return Request.trusts_host(trusted, req.host) end
     local sent = req.host
     if sent == nil then return false end
     local parsed = Request.parse_host(sent)

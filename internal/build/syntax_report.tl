@@ -1,11 +1,11 @@
---- What the readers that need the new checker's types take of a checked module: the subject they read ([`Report.Subject`],
+--- What the readers that need the checker's types take of a checked module: the subject they read ([`Report.Subject`],
 --- the tree, the names, the declarations it lowered and the type of each node by id, [`internal.build.driver`]'s report), and the
 --- questions about declarations they ask of it alike: which record a type is an instance of, which module declares that
 --- record and where under the module's own record, and which interface a field of it comes from.
 ---
 --- [`internal.build.syntax_receivers`] (the record-field uses `cosmic uses` lists) and [`internal.build.syntax_contracts`] (the error-slot
 --- discipline) are the two readers; build.receivers and internal.build.syntax_contracts read the fork's types in their place.
---- A declaration of the new checker is named by its module and the names it is nested under ([`cosmic.zip`], `Zip` and
+--- A declaration of the checker is named by its module and the names it is nested under ([`cosmic.zip`], `Zip` and
 --- `Writer`), where the fork named a record by the type object tl gave it; the owner of a record is the module whose own
 --- record declares it, under a path that leaves out that record's name (`Writer`), as the fork's rows spell a member.
 local Ast = require("lang.ast")

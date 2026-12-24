@@ -1,10 +1,10 @@
---- The warnings of the new checker ([`lang.warnings`]) on small programs, one for each kind of warning and each place it
+--- The warnings of the checker ([`lang.warnings`]) on small programs, one for each kind of warning and each place it
 --- is left out: a name that is read, called, assigned then read, named as a type or begins with an underscore warns of
 --- nothing, and the rest warn as the case says, by kind, what it declares and the line. A test the checker refuses
 --- (`is_disjoint`) or a `pairs` of an array (`not_assignable`) is an error of its own, so it warns of nothing.
 local Programs = require("lang.check_programs")
 
---- A program and the warnings the new checker gives it, as `kind declares name@line`, sorted.
+--- A program and the warnings the checker gives it, as `kind declares name@line`, sorted.
 local record Case
   name: string
   source: string

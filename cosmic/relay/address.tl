@@ -216,12 +216,6 @@ function relay_address.never_a_proxy(address: string): boolean
   return class == "metadata" or class == "unspecified"
 end
 
---- `address` as the host of a `connect` grant.
-local function target(address: string, port: integer): string
-  local host = if address:find(":", 1, true) then "[" .. address .. "]" else address end
-  return host .. ":" .. tostring(port)
-end
-
 --- Whether a `connect` target in `grants` names exactly `bytes` for
 --- `port`: its host is that numeric address (an IPv6 one in brackets)
 --- and its port the one asked for or "*". A grant of a name opens no address.
@@ -303,7 +297,7 @@ function relay_address.check(address: string, port: integer, grants: {string},
   local phrase = relay_address.refused(address, own)
   if phrase ~= "" then
     return nil, Failure.new(address .. " is " .. phrase .. ": grant it literally with --connect " ..
-        target(address, port))
+        Ip.authority(address, port))
   end
   return true
 end

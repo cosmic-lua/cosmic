@@ -126,8 +126,7 @@ local function uuid_text(src: Fuzz.Source): string
     digits[i] = hex:sub(at, at)
   end
   local plain = table.concat(digits)
-  local text = src:int(0, 1) == 0 and plain or (plain:sub(1, 8) .. "-" .. plain:sub(9, 12) .. "-" .. -- checked: and_ternary
-    plain:sub(13, 16) .. "-" .. plain:sub(17, 20) .. "-" .. plain:sub(21))
+  local text = if src:int(0, 1) == 0 then plain else (plain:sub(1, 8) .. "-" .. plain:sub(9, 12) .. "-" .. plain:sub(13, 16) .. "-" .. plain:sub(17, 20) .. "-" .. plain:sub(21)) end
   if src:int(0, 2) == 0 then text = "{" .. text .. "}" end
   return text
 end
@@ -215,7 +214,7 @@ local function gen_number(src: Fuzz.Source): string
     local past = { "-9223372036854775809", "9223372036854775808", "-9223372036854776832",
       "18446744073709551617", "-0", "+007", "-00" }
     if src:int(0, 3) == 0 then return Fuzz.pack({ "integer", Fuzz.pick(src, past) }) end
-    local n = src:int(0, 1) == 0 and Fuzz.pick(src, edges) or src:int(math.mininteger, math.maxinteger) -- checked: and_ternary
+    local n = if src:int(0, 1) == 0 then Fuzz.pick(src, edges) else src:int(math.mininteger, math.maxinteger) end
     return Fuzz.pack({ "integer", tostring(n) })
   end
   if shape <= 2 then
@@ -227,7 +226,7 @@ local function gen_number(src: Fuzz.Source): string
     "308", "309", "324", "400", "-308", "-324", "-400" }
   local parts: mut {string} = {}
   while Fuzz.more(src, #parts, 6) do
-    parts[#parts + 1] = src:int(0, 1) == 0 and run(30) or Fuzz.pick(src, pieces) -- checked: and_ternary
+    parts[#parts + 1] = if src:int(0, 1) == 0 then run(30) else Fuzz.pick(src, pieces) end
   end
   return Fuzz.pack({ "any", table.concat(parts) })
 end
@@ -405,7 +404,7 @@ local function fuzz_rtree_survives_damaged_trees(tmp: string): Fuzz.Target
       elseif damage == "length" then
         local cut = pick % (2 * n)
         sql, values = "UPDATE b_node SET data = ?1 WHERE nodeno = ?2",
-          { { blob = cut < n and blob:sub(1, cut) or (blob .. string.rep("\0", cut - n)) }, -- checked: and_ternary
+          { { blob = if cut < n then blob:sub(1, cut) else (blob .. string.rep("\0", cut - n)) end },
             { integer = nodeno } }
       elseif damage == "parent" then
         sql, values = if pick % 2 == 0 then "DELETE FROM b_parent WHERE nodeno = ?2" else
@@ -501,7 +500,7 @@ local function gen_list(src: Fuzz.Source): string
       -- Any 8 bytes but a NaN's, which SQLite reads as NULL.
       local bits = string.pack("<i8", src:int(math.mininteger, math.maxinteger))
       local n = string.unpack("<d", bits)
-      fields[#fields + 1] = n ~= n and string.pack("<d", math.huge) or bits -- checked: and_ternary
+      fields[#fields + 1] = if n ~= n then string.pack("<d", math.huge) else bits end
     elseif kind == "texts" then
       fields[#fields + 1] = (Fuzz.bytes(src, 12):gsub("%z", "\1"))
     else

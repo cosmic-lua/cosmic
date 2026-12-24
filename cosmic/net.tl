@@ -124,9 +124,7 @@ local function named(address: raw_socket.Address): string
     local path = assert(address.path, "a unix address has the path Net.unix gave it")
     return path
   end
-  local host = assert(address.host)
-  if host:find(":", 1, true) then host = "[" .. host .. "]" end
-  return host .. ":" .. tostring(address.port)
+  return Ip.authority(assert(address.host), address.port)
 end
 
 --- A socket listening at an address, returned by [`Net.listen`].
@@ -1894,8 +1892,7 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   local timeout_ns = opts.timeout_ns
   local budget = opts.connect_ns or timeout_ns
   local deadline = if budget ~= nil then Clock.monotonic_ns() + budget else nil end
-  local shown = if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
-  local where = shown .. ":" .. tostring(port)
+  local where = Ip.authority(host, port)
   local found, unfound = targets(host, opts, budget)
   if found == nil then return nil, Failure.within(unfound, where) end
   local left <close> = found
