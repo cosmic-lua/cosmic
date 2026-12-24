@@ -30,6 +30,10 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  git('fsck','--strict');
  // A program sees no token, and one that sends the stand-in for it gets no answer.
  await has('env | grep -c TOKEN; cosmic -e \'print(require("cosmic.env").get("GITHUB_TOKEN"))\'','nil');
+ // Nor does a `git` that a program starts: it cannot push.
+ for(const how of [{},{agent:true,typed:true}]){const said=await t.p.evaluate(async how=>{let text='';const one=tab.kernel.start(['git','push'],{...how,env:{PWD:'/home/tab/repo'},out:bytes=>{text+=new TextDecoder().decode(bytes);}});return `${await one.done} ${text}`;},how);assert(said.startsWith('5 ')&&said.includes('GitHub takes a push only with a token'),said);}
+ // What the tab cannot keep fails the program that wrote it.
+ await has('cosmic -e \'assert(require("cosmic.fs").write("big", ("x"):rep(25 << 20)))\'; echo "status $?"','big was not kept','status 5');
  const before=asked.length;
  const held=await t.p.evaluate(async()=>{const out=[],ask=(git,host,method,path,extra={})=>new Promise(done=>tab.kernel.fetched({host,port:443,agent:false,git},{method,path,headers:[['authorization','Bearer github-token-kept-by-this-tab']]},new Uint8Array(),m=>{if(m.why||m.end)done(m.why??'answered');},new AbortController().signal));
   for(const one of [[false,'api.github.com','GET','/repos/owner/repo'],[true,'api.github.example','GET','/repos/owner/repo'],[true,'api.github.com','GET','/user'],[true,'api.github.com','DELETE','/repos/owner/repo'],[true,'api.github.com','PUT','/repos/owner/repo/contents/x'],[true,'api.github.com','POST','/repos/owner/repo/hooks'],[true,'api.github.com','GET','/repos/owner/repo/../../../user'],[true,'api.github.com','GET','/repos/owner/repo/git/%2e%2e/hooks'],[true,'api.github.com','POST','/repos/owner/repo/actions/secrets'],[true,'raw.githubusercontent.com','GET','/owner/repo/main/a.txt'],[true,'api.github.com','PATCH','/repos/owner/repo/git/refs/tags/x']])out.push(one.join(' ')+': '+await ask(...one));return out;});

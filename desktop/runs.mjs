@@ -12,4 +12,5 @@ export const runs = [
   ['time', 'add', 'now', '90d'], ['hash', 'stars.csv'], ['archive', 'create', 'sky.zip', 'stars.csv', 'sky.tl'],
   ['json', '$.a', 'none.json'], ['docs', 'Fs.read'], ['fix', 'sky.tl'], ['check', 'sky.tl'],
   ['docs', 'read a csv file'], ['agent', '--help'], ['fetch', '--help'], ['bom'],
+  ['git', '--help'],
 ];
