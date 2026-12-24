@@ -1779,13 +1779,15 @@ local function test_a_responder_answers_a_search_made_from_a_port_of_its_own()
 end
 
 local function test_a_responder_answers_a_member_of_its_group_at_the_group()
+  local _time <close> = HeldClock.hold()
   publishing(three_published(), function(_: Mdns.Options, grouped: Mdns.Options, _: integer)
     local found = assert(Mdns.browse("_ipp._tcp", { ...grouped, limit = 2 }))
     assert(#found == 2, tostring(#found))
     local desk = assert(found[1])
     assert(desk.name == "Front Desk. Printer" and desk.port == 631 and desk.ipv4[1] == "192.0.2.7")
     assert(desk.attributes["color"] == "T" and assert(found[2]).name == "Second")
-    local addresses = assert(Mdns.resolve("second.local", grouped))
+    -- The search drew this address a moment ago, and the group is not sent it again within a second.
+    local addresses = assert(Mdns.resolve("second.local", { ...grouped, retry_ns = Clock.seconds(1) }))
     assert(#addresses == 1 and assert(addresses[1]).address == "192.0.2.9", tostring(#addresses))
   end)
 end
@@ -1834,6 +1836,114 @@ local function test_a_responder_answers_a_member_with_no_question_and_whole_live
       of_type(reply.additionals, Dns.A)
     assert(where.ttl_seconds == 120 and where.cache_flush and text.ttl_seconds == 4500 and text.cache_flush)
     assert(address.ttl_seconds == 120 and address.cache_flush and address.address == "192.0.2.7")
+  end)
+end
+
+--- The group is sent no record twice within a second (RFC 6762 section 6), so that small queries
+--- sent one after another draw no whole response each: a query for what was just sent draws
+--- nothing, one for more draws the rest, and a second later all of it is sent again. A program
+--- that is no member gets its response each time, as it alone hears it.
+local function test_a_responder_sends_the_group_no_record_twice_within_a_second()
+  local _time <close> = HeldClock.hold()
+  publishing(three_published(), function(_: Mdns.Options, _: Mdns.Options, port: integer)
+    local member <close> = assert(Net.datagram(Net.udp("0.0.0.0", port), { shared = true }))
+    assert(member:join(PUBLISHED_AT, LOOPBACK))
+    assert(member:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
+    local group = Net.udp(PUBLISHED_AT, port)
+    send_query(member, group, 0, { asking("desk.local", Dns.A) })
+    assert(of_type(next_response(member).answers, Dns.A).address == "192.0.2.7")
+    send_query(member, group, 0, { asking("desk.local", Dns.A) })
+    send_query(member, group, 0, { asking("desk.local", Dns.ANY) })
+    local rest = next_response(member)
+    assert(#rest.answers == 1 and of_type(rest.answers, Dns.AAAA).address == "2001:db8::7", tostring(#rest.answers))
+    -- Still within the second: the response that comes is to the query after it.
+    assert(Clock.sleep(Clock.ms(999)))
+    send_query(member, group, 0, { asking("desk.local", Dns.ANY) })
+    send_query(member, group, 0, { asking("_ipp._tcp.local", Dns.PTR), asking("_http._tcp.local", Dns.PTR) })
+    for _ = 1, 3 do
+      assert(assert(next_response(member).answers[1]).type == Dns.PTR)
+    end
+    assert(Clock.sleep(Clock.seconds(1)))
+    send_query(member, group, 0, { asking("desk.local", Dns.ANY) })
+    assert(#next_response(member).answers == 2)
+    -- It shares the responder's port, so would be given some of what is sent there.
+    assert(member:close())
+    local asker <close> = assert(Net.datagram(Net.udp(LOOPBACK, 0)))
+    for id = 1, 2 do
+      send_query(asker, Net.udp(LOOPBACK, port), id, { asking("desk.local", Dns.ANY) })
+      local reply = next_response(asker)
+      assert(reply.id == id and #reply.answers == 2, tostring(#reply.answers))
+    end
+  end)
+end
+
+--- A machine that means to take a name probes for it three times, a quarter of a second apart, and
+--- takes it where nothing responds (RFC 6762 section 8.1). A name the group was just told of is
+--- defended all the same, though not at each of a stream of probes.
+local function test_a_responder_defends_a_name_the_group_was_just_told_of()
+  local _time <close> = HeldClock.hold()
+  publishing(three_published(), function(_: Mdns.Options, _: Mdns.Options, port: integer)
+    local member <close> = assert(Net.datagram(Net.udp("0.0.0.0", port), { shared = true }))
+    assert(member:join(PUBLISHED_AT, LOOPBACK))
+    assert(member:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
+    local group = Net.udp(PUBLISHED_AT, port)
+    local probe = assert(Dns.encode({ ...Dns.query("second.local", Dns.ANY, 0), recursion_desired = false,
+      authorities = { a("second.local", "192.0.2.66") } }))
+    send_query(member, group, 0, { asking("second.local", Dns.A) })
+    assert(#next_response(member).answers == 1)
+    -- At once, the probe draws nothing: the response that comes is to the query after it.
+    assert(member:send(probe, group))
+    send_query(member, group, 0, { asking("desk.local", Dns.A) })
+    assert(assert(next_response(member).answers[1]).name == "desk.local")
+    for _ = 1, 2 do
+      assert(Clock.sleep(Clock.ms(250)))
+      assert(member:send(probe, group))
+      assert(assert(next_response(member).answers[1]).address == "192.0.2.9")
+    end
+  end)
+end
+
+--- One query for the instances of a host draws its addresses beside each: they are held back for an
+--- earlier query alone, so that a response tells a whole instance.
+local function test_a_responder_tells_the_group_a_shared_hosts_addresses_with_each_instance()
+  publishing(three_published(), function(_: Mdns.Options, _: Mdns.Options, port: integer)
+    local member <close> = assert(Net.datagram(Net.udp("0.0.0.0", port), { shared = true }))
+    assert(member:join(PUBLISHED_AT, LOOPBACK))
+    assert(member:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
+    send_query(member, Net.udp(PUBLISHED_AT, port), 0,
+      { asking("_ipp._tcp.local", Dns.PTR), asking("_http._tcp.local", Dns.PTR) })
+    local desk = 0
+    for _ = 1, 3 do
+      local reply = next_response(member)
+      if assert(of_type(reply.additionals, Dns.SRV).srv).target:lower() == "desk.local" then
+        desk = desk + 1
+        assert(of_type(reply.additionals, Dns.AAAA).address == "2001:db8::7")
+      end
+    end
+    assert(desk == 2, tostring(desk))
+  end)
+end
+
+--- A query of 128 questions is answered, and one of more is ignored: a program that is no member
+--- has its questions repeated in the response for each instance.
+local function test_a_responder_answers_no_query_of_over_128_questions()
+  publishing(three_published(), function(_: Mdns.Options, _: Mdns.Options, port: integer)
+    local asker <close> = assert(Net.datagram(Net.udp(LOOPBACK, 0)))
+    local to = Net.udp(LOOPBACK, port)
+    local questions: mut {Dns.Question} = { asking("second.local", Dns.A) }
+    while #questions < 128 do
+      local one = asking(".", Dns.A)
+      questions[#questions + 1] = one
+    end
+    send_query(asker, to, 2, questions)
+    local over = asking(".", Dns.A)
+    questions[#questions + 1] = over
+    send_query(asker, to, 1, questions)
+    send_query(asker, to, 3, { asking("second.local", Dns.A) })
+    local reply = next_response(asker)
+    assert(reply.id == 2 and #reply.questions == 128, tostring(reply.id))
+    reply = next_response(asker)
+    assert(reply.id == 3, "a query of 129 questions drew a response")
   end)
 end
 
@@ -2132,12 +2242,12 @@ local function test_a_responder_sends_no_answer_over_the_size_of_a_message()
     local to = Net.udp(LOOPBACK, port)
     local questions: mut {Dns.Question} = { asking("_http._tcp.local", Dns.PTR) }
     local long = ""
-    while #long <= 8900 do
-      local one = asking(("x"):rep(60) .. ".local", Dns.A)
+    while #long <= 8800 do
+      local one = asking(("x"):rep(60) .. (".%063d.local"):format(#questions), Dns.A)
       questions[#questions + 1] = one
       long = assert(Dns.encode({ ...Dns.query(".", Dns.PTR, 1), recursion_desired = false, questions = questions }))
     end
-    assert(#long <= 9000, tostring(#long))
+    assert(#long <= 9000 and #questions <= 128, tostring(#long))
     assert(asker:send(long, to))
     send_query(asker, to, 2, { asking("second.local", Dns.A) })
     local reply = next_response(asker)
