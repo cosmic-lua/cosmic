@@ -166,7 +166,7 @@ local function test_refusals_say_what_to_do(tmp: string)
   fails(w, 2, "the remote is origin, not upstream", "push", "upstream")
   fails(w, 2, "not core.pager", "config", "core.pager", "x")
   w.token = ""
-  fails(w, 5, "set GITHUB_TOKEN", "push")
+  fails(w, 5, "type `cosmic key github`", "push")
   w.token = "wrong"
   passes(w, "switch", "-c", "topic")
   fails(w, 5, "Bad credentials", "push")
