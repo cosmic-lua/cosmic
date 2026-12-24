@@ -199,7 +199,8 @@ end
 --- What the running release says of the standard library's files among those a boot has it compile
 --- (internal/build/seed.txt of `root`), or nil where it compiles each: an edit to one starts no boot
 --- (internal/build/identity.tl's `is_library`), so new syntax in one would else be refused first in CI. An edit to any
---- other file of that list boots the tool.
+--- other file of that list boots the tool. This asks only that they compile: that the release writes the same Lua for one
+--- as the tree's own generator does (`lang/SEED_DIFFERS`) is asked by a boot, so by CI's.
 function Islands.library(root: string, env: {string:string}): string?
   local text, trouble = Fs.read(root .. "/internal/build/seed.txt")
   if text == nil then return "internal/build/seed.txt: " .. tostring(trouble) end
@@ -216,6 +217,9 @@ function Islands.library(root: string, env: {string:string}): string?
   local _, _ = Fs.remove_tree(made)
   if #words == 3 or (answer ~= nil and answer.ok) then return nil end
   if answer == nil then return "could not run the driver: " .. tostring(why) end
+  if answer.timed_out then
+    return "the driver's compile of the standard library's seed files did not finish in 60 s"
+  end
   return "the pinned release does not compile the standard library's files of internal/build/seed.txt, which a boot " ..
     "starts from: write them in the syntax it has, or move the pin (doc/contributing.md, \"moving the driver pin\")\n" ..
     String.trim((answer.stdout or "") .. (answer.stderr or ""))

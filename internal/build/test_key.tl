@@ -1038,7 +1038,7 @@ local function reads_compiler(rec: Recording, m: Module): boolean
 end
 
 --- Whether a worker of `m`'s tests is given the digest of the core's inputs
---- and the compiler's seed files (`image_hash`), which its closure store
+--- and the compiler's own seed files (`image_hash`), which its closure store
 --- holds exactly where its closure holds a reader of it
 --- ([`internal.build.key_parts`]'s `meta_readers`): else it finds no such row, in the
 --- store or in its sealed database. Unlike the compiler's identity, the

@@ -401,9 +401,9 @@ function identity.hash_over(db: Sqlite.Handle, where: string): string?, string
   return row:text(1), ""
 end
 
---- Whether the seed's file `path` is of the standard library, which the identity of the code that compiles leaves out
---- ([`CodeWalk.compile_roots`]): the compiler a boot makes from an edited one writes the same modules, so a rebuild by the
---- running tool makes the same tool.
+--- Whether the seed's file `path` is of the standard library, an edit to which starts no boot. Each such file is in the
+--- writer's identity ([`identity.writer_modules`]), so the tool a rebuild makes from an edited one is unsettled, and
+--- writes itself once more with the edited file at work: that is the tool a boot makes.
 local function is_library(path: string): boolean
   return path:sub(1, 7) == "cosmic/" or path:sub(1, 16) == "internal/cosmic/"
 end
