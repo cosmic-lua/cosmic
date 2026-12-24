@@ -146,6 +146,7 @@ export class PartedBytes {
       if (request.response.byteLength !== length) throw new Error(`it has ${request.response.byteLength} bytes, not ${length}`);
       return new Uint8Array(request.response);
     } catch (error) {
+      if (error.name === 'TimeoutError') throw new Error(`it did not come in ${PART_MOST_MS / 1000} s`);
       if (again) throw error;
       return this.load(url, length, true);
     }

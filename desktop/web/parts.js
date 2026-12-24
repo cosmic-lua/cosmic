@@ -16,7 +16,7 @@ let core;
 /** The core, compiled once: each program is an instance of it. */
 export const compiled = () => core ??= twice(async more => {
   const answer = await got('core.wasm', more);
-  return WebAssembly.compileStreaming(answer).catch(() => { throw new Error('core.wasm did not load whole'); });
+  return WebAssembly.compileStreaming(answer).catch(error => { throw new Error(`core.wasm did not compile: ${error.message}`); });
 }).catch(error => { core = null; throw error; });
 
 export class Program {
