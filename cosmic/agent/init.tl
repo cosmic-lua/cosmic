@@ -973,7 +973,7 @@ end
 --- The least a reply may be: with less room by the count here, which is more than most text is, the provider says
 --- whether the request fits.
 local LEAST_TOKENS <const> = 4000
---- The most a summary may be in a context of which this is an eighth or more.
+--- The most a summary may be in a context of which this is an eighth or more, and what it covers at the least.
 local SMALL_SUMMARY <const> = 8000
 --- The least a summary may be.
 local LEAST_SUMMARY <const> = 1000
@@ -1082,7 +1082,7 @@ end
 --- Where a summary of `s` stops, whose next request reads `reads` tokens: the first message it leaves out. That is the
 --- newest step, or an older one where the request for a whole summary of what came before would not fit the model's
 --- context, or the last summaries failed. Where no step leaves that room, the first that has a summary cover more than
---- a summary may be. Nil where there is none. `covers` is about how many tokens of messages it covers.
+--- a small one may be. Nil where there is none. `covers` is about how many tokens of messages it covers.
 local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: integer}?
   local from, newest, context = unsummed_from(s), newest_of(s), s.context
   if newest <= from then return nil end
@@ -1097,7 +1097,7 @@ local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: i
   for cut = newest, from + 1, -1 do
     if begins_step(s, cut) then
       local before = covered(s, sizes, cut) - alone
-      if before <= summary then break end
+      if before <= math.min(summary, SMALL_SUMMARY) then break end
       if before <= most then return { at = cut, covers = before } end
       least = { at = cut, covers = before }
     end
@@ -1741,7 +1741,8 @@ local function crowded(s: Agent.Session): integer?
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
   -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
   if before >= most // 2 and not little then return cut end
-  if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) and before > reply_tokens(s, SUMMARY_TOKENS, 0) then
+  if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) and
+      before > math.min(reply_tokens(s, SUMMARY_TOKENS, 0), SMALL_SUMMARY) then
     return cut
   end
   return nil

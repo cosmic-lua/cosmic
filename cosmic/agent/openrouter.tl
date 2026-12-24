@@ -49,8 +49,8 @@
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
 --- what is marked: the system prompt is, and so is the end of the
---- conversation in each request, so the next one, and a request for a
---- summary, read it from the cache. Google's Gemini models have the
+--- conversation in each request, so the next one, and (from Claude 5
+--- on) a request for a summary, read it from the cache. Google's Gemini models have the
 --- system prompt marked, and cache the rest on their own. Each request
 --- names its session (`session_id`), so OpenRouter sends a conversation
 --- to the server that holds its cache.
@@ -386,11 +386,13 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
   local messages = chat_messages(input)
   -- Anthropic's models cache up to a mark: with one at the end, the next request reads the conversation so far from
   -- the cache.
-  local claude = input.model:sub(1, 10) == "anthropic/"
-  if claude then messages = marked(messages) end
-  -- Anthropic's models keep a cache for each effort, so a request for a summary has the conversation's. The rest sum up
-  -- at a low one.
-  local effort = if ask ~= nil and not claude then "low"
+  -- A request for a summary reads it too, of a model that keeps earlier thinking: Claude 4 drops it once the user speaks,
+  -- so nothing after the first thinking is read.
+  local reads = ask == nil or input.model:find("^anthropic/claude%-%a+%-[5-9]") ~= nil
+  if reads and input.model:sub(1, 10) == "anthropic/" then messages = marked(messages) end
+  -- Anthropic's models keep a cache for each effort, so a summary that reads it has the conversation's. The rest are
+  -- written at a low one, which leaves the most of their tokens for the summary.
+  local effort = if ask ~= nil and not reads then "low"
     elseif input.effort == "xhigh" or input.effort == "max" then "high"
     else input.effort end
   if ask ~= nil then
@@ -418,7 +420,8 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
   if session ~= nil then out["session_id"] = session end
   local fns = functions(input.tools)
   if #fns > 0 then out["tools"] = Json.array(fns) end
-  -- The tool choice leaves the cache of Anthropic's models as it is.
+  -- Measured with Haiku 5.5, 2026-12-24: the conversation is read from the cache all the same, from Anthropic, Bedrock and
+  -- Azure; from Vertex nothing was.
   if #fns > 0 and ask ~= nil then out["tool_choice"] = "none" end
   return out
 end

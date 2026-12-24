@@ -646,6 +646,15 @@ local function test_a_session_whose_context_is_full_goes_on_after_two_failed_sum
   assert(has(messages_sent(sent, #sent), "replaced by this summary"))
 end
 
+local function test_a_summary_of_little_makes_room_for_a_long_prompt()
+  -- 12000 tokens, then a prompt that fits a context of 200000 only without them.
+  local s, sent = session_on({}, 200000, nil, nil, strict(200000, 0, "ok"))
+  assert(s:prompt(string.rep("word ", 9600)))
+  local ok, why = s:prompt(string.rep("word ", 149600))
+  assert(ok, why)
+  assert(#sent == 3 and has(messages_sent(sent, 2), "replaced by your summary"), tostring(#sent))
+end
+
 local function test_a_summary_is_16000_tokens_where_the_context_has_the_room()
   -- Of a context of 64000 tokens it is 8000 (below): more leaves the conversation too little.
   for context, most in pairs({ [128000] = 16000, [1000000] = 16000, [96000] = 12000, [32000] = 8000 }) do
@@ -1074,6 +1083,10 @@ local function test_a_request_for_a_summary_reads_the_conversation_from_the_cach
     end
   end
   assert(summary["tool_choice"] == "none" and reply["tool_choice"] == nil)
+  -- Claude 4 drops its earlier thinking at the ask, so its cache is no use: a cheap summary, with no mark but the system's.
+  local older = assert(OpenRouter.provider.summary)({ ...input, model = "anthropic/claude-haiku-4.5" })
+  local _, marks = assert(Json.encode(older)):gsub('"cache_control"', "")
+  assert(assert(Json.encode(older["reasoning"]!)) == '{"effort":"low"}' and marks == 1, tostring(marks))
 end
 
 local function long_input(): Provider.Input
