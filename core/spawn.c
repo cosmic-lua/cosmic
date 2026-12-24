@@ -938,6 +938,8 @@ struct spawn_options {
   /* The relay's channel, or -1 for none, and its two ports. */
   int relay_channel;
   int relay_ports[2];
+  /* The cgroup.procs the child joins its cgroup by, or -1 for none. */
+  int cgroup;
 #if defined(__APPLE__)
   /* Where the profile's text and its parameters, names and values
    * alternating, are: in the strings of the tables given. */
@@ -1237,6 +1239,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   static const char *const known[] = {
     "grants", "resolved", "rlimits", "unveil", "proc", "sockets",
     "offline", "online", "relay", "user", "group", "promises", "seatbelt", "whole",
+    "cgroup",
   };
   refuse_unknown_keys(L, 10, known, sizeof known / sizeof known[0], "sandbox");
   lua_pushliteral(L, "promises");
@@ -1264,6 +1267,16 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   }
   lua_pop(L, 1);
   o->proc_only = sandbox_flag(L, "proc", "proc must be a boolean");
+  lua_pushliteral(L, "cgroup");
+  lua_rawget(L, 10);
+  if (!lua_isnil(L, -1)) {
+    if (!lua_isinteger(L, -1)) return luaL_argerror(L, 1, "sandbox: cgroup must be a descriptor");
+    lua_Integer cgroup = lua_tointeger(L, -1);
+    if (cgroup < 0 || cgroup > INT_MAX) return luaL_argerror(L, 1, "sandbox: cgroup is out of range");
+    cosmic_argfd(L, 1, cgroup);
+    o->cgroup = (int)cgroup;
+  }
+  lua_pop(L, 1);
   lua_pushliteral(L, "rlimits");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
@@ -2035,37 +2048,25 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, struct spawn_
   (void)idmap_path;
 #endif
   int child_error = 0;
-  size_t received = 0;
-  int read_error = 0;
-  while (received < sizeof child_error) {
-    ssize_t got = read(status_read, (char *)&child_error + received,
-                       sizeof child_error - received);
-    if (got > 0) { received += (size_t)got; continue; }
-    if (got == 0) break;
-    if (errno == EINTR) continue;
-    read_error = errno;
-    break;
-  }
+  ssize_t received = cosmic_read_full(status_read, &child_error, sizeof child_error);
+  int read_error = received < 0 ? errno : 0;
+  bool answered = received == (ssize_t)sizeof child_error;
 #if defined(__APPLE__)
   /* A trampoline that was refused says why after the errno
    * (core/sandbox_rules.c's `trampoline_fail`), and ends: its text is read to the end. */
   char detail[TRAMPOLINE_MESSAGE_MAX + 1];
-  size_t detail_length = 0;
-  while (received == sizeof child_error && child_error != 0 && detail_length < TRAMPOLINE_MESSAGE_MAX) {
-    ssize_t got = read(status_read, detail + detail_length, TRAMPOLINE_MESSAGE_MAX - detail_length);
-    if (got > 0) { detail_length += (size_t)got; continue; }
-    if (got < 0 && errno == EINTR) continue;
-    break;
-  }
+  ssize_t detail_length = 0;
+  if (answered && child_error != 0)
+    detail_length = cosmic_read_full(status_read, detail, TRAMPOLINE_MESSAGE_MAX);
 #endif
   close(status_read);
   remove_root_dir(root);
-  if (received != 0 || read_error != 0 || pid < 0) {
+  if (received != 0 || pid < 0) {
     if (pid > 0) cosmic_reap(pid);
 #if defined(__linux__)
     if (pid > 0) sandbox_reaped(pid);
 #endif
-    int number = received == sizeof child_error ? child_error : (read_error != 0 ? read_error : EIO);
+    int number = answered ? child_error : (read_error != 0 ? read_error : EIO);
 #if defined(__linux__)
     int stage = number >> STAGE_SHIFT;
     number &= (1 << STAGE_SHIFT) - 1;
@@ -2083,7 +2084,7 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, struct spawn_
 #if defined(__APPLE__)
     if (detail_length > 0) {
       lua_pushnil(L);
-      lua_pushlstring(L, detail, detail_length);
+      lua_pushlstring(L, detail, (size_t)detail_length);
       lua_pushinteger(L, number);
       return 3;
     }
@@ -2179,6 +2180,7 @@ COSMIC_SYSCALL(spawn, 1) {
   o.seatbelt_anchor = lua_gettop(L);
 #endif
   o.relay_channel = -1;
+  o.cgroup = -1;
   o.relay_ports[0] = 3128;
   o.relay_ports[1] = 1080;
   if (!lua_isnoneornil(L, 10)) {
@@ -2213,7 +2215,7 @@ COSMIC_SYSCALL(spawn, 1) {
   }
 #endif
 #if !defined(__linux__)
-  if (o.unveiling || o.offline || o.credentials || o.granting) return cosmic_fail(L, ENOSYS);
+  if (o.unveiling || o.offline || o.credentials || o.granting || o.cgroup >= 0) return cosmic_fail(L, ENOSYS);
 #else
   if (o.unveiling && !sandbox_room()) return cosmic_fail(L, errno);
   /* A test worker a Landlock ruleset holds is started with
@@ -2515,7 +2517,7 @@ COSMIC_SYSCALL(spawn, 1) {
     .descriptor_limit = descriptor_limit, .process_group = process_group, .terminal = terminal,
     .ends_with_parent = ends_with_parent,
     .credentials = o.credentials, .user = o.credential_user, .group = o.credential_group,
-    .confine = confine,
+    .cgroup = o.cgroup, .confine = confine,
     .promising = o.promising, .promises = o.promise_bits, .held = held,
     .rlimit_count = o.rlimit_count, .rlimits = o.rlimits,
 #if defined(__APPLE__)
@@ -2711,7 +2713,7 @@ COSMIC_SYSCALL(exit_watch, 1) {
   /* pidfd_open sets close-on-exec itself. */
   int watch = (int)syscall(SYS_pidfd_open, (pid_t)value, 0);
   if (watch < 0) return cosmic_fail(L, errno);
-#elif defined(__APPLE__)
+#else
   int watch = kqueue();
   if (watch < 0) return cosmic_fail(L, errno);
   /* A kqueue is not inherited across fork, but may be across a spawn's
@@ -2730,8 +2732,6 @@ COSMIC_SYSCALL(exit_watch, 1) {
     close(watch);
     return cosmic_fail(L, number);
   }
-#else
-  return cosmic_fail(L, ENOSYS);
 #endif
   /* Nothing between the open and its push can raise: pushing an integer
    * allocates nothing. */
@@ -2890,7 +2890,7 @@ COSMIC_SYSCALL(children, 0) {
     lua_rawseti(L, -2, ++count);
   }
   return 1;
-#elif defined(__APPLE__)
+#else
   /* libproc does not say how many children there are before it is asked.
    * So the block starts zeroed, every pid in it is a child, and one in its
    * last place asks again with a larger block. */
@@ -2919,8 +2919,6 @@ COSMIC_SYSCALL(children, 0) {
     lua_rawseti(L, -2, ++count);
   }
   return 1;
-#else
-  return cosmic_fail(L, ENOSYS);
 #endif
 }
 
@@ -2976,7 +2974,6 @@ _Atomic pid_t cosmic_own_pid;
 
 COSMIC_SYSCALL(fork, 1) {
   int scoped = lua_toboolean(L, 1);
-#if defined(__linux__) || defined(__APPLE__)
 #if defined(__APPLE__)
   /* Nothing here holds a child to its own signals, as Landlock's scope
    * does: refused whatever else would refuse it. */
@@ -3057,10 +3054,6 @@ COSMIC_SYSCALL(fork, 1) {
   if (pid < 0) return cosmic_fail(L, error);
   lua_pushinteger(L, (lua_Integer)pid);
   return 1;
-#else
-  (void)scoped;
-  return cosmic_fail(L, ENOSYS);
-#endif
 }
 
 /* The signals the guards have caught, as one stamp: how many, times
@@ -3517,8 +3510,7 @@ COSMIC_SYSCALL(watch_signal_fd, 0) {
 static void *waiting_thread (void *arg) {
   int fd = (int)(intptr_t)arg;
   char byte;
-  while (read(fd, &byte, 1) < 0 && errno == EINTR) {
-  }
+  (void)cosmic_read_full(fd, &byte, 1);
   return NULL;
 }
 

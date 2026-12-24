@@ -25,7 +25,7 @@ local record Script
   mut main: function({string}): integer
 end
 Script.main = function(argv: {string}): integer
-  local _, _ = Fs.put(Fs.stdout, (argv[0] or "") .. "|" .. table.concat(argv, ",") .. "\n")
+  local _, _ = Fs.stdout:write((argv[0] or "") .. "|" .. table.concat(argv, ",") .. "\n")
   return 5
 end
 return Script

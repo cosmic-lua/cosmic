@@ -57,7 +57,7 @@ local function prove(argv: {string}): integer
     assert(Fs.write(root .. "/ci/driver.tl", "fixture driver"))
     assert(Fs.write(root .. "/ci/.hidden", "hidden"))
     assert(Fs.mkdirs(root .. "/internal/build"))
-    assert(Fs.write(root .. "/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
+    assert(Fs.write(root .. "/internal/build/paths.tl", "local record Paths end\nfunction Paths.main(argv: {string}): integer\n  print(assert(argv[1]) .. \"/o\")\n  return 0\nend\nreturn Paths\n"))
     assert(Fs.write(root .. "/tracked", "initial"))
     assert(Fs.write(root .. "/.gitignore", "o/\nignored\n"))
     assert(Fs.write(root .. "/o/bin/cosmic", [=[#!/bin/sh

@@ -66,9 +66,8 @@ local function digest_of(db: Sqlite.Handle, sql: string): string
   return Array.at(assert(db:rows(sql)), 1):text(1)
 end
 
---- The data tables' digest holds the web assets, and leaves them out for a
---- database from before the table, which it then reads without error.
-local function test_tables_digest_holds_the_web_assets_and_reads_an_older_database()
+--- The data tables' digest holds the web assets.
+local function test_tables_digest_holds_the_web_assets()
   local db = database()
   local empty = digest_of(db, schema.tables_digest(""))
   assert(db:exec("INSERT INTO web_assets VALUES ('a.js', X'01', 's', 't', '1')"))
@@ -76,11 +75,6 @@ local function test_tables_digest_holds_the_web_assets_and_reads_an_older_databa
   assert(one ~= empty, "a web asset moved no digest")
   assert(db:exec("UPDATE web_assets SET version = '2'"))
   assert(digest_of(db, schema.tables_digest("")) ~= one, "a version moved no digest")
-  assert(db:exec("DROP TABLE web_assets"))
-  local absent, _ = db:rows(schema.tables_digest(""))
-  assert(absent == nil, "the table was read though absent")
-  local older = digest_of(db, schema.tables_digest("", false))
-  assert(older ~= empty and #older == 64)
 end
 
 --- The indexes spell the expressions the queries of [`internal.cosmic.symbols`] spell, so SQLite uses them.

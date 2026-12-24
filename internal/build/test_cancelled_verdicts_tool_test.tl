@@ -58,14 +58,14 @@ local function test_d_unstarted() assert(true) end
   env["COSMIC_VERDICT_CACHE"] = cache
   local function run(name: string, words: {string}, passes: boolean): string
     local output = tmp .. "/" .. name .. ".out"
-    local fd = assert(Fs.open_write(output)):release()
+    local file = assert(Fs.open_write(output))
     local args: mut {string} = { "test", "--jobs", "1" }
     for _, word in ipairs(words) do
       args[#args + 1] = word
     end
-    local start = Test.cosmic(args, { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
+    local start = Test.cosmic(args, { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = file.fd, stderr = file.fd })
     local result = assert(Child.run(start.argv, start.options))
-    assert(Fs.close(fd))
+    assert(file:close())
     local text = assert(Fs.read(output))
     assert(result.ok == passes, text)
     return text
@@ -83,11 +83,11 @@ local function test_d_unstarted() assert(true) end
   local shared_others = snapshot(cache, "SELECT * FROM " .. declared .. " WHERE key <> '" .. key .. "' ORDER BY key")
   assert(Fs.set_mtime(flag, 1600000000))
   local output = tmp .. "/cancelled.out"
-  local fd = assert(Fs.open_write(output)):release()
+  local opened = assert(Fs.open_write(output))
   local start = Test.cosmic({ "test", "--all", "--jobs", "1" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
+    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = opened.fd, stderr = opened.fd })
   local handle <close> = assert(Child.start(start.argv, start.options))
-  assert(Fs.close(fd))
+  assert(opened:close())
   local deadline = Clock.monotonic_ns() + Clock.seconds(20)
   while not assert(Fs.status(marker)).exists do
     assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))

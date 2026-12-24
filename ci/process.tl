@@ -4,6 +4,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local sys = require("cosmic.sys")
 local Fixture = require("ci.fixture")
 local StackSample = require("ci.stack_sample")
@@ -22,8 +23,9 @@ local record Process
   record Running
     label: string
     handle: Child.Handle
-    --- Its streams' files, which it holds until [`Process.finish`].
-    files: {Fs.File}
+    out_fd: integer
+    err_fd: integer
+    input_fd?: integer
     out: string
     err: string
     mut closed: boolean
@@ -58,41 +60,51 @@ function Process.start(label: string, argv: {string}, cwd: string,
                        input?: string): Process.Running
   local out = diagnostics .. "/" .. label .. ".out"
   local err = diagnostics .. "/" .. label .. ".err"
-  local out_file = assert(Fs.open_write(out))
-  local files: mut {Fs.File} = { out_file }
-  --- Raises `trouble`, with none of `files` left open.
-  local function fail(trouble: string): never
-    for _, file in ipairs(files) do
-      local _, _ = file:close()
-    end
-    error(label .. ": " .. trouble)
+  local out_fd = assert(Descriptor.open_write(out))
+  local err_fd, err_trouble = Descriptor.open_write(err)
+  if err_fd == nil then
+    local _, _ = Descriptor.close(out_fd)
+    error(label .. ": " .. tostring(err_trouble))
   end
-  local err_file, err_trouble = Fs.open_write(err)
-  if err_file == nil then fail(tostring(err_trouble)) end
-  files[#files + 1] = err_file
   local input_fd: integer? = nil
   if input then
-    local opened, input_trouble = Fs.open_read(input)
-    if opened == nil then fail(tostring(input_trouble)) end
-    files[#files + 1] = opened
-    input_fd = opened.fd
+    local opened, input_trouble = Descriptor.open_read(input)
+    if opened == nil then
+      local _, _ = Descriptor.close(out_fd)
+      local _, _ = Descriptor.close(err_fd)
+      error(label .. ": " .. tostring(input_trouble))
+    end
+    input_fd = opened
   end
   local options: Child.Options = { timeout_ns = Child.FOREVER, cwd = cwd, env = values, stdin = input_fd,
-    stdout = out_file.fd, stderr = err_file.fd, process_group = false }
+    stdout = out_fd, stderr = err_fd, process_group = false }
   local handle, trouble = Child.start(argv, options)
-  if handle == nil then fail(tostring(trouble)) end
-  return { label = label, handle = handle, files = files, out = out, err = err, closed = false }
+  if handle == nil then
+    if input_fd then
+      local _, _ = Descriptor.close(input_fd)
+    end
+    local _, _ = Descriptor.close(out_fd)
+    local _, _ = Descriptor.close(err_fd)
+    error(label .. ": " .. tostring(trouble))
+  end
+  return { label = label, handle = handle, out_fd = out_fd, err_fd = err_fd,
+    input_fd = input_fd, out = out, err = err, closed = false }
 end
 
 local function close_descriptors(running: Process.Running)
   if not running.closed then
     running.closed = true
-    local first = ""
-    for _, file in ipairs(running.files) do
-      local closed, why = file:close()
-      if not closed and first == "" then first = tostring(why) end
+    local input_closed, input_trouble = true, ""
+    local input_fd = running.input_fd
+    if input_fd then
+      local close_ok, close_why = Descriptor.close(input_fd)
+      input_closed, input_trouble = close_ok == true, if close_ok then "" else tostring(close_why) end
     end
-    assert(first == "", first)
+    local out_closed, out_trouble = Descriptor.close(running.out_fd)
+    local err_closed, err_trouble = Descriptor.close(running.err_fd)
+    assert(input_closed, input_trouble)
+    assert(out_closed, tostring(out_trouble))
+    assert(err_closed, tostring(err_trouble))
   end
 end
 
@@ -176,7 +188,7 @@ function Process.await_ready(work: string, diagnostics: string, label: string,
     local done = not early.exited
     while not done and Clock.monotonic_ns() < deadline do
       local fd, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK)
-      if fd then assert(Fs.close(fd)) end
+      if fd then assert(Descriptor.close(fd)) end
       local waited, _ = Child.wait_any({ reader.handle }, Clock.ms(10))
       done = waited ~= nil
     end

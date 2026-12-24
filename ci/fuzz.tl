@@ -11,6 +11,7 @@ local Clock = require("cosmic.clock")
 local Context = require("ci.context")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Seams = require("ci.seams")
 local State = require("ci.state")
 
@@ -145,8 +146,18 @@ function Fuzz.failure(next_chunk: function(): string, seed: string): string
     joined(reports, report_lines) .. "~~~~\n"
 end
 
---- The next chunk of a file, as [`Fuzz.failure`] reads it, "" at the end.
+--- The chunks of the file `path` holds, as [`Fuzz.failure`] reads them,
+--- until the end, and a function that closes it.
 local type Next = function(): string
+local type Close = function()
+local function chunks(path: string): Next, Close
+  local fd = assert(Descriptor.open_read(path))
+  return function(): string
+    return (assert(Descriptor.take(fd, chunk)))
+  end, function()
+    assert(Descriptor.close(fd))
+  end
+end
 
 --- The line that ends a test that ran slow
 --- (internal/build/test.tl's `slow_ns`), as `cosmic test` says it.
@@ -191,10 +202,12 @@ function Fuzz.slow_summary(scanned: Fuzz.Scanned): string
     joined(scanned.slow, slow_lines) .. "~~~~\n"
 end
 
---- Has `use` read the chunks of the file at `path`, which is closed however that ends.
+--- What `use` makes of the chunks of the file at `path`, which is closed however that ends.
 local function reading(path: string, use: function(Next))
-  local file <close> = assert(Fs.open_read(path))
-  use(function(): string return (assert(Fs.take(file.fd, chunk))) end)
+  local next_chunk, close = chunks(path)
+  local called, raised = pcall(use, next_chunk)
+  close()
+  if not called then error(raised, 0) end
 end
 
 --- Fuzzes every property `r.root` holds on its checked core, writing
@@ -220,15 +233,15 @@ function Fuzz.execute(r: Fuzz.Run): integer
   -- verdict stands for it.
   local argv: {string} = { BuildPaths.directory(r.root, env) .. executable, "test", "--fuzz-deep" }
   local out = r.temp .. "/fuzz.out"
-  local kept = assert(Fs.open_write(out))
+  local fd = assert(Descriptor.open_write(out))
   local result, trouble = Seams.calls().child_run(argv, { timeout_ns = limit_ns, grace_ns = grace_ns, process_group = true, cwd = r.root, env = env,
-    stdout = kept.fd, stderr = "stdout" })
-  assert(kept:close())
+    stdout = fd, stderr = "stdout" })
+  assert(Descriptor.close(fd))
   reading(out, function(next_chunk: Next)
     while true do
       local bytes = next_chunk()
       if bytes == "" then break end
-      assert(Fs.put(r.log, bytes))
+      assert(Descriptor.put(r.log, bytes))
     end
   end)
   assert(result ~= nil, trouble)
@@ -254,7 +267,7 @@ function Fuzz.fuzz(_argv: {string}): integer
     root = State.canonical_directory(Context.required("GITHUB_WORKSPACE")),
     temp = Context.required("RUNNER_TEMP"),
     env = Env.all(),
-    log = Fs.stdout,
+    log = Descriptor.stdout,
     summarize = function(text: string) local _ = Context.summarize(text) end,
   })
 end

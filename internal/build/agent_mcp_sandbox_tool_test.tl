@@ -74,7 +74,7 @@ return function(_: {string}): integer
     tools = { {
       tool = { name = "crash", inputSchema = Mcp.object_schema({}) },
       call = function(_: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
-        local _, _ = Fs.put(Fs.stderr, "\27[31mcrashed with key " .. tostring(Env.get("PATH")) .. "\n")
+        local _, _ = Fs.stderr:write("\27[31mcrashed with key " .. tostring(Env.get("PATH")) .. "\n")
         Proc.exit(3)
       end,
     } },

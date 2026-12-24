@@ -2,6 +2,7 @@ local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Hash = require("cosmic.hash")
 local CiWorkflow = require("ci.ci_workflow")
 local Proc = require("cosmic.proc")
@@ -100,7 +101,7 @@ end
 --- in the new grammar, as it is in the tree.
 local function build_resolver(root: string)
   assert(Fs.mkdirs(root .. "/internal/build"))
-  assert(Fs.write(root .. "/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths\n  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
+  assert(Fs.write(root .. "/internal/build/paths.tl", "local record Paths\n  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n  print(assert(argv[1]) .. \"/o\")\n  return 0\nend\nreturn Paths\n"))
 end
 
 --- The driver reads its context (GITHUB_WORKSPACE, RUNNER_TEMP, COSMIC_WORKER, TARGET) from the
@@ -1197,7 +1198,7 @@ local function test_assemble_clears_what_an_earlier_attempt_left(tmp: string)
   assert(Fs.write(fake .. "/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths\n" ..
       "  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n" ..
       "  local root = assert(Fs.absolute(assert(argv[1])))\n" ..
-      "  assert(Fs.put(Fs.stdout, \"" .. built .. "/\" .. Fs.basename(root) .. \"\\n\"))\n  return 0\nend\nreturn Paths\n"))
+      "  print(\"" .. built .. "/\" .. Fs.basename(root))\n  return 0\nend\nreturn Paths\n"))
   for _, list in ipairs({ made, kept }) do
     for _, name in ipairs(list) do
       assert(Fs.mkdirs(Fs.dirname(work .. "/" .. name)))
@@ -1970,9 +1971,9 @@ local function test_a_fixtures_figures_are_said_with_its_name(tmp: string)
   assert(Fs.write(directory .. "/b.figure", "second: 2 ms\n"))
   assert(Fs.write(directory .. "/a.figure", "first: 1 ms\nfirst again: 3 ms\n"))
   assert(Fs.write(directory .. "/notes.txt", "not a figure\n"))
-  local sink = assert(Fs.open_write(tmp .. "/sink"))
-  local said = Orchestration.say_figures("some-regression", directory, sink.fd)
-  assert(sink:close())
+  local sink = assert(Descriptor.open_write(tmp .. "/sink"))
+  local said = Orchestration.say_figures("some-regression", directory, sink)
+  assert(Descriptor.close(sink))
   assert(said == 3, "said " .. tostring(said))
   assert(assert(Fs.read(tmp .. "/sink")) ==
       "some-regression: first: 1 ms\nsome-regression: first again: 3 ms\nsome-regression: second: 2 ms\n")

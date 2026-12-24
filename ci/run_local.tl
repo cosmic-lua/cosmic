@@ -12,6 +12,19 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
+--- The descriptor of standard error.
+local STDERR <const> = 2
+
+--- `path` opened for reading: its descriptor, or nil and why.
+-- TODO: open through Fs.open_read, and write to Fs.stderr, once
+-- ci/cosmic-driver.pin names a release whose Fs.File has write:
+-- this file runs on the pinned library.
+local function open_read(path: string): integer?, string
+  local fd, why = sys.open(path, sys.O_RDONLY)
+  if fd == nil then return nil, path .. ": " .. why end
+  return fd, ""
+end
+
 local record Local
   --- The calls into the host that a test stands another in for: the new checker holds a library's functions
   --- fixed, so [`Local.calls`] hands out this record, which the run reads each call from. This file runs
@@ -41,7 +54,7 @@ local current: Local.Calls = {
   end,
   env_all = Env.all,
   fs_put = function(fd: integer, data: string): boolean, string
-    local wrote, why = Fs.put(fd, data)
+    local wrote, why = Stream.to_fd(fd):write(data)
     if not wrote then return false, tostring(why) end
     return true, ""
   end,
@@ -93,7 +106,7 @@ local class Runtime
 
   function __close(self)
     if self.fd >= 0 then
-      local _, _ = Fs.close(self.fd)
+      local _, _ = sys.close(self.fd)
       self.fd = -1
     end
     if self.path ~= "" then
@@ -108,13 +121,13 @@ end
 local class Opened
   mut fd: integer
 
-  --- Closes the descriptor now, as [`Fs.close`] does; a second close does nothing.
+  --- Closes the descriptor now, as [`sys.close`] does; a second close does nothing.
   function close(self): boolean, string
     local fd = self.fd
     if fd < 0 then return true, "" end
     self.fd = -1
-    local closed, close_why = Fs.close(fd)
-    if not closed then return false, tostring(close_why) end
+    local closed, close_why = sys.close(fd)
+    if not closed then return false, close_why end
     return true, ""
   end
 
@@ -231,7 +244,7 @@ local function fill(into: mut {string:string}, from: {string:string})
 end
 
 local function say(text: string)
-  assert(current.fs_put(Fs.stderr, "run-local: " .. text .. "\n"))
+  assert(current.fs_put(STDERR, "run-local: " .. text .. "\n"))
 end
 
 local function successful(result: Child.Result, program: string)
@@ -468,7 +481,7 @@ local function execute(argv: {string}, program: string): integer
       from = assert(relaunch.fds[core_slot], "relaunch names no core descriptor")
     else
       local core_path = assert(relaunch.argv[1], "relaunch names no program")
-      source.fd = assert(Fs.open_read(core_path)):release()
+      source.fd = assert(open_read(core_path))
       from = source.fd
     end
     local native = runtime.path .. "/core"
@@ -483,7 +496,7 @@ local function execute(argv: {string}, program: string): integer
     assert(Fs.chmod(native, 0x16d))
     assert(output:close())
     local _, _ = source:close()
-    runtime.fd = assert(Fs.open_read(native)):release()
+    runtime.fd = assert(open_read(native))
     -- Nor can it reach root's build directory, its user's alone (0700):
     -- it runs a copy of the tool beside the core.
     local tool = runtime.path .. "/cosmic"
@@ -850,22 +863,28 @@ local function execute(argv: {string}, program: string): integer
     if status ~= 0 then
       -- Diagnostics must not replace the phase status, or retain an entire
       -- internal/build/fuzzer log in memory. Stop at an overlong line as well.
-      local opened, read_why = Fs.open_read(path)
+      local opened, read_why = open_read(path)
       if opened then
-        local reading <close> = opened
-        local reader = Stream.lines(Stream.from_fd(reading.fd), 65536)
+        local reading <close>: Opened = { fd = opened }
+        local reader = Stream.lines(Stream.from_fd(opened), 65536)
         local lines = 0
+        -- `each`, which returns alike on the pinned release and this
+        -- tree, whose reads end differently.
         for line in reader:each() do
           -- A complaint names the trouble; a failing test says FAIL.
           if line:match("^FAIL") ~= nil or line:find(" FAIL", 1, true) ~= nil or line:match("^cosmic: ") ~= nil or
               line:find("timed out", 1, true) ~= nil or line:find("error", 1, true) ~= nil then
-            local _, _ = current.fs_put(Fs.stderr, line .. "\n")
+            local _, _ = current.fs_put(STDERR, line .. "\n")
             lines = lines + 1
             if lines >= 20 then break end
           end
         end
-        local stopped = reader:failure()
-        if stopped ~= nil then say("log diagnostics stopped: " .. tostring(stopped)) end
+        -- The pinned release answers "" for none, and this tree nil.
+        local stopped = tostring(reader:failure())
+        if stopped ~= "" and stopped ~= "nil" then
+          say("log diagnostics stopped: " .. stopped)
+        end
+        local _, _ = reading:close()
       else
         say("cannot read phase log: " .. tostring(read_why))
       end

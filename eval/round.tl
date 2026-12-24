@@ -20,6 +20,9 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
+local Log = require("cosmic.log")
+local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
 
 local record Round
   --- What the command line asked for.
@@ -181,7 +184,7 @@ function Round.plan(options: Round.Options, root: string, tool: string, commit: 
 end
 
 local function say(line: string)
-  local _, _ = Fs.put(Fs.stdout, line .. "\n")
+  local _, _ = Stream.to_fd(1):write(line .. "\n")
 end
 
 --- The index line for an arena: its task, and its result.json's status,
@@ -309,7 +312,7 @@ end
 --- The System that runs commands for real.
 local function real_system(): Round.System
   local handles: mut {integer: Child.Handle} = {}
-  local streams: mut {integer: Fs.File} = {}
+  local streams: mut {integer: integer} = {}
   local started = 0
   return {
     run = function(argv: {string}): Round.Output
@@ -319,16 +322,19 @@ local function real_system(): Round.System
       return { code = Child.shell_status(result), text = result.stdout or "" }
     end,
     start = function(argv: {string}, log: string): integer?
-      local out, _ = Fs.open_write(log)
-      if out == nil then return nil end
-      local handle, _ = Child.start(argv, { stdout = out.fd, stderr = out.fd, stdin = "null", timeout_ns = Child.FOREVER })
+      -- TODO: open through Fs.open_write, and write to Fs.stdout, once
+      -- ci/cosmic-driver.pin names a release whose Fs.File has write:
+      -- this file runs on the pinned release.
+      local fd, _ = sys.open(log, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
+      if fd == nil then return nil end
+      local handle, _ = Child.start(argv, { stdout = fd, stderr = fd, stdin = "null", timeout_ns = Child.FOREVER })
       if handle == nil then
-        local _, _ = out:close()
+        local _, _ = sys.close(fd)
         return nil
       end
       started = started + 1
       handles[started] = handle
-      streams[started] = out
+      streams[started] = fd
       return started
     end,
     wait = function(numbers: {integer}): Round.Done
@@ -344,7 +350,7 @@ local function real_system(): Round.System
       end
       local result, _ = done:wait()
       local stream = assert(streams[finished], "wait_any answered a handle that start made")
-      local _, _ = stream:close()
+      local _, _ = sys.close(stream)
       local code = 127
       if result ~= nil then code = Child.shell_status(result) end
       return { id = finished, code = code }
@@ -365,7 +371,7 @@ local function real_system(): Round.System
 end
 
 local function complain(message: string)
-  local _, _ = Fs.put(Fs.stderr, "round: " .. message .. "\n")
+  Log.new("round"):complain(message)
 end
 
 --- @param argv the words after the script's path
@@ -374,7 +380,7 @@ local function run(argv: {string}, program: string): integer
   local options, trouble = Round.parse(argv)
   if options == nil then
     complain(trouble)
-    local _, _ = Fs.put(Fs.stderr, USAGE .. "\n")
+    local _, _ = Stream.to_fd(2):write(USAGE .. "\n")
     return 2
   end
   local script, strouble = Fs.absolute(program)

@@ -15,7 +15,7 @@ local McpClient = require("cosmic.mcp.client")
 local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
 
-local function say(t: string) local _, _ = Fs.put(Fs.stderr, t .. "\n") end
+local function say(t: string) local _, _ = Fs.stderr:write(t .. "\n") end
 
 --- The first authorization server that the endpoint `url` names.
 local function issuer_of(url: string): string

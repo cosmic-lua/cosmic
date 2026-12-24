@@ -1,5 +1,6 @@
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Images = require("ci.images")
 local Maps = require("ci.maps")
 local Seams = require("ci.seams")
@@ -237,10 +238,10 @@ end
 local function test_publish_joins_and_reports_the_digest(tmp: string)
   local env = publish_env(tmp)
   assert(Fs.write(assert(env["GITHUB_STEP_SUMMARY"]), "earlier\n"))
-  local out = assert(Fs.open_write(tmp .. "/out"))
-  local outcome = Images.publish(env, out.fd)
+  local out = assert(Descriptor.open_write(tmp .. "/out"))
+  local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
-  assert(out:close())
+  assert(Descriptor.close(out))
   assert(code == 0, trouble)
   local name = "ghcr.io/owner/repo-ci-ubuntu"
   local cwd = "cwd " .. assert(Fs.absolute(assert(env["GITHUB_WORKSPACE"]))) .. "\n"
@@ -258,10 +259,10 @@ end
 
 local function test_publish_refuses_an_index_without_a_digest(tmp: string)
   local env = Maps.with(publish_env(tmp), { FAKE_INSPECT = "Name: x\nDigest: md5:0\n" })
-  local out = assert(Fs.open_write(tmp .. "/out"))
-  local outcome = Images.publish(env, out.fd)
+  local out = assert(Descriptor.open_write(tmp .. "/out"))
+  local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
-  assert(out:close())
+  assert(Descriptor.close(out))
   assert(code == 1 and trouble == "no digest for ghcr.io/owner/repo-ci-ubuntu:abc123",
     trouble)
   assert(read(tmp .. "/out") == "")
@@ -274,10 +275,10 @@ local function test_publish_stops_at_a_docker_failure(tmp: string)
   for calls, command in ipairs(commands) do
     local dir = tmp .. "/" .. tostring(calls)
     local env = Maps.with(publish_env(dir), { FAKE_FAIL = command, FAKE_STATUS = "5" })
-    local out = assert(Fs.open_write(dir .. "/out"))
-    local outcome = Images.publish(env, out.fd)
+    local out = assert(Descriptor.open_write(dir .. "/out"))
+    local outcome = Images.publish(env, out)
     local code, trouble = outcome.code, outcome.trouble
-    assert(out:close())
+    assert(Descriptor.close(out))
     local label = if command == "login" then "login ghcr.io" else command end
     assert(code == 5 and trouble == "docker " .. label .. ": exit 5", trouble)
     local _, ran = read(assert(env["FAKE_LOG"])):gsub("argv ", "")
@@ -308,7 +309,7 @@ local function ran(command: function({string}): integer, env: {string:string},
                    argv?: {string}): Ran
   local seams = Seams.calls()
   local all, put = seams.env_all, seams.fs_put
-  local streams: mut {integer:string} = { [Fs.stdout] = "", [Fs.stderr] = "" }
+  local streams: mut {integer:string} = { [Descriptor.stdout] = "", [Descriptor.stderr] = "" }
   seams.env_all = function(): {string:string} return env end
   seams.fs_put = function(fd: integer, text: string): boolean, string
     streams[fd] = (streams[fd] or "") .. text
@@ -317,8 +318,8 @@ local function ran(command: function({string}): integer, env: {string:string},
   local ok, code = pcall(command, argv or {})
   seams.env_all, seams.fs_put = all, put
   assert(ok and math.type(code) == "integer", code)
-  return { code = code, stdout = streams[Fs.stdout] or "",
-    stderr = streams[Fs.stderr] or "" }
+  return { code = code, stdout = streams[Descriptor.stdout] or "",
+    stderr = streams[Descriptor.stderr] or "" }
 end
 
 local function test_commands_run_from_the_environment(tmp: string)
@@ -351,10 +352,10 @@ local function test_publish_appends_to_the_summary_link_in_place(tmp: string)
   assert(Fs.write(target, "earlier\n", 0x180))
   assert(Fs.symlink(target, assert(env["GITHUB_STEP_SUMMARY"])))
   local before = assert(Fs.stat(target))
-  local out = assert(Fs.open_write(tmp .. "/out"))
-  local outcome = Images.publish(env, out.fd)
+  local out = assert(Descriptor.open_write(tmp .. "/out"))
+  local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
-  assert(out:close())
+  assert(Descriptor.close(out))
   assert(code == 0, trouble)
   local after = assert(Fs.stat(target))
   assert(before.ino == after.ino and before.mode == after.mode)
@@ -367,7 +368,7 @@ local function test_publish_reports_output_before_one_failed_summary_append(tmp:
   local path = env["GITHUB_STEP_SUMMARY"]
   assert(Fs.write(assert(path), "earlier\n"))
   local output = tmp .. "/out"
-  local out = assert(Fs.open_write(output))
+  local out = assert(Descriptor.open_write(output))
   local seams = Seams.calls()
   local append = seams.fs_append
   local calls: Count = { value = 0 }
@@ -377,9 +378,9 @@ local function test_publish_reports_output_before_one_failed_summary_append(tmp:
     assert(append(name, text:sub(1, 2), mode))
     return false, name .. ": injected append failure"
   end
-  local outcome = joined(env, out.fd)
+  local outcome = joined(env, out)
   seams.fs_append = append
-  assert(out:close())
+  assert(Descriptor.close(out))
   assert(outcome.code == 1 and calls.value == 1, outcome.trouble)
   assert(outcome.trouble == assert(path) .. ": injected append failure", outcome.trouble)
   assert(read(assert(path)) == "earlier\nUb")
@@ -387,21 +388,21 @@ end
 
 local function test_failed_image_output_does_not_append_the_summary(tmp: string)
   local env = publish_env(tmp)
-  local output = assert(Fs.open_write(tmp .. "/out"))
+  local output = assert(Descriptor.open_write(tmp .. "/out"))
   local seams = Seams.calls()
   local put, append = seams.fs_put, seams.fs_append
   local calls: Count = { value = 0 }
   seams.fs_put = function(fd: integer, text: string): boolean, string
-    if fd == output.fd then return false, "injected output failure" end
+    if fd == output then return false, "injected output failure" end
     return put(fd, text)
   end
   seams.fs_append = function(_name: string, _text: string, _mode?: integer): boolean, string
     calls.value = calls.value + 1
     return true, ""
   end
-  local outcome = joined(env, output.fd)
+  local outcome = joined(env, output)
   seams.fs_put, seams.fs_append = put, append
-  assert(output:close())
+  assert(Descriptor.close(output))
   assert(outcome.code == 1 and outcome.trouble == "injected output failure", outcome.trouble)
   assert(calls.value == 0 and assert(Fs.status(assert(env["GITHUB_STEP_SUMMARY"]))).exists == false)
 end
@@ -453,9 +454,9 @@ end
 
 local function test_a_variant_publish_joins_its_own_tags(tmp: string)
   local env = Maps.with(publish_env(tmp), { VARIANT = "fresh-42" })
-  local out = assert(Fs.open_write(tmp .. "/out"))
-  local outcome = Images.publish(env, out.fd)
-  assert(out:close())
+  local out = assert(Descriptor.open_write(tmp .. "/out"))
+  local outcome = Images.publish(env, out)
+  assert(Descriptor.close(out))
   assert(outcome.code == 0, outcome.trouble)
   local name = "ghcr.io/owner/repo-ci-ubuntu"
   assert(read(assert(env["FAKE_LOG"])):find("[--tag] [" .. name .. ":abc123-fresh-42] [" .. name ..

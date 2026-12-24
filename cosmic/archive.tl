@@ -280,10 +280,13 @@ end
 local function open_path(path: string): (Archive.Reader) | (nil, Failure)
   local opened, trouble = Fs.open_read(path)
   if opened == nil then return nil, trouble end
-  local head, htrouble: string?, Failure?
+  local head: string?
+  local htrouble: Failure?
   do
     local file <close> = opened
-    head, htrouble = Fs.take(file.fd, 262)
+    local read, rtrouble = file:read(262)
+    -- An empty file is no archive, as `detect` says of "".
+    head, htrouble = if read == false then "" else read end, rtrouble
   end
   if head == nil then return nil, htrouble! end
   local kind = detect(head)

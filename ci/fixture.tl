@@ -3,6 +3,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Hash = require("cosmic.hash")
 local Project = require("cosmic.project")
 local ArtifactRow = require("ci.artifact_row")
@@ -450,9 +451,24 @@ function Fixture.environment(extra?: {string:string}): {string:string}
   return Fixture.environment_of(Env.all(), extra)
 end
 
+--- What a read run under `pcall` took.
+local record Taken
+  mut text?: string
+  mut trouble?: string
+end
+
 local function preview(path: string): string
-  local file <close> = assert(Fs.open_read(path))
-  return (assert(Fs.take(file.fd, 8192)))
+  local fd = assert(Descriptor.open_read(path))
+  local taken: Taken = {}
+  local called, raised = pcall(function()
+    local text, trouble = Descriptor.take(fd, 8192)
+    taken.text = text
+    if text == nil then taken.trouble = tostring(trouble) end
+  end)
+  local closed, close_trouble = Descriptor.close(fd)
+  if not called then error(raised) end
+  assert(closed, tostring(close_trouble))
+  return (assert(taken.text, taken.trouble))
 end
 
 function Fixture.call_with_environment(label: string, argv: {string},
@@ -471,7 +487,7 @@ function Fixture.call_with_environment(label: string, argv: {string},
         "; stdout=" .. out .. "; stderr=" .. err)
   end
   local remains = finished.remains
-  assert(Fs.put(Fs.stderr, "fixture: " .. label .. ": DONE (" ..
+  assert(Descriptor.put(Descriptor.stderr, "fixture: " .. label .. ": DONE (" ..
       tostring(outcome.elapsed_ns // 1000000) .. " ms; code=" ..
       tostring(finished.code) .. "; signal=" .. tostring(finished.signal) ..
       "; timed_out=" .. tostring(finished.timed_out) ..
@@ -490,19 +506,16 @@ function Fixture.call_with_descriptors(label: string, argv: {string},
                                        directory: string, diagnostics: string, environment: {string:string},
                                        paths: {integer:string}): Fixture.Outcome
   local fds: mut {integer:integer} = {}
-  local files: mut {Fs.File} = {}
   local done: Done = {}
   local called, raised = pcall(function()
     for number, path in pairs(paths) do
-      local file = assert(Fs.open_read(path))
-      files[#files + 1] = file
-      fds[number] = file.fd
+      fds[number] = assert(Descriptor.open_read(path))
     end
     done.outcome = Fixture.call_with_environment(label, argv, directory, diagnostics,
       environment, nil, nil, fds)
   end)
-  for _, file in ipairs(files) do
-    local _, _ = file:close()
+  for _, fd in pairs(fds) do
+    local _, _ = Descriptor.close(fd)
   end
   if not called then error(raised) end
   return (assert(done.outcome, label .. ": no outcome"))
