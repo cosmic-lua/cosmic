@@ -268,6 +268,10 @@ local function test_an_error_in_an_argument_of_a_plain_function_leaves_the_local
   refused(wait .. "local ok, why = wait(n // 10 * 9)" .. rest, "mixed_operators")
   refused(wait .. "local ok, why = wait(1)\n  ok, why = wait(n // 10 * 9)" .. rest, "mixed_operators")
   refused(wait .. "local ok, why = wait(\"a\")" .. rest, "not_assignable")
+  -- The type of a method's receiver may itself come of the argument refused: its lists are not known then.
+  local box = "local class Box<T>\n  v: T\n  function get(self): (true, T) | (nil, nil)\n    return true, self.v\n  end\nend\n" ..
+    "function Box.new<T>(v: T, w: T): Box<T>\n  print(w)\n  return { v = v }\nend\n"
+  refused(box .. "local ok, v = Box.new(\"a\", 1):get()\nif ok then\n  if v ~= nil then print(v) end\nend\n", "not_assignable")
 end
 
 local function test_a_loop_keeps_the_tie_only_if_its_body_assigns_none_of_the_locals()

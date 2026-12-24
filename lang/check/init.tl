@@ -1282,9 +1282,17 @@ end
 
 --- Whether the lists the call `value` returns are what its function declares, where `reported` errors had been told before
 --- it was checked: an error in an argument (`sleep(n // 10 * 9)`) leaves a plain function's lists as they are, and no local
---- that takes them may be told a second error for it.
+--- that takes them may be told a second error for it. A function named by a path of names alone (`M.f`, `o.p:m`) has its
+--- type whatever the arguments are; one read from the result of another call (`make(x):get()`) may have it from an error.
 local function lists_stand(ctx: Ctx, value: Ast.Exp?, reported: integer): boolean
-  return untrusted(ctx) == reported or (value ~= nil and ctx.plain_calls[peel(value).id] == true)
+  if untrusted(ctx) == reported then return true end
+  local call = if value ~= nil then peel(value) else nil end
+  if call == nil or ctx.plain_calls[call.id] ~= true then return false end
+  local at = if call.kind == "Call" then peel(call.callee) elseif call.kind == "MethodCall" then peel(call.object) else call end
+  while at.kind == "Field" do
+    at = peel(at.object)
+  end
+  return at.kind == "Name"
 end
 
 --- Ties the locals the assignment `s` gives the values `vals` of one call ([`tie_locals`]). Each keeps the type it is

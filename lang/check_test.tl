@@ -336,7 +336,7 @@ local CASES <const>: {Case} = {
   {
     code = "not_assignable", source = "local record Spec<T>\n  n: T\nend\nlocal record Typed<T>\n  spec: Spec<T>\nend\n" ..
       "local function run(s: Spec<integer>): integer\n  return s.n\nend\nlocal job: Typed<integer> = { spec = { n = 1 } }\nprint(run(job))\n",
-    msg = "`job` is `Typed<integer>`, where `Spec<integer>` is wanted", fix = "pass `job.spec`, which is a `Spec`",
+    msg = "`job` is `Typed<integer>`, where `Spec<integer>` is wanted", fix = "pass `job.spec`, of type `Spec<integer>`",
   },
   -- A cursor made of a value that runs out to nil is declared optional where it is made.
   {
@@ -874,6 +874,29 @@ local function test_a_fix_shows_the_whole_of_what_to_write()
     local plain = first_error("print(pcall(function() " .. body .. " end))\n", "return_unexpected").fix
     assert(has(plain, "`function f(): T`"), plain)
   end
+end
+
+--- A field of another type is not advised: following that would be refused again.
+local function test_a_record_that_holds_another_type_is_not_told_to_pass_its_field()
+  local fix = first_error("local record Spec<T>\n  n: T\nend\nlocal record Typed<T>\n  spec: Spec<T>\nend\n" ..
+      "local function run(s: Spec<integer>): integer\n  return s.n\nend\nlocal job: Typed<string> = { spec = { n = \"a\" } }\nprint(run(job))\n",
+    "not_assignable").fix
+  assert(has(fix, "pass a value of type `Spec<integer>`") and not has(fix, "job.spec"), fix)
+end
+
+--- The line named is that of the test that left no list with a nil for the value: another test may leave out other lists.
+local function test_a_settled_nil_test_names_the_line_that_settled_it()
+  local function told(lists: string, body: string): string
+    return first_error("local function get(): " .. lists .. "\n  return nil, nil\nend\nlocal text, num = get()\n" .. body ..
+        "if text ~= nil then print(text) end\n", "compare_disjoint").fix
+  end
+  local three = "(string, integer) | (string, nil) | (nil, nil)"
+  local first = told(three, "if text == nil then return end\nassert(num ~= nil)\n")
+  assert(has(first, "the test on line 5 already"), first)
+  local own = told("(string?, integer) | (nil, nil)", "assert(num ~= nil)\nif text == nil then return end\n")
+  assert(has(own, "the code above it already"), own)
+  local either = told(three, "if tostring(1) == \"1\" then\n  assert(text ~= nil)\nelse\n  assert(text ~= nil)\nend\n")
+  assert(has(either, "the code above it already"), either)
 end
 
 --- An append whose value runs code stays an append: a map has no length to append at. The hole it may leave is told apart.

@@ -503,7 +503,8 @@ local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer
   end
   for _, n in ipairs(open) do
     if stays[n] ~= true then
-      tie.ruled_out[n] = line
+      local before = tie.ruled_out[n]
+      tie.ruled_out[n] = if before == nil or before == line then line else 0 end
       out = Flow.narrow(out, left_out(ctx, tie, n), ctx.store.boolean, ctx.store.integer)
     end
   end
@@ -557,23 +558,29 @@ function Narrowing.tie_edges(ctx: Ctx, f: Flow.State, e: Ast.Node, asked: Asked,
   return kept_lists(ctx, yes, tie, id, open, passed, line), kept_lists(ctx, no, tie, id, open, failed, line)
 end
 
---- The line of the last test that left out a list of the call that gave the local `e` its value, in the state `f`: what `e`
---- holds there is what the lists left give it. Nil where no test did.
+--- The line of the test that showed the local `e` is not nil in the state `f`, by the lists it left the call that gave `e`
+--- its value: the last to leave out a list that gives `e` nil, where none is left. Nil where no one line did.
 function Narrowing.settled_at(ctx: Ctx, f: Flow.State, e: Ast.Node): integer?
   local at = peel(e)
   local id = if at.kind == "Name" then at.binding else nil end
-  local found: integer? = nil
   local ties = if id ~= nil then ctx.ties[id] else nil end
   if id == nil or ties == nil then return nil end
   for _, tie in ipairs(ties) do
-    if Flow.fact(f, tie_key(ctx, tie, id)) ~= nil then
-      for n in ipairs(tie.lists) do
-        local line = if Flow.fact(f, left_out(ctx, tie, n)) ~= nil then tie.ruled_out[n] else nil end
-        if line ~= nil and (found == nil or line > found) then found = line end
-      end
+    if Flow.fact(f, tie_key(ctx, tie, id)) == nil then continue end
+    local position = 0
+    for i, other in ipairs(tie.ids) do
+      if other == id then position = i end
     end
+    local last = 0
+    for n, list in ipairs(tie.lists) do
+      if Operands.present(ctx, Writes.column(ctx, { list }, position)) then continue end
+      local line = if Flow.fact(f, left_out(ctx, tie, n)) ~= nil then tie.ruled_out[n] or 0 else 0 end
+      if line == 0 then return nil end
+      last = math.max(last, line)
+    end
+    return if last > 0 then last else nil end
   end
-  return found
+  return nil
 end
 
 --- The edges of a name or a field used as a condition: an optional is not nil when true, and nil when false unless

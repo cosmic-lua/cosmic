@@ -227,7 +227,7 @@ local record Tie
   ids: {integer}
   --- The lists the call may return.
   lists: {Alt}
-  --- The line of the last test seen that left each list out, by the list's number.
+  --- The line of the test that left each list out, by the list's number: 0 where tests of several lines did.
   ruled_out: mut {integer: integer}
 end
 
