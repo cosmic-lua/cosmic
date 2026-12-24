@@ -9,13 +9,11 @@ local termios = require("internal.build.termios_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
---- `cosmic repl` with `env`, or nil where this worker has no terminal to give.
-local function start(env: {string: string}): Child.PtyStart?
+--- `cosmic repl` with `env`; a worker with no terminal to give skips the test.
+local function start(env: {string: string}): Child.PtyStart
   local probe, _ = sys.openpty()
-  if probe == nil then
-    Test.skip("this worker has no pty devices to open")
-    return nil
-  end
+  if probe == nil then Test.skip("this worker has no pty devices to open") end
+  assert(probe)
   assert(sys.close(probe.slave))
   assert(sys.close(probe.master))
   local program = Test.cosmic({ "repl" }, { env = env, timeout_ns = Child.FOREVER })
@@ -38,7 +36,6 @@ end
 
 local function test_a_line_and_its_value_are_colored()
   local on = start({ TERM = "xterm" })
-  if on == nil then return end
   local new = assert(sys.openpty())
   local fresh = assert(sys.tcgetattr(new.slave))
   assert(sys.close(new.slave))
@@ -61,7 +58,6 @@ end
 
 local function test_no_color_leaves_the_text_plain()
   local on = start({ TERM = "xterm", NO_COLOR = "1" })
-  if on == nil then return end
   assert(sys.write(on.master, "{ n = 12 }\r"))
   local _ = until_shown(on.master, "\r\n{ n = 12 }\r\n")
   assert(sys.write(on.master, "\4"))
@@ -72,7 +68,6 @@ end
 --- The modes of the terminal are those of a new one once the program is gone, however it went.
 local function test_a_signal_leaves_the_terminal_as_it_was()
   local on = start({ TERM = "xterm" })
-  if on == nil then return end
   local new = assert(sys.openpty())
   local fresh = assert(sys.tcgetattr(new.slave))
   assert(sys.close(new.slave))
