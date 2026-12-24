@@ -131,6 +131,9 @@ local function gen_response(src: Fuzz.Source, first: boolean): string
   local always = if first then '"Node":' .. gen_node(src) else "" end
   return gen_object(src, always, {
     DERPMap = function(): string return gen_derp_map(src) end,
+    DNSConfig = function(): string
+      return Fuzz.pick(src, { '{"Domains":["a.test"]}', '{"Proxied":true}' })
+    end,
     Domain = function(): string return Fuzz.pick(src, { '"a.test"', '"b.test"' }) end,
     KeepAlive = function(): string return Fuzz.pick(src, { "false", "false", "true" }) end,
     OnlineChange = flags,
@@ -149,7 +152,7 @@ local function gen_response(src: Fuzz.Source, first: boolean): string
       end)
     end,
   }, {
-    "DERPMap", "Domain", "KeepAlive", "OnlineChange", "PacketFilter", "PacketFilters", "PeerSeenChange", "Peers",
+    "DERPMap", "DNSConfig", "Domain", "KeepAlive", "OnlineChange", "PacketFilter", "PacketFilters", "PeerSeenChange", "Peers",
     "PeersChanged", "PeersChangedPatch", "PeersRemoved", "UserProfiles",
   })
 end
@@ -163,13 +166,19 @@ local function gen_responses(src: Fuzz.Source): string
   return Fuzz.pack(fields)
 end
 
---- All that `map` says, as text, but when a peer was last seen: a
---- `PeerSeenChange` sets that to the time now.
-local function told(map: ControlMap.NetMap): string
-  local out: mut {string} = { map.domain, assert(Json.encode(map.packet_filter)) }
+--- All that `map` says, as text; `seen` for when each peer was last seen
+--- too, which a `PeerSeenChange` sets to the time now.
+local function told(map: ControlMap.NetMap, seen: boolean): string
+  local dns = map.dns
+  local out: mut {string} = {
+    map.domain, assert(Json.encode(map.packet_filter)), if dns ~= nil then assert(Json.encode(dns)) else "" end,
+  }
   for _, node in ipairs({ map.self, table.unpack(map.peers) }) do
-    out[#out + 1] = ("%d %s %s %s %d %d %s"):format(node.id, Codec.hex(node.key), Codec.hex(node.disco_key),
-      tostring(node.online), node.home_derp, node.cap, assert(Json.encode(node.cap_map)))
+    out[#out + 1] = ("%d %s %d %d %s %s"):format(node.id, node.name, node.user, node.sharer, node.key_expiry,
+      if seen then node.last_seen else "" end)
+    out[#out + 1] = table.concat({ Codec.hex(node.key), Codec.hex(node.machine), Codec.hex(node.disco_key) }, " ")
+    out[#out + 1] = ("%s %d %d %s %s"):format(tostring(node.online), node.home_derp, node.cap,
+      assert(Json.encode(node.cap_map)), assert(Json.encode(node.hostinfo)))
     out[#out + 1] = table.concat(node.endpoints, " ") .. ";" .. table.concat(node.ips, " ") .. ";" ..
       table.concat(node.allowed_ips, " ")
   end
@@ -210,7 +219,7 @@ local function fuzz_a_refused_response_changes_nothing(): Fuzz.Target
           if not (same is ControlMap.NetMap) then
             return false, ("response %d is taken only after refused ones: %s"):format(i, tostring(trouble))
           end
-          if told(map) ~= told(same) then
+          if told(map, false) ~= told(same, false) then
             return false, ("response %d: a refused one before it left a mark"):format(i)
           end
           for at, peer in ipairs(map.peers) do
@@ -220,10 +229,10 @@ local function fuzz_a_refused_response_changes_nothing(): Fuzz.Target
             end
             if #peer.key ~= 32 then return false, "a peer with no key" end
           end
-          if kept ~= nil and told(kept) ~= kept_text then
+          if kept ~= nil and told(kept, true) ~= kept_text then
             return false, "a NetMap handed out was changed"
           end
-          kept, kept_text = map, told(map)
+          kept, kept_text = map, told(map, true)
         end
       end
       return true, ""
