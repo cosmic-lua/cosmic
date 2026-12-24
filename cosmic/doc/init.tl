@@ -705,7 +705,7 @@ local function page(view: View, found: Lookup,
 end
 
 --- The modules of `index` a line each, aligned, with the first sentence
---- of each, cut to [`NOTE_LIMIT`] bytes: a caller that shows 30,000 bytes of a command's output shows the whole list.
+--- of each, cut to [`NOTE_LIMIT`] bytes, so that the standard library's list fits in the 30,000 bytes an agent's shell shows of a command.
 local function index_lines(index: {Summary}): mut {string}
   local width = 0
   for _, summary in ipairs(index) do
