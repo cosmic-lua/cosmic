@@ -140,42 +140,28 @@ function Islands.files(root: string): {string}?, string
   return listed, ""
 end
 
---- What the running driver answers to `cosmic check <words>` in `cwd`, or to `older`, the spelling of a release from
---- before that verb. The driver is the pinned release in CI, and the tree's own tool in the tests of a checkout.
--- TODO: ask `check` alone once ci/cosmic-driver.pin names a release that has it. bin/cosmic spells the same check
--- `--standalone --check`, and changes with it.
-local function asked(words: {string}, older: {string}, cwd: string, env: {string:string},
-                     timeout_ns: integer): (Child.Result) | (nil, Failure)
-  local function ask(line: {string}): (Child.Result) | (nil, Failure)
-    -- BuildPaths.driver refuses a line that runs a file alone; this one only checks it.
-    local driver = BuildPaths.driver({}, env)
-    local argv: mut {string} = {}
-    for _, word in ipairs(driver.argv) do
-      argv[#argv + 1] = word
-    end
-    for _, word in ipairs(line) do
-      argv[#argv + 1] = word
-    end
-    return Child.run(argv, { env = driver.env, fds = driver.fds, cwd = cwd, stdin = "null",
-      stdout = "capture", stderr = "capture", timeout_ns = timeout_ns })
+--- What the running driver answers to `cosmic check <words>` in `cwd`. The driver is the pinned release in CI, and the
+--- tree's own tool in the tests of a checkout.
+local function asked(words: {string}, cwd: string, env: {string:string}, timeout_ns: integer): (Child.Result) | (nil, Failure)
+  -- BuildPaths.driver refuses a line that runs a file alone; this one only checks it.
+  local driver = BuildPaths.driver({}, env)
+  local argv: mut {string} = {}
+  for _, word in ipairs(driver.argv) do
+    argv[#argv + 1] = word
   end
-  local line: mut {string} = { "check" }
+  argv[#argv + 1] = "check"
   for _, word in ipairs(words) do
-    line[#line + 1] = word
+    argv[#argv + 1] = word
   end
-  local answer, why = ask(line)
-  if answer == nil then return nil, why end
-  if answer.code == 2 and (answer.stderr or ""):find("no such verb or file: check", 1, true) ~= nil then
-    return ask(older)
-  end
-  return answer
+  return Child.run(argv, { env = driver.env, fds = driver.fds, cwd = cwd, stdin = "null",
+    stdout = "capture", stderr = "capture", timeout_ns = timeout_ns })
 end
 
 --- What is wrong with `path`, a script of the checkout `root`, as the running driver reads it in the new grammar: nil
 --- where its check of the file alone says no `file:line:column:` of a finding or a syntax error and exits 0, else what
 --- it said or why it did not run.
 function Islands.complaint(root: string, path: string, env: {string:string}): string?
-  local answer, why = asked({ "--standalone", path }, { "--standalone", "--check", path }, root, env, Clock.seconds(60))
+  local answer, why = asked({ "--standalone", path }, root, env, Clock.seconds(60))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
   if answer.timed_out then return "the driver's standalone check did not finish in 60 s" end
   local output = ((answer.stdout or "") .. (answer.stderr or "")):gsub("check: FAIL  ", "")
@@ -216,7 +202,7 @@ end
 --- checks it, or nil where it finds nothing. The driver's tests compile what they require, so a file nothing requires
 --- is reached only here.
 function Islands.project(project: string, env: {string:string}): string?
-  local answer, why = asked({}, { "fix", "--check" }, project, env, Clock.seconds(120))
+  local answer, why = asked({}, project, env, Clock.seconds(120))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
   if answer.timed_out then return "the driver's check of ci/ did not finish in 120 s" end
   if answer.code ~= 0 then

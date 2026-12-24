@@ -48,7 +48,7 @@ and a plain name still works with revalidation. A stale fingerprint is a
 404, never a different file's bytes. A file is served with a strong ETag from its content hash, with
 `If-None-Match`, `Range`, and stored zstd and gzip variants. A request for
 a hidden file, or for a path that climbs out of the root, is a 404. What
-the app makes as it responds (a page, a JSON body) has no stored variant: `Web.serve(app, { compress = true, ... })` has the server compress
+the app makes as it responds (a page, a JSON body) has no stored variant: `Web.serve(app, { server = { compress = true, ... } })` has the server compress
 a text reply for the client's `Accept-Encoding`, as
 [`Server.ServeSpec.compress`] says, with its warning on secrets beside
 reflected input.
@@ -238,11 +238,11 @@ return function(): integer
     keys = settings.keys, proxies = settings.proxies,
     hosts = settings.hosts, https = settings.https,
   }
-  local ok, trouble = Web.serve(app, {
+  local ok, trouble = Web.serve(app, { server = {
     listeners = { Net.tcp(settings.host, settings.port) },
     -- The default, written out: an upload route sets its own body_limit.
     limits = { body_bytes = 1024 * 1024 },
-  })
+  } })
   if not ok then
     log:complain(tostring(trouble))
     return 1

@@ -30,6 +30,7 @@ local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
+local deltas = require("internal.cosmic.delta")
 local PackIndex = require("internal.cosmic.git_pack_index")
 local Heap = require("internal.cosmic.heap")
 local HeldTree = require("internal.cosmic.held_tree")
@@ -1494,66 +1495,11 @@ local function offset_varint(s: string, at: integer): integer, integer
   return value, at
 end
 
---- A delta's size varint: little-endian base 128.
-local function size_varint(s: string, at: integer): integer, integer
-  local value, shift = 0, 0
-  while true do
-    local c = s:byte(at)
-    if c == nil then return -1, at end
-    at = at + 1
-    value = value | ((c & 0x7F) << shift)
-    shift = shift + 7
-    if (c & 0x80) == 0 or shift > 56 then break end
-  end
-  return value, at
-end
-
 --- `base` with the delta `delta` applied.
 local function apply_delta(base: string, delta: string): (string) | (nil, Failure)
-  local src_size, at = size_varint(delta, 1)
-  local dst_size: integer
-  dst_size, at = size_varint(delta, at)
-  if src_size ~= #base then return refuse("delta base size mismatch") end
-  if dst_size < 0 or dst_size > MAX_OBJECT then return refuse("delta result too large") end
-  local out: mut {string} = {}
-  local made = 0
-  while at <= #delta do
-    local op = delta:byte(at)!
-    at = at + 1
-    if (op & 0x80) ~= 0 then
-      local offset, size = 0, 0
-      for bit = 0, 3 do
-        if (op & (1 << bit)) ~= 0 then
-          local c = delta:byte(at)
-          if c == nil then return refuse("delta copy runs past its end") end
-          offset = offset | (c << (8 * bit))
-          at = at + 1
-        end
-      end
-      for bit = 0, 2 do
-        if (op & (1 << (4 + bit))) ~= 0 then
-          local c = delta:byte(at)
-          if c == nil then return refuse("delta copy runs past its end") end
-          size = size | (c << (8 * bit))
-          at = at + 1
-        end
-      end
-      if size == 0 then size = 0x10000 end
-      if offset + size > #base then return refuse("delta copies past its base") end
-      out[#out + 1] = base:sub(offset + 1, offset + size)
-      made = made + size
-    elseif op ~= 0 then
-      if at + op - 1 > #delta then return refuse("delta insert runs past its end") end
-      out[#out + 1] = delta:sub(at, at + op - 1)
-      at = at + op
-      made = made + op
-    else
-      return refuse("delta holds a reserved opcode")
-    end
-    if made > dst_size then return refuse("delta result larger than it says") end
-  end
-  if made ~= dst_size then return refuse("delta result size mismatch") end
-  return table.concat(out)
+  local result, why = deltas.apply(base, delta, MAX_OBJECT)
+  if result == nil then return refuse(why) end
+  return result
 end
 
 ------------------------------------------------------------------
