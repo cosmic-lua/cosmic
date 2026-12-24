@@ -9,11 +9,11 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  const shot=n=>t.p.screenshot({path:`/tmp/w/phone-${n}.png`}),box=s=>t.p.locator(s).last().boundingBox();
  await shot(1);const help=await t.run('help');
  assert(help.split('\n').every(line=>line.length<=43),'help fits');
- // The keyboard as iOS 26 tells of it: 511 px are seen, moved down by 301, and its bar covers the last 58 of them.
- await t.p.evaluate(()=>keyboard(511,301));await t.p.waitForTimeout(200);await shot(2);
- let b=await t.p.locator('#desk').boundingBox();assert.deepEqual([b.y,b.height],[301,451]);b=await box('.live');assert(b.y>=301&&b.y+b.height<=301+511-58,'the prompt is seen: '+JSON.stringify(b));
+ // The keyboard as iOS 26 tells of it: 443 px are seen, which end above its bar.
+ await t.p.evaluate(()=>keyboard(443,301));await t.p.waitForTimeout(200);await shot(2);
+ let b=await t.p.locator('#desk').boundingBox();assert.deepEqual([b.y,b.height],[301,443]);b=await box('.live');assert(b.y>=301&&b.y+b.height<=301+443,'the prompt is seen: '+JSON.stringify(b));
  // Who has scrolled back stays there when the page moves or is touched.
- await t.p.evaluate(()=>{document.querySelector('.term').scrollTop=0;keyboard(511,290)});await t.p.locator('.term').click({position:{x:200,y:60}});assert.equal(await t.p.evaluate(()=>document.querySelector('.term').scrollTop),0);
+ await t.p.evaluate(()=>{document.querySelector('.term').scrollTop=0;keyboard(443,290)});await t.p.locator('.term').click({position:{x:200,y:60}});assert.equal(await t.p.evaluate(()=>document.querySelector('.term').scrollTop),0);
  await t.p.evaluate(()=>keyboard(0));await t.p.waitForTimeout(100);
  b=await t.p.locator('#desk').boundingBox();assert.equal(b.y,0);assert.equal(b.height,812);
  // Windows: a stack, one of them open.
@@ -27,7 +27,7 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  assert.deepEqual((await tall()).map(([name])=>name),['Terminal','sky.tl','Terminal 2']);assert.equal((await tall())[0][1],724);
  assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY','a bar opens no keyboard');
  // The row of keys, and what iOS makes of quotes.
- await t.p.locator('.first .term').tap();await t.p.evaluate(()=>keyboard(511,0));await t.p.waitForTimeout(150);
+ await t.p.locator('.first .term').tap();await t.p.evaluate(()=>keyboard(443,0));await t.p.waitForTimeout(150);
  const line=t.p.locator('.first .live input'),key=name=>t.p.locator('#keys').getByRole('button',{name,exact:true}).tap();
  await t.p.keyboard.type('ls sk');await key('tab');await t.p.waitForFunction(()=>document.querySelector('.first .live input').value==='ls sky.tl ',null,{timeout:3000}).catch(async()=>{await shot('tab');throw new Error('tab: '+JSON.stringify(await line.inputValue())+await t.p.evaluate(()=>document.activeElement.outerHTML+tab.front().idle))});
  await key('|');await key('~');assert.equal(await line.inputValue(),'ls sky.tl |~');await shot(5);

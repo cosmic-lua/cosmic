@@ -3,11 +3,7 @@
 /** Where windows have no room beside each other: style.css asks the same. */
 export const PHONE = matchMedia('(max-width: 700px), (max-height: 500px) and (pointer: coarse)');
 
-// iOS puts a bar with arrows and a check mark above its keyboard, and no page can take it away. Since iOS 26 the bar floats
-// over the page, and what `visualViewport` calls seen goes on behind it: 58 px on an iPhone 17 Pro. Before, the bar was a
-// part of the keyboard. That version is told by a CSS feature that came with it, since an installed app does not name it.
 export const IOS = /iP(hone|ad|od)/.test(navigator.userAgent);
-const BAR = IOS && CSS.supports('animation-timeline: scroll()') ? 60 : 0;
 /** Less than this that is not seen is no keyboard. */
 const KEYBOARD_LEAST = 120;
 
@@ -58,7 +54,8 @@ function plain(event) {
   target.setRangeText([...typed].map(one => PLAIN[one] ?? one).join(''), from, at, 'end');
 }
 
-/** Keeps `desk` where it can be seen while the keyboard is open, with what is typed at its end. */
+/** Keeps `desk` where it can be seen while the keyboard is open, with what is typed at its end. What `visualViewport`
+ *  calls seen ends above the bar with arrows that iOS puts over its keyboard. */
 export function phone(desk) {
   const seen = window.visualViewport;
   if (!seen) return;
@@ -68,7 +65,7 @@ export function phone(desk) {
   let last = '100%';
   const fit = () => {
     if (seen.scale > 1.01) return;
-    const open = PHONE.matches && document.documentElement.clientHeight - seen.height > KEYBOARD_LEAST, now = open ? seen.height - BAR + 'px' : '100%';
+    const open = PHONE.matches && document.documentElement.clientHeight - seen.height > KEYBOARD_LEAST, now = open ? seen.height + 'px' : '100%';
     document.body.classList.toggle('typing', open);
     desk.style.setProperty('--seen-top', open ? seen.offsetTop + 'px' : '0px');
     desk.style.setProperty('--seen', now);
