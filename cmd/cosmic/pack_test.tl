@@ -13,6 +13,8 @@ local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local artifact = require("internal.build.artifact")
 local embed = require("internal.build.embed")
+local wasm_core_fixture = require("internal.build.wasm_core_fixture")
+local wasm_program = require("internal.build.wasm_program")
 local invoke = require("cmd.cosmic.invoke")
 local layout = require("internal.cosmic.artifact_layout")
 local pack = require("cmd.cosmic.pack")
@@ -29,6 +31,7 @@ local records = table.concat({
   "1\t1\trelease\tx86\tLinux\tx86_64",
   "2\t1\trelease\tarm\tLinux\taarch64",
   "3\t1\trelease\tmac\tDarwin\tarm64",
+  "32\t1\trelease\twasm\twasi\twasm32",
 }, "\n") .. "\n"
 
 -- Text zstd compresses to other bytes at other levels, unlike a run of one word.
@@ -41,7 +44,7 @@ local x86 = (function(): string
 end)()
 local arm = string.rep("ELF-arm core ", 2000)
 local mac_core = string.rep("MACHO core ", 1000)
-local cores: {string:string} = { x86 = x86, arm = arm, mac = mac_core }
+local cores: {string:string} = { x86 = x86, arm = arm, mac = mac_core, wasm = wasm_core_fixture.core() }
 
 local compress, decode = embed.zstd_frame, embed.zstd_expand
 
@@ -65,11 +68,11 @@ end
 
 local function test_a_host_program_keeps_the_rest_and_gives_the_portable_one_back()
   local portable = portable_program()
-  assert(states(portable) == "launcher runs, linux-x86_64 carried, linux-aarch64 carried, macos-arm64 carried",
+  assert(states(portable) == "launcher runs, linux-x86_64 carried, linux-aarch64 carried, macos-arm64 carried, wasi-wasm32 carried",
     states(portable))
   local host = assert(pack.repack(portable, {}, { "launcher" }, "linux-aarch64"))
   assert(host.bytes:sub(1, #arm) == arm, "the host core starts the file")
-  assert(states(host.bytes) == "launcher kept, linux-x86_64 kept, linux-aarch64 runs, macos-arm64 kept",
+  assert(states(host.bytes) == "launcher kept, linux-x86_64 kept, linux-aarch64 runs, macos-arm64 kept, wasi-wasm32 kept",
     states(host.bytes))
   -- The host core is there once, raw: its frame is not kept.
   local frame = assert(compress(arm))
@@ -86,10 +89,32 @@ local function test_arch_picks_the_core_that_runs()
   assert(assert(pack.repack(host.bytes, { "launcher" }, {}, nil)).bytes == portable)
 end
 
+--- A program for wasm is written of a portable one, and of a host program that keeps its other cores, and is a wasm
+--- module alone. No system runs one, so a portable program cannot carry that core alone.
+local function test_arch_writes_a_wasm_program_of_a_built_one()
+  local portable = portable_program()
+  local made = assert(pack.repack(portable, {}, { "launcher" }, "linux-x86_64", "wasi-wasm32"))
+  local database = assert(artifact.split(portable)).database
+  assert(made.bytes == assert(wasm_program.program(wasm_core_fixture.core(), database)), "another module")
+  assert(made.said:find("a wasm program", 1, true) ~= nil, made.said)
+  local host = assert(pack.repack(portable, {}, { "launcher" }, "linux-x86_64"))
+  assert(assert(pack.repack(host.bytes, {}, {}, nil, "wasi-wasm32")).bytes == made.bytes, "from a host program")
+  local alone = assert(pack.repack(portable, {}, { "launcher", "linux-x86_64", "linux-aarch64", "macos-arm64" },
+    "linux-x86_64", "wasi-wasm32"))
+  assert(alone.bytes == made.bytes, "without the cores it does not keep")
+  local fewer = assert(pack.repack(portable, {}, { "wasi-wasm32" }, "linux-x86_64"))
+  -- A tool without it still carries every core a system runs, so what it builds is portable.
+  assert(not artifact.host_only(assert(artifact.split(fewer.bytes)).head), "a tool of the host's core alone")
+  assert(artifact.host_only(assert(artifact.split(assert(pack.repack(portable, {}, { "macos-arm64" },
+    "linux-x86_64")).bytes)).head), "a tool with every core")
+  local none, why = pack.repack(fewer.bytes, {}, { "launcher" }, nil, "wasi-wasm32")
+  assert(none == nil and why:find("--rebase", 1, true) ~= nil, why)
+end
+
 local function test_a_core_left_out_is_a_placeholder()
   local portable = portable_program()
   local linux = assert(pack.repack(portable, {}, { "macos-arm64" }, "linux-x86_64"))
-  assert(states(linux.bytes) == "launcher runs, linux-x86_64 carried, linux-aarch64 carried, macos-arm64 placeholder",
+  assert(states(linux.bytes) == "launcher runs, linux-x86_64 carried, linux-aarch64 carried, macos-arm64 placeholder, wasi-wasm32 carried",
     states(linux.bytes))
   -- Each core it carries is the one it was given; the one left out says why it is not there.
   local split = assert(artifact.split(linux.bytes))
@@ -98,10 +123,10 @@ local function test_a_core_left_out_is_a_placeholder()
   assert(none == nil and why:find("no core for macos-arm64: it was packed without it", 1, true) ~= nil, why)
   -- A host program can leave cores out as it is written, and back.
   local host = assert(pack.repack(portable, {}, { "launcher", "linux-aarch64" }, "linux-x86_64"))
-  assert(states(host.bytes) == "launcher kept, linux-x86_64 runs, linux-aarch64 placeholder, macos-arm64 kept",
+  assert(states(host.bytes) == "launcher kept, linux-x86_64 runs, linux-aarch64 placeholder, macos-arm64 kept, wasi-wasm32 kept",
     states(host.bytes))
   local back = assert(pack.repack(host.bytes, { "launcher" }, {}, nil))
-  assert(states(back.bytes) == "launcher runs, linux-x86_64 carried, linux-aarch64 placeholder, macos-arm64 carried",
+  assert(states(back.bytes) == "launcher runs, linux-x86_64 carried, linux-aarch64 placeholder, macos-arm64 carried, wasi-wasm32 carried",
     states(back.bytes))
 end
 
@@ -242,7 +267,7 @@ local function test_a_host_program_keeps_its_own_core()
   local mac = assert(pack.repack(portable, {}, { "launcher" }, "linux-x86_64", "macos-arm64")).bytes
   local fewer = assert(pack.repack(mac, {}, { "linux-aarch64" }, "linux-x86_64"))
   assert(fewer.bytes:sub(1, #mac) ~= mac and fewer.bytes:sub(1, #mac_core) == mac_core, "not the macOS core")
-  assert(states(fewer.bytes) == "launcher kept, linux-x86_64 kept, linux-aarch64 placeholder, macos-arm64 runs",
+  assert(states(fewer.bytes) == "launcher kept, linux-x86_64 kept, linux-aarch64 placeholder, macos-arm64 runs, wasi-wasm32 kept",
     states(fewer.bytes))
   local same = assert(pack.repack(mac, {}, { "launcher" }, "linux-x86_64"))
   assert(same.bytes == mac, same.said)
@@ -289,6 +314,6 @@ local function test_a_host_core_compressed_otherwise_is_laid_out_again()
     return nil, "compressed a core it leaves out"
   end
   local without = assert(artifact.portable_of(host, never, { "linux-aarch64", "macos-arm64" }))
-  assert(states(without.bytes) == "launcher runs, linux-x86_64 placeholder, linux-aarch64 carried, macos-arm64 carried",
+  assert(states(without.bytes) == "launcher runs, linux-x86_64 placeholder, linux-aarch64 carried, macos-arm64 carried, wasi-wasm32 placeholder",
     states(without.bytes))
 end

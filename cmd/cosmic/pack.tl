@@ -139,7 +139,15 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
     if want[name] == true then cores[#cores + 1] = name end
     if (want[name] == true) ~= (present[name] == true) then same = false end
   end
-  if #cores == 0 then return nil, "it would carry no core" end
+  local wasm = arch == artifact.wasm_system
+  if wasm and want[artifact.wasm_system] ~= true then
+    return nil, "it carries no core for wasm; add --rebase to take this cosmic's"
+  end
+  if #cores == 0 or (#cores == 1 and cores[1] == artifact.wasm_system and not wasm) then
+    return nil, "it would carry no core that a system runs"
+  end
+  -- A wasm program keeps no other core, so leaving one out changes nothing.
+  if wasm then same = true end
   local system = arch or (if portable then here else own end)
   if not portable and want["launcher"] ~= true and same and system == own then
     return { bytes = bytes, said = "a copy, unchanged" }, ""
@@ -184,6 +192,9 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
   end
   local host, host_trouble = artifact.host_of(program, system, decode)
   if host == nil then return nil, host_trouble end
+  if wasm then
+    return { bytes = host, said = "a wasm program, which keeps no launcher and no other core" }, ""
+  end
   local more = if #cores > 1 then " and " .. plural.count(#cores - 1, "more core") else "" end
   return { bytes = host, said = "a host program for " .. system .. " that keeps the launcher" .. more }, ""
 end

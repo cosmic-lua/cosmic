@@ -5,7 +5,8 @@
 --- and `-o -` writes the copy to standard output.
 ---
 --- The parts are the launcher and one core for each system:
---- `launcher`, `linux-x86_64`, `linux-aarch64` and `macos-arm64`.
+--- `launcher`, `linux-x86_64`, `linux-aarch64` and `macos-arm64`, and
+--- `wasi-wasm32`, which no system runs but a wasm program is written from.
 ---
 --- With no `-o`, it prints one line for each part: its name, its state and
 --- its size. The states are:
@@ -36,6 +37,8 @@
 ---   `pack` brings it back. `--without` takes a list split by commas.
 --- - `--arch <system>` names the core a host program runs: by default the
 ---   file's own for a host program, and this system's for a portable one.
+---   `--without launcher --arch wasi-wasm32` writes a WebAssembly module,
+---   which keeps no other part.
 --- - A host program made with no kept parts (`cosmic build --host`) has no
 ---   launcher to add back.
 ---
