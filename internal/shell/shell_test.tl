@@ -534,7 +534,7 @@ TERM
 TERM
 T
 after
-trap: a shell of cosmic's cannot catch SIGUSR1; it catches HUP, INT and TERM
+trap: a shell of cosmic's cannot catch or ignore SIGUSR1; it catches HUP, INT and TERM
 1
 $ sh -n -c 'echo no'; sh -s a b <<< 'echo $1 $2'; sh -ce 'false; echo no'; echo $?; sh -c 'kill $$'; echo $?
 a b
@@ -591,5 +591,35 @@ n
 sh: nosuch: command not found; `help` lists the shell's own
 bye
 [127]
+]==], Transcript.FILES)
+end
+
+local function test_what_ends_a_shell_and_what_a_part_of_it_keeps()
+  Transcript.holds([==[
+$ sh -c 'trap "echo a; (echo b); echo c" EXIT; kill $$'; echo $?; sh -c 'kill -CONT $$; echo alive'; sh -c '(sleep .2; echo bg) & kill $$'; sleep .4; trap '' USR1; echo $?
+a
+b
+c
+143
+alive
+bg
+trap: a shell of cosmic's cannot catch or ignore SIGUSR1; it catches HUP, INT and TERM
+1
+$ f() { local OPTIND; while getopts xy o; do echo f$o; done; }; while getopts abc o -abc; do echo $o; f -xy; done
+a
+fx
+fy
+b
+fx
+fy
+c
+fx
+fy
+$ (ulimit -f 1; head -c 9000 /dev/zero > f; echo $?); echo goes on; (ulimit -H -n 50; ulimit -n 60); (sleep .1; echo a) & read x < /dev/null; echo $?
+0
+goes on
+ulimit: the soft limit cannot be above the hard one
+1
+a
 ]==], Transcript.FILES)
 end

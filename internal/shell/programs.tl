@@ -294,8 +294,32 @@ local class Passage
   end
 end
 
-local function start(launch: Shells.Launch): integer?
-  local name = launch.argv[1] or ""
+--- `launch` through a shell of its own process, which takes the limits and then starts the program: those of this process
+--- hold for every command of it.
+local function held(launch: Shells.Launch): Shells.Launch
+  local text: mut {string} = {}
+  local function word(n: integer, unit: integer): string
+    return if n == math.maxinteger or n < 0 then "unlimited" else tostring(n // unit) end
+  end
+  for letter, one in pairs(launch.limits) do
+    local unit = if letter == "c" or letter == "f" then 512 else 1 end
+    text[#text + 1] = "ulimit -S" .. letter .. " " .. word(one.soft, unit) .. "; ulimit -H" .. letter .. " " .. word(one.hard, unit) .. "; "
+  end
+  text[#text + 1] = 'exec "$@"'
+  local argv: mut {string} = { "cosmic", "sh", "-c", table.concat(text), "sh" }
+  for i, one in ipairs(launch.argv) do
+    argv[#argv + 1] = if i == 1 then found(one, launch) or one else one end
+  end
+  return { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = {} }
+end
+
+local function start(asked: Shells.Launch): integer?
+  local name = asked.argv[1] or ""
+  local launch = asked
+  if next(asked.limits) ~= nil and (name == "cosmic" or found(name, asked) ~= nil) then
+    launch = held(asked)
+    name = "cosmic"
+  end
   local words: mut {string} = {}
   for _, word in ipairs(launch.argv) do
     words[#words + 1] = word
@@ -368,14 +392,14 @@ function Programs.launch(launch: Shells.Launch): integer?
   local asked = launch
   if in_page and (name == "vi" or name == "vim" or name == "nano") then
     -- A page has no terminal to draw on; it edits a file in a window.
-    asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside }
+    asked = { argv = { "edit", launch.argv[2] or "" }, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits }
   end
   if STANDS_IN[name] == true and Proc.find(name, whole_path(launch.env["PATH"] or "", launch.cwd)) == nil then
     local argv: mut {string} = { "cosmic" }
     for _, word in ipairs(launch.argv) do
       argv[#argv + 1] = word
     end
-    asked = { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside }
+    asked = { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits }
   end
   if in_page then return start_in_page(asked) end
   if in_wasm then

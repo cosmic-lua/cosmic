@@ -58,7 +58,10 @@ local function device(host: Host, name: string, op: string): Flow.Open?
     end), own, if own ~= nil then function() local _, _, _ = sys.close(own) end else nil end)
   elseif op == "<" and name == "/dev/zero" then
     local zeros = ("\0"):rep(65536)
-    return Flow.reader(Flow.input(function(): (string | false) | (nil, Failure) return zeros end))
+    return Flow.reader(Flow.input(function(): (string | false) | (nil, Failure)
+      Flow.breathe()
+      return zeros
+    end))
   elseif op == "<" and (name == "/dev/urandom" or name == "/dev/random") then
     return Flow.reader(Flow.input(function(): (string | false) | (nil, Failure)
       return Rand.entropy(4096)
@@ -524,11 +527,14 @@ local class Command
     if fd == nil then return false end
     local to, _ = sys.fstat(fd)
     local from: sys.Stat? = nil
-    if name == "-" then
+    if name == "-" or name == "/dev/stdin" then
       local given = self.host:descriptor(0)
       if given ~= nil and given.input == self.input and given.fd ~= nil then
+        local at, _, _ = sys.lseek(given.fd!, 0, sys.SEEK_CUR)
         local found, _ = sys.fstat(given.fd!)
-        from = found
+        local left = #self.input.held - self.input.at + 1
+        -- At its end there is nothing that could feed it.
+        if found ~= nil and at ~= nil and at - left < found.size then from = found end
       end
     else
       from = self:stat(name)

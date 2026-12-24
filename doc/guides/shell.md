@@ -51,9 +51,16 @@ take it, and so they take `%1`, but a program such as `/bin/kill` does not. At
 its end a script waits for its jobs, and a prompt ends them. Ctrl-Z
 stops nothing.
 
+A signal that ends a script ends its jobs too.
+
 `trap` catches `EXIT`, `HUP`, `INT` and `TERM`. It refuses the signals that it
-cannot catch, such as `USR1`. `ulimit` sets the limits of files, sizes, processor
-time and processes for the programs that the shell starts.
+cannot catch, such as `USR1`. `trap '' HUP` holds for the shell and not for the
+programs that it starts.
+
+`ulimit` sets the limits of files, sizes, processor time and processes. In a
+subshell they hold for the programs that it starts, and not for cosmic's own
+commands. In the first shell they hold for those too, and a command that goes past
+`-f` or `-t` there ends the shell.
 
 ## what a command does not do
 
