@@ -1608,7 +1608,7 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
   if r ~= nil then
     return r
   end
-  return loop_fills(j, instance, b, why) or returns_below(j, instance, b, why)
+  return returns_below(j, instance, b, why) or loop_fills(j, instance, b, why)
 end
 
 local function from_fn(j: Relation.Judge, a: Fn, b: Type, why: boolean): Relation.Refusal?
@@ -1624,7 +1624,7 @@ local function from_fn(j: Relation.Judge, a: Fn, b: Type, why: boolean): Relatio
   if r ~= nil then
     return r
   end
-  return loop_fills(j, a, b, why) or returns_below(j, a, b, why)
+  return returns_below(j, a, b, why) or loop_fills(j, a, b, why)
 end
 
 --- A variable is below what one of its bounds is below: `T is A & B` has the fields of both, and is below each.

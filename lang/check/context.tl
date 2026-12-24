@@ -200,6 +200,8 @@ local record Loop
   --- Where the loop has the form of one that counts the keys of an array but its body may change the array: what stopped
   --- the proof, which the hint of a read at its index names.
   lost?: Lost
+  --- Whether it is a `repeat`, whose condition sees the locals of its body: no `continue` stands before one of them.
+  mut scoped?: boolean
 end
 
 --- A call that tests a value: the argument it narrows, and the type it takes it to ([`Types.Narrows`]).
@@ -345,6 +347,8 @@ local record Ctx
   --- The overloads the callee last found, and the node that found them.
   mut cands: {Type}?
   mut cand_node: Ast.Node?
+  --- The locals that a function literal is given to and no type is written for, by id: their type shows each parameter.
+  written_functions: mut {integer: boolean}
   --- The statement after the one that the walk of a block is at, as that one begins.
   mut after: Ast.Stat?
   --- The `or` that has an `and` for its left operand, by the id of the `and`.

@@ -106,7 +106,9 @@ A `for` calls its iterator with the state and the last first value, also
 where the iterator is declared to take nothing. So a function with an
 optional second parameter is no `function(): T?`, unless the parameter
 takes what the function answers. A type whose one parameter takes no nil
-may hide a second, so a loop over a value of it is refused.
+may hide a second, so a loop over a value of it is refused, a function
+`M.step` of a module among them. A loop over a function that the program
+names in a `local` sees each parameter.
 
 ```teal file=hidden_parameter.tl
 local n = 0

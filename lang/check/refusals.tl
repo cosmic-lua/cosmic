@@ -635,7 +635,13 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
         (if own then ", or declare `mut " .. r.field.name .. "` in " .. quoted(record) .. " and write the literal against it" ..
             example else ", or work the value out in a local and write the literal after it" end)
     elseif code == "loop_fills" then
-      fix = "pass a function of your own that calls it with the arguments you mean (`function() return " .. text_of(ctx, e) .. "() end`)"
+      -- The wrapper takes what the type wanted shows, and answers what it does.
+      local taken = if r.super.tag == "fn" then r.super.params[1] else nil end
+      local answers = disp(r.super):match("^function%b()(.*)$") or ""
+      local given = if taken == nil then "" elseif taken.omittable == true then "a?: " .. disp(ctx.store:non_nil(taken.type)) else "a: " .. disp(taken.type) end
+      fix = if e.kind == "FunctionLit" then "leave out its second parameter" else
+        "pass a function of your own that calls it (`function(" .. given .. ")" .. answers .. " return " .. text_of(ctx, e) ..
+          (if taken ~= nil then "(a)" else "()" end) .. " end`)" end
     elseif code == "may_return" then
       fix = "declare the function `: never` and end it with `error`, or pass a function that returns"
     end

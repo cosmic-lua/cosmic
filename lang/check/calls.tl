@@ -798,8 +798,9 @@ end
 
 Calls.fixes = {
   pcall = "`pcall` passes on at most 6 values, takes a function that answers at most 3 values or any number of one type " ..
-    "(`T...`), or alternatives (`(T) | (nil, Failure)`) where it is not generic, and takes no function that may be nil: " ..
-    "pass arguments one overload accepts, in its order",
+    "(`T...`), or alternatives (`(T) | (nil, Failure)`) where it is not generic, and takes no function that may be nil, nor one " ..
+    "with an optional second parameter that would not take what it answers (call that in a function of your own, " ..
+    "`function(): T return f() end`): pass arguments one overload accepts, in its order",
   xpcall = "`xpcall` passes on at most 3 values, takes a function that answers at most 3 values or any number of one " ..
     "type (`T...`), or alternatives (`(T) | (nil, Failure)`) where neither it nor the handler is generic, and takes no " ..
     "function that may be nil: pass arguments one overload accepts, in its order",
@@ -2347,6 +2348,13 @@ function Calls.for_rows(ctx: Ctx, s: Ast.ForIn)
   end
 end
 
+--- The lists of a call of untrusted data, refused at `node`: any number of values of no type, or where a marker holds the
+--- call, of untrusted data ([`Context.kept`]), the first of the type `expected` of it.
+function Calls.of_any(ctx: Ctx, node: Ast.Node, expected: Type?): {Alt}
+  local rest = Context.kept(ctx, node, ctx.store.any)
+  return { { items = if expected ~= nil then { Context.kept(ctx, node, expected) } else {} end, tail = rest } }
+end
+
 --- The lists a call returns, where the callee has type `ft` (and the overloads `cands`, if it has several). `expected`
 --- is the type the call is expected to return, which solves a type parameter no argument does.
 function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee: string, ft: Type, cands: {Type}?,
@@ -2362,7 +2370,7 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
     report(ctx, "any_use", callee_node, quoted(callee) .. " is untrusted data (`any`) and is called",
       "validate it with a [`cosmic.shape`] validator, and call the checked function", { "any" })
     unchecked_arguments(ctx, args)
-    return { { items = {}, tail = Context.kept(ctx, callee_node, first) } }
+    return Calls.of_any(ctx, callee_node, expected)
   end
   if cands == nil and nilable(first) and first.tag ~= "nil" then
     report(ctx, "nil_not_allowed", callee_node, quoted(callee) .. " is " .. tq(ctx, first) .. ", so it may be nil, and it is called",

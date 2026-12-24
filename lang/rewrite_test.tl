@@ -95,7 +95,12 @@ local function test_a_close_local_tested_after_it_is_opened_under_a_name_of_its_
   local looped = rewritten(edited("  for i = 1, n do\n    local g <close> = open(i)\n\n    if g == nil then\n      continue\n    end\n    print(g.n)\n  end\n"))
   assert(looped == edited("  for i = 1, n do\n    local g_opened = open(i)\n\n    if g_opened == nil then\n      continue\n    end\n" ..
       "    local g <close> = g_opened\n    print(g.n)\n  end\n"), looped)
+  local unread = rewritten(edited("  local g <close>, why = open(n)\n  if g == nil then error(why) end\n"))
+  assert(unread:find("  local _g <close> = g_opened\n", 1, true) ~= nil, unread)
   for _, body in ipairs({
+      "  repeat\n    local g <close> = open(n)\n    if g == nil then continue end\n    print(g.n)\n  until n > 0\n",
+      "  local g <close>, why = open(n)\n  if g == nil then error(why) end -- a comment\n  print(g.n)\n",
+      "  local g <close>, why = open(n)\n  if g == nil then error(why) end\n  if g ~= nil then print(g.n) end\n",
       "  local g <close>, why = open(n)\n  print(why)\n  if g == nil then error(\"\") end\n",
       "  local g <close>, why = open(n)\n  if g == nil then print(why) end\n",
       "  local g <close>, why = open(n)\n  if g ~= nil then print(why) return 1 end\n",

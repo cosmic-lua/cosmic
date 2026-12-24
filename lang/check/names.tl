@@ -26,7 +26,7 @@ local record Names
 end
 
 --- Checks the arguments of a call that is not typed, with no type expected of them: a literal there
---- has none to be checked against.
+--- has none to be checked against. Answers the type of the first, invalid where there is none.
 function Names.unchecked_arguments(ctx: Ctx, args: {Ast.Exp}): Type
   local first: Type? = nil
   ctx.lenient = ctx.lenient + 1

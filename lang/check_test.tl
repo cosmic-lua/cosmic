@@ -3255,9 +3255,22 @@ local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_param
       [each .. "each(function(...: string): integer? local _ = ... return nil end)\n"] = "not_assignable",
       ["local function over(f: function(string): integer?)\n  " .. loop("f, \"a\"") .. "end\nprint(over)\n"] = "arity",
       ["local function own(_s: string): integer?\n  return nil\nend\n" .. loop("own, \"a\"")] = "",
+      ["local own = function(_s: string): integer?\n  return nil\nend\n" .. loop("own, \"a\"")] = "",
+      ["local own: function(string): integer? = function(_s: string): integer?\n  return nil\nend\n" .. loop("own, \"a\"")] = "arity",
   }) do
     assert(codes_of(source) == code, codes_of(source) .. " in\n" .. source)
   end
+  -- The wrapper that the fix writes checks, and passes on what the type shows. Another mismatch is told first.
+  local scale = "local function scale(x?: integer, unit?: string): integer\n  return (x or 0) * (if unit == \"k\" then 2 else 1 end)\nend\n" ..
+    "local function with(f: function(integer?): integer)\n  print(f(1))\nend\n"
+  local wrapped = Array.at(Programs.run(scale .. "with(scale)\n").errors, 1).fix
+  local wrapper = wrapped:match("`(function.*end)`")
+  assert(wrapper ~= nil and wrapper:find("scale(a)", 1, true) ~= nil and codes_of(scale .. "with(" .. wrapper .. ")\n") == "", wrapped)
+  local literal = Array.at(Programs.run(each .. "each(function(_a?: string, _b?: string): integer? return nil end)\n").errors, 1).fix
+  assert(literal == "leave out its second parameter", literal)
+  local masked = Array.at(Programs.run("local function close(_a?: integer, _b?: string): boolean return true end\n" ..
+      "local function defer(f: function()) f() end\ndefer(close)\n").errors, 1).msg
+  assert(masked:find("a `for` over", 1, true) == nil, masked)
   -- The fix names a type that takes the value the loop names too, and says nothing of a parameter the program may not own.
   local step = "local function step(_s: string, last: string): integer?\n  return if last == \"b\" then nil else 1 end\nend\n"
   local named = Array.at(Programs.run(step .. loop("step, \"a\", \"b\"")).errors, 1).fix
@@ -3775,6 +3788,13 @@ local function test_a_marked_expression_keeps_its_type_for_what_uses_it()
     expect_codes(marked .. "  print(x)\nend\n", case.code)
     expect_codes(marked .. "  " .. case.wrong .. "\nend\n", case.code .. " " .. case.after)
     expect_codes(head .. "  local x = " .. case.value .. "\n  " .. case.wrong .. "\nend\n", case.code)
+  end
+end
+
+--- A marked read or call of untrusted data has the type that its place wants, so the marker holds the one mistake.
+local function test_a_marked_use_of_any_has_the_type_its_place_wants()
+  for _, value in ipairs({ "v.x", "v[1]", "v()", "v:m()" }) do
+    expect_codes("local function f(v: any)\n  local y: integer = " .. value .. " -- checked: any_use\n  print(y)\nend\n", "any_use")
   end
 end
 

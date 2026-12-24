@@ -528,7 +528,7 @@ local function apply_method(ctx: Ctx, node: Ast.MethodCall, object: Type, expect
   local t = readable(ctx, node.object, object, "it has no method " .. quoted(node.name) .. " to call")
   if t == nil then
     unchecked_arguments(ctx, node.args)
-    return { { items = {}, tail = of_any(ctx, node, object, nil) } }
+    return if object.tag == "any" then Calls.of_any(ctx, node, expected) else unknown_lists(ctx) end
   end
   ctx.cands, ctx.cand_node = nil, nil
   local ft: Type
@@ -1018,8 +1018,9 @@ end
 
 --- The rewrite of `local b <close>, why = f()` in the statement `s` where the statement `after` it is
 --- `if b == nil then ... end`, whose block control leaves: the value is bound to a name of its own (`b_opened`), the test asks
---- that name, and `local b <close> = b_opened` stands after the test. Nil where `after` is another statement, its block names
---- `b`, a comment stands in the text, or the program has the new name.
+--- that name, and `local b <close> = b_opened` stands after the test (`_b` where nothing else reads `b`). Nil where `after` is another statement, its block names
+--- `b`, a comment stands in the text or after it on its line, the program has the new name, `b` is compared with nil again
+--- (the new local is never nil), or the block may `continue` a `repeat` past the new local.
 local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast.Stat?): Codes.Rewrite?
   if after == nil or after.kind ~= "If" or #after.arms ~= 1 or after.else_body ~= nil then
     return nil
@@ -1034,6 +1035,19 @@ local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast
   local opened = b.name .. "_opened"
   for _, text in ipairs(tokens.text) do
     if text == opened then return nil end
+  end
+  local loop = ctx.loops[#ctx.loops]
+  local scoped = loop ~= nil and loop.scoped == true
+  local trailing = tokens.comments[after.last + 1]
+  if trailing ~= nil and trailing[1] ~= nil and trailing[1].y == Lexer.yend(tokens, after.last) then
+    return nil
+  end
+  local held = ctx.scoped.vars[b.id]
+  for at = after.last + 1, if held ~= nil then held.to else after.last end do
+    local compared = tokens.text[at + 1]
+    if tokens.text[at] == b.name and (compared == "==" or compared == "~=") and tokens.text[at + 2] == "nil" then
+      return nil
+    end
   end
   local parts: mut {string} = {}
   local i = s.first
@@ -1051,12 +1065,13 @@ local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast
       parts[#parts + 1] = opened
     else
       local text = Lexer.text(tokens, i)
-      if i > cond.last and text == b.name then return nil end
+      if i > cond.last and (text == b.name or (scoped and text == "continue")) then return nil end
       parts[#parts + 1] = text
     end
     i = i + 1
   end
-  parts[#parts + 1] = "\n" .. (" "):rep(Lexer.x(tokens, s.first) - 1) .. "local " .. b.name .. " <close> = " .. opened
+  parts[#parts + 1] = "\n" .. (" "):rep(Lexer.x(tokens, s.first) - 1) .. "local " ..
+    (if held ~= nil and #held.reads == 1 then "_" else "" end) .. b.name .. " <close> = " .. opened
   return { before = "", after = "", text = table.concat(parts), place = Lexer.span(tokens, s.first, after.last) }
 end
 
@@ -1386,6 +1401,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
     end
     if written ~= nil and held ~= nil and not held.assigned then
       local literal = peel(written)
+      if literal.kind == "FunctionLit" and want == nil then ctx.written_functions[b.id] = true end
       if (literal.kind == "String") then
         ctx.consts[b.id] = literal.value
       else
@@ -2573,6 +2589,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       end
       types[i] = t
     end
+    local told = #ctx.errors
     for place, role in ipairs({ "state", "first value" }) do
       local given, param = vals.types[place + 1], iterator.params[place]
       local wanted = if param ~= nil then param.type else iterator.rest end
@@ -2590,8 +2607,11 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       end
     end
     local only = iterator.params[1]
-    if stepped ~= nil and types[1] ~= nil and #iterator.params == 1 and only ~= nil and iterator.rest == nil and
-        not below(ctx, ctx.nil_type, only.type) and only.omittable ~= true and not Refusals.knows_parameters(ctx, stepped) then
+    local source = if stepped ~= nil then peel(stepped) else nil end
+    local named = if source ~= nil and source.kind == "Name" then source.binding else nil end
+    local shows = named ~= nil and ctx.written_functions[named] == true
+    if #ctx.errors == told and stepped ~= nil and types[1] ~= nil and #iterator.params == 1 and only ~= nil and iterator.rest == nil and
+        not below(ctx, ctx.nil_type, only.type) and only.omittable ~= true and not shows and not Refusals.knows_parameters(ctx, stepped) then
       report(ctx, "arity", stepped, "the iterator shows one parameter, and a `for` passes each value back to it as a second " ..
           "argument, which an optional parameter that its type leaves out would take",
         "loop over a function of your own that takes nothing and calls it")
@@ -2862,6 +2882,7 @@ local function repeat_statement(ctx: Ctx, s: Ast.Repeat)
   ctx.flow = run_loop(ctx, ctx.flow, function(head: Flow.State): Flow.State, Flow.State
     ctx.flow = head
     local loop = open_loop(ctx)
+    loop.scoped = true
     local closers = ctx.closers
     ctx.walk.stats(ctx, s.body)
     local continues = loop.continues
@@ -3104,7 +3125,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,
