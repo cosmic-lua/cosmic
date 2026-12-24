@@ -269,13 +269,14 @@ local record Image
   --- How [`Image.decode`] and [`Image.frames`] read.
   record DecodeOptions
     --- The most pixels, width times height, an image may have: 67108864
-    --- (2^26) by default. A larger one fails before any memory is taken
-    --- for it. While it is read, a PNG takes 4 to 12 bytes a pixel (8
-    --- for 8-bit RGBA), a progressive JPEG up to 16 (1 GiB at the
-    --- default), a JPEG that is turned at least 8, a GIF 4, and a WebP 6 to 9 and 3 MiB more, or up to 14
-    --- where its first frame is smaller than the whole, and up to three
-    --- copies of the file. [`Image.frames`] takes up to 8 more, and 4 for
-    --- each frame that is held or not yet collected. Not positive raises.
+    --- (2^26) by default. A larger one fails before any memory is taken for
+    --- it. While it is read, a PNG takes 4 to 12 bytes a pixel (8 for 8-bit
+    --- RGBA), a progressive JPEG up to 16 (1 GiB at the default), a JPEG
+    --- that is turned at least 8, a GIF 4, and a WebP 6 to 9 and 3 MiB
+    --- more, or up to 14 where its first frame is smaller than the whole,
+    --- and up to three copies of the file. [`Image.frames`] takes up to 8
+    --- more, and 4 for each frame that is held or not yet collected. Not
+    --- positive raises.
     max_pixels?: integer
   end
 
