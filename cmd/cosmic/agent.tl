@@ -100,7 +100,9 @@ local Ask = require("cmd.cosmic.agent_ask")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
+local Named = require("cmd.cosmic.agent_named")
 local Attachment = require("cosmic.agent.attachment")
+local Image = require("cosmic.image")
 local Ip = require("internal.cosmic.ip")
 local Keys = require("cosmic.agent.keys")
 local OpenAI = require("cosmic.agent.openai")
@@ -1206,6 +1208,42 @@ local function ask(r: Run, got: Flags.Parsed): integer
   end, false, attachments)
 end
 
+--- Whether a file is at `path`.
+local function exists(path: string): boolean
+  local status, _ = Fs.status(path)
+  return status ~= nil and status.exists
+end
+
+--- Whether `line` names a picture that is there, or that [`pictures_in`] says why it can not read.
+local function takes_picture(line: string): boolean
+  for _, path in ipairs(Named.pictures(line)) do
+    if exists(path) or path:sub(1, 1) == "/" then return true end
+  end
+  return false
+end
+
+--- The pictures that `line`, typed at a chat, names and that are there, each told of on standard error. A name with no
+--- file is a word of the prompt, but for a whole path, which a terminal writes for a file dropped on it: why that one
+--- can not be read is told too. A damaged one is left out: the provider would refuse it with every later prompt.
+local function pictures_in(r: Run, line: string): {Attachment.Item}
+  local items: mut {Attachment.Item} = {}
+  for _, path in ipairs(Named.pictures(line)) do
+    if not exists(path) and path:sub(1, 1) ~= "/" then continue end
+    local item, why = Attachment.from_file(path, "image")
+    if item ~= nil then
+      local pixels, damage = Image.decode(item.data)
+      if pixels == nil then item, why = nil, Failure.about(damage, path) end
+    end
+    if item == nil then
+      r.complain("chat: the prompt goes without a picture: " .. tostring(why))
+    else
+      r.io.err("cosmic: agent: the prompt takes the picture " .. bare.escape(path))
+      items[#items + 1] = item
+    end
+  end
+  return items
+end
+
 local function chatting(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
@@ -1233,6 +1271,10 @@ local function chatting(r: Run, got: Flags.Parsed): integer
           elseif line:sub(1, 7) == "/later " then
             local rest = line:sub(8)
             later[#later + 1] = rest
+          elseif takes_picture(line) then
+            -- What steers is words alone.
+            r.io.err("cosmic: agent: a line with a picture waits for the turn to end")
+            later[#later + 1] = line
           elseif not line:match("^%s*$") then
             steers[#steers + 1] = line
           end
@@ -1253,8 +1295,12 @@ local function chatting(r: Run, got: Flags.Parsed): integer
       end
       if line == nil or line == "/exit" then return bare.ok end
       if not line:match("^%s*$") then
-        local ok, trouble = turn(r, s, events, prompting(line), poll, steers)
-        if not ok then r.complain("chat: " .. tostring(trouble)) end
+        local pictures = pictures_in(r, line)
+        local ok, trouble = turn(r, s, events, prompting(line, pictures), poll, steers)
+        if not ok then
+          r.complain("chat: " .. tostring(trouble) .. (if #pictures == 0 or tostring(trouble):find("HTTP 40[04]") == nil then "" else
+            "; where the model takes no pictures, start another chat: this one sends it again with every prompt" end))
+        end
       end
     end
   end)

@@ -343,6 +343,37 @@ function Proc.tty(fd: integer): boolean
   return sys.isatty(fd)
 end
 
+--- The terminals that read the kitty graphics protocol, by the TERM_PROGRAM they set. "cosmic" is the terminal of
+--- cosmic's own desktop in a browser.
+local DRAWS <const>: {string: boolean} = { ghostty = true, WezTerm = true, ["iTerm.app"] = true, WarpTerminal = true,
+  cosmic = true }
+
+--- Whether a stream is a terminal that draws pictures: what [`Image.text`]
+--- makes. It is one that the environment names as kitty, Ghostty, iTerm2,
+--- WezTerm, Konsole, Warp or the terminal of cosmic's own desktop. False for
+--- any other, inside tmux, screen or Zellij, and where the terminal's name did not come along, as over most ssh connections.
+function Proc.draws(fd: integer): boolean
+  if not sys.isatty(fd) then return false end
+  local term = Env.get("TERM") or ""
+  if term == "dumb" or term:match("^tmux") ~= nil or term:match("^screen") ~= nil then
+    return false
+  end
+  for _, within in ipairs({ "TMUX", "STY", "ZELLIJ" }) do
+    if Env.get(within) ~= nil then return false end
+  end
+  if term == "xterm-kitty" or term == "xterm-ghostty" then return true end
+  local program = Env.get("TERM_PROGRAM")
+  -- Konsole names itself by this alone, and a terminal started from it inherits that.
+  if program == nil then return Env.get("KONSOLE_VERSION") ~= nil end
+  return DRAWS[program] == true
+end
+
+--- Whether to color what is printed to a stream: it is a terminal, not one that says it is `dumb`, and the person has not
+--- set `NO_COLOR` (https://no-color.org).
+function Proc.color(fd: integer): boolean
+  return Proc.tty(fd) and (Env.get("NO_COLOR") or "") == "" and Env.get("TERM") ~= "dumb"
+end
+
 --- Replaces this process with the program `argv[1]` names, run with
 --- `argv` -- its first element the path, and the program's own name --
 --- and `opts.env` as its whole environment, by default this process's
