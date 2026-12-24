@@ -73,7 +73,7 @@ local function test_an_event_has_its_name_and_the_last_id_and_delay()
     { text = "id: 1\ndata: a\n\nid\ndata: b\n\n", want = "message/a/1/nil message/b//nil" },
     { text = "data: a\nid:1\nid: 2\nevent: x\nevent:\n\n", want = "message/a/2/nil" },
     { text = "id: a\0b\nretry: 1x\nretry:\nretry: -1\nretry: 9999999999999\ndata: a\n\n", want = "message/a/nil/nil" },
-    { text = "ids: 1\nID: 1\n id: 1\n: id: 1\neventx: x\nidx\ndata: a\n\n", want = "message/a/nil/nil" },
+    { text = "ids: 1\nID: 1\n id: 1\n: id: 1\neventx: x\nidx\nid 5\nid7\nretry5\nevent-id: x\nevent_type: x\nevent2: x\ndata: a\n\n", want = "message/a/nil/nil" },
     { text = "id:  1:2 \r\ndata: a\r\n\r\nid: 3\ndata: cut", want = "message/a/ 1:2 /nil" },
   }
   for _, case in ipairs(cases) do

@@ -41,7 +41,8 @@ local record Sse
   ---
   --- A client that connects again sends the last `id` it saw as the
   --- `Last-Event-ID` header, so the server can go on from there, after
-  --- it waited `retry_ms`.
+  --- it waited `retry_ms`. Both are seen with the next event that has
+  --- data: a stream that ends before one tells neither.
   record Received
     --- The `event:` field; "message" when it has none.
     event: string
@@ -129,10 +130,11 @@ local function events_of(text: string, standing: Standing): {Sse.Received}
         lines[#lines + 1] = value
       end
     else
-      local field, value = text:sub(at, stop - 1):match("^(%l+):? ?(.*)$")
-      if value == nil then
-        -- A comment, or a field the format does not know.
-      elseif field == "event" then
+      -- The name is all before the first colon, or the whole line: `event-id` is another field than `event`. A comment
+      -- has an empty one.
+      local field, given = text:sub(at, stop - 1):match("^([^:]*):? ?(.*)$")
+      local value = given or ""
+      if field == "event" then
         name = value
       elseif field == "id" then
         if value:find("\0", 1, true) == nil then standing.id = value end
