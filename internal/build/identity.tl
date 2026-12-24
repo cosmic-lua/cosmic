@@ -116,9 +116,8 @@ local tool_files: {string:boolean} = {
   ["lang/stdlib.d.tl"] = true,
 }
 
---- The files of cosmic's own tree that the tool carries as text for the new checker's globals ([`internal.build.checker_declarations`])
---- and that no module is: they declare globals, and the fork, which compiles every declaration file of the tree, reads
---- Teal and not the new grammar they are written in.
+--- The files of cosmic's own tree that the tool carries as text for the checker's globals ([`internal.build.checker_declarations`])
+--- and that no module is.
 local global_declarations: {string:boolean} = {
   ["lang/prelude.d.tl"] = true,
   ["lang/stdlib.d.tl"] = true,
@@ -274,7 +273,7 @@ end
 --- Whether a file the walk found is one the build consumes: Teal
 --- source and declarations, a template, a doc guide or a static asset. Generated header
 --- inputs are added by [`internal.build.work`]. Never anything under the trees the tool alone
---- is made of, nor the declarations of the new checker's globals (`global_declarations`).
+--- is made of, nor the declarations of the checker's globals (`global_declarations`).
 function identity.is_input(file: string, own_tree: boolean): boolean
   local first = identity.first_of(file)
   if not_input[first] == true or (own_tree and global_declarations[file] == true) then
@@ -360,19 +359,27 @@ end
 --- ([`identity.record_fingerprint`]), the part a C-only edit moves.
 local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')"
 
---- The files of the core's own C through which a projection's bytes pass as it is written: its SQLite bindings and the SQL
---- functions they add (`deflate`, `sha256`, the vector functions), the hashes, the compressors, and the decoders the
---- rows of the CA roots and revocations are parsed with (JSON, base64), and the store and regular expressions the
---- writer's modules call, with what they include that holds code (regex.c's tables of Unicode, the inline helpers of
---- bytes.h, chars.h, guard.h, meta.h, text.h and words.h). A C-only edit to one of them moves [`identity.writer_code`] and the links'
---- code identity (`links_image`), so no projection is reused and no link stays resolved across it; an edit to any other
---- core C file does not.
-local projection_core <const> = "path IN (" ..
-  "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/deflate.c', 'core/deflate.h', 'core/hash.c', 'core/hash.h', 'core/huffman.c', 'core/huffman.h', " ..
-  "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/regex_unicode.c', 'core/shortest.c', 'core/shortest.h', " ..
-  "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/meta.h', 'core/text.h', " ..
-  "'core/words.h', 'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
-  "'core/vfs.c', 'core/vfs.h', 'core/decimal.c', 'core/decimal.h', 'core/jsontape_wuffs.h')"
+--- The files of the core's own C that no byte of a projection passes through as it is written, by their names up to the
+--- first dot, less a `_wuffs`: networks and TLS, child programs and the sandbox, the start of a program, and the parsers
+--- of formats that the build writes none of. Every other core C file counts as one that a projection's bytes pass through: its SQLite
+--- bindings and the SQL functions they add, the hashes and compressors, the decoders of JSON and base64, the regular
+--- expressions, and the headers they share. A C-only edit to one of those moves [`identity.writer_code`] and the links'
+--- code identity (`links_image`), so no projection is reused and no link stays resolved across it; an edit to a file
+--- named here does not. A file of a new name counts until it is named here, so one that is forgotten costs time, never
+--- a stale projection.
+local apart_from_projections <const>: {string} = {
+  "ares_config", "assertions", "bigint", "boot", "cache_owner", "cache_owner_test", "chunks", "cipher", "coverage",
+  "coverage_map", "coverage_map_empty", "csv", "delta", "entry", "environment", "environment_test", "exec_mdwe",
+  "executable", "fault", "fields", "hook", "hpack", "html", "image", "lexer", "main", "namespace_calls", "portable",
+  "process", "profile", "promises", "promises_calls", "protobuf", "sandbox", "sandbox_root", "sandbox_rules", "sign",
+  "socket", "spawn", "startup", "startup_hook", "strnlen", "strnlen_test", "surface", "syscalls", "syscalls_fs", "tags",
+  "testing", "testing_checked", "tls", "trust", "xml",
+}
+
+--- Whether a row's `path`, a core C file's, is of one that a projection's bytes pass through.
+local projection_core <const> = "(path NOT GLOB 'core/*.*' OR " ..
+  "replace(substr(path, 6, instr(path, '.') - 6), '_wuffs', '') NOT IN ('" ..
+  table.concat(apart_from_projections, "', '") .. "'))"
 
 --- The row of `meta` [`identity.record_fingerprint`] writes beside `image_hash`: the same hash with the core's own C
 --- narrowed to `projection_core`, which the links' code identity ([`Identities.linker`]) holds in place of the image's.
@@ -385,7 +392,8 @@ local links_image <const> = "links_image"
 --- and the vendored trees' pins and patches -- the SQLite and zstd whose bytes a projection holds.
 local image_rest <const> = "path IN ('build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', " ..
   "'build.zig.zon', 'bin/zig', 'bin/zig.pin', 'internal/build/artifact.tl', 'internal/build/launcher.tl', " ..
-  "'internal/build/patch.tl', 'internal/build/tree.tl', 'internal/build/seed.txt') OR " ..
+  "'internal/build/patch.tl', 'internal/build/tree.tl', 'internal/build/seed.txt', " ..
+  "'internal/cosmic/artifact_layout.tl') OR " ..
   "path GLOB 'vendor/*/PIN' OR " ..
   "path GLOB 'patch/*'"
 
@@ -458,8 +466,9 @@ end
 --- under `core/` and so in it.
 --- [`internal/build/launcher.tl`] also belongs to the retained portable prefix: a
 --- database-only rebuild reuses its existing shell bytes. So does
---- [`internal/build/artifact.tl`], which lays the artifact out: a rebuild lays it
---- out with the running tool's own copy, so an edit to it boots too.
+--- [`internal/build/artifact.tl`] and [`internal/cosmic/artifact_layout.tl`], which lay the
+--- artifact out: a rebuild lays it out with the running tool's own copies, so
+--- an edit to either boots too.
 ---
 --- The seed ([`internal/build/seed.txt`] and each file of the compiler it lists) is in it too: a boot compiles the compiler the tool carries from
 --- those files alone (core/bridge.lua's `bootstrap`), and a rebuild by the running tool carries its own compiler on, so
@@ -548,7 +557,7 @@ function identity.recorded_boot_hash(db: Sqlite.Handle): string?, string
 end
 
 --- The pins and declarations of the compiler's basis, as one text: the pin
---- of Lua, the declarations the new checker types a program against ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]),
+--- of Lua, the declarations the checker types a program against ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]),
 --- and Lua's patches: the whole of `runtime_basis`, which the identity of the
 --- code that compiles holds ([`internal.build.code_identity`]). [`ci/cosmic-driver.pin`], which names the release that
 --- seeds a boot, is not in it: a boot loads
@@ -772,7 +781,7 @@ end
 
 --- The runtime basis ([`Identities.runtime_basis`]) over what the working
 --- database holds now, recorded nowhere: the hash of Lua's pin and patches
---- and the declarations the new checker types a program with.
+--- and the declarations the checker types a program with.
 function identity.runtime_basis(db: Database): string?, string
   local rows, trouble = db:rows("SELECT lower(hex(sha256(" .. pins .. ")))")
   if rows == nil then

@@ -586,7 +586,8 @@ local record Types
     --- machine by [`Url.loopback`]'s rule: 127/8, `[::1]`, mapped
     --- loopback addresses, `localhost` and names under `.localhost`. A
     --- request for another host, at any port, or whose Host header is
-    --- not `host[:port]` whole, is a 400.
+    --- not `host[:port]` whole, is a 400, unless a middleware of the app,
+    --- all of which run first, answers it.
     mut trusted_hosts?: {string}
     --- The peers that are the app's proxy, whose `X-Forwarded-Proto`,
     --- `X-Forwarded-Host` and `X-Forwarded-For` give the request's

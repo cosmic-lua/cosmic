@@ -1,6 +1,7 @@
 local Archive = require("cosmic.archive")
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local ArtifactRow = require("ci.artifact_row")
 local DriverFixture = require("ci.driver_fixture")
@@ -8,6 +9,7 @@ local Fixture = require("ci.fixture")
 local GithubApi = require("ci.github_api")
 local GithubApiFake = require("ci.github_api_fake")
 local Hash = require("cosmic.hash")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Maps = require("ci.maps")
 local PolicyJson = require("cosmic.policy")
@@ -284,10 +286,11 @@ local lane_systems <const>: {string:string} = { ["alpine-x86_64"] = "linux-x86_6
   ["linux-x86_64"] = "linux-x86_64", ["macos-aarch64"] = "macos-arm64" }
 
 --- The bytes standing in for the host program of `system` packed from `released`: its head marked with the system,
---- and a host trailer over its database. Stage reads them as data alone.
+--- and its database, digest and host trailer. Stage reads them as data alone.
 local function host_bytes(system: string, released: string): string
   local mark = "host program of " .. system
-  return mark .. released:sub(#mark + 1, -49) .. "CosmicH1" .. released:sub(-40)
+  local body = mark .. released:sub(#mark + 1, -81)
+  return body .. Hash.sha256(body) .. "CosmicH1" .. released:sub(-40)
 end
 
 --- The tool the lanes agree on, of the products under `p`: linux-x86_64's without its checkout row.
@@ -499,7 +502,6 @@ end
 local day_committed <const> = "2026-10-18T23:59:59Z"
 local api <const> = "https://api.test/"
 local uploads <const> = "https://uploads.test/"
-local blob <const> = "https://blob.test/"
 
 --- The object a ref or an annotated tag names.
 local record GitObjectJson
@@ -558,9 +560,9 @@ local function asset_by(r: Repo, id: string): Asset?
   return nil
 end
 
-local function serve_upload(r: Repo, request: GithubApi.Request): GithubApi.Reply
-  assert(request.method == "POST" and request.upload == true, "an upload is not flagged")
-  local id, name = request.url:match("^" .. uploads:gsub("%p", "%%%0") ..
+local function serve_upload(r: Repo, method: string, url: string, opts: Http.RequestOptions): Http.Reply
+  assert(method == "POST", method .. " " .. url)
+  local id, name = url:match("^" .. uploads:gsub("%p", "%%%0") ..
       "repos/owner/repo/releases/(%d+)/assets%?name=([^&]+)$")
   local rel = id and release_by(r, id)
   if rel == nil or name == nil then return not_found() end
@@ -570,12 +572,14 @@ local function serve_upload(r: Repo, request: GithubApi.Request): GithubApi.Repl
       return reply(422, '{"message":"Validation Failed","errors":[{"code":"already_exists","field":"name"}]}')
     end
   end
+  local body = opts.body
+  assert(body is string)
   r.assets = r.assets + 1
   local expected: {string:string} = { ["source.json"] = "application/json",
     SHA256SUMS = "text/plain", cosmic = "application/octet-stream",
     ["cosmic-linux-aarch64"] = "application/octet-stream", ["cosmic-linux-x86_64"] = "application/octet-stream",
     ["cosmic-macos-arm64"] = "application/octet-stream" }
-  local content_type = request.headers["Content-Type"]
+  local content_type = (opts.headers or {})["Content-Type"]
   local wanted_type = expected[name]
   if name == "vendor-libs.pin" then
     wanted_type = "text/plain"
@@ -584,7 +588,7 @@ local function serve_upload(r: Repo, request: GithubApi.Request): GithubApi.Repl
   end
   assert(content_type == wanted_type, name .. " is uploaded as " .. tostring(content_type))
   if content_type ~= nil then r.uploaded[name] = content_type end
-  table.insert(rel.assets, { name = name, id = r.assets, data = assert(request.body) })
+  table.insert(rel.assets, { name = name, id = r.assets, data = body })
   return reply(201, '{"id":' .. tostring(r.assets) .. ',"name":' .. json(name) .. ',"state":"uploaded"}')
 end
 
@@ -611,7 +615,6 @@ end
 local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, string
   if r.fail["transport"] then return nil, "connection refused" end
   assert(request.headers["Authorization"] == nil, "the fake adds the token itself")
-  if request.url:sub(1, #uploads) == uploads then return serve_upload(r, request), "" end
   assert(request.url:sub(1, #api) == api, "a request to " .. request.url)
   local path = request.url:sub(#api + 1)
   local method = request.method
@@ -741,11 +744,6 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     return reply(200, release_json(rel)), ""
   end
   local asset_id = rest:match("^releases/assets/(%d+)$")
-  if (asset_id and method == "GET") == true then
-    assert(request.headers["Accept"] == "application/octet-stream", "an asset is asked for as bytes")
-    if asset_by(r, assert(asset_id)) == nil then return not_found(), "" end
-    return reply(302, "", { location = blob .. assert(asset_id) }), ""
-  end
   if (asset_id and method == "DELETE") == true then
     for _, held in ipairs(r.releases) do
       for i, asset in ipairs(held.assets) do
@@ -761,8 +759,8 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
 end
 
 --- A staged release and a fake repository for it. The client is the live
---- one with its transport replaced, so its upload origin is the real
---- derivation's.
+--- one with its transport replaced, so its token and base are the
+--- real ones.
 local function repo(tmp: string, name?: string): Repo
   local s = stage_context(tmp, name)
   s.products = products(tmp .. "/staged-products", product_of(tmp))
@@ -774,13 +772,18 @@ local function repo(tmp: string, name?: string): Repo
   client.send = function(request: GithubApi.Request): GithubApi.Reply?, string
     return serve(r, request)
   end
-  client.fetch = function(url: string, to: string): boolean, string
-    assert(url:sub(1, #blob) == blob, "a download from " .. url)
-    local asset = asset_by(r, url:sub(#blob + 1))
-    if asset == nil then return false, "HTTP 404" end
-    local wrote, written_why = Fs.write(to, asset.data)
-    if not wrote then return false, tostring(written_why) end
-    return true, ""
+  client.request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    return serve_upload(r, method, url, opts)
+  end
+  client.download = function(url: string, to: string, _opts: Http.DownloadOptions): (true) | (nil, Failure)
+    local path = url:sub(#api + 1)
+    r.log[#r.log + 1] = "GET " .. path
+    local id = assert(path:match("^repos/owner/repo/releases/assets/(%d+)$"), "a download from " .. url)
+    local asset = asset_by(r, id)
+    if asset == nil then return nil, Failure.coded("HTTP 404", 404) end
+    local wrote, why = Fs.write(to, asset.data)
+    if not wrote then return nil, why end
+    return true
   end
   assert(Fs.mkdirs(r.temp))
   return r
@@ -1224,16 +1227,16 @@ end
 local function test_publish_fails_an_upload_the_release_refuses(tmp: string)
   local r = repo(tmp)
   local rel = seed(r, true, {})
-  local send = r.client.send
-  r.client.send = function(request: GithubApi.Request): GithubApi.Reply?, string
+  local request = assert(r.client.request)
+  r.client.request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     -- Another run uploads SHA256SUMS just before this one does, after the executables.
-    if request.upload == true and request.url:find("name=SHA256SUMS", 1, true) ~= nil and
+    if url:find("name=SHA256SUMS", 1, true) ~= nil and
         #rel.assets == #Prerelease.hosts() + 1 then
       rel.assets[#rel.assets + 1] = { name = "SHA256SUMS", id = 999, data = "x" }
     end
-    return send(request)
+    return request(method, url, opts)
   end
-  refused("HTTP 422: Validation Failed (the release holds an asset of that name)", function()
+  refused("the release holds an asset named SHA256SUMS", function()
     publish(r)
   end)
   assert(rel.draft)

@@ -1,4 +1,4 @@
---- The rule behind every code the new checker emits, as one table of rows and as rows of the build database's `catalog`.
+--- The rule behind every code the checker emits, as one table of rows and as rows of the build database's `catalog`.
 ---
 --- A code is emitted by the lexer, the parser, the scope builder, the generator ([`lang.syntax_codes`] holds the rows of
 --- these four), the lowering of declarations ([`lang.declarations`]), the checker's expressions and flow ([`lang.check_codes`]), the

@@ -25,6 +25,7 @@ Test.policy{
 }
 
 local TRAILER <const> = 48
+local DIGEST <const> = 32
 local MANIFEST <const> = 4096
 
 --- The layout of a host program's tail, read from its own trailer.
@@ -32,6 +33,8 @@ local record Tail
   prefix: string
   manifest: string
   database: string
+  --- The digest of the bytes ahead of it, which a start does not read.
+  digest: string
   trailer: string
 end
 
@@ -45,6 +48,7 @@ local function split(bytes: string): Tail
     prefix = bytes:sub(1, manifest_offset),
     manifest = bytes:sub(manifest_offset + 1, manifest_offset + MANIFEST),
     database = bytes:sub(database_offset + 1, database_offset + database_length),
+    digest = bytes:sub(-TRAILER - DIGEST, -TRAILER - 1),
     trailer = trailer,
   }
 end
@@ -137,7 +141,7 @@ local function fuzz_a_corrupt_host_program_is_refused_by_name(tmp: string): Fuzz
       local f = Fuzz.unpack(input)
       local cut = math.tointeger(tonumber(f[3])) or 0
       local database = tail.database:sub(1, #tail.database - cut) .. support.nth(f, 4)
-      rewrite(support.nth(f, 1) .. database .. support.nth(f, 2))
+      rewrite(support.nth(f, 1) .. database .. tail.digest .. support.nth(f, 2))
       local r, trouble = Child.run({ program }, {
         stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(10) })
       if r == nil then return false, "run: " .. tostring(trouble) end

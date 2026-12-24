@@ -128,7 +128,7 @@ local function test_a_restart_serves_the_kept_certificate_and_asks_the_ca_nothin
   local _, ok, why = serve(auto_of(dir, fake_ca(clear)), clear)
   assert(ok, why)
   local silent = acme_fixture.new_server()
-  silent.request = function(_m: string, url: string, _o: Http.RequestOptions): Http.Reply?, string
+  silent.request = function(_m: string, url: string, _o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     error("the CA was asked for " .. url)
   end
   local served, restarted, trouble = serve(auto_of(dir, silent), { port = 0 })
@@ -148,7 +148,7 @@ local function test_a_kept_certificate_that_misses_a_name_is_issued_again(tmp: s
   local ca = fake_ca(clear)
   ca.check = function(_domain: string, _token: string): string return "valid" end
   local request = ca.request
-  ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+  ca.request = function(m: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     asked = true
     return request(m, url, o)
   end
@@ -208,15 +208,15 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
     local ca = fake_ca({ port = 0 })
     ca.check = function(_domain: string, _token: string): string return "valid" end
     local request = ca.request
-    ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+    ca.request = function(m: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       if url:sub(-#path) ~= path then return request(m, url, o) end
-      return { status = status, headers = {}, body = "{}" }, ""
+      return { status = status, headers = {}, body = "{}" }
     end
     return ca
   end
   local down = acme_fixture.new_server()
-  down.request = function(_m: string, _url: string, _o: Http.RequestOptions): Http.Reply?, string
-    return nil, "timed out"
+  down.request = function(_m: string, _url: string, _o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    return nil, Failure.new("timed out")
   end
   assert(again("down", down, "timed out"))
   assert(again("busy", answering("/directory", 503), "503"))
@@ -235,19 +235,20 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
   -- No http-01 offered: the authorization left pending waits for no check.
   local other = answering("/none", 500)
   local request = other.request
-  other.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+  other.request = function(m: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local body, why = request(m, url, o)
     if body == nil then return nil, why end
-    return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }, ""
+    return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }
   end
   assert(not again("offer", other, "offers no http-01 challenge"))
   -- The same for a second name, once the first's challenge is presented.
   local second = answering("/none", 500)
   local asked = second.request
-  second.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+  second.request = function(m: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local body, why = asked(m, url, o)
-    if body == nil or body.body:find('"other.test"', 1, true) == nil then return body, why end
-    return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }, ""
+    if body == nil then return nil, why end
+    if body.body:find('"other.test"', 1, true) == nil then return body end
+    return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }
   end
   assert(not again("second", second, "offers no http-01 challenge for other.test", { "localhost", "other.test" }))
 
@@ -396,7 +397,7 @@ local function test_a_kept_certificate_with_another_key_is_issued_again(tmp: str
   local ca = fake_ca({ port = 0 })
   ca.check = function(_domain: string, _token: string): string return "valid" end
   local request = ca.request
-  ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+  ca.request = function(m: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     asked = true
     return request(m, url, o)
   end

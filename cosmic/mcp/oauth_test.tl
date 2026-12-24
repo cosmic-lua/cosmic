@@ -13,6 +13,7 @@ local Mcp = require("cosmic.mcp")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.mcp.server")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -117,6 +118,76 @@ local function test_a_resource_server_points_at_its_metadata_and_takes_only_its_
     assert(Clock.monotonic_ns() - started < Clock.seconds(10))
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- What `handle` replies to a `tools/call` of `write` whose params are `params`, a JSON object's members, made with
+--- no server between; as a stream where `progress` is true.
+local function ask(handle: function(HttpServer.Request): HttpServer.Reply, params: string, progress?: boolean): HttpServer.Reply
+  local token_part = if progress == true then '"progressToken":"p",' else "" end
+  local body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{' .. params .. ',"_meta":{' .. token_part ..
+    '"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+  return handle({ gone = function(): boolean return false end,
+    wait_gone = function(_?: integer): boolean return false end, method = "POST", target = "/mcp", path = "/mcp",
+    query = "", version = "HTTP/1.1", headers = { ["content-type"] = "application/json", authorization = "Bearer t",
+      accept = "application/json, text/event-stream", ["mcp-protocol-version"] = Mcp.VERSION,
+      ["mcp-method"] = "tools/call", ["mcp-name"] = "write" },
+    body = Stream.from_string(body), length = #body })
+end
+
+--- The handler of `server` for a caller whose token grants `files:read` alone.
+local function reader_of(server: Server.Instance): function(HttpServer.Request): HttpServer.Reply
+  return server:handler{ oauth = { resource = "http://127.0.0.1/mcp", authorization_servers = { ISSUER },
+    verify = function(_: string, _: string): (Server.Grant) | (nil, Failure)
+      return { subject = "ada", issuer = ISSUER, scopes = { "files:read" } }
+    end } }
+end
+
+local function test_no_field_beside_the_name_turns_the_checks_off()
+  local handle = reader_of(instance())
+  assert(ask(handle, '"name":"write"').status == 403)
+  -- A field another method reads, or none does, of any type: the scopes are checked all the same.
+  for _, field in ipairs({ "uri", "cursor", "ref", "inputResponses", "requestState", "notifications", "scopes" }) do
+    for _, value in ipairs({ "1", "true", "null", '"x"', "[]", "[1]", "{}", '{"a":[1]}' }) do
+      local reply = ask(handle, '"name":"write",' .. Json.quote(field) .. ":" .. value)
+      assert(reply.status == 403, field .. " " .. value .. ": " .. tostring(reply.status))
+    end
+  end
+  for _, name in ipairs({ "1", "true", "null", "[]", '["write"]', "{}" }) do
+    assert(ask(handle, '"name":' .. name).status == 400, name)
+  end
+  -- Nor is the header check: the header names `write`.
+  local other = ask(handle, '"name":"read","uri":1')
+  local said = other.body
+  assert(other.status == 400 and said is string and said:find("-32020", 1, true) ~= nil, tostring(other.status))
+end
+
+local function test_a_streamed_call_runs_the_tool_that_was_checked()
+  local ran = ""
+  local function write(as: string, scopes: {string}): Server.ToolSpec
+    return { tool = { name = "write", inputSchema = Mcp.object_schema({}) }, scopes = scopes,
+      call = function(_: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+        ran = ran .. as
+        return Mcp.result({ "written" })
+      end }
+  end
+  -- What runs where the tools become `after` when the call was checked, before its task has run.
+  local function runs(before: {Server.ToolSpec}, after: {Server.ToolSpec}): string
+    ran = ""
+    local server = Server.new{ info = { name = "guarded", version = "1" }, tools = before, offers = { "tools" } }
+    local handle = reader_of(server)
+    Poll.run(function()
+      local reply = ask(handle, '"name":"write"', true)
+      local events = reply.body
+      assert(reply.status == 200 and events ~= nil and not events is string, tostring(reply.status))
+      server:update{ tools = after }
+      assert(events:read() is string)
+      assert(events:close())
+    end)
+    return ran
+  end
+  local old, new = write("old", { "files:read" }), write("new", { "files:write" })
+  assert(runs({ old }, { new }) == "old")
+  assert(runs({}, { new }) == "", "a tool that came after the checks does not run")
 end
 
 local function test_a_resource_server_that_does_not_hold_raises()

@@ -1,6 +1,6 @@
 --- `cosmic fix`: check a tree's Teal, C, YAML, Markdown and Zig, and write back what it can set right.
 ---
---- It reads each Teal file with the new checker's parser ([`internal.build.syntax_node`]), as written, and holds it to what the
+--- It reads each Teal file with the checker's parser ([`internal.build.syntax_node`]), as written, and holds it to what the
 --- verb checks of a file: that it parses, that its links resolve ([`internal.build.syntax_links`]) and that no function of it
 --- repeats one the standard library has ([`internal.build.fix.near`], read off its doc comments by [`internal.build.syntax_analyzer`]). It
 --- lays Teal out with [`internal.build.fix.format`]: a file it refuses (a syntax error, a layout that is not the same file or not a
@@ -27,7 +27,7 @@
 --- fixed by hand. A header is held to the rules through the files that include it.
 ---
 --- When it covers every Teal source of cosmic's own tree (`cosmic check .`, as CI runs it), it also builds the
---- tree's projection with the new checker and holds it to the checks only the whole tree can settle
+--- tree's projection with the checker and holds it to the checks only the whole tree can settle
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
 --- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
@@ -159,10 +159,6 @@ local record fix
     --- What main's checks passed ([`Landed.at`]), asked in a run over the whole of cosmic's own tree; nil asks nothing.
     landed?: function(): Landed?
   end
-
-  --- What the summary of a check says where `cosmic fix` rewrites one or more of the errors it found ([`lang.rewrite`]).
-  --- It gives no number: a rewrite may bare the next error, and the checker tells one error of an expression at a time.
-  MENDS: string
 
   --- What [`fix.read_teal`] found.
   record TealRead
@@ -354,7 +350,7 @@ local function checked_alone(root: string, own: boolean, path: string): boolean
   return not identity.is_input(relative, false)
 end
 
---- The fixture of forms the new grammar refuses on purpose (a project written in them is refused in the new checker's words,
+--- The fixture of forms the new grammar refuses on purpose (a project written in them is refused in the checker's words,
 --- [`internal.build.project_grammar_tool_test`]): never a file to read.
 local refused_on_purpose <const>: string = "testdata/projects/fork_only"
 
@@ -712,6 +708,7 @@ local file_check_files: {string: string} = {
   ["internal/build/aws_lc.zig"] = "the program's vendored libraries are built by internal/build/vendor_libs.zig",
   ["internal/build/launcher.tl"] = "the program is written by internal/build/launcher.tl",
   ["internal/build/artifact.tl"] = "the program is written by internal/build/artifact.tl",
+  ["internal/cosmic/artifact_layout.tl"] = "the program is written by internal/cosmic/artifact_layout.tl",
   ["internal/build/patch.tl"] = "the program's vendored libraries are patched by internal/build/patch.tl",
   ["ci/cosmic-driver.pin"] = "the C rules run clang through the cosmic it pins",
 }
@@ -1478,8 +1475,8 @@ local record Fix
   mut changed?: {string}
   --- The changed files whose only change was a link written.
   mut link_only?: {string:boolean}
-  --- Of a run that writes nothing: whether `cosmic fix` would rewrite an error of the files named.
-  mut mendable?: boolean
+  --- Of a run that writes nothing: how many rewrites of errors `cosmic fix` would make in the files named, each told.
+  mut mendable?: integer
   --- The files checked alone that the checker refuses, as the run named them ([`check_alone`]).
   mut apart_refused?: {string: boolean}
   mut failures?: {string}
@@ -1802,8 +1799,6 @@ function fix.layout_diff(file: string, source: string, would: string): string
   return table.concat(shown, "\n")
 end
 
-fix.MENDS = "`cosmic fix <paths>` mends at least one error for you"
-
 --- What a check says of the layout of `file`, which is not laid out and has errors too, in place of [`fix.layout_diff`].
 function fix.unlaid_and_refused(file: string): string
   return "not laid out  " .. file .. "; `cosmic fix` lays it out"
@@ -2072,7 +2067,7 @@ local function lay_out_teal(ctx: Fix)
   for _, line in ipairs(read.rewrote) do
     voice.say((if ctx.checking == true then "would rewrite " else "rewrote " end) .. line)
   end
-  if ctx.checking == true and #read.rewrote > 0 then ctx.mendable = true end
+  if ctx.checking == true then ctx.mendable = (ctx.mendable or 0) + #read.rewrote end
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do
     failures[#failures + 1] = line
@@ -2103,7 +2098,7 @@ local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipel
   end, FixRewrites.ROUNDS)
   local checking = ctx.checking == true
   if checking then
-    ctx.mendable = true
+    ctx.mendable = (ctx.mendable or 0) + #fixed.made
   else
     local why = Put.over(file, source, Format.format(fixed.text, file).text or fixed.text)
     if why ~= "" then return made, why end
@@ -2135,6 +2130,7 @@ local function check_alone(ctx: Fix)
   end
   local apart: mut {string: boolean} = {}
   local options, options_trouble = Pipeline.alone()
+  if options ~= nil then options.contracts = true end
   for _, file in ipairs(named) do
     -- A file that did not read or parse has failed already, in the same words.
     local failed = 0
@@ -2183,7 +2179,7 @@ local function check_alone(ctx: Fix)
 end
 
 --- A tree the build refuses fails the run, saying why: a PASS would read as a tree that builds, which `cosmic test` then
---- refuses. The new checker's build, in its own words: over the whole tree the tree checks' projection says so; a
+--- refuses. The checker's build, in its own words: over the whole tree the tree checks' projection says so; a
 --- narrower run builds the project here.
 local function find_unbuilt(ctx: Fix)
   local picked = assert(ctx.picked)
@@ -2247,7 +2243,7 @@ local function make_rewrites(ctx: Fix)
   for _, line in ipairs(made.told) do
     voice.say((if checking then "would rewrite " else "rewrote " end) .. line)
   end
-  if checking and #made.told > 0 then ctx.mendable = true end
+  if checking then ctx.mendable = (ctx.mendable or 0) + #made.told end
   for _, line in ipairs(made.notes) do
     voice.say(line)
   end
@@ -2802,7 +2798,7 @@ local function report(ctx: Fix): integer
   -- build in the same words: the line is said once. The build's refusal
   -- comes before the links, whose failures it may be the cause of.
   if unbuilt ~= nil and failed[plain(unbuilt)] ~= true then
-    -- The new checker's refusal lists every file it refused, one per line, among them a file the new parser could not
+    -- The checker's refusal lists every file it refused, one per line, among them a file the new parser could not
     -- read, whose line the file's own check said already.
     local rest = ""
     for line in (unbuilt .. "\n"):gmatch("(.-)\n") do
@@ -2860,7 +2856,11 @@ local function report(ctx: Fix): integer
     if #failures > 0 then
       said[#said + 1] = tostring(#failures) .. " of " .. plural.count(counted, "file") .. " refused"
     end
-    if ctx.mendable == true then said[#said + 1] = fix.MENDS end
+    local mendable = ctx.mendable or 0
+    if mendable > 0 then
+      said[#said + 1] = "`cosmic fix <paths>` makes the " .. (if mendable == 1 then "rewrite" else plural.count(mendable, "rewrite") end) ..
+        " told above"
+    end
     if #unlaid > 0 then
       said[#said + 1] = plural.count(#unlaid, "Teal file") .. (if #unlaid == 1 then " is" else " are" end) ..
         " not laid out (`cosmic fix <paths>` lays them out)"
