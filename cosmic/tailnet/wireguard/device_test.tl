@@ -4,7 +4,9 @@
 --- on, keys zeroed, keepalives, the cookie reply under load, the hybrid
 --- handshake, the AllowedIPs filter on what a peer sends, and the
 --- limits: the initiation flood interval, REJECT_AFTER_TIME and
---- REJECT_AFTER_MESSAGES, the 128 packets held, the cookie's age.
+--- REJECT_AFTER_MESSAGES, the 128 packets held, the cookie's age. After
+--- each pump both devices are held to what must be so of any device at
+--- rest ([`sound`]), whatever the test is about.
 
 local Key = require("cosmic.key")
 local Noise = require("cosmic.tailnet.wireguard.noise")
@@ -39,6 +41,8 @@ local record Wire
   b_key: Key.Secret
   clock: mut {integer}
   flight: mut {Flight}
+  --- When each of the first of them arrives, for [`advance_slowly`].
+  arrivals: mut {integer}
   --- What each side delivered.
   at_a: mut {Delivered}
   at_b: mut {Delivered}
@@ -77,7 +81,7 @@ local function wire(a_config?: Wireguard.PeerConfig, b_config?: Wireguard.PeerCo
   end
   local w: Wire = {
     a = make(a_key, true, first_seed or 1), b = make(b_key, false, (first_seed or 1) + 1, b_under_load), a_key = a_key, b_key = b_key,
-    clock = clock, flight = flight, at_a = at_a, at_b = at_b, drop = nil, sent = sent,
+    clock = clock, flight = flight, arrivals = {}, at_a = at_a, at_b = at_b, drop = nil, sent = sent,
   }
   local ac = a_config or {}
   local bc = b_config or {}
@@ -92,6 +96,48 @@ local function wire(a_config?: Wireguard.PeerConfig, b_config?: Wireguard.PeerCo
   return w
 end
 
+--- The sessions `peer` holds.
+local function sessions(peer: Wireguard.Peer): {Wireguard.Keypair}
+  local out: mut {Wireguard.Keypair} = {}
+  local previous, current, next_one = peer.previous, peer.current, peer.next
+  if previous ~= nil then out[#out + 1] = previous end
+  if current ~= nil then out[#out + 1] = current end
+  if next_one ~= nil then out[#out + 1] = next_one end
+  return out
+end
+
+--- Raises unless `d`, given back to its caller, is as any device at rest:
+--- each index stands for one session or handshake that its peer holds,
+--- each of those has its index, no handshake is half done, and no callback
+--- is owed.
+local function sound(d: Wireguard.Device)
+  local held = 0
+  for public, peer in pairs(d.peers) do
+    for _, keypair in ipairs(sessions(peer)) do
+      held = held + 1
+      local entry = d.indices[keypair.local_index]
+      assert(entry ~= nil and entry.keypair == keypair and entry.peer == peer, "a session has no index")
+    end
+    local index = peer.local_index
+    if index ~= nil then
+      held = held + 1
+      local entry = d.indices[index]
+      assert(entry ~= nil and entry.keypair == nil and entry.peer == peer, "a handshake has no index")
+      assert(peer.handshake ~= nil and peer.state == "initiation_created", "a handshake under way is " .. peer.state)
+    else
+      assert(peer.handshake == nil and peer.state == "zeroed", "no handshake is under way, yet it is " .. peer.state)
+    end
+    assert(peer.public == public)
+  end
+  local indices = 0
+  for _ in pairs(d.indices) do
+    indices = indices + 1
+  end
+  assert(indices == held, ("%d indices for %d sessions and handshakes"):format(indices, held))
+  assert(d.depth == 0 and next(d.out) == nil, "a callback is owed")
+  assert(d.sending.head == "" and d.sending.rest == "", "the packet last sent is kept")
+end
+
 --- Carries what is on the wire until nothing is, each datagram to the
 --- other side, from the endpoint "a:1" or "b:51820".
 local function pump(w: Wire)
@@ -102,6 +148,8 @@ local function pump(w: Wire)
       if f.from_a then w.b:receive(f.data, "a:1") else w.a:receive(f.data, "b:51820") end
     end
   end
+  sound(w.a)
+  sound(w.b)
 end
 
 --- Moves the clock to `at` and runs both devices' timers, pumping after.
@@ -132,7 +180,7 @@ end
 --- As [`advance`], with each datagram `latency` on its way.
 local function advance_slowly(w: Wire, by: integer, latency: integer)
   local target = w.clock[1]! + by
-  local arrivals: mut {integer} = {}
+  local arrivals = w.arrivals
   while true do
     while #arrivals < #w.flight do arrivals[#arrivals + 1] = w.clock[1]! + latency end
     local next_at = math.min(target, arrivals[1] or target, w.a:deadline() or target, w.b:deadline() or target)
@@ -163,6 +211,21 @@ local function test_two_initiations_that_cross_are_tried_again()
       assert(w.b:send(Packet.ip(B4, A4, UDP, "pong")))
       advance_slowly(w, 9 * SECOND, latency)
       assert(#w.at_a == 1 and #w.at_b == 1, ("at %d ms, seed %d"):format(latency_ms, seed))
+    end
+  end
+end
+
+--- Two sides that both send all the time, on a slow path: each packet given
+--- past REKEY_TIMEOUT may begin a handshake, so those would cross each time.
+local function test_initiations_that_cross_under_steady_traffic_end()
+  for _, latency_ms in ipairs({ 1, 40, 300 }) do
+    for seed = 1, 4 do
+      local w = wire(nil, nil, nil, 10 * seed)
+      for _ = 1, 800 do
+        assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and w.b:send(Packet.ip(B4, A4, UDP, "pong")))
+        advance_slowly(w, SECOND // 100, latency_ms * 1000000)
+      end
+      assert(#w.at_a > 0 and #w.at_b > 0, ("at %d ms, seed %d"):format(latency_ms, seed))
     end
   end
 end
@@ -289,8 +352,9 @@ local function test_a_replayed_transport_message_is_refused()
     if f.from_a and Noise.kind(f.data) == Noise.TRANSPORT then transport = f.data end
   end
   assert(#w.at_b == 1)
-  w.b:receive(transport!, "a:1")
+  w.b:receive(transport!, "a:9")
   assert(#w.at_b == 1 and w.b.counts.why == "a replayed transport message")
+  assert(w.b:peer(w.a_key.public.bytes)!.endpoint == "a:1", "a replay moved the peer")
 end
 
 local function test_a_packet_from_outside_the_peers_allowed_ips_is_dropped()
@@ -944,5 +1008,434 @@ local function test_what_is_staged_is_cut_out_and_outlives_a_session()
   assert(#w.at_b == 4 and #peer.staged == 0)
   for i = 1, 3 do
     assert(w.at_b[i + 1]!.packet == Packet.ip(A4, B4, UDP, tostring(i)))
+  end
+end
+
+--- How many datagrams of `kind` went from A, or from B, after the first `before`.
+local function since(w: Wire, before: integer, kind: integer, from_a: boolean): integer
+  local n = 0
+  for i = before + 1, #w.sent do
+    local f = w.sent[i]!
+    if f.from_a == from_a and Noise.kind(f.data) == kind then n = n + 1 end
+  end
+  return n
+end
+
+--- A session between A and B, begun by A `quiet` seconds ago, with nothing owed since.
+local function session(a_config?: Wireguard.PeerConfig, quiet?: integer): Wire
+  local w = wire(a_config)
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
+  pump(w)
+  if quiet ~= nil then advance(w, quiet * SECOND) end
+  return w
+end
+
+--- Data that draws no answer for KEEPALIVE_TIMEOUT + REKEY_TIMEOUT begins
+--- a handshake, the first packet's too, which waited for the session; an
+--- answer in that time, a keepalive as well, calls it off.
+local function test_data_that_draws_no_answer_begins_a_handshake()
+  for _, waited in ipairs({ true, false }) do
+    local w = session(nil, if waited then nil else 20 end)
+    w.drop = function(f: Flight): boolean return not f.from_a end
+    if not waited then assert(w.a:send(Packet.ip(A4, B4, UDP, "2"))) end
+    pump(w)
+    local before = #w.sent
+    advance(w, 14 * SECOND)
+    assert(since(w, before, Noise.INITIATION, true) == 0, "before its time")
+    advance(w, 2 * SECOND)
+    assert(since(w, before, Noise.INITIATION, true) == 1, "the peer is silent")
+  end
+  local answered = session(nil, 20)
+  assert(answered.a:send(Packet.ip(A4, B4, UDP, "2")))
+  pump(answered)
+  advance(answered, 100 * SECOND)
+  assert(kind_count(answered, Noise.INITIATION, true) == 1, "the peer's keepalive answered")
+end
+
+--- A keepalive that answers data is due once for what came before it, and
+--- once more where data came while it was; one packet sent meanwhile
+--- answers instead.
+local function test_keepalives_answer_what_came_and_no_more()
+  local w = session(nil, 20)
+  local before = #w.sent
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "2")))
+  pump(w)
+  advance(w, 5 * SECOND)
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "3")))
+  pump(w)
+  advance(w, 6 * SECOND)
+  assert(since(w, before, Noise.TRANSPORT, false) == 1, "one at 10 s")
+  advance(w, 10 * SECOND)
+  assert(since(w, before, Noise.TRANSPORT, false) == 2, "one more at 20 s, for what came at 5 s")
+  advance(w, 60 * SECOND)
+  assert(since(w, before, Noise.TRANSPORT, false) == 2, "nothing came since")
+  before = #w.sent
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "4")))
+  pump(w)
+  advance(w, 5 * SECOND)
+  assert(w.b:send(Packet.ip(B4, A4, UDP, "answer")))
+  pump(w)
+  advance(w, 7 * SECOND)
+  assert(since(w, before, Noise.TRANSPORT, false) == 1, "the answer went, so no keepalive")
+end
+
+--- A persistent keepalive is due its interval after the last message sent
+--- or received, not each interval, and draws no answer of its own.
+local function test_a_persistent_keepalive_waits_for_quiet()
+  for _, from_a in ipairs({ true, false }) do
+    local w = session({ keepalive_seconds = 25 }, 20)
+    -- A message now, so that the next is 25 s off, then one 20 s on.
+    assert(w.a:send(Packet.ip(A4, B4, UDP, "now")))
+    pump(w)
+    advance(w, 20 * SECOND)
+    local sent = if from_a then w.a:send(Packet.ip(A4, B4, UDP, "x")) else w.b:send(Packet.ip(B4, A4, UDP, "x")) end
+    assert(sent)
+    pump(w)
+    -- Past the keepalive that answers data, which A sends too.
+    if not from_a then advance(w, 10 * SECOND) end
+    local before = #w.sent
+    advance(w, (if from_a then 24 else 14 end) * SECOND)
+    assert(since(w, before, Noise.TRANSPORT, true) == 0, "it was not quiet for 25 s")
+    advance(w, 12 * SECOND)
+    assert(since(w, before, Noise.TRANSPORT, true) == 1, "it was quiet for 25 s")
+  end
+  local quiet = wire({ keepalive_seconds = 25 })
+  pump(quiet)
+  advance(quiet, 100 * SECOND)
+  assert(kind_count(quiet, Noise.INITIATION, true) == 1, "a keepalive wants no answer, so its silence begins nothing")
+  assert(kind_count(quiet, Noise.TRANSPORT, false) == 0)
+end
+
+--- Each session, not only the first, is renewed as data comes near its end.
+local function test_every_session_is_renewed_on_receiving_late_in_it()
+  local w = session()
+  for i = 2, 4 do
+    advance(w, 166 * SECOND)
+    assert(w.b:send(Packet.ip(B4, A4, UDP, "late")))
+    pump(w)
+    assert(kind_count(w, Noise.INITIATION, true) == i, "session " .. tostring(i))
+  end
+end
+
+--- What a handshake tried again and again counts is its own tries: the
+--- next that is lost has them all.
+local function test_a_handshake_tried_after_one_that_took_many_has_all_its_tries()
+  local w = wire()
+  local function lost(_f: Flight): boolean return true end
+  w.drop = lost
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
+  pump(w)
+  advance(w, 60 * SECOND)
+  w.drop = nil
+  advance(w, 10 * SECOND)
+  assert(#w.at_b == 1 and assert(w.a:peer(w.b_key.public.bytes)).established)
+  -- Past the session's time, then lost for good.
+  advance(w, 200 * SECOND)
+  w.drop = lost
+  local before = #w.sent
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "2")))
+  pump(w)
+  advance(w, 130 * SECOND)
+  assert(since(w, before, Noise.INITIATION, true) == 20, tostring(since(w, before, Noise.INITIATION, true)))
+  -- Given up on: what waited is dropped, and not sent under a session made later. One zeroing is due.
+  assert(#w.a.peers[w.b_key.public.bytes]!.staged == 0 and w.a:deadline() ~= nil)
+  w.drop = nil
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "3")))
+  pump(w)
+  advance(w, 10 * SECOND)
+  assert(#w.at_b == 2 and w.at_b[2]!.packet == Packet.ip(A4, B4, UDP, "3"))
+end
+
+--- A device that gave up on its first handshake forgets it in the end.
+local function test_a_first_handshake_given_up_on_is_forgotten()
+  local w = wire()
+  w.drop = function(_f: Flight): boolean return true end
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
+  pump(w)
+  advance(w, 130 * SECOND)
+  assert(next(w.a.indices) ~= nil and w.a:deadline() ~= nil)
+  advance(w, 540 * SECOND)
+  assert(next(w.a.indices) == nil and w.a:deadline() == nil)
+end
+
+--- What a peer's status counts is what went and came on the wire.
+local function test_status_counts_the_bytes_that_went_and_came()
+  local w = wire({ keepalive_seconds = 25 })
+  for i = 1, 5 do
+    assert(w.a:send(Packet.ip(A4, B4, UDP, ("x"):rep(100 * i))))
+    pump(w)
+    assert(w.b:send(Packet.ip(B4, A4, UDP, ("y"):rep(70 * i))))
+    pump(w)
+    advance(w, 60 * SECOND)
+  end
+  local from_a, from_b, a_messages, b_messages = 0, 0, 0, 0
+  for _, f in ipairs(w.sent) do
+    if f.from_a then
+      from_a, a_messages = from_a + #f.data, a_messages + 1
+    else
+      from_b, b_messages = from_b + #f.data, b_messages + 1
+    end
+  end
+  local a, b = assert(w.a:peer(w.b_key.public.bytes)), assert(w.b:peer(w.a_key.public.bytes))
+  assert(a.sent_bytes == from_a and b.received_bytes == from_a, ("%d of %d"):format(b.received_bytes, from_a))
+  assert(b.sent_bytes == from_b and a.received_bytes == from_b, ("%d of %d"):format(a.received_bytes, from_b))
+  assert(w.a.counts.received == b_messages and w.b.counts.received == a_messages)
+  assert(w.a.counts.sent == 5 and w.b.counts.sent == 5 and w.b.counts.dropped == 0)
+end
+
+--- A peer is answered where its last message that authenticates came from.
+local function test_a_peer_that_moves_is_followed()
+  local w = wire()
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
+  w.b:receive(table.remove(w.flight, 1)!.data, "a:7")
+  assert(#w.flight == 1 and w.flight[1]!.endpoint == "a:7")
+  w.a:receive(table.remove(w.flight, 1)!.data, "b:7")
+  assert(w.flight[1]!.endpoint == "b:7", "the response moved B")
+  w.b:receive(table.remove(w.flight, 1)!.data, "a:8")
+  assert(w.b:send(Packet.ip(B4, A4, UDP, "2")))
+  local answer = w.flight[#w.flight]!
+  assert(not answer.from_a and answer.endpoint == "a:8", "the first data moved A")
+  -- One that does not open moves nothing.
+  local forged = answer.data:sub(1, -2) .. string.char(answer.data:byte(-1)! ~ 1)
+  w.a:receive(forged, "elsewhere")
+  assert(w.a.counts.why == "a transport message that does not open")
+  assert(assert(w.a:peer(w.b_key.public.bytes)).endpoint == "b:7")
+end
+
+--- Each kind of message is refused for its size, for what does not
+--- authenticate, and where it answers nothing, and changes nothing.
+local function test_messages_that_fit_nothing_are_refused_by_name()
+  local w = wire()
+  local kept: mut {integer: string} = {}
+  w.drop = function(f: Flight): boolean
+    kept[assert(Noise.kind(f.data))] = kept[assert(Noise.kind(f.data))] or f.data
+    return false
+  end
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
+  pump(w)
+  local initiation, response, transport = kept[Noise.INITIATION]!, kept[Noise.RESPONSE]!, kept[Noise.TRANSPORT]!
+  local function told(d: Wireguard.Device, message: string, why: string)
+    local dropped, sent = d.counts.dropped, #w.sent
+    d:receive(message, "x")
+    assert(d.counts.dropped == dropped + 1 and d.counts.why == why, why .. ", told as " .. d.counts.why)
+    assert(#w.sent == sent, why .. " drew a message")
+    sound(d)
+  end
+  local function flipped(message: string, at: integer): string
+    return message:sub(1, at - 1) .. string.char(message:byte(at)! ~ 1) .. message:sub(at + 1)
+  end
+  told(w.b, initiation .. "x", "an initiation of the wrong size")
+  told(w.b, initiation:sub(1, -2), "an initiation of the wrong size")
+  told(w.b, flipped(initiation, 20), "a bad mac1")
+  told(w.a, response .. "x", "a response of the wrong size")
+  told(w.a, flipped(response, 20), "a bad mac1")
+  told(w.a, response, "a response to no handshake")
+  told(w.b, transport:sub(1, Noise.KEEPALIVE_SIZE - 1), "a transport message too short")
+  told(w.b, flipped(transport, 5), "a transport message to no session")
+  told(w.b, flipped(transport, #transport), "a transport message that does not open")
+  told(w.a, "\3\0\0\0" .. ("c"):rep(Noise.COOKIE_REPLY_SIZE - 5), "a cookie reply of the wrong size")
+  told(w.a, "\3\0\0\0" .. ("c"):rep(Noise.COOKIE_REPLY_SIZE - 4), "a cookie reply to nothing")
+  local index = w.a.peers[w.b_key.public.bytes]!.current!.local_index
+  told(w.a, "\3\0\0\0" .. string.pack("<I4", index) .. ("c"):rep(Noise.COOKIE_REPLY_SIZE - 8), "a cookie reply that does not open")
+  -- A transport message at the index of a handshake under way.
+  w.a:restarted(w.b_key.public.bytes)
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "2")))
+  local under_way = w.a.peers[w.b_key.public.bytes]!.local_index!
+  told(w.a, "\4\0\0\0" .. string.pack("<I4", under_way) .. ("t"):rep(40), "a transport message to no session")
+  -- What a peer seals that is no IP packet.
+  w.a.peers[w.b_key.public.bytes]!.doubted = nil
+  table.remove(w.flight, 1)
+  local peer = w.a.peers[w.b_key.public.bytes]!
+  peer.staged = { { head = "no packet", rest = "", first = 1, last = 0 } }
+  w.a:enter()
+  w.a:send_staged(peer)
+  w.a:leave()
+  w.b:receive(table.remove(w.flight, 1)!.data, "a:1")
+  assert(w.b.counts.why == "a packet from outside its peer's AllowedIPs, or malformed" and #w.at_b == 1)
+end
+
+--- Handshakes slower than the limit are no load, however many come; past
+--- it, a response wants a cookie too, and the secret behind cookies is
+--- drawn anew after COOKIE_REFRESH_TIME.
+local function test_load_is_counted_by_the_second()
+  local w = wire(nil, nil, 2)
+  for _ = 1, 5 do
+    w.a:restarted(w.b_key.public.bytes)
+    assert(w.a:send(Packet.ip(A4, B4, UDP, "x")))
+    pump(w)
+    advance(w, 2 * SECOND)
+  end
+  assert(#w.at_b == 5 and kind_count(w, Noise.COOKIE_REPLY, false) == 0)
+  local busy = wire(nil, nil, 1)
+  assert(busy.b:send(Packet.ip(B4, A4, UDP, "x")))
+  pump(busy)
+  assert(#busy.at_a == 0 and kind_count(busy, Noise.COOKIE_REPLY, false) == 1, "the response drew a cookie")
+  local secret = busy.b.cookie_secret
+  advance(busy, 100 * SECOND)
+  assert(#busy.at_a == 1 and secret ~= nil and busy.b.cookie_secret == secret)
+  busy.clock[1] = busy.clock[1]! + 100 * SECOND
+  assert(busy.b:send(Packet.ip(B4, A4, UDP, "y")))
+  pump(busy)
+  local later = busy.b.cookie_secret
+  assert(later ~= secret, "a secret past its time")
+  -- A cookie given late in the secret's time opens nothing after it.
+  local held = wire(nil, nil, 1)
+  assert(held.a:send(Packet.ip(A4, B4, UDP, "x")))
+  pump(held)
+  held.clock[1] = held.clock[1]! + 150 * SECOND
+  held.a.peers[held.b_key.public.bytes]!.cookie_set = held.clock[1]!
+  held.a:restarted(held.b_key.public.bytes)
+  assert(held.a:send(Packet.ip(A4, B4, UDP, "y")))
+  pump(held)
+  assert(#held.at_b == 0 and kind_count(held, Noise.COOKIE_REPLY, false) == 2, "a cookie of a secret past its time")
+end
+
+--- Two callbacks of one call that raise: the first error is the one told.
+local function test_the_first_of_two_callbacks_errors_is_raised()
+  local a_key, b_key = Key.generate("x25519"), Key.generate("x25519")
+  local sent, now = 0, 1000 * SECOND
+  local a = Wireguard.new({
+    secret = a_key, clock = function(): integer return now end, deliver = function(_p: string) end,
+    send = function(_d: string)
+      sent = sent + 1
+      error("send " .. tostring(sent), 0)
+    end,
+  })
+  local public = b_key.public.bytes
+  assert(a:set_peer(public, { allowed_ips = { "100.64.0.2/32" } }))
+  a:enter()
+  a:emit(a.peers[public]!, "one")
+  a:emit(a.peers[public]!, "two")
+  local ok, err = pcall(a.leave, a)
+  assert(not ok and sent == 2 and tostring(err):find("^send 1\n") ~= nil, tostring(err))
+end
+
+--- A closed device sends, takes and times nothing, and holds no key.
+local function test_a_closed_device_does_nothing()
+  local w = session({ keepalive_seconds = 25 })
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "held")))
+  local held = table.remove(w.flight, 1)!.data
+  assert(w.b:deadline() ~= nil)
+  w.b:close()
+  w.b:close()
+  local received, sent, count = w.b.counts.received, w.b.counts.sent, #w.sent
+  w.b:receive(held, "a:1")
+  assert(not w.b:send(Packet.ip(B4, A4, UDP, "x")))
+  w.clock[1] = w.clock[1]! + 1000 * SECOND
+  w.b:tick()
+  assert(w.b.counts.received == received and w.b.counts.sent == sent and #w.sent == count and #w.at_b == 1)
+  assert(w.b:deadline() == nil and next(w.b.indices) == nil)
+  assert(not assert(w.b:peer(w.a_key.public.bytes)).established)
+end
+
+--- A peer removed takes its sessions and its routes with it, also where it
+--- is added again with none, and what is kept of those removed is pruned.
+local function test_a_peer_removed_leaves_nothing_behind()
+  local w = session()
+  local a, c = w.a_key.public.bytes, Key.generate("x25519").public.bytes
+  assert(w.b:route(A4) == a and w.b:route("\100\64\0\9") == nil)
+  w.b:remove_peer(a)
+  w.b:remove_peer(a)
+  sound(w.b)
+  assert(next(w.b.indices) == nil and w.b:route(A4) == nil and next(w.b.forgotten) ~= nil)
+  assert(w.b:set_peer(a, {}))
+  assert(w.b:route(A4) == nil and not w.b:send(Packet.ip(B4, A4, UDP, "x")) and next(w.b.forgotten) == nil)
+  w.b:remove_peer(a)
+  w.clock[1] = w.clock[1]! + 541 * SECOND
+  assert(w.b:set_peer(c, {}))
+  w.b:remove_peer(c)
+  assert(next(w.b.forgotten) == nil, "past keeping")
+end
+
+--- A peer whose key is of low order, with which no secret can be agreed on,
+--- is sent nothing, and the device goes on.
+local function test_a_peer_of_low_order_is_sent_nothing()
+  local w = wire()
+  local zero = string.rep("\0", 32)
+  assert(w.a:set_peer(zero, { allowed_ips = { "100.64.0.5/32" } }))
+  assert(w.a:send(Packet.ip(A4, "\100\64\0\5", UDP, "x")))
+  assert(#w.flight == 0)
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "y")))
+  pump(w)
+  assert(#w.at_b == 1)
+end
+
+local function test_a_device_refuses_options_out_of_range()
+  local function raised(opts: Wireguard.Options): string
+    local ok, why = pcall(Wireguard.new, opts)
+    assert(not ok)
+    return tostring(why)
+  end
+  local function send(_d: string) end
+  local secret = Key.generate("x25519")
+  assert(raised({ secret = Key.generate("ed25519"), send = send, deliver = send }):find("the device's key is X25519", 1, true) ~= nil)
+  for _, mtu in ipairs({ 575, 65536 }) do
+    assert(raised({ secret = secret, mtu = mtu, send = send, deliver = send }):find("mtu is from 576 to 65535", 1, true) ~= nil)
+  end
+  for _, mtu in ipairs({ 576, 65535 }) do
+    assert(Wireguard.new({ secret = secret, mtu = mtu, send = send, deliver = send }).mtu == mtu)
+  end
+end
+
+--- Entries of the heap are dropped together, once they are most of it, so
+--- that arming a peer's timer costs the same however many peers there are;
+--- and what is left is a heap still.
+local function test_the_heap_is_rebuilt_seldom_and_stays_in_order()
+  local now = 1000 * SECOND
+  local d, keys = many_peers(function(): integer return now end, {}, {})
+  local draw = Rand.new(11)
+  local rebuilt, last = 0, d.wakes
+  for step = 1, 4000 do
+    local peer = d.peers[keys[draw:int(1, #keys)]!]!
+    if draw:int(1, 3) == 1 then peer.timers["zero_key_material"] = nil end
+    d:arm(peer, "zero_key_material", now + draw:int(1, 1000) * SECOND)
+    if d.wakes ~= last then rebuilt, last = rebuilt + 1, d.wakes end
+    if step % 10 == 0 then
+      assert(d:deadline() == first_timer(d), "step " .. tostring(step))
+    end
+  end
+  assert(rebuilt > 1 and rebuilt < 4000 // 50, tostring(rebuilt) .. " rebuilds")
+end
+
+--- Whatever is lost, however long either side is quiet, and whichever is
+--- told that the other restarted or forgets it, both devices stay sound,
+--- and packets pass both ways once the wire carries them again.
+local function test_packets_pass_again_after_any_trouble()
+  for seed = 1, 60 do
+    local draw = Rand.new(seed)
+    local w = wire(if seed % 3 == 0 then { keepalive_seconds = 25 } else nil end, { endpoint = "a:1" }, nil, 10 * seed)
+    local loss = draw:int(0, 3) * 25
+    w.drop = function(_f: Flight): boolean return draw:int(0, 99) < loss end
+    for _ = 1, 40 do
+      local what = draw:int(1, 12)
+      if what <= 5 then
+        assert(w.a:send(Packet.ip(A4, B4, UDP, "a")))
+      elseif what <= 9 then
+        assert(w.b:send(Packet.ip(B4, A4, UDP, "b")))
+      elseif what == 10 then
+        w.a:restarted(w.b_key.public.bytes)
+      elseif what == 11 then
+        w.b:restarted(w.a_key.public.bytes)
+      else
+        w.b:remove_peer(w.a_key.public.bytes)
+        assert(w.b:set_peer(w.a_key.public.bytes, { allowed_ips = { "100.64.0.1/32" }, endpoint = "a:1" }))
+      end
+      if draw:int(1, 3) > 1 then pump(w) end
+      advance(w, draw:int(0, if draw:int(1, 4) == 1 then 300 else 12 end) * SECOND)
+    end
+    w.drop = nil
+    local there, back = #w.at_b, #w.at_a
+    -- WireGuard finds a session the peer lost only after 15 s without an answer.
+    for _ = 1, 25 do
+      assert(w.a:send(Packet.ip(A4, B4, UDP, "after")) and w.b:send(Packet.ip(B4, A4, UDP, "after")))
+      pump(w)
+      advance(w, SECOND)
+    end
+    assert(#w.at_b > there + 3 and #w.at_a > back + 3, ("seed %d: %d there, %d back"):format(seed, #w.at_b - there, #w.at_a - back))
+    advance(w, 1000 * SECOND)
+    if seed % 3 ~= 0 then
+      assert(next(w.a.indices) == nil and next(w.b.indices) == nil, "no key outlives its time")
+      assert(w.a:deadline() == nil and w.b:deadline() == nil)
+    end
   end
 end
