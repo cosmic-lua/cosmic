@@ -64,12 +64,12 @@ local record Server
     --- [`Stream.read_all`] reads it whole, for the common case; it
     --- holds at most `limits.body_bytes`, or what
     --- [`Server.ServeSpec.body_limit`] gives its route. A read past that fails, and
-    --- the server sends 413 in place of the handler's reply, but for a
-    --- reply that is a 413 itself (so a handler may simply `assert` the
-    --- read, or word the refusal); a chunked body
-    --- malformed fails the same way, and gets 400. The failure's `code`
-    --- is that status ([`Failure.coded`]); a read that waited too long
-    --- fails with kind "timeout". A body the handler
+    --- the server sends 413 in place of the handler's reply; a chunked
+    --- body malformed fails the same way, and gets 400. The failure's
+    --- `code` is that status ([`Failure.coded`]). A read that waited too
+    --- long fails with kind "timeout", and gets 408. So a handler may
+    --- simply `assert` the read; a reply of its own that has the same
+    --- status is sent as it is. A body the handler
     --- leaves unread is read and dropped after its reply, the
     --- connection closed instead where it fails. Closing it does
     --- nothing more than end the handler's reads.
@@ -1185,16 +1185,20 @@ local function closing_reply(s: Serving, link: Link, head: wire.Head, where: str
   local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
   if done == nil then return false end
   local out = done.out
-  if done.reply.upgrade ~= nil then
-    report(s, "http: " .. where .. ": a request whose body is refused cannot be upgraded")
-    return false
-  end
   -- Closed where the send is killed or raises, as well as where it ends: a second close does nothing.
   local _dropping <close> = Defer.new(function() drop_body(done.reply) end)
+  if done.reply.upgrade ~= nil or done.reply.until_gone == true then
+    report(s, "http: " .. where .. ": a request whose body is refused gets no upgrade, and no reply that lasts until the client goes")
+    return false
+  end
   out.close, out.version = true, head.version
   link.conn:set_timeout(s.timeout_ns)
   local sending, sent = xpcall(send_reply, traced, link, out)
-  if not sending then report(s, "http: " .. where .. ": the reply's body: " .. tostring(sent)) end
+  if not sending then
+    report(s, "http: " .. where .. ": the reply's body: " .. tostring(sent))
+  elseif sent.body_failure ~= "" then
+    report(s, "http: " .. where .. ": the reply's body: " .. sent.body_failure)
+  end
   return true
 end
 

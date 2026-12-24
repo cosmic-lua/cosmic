@@ -600,7 +600,7 @@ function Router.lookup(router: Types.Router, method: string, segments: {string},
       return Router.lookup(mount_router, method, segments, trailing, hit.at)
     end
     return { kind = "match", route = mount.info, params = {}, handler = assert(mount.handler),
-      mount_path = mount.prefix }
+      miss = router.miss, mount_path = mount.prefix }
   end
   local methods = assert(hit.methods)
   local terminal = methods.by_method[method]
@@ -629,7 +629,7 @@ function Router.lookup(router: Types.Router, method: string, segments: {string},
     end
   end
   return { kind = "match", route = terminal.info, params = params, handler = terminal.handler,
-    mount_path = router.mount_path }
+    miss = router.miss, mount_path = router.mount_path }
 end
 
 --- The outcome of `OPTIONS *`, which names no resource: 204 with every

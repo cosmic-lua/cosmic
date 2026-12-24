@@ -3,13 +3,17 @@
 
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
+local Csrf = require("cosmic.web.csrf")
 local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local Input = require("cosmic.web.input")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Response = require("cosmic.web.response")
+local Secret = require("cosmic.web.secret")
 local Server = require("cosmic.http.server")
+local Session = require("cosmic.web.session")
+local SessionCookie = require("cosmic.web.session.cookie")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
@@ -620,6 +624,34 @@ local function test_a_body_over_the_limit_gets_the_apps_own_413()
     assert(reply.headers["connection"] == "close")
   end)
   assert(not ran and #seen == 1 and seen[1] == "/small/1 413 413", seen[1])
+end
+
+--- The app's 413 goes through the middleware of the mount that holds the route, as its 404 and 405 do, and a form past the
+--- limit is a 413 too behind the CSRF check, which cannot read its token.
+local function test_a_413_passes_a_mounts_middleware_and_the_csrf_check()
+  local function marks(inner: Web.Handler): Web.Handler
+    return function(req: Web.Request): Web.Response
+      local reply = inner(req)
+      return Web.text("", { status = reply.status, headers = { ["X-Mount"] = req.mount_path } })
+    end
+  end
+  local up = Web.post("/up", function(_: Web.Request): Web.Response return Web.text("") end, { body_limit = 10 })
+  local mounted = Web.app{ routes = { Web.mount("/api", { up }, { middleware = { marks } }) } }
+  local checked = Web.app{ routes = { up }, middleware = {
+    Session.middleware{ store = SessionCookie.store{ keys = { Secret.generate() } } }, Csrf.middleware{ origin_check = false } } }
+  local function reply_to(app: Web.App, path: string, length: integer, more: string): Web.TestResponse
+    local got: Web.TestResponse? = nil
+    Web.with_server(app, function(client: Web.LoopbackClient)
+      got = assert(client:raw("POST " .. path .. " HTTP/1.1\r\nHost: x\r\n" .. more .. "Content-Length: " .. tostring(length) ..
+          "\r\n\r\n" .. ("a"):rep(if length > 10 then 0 else length end)))
+    end)
+    return assert(got)
+  end
+  local over = reply_to(mounted, "/api/up", 11, "")
+  assert(over.status == 413 and over.headers["x-mount"] == "/api", tostring(over.status))
+  assert(reply_to(checked, "/up", 10, "").status == 403)
+  assert(reply_to(checked, "/up", 11, "").status == 413)
+  assert(reply_to(checked, "/up", 11, "X-CSRF-Token: x\r\n").status == 403, "a token that is wrong, whatever the body")
 end
 
 --- What the typed route of the test below takes.

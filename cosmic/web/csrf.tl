@@ -351,6 +351,11 @@ function Csrf.middleware(opts?: Csrf.Options): Types.Middleware
         -- With no secret nothing can match: the body is not read.
         local sent = if secret ~= nil then token_of(req) else nil end
         if secret == nil or sent == nil or not valid(secret, sent) then reason = "token" end
+        local unread = req.raw.body_refused
+        if reason ~= nil and unread ~= nil and req.headers["x-csrf-token"] == nil then
+          -- The form that may hold the token is over the limit, and was not read: that is what to tell the visitor.
+          return Response.abort(413, (unread.message:gsub("^http: ", "")))
+        end
       end
       if reason == nil then return inner(req) end
       assert(req.app.spec.sink):line(("csrf: refused %s %s (%s) Origin: %s"):format(

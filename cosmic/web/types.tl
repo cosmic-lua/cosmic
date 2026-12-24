@@ -127,6 +127,9 @@ local record Types
     --- around it for a match, the terminal inside the middleware of the
     --- innermost mount entered for any other kind.
     handler: Handler
+    --- For a match, the handler that answers in its place where no route
+    --- may run ("too_large"): what `handler` is for any other kind.
+    miss?: Handler
     --- The prefix of the innermost mount entered; "" at the top.
     mount_path: string
   end
