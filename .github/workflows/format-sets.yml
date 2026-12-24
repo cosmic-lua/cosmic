@@ -1,0 +1,42 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "format-sets",
+
+  # By hand alone: whole public test sets of XML, tar and zip, read by cosmic
+  # and by Python (test/format_sets/run.tl). It fails where the two differ and
+  # test/format_sets/differs.tl does not list it. The sets are held to their
+  # digests. This job holds no secret, no token that writes and no cache that
+  # another job reads.
+  "on": {workflow_dispatch: {}},
+
+  permissions: {contents: "read"},
+
+  concurrency: {
+    group: "format-sets-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    compare: {
+      "runs-on": "ubuntu-24.04",
+      # The tool is built from nothing: about ten minutes.
+      "timeout-minutes": 40,
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        {
+          name: "boot the tool",
+          run: "bin/zig build boot",
+        },
+        # On the runner's own python3.
+        {
+          name: "compare the readers",
+          run: "bin/cosmic test/format_sets/run.tl",
+        },
+      ],
+    },
+  },
+}
