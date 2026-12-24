@@ -20,7 +20,8 @@
 #
 # The `tree-` steps run eval/tree with `cosmic agent` on two commits of main, EVAL_OLD and EVAL_NEW: EVAL_TASKS,
 # and of EVAL_REPS the part EVAL_PART (K/N). The round is EVAL_JOBS such jobs, which make EVAL_PAIRS pairs of tasks, and
-# spends at most EVAL_USD: each job has a share of its own, and what one leaves goes to no other. EVAL_RUNNER claude has Claude Code work in the second arm. Its runs
+# spends at most EVAL_USD: each job has a share of its own, and what one leaves goes to no other. EVAL_RUNNER claude has Claude Code work in the second arm, and
+# EVAL_EFFORT, where it is not empty, is that arm's effort. Its runs
 # last longer than an access token, so eval/signer.tl signs their requests in.
 # `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together.
 set -eu
@@ -197,6 +198,10 @@ tree-prepare)
     ;;
   *) refuse "runner is agent or claude" ;;
   esac
+  case $EVAL_EFFORT in
+  "" | low | medium | high | xhigh | max) ;;
+  *) refuse "effort is low, medium, high, xhigh or max, or empty" ;;
+  esac
   # The round does not name this store: its runs are to compile what they change.
   mkdir -p -m 0700 "$RUNNER_TEMP/build-cache"
   export COSMIC_BUILD_CACHE="$RUNNER_TEMP/build-cache/cache.db"
@@ -206,9 +211,10 @@ tree-prepare)
 tree-round)
   export PATH=/usr/local/bin:/usr/bin:/bin
   status=0
-  # Each agent's own default for Haiku, said so that the round notes it.
+  # Each agent's own default for Haiku unless one is given, said so that the round notes it.
   effort=low
   [ "$EVAL_RUNNER" = agent ] || effort=medium
+  effort=${EVAL_EFFORT:-$effort}
   tree --runner "new=$EVAL_RUNNER" --effort old=low --effort "new=$effort" --model haiku --run-usd "$RUN_USD" --round-usd "$(share)" --timeout 1200 || status=$?
   # 1 is a crash's too, which leaves no report.
   if [ "$status" -gt 1 ] || ! [ -s "$EVAL_DIR/tree/report.md" ]; then

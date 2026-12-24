@@ -616,7 +616,8 @@ having spent `--run-usd` with either agent, as nobody says what the request that
 
 On GitHub, agent-eval.yml runs such a round for `cosmic agent` with Haiku on two commits of main (`old`, `new`). With
 `runner` claude, Claude Code works in `new`, which may be the same commit. Each agent has its own default effort for
-Haiku: low for `cosmic agent`, medium for Claude Code. Both commits must hold #6391, the last of the tasks to land.
+Haiku: low for `cosmic agent`, medium for Claude Code. `effort` gives `new` another one, so with one commit it compares
+two efforts. Both commits must hold #6391, the last of the tasks to land.
 
 The round is 8 jobs of two tasks. The two slowest tasks rebuild cosmic in each run, so `--part` shares their reps among
 five of the jobs. `usd` is the most that the whole round may spend: each job has a share by its reps, so give more than you
