@@ -12,6 +12,26 @@ local function limiter(fake: Fake, limit: integer, window_ns: integer, max_keys?
     now_ns = function(): integer return fake.now end }
 end
 
+--- The key an app behind a trusted proxy gets for a client at `address`.
+local function keyed(address: string): string
+  local app = Web.app{
+    trusted_proxy = { "loopback" },
+    routes = { Web.get("/", function(req: Web.Request): Web.Response
+      return Web.text(Attempts.client_key(req))
+    end) },
+  }
+  return Web.test_client(app):get("/", { headers = { ["X-Forwarded-For"] = address } }):text()
+end
+
+local function test_an_ipv6_client_is_keyed_by_its_64()
+  assert(keyed("2001:db8:1:2::1") == "2001:db8:1:2::/64", keyed("2001:db8:1:2::1"))
+  assert(keyed("2001:db8:1:2:ffff:ffff:ffff:ffff") == "2001:db8:1:2::/64")
+  assert(keyed("2001:db8:1:3::1") == "2001:db8:1:3::/64")
+  assert(keyed("192.0.2.7") == "192.0.2.7")
+  assert(keyed("::ffff:192.0.2.7") == "192.0.2.7")
+  assert(keyed("::1") == "::1")
+end
+
 local function test_a_key_is_refused_after_limit_failures_until_the_oldest_ages_out()
   local fake: Fake = { now = 1000 }
   local l = limiter(fake, 3, 100)

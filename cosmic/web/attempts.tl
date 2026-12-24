@@ -7,7 +7,7 @@
 ---     local login = Attempts.limiter{ limit = 5, window_ns = Clock.minutes(5) }
 ---
 ---     -- in the handler, after reading the form:
----     local key = req.client and req.client.host or "-"
+---     local key = Attempts.client_key(req)
 ---     local wait_ns = login:wait_ns(key)
 ---     if wait_ns > 0 then return Attempts.too_many(wait_ns) end
 ---     if not good_password(form) then
@@ -22,9 +22,11 @@
 ---   addresses it has, but anyone can lock everyone out by failing
 ---   `limit` times a window. It fits an app with a few known users and a
 ---   second way in.
---- - **The client's address** (`req.client.host`) locks out the guesser
----   alone, but one with many addresses gets `limit` tries from each
----   (an IPv6 host often holds a whole /64). Behind a proxy every request
+--- - **The client's address** ([`Attempts.client_key`]) locks out the
+---   guesser alone, but one with many addresses gets `limit` tries from
+---   each. An IPv6 client counts by its /64, which one host commonly
+---   holds whole, so `req.client.host` is no key: it gives such a host
+---   `limit` tries from each of its addresses. Behind a proxy every request
 ---   comes from the proxy's address, one key for everyone, unless the app's
 ---   `trusted_proxy` names the proxy, whose `X-Forwarded-For` then gives
 ---   the client.
@@ -56,6 +58,7 @@
 --- @public
 
 local Clock = require("cosmic.clock")
+local Ip = require("internal.cosmic.ip")
 local Response = require("cosmic.web.response")
 local Types = require("cosmic.web.types")
 
@@ -384,6 +387,29 @@ function Attempts.tally(opts: Attempts.TallyOptions): Attempts.Tally
     last = math.mininteger, windows = {}, size = 0,
   }
   return made
+end
+
+--- The key of `req`'s client, for a limit by client address: an IPv6
+--- address by its /64 ("2001:db8:1:2::/64"), an IPv4-mapped one as its
+--- IPv4 address, a loopback or other address as it is written, and "-"
+--- for a request with no client. The address is `req.client`'s, which
+--- honors the app's `trusted_proxy`.
+---
+---     local wait_ns = login:wait_ns(Attempts.client_key(req))
+--- @param req Types.Request The request
+--- @return string The key
+function Attempts.client_key(req: Types.Request): string
+  local client = req.client
+  if client == nil then return "-" end
+  local bytes = Ip.address(client.host)
+  if bytes == nil or Ip.loopback(client.host) then return client.host end
+  bytes = Ip.unmapped(bytes)
+  if #bytes == 4 then return Ip.text(bytes) end
+  local prefix: mut {integer} = {}
+  for i = 1, 16 do
+    prefix[i] = if i <= 8 then bytes[i]! else 0 end
+  end
+  return Ip.ipv6_text(prefix) .. "/64"
 end
 
 --- A `Retry-After` value for a wait of `wait_ns`: whole seconds, rounded
