@@ -1243,8 +1243,9 @@ function Policy.foreign(repo: Git.Repo): string?
   local here, _ = sys.realpath(root)
   local gitdir, _ = sys.realpath(repo.gitdir)
   local common, _ = sys.realpath(repo.commondir)
-  if here == nil or gitdir == nil or common == nil then
-    return repo.gitdir .. " cannot be resolved"
+  -- [`Git.open`] gives both by their real names: another now means that one was changed since.
+  if here == nil or gitdir == nil or common == nil or gitdir ~= repo.gitdir or common ~= repo.commondir then
+    return repo.gitdir .. " was moved or replaced: try again"
   end
   local plain = gitdir == here .. "/.git"
   if plain and common ~= gitdir then
@@ -1262,10 +1263,15 @@ function Policy.foreign(repo: Git.Repo): string?
           root .. ": run git worktree repair in " .. root
       end
     else
+      -- git reads one of the values here, which [`Git.open`] has held to the worktree.
       local config, _ = Git.config_paths({ gitdir .. "/config", gitdir .. "/config.worktree" })
-      local tree = if config ~= nil then config.worktrees[#config.worktrees] else nil end
-      local back, _ = sys.realpath(whole_from(gitdir, tree or ""))
-      if tree == nil or back ~= here then
+      local trees: {string} = if config ~= nil then config.worktrees else {} end
+      local named = false
+      for _, tree in ipairs(trees) do
+        local back, _ = sys.realpath(whole_from(gitdir, tree))
+        if back == here then named = true end
+      end
+      if not named then
         return dotgit .. " names " .. gitdir .. ", whose core.worktree does not name " .. root ..
           ": where it is this directory's repository, run git config core.worktree " .. root .. " there"
       end
@@ -1865,7 +1871,7 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
   -- that names one.
   local dotgit = reached(session.work) .. "/.git"
   local own: mut {string: boolean} = {}
-  local repo, _ = Git.open(session.work)
+  local repo, _ = Git.open(session.work, { plain = true })
   if repo ~= nil and repo.worktree .. "/.git" == dotgit and Policy.foreign(repo) == nil then
     own[dotgit], own[reached(repo.gitdir)], own[reached(repo.commondir)] = true, true, true
   end

@@ -7891,6 +7891,9 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
     top = named:gsub("/+$", "")
   end
   if top == "" then top = "/" end
+  -- By its real name, so that a link swapped later on the way there does not change which repository this is.
+  local real_gitdir, _ = Fs.absolute(gitdir)
+  if real_gitdir ~= nil then gitdir = real_gitdir end
   local index_file = gitdir .. "/index"
   local given_index = if plain then nil else Env.get("GIT_INDEX_FILE") end
   if given_index ~= nil and given_index ~= "" then
@@ -7907,12 +7910,11 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
     if real ~= nil then commondir = real end
   end
   local config: Config = {}
-  local real_gitdir, _ = Fs.absolute(gitdir)
   local head_text, _ = Fs.read(gitdir .. "/HEAD")
   local branch: string? = if head_text ~= nil then head_text:match("^ref: refs/heads/(%S+)") else nil end
   local included: IncludeCount = { files = 0 }
   local function source(file: string): ConfigSource
-    return { file = file, gitdir = real_gitdir or gitdir, branch = branch, depth = 0, included = included }
+    return { file = file, gitdir = gitdir, branch = branch, depth = 0, included = included }
   end
   for _, file in ipairs(user_config_files()) do
     local text, _ = Fs.read(file)
@@ -7962,7 +7964,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   local config_tree = config_get(repo_config, "core.worktree")
   if config_tree ~= nil and not env_tree and
       (common_text == nil or config_bool(repo_config, "extensions.worktreeconfig", false)) then
-    local named, _ = sys.realpath(from_dir(real_gitdir or gitdir, config_tree))
+    local named, _ = sys.realpath(from_dir(gitdir, config_tree))
     local real_top, _ = sys.realpath(top)
     if named == nil or named ~= real_top then
       return refuse("core.worktree is " .. config_tree .. ", not " .. top, commondir)

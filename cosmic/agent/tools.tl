@@ -409,7 +409,7 @@ end
 --- The repository around the working directory, for a call the agent's own process serves: refused where it is not that
 --- directory's own ([`Policy.foreign`]).
 local function own_repository(context: Tools.Context, name: string): (Git.Repo) | (nil, Failure)
-  local repo, why = Git.open(context.cwd)
+  local repo, why = Git.open(context.cwd, { plain = true })
   if repo == nil then return nil, why end
   local foreign = Policy.foreign(repo)
   if foreign ~= nil then

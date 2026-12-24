@@ -507,6 +507,15 @@ local function test_the_agent_writes_a_directorys_own_repository()
   refused(apart, "core.worktree does not name")
   assert(Fs.write(apart .. "/.git", "gitdir: x /.\n"))
   refused(apart, "which the commands run here may change")
+  -- What a link on the way to it leads to is settled when the repository is opened.
+  local module = assert(Fs.absolute(scratch()))
+  repository(module, "[core]\n\tworktree = " .. apart .. "\n")
+  assert(Fs.symlink(module, apart .. "/l"))
+  assert(Fs.write(apart .. "/.git", "gitdir: l\n"))
+  local opened = assert(Git.open(apart))
+  assert(Fs.remove(apart .. "/l"))
+  assert(Fs.symlink(plain .. "/.git", apart .. "/l"))
+  assert(Policy.foreign(opened) == nil and opened.gitdir == module and opened.commondir == module)
   -- A linked worktree's gitdir names it back.
   local gitdir = other .. "/.git/worktrees/wt"
   assert(Fs.mkdirs(gitdir))
