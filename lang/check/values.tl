@@ -165,7 +165,7 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
   end
   local tail = alt.tail
   if tail ~= nil then
-    return tail.tag == "invalid" and tail or ctx.store:optional(tail) -- checked: and_ternary
+    return if tail.tag == "invalid" then tail else ctx.store:optional(tail) end
   end
   report(ctx, "no_value", node, subject(ctx, node) .. " answers nothing, so it has no value here",
     "use the call as a statement, or call a function that answers a value")

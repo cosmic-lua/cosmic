@@ -880,7 +880,8 @@ local function test_an_encode_failure_says_where()
     "a key that is not a word is quoted")
   assert(encode_failure({ ['q"\1'] = print }) == 'json: cannot encode a function at pointer "/q\\"\\u0001"',
     "its quotes escaped and its unprintable bytes shown as ?")
-  assert(encode_failure({ x = { 1, nil, 3 } }) == -- checked: array_of_optional
+  local holed: {integer: integer} = { [1] = 1, [3] = 3 }
+  assert(encode_failure({ x = holed }) ==
       "json: cannot encode an array with a hole (index 2 is nil) at pointer \"/x\"", "a table's own failure names the table")
   assert(encode_failure({ x = { ["\xff"] = 1 } }) == "json: cannot encode a key that is not UTF-8 at pointer \"/x\"",
     "a bad key is the object's")

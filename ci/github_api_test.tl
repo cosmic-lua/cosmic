@@ -1,7 +1,8 @@
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
-local Http = require("cosmic.http")
+local type Http = require("cosmic.http")
 local Shape = require("cosmic.shape")
 local TestSupport = require("ci.test_support")
 
@@ -14,19 +15,11 @@ local CREATED <const> = Shape.record_of("Created")
 local record Tally
   mut value: integer
 end
-local record Flag
-  mut value: boolean
-end
 
 --- A release the API is asked to make.
 local record NewRelease
   tag_name: string
   draft: boolean
-end
-
---- What a download hook was given.
-local record Captured
-  mut options?: Http.Options
 end
 
 -- The live client's transport runs over [`cosmic.http`]'s `script`, whose
@@ -40,8 +33,7 @@ local reply <const> = TestSupport.reply
 --- The live client over a plain-HTTP API (a script cannot finish a TLS
 --- handshake), `script` replying to its calls in order; `sent` collects
 --- what each `send` wrote.
-local function live(script: {{string}}, env?: {string:string},
-                    download?: function(url: string, path: string, opts?: Http.Options): (true) | (false, Failure)): GithubApi.Client, {string}
+local function live(script: {{string}}, env?: {string:string}): GithubApi.Client, {string}
   local sent: mut {string} = {}
   local given: mut {string:string} = {}
   for name, value in pairs(env or {}) do
@@ -49,7 +41,7 @@ local function live(script: {{string}}, env?: {string:string},
   end
   if given["GH_TOKEN"] == nil then given["GH_TOKEN"] = token end
   if given["GITHUB_API_URL"] == nil then given["GITHUB_API_URL"] = "http://api.test/" end
-  local client, why = GithubApi.live(given, { script = script, download = download,
+  local client, why = GithubApi.live(given, { script = script,
     sent = function(text: string) sent[#sent + 1] = text end })
   assert(client ~= nil, why)
   return client, sent
@@ -134,73 +126,35 @@ local function test_a_body_is_sent_whole_with_its_content_type()
   assert(not assert(sent[1]):find("Expect:", 1, true), sent[1])
 end
 
---- A download asks the API with the token, takes its redirect by hand and
---- fetches the redirect's URL, which [`Http.download`] is handed without
---- one.
-local function test_a_download_fetches_the_redirect_without_the_token(tmp: string)
+--- What an asset's download hands [`Http.download`] where it goes well: the
+--- asset's own address, the token and the ask for bytes.
+local function test_a_download_asks_for_an_assets_bytes(tmp: string)
+  local client, sent = live({})
   local urls: mut {string} = {}
-  local captured: Captured = {}
-  local client, sent = live({ { reply("302 Found", "Location: https://blob.test/signed?sig=abc\r\n") }, {} }, nil,
-    function(url: string, path: string, opts?: Http.Options): (true) | (false, Failure)
-      urls[#urls + 1] = url
-      captured.options = opts
-      assert(Fs.write(path, "zip bytes"))
-      return true
-    end)
-  local ok, why = GithubApi.download(client, "repos/o/r/actions/artifacts/7/zip", tmp .. "/a.zip")
+  client.download = function(url: string, path: string, opts: Http.DownloadOptions): (true) | (nil, Failure)
+    urls[#urls + 1] = url
+    local headers: mut {string: string} = {}
+    for name, value in pairs(opts.headers or {}) do
+      headers[name:lower()] = value
+    end
+    assert(headers["accept"] == "application/octet-stream" and headers["authorization"] == "Bearer " .. token)
+    assert(opts.timeout_ns == Clock.seconds(300))
+    -- GitHub's hosts may offer no hybrid ML-KEM key exchange, so the download takes a classical one too.
+    assert(opts.classical == true, "the download does not allow a classical key exchange")
+    if #urls == 2 then
+      return nil, Failure.coded("https://blob.test/signed?sig=abc: HTTP 403", 403)
+    end
+    assert(Fs.write(path, "asset bytes"))
+    return true
+  end
+  local ok, why = GithubApi.download(client, "o/r", 5, "cosmic", tmp .. "/a")
   assert(ok, why)
-  has(assert(sent[1]), "GET /repos/o/r/actions/artifacts/7/zip HTTP/1.1\r\n")
-  has(assert(sent[1]), "Authorization: Bearer " .. token)
-  assert(#urls == 1 and urls[1] == "https://blob.test/signed?sig=abc", table.concat(urls, " "))
-  assert(assert(Fs.read(tmp .. "/a.zip")) == "zip bytes")
-  local options = assert(captured.options)
-  for name in pairs(options.headers or {}) do
-    assert(name:lower() ~= "authorization", "the token went to the redirect's host")
-  end
-  local protocols = options.redirect_protocols
-  assert(protocols ~= nil and #protocols == 1 and protocols[1] == "https", "a redirect may leave https")
-  assert(options.follow ~= false and (options.max_redirects or 0) <= 3)
-end
-
-local function test_a_download_refuses_a_location_that_is_not_https(tmp: string)
-  local fetched: Flag = { value = false }
-  local client = live({
-    { reply("302 Found", "Location: http://blob.test/x\r\n") },
-    { reply("302 Found", "Location: /relative\r\n") },
-    { reply("302 Found", "") },
-    { reply("200 OK", "", "inline") },
-  }, nil, function(_url: string, _path: string, _opts?: Http.Options): (true) | (false, Failure)
-    fetched.value = true
-    return false, Failure.new("no network in this test")
-  end)
-  for i = 1, 4 do
-    local ok, why = GithubApi.download(client, "repos/o/r/z" .. tostring(i), tmp .. "/z")
-    assert(not ok and why:find("GET repos/o/r/z" .. tostring(i) .. ": ", 1, true) == 1, tostring(why))
-  end
-  assert(not fetched.value, "a URL was fetched")
-  assert(assert(Fs.status(tmp .. "/z")).exists ~= true)
-end
-
-local function test_a_download_reports_the_apis_refusal_and_the_fetchs_failure(tmp: string)
-  local client = live({ { reply("404 Not Found", "", '{"message":"Not Found"}') },
-    { reply("410 Gone", "", '{"message":"Artifact has expired"}') } })
-  local ok, why = GithubApi.download(client, "repos/o/r/artifacts/1/zip", tmp .. "/z")
-  assert(not ok and why == "GET repos/o/r/artifacts/1/zip: HTTP 404: Not Found", why)
-  ok, why = GithubApi.download(client, "repos/o/r/artifacts/2/zip", tmp .. "/z")
-  assert(not ok and why == "GET repos/o/r/artifacts/2/zip: HTTP 410: Artifact has expired", why)
-  local classical: boolean? = nil
-  local failing = assert(GithubApi.live({ GH_TOKEN = token, GITHUB_API_URL = "http://api.test" },
-    { script = { { reply("302 Found", "Location: https://blob.test/signed?sig=abc\r\n") },
-      { reply("403 Forbidden", "", "expired") } },
-      download = function(_url: string, _path: string, opts?: Http.Options): (true) | (false, Failure)
-        if opts ~= nil then classical = opts.classical end
-        return false, Failure.coded("https://blob.test/signed?sig=abc: HTTP 403", 403)
-      end }))
-  ok, why = GithubApi.download(failing, "repos/o/r/artifacts/3/zip", tmp .. "/z")
+  assert(urls[1] == "http://api.test/repos/o/r/releases/assets/5", urls[1])
+  assert(assert(Fs.read(tmp .. "/a")) == "asset bytes")
+  ok, why = GithubApi.download(client, "o/r", 6, "cosmic", tmp .. "/b")
   -- The signed URL stays out of the message.
-  assert(not ok and why == "GET repos/o/r/artifacts/3/zip: HTTP 403", why)
-  -- GitHub's hosts may offer no hybrid ML-KEM key exchange, so the download takes a classical one too.
-  assert(classical == true, "the download does not allow a classical key exchange")
+  assert(not ok and why == "github: GET /repos/o/r/releases/assets/6 (cosmic): HTTP 403", why)
+  assert(#sent == 0)
 end
 
 --- Origins compare by scheme, host and port, a default port being the
@@ -222,15 +176,13 @@ local function test_origins_are_compared_by_scheme_host_and_port()
   assert(#sent == 2)
 end
 
---- A request, a download's included, is refused where the client's base is
+--- A request is refused where the client's base is
 --- not the origin its token belongs to.
-local function test_a_client_whose_base_is_another_origin_sends_nothing(tmp: string)
-  local client, sent = live({ { reply("200 OK", "", "{}") } })
-  client.base = "http://other.test"
+local function test_a_client_whose_base_is_another_origin_sends_nothing()
+  local made, sent = live({ { reply("200 OK", "", "{}") } })
+  local client: GithubApi.Client = { send = made.send, base = "http://other.test", token = "" }
   local body, why = GithubApi.get(client, "repos/o/r")
   assert(body == nil and why:find("refusing to send the token", 1, true) ~= nil, tostring(why))
-  local ok, trouble = GithubApi.download(client, "repos/o/r/zip", tmp .. "/z")
-  assert(not ok and trouble:find("refusing to send the token", 1, true) ~= nil, tostring(trouble))
   assert(#sent == 0)
 end
 
@@ -272,168 +224,52 @@ local function test_an_object_is_the_decoded_answer_or_why_not()
   assert(refused_text == nil and why:find("GET repos/o/r/releases/1: no JSON object", 1, true) == 1, why)
 end
 
-local function test_a_download_asks_for_the_bytes_where_told_to(tmp: string)
-  local client, sent = live({ { reply("302 Found", "Location: https://blob.test/signed\r\n") }, {} }, nil,
-    function(_url: string, path: string, _opts?: Http.Options): (true) | (false, Failure)
-      assert(Fs.write(path, "asset bytes"))
-      return true
-    end)
-  local ok, why = GithubApi.download(client, "repos/o/r/releases/assets/5", tmp .. "/a", "application/octet-stream")
-  assert(ok, why)
-  has(assert(sent[1]), "GET /repos/o/r/releases/assets/5 HTTP/1.1\r\n")
-  has(assert(sent[1]), "\r\nAccept: application/octet-stream\r\n")
-  assert(not assert(sent[1]):find("vnd.github", 1, true), sent[1])
-  assert(assert(Fs.read(tmp .. "/a")) == "asset bytes")
+--- What one upload sent.
+local record Upload
+  url: string
+  options: Http.RequestOptions
 end
 
---- A client made by hand without an upload origin refuses an upload
---- before it sends anything.
-local function test_a_client_without_an_upload_origin_uploads_nothing()
-  local sent: Tally = { value = 0 }
-  local client: GithubApi.Client = { base = "http://api.test",
-    fetch = function(_url: string, _path: string): boolean, string return false, "no download" end,
-    send = function(_request: GithubApi.Request): GithubApi.Reply?, string
-      sent.value = sent.value + 1
-      return { status = 201, headers = {}, body = "" }, ""
-    end }
-  local ok, why = GithubApi.upload(client, "http://api.test/repos/o/r/releases/1/assets{?name}", "x", "b")
-  assert(not ok and why:find("no upload origin", 1, true) ~= nil, why)
-  assert(sent.value == 0)
-end
-
-local function test_the_upload_origin_follows_the_api()
-  local function uploads(url: string): string, string
-    local client = assert(GithubApi.live({ GH_TOKEN = token, GITHUB_API_URL = url }))
-    return assert(client.upload_origin), assert(client.upload_path)
+--- An upload goes to the API's upload host, by the release's id, with the
+--- token, the bytes and the type.
+local function test_an_upload_sends_the_bytes_to_the_upload_host()
+  for api, uploads in pairs({ ["https://api.github.com"] = "https://uploads.github.com",
+      ["https://ghe.test/api/v3"] = "https://ghe.test/api/uploads" }) do
+    local client = live({}, { GITHUB_API_URL = api })
+    local made: mut {Upload} = {}
+    client.request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+      assert(method == "POST")
+      made[#made + 1] = { url = url, options = opts }
+      return { status = 201, headers = {}, body = '{"id":1,"name":"a b","state":"uploaded"}' }
+    end
+    local ok, why = GithubApi.upload(client, "o/r", 5, "a b", "\0\1binary\255")
+    assert(ok, why)
+    assert(GithubApi.upload(client, "o/r", 5, "source.json", "{}", "application/json"))
+    local first, second = assert(made[1]), assert(made[2])
+    assert(first.url == uploads .. "/repos/o/r/releases/5/assets?name=a%20b", first.url)
+    assert(first.options.body == "\0\1binary\255" and first.options.timeout_ns == Clock.seconds(600))
+    local headers = first.options.headers or {}
+    assert(headers["Authorization"] == "Bearer " .. token)
+    assert(headers["Content-Type"] == "application/octet-stream")
+    assert((second.options.headers or {})["Content-Type"] == "application/json")
   end
-  local origin, path = uploads("https://api.github.com")
-  assert(origin == "https://uploads.github.com:443" and path == "", origin .. path)
-  origin, path = uploads("https://api.octo.ghe.com/")
-  assert(origin == "https://uploads.octo.ghe.com:443" and path == "", origin .. path)
-  -- An Enterprise Server serves its uploads itself.
-  origin, path = uploads("https://ghe.test/api/v3")
-  assert(origin == "https://ghe.test:443" and path == "/api/uploads", origin .. path)
-  origin, path = uploads("http://api.test:8080")
-  assert(origin == "http://uploads.test:8080" and path == "", origin .. path)
-end
-
-local release_assets <const> = "http://uploads.test/repos/o/r/releases/5/assets"
-
-local function test_an_upload_sends_the_bytes_to_the_upload_origin_with_the_token()
-  local client, sent = live({ { reply("201 Created", "", '{"id":1,"name":"a b","state":"uploaded"}') } })
-  -- The size of a real asset: the script holds its reply until the
-  -- request is whole, so the body is sent and recorded on every leg,
-  -- macOS's small socket buffer too.
-  local bytes = "\0\1binary\255" .. string.rep("x", 3 * 1024 * 1024)
-  local ok, why = GithubApi.upload(client, release_assets .. "{?name,label}", "a b", bytes)
-  assert(ok, why)
-  assert(#sent == 1)
-  has(assert(sent[1]), "POST /repos/o/r/releases/5/assets?name=a%20b HTTP/1.1\r\n")
-  has(assert(sent[1]), "\r\nHost: uploads.test\r\n")
-  has(assert(sent[1]), "\r\nAuthorization: Bearer " .. token .. "\r\n")
-  has(assert(sent[1]), "\r\nContent-Type: application/octet-stream\r\n")
-  has(assert(sent[1]), "\r\nContent-Length: " .. tostring(#bytes) .. "\r\n")
-  has(assert(sent[1]), "\r\n\r\n" .. bytes)
-  assert(not assert(sent[1]):find("Expect:", 1, true), "an Expect header was sent")
-end
-
-local function test_an_upload_goes_to_no_other_origin_or_path()
-  local client, sent = live({})
-  for _, url in ipairs({ "http://api.test/repos/o/r/releases/5/assets",
-      "http://other.test/repos/o/r/releases/5/assets",
-      "https://uploads.test/repos/o/r/releases/5/assets",
-      "http://uploads.test:8080/repos/o/r/releases/5/assets",
-      "http://uploads.test.evil.test/repos/o/r/releases/5/assets",
-      "http://u:p@uploads.test/repos/o/r/releases/5/assets",
-      "http://uploads.test@evil.test/repos/o/r/releases/5/assets",
-      release_assets .. "?name=x", release_assets .. "#x",
-      "http://uploads.test/repos/o/r/releases/x/assets",
-      "http://uploads.test/api/uploads/repos/o/r/releases/5/assets",
-      "http://uploads.test/repos/o/r/releases/5/assets/6",
-      "http://uploads.test/repos/../r/releases/5/assets",
-      "http://uploads.test/repos/o/%2E%2e/releases/5/assets",
-      "http://uploads.test/repos/./r/releases/5/assets",
-      "http://uploads.test/x/repos/o/r/releases/5/assets", "not a url", "" }) do
-    local ok, why = GithubApi.upload(client, url, "cosmic", "bytes")
-    assert(not ok and why:find("upload", 1, true) ~= nil, url .. ": " .. tostring(why))
-  end
-  local ok, why = GithubApi.upload(client, release_assets, "", "bytes")
-  assert(not ok and why:find("no asset name", 1, true) ~= nil, tostring(why))
-  assert(#sent == 0, "something was sent")
-end
-
---- An Enterprise Server's uploads are under /api/uploads on its own host.
-local function test_an_enterprise_servers_upload_path_is_its_own()
-  local client, sent = live({ { reply("201 Created", "", "{}") } },
-    { GITHUB_API_URL = "http://ghe.test/api/v3" })
-  local ok, why = GithubApi.upload(client, "http://ghe.test/api/uploads/repos/o/r/releases/5/assets{?name}",
-    "cosmic", "b")
-  assert(ok, why)
-  has(assert(sent[1]), "POST /api/uploads/repos/o/r/releases/5/assets?name=cosmic HTTP/1.1\r\n")
-  ok = GithubApi.upload(client, "http://ghe.test/repos/o/r/releases/5/assets", "cosmic", "b")
-  assert(not ok)
-  assert(#sent == 1)
 end
 
 local function test_an_upload_fails_naming_githubs_refusal()
-  local client = live({
-    { reply("422 Unprocessable Entity", "", '{"message":"Validation Failed","errors":[{"code":"already_exists"}]}') },
-    { reply("500 Internal Server Error", "", "oops") },
-    { reply("302 Found", "Location: http://elsewhere.test/\r\n") } })
-  local ok, why = GithubApi.upload(client, release_assets, "cosmic", "b")
-  assert(not ok and why == "POST /repos/o/r/releases/5/assets (cosmic): HTTP 422: Validation Failed " ..
-      "(the release holds an asset of that name)", why)
-  ok, why = GithubApi.upload(client, release_assets, "cosmic", "b")
-  assert(not ok and why == "POST /repos/o/r/releases/5/assets (cosmic): HTTP 500", why)
-  ok, why = GithubApi.upload(client, release_assets, "cosmic", "b")
-  assert(not ok and why:find("HTTP 302", 1, true) ~= nil, why)
-  ok, why = GithubApi.upload(client, release_assets, "cosmic", "b")
-  assert(not ok and why:find("POST /repos/o/r/releases/5/assets (cosmic): ", 1, true) == 1, why)
-end
-
---- The upload origin takes the token only for an upload: a request to it
---- that is not one, and a page's next link to it, never do.
-local function test_the_upload_origin_takes_the_token_for_uploads_alone()
-  local client, sent = live({})
-  local answered, why = client.send({ method = "GET", url = release_assets, headers = {} })
-  assert(answered == nil and why:find("refusing to send the token", 1, true) ~= nil, tostring(why))
-  answered, why = client.send({ method = "POST", url = "http://other.test/x", headers = {},
-    upload = true })
-  assert(answered == nil and why:find("refusing to send the token", 1, true) ~= nil, tostring(why))
-  assert(#sent == 0)
-end
-
-local function test_the_upload_origin_takes_the_token_only_for_a_release_s_assets()
-  local client, sent = live({})
-  for _, path in ipairs({ "/", "/repos/o/r/releases", "/repos/o/r/contents/x",
-      "/repos/o/../releases/5/assets" }) do
-    local answered, why = client.send({ method = "POST", url = "http://uploads.test" .. path,
-      headers = {}, body = "b", upload = true })
-    assert(answered == nil and why:find("refusing to send the token", 1, true) ~= nil, path .. ": " .. tostring(why))
+  local client = live({})
+  local status = 422
+  client.request = function(_method: string, _url: string, _opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    return { status = status, headers = {},
+      body = '{"message":"Validation Failed","errors":[{"code":"already_exists"}]}' }
   end
-  assert(#sent == 0)
-end
-
-local function test_an_upload_sets_the_type_it_is_given()
-  local client, sent = live({ { reply("201 Created", "", "{}") } })
-  assert(GithubApi.upload(client, release_assets, "source.json", "{}", "application/json"))
-  has(assert(sent[1]), "\r\nContent-Type: application/json\r\n")
-  assert(not assert(sent[1]):find("octet-stream", 1, true), sent[1])
-end
-
---- Asked for as bytes, the API may respond with them, not a redirect.
-local function test_a_download_takes_the_bytes_when_the_api_answers_with_them(tmp: string)
-  local client, sent = live({ { reply("200 OK", "Content-Type: application/octet-stream\r\n", "\0asset\255") } })
-  local ok, why = GithubApi.download(client, "repos/o/r/releases/assets/5", tmp .. "/a",
-    "application/octet-stream")
-  assert(ok, why)
-  has(assert(sent[1]), "\r\nAccept: application/octet-stream\r\n")
-  assert(assert(Fs.read(tmp .. "/a")) == "\0asset\255")
-  -- Without that ask a 200 is no file.
-  client = live({ { reply("200 OK", "", "x") } })
-  ok, why = GithubApi.download(client, "repos/o/r/z", tmp .. "/b")
-  assert(not ok and why:find("no redirect to a file", 1, true) ~= nil, tostring(why))
-  assert(assert(Fs.status(tmp .. "/b")).exists ~= true)
+  local ok, why = GithubApi.upload(client, "o/r", 5, "cosmic", "b")
+  assert(not ok)
+  has(why, "the release holds an asset named cosmic")
+  has(why, "status 422")
+  status = 500
+  ok, why = GithubApi.upload(client, "o/r", 5, "cosmic", "b")
+  assert(not ok)
+  has(why, "status 500")
 end
 
 --- A client whose `send` returns each page after `cost_ns` of a clock
@@ -451,10 +287,7 @@ local function stepped(pages: integer, cost_ns: integer): GithubApi.Client, {int
     end
     return { status = 200, headers = head, body = "[]" }, ""
   end
-  return { send = send, fetch = function(_url: string, _path: string): boolean, string
-    return false, "no download"
-  end,
-    base = "http://api.test",
+  return { send = send, token = "", base = "http://api.test",
     now_ns = function(): integer return clock.value end }, timeouts
 end
 

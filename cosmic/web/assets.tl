@@ -221,6 +221,40 @@ local record Seen
   asset: Assets.Asset
 end
 
+--- The most bytes of files that [`Held`] keeps in `recent`, and so in
+--- `older`: any one file fits.
+local MAX_HELD_BYTES <const> = 32 * 1024 * 1024
+--- What a file counts for beside its bytes.
+local HELD_OVERHEAD <const> = 1024
+
+--- The files every directory source has read, by real path and the path
+--- asked for, bounded by their bytes. A file used moves to `recent`; when
+--- that is full it becomes `older`, and what `older` held is dropped, so
+--- the files used least lately go first.
+local record Held
+  mut recent: mut {string:Seen}
+  mut recent_bytes: integer
+  mut older: mut {string:Seen}
+end
+local held_files: Held = { recent = {}, recent_bytes = 0, older = {} }
+
+--- Keeps `seen` under `key` as the file used last.
+local function hold(key: string, seen: Seen)
+  local before = held_files.recent[key]
+  if before == seen then return end
+  local cost = seen.asset.size + #key + HELD_OVERHEAD
+  if before ~= nil then
+    held_files.recent_bytes = held_files.recent_bytes - (before.asset.size + #key + HELD_OVERHEAD)
+    held_files.recent[key] = nil
+  end
+  if held_files.recent_bytes + cost > MAX_HELD_BYTES then
+    held_files.older, held_files.recent, held_files.recent_bytes = held_files.recent, {}, 0
+  end
+  held_files.older[key] = nil
+  held_files.recent[key] = seen
+  held_files.recent_bytes = held_files.recent_bytes + cost
+end
+
 --- Whether a component of `path` starts with ".", once the code points
 --- HFS+ ignores in a name (U+200C-200F, U+202A-202E, U+206A-206F,
 --- U+FEFF) are dropped: HFS+ opens "\u{200c}.env" as ".env".
@@ -237,7 +271,11 @@ end
 --- component starting with ".") excepted, re-reading a file
 --- when its size or modification time changed: for development, where
 --- the files are edited while the program runs. A request costs a
---- stat call, a real-path check and, after an edit, a read.
+--- stat call, a real-path check and, after an edit, a read. The files read
+--- last are kept in memory, at most 64 MiB of them for all the directory
+--- sources of the process; one no longer kept is read again when asked for.
+--- A file replaced by one of the same size and time is not seen to have
+--- changed while it is kept, by a new source either.
 ---
 --- A link inside `root` is followed only where the file's real path is
 --- under `root`'s and none of its components below `root` is hidden:
@@ -249,7 +287,6 @@ function Assets.directory(root: string): Assets.Source
   if not root is string or root == "" then
     error("web: assets: directory: root is not a path", 2)
   end
-  local seen: mut {string:Seen} = {}
   return {
     get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
       local why = path_refusal(path)
@@ -269,15 +306,18 @@ function Assets.directory(root: string): Assets.Source
       if st == nil then return miss(path, tostring(st_why)) end
       if st.kind ~= "file" then return miss(path, "not a file") end
       if st.size > MAX_BYTES then return miss(path, "past the 16 MiB limit") end
-      local before = seen[path]
+      -- The name asked for gives the asset its path and type; no path holds a NUL.
+      local key = real .. "\0" .. path
+      local before = held_files.recent[key] or held_files.older[key]
       if before ~= nil and before.size == st.size and before.mtime == st.mtime and
           before.mtime_ns == st.mtime_ns then
+        hold(key, before)
         return before.asset
       end
       local data, read_why = Fs.read(real)
       if data == nil then return miss(path, tostring(read_why)) end
       local asset = make(path, data, { mtime = st.mtime })
-      seen[path] = { mtime = st.mtime, mtime_ns = st.mtime_ns, size = st.size, asset = asset }
+      hold(key, { mtime = st.mtime, mtime_ns = st.mtime_ns, size = st.size, asset = asset })
       return asset
     end,
     paths = function(_self: Assets.Source): {string}

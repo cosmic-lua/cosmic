@@ -120,8 +120,8 @@ local function test_isolate_file_gives_a_root_of_only_what_is_granted(tmp: strin
   assert(host.code == 1 and host.said:find("not there", 1, true) ~= nil, host.said)
   -- A grant read-only is not written.
   local blind = ChildPolicy.under(at.probe, policy, at.work, { "create", "ro/new", "x" })
-  assert(blind.code == 1 and (blind.said:find("denied", 1, true) or -- checked: or_mix
-    blind.said:find("Read-only", 1, true)), blind.said)
+  assert(blind.code == 1 and (blind.said:find("denied", 1, true) ~= nil or
+    blind.said:find("Read-only", 1, true) ~= nil), blind.said)
   -- The directories the grants stand in exist, to reach them, and are
   -- not themselves granted: Landlock refuses listing one.
   local listed = ChildPolicy.under(at.probe, policy, at.work, { "ls", "/tmp" })
