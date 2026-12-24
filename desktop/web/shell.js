@@ -85,7 +85,7 @@ export class Shell {
         const last = i === stages.length - 1, parts = [];
         if (stage.from !== undefined) input = await this.read(stage.from);
         const quiet = !last || stage.to !== undefined;
-        const io = {input, draws: !quiet, out: data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (quiet) parts.push(bytes); else this.terminal.print(bytes); },
+        const io = {input, draws: quiet ? undefined : this.terminal.cells(), out: data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (quiet) parts.push(bytes); else this.terminal.print(bytes); },
           err: (data, kind = 'bad') => this.terminal.print(typeof data === 'string' ? encoder.encode(data) : data, kind)};
         try { status = stage.words.length ? await this.command(stage.words, io) ?? 0 : 0; } catch (error) { io.err(`${stage.words[0]}: ${error.message}\n`); status = 1; }
         if (this.stopped) return 130;

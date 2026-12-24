@@ -31,10 +31,10 @@ export class Terminal {
     // A picture's escape may come in parts: what has begun waits for its end.
     const begun = /\x1b(_[^\x1b]*\x1b?)?$/.exec(all)?.index ?? all.length;
     this.held[kind] = all.length - begun > 65536 ? '' : all.slice(begun);
-    for (const [i, part] of all.slice(0, begun).split(/\x1b_([^\x1b]*)\x1b\\/).entries()) if (i % 2) this.picture(part, kind); else this.words(part, kind);
+    for (const [i, part] of all.slice(0, begun).split(/\x1b_([^\x1b]*)\x1b\\/).entries()) if (i % 2) this.picture(part, kind); else this.plain(part, kind);
     this.down();
   }
-  words(part, kind) {
+  plain(part, kind) {
     const text = part.replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
     if (!text) return;
     // A line with no end is the prompt of what comes next.
@@ -109,6 +109,11 @@ export class Terminal {
     const {input} = this, at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
     const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/^-/, './-').replace(/[^\w.\/@%+=:,\u0080-\uffff-]|\s/g, '\\$&')).join(' ') + ' ';
     input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus();
+  }
+  /** How many columns and rows show: a letter of the font is 0.6 of its size wide. */
+  cells() {
+    const {clientWidth, clientHeight} = this.node, size = parseFloat(getComputedStyle(this.node).fontSize);
+    return {columns: Math.max(1, Math.floor((clientWidth - 32) / (size * .6))), rows: Math.max(1, Math.floor((clientHeight - 29) / (size * 1.4)))};
   }
   down() { this.node.scrollTop = this.node.scrollHeight; }
   clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; }

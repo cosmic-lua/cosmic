@@ -9,20 +9,21 @@ const SVG='<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><scrip
  const give=(kind,at,files,text)=>p.evaluate(([kind,at,files,text])=>{const d=new DataTransfer();for(const [name,body] of files)d.items.add(new File([Uint8Array.from(atob(body),c=>c.charCodeAt(0))],name));if(text)d.setData('text/plain',text);
   const on=[...document.querySelectorAll(at)].at(-1);const e=kind==='paste'?new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}):new DragEvent(kind,{dataTransfer:d,bubbles:true,cancelable:true});return !on.dispatchEvent(e)},[kind,at,files.map(([n,b])=>[n,Buffer.from(b).toString('base64')]),text]);
  const heads=()=>p.evaluate(()=>[...document.querySelectorAll('.window h2')].map(h=>h.textContent)), names=()=>p.evaluate(async()=>(await tab.cosmic('files')).files.map(f=>f.path).filter(n=>!n.startsWith('.')));
- const line=()=>p.locator('.live input').last().inputValue(), soon=(f,...a)=>p.waitForFunction(f,...a,{timeout:15000}), close=async n=>{for(const w of await p.locator('.window').all())if((await w.locator('h2').innerText()).startsWith(n))await w.locator('.close').click()};
+ const line=()=>p.locator('.live input').last().inputValue(), soon=(f,...a)=>p.waitForFunction(f,...a,{timeout:15000}), close=n=>p.evaluate(n=>{for(const w of document.querySelectorAll('.window'))if(w.querySelector('h2').textContent.startsWith(n))w.querySelector('.close').click()},n);
+ const kept=async n=>{for(let i=0;!(await names()).includes(n);i++){assert(i<100,n+' was not kept');await p.waitForTimeout(100)}};
  const pic=png(640,400);
  assert(await give('dragover','#desk',[['grad.png',pic]]));assert(await p.evaluate(()=>document.body.classList.contains('drag')));
  assert(await give('drop','#desk',[['grad.png',pic]]));await soon(()=>document.querySelector('.picture')?.naturalWidth===640);
  assert((await heads()).some(h=>h==='grad.png  640 × 400'),await heads());assert(!await p.evaluate(()=>document.body.classList.contains('drag')));await p.screenshot({path:'/tmp/w/i1.png'});
  // The same name again, a paste, and names that would hide a file or leave the directory.
- await give('paste','.live input',[['grad.png',pic]]);await soon(async()=>(await tab.cosmic('files')).files.some(f=>f.path==='grad-2.png'));
- await give('drop','#desk',[['.bashrc','x'],['../.root/x','y'],['notes.txt','hello']]);await soon(async()=>(await tab.cosmic('files')).files.some(f=>f.path==='notes.txt'));
+ await give('paste','.live input',[['grad.png',pic]]);await kept('grad-2.png');
+ await give('drop','#desk',[['.bashrc','x'],['../.root/x','y'],['notes.txt','hello']]);await kept('notes.txt');
  console.log(await names());assert(!(await p.evaluate(async()=>(await tab.cosmic('files')).files.map(f=>f.path))).some(n=>/^\.(bash|\.)/.test(n)));
  await close('grad');await close('Files');
  // A line that is begun takes the name; text beside a picture is text.
  await p.locator('.live input').last().fill('cosmic image ');await give('drop','.term',[['a b(1).png',png(100,300)]]);await soon(()=>[...document.querySelectorAll('.live input')].at(-1).value.includes('1'));
  assert.equal(await line(),'cosmic image a\\ b\\(1\\).png ');assert(!await give('paste','.live input',[['image.png',pic]],'cells'));
- await p.keyboard.press('Enter');await t.idle();await t.run('cosmic image grad.png');await t.run('cosmic image grad.png | cat');
+ await p.keyboard.press('Enter');await p.waitForTimeout(200);await t.idle();console.log(await t.text());await t.run('cosmic image grad.png');await t.run('cosmic image grad.png | cat');
  const shown=await p.evaluate(()=>[...document.querySelectorAll('.term img')].map(i=>[i.naturalWidth,i.naturalHeight,Math.round(i.getBoundingClientRect().width),Math.round(i.getBoundingClientRect().height)]));console.log(shown);assert.equal(shown.length,2);await p.screenshot({path:'/tmp/w/i2.png'});
  // A program prints pictures by the module, in parts that come apart.
  await p.evaluate(()=>tab.cosmic('write',{path:'p.tl',body:btoa(`local Image = require("cosmic.image")\nlocal Fs = require("cosmic.fs")\nlocal text = assert(Image.text({ width = 64, height = 64, rgba = string.rep("\\0\\128\\255\\255", 4096) }))\nfor i = 1, #text, 7 do\n  local _, _ = Fs.stdout:write(text:sub(i, i + 6))\nend\nprint("after")`)}));
