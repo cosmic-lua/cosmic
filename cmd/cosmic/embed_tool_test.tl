@@ -224,7 +224,8 @@ end
 
 --- What a program's modules require of the standard library is in, whole: no `imports` row names a module that is not,
 --- through a `pcall(require, ...)` of the project's too. So are the programs a policy's network relay starts by their
---- names, which no module requires.
+--- names, which no module requires, and what the core asks for. One with a module that requires [`cosmic.store`], which
+--- reads modules by name, carries every module.
 local function test_a_program_carries_the_library_it_requires(tmp: string)
   write_project(tmp)
   assert(Fs.mkdirs(tmp .. "/cmd/runs"))
@@ -237,14 +238,23 @@ local function test_a_program_carries_the_library_it_requires(tmp: string)
     local missing = rows_of(path, "SELECT requires FROM imports EXCEPT SELECT path FROM modules")
     assert(#missing == 0, main .. " lacks " .. (if #missing > 0 then missing[1]:text(1) else "" end))
   end
-  for _, name in ipairs({ "cosmic.mdns", "internal.cosmic.relay_main", "internal.cosmic.relay_credential_main" }) do
-    assert(#rows_of(path, "SELECT 1 FROM modules WHERE path = " .. Sqlite.literal(name)) == 1, name .. " is not in")
+  local function carried(name: string): boolean
+    return #rows_of(path, "SELECT 1 FROM modules WHERE path = " .. Sqlite.literal(name)) == 1
   end
+  for _, name in ipairs({ "cosmic.mdns", "internal.cosmic.relay_main", "internal.cosmic.relay_credential_main",
+      "cosmic.errors", "cosmic.removed" }) do
+    assert(carried(name), name .. " is not in")
+  end
+  assert(not carried("cosmic.web"), "a module nothing requires is in")
+
+  assert(Fs.write(tmp .. "/greet.tl", (greet_source:gsub("^", 'local _store = require("cosmic.store")\n', 1))))
+  assert(embed.tree(tmp, true))
+  assert(Fs.write(path, (assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.hello.main")))))
+  assert(carried("cosmic.web"), "a program that may read a module by its name lacks it")
 end
 
 --- A module of the standard library that another names in a string alone, and so may start by it, is known here:
---- where it is started, [`embed.database`] must be told of it (internal/build/embed.tl's `started_by_name`), or a
---- built program lacks it.
+--- where it is started, internal/build/library_by_name.tl must name it, or a built program lacks it.
 local function test_each_library_module_named_by_a_string_is_known()
   local known: {string: string} = {
     ["cosmic.child.hold internal.cosmic.relay_credential_main"] = "started",

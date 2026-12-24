@@ -56,6 +56,7 @@ local bind = require("internal.build.bind")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")
 local LibraryNames = require("internal.cosmic.library_names")
+local LibraryByName = require("internal.build.library_by_name")
 
 local record embed
   --- What [`embed.tree`] tells of a build beyond the programs it wrote.
@@ -430,35 +431,25 @@ local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle, names: {s
   return true, ""
 end
 
---- A module of the standard library that `by`, another, starts as a program of its own by its name: `by` cannot require
---- it, so no `imports` row holds the edge, and a program that carries `by` carries `module` too.
-local record StartedByName
-  by: string
-  module: string
-end
-
-local started_by_name: {StartedByName} = {
-  { by = "cosmic.child.hold", module = "internal.cosmic.relay_main" },
-  { by = "cosmic.child.hold", module = "internal.cosmic.relay_credential_main" },
-}
-
 --- The statements that leave in a program's database, once it holds its project's modules and every `imports` row, only
---- the modules of the standard library those require, directly or not, with their rows of `imports`, `decl_imports` and
---- `catalog`. The parser refuses a computed name, so what a program loads is among them ([`embed.database`]), with
---- [`started_by_name`] and [`cosmic.errors`], which the core asks of any program (core/main.c). The declarations,
---- which are small and which `imports` does not name, all stay.
+--- the modules of the standard library those require, directly or not, and those reached by name
+--- ([`internal.build.library_by_name`]), with their rows of `imports`, `decl_imports` and `catalog`. The parser refuses
+--- a computed name, so what a program loads is among them ([`embed.database`]). A program with a module of its project
+--- that requires [`cosmic.store`] may read any module by name, and keeps them all. The declarations, which are small and
+--- which `imports` does not name, all stay.
 local function keep_required_library(): {string}
-  local started: mut {string} = {}
-  for index, one in ipairs(started_by_name) do
-    started[index] = "(" .. Sqlite.literal(one.by) .. ", " .. Sqlite.literal(one.module) .. ")"
+  local asked: mut {string} = {}
+  for index, name in ipairs(LibraryByName.ASKED) do
+    asked[index] = "(" .. Sqlite.literal(name) .. ")"
   end
   return {
     "CREATE TEMP TABLE unrequired (path TEXT PRIMARY KEY) WITHOUT ROWID",
-    "WITH RECURSIVE started(path, requires) AS (VALUES " .. table.concat(started, ", ") .. "), " ..
-      "required(path) AS (SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") ..
-      " UNION SELECT 'cosmic.errors'" ..
+    "WITH RECURSIVE required(path) AS (VALUES " .. table.concat(asked, ", ") ..
+      " UNION SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") ..
+      " OR EXISTS (SELECT 1 FROM main.imports WHERE requires = 'cosmic.store' AND NOT " ..
+      LibraryNames.where("imports.path") .. ")" ..
       " UNION SELECT i.requires FROM main.imports i JOIN required r ON i.path = r.path" ..
-      " UNION SELECT s.requires FROM started s JOIN required r ON s.path = r.path) " ..
+      " UNION SELECT " .. Sqlite.literal(LibraryByName.RELAY) .. " FROM required WHERE path = 'cosmic.child') " ..
       "INSERT INTO temp.unrequired SELECT path FROM main.modules WHERE path NOT IN (SELECT path FROM required)",
     "DELETE FROM main.modules WHERE path IN (SELECT path FROM temp.unrequired)",
     "DELETE FROM main.imports WHERE path IN (SELECT path FROM temp.unrequired)",
@@ -468,14 +459,15 @@ local function keep_required_library(): {string}
   }
 end
 
---- A table every program carries whole or by a fixed choice of rows, and how they are read.
+--- A table a program's database begins with, whole or by a fixed choice of rows, and how they are read.
 local record CommonTable
   name: string
   columns: {string}
   select: string
 end
 
---- The tables beside the library's own that a program carries whatever its project holds.
+--- The tables beside the library's own that a program's database begins with, whatever its project holds. All stay
+--- whole but `catalog` ([`keep_required_library`]).
 local common_tables: {CommonTable} = {
   -- The time zones [`cosmic.time`] falls back on where the host has
   -- none of its own.
@@ -506,8 +498,8 @@ local common_tables: {CommonTable} = {
     select = "SELECT kind, name, value FROM ca_revoked ORDER BY rowid" },
 }
 
---- Copies into `out` the rows of `binary`, the running program's database, that a program carries whatever its project
---- holds: the standard library (`names` of [`library_names`]) and [`common_tables`]. False and why where a table
+--- Copies into `out` the rows of `binary`, the running program's database, that a program's database begins
+--- with, whatever its project holds: the standard library (`names` of [`library_names`]) and [`common_tables`]. False and why where a table
 --- cannot be copied.
 local function copy_common(binary: Sqlite.Handle, out: Sqlite.Handle, names: {string}): boolean, string
   local copied, copy_trouble = copy_library(binary, out, names)
@@ -535,7 +527,7 @@ local function program_identity(): string?
     tostring(file.mtime_ns), tostring(file.ctime), tostring(file.ctime_ns) }, " ")
 end
 
---- A database at `building` that holds the rows of `binary` every program carries ([`copy_common`]), and no others yet.
+--- A database at `building` that holds the rows of `binary` every program begins with ([`copy_common`]), and no others yet.
 --- They are kept at `keeping` as the database file they make, under a first line that names the running program
 --- ([`program_identity`]) and digests that file. A build that finds it as it was kept begins from a copy; any other
 --- file there, one cut short or altered too, is written again. Nil and why where the database cannot be made.
@@ -798,11 +790,16 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
         return nil, Failure.new(tostring(failure))
       end
     end
-    -- The browser-side files [`cosmic.web`] serves under /_web/, only for a program that carries
-    -- [`cosmic.web.htmx`], as [`Store.seal`] carries them.
+    -- The browser-side files [`cosmic.web`] serves under /_web/, only for a program whose closure requires
+    -- [`cosmic.web.htmx`], as [`Store.seal`] carries them: the edges, the project's and the standard library's,
+    -- every one now in `imports`, from each project module it carries (main, those under its own `cmd/<name>/`
+    -- and the pages it names).
     -- A binary written before `web_assets` existed has no such table:
     -- the program then carries none, and cosmic.web.htmx says to rebuild.
-    local wants_web, wants_trouble = out:rows("SELECT 1 FROM main.modules WHERE path = 'cosmic.web.htmx'")
+    local wants_web, wants_trouble = out:rows(
+      "WITH RECURSIVE reached(path) AS (SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") .. " " ..
+        "UNION SELECT i.requires FROM main.imports i JOIN reached r ON i.path = r.path) " ..
+        "SELECT 1 FROM reached WHERE path = 'cosmic.web.htmx' LIMIT 1")
     if wants_web == nil then
       return nil, wants_trouble
     end

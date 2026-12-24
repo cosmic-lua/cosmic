@@ -58,6 +58,7 @@ local key_parts = require("internal.build.key_parts")
 local artifact = require("internal.build.artifact")
 local hashing = require("internal.build.digest")
 local lua_tail = require("internal.build.lua_tail")
+local LibraryByName = require("internal.build.library_by_name")
 local harness_epoch = require("internal.build.harness_epoch")
 local host_names = require("internal.build.host_names")
 local host_requires = require("internal.build.host_requires")
@@ -1984,18 +1985,9 @@ local function base_kind(program: string, narrowed: boolean): string
   return program .. (if narrowed then "\0narrowed" else "" end)
 end
 
---- Modules of the library that the core requires by name, so that a walk of the closure's requires misses them:
---- [`cosmic.errors`] for an uncaught error's guidance (core/main.c), and [`cosmic.removed`] for what a removed name
---- became (core/surface.c).
-local library_asked <const>: {string} = { "cosmic.errors", "cosmic.removed" }
-
---- The module [`cosmic.child`] runs as a program of its own, by its name alone, for a child that is held to its
---- connections: the relay of a policy with a `credential` grant, which requires the relay of any other.
-local library_relay <const> = "internal.cosmic.relay_credential_main"
-
 --- The modules of the program that the sealed database of `m`'s worker holds beside its closure's and what every worker
 --- loads, sorted: each that the tree lacks and the closure requires, directly or not, with what the library reaches by
---- name alone ([`library_asked`], [`library_relay`]).
+--- name alone ([`internal.build.library_by_name`]).
 ---
 --- Nil where it holds every one the tree lacks. A module that declares `lua` or `nests`, or whose worker is not
 --- sandboxed, may start this program again on that database, to run a chunk that requires any of them. A closure whose
@@ -2025,12 +2017,12 @@ local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}
       if required ~= "" then list[#list + 1] = required end
     end
     local starts = read["cosmic.child"]
-    if starts ~= nil then starts[#starts + 1] = library_relay end
+    if starts ~= nil then starts[#starts + 1] = LibraryByName.RELAY end
     requires = read
     sealing.library_requires = read
   end
   local wanted: mut {string} = {}
-  for _, name in ipairs(library_asked) do
+  for _, name in ipairs(LibraryByName.ASKED) do
     wanted[#wanted + 1] = name
   end
   for _, name in ipairs(rec.closures[m.path] or {}) do

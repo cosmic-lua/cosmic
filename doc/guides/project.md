@@ -376,7 +376,9 @@ in the documentation of those of them that any module may require, of those
 under the program's own `cmd/<name>/`, and of its pages module, so the built
 file serves its documentation alone; a
 module under `internal/`, or one a directory other than its own keeps to
-itself, stays out of it. It carries the guides under `doc/guides/`, and a
+itself, stays out of it. Of the standard library it carries the modules those
+require, directly or not; a program with a module that requires `cosmic.store`,
+which reads modules by name, carries all of them. It carries the guides under `doc/guides/`, and a
 guide under `cmd/<name>/doc/guides/` in place of the one of the same name.
 Run from its source (`cosmic cmd/tally/main.tl docs`), the program
 takes its documentation from the project's last build, for what it would carry built and
