@@ -1870,10 +1870,11 @@ local function mended_syntax(file: string, source: string): string?, {string}
   for _, e in ipairs(parsed.syntax) do
     local repair = e.repair
     if repair ~= nil then
-      local was = source:sub(repair.offset, repair.offset + #repair.text - 1)
+      local was = String.trim(source:sub(repair.offset, repair.offset + repair.length - 1))
       local becomes = String.trim(repair.text)
-      told[#told + 1] = file .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.code .. ": `" .. String.trim(was) ..
-        "` " .. (if becomes == "" then "deleted" else "-> `" .. becomes .. "`" end)
+      told[#told + 1] = file .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.code .. ": " ..
+        (if was == "" then "`" .. becomes .. "` written" elseif becomes == "" then "`" .. was .. "` deleted" else
+          "`" .. was .. "` -> `" .. becomes .. "`" end)
     end
   end
   return SourceParse.repaired(given, parsed, true), told

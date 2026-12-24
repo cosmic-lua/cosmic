@@ -58,16 +58,18 @@ local record Parser
     --- an `unclosed` names, the `continue` a local is declared after, the
     --- `return` a statement follows.
     other?: Place
-    --- The fix as a respelling of the text itself, where the fix is one that moves no token around it.
+    --- The fix as an edit of the text itself, where one edit is the fix.
     repair?: Repair
   end
 
-  --- `text` in place of as many bytes from the byte `offset` (from 1): the fix of an error, padded with spaces, so
-  --- every token outside it stays where it was. In it, only the name of a type declared the old way (`type X = record`)
-  --- moves, along its line. Written for each error of a source, the text parses only if no
-  --- error is left; a reader that wants a whole tree parses it again.
+  --- `text` in place of the `length` bytes from the byte `offset` (from 1): the fix of an error. A respelling is padded
+  --- with spaces, so every token outside it stays where it was. In it, only the name of a type declared the old way
+  --- (`type X = record`) moves, along its line. The `end` of an `if` expression is put in at `offset`, of `length` 0, and
+  --- moves what follows it on its line, as the longer brackets of a long string do. Written for each error of a source, the
+  --- text parses only if no error is left; a reader that wants a whole tree parses it again.
   record Repair
     offset: integer
+    length: integer
     text: string
   end
 
@@ -133,6 +135,8 @@ local record State
   --- The last `if` expression closed by an `end` shallower than its statement, and that `end`; 0 for none.
   mut lent_if: integer
   mut lent_end: integer
+  --- The last token of that expression's `else` value.
+  mut lent_last: integer
   --- Whether the nesting limit has been passed: what follows is reported no further.
   mut muted: boolean
   --- How many blocks, expressions and types the production being parsed is inside.
@@ -164,7 +168,7 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 local S: State = {
   tokens = NO_TOKENS, kinds = NO_TOKENS.kind, texts = NO_TOKENS.text, ys = NO_TOKENS.y,
   yends = NO_TOKENS.yend, last = 1, pos = 1, text = "", kind = "$EOF$", errors = {}, name = "",
-  decl = false, half = 0, reported = {}, beside = nil, beside_work = 0, lent_if = 0, lent_end = 0, muted = false, nesting = 0, tables = 0, depth = 0, loops = {}, loop_base = 0, requires = {}, -- checked: nil_not_allowed
+  decl = false, half = 0, reported = {}, beside = nil, beside_work = 0, lent_if = 0, lent_end = 0, lent_last = 0, muted = false, nesting = 0, tables = 0, depth = 0, loops = {}, loop_base = 0, requires = {}, -- checked: nil_not_allowed
   require_nodes = {}, require_names = {}, consts = {}, unequal = {}, class = "",
 }
 
@@ -262,22 +266,31 @@ local function shown(i: integer): string
   return "`" .. text .. "`" -- checked: nil_not_allowed
 end
 
+--- The repair that writes the `end` of an `if` expression after the token `last`, the end of its `else` value.
+local function ended_after(last: integer): Parser.Repair
+  local place = Lexer.place(S.tokens, last)
+  return { offset = place.offset + place.length, length = 0, text = " end" }
+end
+
 --- Reports an error at the token `index`, with the token `other` as the second
 --- place it involves. Nothing is added for a token the lexer has already
 --- reported, or twice for one token; a construct not closed may follow another
 --- error there, and a statement after a `return` gives way to it. With no
 --- `fix`, the error takes the fix of its code's row ([`SyntaxCodes.fix`]),
 --- which raises where that fix has a placeholder: such a site passes its fix.
---- `repair` is the fix as a respelling ([`Parser.Repair`]).
+--- `repair` is the fix as an edit ([`Parser.Repair`]).
 local function report(code: Parser.Code, index: integer, msg: string, fix?: string, other?: integer, repair?: Parser.Repair)
+  local edit = repair
   local lent, lent_end = S.lent_if, S.lent_end
   if lent > 0 and index == lent_end + 1 and (code == "unclosed" or code == "statement_after_return") then
     -- The block around an `if` expression is cut short at the token after an `end` that lines up with it: the `end` was the
-    -- block's, taken by the expression.
+    -- block's, taken by the expression. It is told once, for the block and for the statement that follows its `return`.
+    if S.reported[lent_end] == "unclosed" then return end
     code, index, other = "unclosed", lent_end, lent
     msg = "the `if` expression on line " .. tostring(S.ys[lent]) .. " has no `end`: the `end` on line " .. tostring(S.ys[lent_end]) ..
       " lines up with a block around it"
     fix = "write `end` after the `else` value: `if cond then a else b end`"
+    edit = ended_after(S.lent_last)
   end
   local at = S.last
   if index >= 1 and index <= S.last then
@@ -292,13 +305,13 @@ local function report(code: Parser.Code, index: integer, msg: string, fix?: stri
   table.insert(S.errors, {
     filename = S.name, code = code, msg = msg, fix = fix or SyntaxCodes.fix(code),
     y = place.y, x = place.x, offset = place.offset, length = place.length,
-    other = if other ~= nil then Lexer.place(S.tokens, other) else nil end, repair = repair,
+    other = if other ~= nil then Lexer.place(S.tokens, other) else nil end, repair = edit,
   })
 end
 
 --- The repair that writes `text`, one byte, for the token `index`, which is one byte.
 local function respelled(index: integer, text: string): Parser.Repair
-  return { offset = Lexer.offset(S.tokens, index), text = text }
+  return { offset = Lexer.offset(S.tokens, index), length = #text, text = text }
 end
 
 --- The repair that writes `text` and spaces for the tokens `first` to `last`. Nil where they are not on one line, or `text`
@@ -307,7 +320,7 @@ local function rewritten(first: integer, last: integer, text: string): Parser.Re
   local from, ends = Lexer.place(S.tokens, first), Lexer.place(S.tokens, last)
   local room = ends.offset + ends.length - from.offset - #text
   if from.y ~= ends.y or room < 0 then return nil end
-  return { offset = from.offset, text = text .. (" "):rep(room) }
+  return { offset = from.offset, length = #text + room, text = text .. (" "):rep(room) }
 end
 
 --- The last token of the production just parsed, which is the current one
@@ -404,7 +417,8 @@ end
 
 --- Consumes `want`, the closer of the construct `desc` that opened at the
 --- token `open`, or reports it missing and names the opener and its line.
-local function close(want: string, open: integer, desc: string): boolean
+--- `repair` is the fix as an edit, where one is known.
+local function close(want: string, open: integer, desc: string, repair?: Parser.Repair): boolean
   local example = if desc == "`if` expression" then "; an `if` expression is written `if c then a else b end`" else "" end
   if S.text == want then
     advance()
@@ -417,13 +431,13 @@ local function close(want: string, open: integer, desc: string): boolean
     report("unclosed", at,
       "expected `" .. want .. "` to close the " .. desc .. " on line " .. open_line .. " before the " .. shown(at) .. -- checked: nil_not_allowed
         " on line " .. at_line .. ", which begins no deeper than it", -- checked: nil_not_allowed
-      "write `" .. want .. "` where the " .. desc .. " on line " .. open_line .. " ends, before line " .. at_line .. example, open) -- checked: nil_not_allowed*2
+      "write `" .. want .. "` where the " .. desc .. " on line " .. open_line .. " ends, before line " .. at_line .. example, open, repair) -- checked: nil_not_allowed*2
     return false
   end
   report("unclosed", S.pos,
     "expected `" .. want .. "` to close the " .. desc .. " on line " .. open_line .. ", found " .. shown(S.pos), -- checked: nil_not_allowed
     "write `" .. want .. "` where the " .. desc .. " on line " .. open_line .. " ends, or delete its `" .. S.texts[open] .. -- checked: nil_not_allowed*2
-      "`" .. example, open)
+      "`" .. example, open, repair)
   return false
 end
 
@@ -646,7 +660,8 @@ local function nil_repair(one: string, at: integer, last: integer): Parser.Repai
   if (S.yends[at - 2] or before.y) ~= ends.y then return nil end
   local from = before.offset + before.length
   local mark = if one:sub(-1) == "?" then " " else "?" end
-  return { offset = from, text = mark .. (" "):rep(ends.offset + ends.length - from - 1) }
+  local length = ends.offset + ends.length - from
+  return { offset = from, length = length, text = mark .. (" "):rep(length - 1) }
 end
 
 --- The union of the tokens `first` to `last` written `T | nil` or `nil | T`,
@@ -1280,6 +1295,9 @@ local BEGINS_STATEMENT <const>: {string: boolean} = {
   ["repeat"] = true, ["do"] = true, ["break"] = true, ["continue"] = true, ["goto"] = true, ["function"] = true,
 }
 
+--- What follows a whole value among others, or closes what holds it.
+local ENDS_VALUE <const>: {string: boolean} = { [")"] = true, ["]"] = true, ["}"] = true, [","] = true, [";"] = true }
+
 local function parse_if_expression(): Ast.Exp
   local first = S.pos
   advance()
@@ -1312,7 +1330,7 @@ local function parse_if_expression(): Ast.Exp
   if line < first and S.text == "end" and begins_line(S.pos) and Lexer.x(S.tokens, S.pos) < Lexer.x(S.tokens, line) then
     -- The expression begins inside a line, and this `end` is shallower than that line: it may be the `end` of a block
     -- around the statement. An error at the token after it is told as this expression's missing `end` ([`report`]).
-    S.lent_if, S.lent_end = first, S.pos
+    S.lent_if, S.lent_end, S.lent_last = first, S.pos, S.pos - 1
   end
   if else_value.kind ~= "Error" and S.text ~= "end" and S.kind ~= "$EOF$" and begins_line(S.pos) then
     -- A token on a later line cannot continue the `else` value, so the `end` belongs right after it: blame that token.
@@ -1325,9 +1343,11 @@ local function parse_if_expression(): Ast.Exp
     report("unclosed", last,
       "the `if` expression on line " .. tostring(S.ys[first]) .. " has no `end`: its `else` value ends at `" .. text .. "` on line " ..
         tostring(ends) .. ", and the next token is " .. shown(S.pos) .. " on line " .. tostring(S.ys[S.pos]) .. what,
-      "write `end` after `" .. text .. "` on line " .. tostring(ends) .. ": `if cond then a else b end`", first)
+      "write `end` after `" .. text .. "` on line " .. tostring(ends) .. ": `if cond then a else b end`", first, ended_after(last))
   else
-    close("end", first, "`if` expression")
+    -- One value stands after `else`, so what separates or closes values around the expression ends it.
+    local separated = else_value.kind ~= "Error" and (S.kind == "$EOF$" or ENDS_VALUE[S.text] == true)
+    close("end", first, "`if` expression", if separated then ended_after(S.pos - 1) else nil end)
   end
   return { kind = "IfExp", id = 0, first = first, last = S.pos - 1, arms = arms, else_value = else_value }
 end
@@ -2368,7 +2388,7 @@ local function parse_local(): Ast.Stat
   advance()
   if scope == "global" and not S.decl then
     report("global_in_program", first, "`global` declares a global, which a program may not", nil, nil,
-      { offset = Lexer.offset(S.tokens, first), text = "local " })
+      { offset = Lexer.offset(S.tokens, first), length = #"global", text = "local " })
   end
   -- A program's `global function` is read as the `local function` its error says to write.
   if S.text == "function" and (scope == "local" or not S.decl) then
@@ -3042,6 +3062,15 @@ local function closes_long(tokens: Lexer.Tokens, i: integer): string?
   return nil
 end
 
+--- The shortest `=` signs of a long bracket, longer than `equals`, whose closing bracket `text` does not hold.
+local function longer_than(equals: string, text: string): string
+  local more = equals .. "="
+  while text:find("]" .. more .. "]", 1, true) ~= nil do
+    more = more .. "="
+  end
+  return more
+end
+
 --- The error of a long string that ended at a closing bracket within the text it was to hold, where `errors`, those of
 --- the text `tokens` are of, in source order, come after one: what follows the string is then read as code, and each
 --- error in it says nothing of the cause. Such a string holds an opening bracket that it does not close, and a closing
@@ -3093,11 +3122,7 @@ local function ended_early(tokens: Lexer.Tokens, name: string, errors: {Parser.E
       held[#held + 1] = comment.text
     end
   end
-  local text = table.concat(held, "\n")
-  local more = equals .. "="
-  while text:find("]" .. more .. "]", 1, true) ~= nil do
-    more = more .. "="
-  end
+  local more = longer_than(equals, table.concat(held, "\n"))
   return {
     filename = name, code = "long_string_ended",
     msg = "the string that begins here ends at the `]" .. equals .. "]` on line " .. tostring(Lexer.yend(tokens, first)) ..
@@ -3105,6 +3130,35 @@ local function ended_early(tokens: Lexer.Tokens, name: string, errors: {Parser.E
     fix = "write `[" .. more .. "[` here and `]" .. more .. "]` on line " .. last,
     y = place.y, x = place.x, offset = place.offset, length = #equals + 2, other = Lexer.place(tokens, stray),
   }
+end
+
+--- The error of a long string whose text was to end with a `]` of its own, as a pattern's `[[a[^/]]]` does: it ends at the
+--- first `]]`, and the last `]` is read as code, where `errors` hold an error. Nil where there is none.
+local function ended_one_early(tokens: Lexer.Tokens, name: string, errors: {Parser.Error}): Parser.Error?
+  local wrong: mut {integer: boolean} = {}
+  for _, e in ipairs(errors) do
+    wrong[e.offset] = true
+  end
+  if next(wrong) == nil then return nil end
+  for i, kind in ipairs(tokens.kind) do
+    local token = tokens.text[i] or ""
+    if kind == "string" and tokens.text[i + 1] == "]" and token:sub(1, 2) == "[[" and open_brackets(token) == 1 then
+      local place, after = Lexer.place(tokens, i), Lexer.offset(tokens, i + 1)
+      if after == place.offset + #token and wrong[after] == true then
+        local text = token:sub(3, -2)
+        local more = longer_than("", text)
+        return {
+          filename = name, code = "long_string_ended",
+          msg = "the string that begins here ends at the first `]]` of the `]]]` on line " .. tostring(Lexer.yend(tokens, i)) ..
+            ", and the last `]` is read as code",
+          fix = "write `[" .. more .. "[` here and `]" .. more .. "]` after the text, whose last byte is a `]`",
+          y = place.y, x = place.x, offset = place.offset, length = 2, other = Lexer.place(tokens, i + 1),
+          repair = { offset = place.offset, length = #token + 1, text = "[" .. more .. "[" .. text .. "]" .. more .. "]" },
+        }
+      end
+    end
+  end
+  return nil
 end
 
 function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): Parser.Parsed
@@ -3122,7 +3176,7 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
   S.reported = {}
   S.beside = nil -- checked: nil_not_allowed
   S.beside_work = 0
-  S.lent_if, S.lent_end = 0, 0
+  S.lent_if, S.lent_end, S.lent_last = 0, 0, 0
   S.muted = false
   S.nesting = 0
   S.tables = 0
@@ -3161,7 +3215,7 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
     errors[#errors + 1] = {
       filename = e.filename, code = e.code, msg = e.msg, fix = e.fix, y = e.y, x = e.x,
       offset = e.offset, length = e.length,
-      repair = if S.unequal[e.offset] == e.offset + 1 then { offset = e.offset, text = "~" } else nil end,
+      repair = if S.unequal[e.offset] == e.offset + 1 then { offset = e.offset, length = 1, text = "~" } else nil end,
     }
   end
   -- A statement after a `return` that begins a line the open construct ended at is that
@@ -3186,6 +3240,8 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
     return tostring(a.code) < tostring(b.code)
   end)
   local early = ended_early(tokens, name, errors)
+  local one = ended_one_early(tokens, name, errors)
+  if one ~= nil and (early == nil or one.offset < early.offset) then early = one end
   if early ~= nil then
     local before: mut {Parser.Error} = {}
     for _, e in ipairs(errors) do

@@ -430,7 +430,7 @@ end
 local function tightened(text: string, repair: Parser.Repair): string
   local fix = repair.text:gsub(" +$", "")
   local before = if fix ~= "" then fix else text:sub(repair.offset - 1, repair.offset - 1) end
-  local after = repair.offset + #repair.text
+  local after = repair.offset + repair.length
   if before:find("[%w_]$") ~= nil and text:find("^[%w_]", after) ~= nil then return fix .. " " end
   return fix
 end
@@ -442,9 +442,9 @@ function SourceParse.repaired(source: SourceParse.Source, read: SourceParse.Pars
   for _, p in ipairs(read.syntax) do
     local repair = p.repair
     if repair == nil or repair.offset < from then return nil end
-    splices[#splices + 1] = { offset = repair.offset, length = #repair.text,
+    splices[#splices + 1] = { offset = repair.offset, length = repair.length,
       text = if tight == true then tightened(read.text, repair) else repair.text end }
-    from = repair.offset + #repair.text
+    from = repair.offset + repair.length
   end
   local repaired = Rewrite.splice(read.text, splices)
   local again = SourceParse.source(source.module, source.filename, repaired, source.dialect)
