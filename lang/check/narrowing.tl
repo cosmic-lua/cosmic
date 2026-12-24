@@ -23,7 +23,6 @@ local is_bool = Context.is_bool
 local members_of = Context.members_of
 local nilable = Context.nilable
 local peel = Ast.peel
-local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
 local subject = Context.subject
@@ -579,11 +578,6 @@ function Narrowing.is_edges(ctx: Ctx, f: Flow.State, p: Place, tested: Type): Fl
     return Narrowing.when_true(f, p, Tests.by_kind(ctx, cur, "table", true)), Narrowing.narrowed_flow(f, p, Tests.by_kind(ctx, cur, "table", false))
   end
   return Narrowing.when_true(f, p, Tests.keep_is(ctx, cur, tested)), Narrowing.narrowed_flow(f, p, Tests.drop_is(ctx, cur, tested))
-end
-
---- The arm text that takes a value of type `t`: `| T name then ...`.
-function Narrowing.type_arm(ctx: Ctx, t: Type): string
-  return quoted("| " .. show(ctx, t) .. " v then ...")
 end
 
 return Narrowing

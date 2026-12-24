@@ -42,10 +42,6 @@ local q = (x is T) and (y as U) and (...) and { 1, k = 2, [3] = f(), function() 
 local spread = { ...x, k = 2 }
 s:m(1).f.g[2]()
 if x then elseif y then else end
-match x do
-  | T t then print(t)
-  | _ then print(x)
-end
 local record Seq<T> is {T} end
 local record Pair<K, V is Ordered> is Base<K>
   key: K

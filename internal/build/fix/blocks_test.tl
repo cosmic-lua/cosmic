@@ -51,11 +51,6 @@ local function test_a_function_written_in_an_expression_opens_a_body()
   assert(got == "f0 (0 function0 (0 )0 return1 11 end0^6 )0", got)
 end
 
-local function test_the_arms_of_a_match_are_level_with_it()
-  local got = levels_of("match f() do\n| (true) then x()\n| (false) then end")
-  assert(got == "match0 f0 (0 )0 do0 |0 (0 true0 )0 then0 x1 (1 )1 |0^11 (0 false0 )0 then0 end0^1", got)
-end
-
 local function test_the_members_of_a_declaration_are_a_level_in()
   local got = levels_of("local record R x: integer record I y: integer end end")
   assert(got == "local0 record0 R0 x1 :1 integer1 record1 I1 y2 :2 integer2 end1^9 end0^7", got)
@@ -100,11 +95,10 @@ local function starts_of(source: string): string
   return table.concat(out, " ")
 end
 
-local function test_a_statement_a_member_a_value_a_match_arm_and_a_closer_begin_a_line()
+local function test_a_statement_a_member_a_value_and_a_closer_begin_a_line()
   assert(starts_of("if a then b() else c() end d()") == "if b else c end d")
   assert(starts_of("local record R x: integer record I y: integer end end") == "local x record y end end")
   assert(starts_of("local enum E \"a\" \"b\" end") == "local \"a\" \"b\" end")
-  assert(starts_of("match f() do | (true) then x()\n| (false) then y() end") == "match | x | y end")
   assert(starts_of("f(function() return 1 end)") == "f return end")
 end
 

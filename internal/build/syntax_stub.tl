@@ -131,7 +131,7 @@ local function droppable(s: Ast.Stat): boolean
     return declared.scope == "local"
   end
   return (s.kind == "LocalFunction") or (s.kind == "Assign") or (s.kind == "CallStat") or (s.kind == "If") or (s.kind == "ForNum") or
-    (s.kind == "ForIn") or (s.kind == "While") or (s.kind == "Repeat") or (s.kind == "Do") or (s.kind == "Match")
+    (s.kind == "ForIn") or (s.kind == "While") or (s.kind == "Repeat") or (s.kind == "Do")
 end
 
 --- The names the top-level statement `s` declares, and, for a `function M.f`, the name it adds a field to ("" for any

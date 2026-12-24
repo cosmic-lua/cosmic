@@ -246,14 +246,6 @@ local function test_an_import_names_a_module_and_a_type()
   assert(var(shadowed, "fs").module == "")
 end
 
-local function test_a_match_binding_is_visible_in_its_arm()
-  local source = "local function f(): integer | string return 1 end\n" ..
-    "match f() do\n  | integer body then print(body)\n  | string why then print(why, body)\nend"
-  assert(binds(source) ==
-      "f 2:7 -> 1:16; print 3:23 -> global; body 3:29 -> 3:13; print 4:21 -> global; why 4:27 -> 4:12; body 4:32 -> global")
-  assert(var(scope(source), "body").kind == "pattern")
-end
-
 local function test_a_narrowing_return_names_a_parameter_of_its_function()
   local source = "local function is_text(v: any): v is string return true end"
   local case = scope(source)

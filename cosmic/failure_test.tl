@@ -94,19 +94,26 @@ local function test_closed_says_what_is_closed_for_good()
   assert(tostring(Failure.closed()) == "closed")
 end
 
---- A caller's `match` over the kind covers every one, so a kind added
+--- A caller's `if` over the kind covers every one, so a kind added
 --- later is a checker error at each place that must handle it.
-local function test_a_match_over_the_kind_is_exhaustive()
+local function test_an_if_over_the_kind_is_exhaustive()
   local function retry(why: Failure): boolean
-    match why.kind do
-    | "timeout" then return true
-    | "cancelled" then return false
-    | "other" then return false
-    | "system" then return false
-    | "parse" then return false
-    | "library" then return false
-    | "mismatch" then return false
-    | "closed" then return false
+    if why.kind == "timeout" then
+      return true
+    elseif why.kind == "cancelled" then
+      return false
+    elseif why.kind == "other" then
+      return false
+    elseif why.kind == "system" then
+      return false
+    elseif why.kind == "parse" then
+      return false
+    elseif why.kind == "library" then
+      return false
+    elseif why.kind == "mismatch" then
+      return false
+    elseif why.kind == "closed" then
+      return false
     end
   end
   assert(retry(Failure.timeout()) and not retry(Failure.cancelled()))

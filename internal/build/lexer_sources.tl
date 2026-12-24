@@ -10,7 +10,7 @@ end
 --- Pieces of source that reach every branch of the lexer, well and ill
 --- formed, with the bytes around them that decide where they end.
 local PIECES <const>: {string} = {
-  "local", "function", "end", "goto", "continue", "match", "mut", "as", "is", "record", "x", "_y1", "Z9",
+  "local", "function", "end", "goto", "continue", "mut", "as", "is", "record", "x", "_y1", "Z9",
   "0", "12", "0xFF", "1e3", "2.5", ".5", "5.", "0x1p4", "1_000", "3x", "0x", "1e", "1..2", "9223372036854775808",
   "'a'", "\"b\"", "'", "\"", "'\\n'", "\"\\x41\"", "'\\u{20AC}'", "\"\\q\"", "'\\z  \n  x'", "'a\\\nb'", "'\\256'",
   "[[long]]", "[==[a]]b]==]", "[[", "[=[", "[=x", "[", "]", "]]",

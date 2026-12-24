@@ -68,14 +68,14 @@ local function fuzz_a_program_of_the_grammar_parses_with_no_error_and_the_same_t
       if Dump.dump(parse(input, "tl").chunk) ~= before then
         return false, "a second parse differs from the first"
       end
-      for _, word in ipairs({ "match", "class", "record", "interface", "enum", "repeat", "for", "function", "if" }) do
+      for _, word in ipairs({ "class", "record", "interface", "enum", "repeat", "for", "function", "if" }) do
         if input:find(word .. " ", 1, true) then
           Fuzz.label(word)
         end
       end
       return true, ""
     end,
-    requires = { "match", "class", "record", "interface", "enum", "repeat", "for", "function", "if" },
+    requires = { "class", "record", "interface", "enum", "repeat", "for", "function", "if" },
   })
 end
 
@@ -116,7 +116,7 @@ end
 
 local function test_a_source_cut_at_any_token_still_parses_to_a_tree_over_its_tokens()
   local source = "local class C is D\n  mut n: integer\n  function m(self, a: {T}?): (true, T) | (false, E)\n" ..
-    "    match f(a) do\n      | (true | A) v then return if v then 1 else 2 end\n    end\n  end\nend\nlocal t = { 1, [k] = f{ 2 } }"
+    "    if a is (true | A) then return if a then 1 else 2 end end\n  end\nend\nlocal t = { 1, [k] = f{ 2 } }"
   local tokens = Lexer.lex(source, "f.tl").tokens
   for cut = 1, Lexer.count(tokens) do
     local piece = source:sub(1, Lexer.stop(tokens, cut) - 1)
