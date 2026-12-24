@@ -43,7 +43,7 @@ local function artifact_fd(): integer?
   local relaunch, _ = Proc.relaunch()
   if relaunch == nil then return nil end
   local slot = math.tointeger(tonumber(relaunch.env["COSMIC_PORTABLE_ARTIFACT_FD"]))
-  local fd = slot ~= nil and relaunch.fds[slot] or nil -- checked: and_ternary
+  local fd = if slot ~= nil then relaunch.fds[slot] else nil end
   -- A held (sandboxed) worker of a portable run has the descriptor; one
   -- on a sealed database does not, and would check nothing.
   if fd == nil and relaunch.argv[2] == "--database" then

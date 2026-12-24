@@ -463,7 +463,7 @@ local function precedence(e: Ast.Exp): integer?
     if #shapes_of(e.type) > 1 then
       -- A test for each member, or a function called on the spot where the value is no name.
       local value = e.value
-      return (value.kind == "Name") and PRECEDENCE["or"] or nil -- checked: and_ternary
+      return if value.kind == "Name" then PRECEDENCE["or"] else nil end
     end
     return IS_PRECEDENCE
   elseif e.kind == "Cast" then
@@ -523,7 +523,7 @@ local function list(y: integer, items: {Output}): Output
       put(out, ",")
       space = " "
     end
-    add_child(out, child, space, child.y ~= y and G.indent or nil) -- checked: and_ternary
+    add_child(out, child, space, if child.y ~= y then G.indent else nil end)
   end
   return out
 end
@@ -547,7 +547,7 @@ local function params_of(open: integer, params: {Ast.Param}): Output
   local outs: mut {Output} = {}
   for i, p in ipairs(params) do
     local name = p.name
-    outs[i] = text(line_of(p.first), name ~= nil and name.name or "...") -- checked: and_ternary
+    outs[i] = text(line_of(p.first), if name ~= nil then name.name else "..." end)
   end
   return list(line_of(open), outs)
 end
@@ -735,7 +735,7 @@ local function table_literal(node: Ast.Table): Output
     children[i] = item(it)
   end
   for i, child in ipairs(children) do
-    add_child(out, child, " ", child.y ~= y and G.indent or nil) -- checked: and_ternary
+    add_child(out, child, " ", if child.y ~= y then G.indent else nil end)
     if i < #children or yend ~= y then
       put(out, ",")
     end
@@ -921,7 +921,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
     else
       operand = exp(node.value)
     end
-    add_child(out, type_test(node.type, shape, operand, y, not held and node.value or nil), "", G.indent) -- checked: and_ternary
+    add_child(out, type_test(node.type, shape, operand, y, if not held then node.value else nil end), "", G.indent)
   end
   if held then
     put(out, " end)(")
@@ -1619,7 +1619,7 @@ local function if_statement(s: Ast.If): Output
     pieces[#pieces + 1] = piece
   end
   for i, piece in ipairs(pieces) do
-    add_child(out, piece, if i > 1 then " " else nil end, piece.y ~= y and G.indent or nil) -- checked: and_ternary
+    add_child(out, piece, if i > 1 then " " else nil end, if piece.y ~= y then G.indent else nil end)
   end
   add_child(out, text(line_of(s.last), "end"), " ", G.indent)
   return out
