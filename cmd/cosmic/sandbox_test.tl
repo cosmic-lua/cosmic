@@ -135,6 +135,18 @@ local function test_network_grants_every_host_and_port()
   same(Sandbox.connects(assert(ran.opts.policy)), { "*:*" })
 end
 
+local function test_a_credential_names_a_variable_and_its_one_host()
+  local ran = run({ "--credential", "TOKEN@api.github.com", "--credential", "TOKEN@uploads.github.com", "prog" })
+  assert(ran.code == 0, ran.err)
+  local held = Sandbox.credentials(assert(ran.opts.policy))
+  assert(#held == 2 and held[1]!.credential == "TOKEN" and held[1]!.host == "api.github.com" and
+      held[2]!.host == "uploads.github.com")
+  same(Sandbox.connects(assert(ran.opts.policy)), {})
+  for _, text in ipairs({ "TOKEN", "TOKEN@", "@h.test", "TOKEN@h.test:443", "TOKEN@*", "TOKEN@*.test", "TOKEN@10.0.0.1", "TOKEN@h.test/x" }) do
+    refused({ "--credential", text, "prog" })
+  end
+end
+
 local function test_cwd_is_given_once()
   local ran = refused({ "--cwd", "a", "--cwd", "b", "prog" })
   assert(ran.err:find("--cwd is given more than once", 1, true), ran.err)
@@ -553,7 +565,7 @@ local exempt <const>: {string:string} = {
 local others <const>: {string:boolean} = {
   ["--fd"] = true, ["--timeout"] = true, ["--cwd"] = true,
   ["--network"] = true, ["--tailnet-node"] = true,
-  ["--programs"] = true, ["--promise"] = true, ["--connect"] = true, ["--explain"] = true,
+  ["--programs"] = true, ["--promise"] = true, ["--connect"] = true, ["--credential"] = true, ["--explain"] = true,
   ["--database"] = true, ["--modules"] = true, ["--closure"] = true,
 }
 
@@ -675,8 +687,8 @@ local function test_every_policy_field_has_a_flag()
       assert(setup_holds(words, name), support.nth(words, 1) .. " does not set Policy.setup." .. name)
     end
   end
-  -- A grant's path and letters are one option's, its calls `--promise`'s and its connect
-  -- `--connect`'s; a profile, env or loopback grant has a sample. `from` has none: it needs
+  -- A grant's path and letters are one option's, its calls `--promise`'s, its connect
+  -- `--connect`'s, and its credential and host `--credential`'s; a profile, env or loopback grant has a sample. `from` has none: it needs
   -- isolate file and names a host path; it waits on policy files.
   for _, arm in ipairs(assert(assert(assert(fields["grants"]).of).arms)) do
     for name in pairs(assert(arm.fields)) do
@@ -685,7 +697,7 @@ local function test_every_policy_field_has_a_flag()
         seen[support.nth(words, 1)] = true
         assert(grant_holds(words, name), support.nth(words, 1) .. " gives no " .. name .. " grant")
       else
-        assert(name == "path" or name == "letters" or name == "from" or name == "calls" or name == "connect",
+        assert(name == "path" or name == "letters" or name == "from" or name == "calls" or name == "connect" or name == "credential" or name == "host",
           "Policy.grants[]." .. name ..
             " has no flag: add one, and say so here")
       end

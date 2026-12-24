@@ -456,7 +456,7 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
   -- The relay's decision lines, where they would go to a terminal the relay may not hold.
   local notes: mut {integer}? = nil
   if terminal and start.relay_log == "inherit" and policy ~= nil and
-      (#Sandbox.connects(policy) > 0 or start.ask_connect ~= nil) and sys.isatty(2) then
+      (Sandbox.relayed(policy) or start.ask_connect ~= nil) and sys.isatty(2) then
     local made, why = notes_pipe()
     if made == nil then return nil, Failure.new("held run: start: the relay's log: " .. why) end
     notes = made

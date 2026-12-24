@@ -170,6 +170,8 @@ local command: Flags.Command = {
         "each declared parameter, return value and record field write against its type's kind, run the " ..
         "tests, and report the values that fail one; a parameter declared under cosmic/ also " ..
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
+    ["--checked"] = { about = "in cosmic's own tree: build the checked core, whose C stops at undefined behavior and " ..
+        "failed assertions, and run on it (`cosmic test --checked cosmic/string_test.tl`)" },
     ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` or `elseif` whose body is one " ..
         "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..
         "condition off, run the tests that may reach it (of the selectors, if any), nearest first, until one fails, and " ..
