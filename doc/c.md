@@ -64,10 +64,11 @@ demands its check.
 
 ## a proof of the C
 
-[`test/proofs/run.tl`] proves with [CBMC] that the C around some of these
-parsers keeps to its memory, for every input up to a bound. Run it after
-a change to a file it names, or to that file's parser. No CI job does. It
-needs `cbmc` on `PATH`, and all of it takes about five minutes:
+[`test/proofs/run.tl`] proves with [CBMC] that some functions of the C
+around these parsers keep to their memory, for every input up to a bound.
+Its rows name the functions and the bounds. Run it after a change to a
+file it names, or to that file's parser. No CI job does. It
+needs `cbmc` on `PATH`, and all of it takes about 15 minutes:
 
 ```sh
 bin/cosmic test/proofs/run.tl
@@ -78,11 +79,11 @@ A new proof is a row there:
 
 - Where the parser and the C are proven together, the bound is a few
   bytes: the solver's time grows fast. For long inputs, put a stand-in in
-  place of the parser, which answers all that the parser may, as
-  [`test/proofs/tags_parts.h`] does. Take what it answers only from what
+  place of the parser, which returns all that the parser may, as
+  [`test/proofs/tags_parts.h`] does. Take what it returns only from what
   the `.wuffs` proves, or prove it apart, as
   [`test/proofs/protobuf_reader.h`] does.
-- A proof whose stand-in answers too little passes and proves nothing. So
+- A proof whose stand-in returns too little passes and proves nothing. So
   each row names a fault to plant, and fails where the proof does not
   find it.
 

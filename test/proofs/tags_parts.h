@@ -1,4 +1,4 @@
-/* core/tags.c over a stand-in for its scanner, which answers anything
+/* core/tags.c over a stand-in for its scanner, which returns anything
  * that core/tags.wuffs can. That one takes each number here from the
  * length of a slice (its `keep!`, `take!` and `decode!`), so its compiler
  * holds it inside the bytes given: a part and what a token takes lie
