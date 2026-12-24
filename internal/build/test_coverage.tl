@@ -81,13 +81,10 @@ function TestCoverage.write_module_coverage(handle: Sqlite.Handle,
                                             hits: Coverage.Hits, run_at_ns: integer): TestCoverage.Written?, string
   local read, read_trouble = handle:prepare("SELECT lines FROM executable WHERE source_hash = ?1")
   if read == nil then return nil, tostring(read_trouble) end
-  local lines_row: Sqlite.Statement = read
+  local lines_row <close>: Sqlite.Statement = read
   local prepared, prepare_trouble = handle:prepare(row_statement)
-  if prepared == nil then
-    lines_row:close()
-    return nil, tostring(prepare_trouble)
-  end
-  local insert: Sqlite.Statement = prepared
+  if prepared == nil then return nil, tostring(prepare_trouble) end
+  local insert <close>: Sqlite.Statement = prepared
   local totals = { hit = 0, lines = 0 }
   local filled, fill_trouble = each(function(path: string, hash: string): boolean, string
     local row, trouble = lines_row:one({ hash })
@@ -112,8 +109,6 @@ function TestCoverage.write_module_coverage(handle: Sqlite.Handle,
     totals.lines = totals.lines + count
     return true, ""
   end)
-  lines_row:close()
-  insert:close()
   if not filled then return nil, fill_trouble end
   return totals, ""
 end

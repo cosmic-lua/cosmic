@@ -198,10 +198,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                                  lines TEXT NOT NULL,
                                                  hit BLOB NOT NULL,
                                                  PRIMARY KEY (ran_at_ns, path))]] .. ";\n" ..
-  [[CREATE VIEW IF NOT EXISTS coverage AS
-      SELECT m.ran_at_ns AS ran_at_ns, m.path AS path, j.value AS line,
-             CAST(substr(m.hit, j.key + 1, 1) AS INTEGER) AS hit
-      FROM coverage_modules m, json_each('[' || replace(m.lines, ' ', ',') || ']') j]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS hits_by_test (ran_at_ns INTEGER NOT NULL,
                                              test TEXT NOT NULL,
                                              hits TEXT NOT NULL,
@@ -513,12 +509,19 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- the run before's. `type_violation_tests` holds a row for every test that
 --- met each, with how often, so the tests that meet any are counted.
 ---
+--- The view `coverage` over `coverage_modules`, a statement of its own after the table, so an open makes it again
+--- where its text moved, as it does the `inputs` view.
+local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
+  SELECT m.ran_at_ns AS ran_at_ns, m.path AS path, j.value AS line,
+         CAST(substr(m.hit, j.key + 1, 1) AS INTEGER) AS hit
+  FROM coverage_modules m, json_each('[' || replace(m.lines, ' ', ',') || ']') j]]
+
 --- The statements of `derived`, `inputs` and the tables a parse fills
 --- are [`internal.build.analysis_schema`]'s, which this places between the
 --- stage's and the records': what a parse's rows are shaped by is kept
 --- apart from the rest of this module, which the identity of the code that
 --- compiles does not hold ([`internal.build.code_identity`]).
-local schema Database = STAGE .. ";\n" .. analysis_schema.Analysis.ddl .. ";\n" .. RECORDS
+local schema Database = STAGE .. ";\n" .. analysis_schema.Analysis.ddl .. ";\n" .. RECORDS .. ";\n" .. COVERAGE_VIEW
 
 local record work_schema
   --- The schema of the working database: [`work_schema.statements`] joined.
@@ -526,7 +529,7 @@ local record work_schema
   --- What creates the database, in order: the stage's statements as
   --- one, each of the analysis's (the `inputs` view on its own, which
   --- an open makes again where its text moved), then the records' as
-  --- one. `IF NOT EXISTS` because the file is opened again and again
+  --- one, then the view `coverage`, on its own for the same reason. `IF NOT EXISTS` because the file is opened again and again
   --- across runs rather than built fresh every time.
   mut statements: mut {string}
 end
@@ -536,5 +539,6 @@ for _, statement in ipairs(analysis_schema.statements) do
   work_schema.statements[#work_schema.statements + 1] = statement
 end
 work_schema.statements[#work_schema.statements + 1] = RECORDS
+work_schema.statements[#work_schema.statements + 1] = COVERAGE_VIEW
 
 return work_schema

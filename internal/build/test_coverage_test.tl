@@ -47,6 +47,31 @@ local function test_a_modules_coverage_counts_the_rows_written_and_those_hit()
   assert(db:close())
 end
 
+--- A module whose lines are not kept is read first by `ensure`; one `ensure` cannot read stops the write with its
+--- reason, and one with no executable line has no row.
+local function test_a_module_not_kept_is_read_first()
+  local db, hits = coverage_of(3)
+  local asked: mut {string} = {}
+  local function write(hash: string, ensure: function(string): string): (TestCoverage.Written?, string)
+    return TestCoverage.write_module_coverage(db,
+      function(visit: function(string, string): boolean, string): boolean, string
+        return visit("internal.build.lib", hash)
+      end, ensure, hits, 1)
+  end
+  local wrote = assert(write("new", function(path: string): string
+    asked[#asked + 1] = path
+    assert(db:exec("INSERT INTO executable (source_hash, lines) VALUES ('new', '1 2')"))
+    return ""
+  end))
+  assert(wrote.hit == 1 and wrote.lines == 2 and asked[1] == "internal.build.lib")
+  local none, why = write("unread", function(_: string): string return "no such file" end)
+  assert(none == nil and why == "no such file", why)
+  assert(db:exec("DELETE FROM coverage_modules; INSERT INTO executable (source_hash, lines) VALUES ('empty', '')"))
+  local empty = assert(write("empty", function(path: string): string return path end))
+  assert(empty.lines == 0 and #assert(db:rows("SELECT path FROM coverage_modules")) == 0)
+  assert(db:close())
+end
+
 --- Four times the lines of a module cost about four times the time to write, and not sixteen: counting the lines hit
 --- by spreading the module's lines again for each of them did.
 local function test_four_times_a_modules_lines_cost_about_four_times_to_write()

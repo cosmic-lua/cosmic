@@ -340,10 +340,9 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
     return false, tostring(credits_trouble)
   end
   -- By range, not `NOT IN`: the key leads with `ran_at_ns`, so this reads
-  -- the rows it drops, where `NOT IN` read every kept snapshot's as well,
-  -- some two million rows a run. The oldest run kept is asked for on its
-  -- own: with a subquery in its WHERE, SQLite gathers the key of every row
-  -- it will drop in a temporary file before it drops one, some 35 MB.
+  -- the rows it drops and no kept snapshot's. The oldest run kept is asked
+  -- for on its own: with a subquery in its WHERE, SQLite gathers the key of
+  -- every row it will drop before it drops one.
   local oldest, oldest_trouble = handle:one(
     "SELECT coalesce(min(ran_at_ns), 0) FROM (SELECT ran_at_ns FROM test_runs ORDER BY ran_at_ns DESC LIMIT " ..
       tostring(kept_snapshots) .. ")")
