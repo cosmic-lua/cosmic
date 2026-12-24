@@ -30,7 +30,7 @@ local function test_a_binary_is_refused_in_cosmic_s_own_tree(tmp: string)
   assert(Fs.mkdirs(root .. "/core"))
   local binary = tmp .. "/old-cosmic"
   assert(Fs.write(binary, "#!/bin/sh\nexit 0\n", 0x1ed))
-  local code, said = refused({ root = root, selectors = {}, old = binary, target_ms = 1, target_given = false,
+  local code, said = refused({ root = root, selectors = {}, old = binary, target_ms = 1,
     json = false, built = (assert(tree.built_from(root))) })
   assert(code == 2, said)
   assert(said:find("/old-cosmic is a binary, and in cosmic's own tree", 1, true) ~= nil, said)

@@ -1,5 +1,5 @@
 --- `cosmic test --bench --against <old>`: times the benches the selectors choose on two sides and says, of each,
---- whether the new side is faster, slower or the same. `<old>` names the old side in one of three ways:
+--- whether the new side is faster, slower or the same. `<old>` names the old side in one of two ways:
 ---
 --- - a checkout of cosmic (a directory with [`bin/cosmic`]), or a commit of the checkout's repository, which is
 ---   written whole into `against/` of the build directory (`against.commit` names the commit there, so a second
@@ -7,8 +7,6 @@
 ---   changed). Each side runs in its own checkout with its own tool: the new side in this checkout, the old side
 ---   in the other. A test file is checked by its own tree's rules there, and each side's `require("cosmic.*")` is
 ---   its own tree's standard library. This is how cosmic's own tree compares.
---- - a round the results store keeps (`bench-<ns>`, or `bench-<ns>:<arm>`): only this cosmic runs, as that arm
----   ran, and the round's samples are the old side's ([`against_stored`]).
 --- - a binary, a path or a name on PATH, for a project. Each binary runs its own copy of the chosen test files,
 ---   copied out of the checkout into a directory of its own with the project modules they require and the testdata/
 ---   they name, so each side's `require("cosmic.*")` is its own built-in standard library. In cosmic's own tree a
@@ -17,10 +15,9 @@
 ---
 --- Each round runs one `cosmic test --bench --json` child of each side, the two alternating which goes first, and
 --- keeps each bench's fastest batch of the child as the round's sample; [`Bench.compare`] pairs the rounds. Each
---- side sizes its own batches. The old side must know `--bench`. The rounds are kept in the checkout's results
---- store ([`internal.build.results`]): a round of two arms, "old" and "new", each round's sample a row. A SIGHUP, SIGINT or
---- SIGTERM ends the child that runs, removes the copies (of a binary's side) and then ends this process as the
---- signal would have; a commit's checkout written in part is written again by the next compare.
+--- side sizes its own batches. The old side must know `--bench`. A SIGHUP, SIGINT or SIGTERM ends
+--- the child that runs, removes the copies (of a binary's side) and then ends this process as the signal would have; a
+--- commit's checkout written in part is written again by the next compare.
 local Bench = require("cosmic.bench")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -28,13 +25,11 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Git = require("cosmic.git")
-local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local logger = require("internal.build.logger")
 local paths = require("internal.build.paths")
 local plural = require("internal.build.plural")
-local results = require("internal.build.results")
 local tree = require("internal.build.tree")
 local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
@@ -61,8 +56,6 @@ local record test_against
     rounds?: integer
     --- The least length of one child's batch.
     target_ms: integer
-    --- Whether the command line gave `target_ms`, not its default.
-    target_given: boolean
     --- One JSON object per bench in place of the table.
     json: boolean
     --- The checkout the tool was built from ([`tree.standing`]'s `carried`), which a test gives to stand in
@@ -87,8 +80,8 @@ local FIRST_SECONDS <const> = 1800
 --- What a side runs and where.
 local record Side
   label: string
-  --- The binary the side runs, as its arm names it: the file the results store hashes.
-  mut binary: string
+  --- The binary the side runs, as what the compare prints names it.
+  binary: string
   argv: {string}
   env: {string: string}
   fds: {integer: integer | string}
@@ -229,7 +222,6 @@ local function side(label: string, binary: string, argv: {string}, env: {string:
   end
   -- Each side builds its copy into a directory of its own under `tmp`, so removing `tmp` removes the builds.
   whole["COSMIC_BUILD_HOME"] = tmp .. "/" .. label .. "-build"
-  whole["COSMIC_TEST_BENCH_KEEP"] = "0"
   return { label = label, binary = binary, argv = argv, env = whole, fds = fds, root = into, samples = {},
     sizes = {}, bytes = {} }
 end
@@ -285,27 +277,6 @@ local function take(s: Side, output: string)
           s.sizes[name] = Json.integer_of(row["n"]) or 1
           s.bytes[name] = Json.integer_of(row["bytes"]) or 0
         end
-      end
-    end
-  end
-end
-
---- Adds every timed batch of each bench of one child's output to `s`'s samples, in the order it timed them.
-local function take_all(s: Side, output: string)
-  for text in output:gmatch("[^\n]+") do
-    if text:sub(1, 1) == "{" then
-      local row, _ = Json.decode_object(text)
-      local name = if row ~= nil then Json.string_of(row["name"]) else nil end
-      local batches = if row ~= nil then Json.array_of(row["samples"]) else nil end
-      if row ~= nil and name ~= nil and batches ~= nil then
-        local list: mut {number} = {}
-        for _, v in ipairs(batches) do
-          local ns = Json.number_of(v)
-          if ns ~= nil then list[#list + 1] = ns end
-        end
-        s.samples[name] = list
-        s.sizes[name] = Json.integer_of(row["n"]) or 1
-        s.bytes[name] = Json.integer_of(row["bytes"]) or 0
       end
     end
   end
@@ -401,10 +372,10 @@ local function refuse_untimed(ask: test_against.Ask, copy: Copy, sides: {Side}, 
 end
 
 --- Runs `rounds` rounds of a child of each of `sides`, alternating which goes first, after one untimed child of
---- each, and keeps each bench's fastest batch of each child (of `timing.best_of`) as that side's sample of the
+--- each, and keeps each bench's fastest batch of each child as that side's sample of the
 --- round.
-local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, rounds: integer, timing: results.Timing, guard: Signal.Guard)
-  local words: mut {string} = { "--rounds", tostring(timing.best_of), "--target-ms", tostring(timing.target_ms) }
+local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, rounds: integer, guard: Signal.Guard)
+  local words: mut {string} = { "--rounds", tostring(CHILD_BATCHES), "--target-ms", tostring(ask.target_ms) }
   for _, selector in ipairs(copy.selectors) do
     words[#words + 1] = selector
   end
@@ -433,49 +404,10 @@ local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, roun
   if tty then local _, _ = Fs.put(Fs.stderr, "\r\27[K") end
 end
 
---- How a compare times its samples: a child a round, its fastest batch the sample.
-local function compare_timing(ask: test_against.Ask): results.Timing
-  return { target_ms = ask.target_ms, best_of = CHILD_BATCHES }
-end
-
 local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side, guard: Signal.Guard)
   local rounds = ask.rounds or test_against.DEFAULT_ROUNDS
-  run_rounds(ask, copy, { new, old }, rounds, compare_timing(ask), guard)
+  run_rounds(ask, copy, { new, old }, rounds, guard)
   report(ask, copy, old, new, rounds)
-end
-
---- The samples of side `s`, a row for each round of each bench, named as the checkout names it.
-local function samples_of(copy: Copy, s: Side): {results.Sample}
-  local names: mut {string} = {}
-  for name in pairs(s.samples) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  local out: mut {results.Sample} = {}
-  for _, name in ipairs(names) do
-    for rep, ns in ipairs(assert(s.samples[name])) do
-      out[#out + 1] = { bench = shown(copy, name), rep = rep, ns_per_op = ns, n = s.sizes[name] or 1,
-        bytes = s.bytes[name] or 0 }
-    end
-  end
-  return out
-end
-
---- Keeps a round of the `sides`, by name, in the checkout's results store, or raises why it could not.
-local function keep(ask: test_against.Ask, copy: Copy, sides: {string: Side}, timing: results.Timing,
-                    started_ns: integer)
-  local dir, dir_trouble = paths.prepare(ask.root)
-  if dir == nil then error("test: --against: results: " .. dir_trouble, 0) end
-  local arms: mut {results.Arm} = {}
-  for _, name in ipairs({ "old", "new" }) do
-    local kept = sides[name]
-    if kept ~= nil then
-      arms[#arms + 1] = { name = name, path = kept.binary, samples = samples_of(copy, kept) }
-    end
-  end
-  local id, path = results.keep_in(dir, results.keep_bench, { started_ns = started_ns, timing = timing, arms = arms })
-  if id == nil then error("test: --against: " .. path, 0) end
-  log:say("test: --against: kept round " .. id .. " in " .. path)
 end
 
 --- A side that runs `argv` in the checkout `root` as it is, with this process's environment and `env`. Each
@@ -487,7 +419,6 @@ local function in_place(label: string, binary: string, argv: {string}, env: {str
   for name, value in pairs(env) do
     whole[name] = value
   end
-  whole["COSMIC_TEST_BENCH_KEEP"] = "0"
   return { label = label, binary = binary, argv = argv, env = whole, fds = fds, root = root, samples = {},
     sizes = {}, bytes = {} }
 end
@@ -690,17 +621,6 @@ local function lacking(old: Old, selectors: {string}): string?
   return nil
 end
 
---- The tool the old checkout `checkout` runs, as its arm names it: the one in its build directory, or its
---- [`bin/cosmic`] where there is none yet (a checkout whose bin/cosmic is the tool).
-local function checkout_tool(checkout: string, env: {string: string}): string
-  local dir, _ = paths.directory(checkout, env)
-  if dir ~= nil then
-    local tool = paths.under(dir).tool
-    if is_file(tool) then return tool end
-  end
-  return checkout .. "/bin/cosmic"
-end
-
 --- Takes the lock of the commit checkout `dir`/against, so that two compares do not write it under each other,
 --- waiting for another compare that holds it; returns its descriptor, or raises.
 local function lock_against(dir: string): integer
@@ -724,329 +644,16 @@ local record Held
   mut lock?: integer
 end
 
---- A round of the results store to compare with, by its id and maybe an arm: `bench-<ns>` or `bench-<ns>:<arm>`.
-local record Stored
-  id: string
-  arm?: string
-end
-
-local function stored_round(word: string): Stored?
-  local id, arm = word:match("^(bench%-%d+):([%w_]+)$")
-  if id ~= nil then return { id = id, arm = arm } end
-  if word:match("^bench%-%d+$") ~= nil then return { id = word } end
-  return nil
-end
-
---- The lowercase hex sha256 of the file at `path`, or "".
-local function sha_of(path: string): string
-  local sha, _ = Hash.hex_file("sha256", path)
-  return sha or ""
-end
-
---- How many of a compare's changed files it names.
-local CHANGED_SHOWN <const> = 10
-
-local function count_of(map: {string: string}): integer
-  local n = 0
-  for _ in pairs(map) do
-    n = n + 1
-  end
-  return n
-end
-
---- The paths of `files` (sha256 by path from `root`) whose file is gone or holds other bytes now, sorted.
-local function changed_files(root: string, files: {string: string}): {string}
-  local changed: mut {string} = {}
-  for path, sha in pairs(files) do
-    if sha_of(if path:sub(1, 1) == "/" then path else root .. "/" .. path end) ~= sha then
-      changed[#changed + 1] = path
-    end
-  end
-  table.sort(changed)
-  return changed
-end
-
---- The sha256 of each source file the benches `names` of the round `id` load, as the store at `path` keeps them
---- ([`results.bench_files`]). Raises where it cannot be read.
-local function stored_files(path: string, id: string, names: {string}): {string: string}
-  local db, open_trouble = results.open(path)
-  if db == nil then error("test: --against " .. id .. ": " .. open_trouble, 0) end
-  local files, why = results.bench_files(db, id, names)
-  local _, _ = db:close()
-  if files == nil then error("test: --against " .. id .. ": " .. why, 0) end
-  return files
-end
-
---- Compares the benches of the round `id` of the checkout's results store (its arm `arm`, or "this", else "new",
---- where none is named) with this cosmic, which runs as the round timed ([`results.Timing`]): where each sample
---- was a batch of one child, this side runs one child of as many batches; where each was the fastest of a child's
---- batches, this side runs a child a sample. Its batches are at least as long as the round's were. The old binary
---- runs no more, so the band holds no change between the two runs (load, heat, the machine), and where each side
---- is one child it is a band of that child's batches, not of processes. The new side's samples are kept as a round
---- of one arm, "new", timed as the round was. Returns the exit code, or nil where the store has no round `id`.
-local function against_stored(ask: test_against.Ask, id: string, named_arm: string?): integer?
-  local dir, dir_trouble = paths.directory(ask.root)
-  if dir == nil then
-    log:complain("test: --against " .. id .. ": " .. dir_trouble)
-    return 5
-  end
-  local path = results.path(dir)
-  local there, _ = Fs.status(path)
-  if there == nil or not there.exists then return nil end
-  local db, open_trouble = results.open(path)
-  if db == nil then
-    log:complain("test: --against " .. id .. ": " .. open_trouble)
-    return 5
-  end
-  local arms, arms_why = db:rows("SELECT name, binary, path FROM arms WHERE round = ?1 ORDER BY name",
-    { { text = id } })
-  if arms == nil then
-    local _, _ = db:close()
-    log:complain("test: --against " .. id .. ": results " .. path .. ": " .. tostring(arms_why))
-    return 5
-  end
-  if #arms == 0 then
-    local _, _ = db:close()
-    return nil
-  end
-  if ask.rounds ~= nil then
-    local _, _ = db:close()
-    log:complain("test: --rounds: against a round of the results store, the round's samples set the rounds")
-    return 2
-  end
-  local timing, timing_why = results.bench_timing(db, id)
-  if timing == nil then
-    local _, _ = db:close()
-    log:complain("test: --against " .. id .. ": " .. timing_why .. "; keep a new round to compare with")
-    return 2
-  end
-  if ask.target_given and ask.target_ms ~= timing.target_ms then
-    local _, _ = db:close()
-    log:complain("test: --target-ms " .. tostring(ask.target_ms) .. ": the round " .. id .. " timed batches of " ..
-        "at least " .. tostring(timing.target_ms) .. " ms, and a compare with it times batches as long; give " ..
-        "--target-ms " .. tostring(timing.target_ms) .. " or none")
-    return 2
-  end
-  local paths_of: mut {string: string} = {}
-  local shas: mut {string: string} = {}
-  local listed: mut {string} = {}
-  for _, row in ipairs(arms) do
-    paths_of[row:text(1)] = row:text(3)
-    shas[row:text(1)] = row:text(2)
-    listed[#listed + 1] = row:text(1)
-  end
-  local arm = named_arm or
-    (if paths_of["this"] ~= nil then "this" elseif paths_of["new"] ~= nil then "new" else nil end)
-  if arm == nil or paths_of[arm] == nil then
-    local _, _ = db:close()
-    log:complain("test: --against " .. id .. ": the round has the arms " .. table.concat(listed, ", ") ..
-        "; name one: --against " .. id .. ":" .. assert(listed[1]))
-    return 2
-  end
-  local samples, samples_why = results.bench_samples(db, id, arm)
-  local _, _ = db:close()
-  if samples == nil then
-    log:complain("test: --against " .. id .. ": " .. tostring(samples_why))
-    return 5
-  end
-  -- The old side is shown as the round and arm it is, not as a binary that ran.
-  local old: Side = { label = "old", binary = id .. ":" .. arm, argv = {}, env = {}, fds = {}, root = ask.root,
-    samples = {}, sizes = {}, bytes = {} }
-  for _, sample in ipairs(samples) do
-    local list = old.samples[sample.bench] or {}
-    list[#list + 1] = sample.ns_per_op
-    old.samples[sample.bench] = list
-    old.sizes[sample.bench] = sample.n
-    old.bytes[sample.bench] = sample.bytes
-  end
-  -- Benches with too few samples for a band, and benches of files the checkout no longer has, are left out.
-  local short: mut {string} = {}
-  local gone: mut {string} = {}
-  local benches: mut {string} = {}
-  for name, list in pairs(old.samples) do
-    local file = name:match("^(.+):[%w_]+$") or name
-    local file_there, _ = Fs.status(ask.root .. "/" .. file)
-    if #list < test_against.MIN_ROUNDS then
-      short[#short + 1] = name
-    elseif file_there == nil or not file_there.exists then
-      gone[#gone + 1] = name
-    else
-      benches[#benches + 1] = name
-    end
-  end
-  local left_out: mut {string: boolean} = {}
-  for _, name in ipairs(short) do
-    old.samples[name] = nil
-    left_out[name] = true
-  end
-  for _, name in ipairs(gone) do
-    old.samples[name] = nil
-    left_out[name] = true
-  end
-  table.sort(short)
-  table.sort(gone)
-  table.sort(benches)
-  if #short > 0 and #ask.selectors == 0 then
-    log:say("test: --against " .. id .. ": a band needs " .. plural.count(test_against.MIN_ROUNDS, "sample") .. ", " ..
-        "which these benches of the round lack (keep a round of more: `cosmic test --bench --rounds " ..
-        tostring(test_against.MIN_ROUNDS) .. "`): " .. table.concat(short, ", "))
-  end
-  if #gone > 0 and #ask.selectors == 0 then
-    log:say("test: --against " .. id .. ": this checkout no longer has the files of these benches of the round: " ..
-        table.concat(gone, ", "))
-  end
-  if #benches == 0 then
-    log:complain("test: --against " .. id .. ": its arm " .. arm .. " has no bench this checkout can compare with")
-    return 2
-  end
-  -- The selectors given, or each bench of the round.
-  local copy: Copy = { files = {}, order = {}, back = {}, selectors = {} }
-  for _, selector in ipairs(if #ask.selectors > 0 then ask.selectors else benches end) do
-    copy.selectors[#copy.selectors + 1] = selector
-  end
-  local rounds = 0
-  for _, name in ipairs(benches) do
-    rounds = math.max(rounds, #assert(old.samples[name]))
-  end
-  local launched, launch_trouble = Proc.relaunch()
-  if launched == nil then
-    log:complain("test: --against: cannot start this cosmic again: " .. tostring(launch_trouble))
-    return 5
-  end
-  local named, _ = Proc.executable()
-  local new = in_place("new", named or assert(launched.argv[1]), launched.argv, launched.env, launched.fds,
-    ask.root)
-  local guard, guard_trouble = Signal.guard()
-  if guard == nil then
-    log:complain("test: --against: signal guard: " .. tostring(guard_trouble))
-    return 5
-  end
-  local missed = false
-  local ok, err = pcall(function()
-    local started_ns = Clock.now_ns()
-    if timing.best_of == 0 then
-      local words: mut {string} = { "--rounds", tostring(rounds), "--target-ms", tostring(timing.target_ms) }
-      for _, selector in ipairs(copy.selectors) do
-        words[#words + 1] = selector
-      end
-      stop_on_signal(guard)
-      -- One child times every bench: sizing each takes a few batches, then it times one a round.
-      local seconds = FIRST_SECONDS + (#benches * (rounds + 8) * timing.target_ms) // 100
-      take_all(new, child(new, words, seconds, guard))
-    else
-      run_rounds(ask, copy, { new }, rounds, timing, guard)
-    end
-    -- Only the benches both sides timed, each over the samples both have. A bench left out above was said.
-    local only_new: mut {string} = {}
-    local dropped: mut {string} = {}
-    local untimed: mut {string} = {}
-    local fewest = rounds
-    for name, list in pairs(new.samples) do
-      local stored = old.samples[name]
-      if stored == nil then
-        if left_out[name] == nil then only_new[#only_new + 1] = name end
-        dropped[#dropped + 1] = name
-      else
-        local both = math.min(#list, #stored)
-        while #list > both do table.remove(list) end
-        while #stored > both do table.remove(stored) end
-        if both < test_against.MIN_ROUNDS then
-          dropped[#dropped + 1] = name
-        else
-          fewest = math.min(fewest, both)
-        end
-      end
-    end
-    for _, name in ipairs(dropped) do
-      new.samples[name] = nil
-    end
-    local shown_few: mut {string} = {}
-    for _, name in ipairs(dropped) do
-      if old.samples[name] ~= nil then shown_few[#shown_few + 1] = name end
-    end
-    if #ask.selectors == 0 then
-      for _, name in ipairs(benches) do
-        if new.samples[name] == nil and old.samples[name] ~= nil then
-          local seen = false
-          for _, other in ipairs(shown_few) do
-            seen = seen or other == name
-          end
-          if not seen then untimed[#untimed + 1] = name end
-        end
-      end
-    end
-    table.sort(only_new)
-    table.sort(shown_few)
-    table.sort(untimed)
-    if #only_new > 0 then
-      log:complain("test: --against " .. id .. ": the round has no samples of: " .. table.concat(only_new, ", "))
-    end
-    if #shown_few > 0 then
-      log:complain("test: --against " .. id .. ": this cosmic timed fewer than " ..
-          plural.count(test_against.MIN_ROUNDS, "sample") .. " of: " .. table.concat(shown_few, ", "))
-    end
-    if #untimed > 0 then
-      log:complain("test: --against " .. id .. ": this cosmic did not time: " .. table.concat(untimed, ", "))
-    end
-    missed = #only_new > 0 or #shown_few > 0 or #untimed > 0
-    if next(new.samples) == nil then
-      error("test: --against " .. id .. ": this cosmic timed none of the round's benches", 0)
-    end
-    local old_sha = shas[arm] or ""
-    local same = old_sha ~= "" and old_sha == sha_of(new.binary)
-    log:say("test: --against: compared with " .. id .. " (arm " .. arm .. ", " .. assert(paths_of[arm]) ..
-        ", sha256 " .. old_sha:sub(1, 12) .. (if same then ", the same binary as this" else "" end) ..
-        "), which ran no more: the band holds no change between the two runs" ..
-        (if timing.best_of == 0 then ", and each side is one child, so it is a band of that child's batches"
-          else "" end))
-    local compared: mut {string} = {}
-    for name in pairs(new.samples) do
-      compared[#compared + 1] = name
-    end
-    local files = stored_files(path, id, compared)
-    local changed = changed_files(ask.root, files)
-    if next(files) == nil then
-      log:say("test: --against " .. id .. ": the round names none of its source files, so what changed since " ..
-          "is not known")
-    elseif #changed == 0 then
-      log:say("test: --against " .. id .. ": none of the " .. plural.count(count_of(files), "source file") ..
-          " its benches load changed since" .. (if same then ", and the binary is the same: an A/A of the benches' modules" else "" end))
-    else
-      local named_changed: mut {string} = {}
-      for i = 1, math.min(#changed, CHANGED_SHOWN) do
-        named_changed[i] = assert(changed[i])
-      end
-      log:say("test: --against " .. id .. ": " .. plural.count(#changed, "source file") .. " of the " ..
-          tostring(count_of(files)) .. " its benches load changed since: " .. table.concat(named_changed, ", ") ..
-          (if #changed > CHANGED_SHOWN then ", and " .. tostring(#changed - CHANGED_SHOWN) .. " more" else "" end))
-    end
-    report(ask, copy, old, new, fewest)
-    keep(ask, copy, { new = new }, timing, started_ns)
-  end)
-  if not ok then log:complain(tostring(err)) end
-  local _, _ = guard:close()
-  if not ok then return 5 end
-  if missed then return 1 end
-  return 0
-end
-
 --- Runs the compare `ask` asks for and returns the exit code: 0 when both sides timed every bench, 2 for a
---- command line it refuses, 1 when some bench of a stored round has no sample to compare, 5 when the compare could not run.
+--- command line it refuses, 5 when the compare could not run.
 function test_against.run(ask: test_against.Ask): integer
-  -- A word shaped as a round's id is a round where the results store has one, else a commit or a binary.
-  local stored = stored_round(ask.old)
-  if stored ~= nil then
-    local code = against_stored(ask, stored.id, stored.arm)
-    if code ~= nil then return code end
-  end
   if (ask.rounds or test_against.DEFAULT_ROUNDS) < test_against.MIN_ROUNDS then
     log:complain("test: --against needs at least " .. plural.count(test_against.MIN_ROUNDS, "round") .. " for its band")
     return 2
   end
   local old = old_of(ask)
   if old.why ~= "" then
-    log:complain("test: " .. old.why .. (if stored ~= nil then "; and the results store keeps no round " ..
-        stored.id else "" end))
+    log:complain("test: " .. old.why)
     return old.code
   end
   local copy: Copy
@@ -1110,15 +717,8 @@ function test_against.run(ask: test_against.Ask): integer
       end
       new = in_place("new", new_binary, new_argv, new_env, new_fds, ask.root)
       older = in_place("old", checkout .. "/bin/cosmic", { checkout .. "/bin/cosmic" }, {}, {}, checkout)
-      local started_ns = Clock.now_ns()
-      compare(ask, copy, older, new, guard)
-      older.binary = checkout_tool(checkout, older.env)
-      keep(ask, copy, { old = older, new = new }, compare_timing(ask), started_ns)
-      return
     end
-    local started_ns = Clock.now_ns()
     compare(ask, copy, older, new, guard)
-    keep(ask, copy, { old = older, new = new }, compare_timing(ask), started_ns)
   end)
   local lock_fd, tmp = held.lock, held.tmp
   if lock_fd ~= nil then local _, _ = sys.close(lock_fd) end

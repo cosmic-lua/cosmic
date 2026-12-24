@@ -77,10 +77,10 @@ to the bytes one operation reads for a rate in GB/s.
 - `cosmic test --bench --against <old> [file or directory...]` compares
   two sides. They alternate for `--rounds` rounds (20, at least 6). Each
   bench gets both bests, the paired ratio, its 95% band and a verdict:
-  faster, slower or the same. The old side must know `--bench`. Against a
-  commit, a checkout or a binary, the run fails before the rounds where
-  a side times no bench, or none of a file named that has one, or lacks
-  one that the other side has. `<old>` is one of these:
+  faster, slower or the same. The old side must know `--bench`. The run
+  fails before the rounds where a side times no bench, or none of a file
+  named that has one, or lacks one that the other side has. `<old>` is
+  one of these:
   - A commit of the checkout's repository (`main`, `HEAD~3`) or a checkout
     of cosmic. A commit is written into `against/` of the build directory,
     once per commit. Each side runs in its own checkout with its own tool,
@@ -94,33 +94,6 @@ to the bytes one operation reads for a rate in GB/s.
     copy of a tree test file is checked as a project's file. The
     new side is the cosmic that runs the command: to time another, run
     that one.
-  - A round the results store keeps, `bench-<ns>` as a bench run says it
-    kept it, or `bench-<ns>:<arm>` for one arm of a compare's round
-    ("this" or else "new" by default). Only this cosmic runs, as the round
-    timed: its batch length (`--target-ms`) and, for a plain bench round,
-    one child of as many batches, or for a compare's round a child a
-    round. The round's binary runs no more, which halves the time. Its
-    samples, not `--rounds`, set how many rounds there are, so a round
-    needs 6 or more, as a plain `cosmic test --bench` keeps by default.
-    `--rounds` and another `--target-ms` are refused, and so
-    is a round kept before rounds said how they timed. By default each
-    bench of the round is compared; one whose file is gone, or with fewer
-    than 6 samples, is left out and named. A bench only one side timed
-    is named and makes the run exit 1. The band cannot hold what changed
-    between the two runs (load, heat, the machine, and for a compare's
-    round the other side it alternated with), and against a plain bench
-    round each side is one process, so the band is of its batches: read
-    a small difference with care. The run says where the round ran this
-    same binary. A plain bench round keeps the sha256 of each source file
-    its benches' modules load, so the run names each one changed since,
-    or says none did: with the same binary too, the compare is an A/A.
-    What the benches read that no module holds (testdata, the
-    environment) is not in it. It keeps its samples as a round of one
-    arm, "new", timed as the old round was, and the children it starts
-    keep none.
-    A word shaped as a round's id is a round where the store keeps one,
-    before any commit of that name; else it is taken as a commit or a
-    binary.
 - A Ctrl-C or SIGTERM during `--against` ends the child that runs,
   removes a binary compare's copies and ends the run by the signal. A
   commit's checkout that was written in part is written again by the next
@@ -137,21 +110,6 @@ to the bytes one operation reads for a rate in GB/s.
 - A bench beside a `fuzz_*` property can time the module on the inputs
   the property is checked on: [`Fuzz.inputs`] returns its corpus and
   the first `n` inputs a run draws, from the same seed.
-- Each bench run keeps its timings in `results.db` in the build
-  directory ([`internal.build.results`]): a round, its arms (each binary, by the
-  sha256 of its bytes) and a row of `bench_runs` for each timed batch.
-  `--against` keeps a round of two arms, "old" and "new". A plain
-  `cosmic test` keeps the time and outcome of each test it ran
-  (`test_runs`, each test named once in `tests`), so a slow test can be
-  followed across runs ([`results.test_times`]): `cosmic sql
-  "select t.round, t.ns, t.outcome from
-  test_runs t join tests n on n.id = t.test where n.path =
-  'internal/build/results_test.tl' and n.test = 'test_a_prune_keeps_the_newest_rounds_of_one_kind'
-  order by t.round desc" <build directory>/results.db`. Bench rounds keep their newest 100 and test
-  rounds their newest 30; keeping one more drops the oldest. The
-  store is history, kept apart from `build.db`, which a schema change
-  makes again. The agent evals keep their rounds in tables of the same
-  shape.
 
 doc/decisions/0002-one-companion-one-runner.md says why a bench is a
 function of a test file.
@@ -644,7 +602,6 @@ What a test declares to be given more than the pure store:
 
 What a module that reads other modules' text declares: it requires the marker
 of what it reads, and every test importing it is given that, keyed by it.
-[`internal.build.results`]: ../internal/build/results.tl
 [`internal.build.reads.pipeline`], [`internal.build.reads.analyzer`] and
 [`internal.build.reads.links`] ([`internal.build.code_walk`]) name a walk of sources, and a test
 importing the module is given the sources that walk reaches. [`internal.build.reads.all`]
@@ -1799,7 +1756,6 @@ Other rules:
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl
 [`Poll.run`]: ../cosmic/poll.tl
 [`Proc.relaunch`]: ../cosmic/proc.tl
-[`results.test_times`]: ../internal/build/results.tl
 [`Store.withheld`]: ../cosmic/store.tl
 [`sys.cpu_features`]: ../core/syscalls.h
 [`Test.cosmic`]: ../cosmic/test.tl
