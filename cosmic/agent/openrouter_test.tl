@@ -655,6 +655,16 @@ local function test_a_summary_of_little_makes_room_for_a_long_prompt()
   assert(#sent == 3 and has(messages_sent(sent, 2), "replaced by your summary"), tostring(#sent))
 end
 
+local function test_a_long_summary_is_not_summed_up_again_alone()
+  -- A summary of 12000 tokens, two short prompts, and one of 160000: a second would cover little but the first.
+  local s, sent = session_on({ streamed_text("first", 160000), streamed_text(string.rep("word ", 7200), 100),
+    streamed_text("second", 12000), streamed_text("third", 12010), streamed_text("fourth", 172000) }, 200000)
+  assert(s:prompt(string.rep("word ", 90000)))
+  assert(s:prompt("go") and #sent == 3)
+  assert(s:prompt("go on") and s:prompt(string.rep("word ", 96000)))
+  assert(#sent == 5 and not has(messages_sent(sent, 5), "replaced by your summary"), tostring(#sent))
+end
+
 local function test_a_summary_is_16000_tokens_where_the_context_has_the_room()
   -- Of a context of 64000 tokens it is 8000 (below): more leaves the conversation too little.
   for context, most in pairs({ [128000] = 16000, [1000000] = 16000, [96000] = 12000, [32000] = 8000 }) do
@@ -1083,10 +1093,16 @@ local function test_a_request_for_a_summary_reads_the_conversation_from_the_cach
     end
   end
   assert(summary["tool_choice"] == "none" and reply["tool_choice"] == nil)
-  -- Claude 4 drops its earlier thinking at the ask, so its cache is no use: a cheap summary, with no mark but the system's.
-  local older = assert(OpenRouter.provider.summary)({ ...input, model = "anthropic/claude-haiku-4.5" })
-  local _, marks = assert(Json.encode(older)):gsub('"cache_control"', "")
-  assert(assert(Json.encode(older["reasoning"]!)) == '{"effort":"low"}' and marks == 1, tostring(marks))
+  -- An older model drops its earlier thinking at the ask, so its cache is no use: a cheap summary, with no mark but the
+  -- system's.
+  for model, effort in pairs({ ["claude-haiku-4.5"] = "low", ["claude-sonnet-4.5"] = "low", ["claude-opus-4.1"] = "low",
+      ["claude-opus-4"] = "low", ["claude-3.5-haiku"] = "low", ["claude-opus-4.5"] = "medium",
+      ["claude-sonnet-4.6"] = "medium", ["claude-haiku-5.5:nitro"] = "medium" }) do
+    local body = assert(OpenRouter.provider.summary)({ ...input, model = "anthropic/" .. model })
+    local _, marks = assert(Json.encode(body)):gsub('"cache_control"', "")
+    assert(assert(Json.encode(body["reasoning"]!)) == '{"effort":"' .. effort .. '"}', model)
+    assert(marks == (if effort == "low" then 1 else 2 end), model .. " " .. tostring(marks))
+  end
 end
 
 local function long_input(): Provider.Input

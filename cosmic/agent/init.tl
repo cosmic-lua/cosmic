@@ -1089,6 +1089,8 @@ local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: i
   local summary = reply_tokens(s, SUMMARY_TOKENS, 0)
   local sizes, alone = sizes_of(s), standing(s)
   local most = math.max((context or math.maxinteger) - summary - ASK_TOKENS - alone, 0)
+  -- What it covers at the least: more than the last summary, which is no gain alone, and more than a small one may be.
+  local floor = math.max(math.min(summary, SMALL_SUMMARY), sizes.head - alone + LEAST_SUMMARY)
   local failures = s.summary_failures
   if failures > 0 then
     most = math.min(most, reads - alone) >> math.min(failures, 16)
@@ -1097,7 +1099,7 @@ local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: i
   for cut = newest, from + 1, -1 do
     if begins_step(s, cut) then
       local before = covered(s, sizes, cut) - alone
-      if before <= math.min(summary, SMALL_SUMMARY) then break end
+      if before <= floor then break end
       if before <= most then return { at = cut, covers = before } end
       least = { at = cut, covers = before }
     end
@@ -1741,11 +1743,7 @@ local function crowded(s: Agent.Session): integer?
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
   -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
   if before >= most // 2 and not little then return cut end
-  if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) and
-      before > math.min(reply_tokens(s, SUMMARY_TOKENS, 0), SMALL_SUMMARY) then
-    return cut
-  end
-  return nil
+  return if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) then cut else nil end
 end
 
 --- Has `s`, gone on with, know what its last request read, from where it is kept.

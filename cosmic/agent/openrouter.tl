@@ -49,8 +49,8 @@
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
 --- what is marked: the system prompt is, and so is the end of the
---- conversation in each request, so the next one, and (from Claude 5
---- on) a request for a summary, read it from the cache. Google's Gemini models have the
+--- conversation in each request, so the next one, and (from Claude
+--- 4.6 on) a request for a summary, read it from the cache. Google's Gemini models have the
 --- system prompt marked, and cache the rest on their own. Each request
 --- names its session (`session_id`), so OpenRouter sends a conversation
 --- to the server that holds its cache.
@@ -381,14 +381,20 @@ local function marked(messages: {Json.Value}): {Json.Value}
   return out
 end
 
+--- Whether `model` is one of Anthropic's that keeps its earlier thinking when the user speaks: Opus from 4.5 on, the rest
+--- from 4.6 on (platform.claude.com, prompt-caching). An older one drops it, and with it the cache from there on.
+local function keeps_thinking(model: string): boolean
+  local family, version = model:match("^anthropic/claude%-(%a+)%-(%d+%.?%d*)")
+  return (tonumber(version or "") or 0) >= (if family == "opus" then 4.5 else 4.6 end)
+end
+
 --- The body of a request for `input`, with `ask`, where one is given, as the user's words after the conversation.
 local function body_of(input: Provider.Input, ask?: string): {string: Json.Value}
   local messages = chat_messages(input)
   -- Anthropic's models cache up to a mark: with one at the end, the next request reads the conversation so far from
   -- the cache.
-  -- A request for a summary reads it too, of a model that keeps earlier thinking: Claude 4 drops it once the user speaks,
-  -- so nothing after the first thinking is read.
-  local reads = ask == nil or input.model:find("^anthropic/claude%-%a+%-[5-9]") ~= nil
+  -- A request for a summary reads it too, of a model that keeps its earlier thinking.
+  local reads = ask == nil or keeps_thinking(input.model)
   if reads and input.model:sub(1, 10) == "anthropic/" then messages = marked(messages) end
   -- Anthropic's models keep a cache for each effort, so a summary that reads it has the conversation's. The rest are
   -- written at a low one, which leaves the most of their tokens for the summary.
