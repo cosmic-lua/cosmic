@@ -1530,6 +1530,16 @@ local function load_pack(idx_path: string): (Pack) | (nil, Failure)
   return p
 end
 
+--- Whether the file at `path` is there and ends with `bytes`.
+local function ends_with(path: string, bytes: string): boolean
+  local opened, _ = Fs.open_read(path)
+  if opened == nil then return false end
+  local file <close> = opened
+  local st, _ = sys.fstat(file.fd)
+  if st == nil or st.size < #bytes then return false end
+  return (Fs.take_at(file.fd, #bytes, st.size - #bytes, path)) == bytes
+end
+
 local pack_oid <const> = PackIndex.oid
 local pack_find <const> = PackIndex.find
 
@@ -5672,9 +5682,8 @@ local class Repository is Git.Repo
       if e.oid == nil then return refuse("a delta's base is not in the pack") end
     end
     local absent: mut {string} = {}
-    local _ = self:forget_moved_packs()
     for oid in pairs(names) do
-      if by_oid[oid] == nil and not self:holds(oid) then absent[#absent + 1] = oid end
+      if by_oid[oid] == nil and not self:has(oid) then absent[#absent + 1] = oid end
     end
     if #absent > 0 then
       if steps ~= nil then steps.lacks() end
@@ -5729,8 +5738,8 @@ local class Repository is Git.Repo
   end
 
   --- Puts the pack that `fill` writes in the store, then its index, which says where its `objects` are: both are on
-  --- storage once this returns. False, and nothing written, where the store holds the pack with this checksum. One whose
-  --- index does not read, or that has only its index, is written again: its objects are out of reach.
+  --- storage once this returns. False, and nothing written, where the store holds the pack with this checksum. One with
+  --- another index, or cut short, or with no more than its index, is written again: its objects are out of reach.
   function store_pack(self, checksum: string, objects: {PackIndex.Object},
                       fill: function(Fs.Staged): (true) | (nil, Failure)): (boolean) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/pack"
@@ -5740,8 +5749,10 @@ local class Repository is Git.Repo
     self.packs = nil
     self.pack_trouble = nil
     local name = dir .. "/pack-" .. Codec.hex(checksum)
-    local present, _ = load_pack(name .. ".idx")
-    if present ~= nil then return false end
+    local index = PackIndex.write(objects, checksum)
+    if (Fs.read(name .. ".idx")) == index and ends_with(name .. ".pack", checksum) then
+      return false
+    end
     local packed, ptrouble = store_file(self.config, name .. ".pack", function(target: string): (true) | (nil, Failure)
       local file, ftrouble = Fs.create(target, 0x124)
       if file == nil then return nil, ftrouble end
@@ -5754,7 +5765,6 @@ local class Repository is Git.Repo
       return file:close()
     end)
     if not packed then return nil, ptrouble end
-    local index = PackIndex.write(objects, checksum)
     local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
       return Fs.save(target, index, 0x124)
     end)
@@ -6087,6 +6097,7 @@ local class Repository is Git.Repo
   function bring(self, asking: Asking, opts: Git.FetchOptions, again?: boolean): (Brought) | (nil, Failure)
     local url, r, ad, found, order = asking.remote.url, asking.remote, asking.ad, asking.found, asking.order
     local depth, remote = opts.depth, opts.remote
+    local _ = self:forget_moved_packs()
     local reached: {string:boolean}? = nil
     if again == true then
       local refs, rtrouble = self:ref_oids()

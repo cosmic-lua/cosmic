@@ -263,31 +263,40 @@ local function test_a_damaged_pack_is_written_again(tmp: string)
   assert(assert(Git.open(root)):add(names))
   local index, path = pack_files(root, "%.idx$")[1]!, pack_files(root, "%.pack$")[1]!
   local pack = assert(Fs.read(path))
-  local damage: {function()} = {
-    function() assert(Fs.write(index, "")) end,
-    function() assert(Fs.remove(path)) end,
-  }
-  local again: {function(Git.Repo)} = {
-    function(repo: Git.Repo)
-      assert(Fs.remove(root .. "/.git/index"))
-      assert(repo:add(names))
-    end,
-    function(repo: Git.Repo) assert(repo:index_pack(pack) == 40) end,
-  }
-  local before = assert(Git.open(root))
-  for _, harm in ipairs(damage) do
-    for _, store in ipairs(again) do
-      harm()
-      assert(not assert(Git.open(root)):has(GitFixture.blob_oid("text 1\n")))
-      -- Lists the packs with the damage there.
-      assert(not before:has(GitFixture.blob_oid("no such text\n")))
-      store(assert(Git.open(root)))
-      for i = 1, 40 do
-        assert(before:has(GitFixture.blob_oid("text " .. tostring(i) .. "\n")))
-      end
-      assert(#pack_files(root, "%.pack$") == 1)
-    end
+  local sound = assert(Fs.read(index))
+  local function added(repo: Git.Repo)
+    assert(Fs.remove(root .. "/.git/index"))
+    assert(repo:add(names))
   end
+  local function taken(repo: Git.Repo) assert(repo:index_pack(pack) == 40) end
+  local function read_whole(repo: Git.Repo): boolean
+    for i = 1, 40 do
+      if repo:read(GitFixture.blob_oid("text " .. tostring(i) .. "\n")) == nil then return false end
+    end
+    return true
+  end
+  local function heals(harm: function(), store: function(Git.Repo))
+    harm()
+    -- Lists the packs with the damage there.
+    local before = assert(Git.open(root))
+    assert(not read_whole(before))
+    store(assert(Git.open(root)))
+    assert(read_whole(before))
+    assert(read_whole(assert(Git.open(root))))
+    assert(#pack_files(root, "%.pack$") == 1)
+  end
+  for _, store in ipairs({ added, taken }) do
+    heals(function() assert(Fs.write(index, "")) end, store)
+    heals(function() assert(Fs.remove(path)) end, store)
+  end
+  -- A name in the index is another's: past its header and its counts by first byte, 8 and 1024 bytes.
+  heals(function()
+    assert(Fs.write(index, sound:sub(1, 1040) .. ("\0"):rep(12) .. sound:sub(1053)))
+  end, taken)
+  -- A cut pack: a handle opened then keeps its size, so it is a new one that reads.
+  assert(Fs.write(path, ""))
+  taken(assert(Git.open(root)))
+  assert(read_whole(assert(Git.open(root))))
 end
 
 --- A repository opened before another one's large `add` sees the objects at once.
