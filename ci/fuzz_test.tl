@@ -214,7 +214,7 @@ local function test_execute_runs_the_checked_core_on_every_property(tmp: string)
   local out = read(temp .. "/fuzz.out")
   assert(out == read(tmp .. "/log"), "the log differs from the kept output")
   assert(out:find("args: test --fuzz-deep\n", 1, true), out)
-  assert(out:find("env: 9 5 0 1200 " .. temp .. "/fuzz 120 3600\n", 1, true), out)
+  assert(out:find("env: 9 5 0 1200 " .. temp .. "/fuzz 120 9900\n", 1, true), out)
   assert(out:find("cwd: " .. assert(Fs.absolute(root)) .. "\n", 1, true), out)
   local exists = assert(Fs.status(temp .. "/fuzz")).is_dir
   assert(exists, "the scratch directory was not made")
@@ -234,7 +234,7 @@ local function test_execute_takes_the_seconds_and_the_tests_a_job_names(tmp: str
   assert(Descriptor.close(log_fd))
   assert(status == 0)
   local out = read(temp .. "/fuzz.out")
-  assert(out:find(temp .. "/fuzz 7 3600\n", 1, true), out)
+  assert(out:find(temp .. "/fuzz 7 9900\n", 1, true), out)
   assert(out:find("args: test --fuzz-deep core lang/a_fuzz_test.tl\n", 1, true), out)
 end
 
@@ -305,12 +305,12 @@ local function test_execute_says_a_run_was_ended_at_its_limit(tmp: string)
   seams.child_run = run
   assert(Descriptor.close(log))
   assert(called and status == 124, tostring(status))
-  assert(bound.value == Clock.minutes(70), tostring(bound.value))
+  assert(bound.value == Clock.minutes(180), tostring(bound.value))
   -- The shell may say between the two that its `sleep` was terminated.
   local said = read(tmp .. "/log")
   assert(said:sub(1, 24) == "test: running 3/4 tests\n" and said:sub(-13) == "test: FAIL b\n", said)
   local text = table.concat(summary)
-  assert(text:find("Ended at its limit of 70 min. How far it was:\n\n~~~~\ntest: running 3/4 tests\n", 1, true) ~= nil and
+  assert(text:find("Ended at its limit of 180 min. How far it was:\n\n~~~~\ntest: running 3/4 tests\n", 1, true) ~= nil and
       text:find("test: FAIL b\n", 1, true) ~= nil, text)
 end
 

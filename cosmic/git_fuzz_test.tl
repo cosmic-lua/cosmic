@@ -214,6 +214,8 @@ local function fuzz_a_delta_reads_back_as_git_applies_it(tmp: string): Fuzz.Targ
       local fields = Fuzz.unpack(input)
       local base, delta, how = fields[1]!, fields[2]!, fields[3]!
       if how == "ref" then Fuzz.label("by name") end
+      -- A long run would else end with as many trees to remove as inputs.
+      assert(Fs.remove_tree(tmp .. "/delta" .. tostring(case)))
       case = case + 1
       local root = tmp .. "/delta" .. tostring(case)
       init(root)
@@ -307,6 +309,8 @@ local function fuzz_index_pack_keeps_what_it_names(tmp: string): Fuzz.Target
     check = function(input: string): boolean, string
       local fields = Fuzz.unpack(input)
       local pack, how, texts = fields[1]!, fields[2]!, Fuzz.unpack(fields[3]!)
+      -- A long run would else end with as many trees to remove as inputs.
+      assert(Fs.remove_tree(tmp .. "/index" .. tostring(case)))
       case = case + 1
       local root = tmp .. "/index" .. tostring(case)
       init(root)
