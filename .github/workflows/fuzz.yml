@@ -10,10 +10,10 @@
   # run has checked. A failure's report names the `FUZZ_CASE` that checks
   # its input again anywhere, the failing inputs are kept as an artifact
   # to add to testdata/fuzz/ once fixed (cosmic/fuzz.tl), and the
-  # run's summary lists what failed. A property whose inputs cost a tenth
-  # of a second or more stops drawing after FUZZ_SECONDS (cosmic/fuzz.tl)
-  # and the test log lists those that did (`test: fuzz: ... stopped by
-  # FUZZ_SECONDS`).
+  # run's summary lists what failed. Each property draws for FUZZ_SECONDS
+  # (cosmic/fuzz.tl), not up to a count: a rare fault shows once in 100,000
+  # inputs or more, and most properties draw 10,000 in seconds. The test log
+  # says how many each drew (`test: fuzz: ... stopped by FUZZ_SECONDS`).
   #
   # A second job fuzzes what reads bytes in the core's C, on a checked core
   # that also has AddressSanitizer (build.zig's `-Daddress-sanitizer`), which
@@ -35,9 +35,8 @@
           required: false,
         },
         iters: {
-          description: "FUZZ_ITERS",
+          description: "FUZZ_ITERS (the most inputs a property draws; no more than its seconds allow when empty)",
           required: false,
-          default: "10000",
         },
         seconds: {
           description: "FUZZ_SECONDS (the most seconds a property draws inputs for; the job's own when empty)",
@@ -86,8 +85,8 @@
       # The last two scheduled runs in a job container (47672402596,
       # 46282733077) built for 18 min and were cancelled at 60 while still
       # fuzzing; the restored cache cuts the build to about 6. The fuzz step ends
-      # by itself after 71 at most (ci/fuzz.tl), so its log and summary are kept.
-      "timeout-minutes": 90,
+      # by itself after 181 at most (ci/fuzz.tl), so its log and summary are kept.
+      "timeout-minutes": 200,
       defaults: {
         run: {"working-directory": "ci", shell: "leg-shell {0}"},
       },
@@ -100,7 +99,7 @@
         COSMIC_FUZZ_OPTIONS: "${{ matrix.options }}",
         COSMIC_FUZZ_TESTS: "${{ matrix.tests }}",
         COSMIC_FUZZ_SEED: "${{ inputs.seed || github.run_id }}",
-        COSMIC_FUZZ_ITERS: "${{ inputs.iters || '10000' }}",
+        COSMIC_FUZZ_ITERS: "${{ inputs.iters || '1000000000' }}",
         COSMIC_FUZZ_SECONDS: "${{ inputs.seconds || matrix.seconds }}",
       },
       steps: [

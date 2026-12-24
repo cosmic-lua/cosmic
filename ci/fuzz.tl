@@ -53,16 +53,14 @@ local report_lines <const> = 60
 local chunk <const> = 65536
 --- Seconds a property may spend drawing inputs (cosmic/fuzz.tl's
 --- `FUZZ_SECONDS`), unless the job's environment says another number. A
---- property whose inputs cost 0.1 s to 0.5 s on the checked core (the
---- checker's, the relation's, the R*Tree's) would otherwise spend hours
---- on FUZZ_ITERS=10000, past the 1200 seconds a test may run and the
---- hour the job may: the first 64 inputs and as many more as fit are
---- drawn, and the run says how many.
+--- property draws as many inputs as fit, 64 at least, and the run says how
+--- many. A test may run 1200 seconds, and holds six properties at most.
 local property_seconds <const> = "120"
---- Seconds after which no property starts (COSMIC_TEST_DEADLINE): a whole run took 52 min.
-local deadline_seconds <const> = "3600"
---- When the run is ended whatever it does. fuzz.yml's job has 90 min, of which the build takes 6 to 18.
-local limit_ns <const> = Clock.minutes(70)
+--- Seconds after which no property starts (COSMIC_TEST_DEADLINE): 334 properties of 120 seconds, four or
+--- five at a time, take about two and a half hours.
+local deadline_seconds <const> = "10200"
+--- When the run is ended whatever it does. fuzz.yml's job has 200 min, of which the build takes 6 to 18.
+local limit_ns <const> = Clock.minutes(180)
 --- What the run then has to end its workers and say what failed until there.
 local grace_ns <const> = Clock.minutes(1)
 
