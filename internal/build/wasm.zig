@@ -42,9 +42,9 @@ pub const libraries = [_][]const u8{
 /// and core/wasm/entry.c stand: processes, sockets, TLS, the sandbox and
 /// the start of a program from a file.
 pub const left_out = [_][]const u8{
-    "boot.c",         "cache_owner.c",   "namespace_calls.c", "profile.c",
-    "sandbox_root.c", "sandbox_rules.c", "socket.c",          "spawn.c",
-    "startup.c",      "syscalls.c",      "tls.c",
+    "address.c", "boot.c",         "cache_owner.c",   "namespace_calls.c",
+    "profile.c", "sandbox_root.c", "sandbox_rules.c", "socket.c",
+    "spawn.c",   "startup.c",      "syscalls.c",      "tls.c",
 };
 
 fn leaves(names: []const []const u8, name: []const u8) bool {
