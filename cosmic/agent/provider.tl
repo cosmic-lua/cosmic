@@ -18,9 +18,10 @@
 ---   `context`, what prompts the model takes; and `compact_at`, when to
 ---   sum up where that is not known.
 ---
---- [`cosmic.agent.anthropic`] is the Messages API and
+--- [`cosmic.agent.anthropic`] is the Messages API,
+--- [`cosmic.agent.openai`] is OpenAI's Responses API, and
 --- [`cosmic.agent.openrouter`] is OpenRouter, which serves many models
---- through OpenAI's chat completions API. `cosmic agent` picks one with
+--- through the chat completions API. `cosmic agent` picks one with
 --- `--provider`; a program sets `provider` of [`cosmic.agent.Options`].
 ---
 ---     local Agent = require("cosmic.agent")

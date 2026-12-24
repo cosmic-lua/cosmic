@@ -6,16 +6,21 @@
 --- cosmic/agent/policy_test.tl holds the tools to one already.
 
 local bare_fixture = require("internal.build.bare_fixture")
+local Agent = require("cosmic.agent")
 local Codec = require("cosmic.codec")
+local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local agent = require("cmd.cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
+local OpenRouter = require("cosmic.agent.openrouter")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
+local Stream = require("cosmic.stream")
 local Worker = require("cosmic.agent.worker")
 --- What the `cosmic agent worker` run's calls start loads, which the store of this module's run must hold.
 local type _ = require("cmd.cosmic.verb_list")
@@ -38,6 +43,9 @@ local text_reply = agent_fixture.text_reply
 -- The directory that stands in for HOME, and holds the data and cache
 -- directories under it: each test's own, made as it starts.
 local home = ""
+
+--- What answers [`cli`]'s requests in place of the stand-in Messages API, or nil.
+local answering: Agent.Send? = nil
 
 --- Whether [`cli`]'s writes to standard output fail, as on a full disk.
 local lost = false
@@ -107,7 +115,7 @@ local function cli(argv: {string}, env: {string: string}, replies: {Json.Value},
         if name == "HOME" then return home end
         return env[name]
       end,
-      send = a.send,
+      send = answering or a.send,
       -- `cosmic agent worker` of this program, as a test starts it: the core run on, its artifact handed it.
       worker = function(): Worker.Set
         local started = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
@@ -499,17 +507,72 @@ end
 local function test_the_provider_is_chosen_and_its_refusals_say_what_to_do()
   home = scratch()
   local keyed: {string: string} = { OPENROUTER_API_KEY = "k" }
-  local bare = cli({ "ask", "--provider", "openrouter", "x" }, keyed, {})
-  assert(bare.code == Flags.REFUSED and bare.err:find("needs --model vendor/name", 1, true) ~= nil, bare.err)
   local alias = cli({ "ask", "--provider", "openrouter", "--model", "haiku", "x" }, keyed, {})
   assert(alias.code == Flags.REFUSED and alias.err:find("is not an OpenRouter model", 1, true) ~= nil, alias.err)
   local keyless = cli({ "ask", "--model", "anthropic/claude-haiku-4.5", "x" }, {}, {})
   assert(keyless.code ~= 0 and keyless.err:find("OPENROUTER_API_KEY", 1, true) ~= nil, keyless.err)
   local unknown = cli({ "ask", "--provider", "mythos", "x" }, keyed, {})
   assert(unknown.code == Flags.REFUSED, unknown.err)
-  local env: {string: string} = { COSMIC_AGENT_PROVIDER = "openrouter", OPENROUTER_API_KEY = "k" }
-  local named = cli({ "ask", "x" }, env, {})
-  assert(named.err:find("needs --model vendor/name", 1, true) ~= nil, named.err)
+end
+
+--- `key` keeps a key it reads and never shows, says which are set, and refuses what is another provider's.
+local function test_key_keeps_a_key_and_says_which_are_set()
+  home = scratch()
+  local secret <const> = "sk-proj-0123456789abcdef"
+  local kept = cli({ "key", "openai" }, {}, {}, { " " .. secret .. " " })
+  assert(kept.code == 0 and kept.out:find("agent-keys.json", 1, true) ~= nil and not (kept.out .. kept.err):find(secret, 1, true),
+    kept.out .. kept.err)
+  assert(assert(Fs.read(home .. "/.config/cosmic/agent-keys.json")) == '{"openai":"' .. secret .. '"}\n')
+  local listed = cli({ "key" }, KEYED, {})
+  assert(listed.out == "anthropic: set by ANTHROPIC_API_KEY\nopenai: kept in " .. home ..
+      "/.config/cosmic/agent-keys.json\nopenrouter: none", listed.out)
+  assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
+  assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\nopenrouter: none")
+  for _, bad in ipairs({ { "key", "anthropic" }, { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" } }) do
+    local refused = cli(bad, {}, {}, { secret })
+    assert(refused.code == Flags.REFUSED and not refused.err:find(secret, 1, true), refused.err)
+  end
+  assert(cli({ "key", "openai" }, {}, {}).code == Flags.UNDONE, "the input ended")
+end
+
+--- The model's name says the provider; with no name, the first whose key is set answers, and where more than one is, a
+--- line says which.
+local function test_the_model_or_the_keys_choose_the_provider()
+  home = scratch()
+  local both: {string: string} = { ANTHROPIC_API_KEY = "k", OPENAI_API_KEY = "o" }
+  local wire = 'data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[' ..
+    '{"type":"output_text","text":"by gpt"}]}}\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n'
+  local function asked(args: {string}, env: {string: string}): string, string, string
+    local url, by = "", ""
+    answering = function(to: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+      -- OpenRouter is asked what the model takes, which this one does not say.
+      if opts.method == "GET" then
+        return { status = 404, headers = {}, body = Stream.from_string("") }
+      end
+      local headers, body = opts.headers or {}, opts.body
+      url, by = to, (headers["authorization"] or headers["x-api-key"] or "") .. " " ..
+        tostring(assert(Json.decode_object(if body is string then body else "" end))["model"])
+      return { status = 200, headers = {}, body = Stream.from_string(wire) }
+    end
+    local r = cli(args, env, {})
+    answering = nil
+    return url, by, r.err
+  end
+  local url, by, err = asked({ "ask", "x" }, { OPENAI_API_KEY = "o" })
+  assert(url == "https://api.openai.com/v1/responses" and by == "Bearer o gpt-6.2-sol", url .. " " .. by .. err)
+  assert(err:find("gpt-6.2-sol answers, by openai (--model names another)", 1, true) ~= nil, err)
+  url, by, err = asked({ "ask", "x" }, both)
+  assert(by == "k " .. Agent.MODELS.opus and err:find(Agent.MODELS.opus .. " answers, by anthropic", 1, true) ~= nil, by .. err)
+  url, by = asked({ "ask", "x" }, { OPENROUTER_API_KEY = "r" })
+  assert(url == "https://openrouter.ai/api/v1/chat/completions" and by == "Bearer r " .. OpenRouter.MODEL, url .. " " .. by)
+  url, by, err = asked({ "ask", "--model", "luna", "x" }, both)
+  assert(by == "Bearer o gpt-6-luna" and not err:find("answers", 1, true), by .. err)
+  url, by = asked({ "ask", "--continue", "x" }, both)
+  assert(by == "Bearer o gpt-6-luna" and url == "https://api.openai.com/v1/responses", by .. url)
+  local other = cli({ "ask", "--continue", "--provider", "anthropic", "x" }, KEYED, {})
+  assert(other.code == Flags.REFUSED and other.err:find("is one of --provider openai", 1, true) ~= nil, other.err)
+  local keyless = cli({ "ask", "--model", "gpt-6-luna", "x" }, KEYED, {})
+  assert(keyless.code == Flags.UNDONE and keyless.err:find("set OPENAI_API_KEY", 1, true) ~= nil, keyless.err)
 end
 
 local function test_ask_sends_its_images_and_refuses_a_bad_one()

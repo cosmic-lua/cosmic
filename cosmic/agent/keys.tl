@@ -1,0 +1,102 @@
+--- @public
+--- The API keys that `cosmic agent key` keeps, for the runs whose environment holds none. They are in agent-keys.json,
+--- beside the agent's MCP config: a directory that the agent's tools are given by no grant ([`cosmic.agent.policy`]), and a
+--- file that its user alone reads.
+---
+--- A run reads them as it starts, and holds each as if its variable were set ([`Keys.VARIABLES`]), so a key goes where a
+--- variable's does: to its provider's API, and to no tool. A credential in the environment comes first.
+---
+---     local path = assert(Keys.path(Env.get))
+---     assert(Keys.keep(path, "openai", "sk-..."))
+---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do assert(Env.set(name, key)) end
+
+local Auth = require("cosmic.agent.auth")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+
+local record Keys
+  --- The variable that stands for each provider's key.
+  VARIABLES: {string: string}
+  --- The providers, in the order one is picked in.
+  PROVIDERS: {string}
+end
+
+Keys.PROVIDERS = { "anthropic", "openai", "openrouter" }
+Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", openrouter = "OPENROUTER_API_KEY" }
+
+--- Where the keys are, in the user's configuration directory as `env` reads it; nil where it names no home.
+function Keys.path(env: function(string): string?): string?
+  local base = env("XDG_CONFIG_HOME") or ""
+  if base:sub(1, 1) ~= "/" then
+    local home = env("HOME") or ""
+    if home:sub(1, 1) ~= "/" then return nil end
+    base = home .. "/.config"
+  end
+  return base .. "/cosmic/agent-keys.json"
+end
+
+--- The keys in the file `path`, by provider: none where it is not there. Nil and why where it cannot be read, or others
+--- can read it too.
+function Keys.read(path: string): (mut {string: string}) | (nil, Failure)
+  local keys: mut {string: string} = {}
+  local status, why = Fs.status(path)
+  if status == nil then return nil, why end
+  local stat = status.stat
+  if stat == nil then return keys end
+  if (stat.mode & 0x3f) ~= 0 then
+    return nil, Failure.new(path .. " may be read by others: chmod 600 it, and make new keys if others were there")
+  end
+  local text, read_why = Fs.read(path)
+  if text == nil then return nil, read_why end
+  local held, bad = Json.decode_object(text)
+  if held == nil then return nil, Failure.within(bad, path) end
+  for _, provider in ipairs(Keys.PROVIDERS) do
+    local key = held[provider]
+    if key is string and key ~= "" then keys[provider] = key end
+  end
+  return keys
+end
+
+--- What is wrong with `key` as one of `provider`'s, or nil: each provider's keys begin in their own way, so that one
+--- pasted for another provider, which would be sent to it, is refused.
+function Keys.fault(provider: string, key: string): string?
+  local begins = if provider == "anthropic" then "sk-ant-" elseif provider == "openrouter" then "sk-or-" else "sk-" end
+  local others = provider == "openai" and (key:sub(1, 7) == "sk-ant-" or key:sub(1, 6) == "sk-or-")
+  if key:sub(1, #begins) ~= begins or others then
+    return "a key of " .. provider .. " begins with " .. begins
+  end
+  if #key < 16 or #key > 1000 or key:find("[^%w_%-]") ~= nil then return "it is no whole key" end
+  return nil
+end
+
+--- Keeps `key` as `provider`'s in the file `path`, or with none forgets the one there.
+function Keys.keep(path: string, provider: string, key?: string): (true) | (nil, Failure)
+  local keys, why = Keys.read(path)
+  if keys == nil then return nil, why end
+  if key ~= nil then keys[provider] = key else keys[provider] = nil end
+  local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
+  if made == nil then return nil, made_why end
+  local rows: mut {string: Json.Value} = {}
+  for name, held in pairs(keys) do
+    rows[name] = held
+  end
+  local text, text_why = Json.encode(rows)
+  if text == nil then return nil, text_why end
+  return Fs.save(path, text .. "\n", 0x180)
+end
+
+--- The variables to set for the keys in the file `path`, where `env` holds no credential of their provider.
+function Keys.unset(path: string, env: function(string): string?): ({string: string}) | (nil, Failure)
+  local keys, why = Keys.read(path)
+  if keys == nil then return nil, why end
+  local out: mut {string: string} = {}
+  for provider, key in pairs(keys) do
+    local name = assert(Keys.VARIABLES[provider])
+    local signed = if provider == "anthropic" then Auth.from(env, "") ~= nil else (env(name) or "") ~= "" end
+    if not signed then out[name] = key end
+  end
+  return out
+end
+
+return Keys

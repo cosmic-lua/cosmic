@@ -106,6 +106,7 @@ local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Prompt = require("cosmic.agent.prompt")
+local OpenAI = require("cosmic.agent.openai")
 local Provider = require("cosmic.agent.provider")
 local Tools = require("cosmic.agent.tools")
 
@@ -378,7 +379,7 @@ local record Agent
     output: number
     --- USD a million tokens read from the cache.
     cache_read: number
-    --- The prices of a whole request whose prompt is over 100,000 tokens, those read from and written to the cache
+    --- The prices of a whole request whose prompt is long (over 100,000 tokens of Haiku, 272,000 of OpenAI), those read from and written to the cache
     --- included: nil where a long prompt costs no more a token.
     long?: Agent.Price
   end
@@ -597,6 +598,12 @@ local PRICES <const>: {string: Agent.Price} = {
   ["claude-sonnet-5"] = { input = 2, output = 10, cache_read = 0.2 },
   ["claude-haiku-5-5"] = { input = 0.1, output = 0.5, cache_read = 0.01,
     long = { input = 0.5, output = 2.5, cache_read = 0.05 } },
+  ["gpt-6.3-astra"] = { input = 8, output = 40, cache_read = 0.4, long = { input = 16, output = 60, cache_read = 0.8 } },
+  ["gpt-6.2-astra"] = { input = 8, output = 40, cache_read = 0.4, long = { input = 16, output = 60, cache_read = 0.8 } },
+  ["gpt-6.2-sol"] = { input = 2, output = 10, cache_read = 0.1, long = { input = 4, output = 15, cache_read = 0.2 } },
+  ["gpt-6.1-sol"] = { input = 2, output = 10, cache_read = 0.1, long = { input = 4, output = 15, cache_read = 0.2 } },
+  ["gpt-6.1-terra"] = { input = 1, output = 5, cache_read = 0.05, long = { input = 2, output = 7.5, cache_read = 0.1 } },
+  ["gpt-6-luna"] = { input = 0.1, output = 0.5, cache_read = 0.01, long = { input = 0.2, output = 0.75, cache_read = 0.02 } },
 }
 local MAX_TOKENS <const> = 32000
 --- The most a summary of the conversation may be, with the thinking before it: Anthropic asks for 16000 at least of Opus 5.6.
@@ -1101,7 +1108,8 @@ end
 
 --- What `usage` costs on `model`, in USD: nil for a model with no price.
 function Agent.cost(model: string, usage: {string: Json.Value}): number?
-  local listed = PRICES[model]
+  -- OpenAI says which release of the model replied (gpt-6.2-sol-2026-11-17), which costs the same.
+  local listed = PRICES[model] or PRICES[(model:gsub("%-%d%d%d%d%-%d%d%-%d%d$", ""))]
   if listed == nil then return nil end
   -- As floats, which no count is too large for.
   local function n(v?: Json.Value): number return if v is number then v + 0.0 else 0.0 end end
@@ -1111,7 +1119,7 @@ function Agent.cost(model: string, usage: {string: Json.Value}): number?
   if split ~= nil then
     five, hour = n(split["ephemeral_5m_input_tokens"]), n(split["ephemeral_1h_input_tokens"])
   end
-  local short = Anthropic.SHORT_PROMPT[model]
+  local short = Anthropic.SHORT_PROMPT[model] or (if model:sub(1, 4) == "gpt-" then OpenAI.SHORT_PROMPT else nil end)
   local p = if short ~= nil and input + read + five + hour > short then listed.long or listed else listed end
   return (input * p.input + output * p.output + read * p.cache_read + five * 1.25 * p.input + hour * 2 * p.input) / 1e6
 end
@@ -1273,15 +1281,16 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
   end
   local input = input_of(s, warming, cut)
   local body = if cut ~= nil then provider.summary(input) else provider.body(input) end
-  r.max_tokens = Json.integer_of(body["max_tokens"]) or input.max_tokens
+  r.max_tokens = Json.integer_of(body["max_tokens"]) or Json.integer_of(body["max_output_tokens"]) or input.max_tokens
   local text, why = Json.encode(body)
   if text == nil then return failed(why) end
   -- The body less what is kept elsewhere: the messages, the system
   -- prompt, the diagnostics, which name the reply before (its row's), and the session's routing key, so the sessions
-  -- of one shape share its row.
+  -- of one shape share its row. OpenAI has other names for three of them.
   local rest: mut {string: Json.Value} = {}
   for k, v in pairs(body) do
-    if k ~= "messages" and k ~= "system" and k ~= "diagnostics" and k ~= "session_id" then
+    if k ~= "messages" and k ~= "system" and k ~= "diagnostics" and k ~= "session_id" and k ~= "input" and
+        k ~= "instructions" and k ~= "prompt_cache_key" then
       rest[k] = v
     end
   end
@@ -1824,7 +1833,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     -- An empty reply is no turn: the API takes no empty assistant message back.
     if #said > 0 then
       local answer: mut {string: Json.Value} = { role = "assistant", content = said }
-      -- A provider's own record of the model's reasoning (OpenRouter's), kept to send back with the message.
+      -- A provider's own record of the model's reasoning (OpenRouter's, OpenAI's), kept to send back with the message.
       local thought = reply["reasoning_details"]
       if thought ~= nil then
         -- With the model that wrote it: another model is not sent it.
