@@ -761,16 +761,24 @@ local function test_a_name_of_the_most_bytes_is_written(tmp: string)
   assert(#names == 2 and names[1] == ("m"):rep(255) and names[2] == longest, table.concat(names, " "))
 end
 
---- A path near the most bytes the system takes is written where its own bytes fit and those of a longer name do not.
+--- A path near the most bytes the system takes is written where its own bytes fit and those of a longer name do not,
+--- and one whose last name is too long is refused before anything is written.
 local function test_a_path_near_the_most_bytes_is_written(tmp: string)
   local most = if assert(sys.uname()).sysname == "Darwin" then 1023 else 4095 end
-  local length = most - 4
-  local dir = tmp
-  while length - #dir > 256 do dir = dir .. "/" .. ("d"):rep(math.min(200, length - #dir - 102)) end
+  local dir = assert(sys.realpath(tmp))
+  -- Room for a name of 256 bytes and its slash is left, 10 bytes short of the most.
+  local wanted = most - 10 - 257
+  while #dir < wanted do
+    local left = wanted - #dir
+    dir = dir .. "/" .. ("d"):rep(if left <= 201 then left - 1 else math.min(200, left - 3) end)
+  end
+  assert(#dir == wanted, tostring(#dir))
   assert(Fs.mkdirs(dir))
-  local path = dir .. "/" .. ("n"):rep(length - #dir - 1)
+  local path = dir .. "/" .. ("n"):rep(255)
   assert(Fs.write(path, "text"))
   assert(Fs.read(path) == "text")
+  local long, why = Fs.create(path .. "n")
+  assert(long == nil and tostring(why):find("name too long", 1, true) ~= nil, tostring(why))
 end
 
 --- `write_new` writes through a temporary neighbor and a move that never replaces: the bytes and

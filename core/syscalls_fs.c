@@ -578,15 +578,14 @@ COSMIC_SYSCALL(open_temporary, 2) {
     unsigned long number = ++serial;
     int length = snprintf(temporary, sizeof temporary, "%.*s.writing.%ld.%lu",
                           kept, path, (long)getpid(), number);
+    int fd = -1;
     if (length < 0 || (size_t)length >= sizeof temporary) {
-      if (length < 0 || kept == directory) return cosmic_fail(L, ENAMETOOLONG);
-      kept = directory;
-      continue;
+      errno = ENAMETOOLONG;
+    } else {
+      lua_pushstring(L, temporary);
+      lua_setfield(L, -2, "path");
+      COSMIC_RETRY(fd, open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, (mode_t)mode));
     }
-    lua_pushstring(L, temporary);
-    lua_setfield(L, -2, "path");
-    int fd;
-    COSMIC_RETRY(fd, open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, (mode_t)mode));
     if (fd >= 0) {
       push_field(L, "fd", (lua_Integer)fd);
       return 1;
