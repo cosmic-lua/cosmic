@@ -193,7 +193,10 @@ write a wasm module of it with the program's database in its memory
 ([`internal/build/wasm_program.tl`]). It leaves out the C that needs a
 process, a socket, a terminal or the kernel's sandbox, and
 [`core/wasm/system.c`] raises for a call of it. [`internal/build/wasm.zig`]
-says what it leaves out and which flags it needs.
+says what it leaves out and which flags it needs. Its cryptography is
+AWS-LC's portable C, written to take no branch or index from a secret;
+an engine that compiles wasm promises no such thing of the code it
+makes, so its timing is held to less there than in a native core.
 
 zig's bundled musl is the libc on Linux, and its libSystem stubs are
 the link target on macOS. the zig pin is therefore the libc pin. a

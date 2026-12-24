@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "check.h"
 #include "crypto.h"
 #include "fail.h"
 #include "lauxlib.h"
@@ -302,7 +303,7 @@ static int cipher_seal (lua_State *L) {
   luaL_argcheck(L, zeros >= 0, 10, "the padding must not be negative");
   rest += rest_first - 1;
   rest_length = (size_t)(rest_last - rest_first + 1);
-  size_t pad = (size_t)zeros;
+  size_t pad = cosmic_size((uint64_t)zeros);
   if (aead->algorithm == NULL) {
     luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
   }

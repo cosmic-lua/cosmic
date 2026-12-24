@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "bytes.h"
+#include "check.h"
 #include "lauxlib.h"
 
 /* What a byte is written as: the reference `&` and `rest`, which is `extra`
@@ -68,7 +69,7 @@ static inline void cosmic_push_escaped (lua_State *L, int index, const struct co
                                         cosmic_escape_test *any) {
   size_t len;
   const unsigned char *p = (const unsigned char *)lua_tolstring(L, index, &len);
-  size_t extra = 0;
+  uint64_t extra = 0;
   size_t i = 0;
   for (; len - i >= sizeof(cosmic_bytes32); i += sizeof(cosmic_bytes32)) {
     cosmic_bytes32 x;
@@ -80,10 +81,10 @@ static inline void cosmic_push_escaped (lua_State *L, int index, const struct co
     lua_pushvalue(L, index);
     return;
   }
-  /* No string in memory is long enough for this sum to wrap: a byte adds
-   * 5 at most, and an address has 48 bits or so. */
+  /* A byte adds 5 at most, so no string in memory is long enough for the
+   * 64 bits of this sum to wrap. */
   luaL_Buffer b;
-  char *start = luaL_buffinitsize(L, &b, len + extra + sizeof table[0] - 1);
+  char *start = luaL_buffinitsize(L, &b, cosmic_size(len + extra + sizeof table[0] - 1));
   char *out = start;
   for (i = 0; len - i >= sizeof(cosmic_bytes32); i += sizeof(cosmic_bytes32)) {
     cosmic_bytes32 x;
