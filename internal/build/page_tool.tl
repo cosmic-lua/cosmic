@@ -2,7 +2,8 @@
 --- no zig: a clone made in the page has no tool yet, and [`bin/zig`] can boot none. The cosmic the page runs carries a
 --- whole database, so a copy of it is put where a boot writes the tree's tool ([`internal.build.paths`]' `tool`), as
 --- built from the tree, and runs the command. From there on it is a tool like another's: older than the tree, it
---- rebuilds itself ([`internal.build.reboot`]), on the core of the page, since only zig builds C.
+--- rebuilds itself ([`internal.build.reboot`]), on the core of the page, since only zig builds C. A database runs on any
+--- core of its time, so the tool is put there again once the page has another core than it was put there on.
 
 local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
@@ -13,12 +14,18 @@ local sys = require("cosmic.sys")
 local tree = require("internal.build.tree")
 
 local record page_tool
-  --- Whether this program is wasm.
+  --- Whether this program is wasm, which no zig runs beside.
   in_page: boolean
 end
 
 local names, _ = sys.uname()
 page_tool.in_page = names ~= nil and names.sysname == "wasi"
+
+--- What the page's host names its core by; "" where it has no word of it.
+local function core(): string
+  local named, _ = Fs.read("/dev/process/core")
+  return named or ""
+end
 
 --- Whether `root` holds cosmic's own sources, by the two a tool is built from.
 local function is_cosmic(root: string): boolean
@@ -57,6 +64,9 @@ end
 --- return at once, having said why, where it cannot.
 function page_tool.enter(root: string, argv: {string}): integer?
   if not page_tool.in_page or not is_cosmic(root) then return nil end
+  -- A host with no processes has none to become the tool.
+  local running, _ = Proc.executable()
+  if running == nil then return nil end
   local own, own_trouble = tree.own_tool(root)
   if own == true then return nil end
   if own == nil then
@@ -64,18 +74,19 @@ function page_tool.enter(root: string, argv: {string}): integer?
     return 5
   end
   local tool = build_paths.resolve(root).tool
+  local beside, here = tool .. ".core", core()
   local status, status_trouble = Fs.status(tool)
   if status == nil then
     log:complain(tostring(status_trouble))
     return 5
   end
-  if not status.exists then
-    local running, running_trouble = Proc.executable()
-    if running == nil then
-      log:complain(tostring(running_trouble))
-      return 5
-    end
+  local put_on, _ = Fs.read(beside)
+  if not status.exists or put_on ~= here then
     local trouble = page_tool.put(running, root, tool)
+    if trouble == nil then
+      local noted, note_trouble = Fs.write(beside, here)
+      if not noted then trouble = tostring(note_trouble) end
+    end
     if trouble ~= nil then
       log:complain("the tool of " .. root .. ": " .. trouble)
       return 3

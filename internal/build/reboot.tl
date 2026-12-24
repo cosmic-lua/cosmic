@@ -1556,6 +1556,10 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     end
     at = found
   end
+  if seen == nil then
+    local entered = page_tool.enter(at, argv)
+    if entered ~= nil then return entered end
+  end
   local standing, own_trouble = reboot.standing(at, seen)
   if standing == nil then
     log:complain(own_trouble)

@@ -91,7 +91,7 @@ local in_page <const> = system ~= nil and system.sysname == "wasi"
 --- and [`shared_sqlite.while_locked`] tries it again; once the other's
 --- switch is written, this one reads the header and has nothing to
 --- write. Any mode but "wal" returned is a failure, except in a page,
---- whose SQLite has no such mode and whose programs run one at a time.
+--- whose SQLite has no such mode.
 local function to_wal(db: Sqlite.Handle, wait_ns: integer): boolean, string
   return shared_sqlite.while_locked(function(): (true) | (nil, Failure)
     local rows, why = db:rows("PRAGMA journal_mode = WAL")
