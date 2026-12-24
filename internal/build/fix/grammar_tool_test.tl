@@ -243,7 +243,7 @@ local function test_a_check_fails_on_a_refused_file_and_passes_on_a_tree_laid_ou
   assert(refused:find("not laid out  ok.tl", 1, true) == nil, refused)
 end
 
---- A file neither parser reads fails in the parser's words, with its fix, and the layout note still says nothing of it.
+--- A file neither parser reads fails in cosmic's parser's words, with its fix, and the layout note still says nothing of it.
 local function test_a_file_neither_parser_reads_fails_in_the_parsers_words(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
