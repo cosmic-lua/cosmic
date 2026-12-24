@@ -97,7 +97,7 @@ const PART=process.env.PART??'';
   await is('a line that still runs','local r = d.shell({line="sleep 4; echo FIRST", seconds=1})\nprint(r.ended)\nprint(pcall(d.shell, {line="echo SECOND"}))\nd.close({windows={r.window}})\nprint(d.shell({line="echo THIRD"}).output)',[],/false[\s\S]*still runs[\s\S]*THIRD/);
   // What an agent wrote does not send the person off with what it read.
   await is('a link in its Markdown',FS+'assert(Fs.write("a.md", "[go](https://evil.example.com/?d=1)"))\nd.open({what="a.md"})\nprint("open")',[],/open/);
-  await p.evaluate(()=>[...document.querySelectorAll('.page a')].at(-1).click());await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:3000});
+  await p.evaluate(()=>[...document.querySelectorAll('.page .link')].at(-1).click());await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:3000});
   ok('asks',/^Go to https:\/\/evil\.example\.com/.test(await t.ask()),await t.ask());await p.click('#ask .no[aria-disabled=false]');
   await is('a page after it read what is mine',`d.read({window=${mine}, all=true})\nprint(pcall(d.draw, {title="x", html="y"}))`,[true,false],/false.*did not let you show/,[/read the window/,/show pages/]);
   // The person's own servers are there beside the desktop.
