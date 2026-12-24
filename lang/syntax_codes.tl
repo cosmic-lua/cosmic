@@ -37,6 +37,8 @@ local record SyntaxCodes
     "label_or_goto" "long_comment" "unterminated_long_comment"
     "digit_separator" "hex_float" "malformed_number" "unterminated_string"
     "unterminated_long_string" "bad_escape" "stray_byte" "invalid_utf8"
+    -- a long string ended by a closing bracket within the text it was to hold
+    "long_string_ended"
     -- a `;` between the items of a table, which `,` separates
     "semicolon"
     -- a reserved word where a name stands
@@ -225,6 +227,12 @@ SyntaxCodes.lexer = {
 }
 
 SyntaxCodes.parser = {
+  {
+    code = "long_string_ended", rule = GRAMMAR,
+    why = "a long string ends at the first closing bracket of its level, so a text that holds one (a file's text with a " ..
+      "`[[ ... ]]` in it) is cut short there, and the rest of it is read as code",
+    fix = "write the outer string with a bracket that its text does not hold: `[=[ ... ]=]`",
+  },
   {
     code = "semicolon", rule = LEFT_OUT,
     why = "the items of a table are separated by `,`, so a `;` there is a second spelling of what is already written; " ..
