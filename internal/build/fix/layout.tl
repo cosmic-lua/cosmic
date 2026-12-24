@@ -355,24 +355,15 @@ local function semicolons_dropped(placed: Placed, tokens: Lexer.Tokens,
   return out, seams
 end
 
---- The `;`, by place, that stand between a value and a `(`: without one Lua reads a call of the value, and the parser
---- refuses the `(` that begins a line there (`call_on_new_line`). Of a run of them, the last.
+--- The `;`, by place, that stand before a `(`: without one Lua may read a call of the value before it, which the parser
+--- refuses (`call_on_new_line`). Of a run of them, the last.
 local function before_parentheses(placed: Placed, tokens: Lexer.Tokens): mut {integer: boolean}
   local kept: mut {integer: boolean} = {}
-  local value = false
   local semicolon = 0
-  for i, t in ipairs(placed.token) do
+  for i = 1, #placed.token do
     if placed.comment[i] == nil then
-      if spells(placed, tokens, i, ";") then
-        semicolon = i
-      else
-        if semicolon > 0 and value and spells(placed, tokens, i, "(") then
-          kept[semicolon] = true
-        end
-        semicolon = 0
-        value = tokens.kind[t] == "identifier" or spells(placed, tokens, i, ")") or spells(placed, tokens, i, "]") or
-          spells(placed, tokens, i, "}") or spells(placed, tokens, i, "!")
-      end
+      if semicolon > 0 and spells(placed, tokens, i, "(") then kept[semicolon] = true end
+      semicolon = if spells(placed, tokens, i, ";") then i else 0 end
     end
   end
   return kept
