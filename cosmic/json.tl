@@ -33,6 +33,8 @@
 ---     local workflow = assert(Json.decode_object(text, { json5 = true, hash_comments = true }))
 ---     assert(workflow["name"] == "ci")
 ---
+--- [`cosmic.yaml`] reads YAML in its other styles too.
+---
 ---     local value, why = Json.decode('{"name": "cosmic", "tags": ["lua"]}')
 ---     if value == nil then error(tostring(why)) end
 ---

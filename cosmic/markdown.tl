@@ -30,8 +30,13 @@
 ---   backslash escapes, hard breaks, `[text](url "title")` links and
 ---   `<https://...>` autolinks.
 --- - Left out: link reference definitions, raw HTML, entities, bare URLs
----   turned into links, task-list boxes, footnotes, and "lazy" lines (a
----   line of a quote or an item needs its `>` or its indent).
+---   and e-mail addresses turned into links, task-list boxes, footnotes,
+---   and "lazy" lines (a line of a quote or an item needs its `>` or its
+---   indent).
+--- - Other than in CommonMark: a link with no text shows its URL, the outer
+---   of two links is the link, and next to emphasis only an ASCII character
+---   counts as a space or as punctuation. A tab among the spaces and
+---   `>` that start a line is spaces, in code too.
 ---
 --- Work is linear in the text: a link, a code span or an emphasis that does
 --- not close costs a bounded scan, and blocks, and images in a link's
@@ -180,6 +185,9 @@ local function unescape(s: string): string
   return out
 end
 
+--- An autolink, `<https://...>`, and its URL.
+local AUTOLINK <const> = "^<(%a[%w+.-]+:[^%s<>]*)>"
+
 --- The link whose `[` is at `open` in `text`: `[label](dest "title")`, or nil. `runs` are `text`'s backtick runs.
 local function scan_link(text: string, open: integer, runs: Runs): Link?
   local depth = 1
@@ -203,6 +211,10 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
       else
         p = closer + n
       end
+    elseif b == 60 then
+      -- So does an autolink.
+      local url = text:match(AUTOLINK, p)
+      p = p + (if url ~= nil then #url + 2 else 1 end)
     else
       if b == 91 then
         depth = depth + 1
@@ -220,7 +232,10 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
   q = (spaces or (q - 1)) + 1
   local dest = ""
   if text:sub(q, q) == "<" then
-    local close = text:find("[<>\n]", q + 1)
+    local close = text:find("[\\<>\n]", q + 1)
+    while close ~= nil and text:sub(close, close) == "\\" and close - q <= MAX_PART do
+      close = text:find("[\\<>\n]", close + (if is_punct(text:byte(close + 1)) then 2 else 1 end))
+    end
     if close == nil or text:sub(close, close) ~= ">" or close - q > MAX_PART then return nil end
     dest = text:sub(q + 1, close - 1)
     q = close + 1
@@ -370,9 +385,10 @@ local function inline(text: string, in_link: boolean, depth: integer): string
           pos = link.stop
         end
       elseif c == "<" then
-        local url = text:match("^<(%a[%w+.-]+:[^%s<>]*)>", hit)
+        local url = text:match(AUTOLINK, hit)
         if url ~= nil then
-          nodes[#nodes + 1] = '<a href="' .. href(url) .. '" rel="noopener noreferrer">' .. esc(url) .. "</a>"
+          nodes[#nodes + 1] = if in_link then esc(url) else
+            '<a href="' .. href(url) .. '" rel="noopener noreferrer">' .. esc(url) .. "</a>" end
           pos = hit + #url + 2
         else
           nodes[#nodes + 1] = "&lt;"
@@ -433,17 +449,21 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   return table.concat(out)
 end
 
---- Leading tabs as spaces, to 4-column stops.
+--- `l` with the tabs among the spaces and `>` that start it as spaces, to 4-column stops.
 local function detab(l: string): string
-  local first = l:byte(1)
-  if first ~= 9 and first ~= 32 then return l end
-  local lead = l:match("^[ \t]+")
+  local lead = l:match("^[ \t>]+")
   if lead == nil or lead:find("\t", 1, true) == nil then return l end
+  local out: mut {string} = {}
   local col = 0
-  for i = 1, #lead do
-    if lead:byte(i) == 9 then col = col + 4 - col % 4 else col = col + 1 end
+  for piece, tab in lead:gmatch("([^\t]*)(\t?)") do
+    out[#out + 1] = piece
+    col = col + #piece
+    if tab ~= "" then
+      out[#out + 1] = (" "):rep(4 - col % 4)
+      col = col + 4 - col % 4
+    end
   end
-  return (" "):rep(col) .. l:sub(#lead + 1)
+  return table.concat(out) .. l:sub(#lead + 1)
 end
 
 local function open_fence(l: string): Fence?
@@ -580,9 +600,14 @@ local function table_aligns(l: string): {string}?
 end
 
 local function code_class(info: string): string
-  local lang = info:match("^[^ \t]+") or ""
+  local lang = unescape(info:match("^[^ \t]+") or "")
   if lang == "" or #lang > 32 or lang:find("^[%w_+#.%-]+$") == nil then return "" end
   return ' class="language-' .. lang .. '"'
+end
+
+--- A paragraph's inline HTML: it has a `<p>` unless it is in a tight list's item.
+local record Paragraph
+  text: string
 end
 
 local record Walk
@@ -599,7 +624,7 @@ end
 
 --- The list that begins at line `i` with marker `m`: its HTML and the next line.
 local function list(lines: {string}, first: integer, depth: integer, start: Marker, padding: Padding): string, integer
-  local items: mut {{string}} = {}
+  local items: mut {{string | Paragraph}} = {}
   local loose = false
   local i = first
   local m = start
@@ -615,7 +640,6 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
         blanks = blanks + 1
         i = i + 1
       elseif indent(l) >= width and not (blanks > 0 and #body == 1 and body[1] == "") then
-        if blanks > 0 then loose = true end
         for _ = 1, blanks do
           body[#body + 1] = ""
         end
@@ -626,7 +650,10 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
         break
       end
     end
-    items[#items + 1] = body
+    local blocks, apart = Walk.blocks(body, depth + 1, padding)
+    items[#items + 1] = blocks
+    -- A blank line inside one block of an item, such as a list in it, leaves this list tight.
+    if apart then loose = true end
     local nm = if i <= n and not is_thematic(at(lines, i)) then marker(at(lines, i)) else nil end
     if nm == nil or nm.bullet ~= m.bullet or nm.ch ~= m.ch then break end
     if blanks > 0 then loose = true end
@@ -635,17 +662,32 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
   local out: mut {string} = {}
   local tag = if start.bullet then "ul" else "ol" end
   out[1] = if not start.bullet and start.num ~= 1 then "<ol start=\"" .. tostring(start.num) .. "\">\n" else "<" .. tag .. ">\n" end
-  for _, body in ipairs(items) do
-    local html = Walk.blocks(body, depth + 1, not loose, padding)
+  for _, blocks in ipairs(items) do
+    local html = Walk.html(blocks, not loose)
     out[#out + 1] = "<li>" .. (html:gsub("\n$", "")) .. "</li>\n"
   end
   out[#out + 1] = "</" .. tag .. ">\n"
   return table.concat(out), i
 end
 
---- The HTML of the lines of a document or of a container's body, whose tables draw on the document's `padding`.
-function Walk.blocks(lines: {string}, depth: integer, tight: boolean, padding: Padding): string
+--- The HTML of `blocks`, those of a tight list's item or others.
+function Walk.html(blocks: {string | Paragraph}, tight: boolean): string
   local out: mut {string} = {}
+  for _, block in ipairs(blocks) do
+    if block is string then
+      out[#out + 1] = block
+    else
+      out[#out + 1] = if tight then block.text .. "\n" else "<p>" .. block.text .. "</p>\n" end
+    end
+  end
+  return table.concat(out)
+end
+
+--- The blocks of the lines of a document or of a container's body, whose tables draw on the document's `padding`, and
+--- whether a blank line stands between two of them.
+function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string | Paragraph}, boolean
+  local out: mut {string | Paragraph} = {}
+  local apart = false
   local i = 1
   local n = #lines
   while i <= n do
@@ -654,6 +696,7 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean, padding: P
     local heading = atx(l)
     local quoted = quote_body(l)
     local m = if depth < MAX_DEPTH and quoted == nil and not is_thematic(l) then marker(l) else nil end
+    if not is_blank(l) and #out > 0 and is_blank(at(lines, i - 1)) then apart = true end
     if is_blank(l) then
       i = i + 1
     elseif fence ~= nil then
@@ -690,7 +733,7 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean, padding: P
         body[#body + 1] = q
         i = i + 1
       end
-      out[#out + 1] = "<blockquote>\n" .. Walk.blocks(body, depth + 1, false, padding) .. "</blockquote>\n"
+      out[#out + 1] = "<blockquote>\n" .. Walk.html(Walk.blocks(body, depth + 1, padding), false) .. "</blockquote>\n"
     elseif m ~= nil then
       local html, next_line = list(lines, i, depth, m, padding)
       out[#out + 1] = html
@@ -751,15 +794,14 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean, padding: P
         if setext > 0 then
           local tag = "h" .. tostring(setext)
           out[#out + 1] = "<" .. tag .. ">" .. text .. "</" .. tag .. ">\n"
-        elseif tight then
-          out[#out + 1] = text .. "\n"
         else
-          out[#out + 1] = "<p>" .. text .. "</p>\n"
+          local paragraph: Paragraph = { text = text }
+          out[#out + 1] = paragraph
         end
       end
     end
   end
-  return table.concat(out)
+  return out, apart
 end
 
 --- `text` with a NUL made U+FFFD and each line break (`\r\n` or `\r`) a `\n`; `text` itself, uncopied, where it has none.
@@ -768,11 +810,12 @@ local function cleaned(text: string): string
   return (text:gsub("%z", "\u{FFFD}"):gsub("\r\n?", "\n"))
 end
 
---- The lines of `text`, one to a line break (`\n`, `\r\n` or `\r`), with a NUL made U+FFFD and a leading tab made spaces.
+--- The lines of `text`, one to a line break (`\n`, `\r\n` or `\r`), with a NUL made U+FFFD and leading tabs made spaces.
 local function lines_of(text: string): {string}
   local clean = cleaned(text)
   local lines: mut {string} = {}
-  for l in (clean .. "\n"):gmatch("([^\n]*)\n") do
+  if clean:sub(-1) ~= "\n" then clean = clean .. "\n" end
+  for l in clean:gmatch("([^\n]*)\n") do
     lines[#lines + 1] = detab(l)
   end
   return lines
@@ -784,7 +827,7 @@ end
 --- an attribute or a script the dialect does not make (see the module's
 --- text). The work is linear in `#text`. `text`: Markdown, UTF-8.
 function Markdown.html(text: string): Html.SafeHtml
-  return Html.trust(Walk.blocks(lines_of(text), 0, false, { left = MAX_PADDING }))
+  return Html.trust(Walk.html(Walk.blocks(lines_of(text), 0, { left = MAX_PADDING }), false))
 end
 
 --- `text` as inline HTML alone, with no `<p>` and no block: for a title, a
