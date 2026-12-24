@@ -558,26 +558,6 @@ end
 
 -- Expressions: the spine --------------------------------------------------------------------
 
---- The expressions whose first operand the walk descends into, in place of recursing.
-local function spine_child(node: Ast.Exp): Ast.Exp?
-  if (node.kind == "Binary") then
-    return node.left
-  elseif (node.kind == "Field") then
-    return node.object
-  elseif (node.kind == "Index") then
-    return node.object
-  elseif (node.kind == "Call") then
-    return node.callee
-  elseif (node.kind == "MethodCall") then
-    return node.object
-  elseif (node.kind == "IsTest") then
-    return node.value
-  elseif (node.kind == "Cast") then
-    return node.value
-  end
-  return nil
-end
-
 --- The type of the read of a name: the type the facts hold of it, else the type it was declared with. A local that
 --- no path has assigned yet is refused (`not_assigned`) and taken as assigned from there on. Where no path comes, as in the
 --- condition of a `repeat` whose body always returns, none leaves it unassigned.
@@ -734,7 +714,7 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
   local base = #ctx.spine
   local node: Ast.Exp = e
   while true do
-    local nxt = spine_child(node)
+    local nxt = Ast.left_of(node)
     if nxt == nil then
       break
     end
