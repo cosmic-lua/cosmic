@@ -2972,7 +2972,6 @@ _Atomic pid_t cosmic_own_pid;
 
 COSMIC_SYSCALL(fork, 1) {
   int scoped = lua_toboolean(L, 1);
-#if defined(__linux__) || defined(__APPLE__)
 #if defined(__APPLE__)
   /* Nothing here holds a child to its own signals, as Landlock's scope
    * does: refused whatever else would refuse it. */
@@ -3053,10 +3052,6 @@ COSMIC_SYSCALL(fork, 1) {
   if (pid < 0) return cosmic_fail(L, error);
   lua_pushinteger(L, (lua_Integer)pid);
   return 1;
-#else
-  (void)scoped;
-  return cosmic_fail(L, ENOSYS);
-#endif
 }
 
 /* The signals the guards have caught, as one stamp: how many, times
