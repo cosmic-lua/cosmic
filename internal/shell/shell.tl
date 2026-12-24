@@ -1067,12 +1067,11 @@ local class Shell
     end
     local builtin = self.builtins[name]
     local applet = if builtin == nil then self.applet(name) else nil end
-    if builtin == nil and applet == nil then return self:program(argv) end
     local command = Commands.new(name, Commands.after(argv, 1), { input = self:reads(), out = self:writes(1), err = self:writes(2) },
       self, if applet ~= nil then applet.usage else "" end)
     local status = 0
     local ok, trouble = pcall(function()
-      status = if builtin ~= nil then builtin(self, command) elseif applet ~= nil then applet.run(command) else 0 end
+      status = if builtin ~= nil then builtin(self, command) elseif applet ~= nil then applet.run(command) else self:program(argv) end
       command.out:flush()
     end)
     if ok then return status end

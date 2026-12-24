@@ -2,9 +2,9 @@
 
 export const MOTD = 'A small machine, somewhere in the dark.\n\nType help.\n\n';
 
-/** Said right after a line that ended well: `[name, the line, what is said]`. */
+/** Said right after a line that ended well: `[name, the line, what is said, when it is of use]`. */
 const NEXT = [
-  ['files', /^ls\b/, 'Some of these run: cosmic sky.tl'],
+  ['files', /^ls\b/, 'Some of these run: cosmic sky.tl', now => now.files.has('sky.tl')],
   ['window', /^cosmic sky\.tl$/, 'You can look at it: open sky.svg'],
   ['listen', /^cosmic key openrouter$/, 'It is listening now: cosmic agent ask "what can you see?"'],
   ['machines', /^cosmic tailscale up/, 'There they are: machines'],
@@ -25,18 +25,19 @@ const LATER = [
   ['sql', 'A file can be a database.', 'cosmic sql "SELECT name, magnitude FROM stars ORDER BY magnitude LIMIT 5" stars.csv', /^cosmic sql/, now => now.files.has('stars.csv')],
   ['tailnet', 'There are other machines out here. Some are yours.', 'cosmic tailscale up', /^cosmic tailscale/, now => !now.up],
   ['serve', 'They can see you, too, if you let them.', 'cosmic tailscale serve on', /^cosmic tailscale serve/, now => now.up],
+  ['notes', 'A program can keep one, too.', 'cosmic notes.tl Look up tonight; cosmic sql "SELECT * FROM note" notes.db', /\bnotes\.tl/, now => now.files.has('notes.tl')],
   ['docs', 'Everything is written down somewhere.', 'cosmic docs "read a csv file"', /^cosmic docs/],
   ['stay', 'What you leave here is still here tomorrow. Anyone at this keyboard can read it, though.', 'cosmic lock', /^cosmic lock/, now => !now.locked],
 ];
 const MINUTE = 60_000;
 
 export class Hints {
-  /** `seen` holds the names of those said or done before; `mute` is one of them where none may come any more. */
-  constructor(seen, now = Date.now()) { Object.assign(this, {seen, touched: now, said: now, count: 0}); }
+  /** `seen` holds the names of those said or done before; `mute` is one of them where none may come any more. `next` names those that come first. */
+  constructor(seen, next = [], now = Date.now()) { Object.assign(this, {seen, later: [...next.map(name => LATER.find(one => one[0] === name)), ...LATER.filter(one => !next.includes(one[0]))], touched: now, said: now, count: 0}); }
   /** What follows `line`, or ''; and what the line did needs no words later. */
-  after(line) {
+  after(line, now) {
     for (const [name, , , done] of LATER) if (done.test(line)) this.seen.add(name);
-    const found = !this.seen.has('mute') && NEXT.find(([name, when]) => !this.seen.has(name) && when.test(line));
+    const found = !this.seen.has('mute') && NEXT.find(([name, what, , when]) => !this.seen.has(name) && what.test(line) && (!when || when(now)));
     if (!found) return '';
     this.seen.add(found[0]);
     return found[2] + '\n';
@@ -45,7 +46,7 @@ export class Hints {
   due(now = Date.now()) { return !this.seen.has('mute') && now - this.touched > MINUTE / 3 && now - this.said > Math.min(this.count + 1, 8) * MINUTE; }
   /** The next message, as `wall` writes it, or ''. `now` has `router`, `up`, `locked`, and the names of the `files`. */
   message(now) {
-    const found = LATER.find(([name, , , , when]) => !this.seen.has(name) && (!when || when(now)));
+    const found = this.later.find(([name, , , , when]) => !this.seen.has(name) && (!when || when(now)));
     if (!found) return '';
     const [name, words, line] = found, time = new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
     this.seen.add(name); this.said = Date.now();

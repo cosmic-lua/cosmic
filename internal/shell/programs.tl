@@ -251,7 +251,7 @@ local function start(launch: Shells.Launch): integer?
     stdout = if output == nil then "null" elseif output.fd ~= nil then output.fd else "stream" end,
     stderr = if errors == nil then "null" elseif errors.fd ~= nil then errors.fd elseif same then "stdout" else "stream" end,
   })
-  if child == nil then Flow.quit(126, name .. ": " .. why.message) end
+  if child == nil then Flow.quit(126, why.message) end
   local handle <close> = child
   local tasks: mut {Poll.Task} = {}
   local into, out, err = handle.stdin_stream, handle.stdout_stream, handle.stderr_stream
@@ -306,7 +306,7 @@ function Programs.launch(launch: Shells.Launch): integer?
   end
   if in_page then return start_in_page(asked) end
   if in_wasm then
-    Flow.quit(126, name .. ": a shell that a program started here starts no programs; type it at the prompt")
+    Flow.quit(126, "a shell that a program started here starts no programs; type it at the prompt")
   end
   return start(asked)
 end
