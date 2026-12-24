@@ -791,8 +791,8 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     log:complain("todos: " .. standing_trouble)
     return nil, 5
   end
-  -- Made again where it is of another schema and no run holds it, as a
-  -- build makes it; where the check above went on without holding the
+  -- Made again where it is of another schema, but not a newer one, and no
+  -- run holds it, as a build makes it; where the check above went on without holding the
   -- tool to the tree, this tool's code may be older than the tree's, so
   -- it stages nothing and reads what is there, where this tool's code
   -- staged it ([`work.other_code`]).

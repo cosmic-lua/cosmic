@@ -1466,8 +1466,9 @@ end
 --- stale or not, reading what that run last committed, which a newer
 --- tool may have written. A database of another schema that another run
 --- may be using, holding its write lock or the checkout's rebuild lock,
---- is skipped so too, said as [`work.tell_other_schema`] says. Where the
---- locks are free, the check is as for any verb, a database of another
+--- is skipped so too, said as [`work.tell_other_schema`] says, as is one
+--- of a newer schema than this tool's. Where the
+--- locks are free, the check is otherwise as for any verb, a database of another
 --- schema made again as a build makes it ([`work.try_open_remaking`]).
 --- Nor does it wait for another run that holds the checkout's rebuild
 --- lock, a whole `cosmic test` run above all: where the tool is stale,

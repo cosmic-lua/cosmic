@@ -301,6 +301,30 @@ local function test_a_lookups_open_removes_a_file_of_an_older_schema_alone(tmp: 
   assert(meta_of(path, "marker") == "", "the file of an older schema was kept")
 end
 
+--- The open of a verb that only reads ([`work.try_open_remaking`]) leaves a
+--- file of a newer schema to the tool that made it, and makes again one of
+--- an older schema or of one that is no count.
+local function test_a_readers_open_leaves_a_file_of_a_newer_schema(tmp: string)
+  local path = support.build_dir(tmp) .. "/build.db"
+  local function stamp(schema: string)
+    local made = assert(work.open(tmp))
+    assert(made.db:run("UPDATE meta SET value = ?1 WHERE key = 'schema'", { { text = schema } }))
+    assert(made.db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('marker', 'kept')"))
+    assert(work.close(made))
+  end
+  stamp("99")
+  local newer = assert(work.try_open_remaking(tmp))
+  assert(newer.handle == nil and newer.other_schema == "99", tostring(newer.other_schema))
+  assert(meta_of(path, "schema") == "99" and meta_of(path, "marker") == "kept", "a file of a newer schema was removed")
+  for _, schema in ipairs({ "1", "another" }) do
+    stamp(schema)
+    local remade = assert(work.try_open_remaking(tmp))
+    assert(remade.other_schema == nil, tostring(remade.other_schema))
+    assert(work.close((assert(remade.handle))))
+    assert(meta_of(path, "marker") == "", "a file of schema '" .. schema .. "' was kept")
+  end
+end
+
 --- An open that waits for no run reads nothing of a file of another
 --- schema, holding its write lock or not: it neither removes it nor
 --- writes this module's tables into it, and returns the schema it found.

@@ -32,7 +32,7 @@ local record verb_spec
     --- checkout's rebuild lock ([`internal.build.rebuild_lock`]), and reads
     --- what is there. It writes only where no other run holds the lock it
     --- writes under: its staleness check stages the tree, makes a working
-    --- database of another schema again ([`work.try_open_remaking`]) and
+    --- database of another schema, but not a newer one, again ([`work.try_open_remaking`]) and
     --- rebuilds a stale tool ([`reboot.stale_exit`]); and, where that check
     --- held the tool to the tree ([`reboot.unchecked`]), its lookup builds
     --- ([`rebuild.here`]) and `todos` stages and blames. It marks `sql` too, which opens a database

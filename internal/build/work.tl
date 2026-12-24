@@ -108,7 +108,8 @@ local record work
   --- run's handle, or nil where another run held the write lock, which it
   --- waited for no more than to find it held, or where the file was of
   --- another schema that it did not make again: [`work.try_open`] makes
-  --- none, and [`work.try_open_remaking`] none another run may be using.
+  --- none, and [`work.try_open_remaking`] none another run may be using and
+  --- none of a newer schema.
   record Opening
     handle: Handle?
     --- The schema the file was found of, where it was not this module's:
@@ -541,11 +542,12 @@ local function keep(fd?: integer)
 end
 
 --- Whether a file of the schema `found` is one that an open in the mode
---- `remake` ([`opened`]) may remove. Only "older" asks the schemas'
---- order: a file of a newer schema was made by a newer tool, which an
---- older tool must leave to it.
+--- `remake` ([`opened`]) may remove. A file of a newer schema was made by a
+--- newer tool: "not newer" and "older" leave it to that tool, and "older"
+--- leaves one whose schema is no count too.
 local function removable(remake: string, found: string): boolean
   if remake == "any" then return true end
+  if remake == "not newer" then return order_of(found) ~= "newer" end
   return remake == "older" and order_of(found) == "older"
 end
 
@@ -554,6 +556,7 @@ end
 --- its tables when new, puts it in write-ahead mode ([`to_wal`]), and
 --- counts this run. A file whose schema is not this module's holds
 --- nothing the tree cannot produce: where `remake` is "any", the open removes it,
+--- where "not newer", unless its schema is newer than this module's,
 --- and where "older", only one of an older schema than this module's, which
 --- this tool is the newer writer of ([`removable`]),
 --- holding the checkout's rebuild lock ([`internal.build.rebuild_lock`]) and the
@@ -782,13 +785,14 @@ end
 
 --- Opens `root`'s working database as [`work.try_open`] does, waiting for
 --- no other run, but a file of another schema it removes and makes again
---- as [`work.open`] does, where no run holds the checkout's rebuild lock
---- ([`internal.build.rebuild_lock`]) or the file's write lock. Where one does, it
---- returns no handle and the schema it found. The check a verb that only
---- reads makes of the tool ([`reboot.stale_exit`]) opens it so: where the
---- locks are free it is a writer's.
+--- as [`work.open`] does, unless a run holds the checkout's rebuild lock
+--- ([`internal.build.rebuild_lock`]) or the file's write lock, or the schema is
+--- newer than this tool's: a verb that only reads, run by an older release
+--- in a checkout, would otherwise cost the checkout's own tool a whole stage.
+--- Then it returns no handle and the schema it found. The check a verb that
+--- only reads makes of the tool ([`reboot.stale_exit`]) opens it so.
 function work.try_open_remaking(root: string): work.Opening?, string
-  return opened(root, nil, false, "any", false)
+  return opened(root, nil, false, "not newer", false)
 end
 
 --- Opens `root`'s working database as [`work.try_open_remaking`] does, but
