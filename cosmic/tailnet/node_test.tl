@@ -597,7 +597,7 @@ local class FakeClient is Control.Client
     if n == nil then
       n = { id = #world.known + 1, key = key, disco = "", hostname = opts.hostname, user = self.user,
         tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, key_expiry = "", endpoints = {},
-        services_hash = "", vips = {}, attributes = world.attributes[opts.hostname] or {}, hostinfo = {}, home = if world.homes_reported then 0 else 1 end,
+        services_hash = "", vips = {}, attributes = world.attributes[opts.hostname] or {}, hostinfo = opts.hostinfo or {}, home = if world.homes_reported then 0 else 1 end,
         cap = world.caps[opts.hostname] or 152, no_hybrid = world.no_hybrid[opts.hostname] == true }
       world.known[#world.known + 1] = n
       changed(world)
@@ -656,8 +656,8 @@ local class FakeClient is Control.Client
       -- of a node whose own tags may not give those (Go's testcontrol,
       -- handleTagTransitionLocked); here none may.
       local asked = asked_tags(opts.hostinfo or {})
-      if asked ~= asked_tags(n.hostinfo) and asked ~= table.concat(n.tags, ",") then
-        n.expired = true
+      if asked ~= asked_tags(n.hostinfo) and asked ~= asked_tags({ RequestTags = Json.array(n.tags) }) then
+        n.key_expiry = Time.format_rfc3339(Clock.now_ns() - Clock.seconds(60))
         world.expired[n.key] = true
       end
       n.hostinfo = opts.hostinfo or {}
@@ -2905,50 +2905,83 @@ local function test_a_node_whose_renewal_is_refused_has_no_peers()
   end)
 end
 
+--- Runs a node of `world` that keeps its keys in `store` until control
+--- has its report, and returns its key.
+local function run_tagged(world: World, store: Tailnet.State, hostinfo?: {string: Json.Value}): string
+  local key = ""
+  Poll.run(function()
+    local before = world.updates
+    local node = assert(Tailnet.start(options(world, "wiki-1", 1, { state = store, tags = { "tag:wiki", "tag:app" },
+      hostinfo = hostinfo }), WAIT))
+    eventually(function(): boolean return world.updates > before end, "control has the node's report")
+    assert(assert(node:status()).backend_state == "Running")
+    key = assert(node:netmap()).node_key
+    node:close()
+  end)
+  return key
+end
+
 --- A tagged node that starts again and names no tags asks for those its
 --- map says it has, also where they changed while it was stopped, so
 --- control leaves its key alone.
 local function test_a_node_that_names_no_tags_keeps_its_key()
   local world = new_world()
   local store = Store.memory()
-  local function run(hostinfo?: {string: Json.Value}): string
-    local key = ""
-    Poll.run(function()
-      local before = world.updates
-      local node = assert(Tailnet.start(options(world, "wiki-1", 1, { state = store, tags = { "tag:wiki" },
-        hostinfo = hostinfo }), WAIT))
-      eventually(function(): boolean return world.updates > before end, "control has the node's report")
-      assert(assert(node:status()).backend_state == "Running")
-      key = assert(node:netmap()).node_key
-      node:close()
-    end)
-    return key
-  end
-  local key = run({ RequestTags = { "tag:wiki" } })
+  local key = run_tagged(world, store, { RequestTags = { "tag:wiki", "tag:app" } })
   local known = assert(known_by_key(world, key))
-  assert(run() == key and not known.expired, "the key is kept")
-  assert(asked_tags(known.hostinfo) == "tag:wiki", asked_tags(known.hostinfo))
+  assert(run_tagged(world, store) == key and world.expired[key] == nil, "the key is kept")
+  assert(asked_tags(known.hostinfo) == "tag:app,tag:wiki", asked_tags(known.hostinfo))
   known.tags = { "tag:db" }
-  assert(run() == key and not known.expired, "the key is kept with new tags")
+  assert(run_tagged(world, store) == key and world.expired[key] == nil, "the key is kept with new tags")
   assert(asked_tags(known.hostinfo) == "tag:db", asked_tags(known.hostinfo))
   assert(table.concat(world.registers, ",") == "auth,none,none", table.concat(world.registers, ","))
+end
+
+--- A running node whose tags change asks for the new ones, and a node
+--- that registers anew, whose tags change with it, reports none it no
+--- longer has.
+local function test_a_running_node_asks_for_the_tags_it_has_now()
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  Poll.run(function()
+    local node = assert(Tailnet.start(options(world, "wiki-1", 1, { tags = { "tag:wiki" } }), WAIT))
+    local known = world.known[1]!
+    known.tags = { "tag:db" }
+    changed(world)
+    eventually(function(): boolean return asked_tags(known.hostinfo) == "tag:db" end, "the new tag asked for")
+    local old_key = known.key
+    known.tags = { "tag:app" }
+    known.expired = true
+    world.expired[old_key] = true
+    local text = map_of(world, old_key):gsub("tag:app", "tag:db")
+    changed(world, text)
+    eventually(function(): boolean return asked_tags(known.hostinfo) == "tag:app" end, "the tag of the new login asked for")
+    assert(known.key ~= old_key and world.expired[known.key] == nil, "the new key is kept")
+    node:close()
+  end)
 end
 
 --- A node that names other tags than it has may lose its key: its status
 --- then says why, until it is logged in again.
 local function test_a_key_lost_to_other_tags_is_told()
-  local world = new_world()
-  Poll.run(function()
+  for asked, told in pairs({ ["tag:db"] = "tag:db", [""] = "none" }) do
+    local world = new_world()
+    local store = Store.memory()
+    local _ = run_tagged(world, store, { RequestTags = { "tag:wiki", "tag:app" } })
     world.renewals_wait = true
-    local node = assert(Tailnet.start(options(world, "wiki-1", 1, { tags = { "tag:wiki" },
-      hostinfo = { RequestTags = { "tag:db" } } }), WAIT))
-    eventually(function(): boolean return assert(node:status()).backend_state == "NeedsLogin" end, "the key is lost")
-    local health = table.concat(assert(node:status()).health, "; ")
-    assert(health:find("control expired the node key: the node has the tags tag:wiki and asked for tag:db", 1, true) ~= nil, health)
-    world.renewals_wait = false
-    eventually(function(): boolean return #assert(node:status()).health == 0 end, "the node is well again")
-    node:close()
-  end)
+    Poll.run(function()
+      local tags: {Json.Value} = if asked == "" then {} else { asked } end
+      local node = assert(Tailnet.start(options(world, "wiki-1", 1, { state = store,
+        hostinfo = { RequestTags = Json.array(tags) } }), WAIT))
+      eventually(function(): boolean return assert(node:status()).backend_state == "NeedsLogin" end, "the key is lost")
+      local health = table.concat(assert(node:status()).health, "; ")
+      local why = "the node key expired: the node has the tags tag:app, tag:wiki and asked for " .. told
+      assert(health:find(why, 1, true) ~= nil, health)
+      world.renewals_wait = false
+      eventually(function(): boolean return #assert(node:status()).health == 0 end, "the node is well again")
+      node:close()
+    end)
+  end
 end
 
 --- A line of the log shows what control sent escaped, valid UTF-8 or
