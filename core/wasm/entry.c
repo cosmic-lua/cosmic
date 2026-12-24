@@ -4,7 +4,8 @@
  *     cosmic-core.wasm --database FILE [program args]
  *
  * as every other core takes it. There is no launcher, no artifact and no
- * descriptor to hold: SQLite reads the bytes where they lie. */
+ * descriptor to hold: SQLite reads the bytes where they lie, in the
+ * memory or in the file. */
 
 #include "compat.h"
 
@@ -14,7 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
+#include <unistd.h>
 
 #include "lauxlib.h"
 #include "sqlite3.h"
@@ -37,37 +38,40 @@ volatile struct cosmic_wasm_carried cosmic_wasm_program;
 
 static int complain (const char *what, const char *path) {
   if (path == NULL) fprintf(stderr, "cosmic: %s\n", what);
-  else fprintf(stderr, "cosmic: --database %s: %s\n", path, what);
+  else fprintf(stderr, "cosmic: %s: %s\n", path, what);
   return 2;
 }
 
-/* The bytes of the file at `path`, for the life of the process, or NULL. */
-static unsigned char *whole_file (const char *path, size_t *length) {
-  FILE *file = fopen(path, "rb");
-  if (file == NULL) return NULL;
-  struct stat found;
-  unsigned char *bytes = NULL;
-  if (fstat(fileno(file), &found) == 0 && found.st_size > 0) {
-    *length = (size_t)found.st_size;
-    bytes = malloc(*length);
-    if (bytes != NULL && fread(bytes, 1, *length, file) != *length) {
-      free(bytes);
-      bytes = NULL;
-    }
-  }
-  fclose(file);
-  return bytes;
-}
-
 /* Opens `program`'s bytes as a database, read where they lie, or NULL. */
-static sqlite3 *open_program (const struct cosmic_wasm_carried *program) {
+static sqlite3 *open_carried (const struct cosmic_wasm_carried *program) {
   sqlite3 *db = NULL;
   sqlite3_int64 length = (sqlite3_int64)program->length;
   if (sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK &&
-      sqlite3_deserialize(db, "main", program->database, length, length, SQLITE_DESERIALIZE_READONLY) == SQLITE_OK &&
-      sqlite3_exec(db, "SELECT 1 FROM sqlite_schema", NULL, NULL, NULL) == SQLITE_OK) {
+      sqlite3_deserialize(db, "main", program->database, length, length, SQLITE_DESERIALIZE_READONLY) == SQLITE_OK) {
     return db;
   }
+  sqlite3_close_v2(db);
+  return NULL;
+}
+
+/* Opens the file at `path` as a database that nothing changes while the
+ * program runs, so SQLite reads each page when it is asked for: a host may
+ * fetch the file's bytes as they are read. */
+static sqlite3 *open_file (const char *path) {
+  sqlite3 *db = NULL;
+  sqlite3_str *text = sqlite3_str_new(NULL);
+  /* An absolute path follows an empty host, so that `//` begins none. */
+  sqlite3_str_appendall(text, path[0] == '/' ? "file://" : "file:");
+  for (; *path != '\0'; path++) {
+    if (strchr("%?#", *path) == NULL) sqlite3_str_appendchar(text, 1, *path);
+    else sqlite3_str_appendf(text, "%%%02X", (unsigned char)*path);
+  }
+  sqlite3_str_appendall(text, "?immutable=1");
+  char *uri = sqlite3_str_finish(text);
+  int opened = uri == NULL ? SQLITE_NOMEM
+                           : sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, NULL);
+  sqlite3_free(uri);
+  if (opened == SQLITE_OK) return db;
   sqlite3_close_v2(db);
   return NULL;
 }
@@ -78,7 +82,6 @@ static struct {
   lua_State *L;
   lua_State *thread;
   sqlite3 *db;
-  unsigned char *read;
 } running;
 
 /* What a host of a page reads where the program waits: descriptors as
@@ -126,7 +129,6 @@ bool cosmic_wait_parks (lua_State *L, struct pollfd *fds, nfds_t count, int64_t 
 static int finish (int status) {
   cosmic_surface_finish(running.L);
   sqlite3_close_v2(running.db);
-  free(running.read);
   fflush(NULL);
   return status;
 }
@@ -154,22 +156,27 @@ int main (int argc, char **argv) {
     if (argc < 3 || strcmp(argv[1], "--database") != 0)
       return complain("this core carries no program: run it with --database FILE", NULL);
     path = argv[2];
-    program.database = running.read = whole_file(path, &program.length);
-    if (program.database == NULL) return complain("cannot read it", path);
+    argv[2] = argv[0];
     argc -= 2;
     argv += 2;
   }
   sqlite3_initialize();
   running.L = cosmic_surface_open(argc > 0 ? argv[0] : "cosmic");
-  running.db = running.L == NULL ? NULL : open_program(&program);
-  if (running.db == NULL) {
-    free(running.read);
-    return complain(running.L == NULL ? "no memory for a Lua state" : "it is not a cosmic database", path);
+  running.db = running.L == NULL ? NULL : path == NULL ? open_carried(&program) : open_file(path);
+  if (running.db == NULL || sqlite3_exec(running.db, "SELECT 1 FROM meta LIMIT 1", NULL, NULL, NULL) != SQLITE_OK) {
+    bool closed = running.db == NULL;
+    sqlite3_close_v2(running.db);
+    if (running.L == NULL) return complain("no memory for a Lua state", NULL);
+    return complain(closed && path != NULL ? "cannot read it" : "it is not a cosmic database", path);
   }
+  /* A host has no working directory to hand over but by name. */
+  const char *here = getenv("PWD");
+  if (here != NULL && chdir(here) != 0) return complain("cannot work in the directory PWD names", here);
   cosmic_store_install(running.L, running.db, NULL);
   if (!hosted) return finish(cosmic_run_main(running.L, argc, argv));
   if (!cosmic_prepare_main(running.L, argc, argv)) return finish(cosmic_main_status());
   running.thread = lua_newthread(running.L);
+  cosmic_surface_set_main(running.thread);
   lua_pushcfunction(running.thread, cosmic_call_main);
   return go_on();
 }

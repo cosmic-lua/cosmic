@@ -63,4 +63,9 @@ bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size);
  * returns false. */
 bool cosmic_surface_push_removed_library (lua_State *L, const char *name);
 
+/* Says that the program's main function runs in the coroutine `L`, as where
+ * its host needs the thread back while it waits (core/wasm/entry.c): C that
+ * asks for a module there is the core's own, as on the main thread. */
+void cosmic_surface_set_main (lua_State *L);
+
 #endif
