@@ -518,7 +518,7 @@ local function send_by(socket: Net.Datagram, vias: {string}, bytes: string, to: 
   for _, via in ipairs(vias) do
     local ok, refused = socket:set_multicast({ via = via })
     if ok then ok, refused = socket:send(bytes, to) end
-    if ok then sent = true else trouble = if refused ~= nil then refused.message else "" end end
+    if ok then sent = true else trouble = refused.message end
   end
   if sent then return true, "" end
   return false, trouble

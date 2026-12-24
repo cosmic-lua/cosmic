@@ -189,3 +189,30 @@ local function test_typed_sql_validation_keeps_existing_shapes_unchanged(tmp: st
   local prepared, _ = pcall(db.prepare_result, db, "SELECT 1")
   assert(not prepared)
 end
+
+--- Each name of a refused write is the code SQLite gives for it.
+local function test_a_refused_write_has_the_code_its_name_says(tmp: string)
+  local db = assert(Sqlite.memory())
+  assert(db:exec("PRAGMA foreign_keys = ON; CREATE TABLE p (id INTEGER PRIMARY KEY); " ..
+      "CREATE TABLE t (k TEXT PRIMARY KEY, u TEXT UNIQUE, n TEXT NOT NULL, c INTEGER CHECK (c > 0), p INTEGER REFERENCES p); " ..
+      "INSERT INTO t VALUES ('k', 'u', 'n', 1, NULL)"))
+  for values, code in pairs({
+      ["'k', 'v', 'n', 1, NULL"] = Sqlite.CONSTRAINT_PRIMARYKEY, ["'l', 'u', 'n', 1, NULL"] = Sqlite.CONSTRAINT_UNIQUE,
+      ["'l', 'v', NULL, 1, NULL"] = Sqlite.CONSTRAINT_NOTNULL, ["'l', 'v', 'n', 0, NULL"] = Sqlite.CONSTRAINT_CHECK,
+      ["'l', 'v', 'n', 1, 7"] = Sqlite.CONSTRAINT_FOREIGNKEY,
+  }) do
+    local ran, why = db:run("INSERT INTO t VALUES (" .. values .. ")")
+    assert(ran == nil and why.code == Sqlite.CONSTRAINT and why.extended_code == code, values .. ": " .. tostring(why))
+  end
+  assert(db:close())
+  local missing, absent = Sqlite.open(tmp .. "/none.db")
+  assert(missing == nil and absent.code == Sqlite.CANTOPEN, tostring(absent))
+  local path = tmp .. "/held.db"
+  local made = assert(Sqlite.open(path, { writable = true }))
+  assert(made:exec("CREATE TABLE t (n INTEGER)"))
+  assert(made:close())
+  local reader = assert(Sqlite.open(path))
+  local wrote, held = reader:run("INSERT INTO t VALUES (1)")
+  assert(wrote == nil and held.code == Sqlite.READONLY, tostring(held))
+  assert(reader:close())
+end

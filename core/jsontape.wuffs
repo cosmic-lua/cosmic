@@ -1,0 +1,1461 @@
+// The tokens of a JSON text (RFC 8259, and JSON5 where asked), written on a tape for core/json.c, which makes Lua
+// values of them. core/jsontape_wuffs.h is the C made of this file: doc/c.md says how to make it again.
+//
+// The caller has found the text to be UTF-8. Each read! fills the tape from its start, and the next goes on where it
+// ended, so a text of any length takes one tape's memory.
+
+// Outside a value.
+pub status "#the text holds no value"
+pub status "#unexpected content after document"
+pub status "#unexpected end of data"
+pub status "#unclosed multiline comment"
+
+// Inside an array or object.
+pub status "#unexpected character, expected a JSON value"
+pub status "#unexpected character, expected a string key"
+pub status "#unexpected character, expected ':' after key"
+pub status "#unexpected character, expected ',' or ']' in an array"
+pub status "#unexpected character, expected ',' or '}' in an object"
+pub status "#trailing comma is not allowed"
+pub status "#too deep"
+
+// Inside a string or a key.
+pub status "#unexpected control character in string"
+pub status "#invalid escaped sequence in string"
+pub status "#invalid high surrogate in string"
+pub status "#no low surrogate in string"
+pub status "#invalid low surrogate in string"
+pub status "#octal escape is not allowed"
+pub status "#invalid number escape"
+pub status "#invalid hex escape"
+pub status "#unexpected character in key"
+
+// Inside a literal or a number.
+pub status "#invalid literal, expected 'true'"
+pub status "#invalid literal, expected 'false'"
+pub status "#invalid literal, expected 'null'"
+pub status "#no digit after sign"
+pub status "#number with leading zero is not allowed"
+pub status "#no digit after decimal point"
+pub status "#no digit after exponent sign"
+pub status "#invalid hex number"
+
+// The tape's words. A token is one to four of them, its kind in the low 4 bits of the first.
+pub const NULL    : base.u32 = 0
+pub const FALSE   : base.u32 = 1
+pub const TRUE    : base.u32 = 2
+// The bits from 8 up are how many elements or members it holds, or 0 where its end is not on the same tape.
+pub const ARRAY   : base.u32 = 3
+pub const OBJECT  : base.u32 = 4
+pub const CLOSE   : base.u32 = 5
+// A string, or a key where one is due: its length without quotes from bit 8 up, then the byte it begins at.
+pub const STRING  : base.u32 = 6
+// Then the integer, in two's complement.
+pub const INTEGER : base.u32 = 7
+// A power of ten in the high 32 bits, in two's complement; then the digits, as an integer without its sign; the byte the
+// text begins at; and the text's length.
+pub const DECIMAL : base.u32 = 8
+// The byte the text begins at; then its length. For numbers kept as text, and JSON5's NAN and infinities.
+pub const TEXT    : base.u32 = 9
+
+// Marks in the first word: of a STRING, that it holds an escape; and of a DECIMAL, that it is negative, was written as
+// an integer, or has more digits than the word of them holds (or a form of JSON5's), so that only its text is exact.
+pub const ESCAPED  : base.u32 = 0x10
+pub const NEGATIVE : base.u32 = 0x10
+pub const WHOLE    : base.u32 = 0x20
+pub const INEXACT  : base.u32 = 0x40
+
+// What may be read, for begin!: JSON5, `#` comments, and lone surrogates (as U+FFFD); and NUMBERS, that each number
+// is to be a TEXT.
+pub const JSON5   : base.u32 = 1
+pub const HASH    : base.u32 = 2
+pub const LONE    : base.u32 = 4
+pub const NUMBERS : base.u32 = 8
+
+// What is due next: a value, a key, the colon after one, or what follows a value.
+pri const VALUE : base.u32 = 0
+pri const KEY   : base.u32 = 1
+pri const COLON : base.u32 = 2
+pri const AFTER : base.u32 = 3
+
+// In f_opens, a container whose first word is on an earlier tape.
+pri const PAST : base.u32 = 0xFFFF
+
+// TENS is the power of ten that makes room for as many digits, 0 standing for eight.
+pri const TENS : roarray[8] base.u32 = [1_0000_0000, 10, 100, 1000, 1_0000, 10_0000, 100_0000, 1000_0000]
+
+// PLAIN is the byte that a backslash and the byte of this number stand for, in RFC 8259, or 0 where they are no such
+// escape, or \u.
+pri const PLAIN : roarray[256] base.u8 = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2F,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5C, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x00,
+        0x00, 0x00, 0x0D, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+]
+
+pub struct reader?(
+        // Where the next byte to read is; or, once a status is an error, what it is about.
+        f_at     : base.u64,
+        f_state  : base.u32[..= 3],
+        // Whether nothing has been read inside the innermost open container, and whether that is an object.
+        f_first  : base.bool,
+        f_object : base.bool,
+        f_done   : base.bool,
+
+        f_json5   : base.bool,
+        f_hash    : base.bool,
+        f_lone    : base.bool,
+        f_numbers : base.bool,
+
+        f_limit : base.u32[..= 1000],
+        f_depth : base.u32[..= 1000],
+        // The commas read in the innermost open container.
+        f_count : base.u64,
+        // Where the last one is, in a text that may hold comments, whose commas are none.
+        f_comma : base.u64,
+
+        // What escaped!, name! and number5! read, beside f_at: whether an escape; and a number's first word and digits.
+        f_escaped : base.bool,
+        f_word    : base.u64,
+        f_digits  : base.u64,
+
+        f_wrote     : base.u32[..= 2048],
+        f_unescaped : base.u64,
+
+        // For each open container but the innermost, twice its commas so far, and 1 more for an object.
+        f_counts : array[1000] base.u64,
+        // For each open container, where its first word is on the tape, or PAST.
+        f_opens  : array[1000] base.u32[..= 0xFFFF],
+        f_tape   : array[2048] base.u64,
+)
+
+// begin! starts a text. limit is how many containers may be open at once.
+pub func reader.begin!(limit: base.u32[..= 1000], options: base.u32) {
+    this.f_at = 0
+    this.f_state = VALUE
+    this.f_first = false
+    this.f_object = false
+    this.f_done = false
+    this.f_json5 = (args.options & JSON5) <> 0
+    this.f_hash = (args.options & HASH) <> 0
+    this.f_lone = (args.options & LONE) <> 0
+    this.f_numbers = (args.options & NUMBERS) <> 0
+    this.f_limit = args.limit
+    this.f_depth = 0
+    this.f_count = 0
+    this.f_wrote = 0
+}
+
+// at is the byte that an error is about.
+pub func reader.at() base.u64 {
+    return this.f_at
+}
+
+// wrote is how many words read! left on the tape, before an error too.
+pub func reader.wrote() base.u32[..= 2048] {
+    return this.f_wrote
+}
+
+// done is 1 once the whole text is read, else 0.
+pub func reader.done() base.u32 {
+    if this.f_done {
+        return 1
+    }
+    return 0
+}
+
+// unescaped is how many bytes unescape! wrote.
+pub func reader.unescaped() base.u64 {
+    return this.f_unescaped
+}
+
+// read! reads tokens until the tape is full, the text ends or it is no JSON.
+pub func reader.read!(src: roslice base.u8) base.status {
+    var rest   : roslice base.u8
+    var head   : roslice base.u8
+    var o      : base.u32[..= 2048]
+    var i      : base.u32[..= 1000]
+    var state  : base.u32[..= 3]
+    var depth  : base.u32[..= 1000]
+    var first  : base.bool
+    var object : base.bool
+    var wide   : base.bool
+    var count  : base.u64
+    var open   : base.u32[..= 0xFFFF]
+    var c      : base.u8
+    var start  : base.u64
+    var length : base.u64
+    var w      : base.u64
+    var x      : base.u64
+    var m      : base.u64
+    var k      : base.u64[..= 7]
+    var mark   : base.u64
+    var digits : base.u64
+    var seen   : base.u64
+    var power  : base.u64
+    var tail   : base.u64
+    var minus  : base.bool
+    var status : base.status
+
+    // What is open began on an earlier tape. The ones that did before the last tape are marked already.
+    i = this.f_depth
+    while i > 0 {
+        i -= 1
+        if this.f_opens[i] == PAST {
+            break
+        }
+        this.f_opens[i] = PAST
+    }
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    state = this.f_state
+    depth = this.f_depth
+    first = this.f_first
+    object = this.f_object
+    count = this.f_count
+    wide = this.f_json5 or this.f_hash
+
+    while.token true {
+        // No token takes more than 4 words.
+        if o > 2044 {
+            break.token
+        }
+
+        while rest.length() > 0,
+                inv o <= 2044,
+        {
+            c = rest[0]
+            if (c > 0x20) or ((c <> 0x20) and (c <> 0x0A) and (c <> 0x0D) and (c <> 0x09)) {
+                break
+            }
+            rest = rest[1 ..]
+            // The indentation of a text laid out over lines.
+            while rest.length() >= 8,
+                    inv o <= 2044,
+            {
+                if rest.peek_u64le() <> 0x2020_2020_2020_2020 {
+                    break
+                }
+                rest = rest[8 ..]
+            }
+        }
+        if wide and (rest.length() > 0) {
+            c = rest[0]
+            if (c < 0x20) or (c == '/') or (c == '#') or (c >= 0x80) {
+                start = args.src.length() ~mod- rest.length()
+                this.f_at = start
+                status = this.gap!(src: args.src)
+                if this.f_at <= args.src.length() {
+                    rest = args.src[this.f_at ..]
+                }
+                if not status.is_ok() {
+                    break.token
+                }
+                if this.f_at <> start {
+                    continue.token
+                }
+                if o > 2044 {
+                    break.token
+                }
+            }
+        }
+
+        if state == AFTER {
+            if depth <= 0 {
+                if rest.length() > 0 {
+                    status = "#unexpected content after document"
+                    break.token
+                }
+                this.f_done = true
+                break.token
+            }
+            if rest.length() <= 0 {
+                status = "#unexpected end of data"
+                break.token
+            }
+            c = rest[0]
+            if c == ',' {
+                if wide {
+                    this.f_comma = args.src.length() ~mod- rest.length()
+                }
+                rest = rest[1 ..]
+                count ~mod+= 1
+                first = false
+                state = VALUE
+                if object {
+                    state = KEY
+                }
+                continue.token
+            }
+            if object {
+                if c <> '}' {
+                    status = "#unexpected character, expected ',' or '}' in an object"
+                    break.token
+                }
+            } else if c <> ']' {
+                status = "#unexpected character, expected ',' or ']' in an array"
+                break.token
+            }
+            rest = rest[1 ..]
+            depth -= 1
+            if not first {
+                count ~mod+= 1
+            }
+            if depth < 1000 {
+                open = this.f_opens[depth]
+                if open < 2048 {
+                    this.f_tape[open] |= count ~mod<< 8
+                }
+                count = this.f_counts[depth] >> 1
+                object = (this.f_counts[depth] & 1) <> 0
+            }
+            this.f_tape[o] = CLOSE as base.u64
+            o += 1
+            first = false
+            continue.token
+        }
+
+        if rest.length() <= 0 {
+            status = "#unexpected end of data"
+            if depth == 0 {
+                status = "#the text holds no value"
+            }
+            break.token
+        }
+        c = rest[0]
+
+        if state == COLON {
+            if c <> ':' {
+                status = "#unexpected character, expected ':' after key"
+                break.token
+            }
+            rest = rest[1 ..]
+            state = VALUE
+            continue.token
+        }
+
+        if (c == '"') or ((c == '\x27') and this.f_json5) {
+            rest = rest[1 ..]
+            start = args.src.length() ~mod- rest.length()
+            mark = STRING as base.u64
+            if c == '"' {
+                while.string rest.length() >= 8,
+                        inv o <= 2044,
+                {
+                    // The lowest high bit of m is that of the first byte that is a quote, a backslash or a control
+                    // character: a subtraction borrows into a byte only from such a one below it.
+                    w = rest.peek_u64le()
+                    x = w ^ 0x2222_2222_2222_2222
+                    m = (x ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ x)
+                    x = w ^ 0x5C5C_5C5C_5C5C_5C5C
+                    m |= (x ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ x)
+                    m |= (w ~mod- 0x2020_2020_2020_2020) & (0xFFFF_FFFF_FFFF_FFFF ^ w)
+                    m &= 0x8080_8080_8080_8080
+                    if m <> 0 {
+                        // The product's high byte is the number of the byte that the one bit left is in.
+                        m &= 0 ~mod- m
+                        k = (((m >> 7) ~mod* 0x0001_0203_0405_0607) >> 56) & 7
+                        assert k < 8
+                        assert k <= rest.length() via "a <= b: a <= c; c <= b"(c: 8)
+                        rest = rest[k ..]
+                        break.string
+                    }
+                    rest = rest[8 ..]
+                }.string
+                // The last bytes of a text.
+                while rest.length() > 0,
+                        inv o <= 2044,
+                {
+                    if (rest[0] == '"') or (rest[0] == '\x5C') or (rest[0] < 0x20) {
+                        break
+                    }
+                    rest = rest[1 ..]
+                }
+            }
+            if rest.length() <= 0 {
+                status = "#unexpected end of data"
+                break.token
+            }
+            if (rest[0] <> '"') or (c <> '"') {
+                // What is not plain is read the slow way.
+                this.f_at = args.src.length() ~mod- rest.length()
+                status = this.escaped!(src: args.src, quote: c)
+                if this.f_at <= args.src.length() {
+                    rest = args.src[this.f_at ..]
+                }
+                if not status.is_ok() {
+                    break.token
+                }
+                if this.f_escaped {
+                    mark |= ESCAPED as base.u64
+                }
+            }
+            length = (args.src.length() ~mod- rest.length()) ~mod- start
+            if rest.length() > 0 {
+                rest = rest[1 ..]
+            }
+            if o > 2044 {
+                break.token
+            }
+            this.f_tape[o] = mark | (length ~mod<< 8)
+            this.f_tape[o + 1] = start
+            o += 2
+            first = false
+            if state <> KEY {
+                state = AFTER
+                if rest.length() > 0 {
+                    // The comma after most values, passed at once.
+                    if (rest[0] == ',') and (depth > 0) {
+                        if wide {
+                            this.f_comma = args.src.length() ~mod- rest.length()
+                        }
+                        rest = rest[1 ..]
+                        count ~mod+= 1
+                        state = VALUE
+                        if object {
+                            state = KEY
+                        }
+                    }
+                }
+                continue.token
+            }
+            state = COLON
+            if rest.length() > 0 {
+                if rest[0] == ':' {
+                    rest = rest[1 ..]
+                    state = VALUE
+                }
+            }
+            continue.token
+        }
+
+        if state == KEY {
+            if c == '}' {
+                if not first {
+                    if not this.f_json5 {
+                        status = "#trailing comma is not allowed"
+                        if wide and (this.f_comma <= args.src.length()) {
+                            rest = args.src[this.f_comma ..]
+                        }
+                        break.token
+                    }
+                    // The comma before is counted, and no member follows it.
+                    first = true
+                }
+                state = AFTER
+                continue.token
+            }
+            start = args.src.length() ~mod- rest.length()
+            this.f_at = start
+            if this.f_json5 {
+                status = this.name!(src: args.src)
+                if this.f_at <= args.src.length() {
+                    rest = args.src[this.f_at ..]
+                }
+                if not status.is_ok() {
+                    break.token
+                }
+            }
+            if this.f_at == start {
+                status = "#unexpected character, expected a string key"
+                break.token
+            }
+            if o > 2044 {
+                break.token
+            }
+            mark = STRING as base.u64
+            if this.f_escaped {
+                mark |= ESCAPED as base.u64
+            }
+            this.f_tape[o] = mark | ((this.f_at ~mod- start) ~mod<< 8)
+            this.f_tape[o + 1] = start
+            o += 2
+            first = false
+            state = COLON
+            continue.token
+        }
+
+        if (c == '[') or (c == '{') {
+            if (depth >= this.f_limit) or (depth >= 1000) {
+                status = "#too deep"
+                break.token
+            }
+            rest = rest[1 ..]
+            this.f_counts[depth] = count ~mod<< 1
+            if object {
+                this.f_counts[depth] |= 1
+            }
+            this.f_opens[depth] = o
+            depth += 1
+            count = 0
+            first = true
+            if c == '[' {
+                this.f_tape[o] = ARRAY as base.u64
+                object = false
+                state = VALUE
+            } else {
+                this.f_tape[o] = OBJECT as base.u64
+                object = true
+                state = KEY
+            }
+            o += 1
+            continue.token
+        }
+
+        if (c == ']') and (depth > 0) and (not object) {
+            if not first {
+                if not this.f_json5 {
+                    status = "#trailing comma is not allowed"
+                    if wide and (this.f_comma <= args.src.length()) {
+                        rest = args.src[this.f_comma ..]
+                    }
+                    break.token
+                }
+                first = true
+            }
+            state = AFTER
+            continue.token
+        }
+
+        if ((c >= '0') and (c <= '9')) or (c == '-') or (this.f_json5 and ((c == '+') or (c == '.'))) {
+            start = args.src.length() ~mod- rest.length()
+            if this.f_json5 {
+                this.f_at = start
+                status = this.number5!(src: args.src)
+                if this.f_at <= args.src.length() {
+                    rest = args.src[this.f_at ..]
+                }
+                if not status.is_ok() {
+                    break.token
+                }
+                if this.f_at == start {
+                    // A point alone.
+                    status = "#unexpected character, expected a JSON value"
+                    break.token
+                }
+                mark = this.f_word
+                digits = this.f_digits
+                if o > 2044 {
+                    break.token
+                }
+            } else {
+                mark = (DECIMAL | WHOLE) as base.u64
+                minus = c == '-'
+                if minus {
+                    mark |= NEGATIVE as base.u64
+                    rest = rest[1 ..]
+                }
+                digits = 0
+                power = 0
+                // The digits before the point. seen is how many digits there are from the first that is not 0.
+                head = rest
+                length = rest.length()
+                while rest.length() > 0,
+                        inv o <= 2044,
+                {
+                    c = rest[0] ~mod- '0'
+                    if c > 9 {
+                        break
+                    }
+                    digits = (digits ~mod* 10) ~mod+ (c as base.u64)
+                    rest = rest[1 ..]
+                }
+                seen = length ~mod- rest.length()
+                if seen <= 0 {
+                    status = "#no digit after sign"
+                    break.token
+                }
+                if head.length() > 0 {
+                    if head[0] == '0' {
+                        if seen > 1 {
+                            status = "#number with leading zero is not allowed"
+                            rest = head
+                            break.token
+                        }
+                        seen = 0
+                    }
+                }
+                if rest.length() > 0 {
+                    if rest[0] == '.' {
+                        mark &= 0xFFFF_FFFF_FFFF_FFDF
+                        rest = rest[1 ..]
+                        length = rest.length()
+                        if seen == 0 {
+                            while rest.length() > 0,
+                                    inv o <= 2044,
+                            {
+                                if rest[0] <> '0' {
+                                    break
+                                }
+                                rest = rest[1 ..]
+                            }
+                        }
+                        tail = rest.length()
+                        while rest.length() >= 8,
+                                inv o <= 2044,
+                        {
+                            // Eight digits at once: every byte's high half is 3, and still is with 6 added to it. x is
+                            // 0 in the bytes before the first that is no digit.
+                            w = rest.peek_u64le()
+                            x = ((w & 0xF0F0_F0F0_F0F0_F0F0) |
+                                    (((w ~mod+ 0x0606_0606_0606_0606) & 0xF0F0_F0F0_F0F0_F0F0) >> 4)) ^
+                                    0x3333_3333_3333_3333
+                            k = 0
+                            if x <> 0 {
+                                m = (x | (x ~mod+ 0x7F7F_7F7F_7F7F_7F7F)) & 0x8080_8080_8080_8080
+                                m &= 0 ~mod- m
+                                k = (((m >> 7) ~mod* 0x0001_0203_0405_0607) >> 56) & 7
+                                if k <= 0 {
+                                    break
+                                }
+                                // Fewer than eight: zeros go before them.
+                                w = w ~mod<< ((8 - k) * 8)
+                            }
+                            w = ((w & 0x0F0F_0F0F_0F0F_0F0F) ~mod* 0x0A01) >> 8
+                            w = ((w & 0x00FF_00FF_00FF_00FF) ~mod* 0x0064_0001) >> 16
+                            w = ((w & 0x0000_FFFF_0000_FFFF) ~mod* 0x2710_0000_0001) >> 32
+                            digits = (digits ~mod* (TENS[k] as base.u64)) ~mod+ w
+                            if k > 0 {
+                                assert k < 8
+                                assert k <= rest.length() via "a <= b: a <= c; c <= b"(c: 8)
+                                rest = rest[k ..]
+                                break
+                            }
+                            rest = rest[8 ..]
+                        }
+                        while rest.length() > 0,
+                                inv o <= 2044,
+                        {
+                            c = rest[0] ~mod- '0'
+                            if c > 9 {
+                                break
+                            }
+                            digits = (digits ~mod* 10) ~mod+ (c as base.u64)
+                            rest = rest[1 ..]
+                        }
+                        seen ~mod+= tail ~mod- rest.length()
+                        power = rest.length() ~mod- length
+                        if power == 0 {
+                            status = "#no digit after decimal point"
+                            break.token
+                        }
+                    }
+                }
+                if rest.length() > 0 {
+                    if (rest[0] | 0x20) == 'e' {
+                        mark &= 0xFFFF_FFFF_FFFF_FFDF
+                        rest = rest[1 ..]
+                        minus = false
+                        if rest.length() > 0 {
+                            c = rest[0]
+                            if (c == '-') or (c == '+') {
+                                minus = c == '-'
+                                rest = rest[1 ..]
+                            }
+                        }
+                        length = rest.length()
+                        w = 0
+                        while rest.length() > 0,
+                                inv o <= 2044,
+                        {
+                            c = rest[0] ~mod- '0'
+                            if c > 9 {
+                                break
+                            }
+                            // A longer exponent is read from the text, as one that many digits may still bring back
+                            // into a double's range.
+                            if w < 100000 {
+                                w = (w ~mod* 10) ~mod+ (c as base.u64)
+                            } else {
+                                mark |= INEXACT as base.u64
+                            }
+                            rest = rest[1 ..]
+                        }
+                        if length == rest.length() {
+                            status = "#no digit after exponent sign"
+                            break.token
+                        }
+                        if minus {
+                            w = 0 ~mod- w
+                        }
+                        power ~mod+= w
+                    }
+                }
+                if (seen > 19) or ((power ~mod+ 0x4000_0000) > 0x8000_0000) {
+                    mark |= INEXACT as base.u64
+                }
+                mark |= power ~mod<< 32
+            }
+            if this.f_numbers {
+                mark = TEXT as base.u64
+            } else if ((mark & 0x60) == 0x20) and ((digits <= 0x7FFF_FFFF_FFFF_FFFF) or
+                    ((digits == 0x8000_0000_0000_0000) and ((mark & 0x10) <> 0))) {
+                if (mark & 0x10) <> 0 {
+                    digits = 0 ~mod- digits
+                }
+                this.f_tape[o] = INTEGER as base.u64
+                this.f_tape[o + 1] = digits
+                o += 2
+                first = false
+                state = AFTER
+                if rest.length() > 0 {
+                    // The comma after most values, passed at once.
+                    if (rest[0] == ',') and (depth > 0) {
+                        if wide {
+                            this.f_comma = args.src.length() ~mod- rest.length()
+                        }
+                        rest = rest[1 ..]
+                        count ~mod+= 1
+                        state = VALUE
+                        if object {
+                            state = KEY
+                        }
+                    }
+                }
+                continue.token
+            }
+            length = (args.src.length() ~mod- rest.length()) ~mod- start
+            if (mark & 15) == 9 {
+                this.f_tape[o] = mark
+                this.f_tape[o + 1] = start
+                this.f_tape[o + 2] = length
+                o += 3
+            } else {
+                this.f_tape[o] = mark
+                this.f_tape[o + 1] = digits
+                this.f_tape[o + 2] = start
+                this.f_tape[o + 3] = length
+                o += 4
+            }
+            first = false
+            state = AFTER
+            if rest.length() > 0 {
+                // The comma after most values, passed at once.
+                if (rest[0] == ',') and (depth > 0) {
+                    if wide {
+                        this.f_comma = args.src.length() ~mod- rest.length()
+                    }
+                    rest = rest[1 ..]
+                    count ~mod+= 1
+                    state = VALUE
+                    if object {
+                        state = KEY
+                    }
+                }
+            }
+            continue.token
+        }
+
+        w = 0
+        if rest.length() >= 4 {
+            w = rest.peek_u32le() as base.u64
+        }
+        if c == 't' {
+            if w <> 'true'le {
+                status = "#invalid literal, expected 'true'"
+                break.token
+            }
+            length = 4
+            mark = TRUE as base.u64
+        } else if c == 'f' {
+            length = 0
+            if (w == 'fals'le) and (rest.length() >= 5) {
+                if rest[4] == 'e' {
+                    length = 5
+                }
+            }
+            if length == 0 {
+                status = "#invalid literal, expected 'false'"
+                break.token
+            }
+            mark = FALSE as base.u64
+        } else if w == 'null'le {
+            length = 4
+            mark = NULL as base.u64
+        } else {
+            // JSON5 names NaN and the infinities.
+            length = 0
+            if this.f_json5 {
+                length = this.word5(s: rest)
+            }
+            if (length == 0) or (length > rest.length()) {
+                status = "#unexpected character, expected a JSON value"
+                if c == 'n' {
+                    status = "#invalid literal, expected 'null'"
+                }
+                break.token
+            }
+            this.f_tape[o] = TEXT as base.u64
+            this.f_tape[o + 1] = args.src.length() ~mod- rest.length()
+            this.f_tape[o + 2] = length
+            o += 3
+            rest = rest[length ..]
+            first = false
+            state = AFTER
+            continue.token
+        }
+        if length <= rest.length() {
+            rest = rest[length ..]
+        }
+        if o > 2044 {
+            break.token
+        }
+        this.f_tape[o] = mark
+        o += 1
+        first = false
+        state = AFTER
+    }.token
+
+    this.f_at = args.src.length() ~mod- rest.length()
+    this.f_wrote = o
+    this.f_state = state
+    this.f_depth = depth
+    this.f_first = first
+    this.f_object = object
+    this.f_count = count
+    return status
+}
+
+// space is how many bytes the space of JSON5 that s begins with takes, past ASCII, or 0: U+00A0, U+1680, U+2000 to
+// U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF.
+pri func reader.space(s: roslice base.u8) base.u64[..= 3] {
+    var w : base.u32
+    var c : base.u8
+
+    if args.s.length() < 2 {
+        return 0
+    }
+    if (args.s[0] == 0xC2) and (args.s[1] == 0xA0) {
+        return 2
+    }
+    if args.s.length() < 3 {
+        return 0
+    }
+    w = args.s.peek_u24le_as_u32()
+    if (w == 0x80_9A_E1) or (w == 0x9F_81_E2) or (w == 0x80_80_E3) or (w == 0xBF_BB_EF) {
+        return 3
+    }
+    c = args.s[2]
+    if ((w & 0xFFFF) == 0x80E2) and ((c <= 0x8A) or (c == 0xA8) or (c == 0xA9) or (c == 0xAF)) {
+        return 3
+    }
+    return 0
+}
+
+// ends_line says whether s begins with U+2028 or U+2029.
+pri func reader.ends_line(s: roslice base.u8) base.bool {
+    var w : base.u32
+
+    if args.s.length() < 3 {
+        return false
+    }
+    w = args.s.peek_u24le_as_u32()
+    return (w == 0xA8_80_E2) or (w == 0xA9_80_E2)
+}
+
+// gap! passes space and comments, as far as the options read them.
+pri func reader.gap!(src: roslice base.u8) base.status {
+    var s : roslice base.u8
+    var c : base.u8
+    var d : base.u8
+    var n : base.u64[..= 3]
+
+    if this.f_at <= args.src.length() {
+        s = args.src[this.f_at ..]
+    }
+    while.gap s.length() > 0 {
+        c = s[0]
+        d = 0
+        if s.length() > 1 {
+            d = s[1]
+        }
+        if (c == 0x20) or (c == 0x0A) or (c == 0x0D) or (c == 0x09) or
+                (this.f_json5 and ((c == 0x0B) or (c == 0x0C))) {
+            s = s[1 ..]
+        } else if (this.f_hash and (c == '#')) or (this.f_json5 and (c == '/') and (d == '/')) {
+            // Up to its line's end, which is space.
+            while s.length() > 0 {
+                if (s[0] == 0x0A) or (s[0] == 0x0D) {
+                    break
+                }
+                if this.f_json5 and this.ends_line(s: s) {
+                    break
+                }
+                if s.length() > 0 {
+                    s = s[1 ..]
+                }
+            }
+        } else if this.f_json5 and (c == '/') and (d == '*') {
+            if s.length() >= 2 {
+                s = s[2 ..]
+            }
+            while.comment true {
+                if s.length() < 2 {
+                    this.f_at = args.src.length()
+                    return "#unclosed multiline comment"
+                }
+                if (s[0] == '*') and (s[1] == '/') {
+                    s = s[2 ..]
+                    break.comment
+                }
+                s = s[1 ..]
+            }.comment
+        } else {
+            n = 0
+            if this.f_json5 {
+                n = this.space(s: s)
+            }
+            if (n == 0) or (n > s.length()) {
+                break.gap
+            }
+            s = s[n ..]
+        }
+    }.gap
+    this.f_at = args.src.length() ~mod- s.length()
+    return ok
+}
+
+// hex4 is the number that the 4 hexadecimal digits at the start of s write, or 0x1_0000 where they are not there.
+pri func reader.hex4(s: roslice base.u8) base.u32[..= 0x1_0000] {
+    var i : base.u64
+    var v : base.u32
+    var c : base.u8
+
+    while i < 4 {
+        if i >= args.s.length() {
+            return 0x1_0000
+        }
+        c = this.hex(c: args.s[i])
+        if c > 15 {
+            return 0x1_0000
+        }
+        v = ((v & 0xFFF) << 4) | (c as base.u32)
+        i += 1
+    }
+    return v & 0xFFFF
+}
+
+// hex is the number that the hexadecimal digit c writes, or 16.
+pri func reader.hex(c: base.u8) base.u8[..= 16] {
+    var d : base.u8
+
+    d = args.c ~mod- '0'
+    if d <= 9 {
+        return d
+    }
+    d = (args.c | 0x20) ~mod- 'a'
+    if d <= 5 {
+        return d + 10
+    }
+    return 16
+}
+
+// unicode! passes the escape at f_at, which begins `\u`, or the two of a surrogate pair.
+pri func reader.unicode!(src: roslice base.u8) base.status {
+    var s    : roslice base.u8
+    var v    : base.u32
+    var low  : base.u32
+    var next : base.bool
+
+    if this.f_at <= args.src.length() {
+        s = args.src[this.f_at ..]
+    }
+    if s.length() < 2 {
+        return "#invalid escaped sequence in string"
+    }
+    v = this.hex4(s: s[2 ..])
+    if v > 0xFFFF {
+        return "#invalid escaped sequence in string"
+    }
+    if (v < 0xD800) or (v > 0xDFFF) {
+        this.f_at ~mod+= 6
+        return ok
+    }
+    if v <= 0xDBFF {
+        if s.length() >= 8 {
+            next = (s[6] == '\x5C') and (s[7] == 'u')
+            low = this.hex4(s: s[8 ..])
+            if next and (low >= 0xDC00) and (low <= 0xDFFF) {
+                this.f_at ~mod+= 12
+                return ok
+            }
+        }
+    }
+    if this.f_lone {
+        this.f_at ~mod+= 6
+        return ok
+    }
+    if v > 0xDBFF {
+        return "#invalid high surrogate in string"
+    } else if next {
+        return "#invalid low surrogate in string"
+    }
+    return "#no low surrogate in string"
+}
+
+// escaped! passes the bytes of a string from f_at up to its closing quote, and says in f_escaped whether one is a
+// backslash.
+pri func reader.escaped!(src: roslice base.u8, quote: base.u8) base.status {
+    var w      : base.u64
+    var x      : base.u64
+    var m      : base.u64
+    var k      : base.u64
+    var s      : roslice base.u8
+    var c      : base.u8
+    var status : base.status
+
+    this.f_escaped = false
+    if this.f_at <= args.src.length() {
+        s = args.src[this.f_at ..]
+    }
+    while true {
+        // One escape right after another is not looked for: what a text is read by does not wait for the search.
+        c = 0
+        if s.length() > 0 {
+            c = s[0]
+        }
+        while.plain (c <> '\x5C') and (args.quote == '"') and (s.length() >= 8) {
+            // As in read!.
+            w = s.peek_u64le()
+            x = w ^ 0x2222_2222_2222_2222
+            m = (x ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ x)
+            x = w ^ 0x5C5C_5C5C_5C5C_5C5C
+            m |= (x ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ x)
+            m |= (w ~mod- 0x2020_2020_2020_2020) & (0xFFFF_FFFF_FFFF_FFFF ^ w)
+            m &= 0x8080_8080_8080_8080
+            if m <> 0 {
+                m &= 0 ~mod- m
+                k = (((m >> 7) ~mod* 0x0001_0203_0405_0607) >> 56) & 7
+                assert k < 8
+                assert k <= s.length() via "a <= b: a <= c; c <= b"(c: 8)
+                s = s[k ..]
+                break.plain
+            }
+            s = s[8 ..]
+        }.plain
+        while s.length() > 0 {
+            c = s[0]
+            if (c == args.quote) or (c == '\x5C') or (c < 0x20) {
+                break
+            }
+            s = s[1 ..]
+        }
+        this.f_at = args.src.length() ~mod- s.length()
+        if s.length() <= 0 {
+            return "#unexpected end of data"
+        }
+        c = s[0]
+        if c == args.quote {
+            return ok
+        } else if c <> '\x5C' {
+            return "#unexpected control character in string"
+        }
+        this.f_escaped = true
+        if s.length() < 2 {
+            this.f_at = args.src.length()
+            return "#unexpected end of data"
+        }
+        c = s[1]
+        if PLAIN[c] <> 0 {
+            s = s[2 ..]
+        } else if c == 'u' {
+            status = this.unicode!(src: args.src)
+            if not status.is_ok() {
+                return status
+            }
+            if this.f_at <= args.src.length() {
+                s = args.src[this.f_at ..]
+            }
+        } else if not this.f_json5 {
+            return "#invalid escaped sequence in string"
+        } else if c == 'x' {
+            if s.length() < 4 {
+                return "#invalid hex escape"
+            }
+            if (this.hex(c: s[2]) > 15) or (this.hex(c: s[3]) > 15) {
+                return "#invalid hex escape"
+            }
+            if s.length() >= 4 {
+                s = s[4 ..]
+            }
+        } else if (c >= '1') and (c <= '9') {
+            return "#invalid number escape"
+        } else {
+            if (c == '0') and (s.length() >= 3) {
+                if (s[2] >= '0') and (s[2] <= '9') {
+                    return "#octal escape is not allowed"
+                }
+            }
+            if (c < 0x20) and (c <> 0x0A) and (c <> 0x0D) {
+                this.f_at ~mod+= 1
+                return "#unexpected control character in string"
+            }
+            s = s[2 ..]
+            // A line's end written `\r\n` is one.
+            if (c == 0x0D) and (s.length() > 0) {
+                if s[0] == 0x0A {
+                    s = s[1 ..]
+                }
+            }
+        }
+    }
+    return ok
+}
+
+// name! passes the key at f_at that JSON5 leaves without quotes, or nothing where none begins, and says in f_escaped
+// whether it holds an escape.
+pri func reader.name!(src: roslice base.u8) base.status {
+    var s      : roslice base.u8
+    var c      : base.u8
+    var letter : base.u8
+    var start  : base.u64
+    var status : base.status
+
+    this.f_escaped = false
+    start = this.f_at
+    if this.f_at <= args.src.length() {
+        s = args.src[this.f_at ..]
+    }
+    while s.length() > 0 {
+        c = s[0]
+        letter = c | 0x20
+        if ((letter >= 'a') and (letter <= 'z')) or (c == '_') or (c == '$') or
+                ((c >= '0') and (c <= '9') and (this.f_at <> start)) {
+            s = s[1 ..]
+        } else if c == '\x5C' {
+            letter = 0
+            if s.length() >= 2 {
+                letter = s[1]
+            }
+            if letter <> 'u' {
+                return "#unexpected character in key"
+            }
+            this.f_escaped = true
+            status = this.unicode!(src: args.src)
+            if not status.is_ok() {
+                return status
+            }
+            if this.f_at <= args.src.length() {
+                s = args.src[this.f_at ..]
+            }
+        } else {
+            if (c < 0x80) or (this.space(s: s) <> 0) {
+                break
+            }
+            if s.length() > 0 {
+                s = s[1 ..]
+            }
+        }
+        this.f_at = args.src.length() ~mod- s.length()
+    }
+    return ok
+}
+
+// word5 is how many letters the name of a number that s begins with has, in any case, or 0: NaN, Inf or Infinity.
+pri func reader.word5(s: roslice base.u8) base.u64[..= 8] {
+    var w : base.u32
+
+    if args.s.length() < 3 {
+        return 0
+    }
+    w = args.s.peek_u24le_as_u32() | 0x20_2020
+    if w == 'nan'le {
+        return 3
+    } else if w <> 'inf'le {
+        return 0
+    }
+    if args.s.length() < 4 {
+        return 3
+    }
+    if (args.s[3] | 0x20) <> 'i' {
+        return 3
+    }
+    if args.s.length() >= 8 {
+        if (args.s.peek_u64le() | 0x2020_2020_2020_2020) == 'infinity'le {
+            return 8
+        }
+    }
+    return 0
+}
+
+// number5! passes the number of JSON5 at f_at, or nothing where none begins. f_word is the first word of its token, and
+// f_digits the second of a DECIMAL.
+pri func reader.number5!(src: roslice base.u8) base.status {
+    var s     : roslice base.u8
+    var c     : base.u8
+    var n     : base.u64[..= 8]
+    var before : base.u64
+    var after  : base.u64
+    var length : base.u64
+    var zero   : base.bool
+
+    this.f_word = (DECIMAL | WHOLE) as base.u64
+    this.f_digits = 0
+    if this.f_at <= args.src.length() {
+        s = args.src[this.f_at ..]
+    }
+    if s.length() <= 0 {
+        return ok
+    }
+    c = s[0]
+    if (c == '+') or (c == '-') {
+        if c == '-' {
+            this.f_word |= NEGATIVE as base.u64
+        }
+        s = s[1 ..]
+    }
+    n = this.word5(s: s)
+    if (n > 0) and (n <= s.length()) {
+        s = s[n ..]
+        this.f_word = TEXT as base.u64
+        this.f_at = args.src.length() ~mod- s.length()
+        return ok
+    }
+    if s.length() >= 2 {
+        if (s[0] == '0') and ((s[1] | 0x20) == 'x') {
+            s = s[2 ..]
+            length = s.length()
+            while s.length() > 0 {
+                c = this.hex(c: s[0])
+                if c > 15 {
+                    break
+                }
+                if this.f_digits > 0x0FFF_FFFF_FFFF_FFFF {
+                    this.f_word |= INEXACT as base.u64
+                }
+                this.f_digits = (this.f_digits ~mod<< 4) | (c as base.u64)
+                if s.length() > 0 {
+                    s = s[1 ..]
+                }
+            }
+            this.f_at = args.src.length() ~mod- s.length()
+            if length == s.length() {
+                return "#invalid hex number"
+            }
+            return ok
+        }
+    }
+    if s.length() > 0 {
+        zero = s[0] == '0'
+    }
+    length = s.length()
+    while s.length() > 0 {
+        c = s[0] ~mod- '0'
+        if c > 9 {
+            break
+        }
+        this.f_digits = (this.f_digits ~mod* 10) ~mod+ (c as base.u64)
+        s = s[1 ..]
+    }
+    before = length ~mod- s.length()
+    if zero and (before > 1) {
+        this.f_at = args.src.length() ~mod- length
+        return "#number with leading zero is not allowed"
+    }
+    if before > 19 {
+        this.f_word |= INEXACT as base.u64
+    }
+    if s.length() > 0 {
+        if s[0] == '.' {
+            this.f_word = (this.f_word | (INEXACT as base.u64)) & 0xFFFF_FFFF_FFFF_FFDF
+            length = s.length()
+            s = s[1 ..]
+            while s.length() > 0 {
+                if (s[0] < '0') or (s[0] > '9') {
+                    break
+                }
+                s = s[1 ..]
+            }
+            after = (length ~mod- 1) ~mod- s.length()
+        }
+    }
+    if (before == 0) and (after == 0) {
+        if (args.src.length() ~mod- length) == this.f_at {
+            // Neither a sign nor a digit.
+            return ok
+        }
+        this.f_at = args.src.length() ~mod- length
+        return "#no digit after sign"
+    }
+    if s.length() > 0 {
+        if (s[0] | 0x20) == 'e' {
+            this.f_word = (this.f_word | (INEXACT as base.u64)) & 0xFFFF_FFFF_FFFF_FFDF
+            s = s[1 ..]
+            if s.length() > 0 {
+                if (s[0] == '-') or (s[0] == '+') {
+                    s = s[1 ..]
+                }
+            }
+            length = s.length()
+            while s.length() > 0 {
+                if (s[0] < '0') or (s[0] > '9') {
+                    break
+                }
+                s = s[1 ..]
+            }
+            if length == s.length() {
+                this.f_at = args.src.length() ~mod- s.length()
+                return "#no digit after exponent sign"
+            }
+        }
+    }
+    this.f_at = args.src.length() ~mod- s.length()
+    return ok
+}
+
+// unescape! writes the bytes that a string's, or a key's, stand for, which read! passed as ESCAPED. They are never more
+// than src has. A surrogate that is alone is written as U+FFFD.
+pub func reader.unescape!(dst: slice base.u8, src: roslice base.u8) {
+    var d    : slice base.u8
+    var s    : roslice base.u8
+    var c    : base.u8
+    var v    : base.u32
+    var low  : base.u32
+    var w    : base.u64
+    var x    : base.u64
+    var m    : base.u64
+    var k    : base.u64[..= 8]
+
+    d = args.dst
+    s = args.src
+    while.all s.length() > 0 {
+        if (s[0] <> '\x5C') and (s.length() >= 8) and (d.length() >= 8) {
+            // Eight bytes at once: those before the first backslash are the string's, and what is written after them
+            // is written over, or is past what unescaped() counts.
+            w = s.peek_u64le()
+            d.poke_u64le!(a: w)
+            x = w ^ 0x5C5C_5C5C_5C5C_5C5C
+            m = ((x ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ x)) & 0x8080_8080_8080_8080
+            if m == 0 {
+                if (s.length() >= 8) and (d.length() >= 8) {
+                    s = s[8 ..]
+                    d = d[8 ..]
+                }
+                continue.all
+            }
+            m &= 0 ~mod- m
+            k = (((m >> 7) ~mod* 0x0001_0203_0405_0607) >> 56) & 7
+            if (k <= s.length()) and (k <= d.length()) {
+                s = s[k ..]
+                d = d[k ..]
+            }
+        }
+        if (s.length() <= 0) or (d.length() <= 0) {
+            break.all
+        }
+        c = s[0]
+        s = s[1 ..]
+        if (c <> '\x5C') or (s.length() <= 0) {
+            d[0] = c
+            d = d[1 ..]
+            continue.all
+        }
+        c = s[0]
+        s = s[1 ..]
+        if PLAIN[c] <> 0 {
+            d[0] = PLAIN[c]
+            d = d[1 ..]
+            continue.all
+        }
+        if c <> 'u' {
+            if (c == 0x0A) or (c == 0x0D) {
+                // A line's end after a backslash is no part of the string.
+                if (c == 0x0D) and (s.length() > 0) {
+                    if s[0] == 0x0A {
+                        s = s[1 ..]
+                    }
+                }
+                continue.all
+            } else if (c == 0xE2) and (s.length() >= 2) {
+                if (s[0] == 0x80) and ((s[1] == 0xA8) or (s[1] == 0xA9)) {
+                    s = s[2 ..]
+                    continue.all
+                }
+            } else if c == 'x' {
+                if s.length() >= 2 {
+                    v = ((this.hex(c: s[0]) & 15) as base.u32) * 16
+                    v += (this.hex(c: s[1]) & 15) as base.u32
+                    s = s[2 ..]
+                    if v < 0x80 {
+                        d[0] = v as base.u8
+                        d = d[1 ..]
+                    } else if d.length() >= 2 {
+                        d[0] = (0xC0 | (v >> 6)) as base.u8
+                        d[1] = (0x80 | (v & 0x3F)) as base.u8
+                        d = d[2 ..]
+                    }
+                    continue.all
+                }
+            }
+            if c == 'a' {
+                c = 0x07
+            } else if c == 'v' {
+                c = 0x0B
+            } else if c == 'e' {
+                c = 0x1B
+            } else if c == '0' {
+                c = 0
+            }
+            d[0] = c
+            d = d[1 ..]
+            continue.all
+        }
+        v = this.hex4(s: s)
+        if s.length() >= 4 {
+            s = s[4 ..]
+        }
+        if (v >= 0xD800) and (v <= 0xDFFF) {
+            low = 0
+            if (v <= 0xDBFF) and (s.length() >= 6) {
+                if (s[0] == '\x5C') and (s[1] == 'u') {
+                    low = this.hex4(s: s[2 ..])
+                }
+            }
+            if (low >= 0xDC00) and (low <= 0xDFFF) {
+                if s.length() >= 6 {
+                    s = s[6 ..]
+                }
+                v = 0x1_0000 + (((v & 0x3FF) << 10) | (low & 0x3FF))
+                if d.length() >= 4 {
+                    d[0] = (0xF0 | ((v >> 18) & 7)) as base.u8
+                    d[1] = (0x80 | ((v >> 12) & 0x3F)) as base.u8
+                    d[2] = (0x80 | ((v >> 6) & 0x3F)) as base.u8
+                    d[3] = (0x80 | (v & 0x3F)) as base.u8
+                    d = d[4 ..]
+                }
+                continue.all
+            }
+            v = 0xFFFD
+        }
+        if v < 0x80 {
+            d[0] = (v & 0x7F) as base.u8
+            d = d[1 ..]
+        } else if v < 0x800 {
+            if d.length() >= 2 {
+                d[0] = (0xC0 | ((v >> 6) & 0x1F)) as base.u8
+                d[1] = (0x80 | (v & 0x3F)) as base.u8
+                d = d[2 ..]
+            }
+        } else if d.length() >= 3 {
+            d[0] = (0xE0 | ((v >> 12) & 0x0F)) as base.u8
+            d[1] = (0x80 | ((v >> 6) & 0x3F)) as base.u8
+            d[2] = (0x80 | (v & 0x3F)) as base.u8
+            d = d[3 ..]
+        }
+    }.all
+    this.f_unescaped = args.dst.length() ~mod- d.length()
+}

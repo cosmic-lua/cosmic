@@ -241,7 +241,7 @@ b",
   local nan = decoded("NaN", five)
   assert(nan ~= nan, "NaN is the float")
   assert(decoded("-Infinity", five) == -math.huge, "and so is -Infinity")
-  assert(decoded("[inf]", five) ~= nil, "yyjson takes inf in any case")
+  assert(decoded("[inf]", five) ~= nil, "inf is taken in any case")
   assert(decoded("'\\a'", five) == "\a", "and escapes JSON5 does not have")
   assert(assert(Json.decode_object("{a: 1,}", five)), "decode_object takes json5")
   assert(assert(Json.decode_array("[1,]", five)), "and decode_array")
@@ -251,8 +251,7 @@ b",
 end
 
 --- JSON5's whitespace past ASCII right after an object's `{` or `,` is
---- passed, as anywhere else (patch/yyjson/05-json5-key-space-minify.txt
---- and 06-json5-key-space-pretty.txt): the object reads as it would
+--- passed, as anywhere else: the object reads as it would
 --- without it. Whitespace with no key after it is no key.
 local function test_json5_whitespace_where_an_object_key_starts_is_passed()
   local five: Json.DecodeOptions = { json5 = true }
@@ -260,7 +259,6 @@ local function test_json5_whitespace_where_an_object_key_starts_is_passed()
       "\u{200a}", "\u{202f}", "\u{205f}", " \u{a0}", "\n\u{a0}" }) do
     for _, shape in ipairs({ "{%sa:1}", "{%s'a':1}", '{%s"a":1}', "{a:1,%sb:2}", "{%s}", "{a:1,%s}",
         "{a:1,%s'b':2}", '{%s/**/"a":1}', "[{%sa:1}]",
-        -- Two spaces after the root's `{` send yyjson to its pretty reader.
         "{\n  %sa:1}", "{\n  a:1,\n  %sb:2}", "{\n  a:1,\n  %s}" }) do
       local text = shape:format(space)
       local want, why = Json.decode(text, five)
@@ -273,6 +271,122 @@ local function test_json5_whitespace_where_an_object_key_starts_is_passed()
   for _, text in ipairs({ "{\u{a0}:1}", "{a:1,\u{a0}:2}" }) do
     assert(Json.decode(text, five) == nil, text)
   end
+end
+
+--- What is refused is what comes first, and numbers at the edges of what a token holds are the nearest floats.
+local function test_the_first_fault_of_a_text_is_the_one_told()
+  assert(decode_failure('{"a":1,"a":2,]'):match("duplicate key at line 1, column 8"))
+  assert(decode_failure('["\xff",]'):match("line 1, column 3: invalid UTF%-8"))
+  assert(decode_failure('[1 "\xff"]'):match("line 1, column 4: unexpected character, expected ',' or '%]'"))
+  assert(decode_failure("[1, # a, b\n #,\n]", { hash_comments = true }):match("line 1, column 3: trailing comma"), "not a comment's")
+  assert(decode_failure('{"a":1 , /*,*/ }', { hash_comments = true }):match("line 1, column 10: "), "RFC 8259 has no such comment")
+  assert(decode_failure('{"a":1 ,\n }'):match("line 1, column 8: trailing comma"))
+  assert(decode_failure("//\xff\n1", { json5 = true }):match("line 1, column 3: invalid UTF%-8"), "a comment is UTF-8 too")
+end
+
+--- A null member is told apart from a key after it, however many come before.
+local function test_a_key_twice_is_found_after_null_members()
+  local members: mut {string} = {}
+  for i = 1, 20 do
+    members[#members + 1] = '"key ' .. tostring(i) .. '":' .. (if i % 5 == 0 then "[{}]" else "null" end)
+  end
+  local text = "{" .. table.concat(members, ",")
+  local read = assert(Json.decode_object(text .. "}"))
+  local names: mut {string} = {}
+  for name in pairs(read) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  assert(table.concat(names, ",") == "key 10,key 15,key 20,key 5")
+  for i = 1, 20 do
+    for _, name in ipairs({ "key " .. tostring(i), "key \\u003" .. tostring(i):sub(1, 1) .. tostring(i):sub(2) }) do
+      assert(decode_failure(text .. ',"' .. name .. '":1}'):match('duplicate key at line 1, column ' .. tostring(#text + 2)), name)
+    end
+  end
+end
+
+--- `check` keeps no value, and tells keys apart in objects with many keys and in many open at once.
+local function test_check_finds_a_key_twice_among_many()
+  for _, count in ipairs({ 1, 30, 63, 64, 65, 200 }) do
+    local members: mut {string} = {}
+    for i = 1, count do
+      members[#members + 1] = '"k' .. tostring(i) .. '":{"k1":0,"\\u006b2":0,"k3":{}}'
+    end
+    local text = "{" .. table.concat(members, ",")
+    assert(Json.check(text .. "}"))
+    -- As the last member of twelve objects of the same keys, one in another.
+    local deep = text:rep(12, ',"next":')
+    assert(Json.check(deep .. ("}"):rep(12)))
+    for _, name in ipairs({ "k1", "k" .. tostring(count), "k" .. tostring(count // 2 + 1), "\\u006b1" }) do
+      local _, once = Json.check(text .. ',"' .. name .. '":1}')
+      assert(tostring(once):match("duplicate key at line 1, column " .. tostring(#text + 2)), tostring(once))
+      local _, within = Json.check(deep .. "}" .. ',"' .. name .. '":1}')
+      assert(tostring(within):match("duplicate key at line 1, column " .. tostring(#deep + 3)), tostring(within))
+    end
+  end
+end
+
+--- Numbers that no table of powers settles: halfway between two floats, a tie going to the even one, or just past it;
+--- under the least normal float; at the end of the range.
+local function test_a_number_is_the_nearest_float()
+  local five: Json.DecodeOptions = { json5 = true }
+  local ways: {Json.DecodeOptions} = { {}, five }
+  -- Halfway between 0 and the least float, whose 752 digits are 2^-1075's.
+  local digits: {integer} = { 1 }
+  for _ = 1, 1075 do
+    local product: mut {integer} = {}
+    local carry = 0
+    for _, digit in ipairs(digits) do
+      carry = carry + (digit * 5)
+      product[#product + 1] = carry % 10
+      carry = carry // 10
+    end
+    if carry > 0 then product[#product + 1] = carry end
+    digits = product
+  end
+  local half = table.concat(digits):reverse()
+  for text, float in pairs({
+      ["9007199254740993.0"] = 9007199254740992.0,
+      ["9007199254740993." .. ("0"):rep(900) .. "1"] = 9007199254740994.0, ["9007199254740995.0"] = 9007199254740996.0,
+      ["8.5e22"] = 8.5e22, ["1e23"] = 1e23, ["1e300"] = 1e300, ["9e307"] = 9e307, ["1.7976931348623157e308"] = 1.7976931348623157e+308,
+      ["1.7976931348623158079e308"] = 1.7976931348623157e+308, ["5e-324"] = 5e-324, ["2.4703282292062327e-324"] = 0.0,
+      ["2.4703282292062328e-324"] = 5e-324, ["2.2250738585072011e-308"] = 2.225073858507201e-308,
+      ["1e-400"] = 0.0, [half .. "e-1075"] = 0.0, [half .. "1e-1076"] = 5e-324, [half .. ("0"):rep(900) .. "1e-1976"] = 5e-324,
+  }) do
+    for _, way in ipairs(ways) do
+      local value = decoded(text, way)
+      assert(value == float, ("%s is %s, not %.17g"):format(text:sub(1, 40), tostring(value), float))
+    end
+  end
+  -- Halfway between the largest float and 2^1024 is past the range, and all below it is not.
+  local limit = "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286" ..
+    "416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622" ..
+    "842914819860834936475292719074168444365510704342711559699508093042880177904174497792"
+  local under = limit:sub(1, -2) .. "1"
+  assert(#limit == 309 and decoded(under) == 1.7976931348623157e+308 and decoded("-" .. under) == -1.7976931348623157e+308)
+  assert(decoded(under .. "." .. ("9"):rep(900)) == 1.7976931348623157e+308)
+  assert(decode_failure(limit):match("infinity"))
+  assert(decoded("-" .. limit, five) == -math.huge and decoded("-9007199254740993.0") == -9007199254740992.0)
+  assert(decoded("9007199254740992." .. ("9"):rep(900)) == 9007199254740992.0)
+  assert(decoded("0x20000000000001000000", five) == 2.0 ^ 77 and decoded("0x20000000000001000001", five) == 2.0 ^ 77 + 2.0 ^ 25)
+  assert(decoded("0x1" .. ("0"):rep(256), five) == math.huge and decoded("1.7976931348623159e308", five) == math.huge)
+  assert(decode_failure("1.7976931348623159e308"):match("infinity") and decode_failure("[1e309]"):match("infinity"))
+  assert(Json.check("[1.7976931348623157e308]"))
+  assert(Json.check("[1e309]") == nil)
+end
+
+local function test_numbers_at_the_edges()
+  local five: Json.DecodeOptions = { json5 = true }
+  assert(math.type(decoded("-0")) == "integer" and encoded(decoded("-0.0")) == "-0.0")
+  assert(decoded("-9223372036854775808") == math.mininteger and decoded("-0x8000000000000000", five) == math.mininteger)
+  assert(decoded("9223372036854775808") == 2.0 ^ 63 and decoded("0x10000000000000000", five) == 2.0 ^ 64)
+  assert(decoded("0x00000000000000001", five) == 1 and decoded("+1", five) == 1 and math.type(decoded("+1", five)) == "integer")
+  assert(decoded("0.18446744073709551616") == 0.18446744073709551616)
+  assert(decoded("0.000000000000000000000000000018446744073709551617e30") == 18.446744073709551617)
+  assert(decoded("9007199254740993.0") == 9007199254740992.0 and decoded("9007199254740993.00000000000000000001") == 9007199254740994.0)
+  assert(decoded("2.2250738585072011e-308") == 2.2250738585072011e-308 and decoded("4.9e-324") == 4.9e-324)
+  assert(decoded("1.7976931348623157e308") == 1.7976931348623157e+308)
+  assert(decoded("0e99999999999") == 0.0 and decoded("1e-99999999999") == 0.0 and decoded("1" .. ("0"):rep(400) .. "e-400") == 1.0)
 end
 
 local function test_strings_are_utf8()
@@ -1149,17 +1263,35 @@ local function test_format_keeps_order_and_numbers()
   local five = "// c\n{a: 0x1F, 'b': +1, c: .5, d: 5., e: -0x10, f: 1.50, g: -.5e3, h: +1e400, i: 5.E2, # h\n}"
   local formatted, _ = Json.format(five, { json5 = true, hash_comments = true })
   assert(formatted == '{"a":31,"b":1,"c":0.5,"d":5.0,"e":-16,"f":1.50,"g":-0.5e3,"h":1e400,"i":5.0E2}', formatted)
-  for _, number in ipairs({ "1e400", "0x", "[0x]", "1E+-1", "1ee1", "[1.e]", "0x10000000000000000" }) do
+  for _, number in ipairs({ "1e400", "0x", "[0x]", "1E+-1", "1ee1", "[1.e]" }) do
     local five_too = number:match("x") ~= nil
     local _, refused = Json.format(number, { json5 = five_too })
     local _, decoded_err = Json.decode(number, { json5 = five_too })
     assert(refused ~= nil and tostring(refused) == tostring(decoded_err), number .. ": " .. tostring(refused) .. " vs " .. tostring(decoded_err))
   end
+  assert(assert(Json.format("[0x10000000000000000, -0xFFFFFFFFFFFFFFFFFF]", { json5 = true })) ==
+      "[18446744073709551616,-4722366482869645213695]", "a hexadecimal number past 64 bits keeps every digit")
   local _, refused2 = Json.format("{a: [1, NaN]}", { json5 = true })
   assert(tostring(refused2) == "json: cannot format NaN at pointer \"/a/1\"")
   local _, refused3 = Json.format("[-Infinity]", { json5 = true })
   assert(tostring(refused3) == "json: cannot format an infinite number at pointer \"/0\"")
   assert(assert(Json.format('["\\ud83d"]', { lone_surrogates = true })) == '["\u{fffd}"]')
+end
+
+--- An object with many keys is in the order of their UTF-16 too: a character past U+FFFF, whose surrogates are lower,
+--- comes before U+FFFD.
+local function test_canonical_orders_many_keys()
+  local members: mut {string} = {}
+  local want: mut {string} = {}
+  for i = 60, 11, -1 do
+    members[#members + 1] = '"k' .. tostring(i) .. '" : ' .. tostring(i)
+  end
+  for i = 11, 60 do
+    want[#want + 1] = '"k' .. tostring(i) .. '":' .. tostring(i)
+  end
+  local text = '{"\u{fffd}": 1, ' .. table.concat(members, ", ") .. ', "\u{1f600}": 2}'
+  local canonical = Json.canonical(text)
+  assert(canonical == "{" .. table.concat(want, ",") .. ',"\u{1f600}":2,"\u{fffd}":1}', canonical)
 end
 
 --- RFC 8785's own example, its number samples (appendix B) and its key

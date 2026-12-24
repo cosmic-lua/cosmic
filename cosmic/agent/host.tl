@@ -210,7 +210,8 @@ local record Host
   --- What hears each change ([`Host.connect`]).
   type Noted = function(change: Host.Change)
 
-  --- What checks the Teal text of a file: the checker's lines, none where it passes ([`Host.connect`]).
+  --- What checks the Teal text of a file: the checker's lines, none where it passes, and then it may lay the file out
+  --- ([`Host.connect`]).
   type Checks = function(path: string, text: string): {string}
 end
 
@@ -636,8 +637,9 @@ end
 
 --- Checks the file `path` you wrote by its type, its extension in any case, and raises with what is wrong where it
 --- does not pass, so that what follows in the snippet runs only for a file that passes; it runs no code. A `.tl` file
---- is checked as `cosmic fix` checks a file of its tree: it reads the modules a snippet may require, and tells the
---- checker's lines for each module of a tree it requires too. `.json` is one value ([`Json.check`]); `.jsonl` and
+--- is checked as `cosmic check` checks a file of its tree: it reads the modules a snippet may require, and tells the
+--- checker's lines for each module of a tree it requires too. One that passes is laid out as `cosmic fix` lays it out,
+--- where it can be written, so its text may differ from what you wrote. `.json` is one value ([`Json.check`]); `.jsonl` and
 --- `.ndjson` a value a line ([`Json.decode_lines`]); `.csv` and `.tsv` records each as wide as the header
 --- ([`Csv.table`]), where a header alone or no text passes. Each of those raises with the one reason its module gives.
 --- Any other type is refused before it is read; it raises too where the file cannot be read, or for `.tl` where no

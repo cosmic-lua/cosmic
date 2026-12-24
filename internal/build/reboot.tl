@@ -561,13 +561,13 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   -- unless it refused only files the tool carries none of ([`refusals.uncarried_only`]): tests, a root script, another app.
   local breaches = result.refused
   if refusals.uncarried_only(breaches, result.refusal_roots) then
-    log:complain(refusals.text(breaches, result.refusal_roots or {}) .. "\n" .. refusals.written_without_uncarried())
+    log:complain(refusals.text(breaches, result.refusal_roots or {}, build_paths.resolve(handle.root).findings) .. "\n" .. refusals.written_without_uncarried())
   elseif #breaches > 0 then
     local moved = not settle and code_moved(handle)
     local edited = if moved then reboot.edited_reader(handle, result.own_refused or {}) else nil end
     -- A finding refused on a line that lost a marker of HEAD's names the marker. Required here, so that a build that
     -- refuses nothing never loads cosmic.git.
-    local told = refusals.text(breaches, result.refusal_roots or {})
+    local told = refusals.text(breaches, result.refusal_roots or {}, build_paths.resolve(handle.root).findings)
     local lost = require("internal.build.ceilings_base").lost_markers(handle.root, breaches)
     if #lost > 0 then told = told .. "\n" .. table.concat(lost, "\n") end
     if edited ~= nil then

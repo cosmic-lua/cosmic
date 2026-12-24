@@ -1,4 +1,5 @@
-/* JSON text to Lua values and back: yyjson reads, this core writes. */
+/* JSON text to Lua values and back: core/jsontape.wuffs
+ * reads the tokens, and core/json.c makes the values and writes. */
 
 #ifndef COSMIC_JSON_H
 #define COSMIC_JSON_H

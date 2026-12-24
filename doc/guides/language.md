@@ -1140,8 +1140,9 @@ value. The test narrows the others. Where the value is nil, the failure
 is an `E`. Where the value is not nil, the failure is nil. `if v`,
 `v == nil`, `v == true` or `v == false` on any of the locals rules out
 the lists that could not give it, and such a test of another local after
-it rules out more. An assignment to any of the
-locals ends this narrowing.
+it rules out more. An assignment to one of the
+locals ends this narrowing. An assignment of another such call to all of
+them, in the same order (`n, why = first(more)`), begins it again.
 
 - `if n then` tells the lists apart only where the value is never
   `false`. Where it may be `false` (a `boolean`), test `n ~= nil`.

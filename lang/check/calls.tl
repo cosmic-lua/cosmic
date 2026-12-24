@@ -16,6 +16,7 @@ local ValueLists = require("lang.check.values")
 local TableLiterals = require("lang.check.table_literals")
 local Tests = require("lang.check.tests")
 local Functions = require("lang.check.functions")
+local Places = require("lang.check.places")
 local GenericCalls = require("lang.check.generic_calls")
 local Operands = require("lang.check.operands")
 local Unfilled = require("lang.check.unfilled")
@@ -1512,6 +1513,8 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   local ambiguous = false
   -- The argument that alone keeps a candidate from being taken because it is a view where a `mut` collection is wanted.
   local view: integer? = nil
+  -- The argument that is refused only because it may be nil.
+  local absent: integer? = nil
   for _, declared in ipairs(offered) do
     if (declared.tag == "fn") then
       -- The number of arguments does not depend on the type parameters, so a candidate that takes another is not solved.
@@ -1670,6 +1673,15 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
           end
         end
       end
+      for i = 1, count do
+        local t, want = known[i], parameter_at(declared, off, i)
+        if absent == nil and wrong_count == nil and t ~= nil and want ~= nil and nilable(t) and t.tag ~= "nil" then
+          known[i] = ctx.store:non_nil(t)
+          local again = evaluate()
+          known[i] = t
+          if again == "" then absent = i end
+        end
+      end
       reasons[#reasons + 1] = overload_line(ctx, declared, failure)
       counted[#counted + 1] = wrong_count == nil
     end
@@ -1735,6 +1747,13 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   if view ~= nil and held ~= nil and given ~= nil then
     fix = Naming.declare_mut(ctx, given, show(ctx, made_mut(ctx.store, held))) .. ", or pass a collection made `mut`: argument " ..
       tostring(view) .. " is a view, which " .. quoted(callee) .. " may change"
+  end
+  local missing = if absent ~= nil then args[absent] else nil end
+  if absent ~= nil and missing ~= nil then
+    local text = text_of(ctx, missing)
+    fix = "argument " .. tostring(absent) .. ", " .. quoted(text) .. ", may be nil, and " .. quoted(callee) ..
+      " takes it once it is not: " .. (if Places.place_of(ctx, ctx.flow, missing) ~= nil then "test it first (`if " .. text ..
+          " ~= nil then`)" else "bind it to a new local and test that (`local v = " .. text .. "`, then `if v ~= nil then`)" end)
   end
   report(ctx, "overload_none", node, "no overload of " .. quoted(callee) .. " takes the arguments (" ..
       table.concat(shown, ", ") .. ")", fix,

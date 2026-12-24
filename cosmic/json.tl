@@ -8,12 +8,12 @@
 --- Reading is RFC 8259 and nothing else: no comments, no trailing
 --- commas, no NaN, and a string must be UTF-8 with no lone surrogate.
 --- A failure names the line and column where the text stopped being
---- JSON. The reader is yyjson.
+--- JSON. What it refuses is what comes first in the text.
 ---
 --- `decode(text, { json5 = true })` reads JSON5 instead, for text people
 --- write, like configuration: comments, trailing commas, single-quoted
 --- strings, unquoted keys, hexadecimal and `+`/`.5`/`5.` numbers, NaN and
---- Infinity. yyjson's JSON5 is a little wider than
+--- Infinity. This JSON5 is a little wider than
 --- the specification: it also takes escapes such as `\a` and `\e`,
 --- unquoted keys with any character past U+007F, and `nan`, `inf` and
 --- `infinity` in any case. Output is always RFC 8259, which every JSON5

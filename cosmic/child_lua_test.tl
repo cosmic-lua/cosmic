@@ -877,5 +877,5 @@ local function test_a_timeout_ends_a_child_after_the_nanoseconds_it_says()
   assert(took >= Clock.ms(90) and took < Clock.seconds(20), tostring(took // Clock.ms(1)) .. " ms")
   -- A nanosecond is a wait that ends, as zero is a look.
   none, trouble = Child.wait_any({ slow }, 1)
-  assert(none == nil and trouble ~= nil and trouble.kind == "timeout", trouble)
+  assert(none == nil and trouble.kind == "timeout", trouble)
 end

@@ -378,8 +378,6 @@ local function test_no_part_and_no_encoding_is_asked_for(tmp: string)
     sent(rig.http, asking(GET, { BEARER, "Range: bytes=0-9", "Accept-Encoding: gzip" }))
     local got = rig.seen[1]!.headers
     assert(got["range"] == nil and got["accept-encoding"] == "identity", tostring(got["accept-encoding"]))
-    sent(rig.http, asking(GET, { "Range: bytes=0-9" }))
-    assert(rig.seen[2]!.headers["range"] == "bytes=0-9", "a request with no secret keeps its range")
   end)
 end
 

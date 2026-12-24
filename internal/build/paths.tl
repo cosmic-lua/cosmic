@@ -63,6 +63,8 @@ local record paths
     --- tell internal/build/zig.tl, so a stale tool that booted does not
     --- repeat its own rebuild's findings after the stage's.
     refused: string
+    --- The whole of the last report of findings that was too long to print, `findings.txt` ([`internal.build.findings`]).
+    findings: string
     --- The database `cosmic check .` renders the docs it checks into.
     docs_check: string
     --- The memo of what `cosmic check .` found in each file it lexes
@@ -117,6 +119,7 @@ function paths.under(directory: string): paths.Layout
     working = directory .. "/build.db",
     carried = directory .. "/carried.db",
     refused = directory .. "/carried.db.refused",
+    findings = directory .. "/findings.txt",
     docs_check = directory .. "/docs-check.db",
     translate_check = directory .. "/translate-check.db",
     uses = directory .. "/uses-by-source.db",

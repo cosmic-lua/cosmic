@@ -113,6 +113,7 @@ const core_sources = [_][]const u8{
     "xz.c",
     "crypto.c",
     "csv.c",
+    "decimal.c",
     "delta.c",
     "environment.c",
     "errnos.c",

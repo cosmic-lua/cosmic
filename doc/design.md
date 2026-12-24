@@ -274,7 +274,7 @@ native, per target:
 - the core's own compressors: deflate ([`core/deflate.c`]), which writes
   zlib, gzip, zip and PNG, xz ([`core/xz.c`]) and bzip2
   ([`core/bzip2.c`]).
-- zstd both ways, and yyjson for JSON.
+- zstd both ways, and yyjson to print a float.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
 - the core's own regex engine ([`cosmic.regex`]).
@@ -367,12 +367,14 @@ exists.
 
 - DNS starts in C on the second half of that rule. c-ares is fuzzed
   upstream (OSS-Fuzz). HTTP is Teal, over [`cosmic.net`].
-- JSON starts in C on the same half. every program that talks to a
-  service parses it. yyjson is fuzzed upstream (OSS-Fuzz) and keeps
-  64-bit integers exact. it reads RFC 8259, unless a caller names
-  JSON5 for the one read. yyjson reads. the core's own C walks the
-  document into Lua values and writes JSON back, with yyjson printing
-  each float's shortest form.
+- JSON is read by the core's own reader, written in Wuffs
+  ([`core/jsontape.wuffs`]), on the first half: every program that talks
+  to a service parses it. it reads RFC 8259, unless a caller names JSON5
+  for the one read, and keeps 64-bit integers exact. it writes tokens on
+  a tape of 16 KB, as often as a text fills it, and the core's C makes
+  the Lua values, so that no document stands beside them however large
+  the text is. it takes about the time yyjson took (0.86 to 1.13 of it,
+  over 13 documents). yyjson still prints each float's shortest form.
 - The Protocol Buffers wire format moved to C on both halves. take an
   845-byte message of a hundred fields. a decoder written by hand on the
   Teal reader took 180 µs, and takes 35 µs on the core's. the same
@@ -396,8 +398,11 @@ exists.
   core's own Wuffs ([`core/tags.wuffs`]), on both halves: a page comes
   from anywhere, and it is read a byte at a time by rules with some 80
   states and 2,125 named characters. every text has tokens, so nothing
-  is refused. what the tokens make, a tree, is Teal's to build, and
-  Teal says how the text after a tag is read.
+  is refused. the tree they make is Teal's to build
+  ([`cosmic.html.tree`]), by the HTML standard's own steps, and Teal
+  says how the text after a tag is read. its limit is on work, not on
+  size or depth: those steps can take time that grows with the square
+  of the text, and a real page takes under one step a byte.
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -2209,6 +2214,7 @@ with the status `proposed`.
 [`core/delta.wuffs`]: ../core/delta.wuffs
 [`core/fields.wuffs`]: ../core/fields.wuffs
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
+[`core/jsontape.wuffs`]: ../core/jsontape.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/tags.wuffs`]: ../core/tags.wuffs
@@ -2224,6 +2230,7 @@ with the status `proposed`.
 [`cosmic.errno`]: ../cosmic/errno.tl
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
+[`cosmic.html.tree`]: ../cosmic/html/tree.tl
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.h1`]: ../cosmic/http/h1.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl

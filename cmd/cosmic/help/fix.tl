@@ -26,6 +26,9 @@
 ---   declaration of its own file, one file, or, written in full
 ---   (`module.member`), one symbol. In Markdown it also writes, at the
 ---   file's end, the definitions GitHub needs to show the link.
+--- - Of a tree, it prints about 8,000 bytes of what it found, the first of
+---   each kind. It counts the rest by code and by file, and names the file that
+---   holds all of it.
 ---
 --- `--rename Old=new` first renames a module's member, a field of a
 --- record a module declares, or a method of a class (`Pot:open=lift`),

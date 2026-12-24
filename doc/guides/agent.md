@@ -122,7 +122,7 @@ cosmic agent ask 'what does this repository do? keep it short'
 > ```
 > ```error
 > The checker refused the snippet, so it did not run:
-> run.tl:2:35: this function returns nothing, and this returns 1 value (return_unexpected): declare the return list: `f...
+> run.tl:2:35: this function returns nothing, and this returns 1 value (return_unexpected): declare the return list aft...
 > run.tl: 1 error of return_unexpected in its bodies on line 2; follow the fix above
 > run.tl:3:43: `text` is untrusted data (`any`), so it has no method `sub` to call (any_use): validate it with a [`cosm...
 > run.tl: 1 error of any_use in its bodies on line 3; follow the fix above
@@ -325,6 +325,7 @@ give values in place of text, and raise where they fail:
   and [`Host.git_commit`]: the repository, read and committed with no git
   program and no hook.
 - [`Host.check`]: checks a file the program wrote, by its type, and
+  lays out a Teal file that passes, as `cosmic fix` does.
   [`Host.test`] runs a cosmic project's tests.
 - [`Host.uses`], [`Host.rename`] and [`Host.unused`]: where a cosmic
   project's names are used, a name changed everywhere, and the functions

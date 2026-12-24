@@ -588,6 +588,22 @@ local function shadowed(loading: Loading, code: string): {string}
   return told
 end
 
+--- A line for each file of a module that `made` refuses `code` for and that `code` names, as one that mends the file does:
+--- the module is read before the snippet runs, so the mend has not been made.
+local function read_before(made: Pipeline.Alone, code: string): {string}
+  local told: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for _, one in ipairs(made.told) do
+    local file = one.file
+    if file ~= SNIPPET and seen[file] ~= true and code:find(file:match("[^/]*$") or file, 1, true) ~= nil then
+      seen[file] = true
+      told[#told + 1] = file .. " is checked as it was before this snippet, which did not run: where the snippet changes the " ..
+        "file, make the change in a snippet that does not require the module, and require it in the next"
+    end
+  end
+  return told
+end
+
 --- Makes `loading`'s checker anew where a module of its trees it read has changed on disk, or where `code` requires
 --- one it has not read: a module the checker found missing before may be there now.
 local function refresh(loading: Loading, code: string)
@@ -613,7 +629,8 @@ end
 --- passes, the lines of each module of the trees it requires among them. It reads what a snippet may load, as `cosmic
 --- fix` checks a file of a tree, so an unused name is refused, where a snippet's is not; a `_test.tl` file is checked
 --- as a test. It reads the trees anew each time, into a map of its own, so the snippets' checker still sees what
---- changed since it read them.
+--- changed since it read them. A file that passes is laid out as `cosmic fix` lays it out, since a check of its
+--- tree refuses one that is not; the formatter is loaded at the first file.
 local function checks_of(loading: Loading): Host.Checks
   return function(path: string, text: string): {string}
     local given = loading.options
@@ -625,7 +642,7 @@ local function checks_of(loading: Loading): Host.Checks
     -- `cosmic.*` module is read from the tree, so a file is checked against the stdlib it is beside, not the one built.
     local own = Nearby.own(loading.roots, Store.meta("built_from"))
     local strict: Pipeline.Options = { globals = given.globals, types = given.types, project = given.project,
-      lax = false, nearby = found, standard = function(module: string): Driver.Source?
+      lax = false, contracts = true, nearby = found, standard = function(module: string): Driver.Source?
         -- Only the stdlib's names: the tree's other modules go through `near`, which records them as found.
         local stdlib = module == "cosmic" or LibraryNames.has(module)
         if #own > 0 and stdlib then
@@ -644,7 +661,10 @@ local function checks_of(loading: Loading): Host.Checks
         return carried(module) or (if trees then near(module) else nil end)
       end }
     local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
-    if made.code ~= nil then return {} end
+    if made.code ~= nil then
+      require("internal.build.fix").format_file(path, text)
+      return {}
+    end
     -- A text whose grammar is refused may be told of that alone. The modules it uses and does not require are told with it:
     -- a snippet needs no such require, so the model forgets them in a file, and would learn of them a request later.
     local grammar = false
@@ -760,6 +780,9 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
       lines[#lines + 1] = said
     end
     for _, said in ipairs(shadowed(loading, code)) do
+      lines[#lines + 1] = said
+    end
+    for _, said in ipairs(read_before(made, code)) do
       lines[#lines + 1] = said
     end
     local refusal: mut {string: Json.Value} = { id = id, refused = Json.array(lines) }
