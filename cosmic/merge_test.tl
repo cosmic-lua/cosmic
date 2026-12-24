@@ -50,6 +50,24 @@ local function test_changes_that_only_touch_do_not_clash()
   assert(merged.conflicts == 0 and merged.text == "a\nB\nnew\nc\n", merged.text)
 end
 
+--- A diff may put one more or one less of two equal lines at either: the two sides' edits are held to one place, or an edit
+--- of both would be made twice and a line of one side lost.
+local function test_an_edit_among_equal_lines_is_at_one_place_on_both_sides()
+  local cases: {{string}} = {
+    -- Both sides drop one of the last two lines: it goes once.
+    { "d\nc\na\nc\nc\n", "a\nc\n", "d\nc\na\nc\n", "a\nc\n" },
+    -- One side adds a line, and the other makes the line before it the same as that line: both stay.
+    { "a\nc\n", "a\nc\nc\n", "c\nc\n", "c\nc\nc\n" },
+    { "b\n\n\n\n", "c\n\n\n", "b\n\n\n", "c\n\n" },
+  }
+  for _, case in ipairs(cases) do
+    local base, ours, theirs, want = assert(case[1]), assert(case[2]), assert(case[3]), assert(case[4])
+    for _, merged in ipairs({ Merge.three(base, ours, theirs), Merge.three(base, theirs, ours) }) do
+      assert(merged.conflicts == 0 and merged.text == want, ("%q"):format(merged.text))
+    end
+  end
+end
+
 local function test_a_change_inside_a_deleted_run_clashes()
   local merged = Merge.three("a\nb\nc\nd\n", "a\nd\n", "a\nb\nC\nd\n")
   assert(merged.conflicts == 1)
