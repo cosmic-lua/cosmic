@@ -10,7 +10,7 @@ import {SCENES} from './scenes.js';
 import {COSMIC, TAB, Unloaded, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
-import {phone} from './phone.js';
+import {IOS, PHONE, phone} from './phone.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -74,10 +74,11 @@ const on = {
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
     // They come back behind what is in use.
-    const top = [...windows.values()].find(({node}) => node.classList.contains('front'));
+    const top = [...windows.values()].find(({node}) => node.classList.contains('front')), at = document.activeElement;
     if (later.length) trying().catch(() => {});
     for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
     if (top) front(top);
+    if (PHONE.matches && at !== document.activeElement && top?.node.contains(at)) at.focus({preventScroll: true});
   },
   down({why}) {
     joining = up = false; link = null; who(''); refresh('machines');
@@ -422,6 +423,8 @@ const barred = () => alone() && navigator.windowControlsOverlay?.visible === fal
 async function install() {
   if (barred()) return 'This is the app already. If its title bar has a small arrow, that takes the bar away, and the sky goes up to the edge.';
   if (alone()) return 'This is the app already.';
+  // Safari erases what a page has kept after seven days of use in which nobody was there; an installed app is spared.
+  if (IOS) return 'Tap Share, then "Add to Home Screen". The app there begins empty: it has files of its own. It keeps them, and Safari may erase those of this tab after a week without a visit.';
   if (!offer) return 'Your browser does this from its own menu: "Install" in Chrome and Edge, "Add to Dock" or "Add to Home Screen" in Safari.';
   const asked = offer; offer = null;
   await asked.prompt();
@@ -472,7 +475,7 @@ function placedAs(w, {at, wide}) {
 function again(one) {
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
-  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].find(({node}) => node.classList.contains('front')); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top && top !== w) front(top); }).catch(error => note(error.message)); return null; }
+  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].filter(other => other !== w).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else return null;
   return placedAs(windows.get(one.key), one);
@@ -511,6 +514,10 @@ function el(name, text, more = {}) { const node = document.createElement(name); 
 function front(w) {
   w.node.style.zIndex = ++height;
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
+  // On a phone the others fold, so what is typed goes to this one, or nowhere.
+  if (!PHONE.matches || w.node.contains(document.activeElement)) return;
+  if (w.terminal) { w.terminal.down(); if (document.body.classList.contains('typing')) return w.terminal.input.focus(); }
+  if (document.activeElement?.closest('.window')) document.activeElement.blur();
 }
 /** The window `key`, made where there is none, `right` at the right edge. */
 function show(key, title, wide, tall, right = false) {
@@ -525,11 +532,13 @@ function show(key, title, wide, tall, right = false) {
     node.style.left = Math.max(8, Math.min(20 + (step % 2) * (room.width - wide - 40) + step * 14, room.width - wide - 10)) + 'px'; node.style.top = Math.max(8, Math.min(16 + step * (step % 2 ? 90 : 38), room.height - tall - 10)) + 'px';
     if (key === 'terminal 1' && desk.width > wide + 60) { node.style.left = Math.round((desk.width - wide) / 2) + 'px'; node.style.top = Math.round(Math.max(16, (desk.height - tall) * 0.4)) + 'px'; }
     if (right) { node.style.left = Math.max(8, room.width - wide - 20) + 'px'; node.style.top = '16px'; placed--; }
-    node.addEventListener('pointerdown', () => front(w));
+    // On a phone a bar opens its window once the finger has left it: what lies there next is not touched as well.
+    node.addEventListener('pointerdown', () => { if (!PHONE.matches) front(w); });
+    head.onclick = event => { if (PHONE.matches && !event.target.closest('button') && !node.classList.contains('front')) front(w); };
     head.lastElementChild.onclick = () => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); node.remove(); windows.delete(key); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) front(next); };
-    head.ondblclick = event => { if (!event.target.closest('button')) node.classList.toggle('wide'); };
+    head.ondblclick = event => { if (!event.target.closest('button') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
-      if (event.target.closest('button') || node.classList.contains('wide')) return;
+      if (event.target.closest('button') || node.classList.contains('wide') || PHONE.matches) return;
       const x = event.clientX - node.offsetLeft, y = event.clientY - node.offsetTop;
       head.setPointerCapture(event.pointerId);
       head.onpointermove = e => { node.style.left = e.clientX - x + 'px'; node.style.top = Math.max(0, e.clientY - y) + 'px'; };
@@ -640,6 +649,7 @@ async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
   const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array(), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
+  text.dataset.path = path;
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
@@ -659,7 +669,7 @@ function shellWindow(another = false, was) {
   terminal.ran = ran;
   if (w.key === 'terminal 1') {
     // The one that is always there: its shell may end, and another begins in it.
-    w.node.querySelector('.close').remove(); w.main = true;
+    w.node.querySelector('.close').remove(); w.main = true; w.node.classList.add('first');
   }
   if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(SCENE.motd, 'hello');
   w.gone = () => shell.stop();
@@ -683,7 +693,7 @@ async function wall() {
   if (document.hidden || waiting || !all.length || !free(all[0]) || !hints.due()) return;
   const {models} = await cosmic('hello'), files = await names();
   if (!free(all[0]) || !hints.due()) return;
-  const words = hints.message({router: models.length > 0, up, files, locked: !!keep.lock, offered: !!offer, barred: barred()});
+  const words = hints.message({router: models.length > 0, up, files, locked: !!keep.lock, offered: !!offer || (IOS && !alone()), barred: barred()});
   if (!words) return;
   for (const w of all) if (free(w)) w.terminal.say(words, 'hint');
   await told();

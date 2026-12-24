@@ -30,7 +30,7 @@ b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
 #desk { position: fixed; inset: var(--roof) 0 0; }
 /* The installed app without a title bar: the sky fills the window, and the desk with its windows starts below the
    browser's own buttons. Everywhere else the roof has no height. */
-:root { --roof: calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px)); }
+:root { --roof: max(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px), env(safe-area-inset-top, 0px)); }
 #sky { position: absolute; top: calc(-1 * var(--roof)); left: 0; width: 100%; height: calc(100% + var(--roof)); }
 #roof { position: fixed; top: 0; left: env(titlebar-area-x, 0px); width: env(titlebar-area-width, 100%); height: var(--roof); -webkit-app-region: drag; app-region: drag; }
 .glint { position: absolute; left: -2px; top: calc(-2px - var(--roof)); width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 7px 1px #97c4ff; opacity: 0; pointer-events: none; }
@@ -88,9 +88,29 @@ iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light;
 .out { flex: 1; margin: 0; padding: 13px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
 textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: none; color: var(--ink); outline: none; caret-color: var(--blue); }
 
+/* The keys that a phone's keyboard lacks, or hides: phone.js. */
+#keys { display: none; order: 1; position: relative; flex: none; overflow-x: auto; scrollbar-width: none; background: var(--bar); border-top: 1px solid var(--line); touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+#keys button { flex: 1 0 auto; min-width: 26px; height: 40px; padding: 0 6px; border-radius: 0; font: 15px var(--mono); color: var(--soft); } #keys button[aria-pressed=true] { background: var(--pick); color: var(--ink); }
+
+@media (hover: none) { button:not(.main):hover { background: none; } }
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   /* phone.js says how much of the page the keyboard leaves. */
   .typing #desk { top: calc(var(--seen-top) + var(--roof)); bottom: auto; height: calc(var(--seen) - var(--roof)); }
-  .window { inset: 0 !important; width: auto !important; height: auto !important; border: 0; border-radius: 0; resize: none; }
-  .window > header { cursor: default; } button { padding: 9px 10px; } .tools input, textarea { font-size: 16px; }
+  .typing #desk { padding-bottom: 0; }
+  /* The windows are a stack of title bars, and the one in front is open under its own. Alone, it needs no bar. */
+  #desk { display: flex; flex-direction: column; padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+  .window, .window.wide { position: relative; inset: auto !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; flex: 0 1 min(44px, 8vh); }
+  .window.first { order: -1; } .window.front { flex: 1 0 50%; } .window:only-of-type > header { display: none; }
+  .window > header { flex: none; height: min(44px, 8vh); cursor: pointer; border-top: 1px solid var(--line); touch-action: manipulation; } .window.front > header { cursor: default; }
+  .window:not(.front) > header { flex: 1; min-height: 0; border-bottom: 0; } .window:not(.front) > .body { flex: 0; visibility: hidden; }
+  /* While the keyboard is open, the others are thin lines, and the text keeps the room. */
+  .typing .window:not(.front) { flex-basis: 5px; } .typing .window:not(.front) > header > * { visibility: hidden; }
+  #desk:has(> .window) #state { display: none; }
+  /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades. */
+  .window:has(> .body > .term) { background: rgb(10 10 10 / .6); }
+  .term { overscroll-behavior: contain; -webkit-mask-image: linear-gradient(#0000, #000 16px); mask-image: linear-gradient(#0000, #000 16px); }
+  /* A cursor where the keyboard is not open yet. */
+  .live input:not(:focus):placeholder-shown { background: linear-gradient(var(--blue), var(--blue)) 0 / .6em 100% no-repeat; }
+  .typing #desk:has(.window.front .term) #keys { display: flex; }
+  button { padding: 9px 10px; } .tools input, textarea { font-size: 16px; }
 }
