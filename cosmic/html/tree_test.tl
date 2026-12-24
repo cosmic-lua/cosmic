@@ -17,12 +17,13 @@ local function test_text_is_what_a_page_shows()
     { "<div><div>a</div></div> <div>b</div>", "a\nb" },
     { "<ul><li>a<li>b</ul>c", "a\nb\nc" },
     { "<table><tr><td>a<td>b<tr><td><td>c</table>", "a\tb\n\tc" },
+    { "<table><tr><td>a<td><p>b</table>", "a\n\nb" },
     { "x<pre>\n  a\n\n   b\n</pre>y", "x\n  a\n\n   b\ny" },
     { "<title>t</title><style>s</style><script>s</script>shown<template>t</template><iframe>f</iframe>", "shown" },
     { "<noscript>a</noscript><!-- c --><svg><text>b</text></svg>", "ab" },
     { "1 &lt; 2 &amp;amp; caf&eacute;", "1 < 2 &amp; caf\u{E9}" },
     { "a<div hidden>b</div>c<svg><title>t</title><desc>d</desc></svg><video>v</video>", "ac" },
-    { "x<datalist><option>o</datalist><noframes>f</noframes><math><mi>y</mi><annotation>t</annotation></math>", "xy" },
+    { "x<datalist><option>o</datalist><noframes>f</noframes><math><mi>y</mi><annotation>t</annotation><annotation-xml><ci>y</ci></annotation-xml></math>", "xy" },
     { "<textarea>\na  b\n c</textarea>", "a  b\n c" },
     { "", "" }, { " \n ", "" },
   }
@@ -75,7 +76,7 @@ local function test_inside_names_an_element()
   assert(first("<td>1", "tr") == "html td" and first("<td>1", "TR") == "html td" and first("<td>1", "div") == "text")
   assert(first("<circle/>", "svg") == "svg circle" and first("<circle/>", "svg g") == "svg circle")
   assert(first("<p>", "svg foreignobject") == "html p" and first("<lineargradient/>", "SVG g") == "svg linearGradient")
-  assert(first("<mi>", "math") == "math mi" and first("<form>x", "form") == "text")
+  assert(first("<mi>", "math") == "math mi" and first("<form>x", "form") == "text" and first("x", "o:p") == "text")
   for _, wrong in ipairs({ "", "<tr>", "xml a", "svg ", "a b c" }) do
     local ok, why = pcall(HtmlTree.read, "x", { inside = wrong })
     assert(not ok and tostring(why):find("not the name of an element", 1, true) ~= nil, wrong)
@@ -118,7 +119,7 @@ local function test_a_text_made_to_be_slow_is_refused()
   for name, text in pairs({
       ["formatting elements opened again"] = "<p>" .. many .. ("<p>x"):rep(4000),
       ["a search through deep elements"] = "<p><object>" .. ("<div>"):rep(30000),
-      ["elements made again"] = "<p>" .. many:sub(1, 280) .. ("<p>x"):rep(20000),
+      ["elements made again"] = "<p>" .. table.concat(fonts, "", 1, 25) .. ("<p>x"):rep(5000),
       ["misnested"] = many .. ("<div>"):rep(4000) .. ("</font>"):rep(4000),
   }) do
     local page, why = HtmlTree.read(text)

@@ -1791,7 +1791,7 @@ function HtmlTree.read(text: string, opts?: HtmlTree.Options): (HtmlTree.Documen
     local lower = inside:lower()
     local given = lower:match("^svg ") or lower:match("^math ") or ""
     local name = lower:sub(#given + 1)
-    if name:find("^%l[%w-]*$") == nil then
+    if name:find("^%l[^%s/>]*$") == nil then
       error(("HtmlTree.read: inside is %q, not the name of an element"):format(inside), 2)
     end
     local space: Namespace = "html"
@@ -1850,7 +1850,7 @@ end
 
 --- The elements that show nothing of what they hold.
 local HIDDEN <const> = set(
-  "head title script style template iframe noembed noframes datalist video audio canvas object desc annotation")
+  "head title script style template iframe noembed noframes datalist video audio desc annotation annotation-xml")
 --- The elements that begin and end a line.
 local BLOCKS <const> = set(
   "address article aside blockquote caption center dd details dialog dir div dl dt fieldset figcaption figure footer " ..
@@ -1918,13 +1918,13 @@ local record Shown
 end
 
 --- The text a person sees in `node`: spaces and line feeds run together as on a page, each block on lines of its own, an
---- empty line between paragraphs, a tab between the cells of a row (but for cells that hold blocks), and a `<pre>` as it
+--- empty line between paragraphs, a tab ahead of each cell of a row but the first (none where it begins with a block), and a `<pre>` as it
 --- is. Ask for the text of the `<pre>`, not of a `<code>` in it, whose lines would be run together.
 ---
---- Left out is what a page does not show: its head, scripts, styles, templates, what stands in for a film or a drawing,
---- and an element with the attribute `hidden`. When such an element is `node` itself its text is given, that of a
---- `<script>` or `<style>` as it is. No style is read, so text that a style hides is shown, and so is what a closed
---- `<details>` holds.
+--- Left out is what a page does not show: its head, scripts, styles, templates, what stands in for a film, and an
+--- element with the attribute `hidden`. An element that is `node` itself is never left out, so that a `<title>` gives its
+--- text, and a `<script>` or a `<style>` its text as it is. No style is read, so text that a style hides is shown, and so
+--- is what a closed `<details>` holds.
 function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
   if node.kind == "element" and (INSIDE[node.name] == "script" or INSIDE[node.name] == "rawtext") then
     local parts: mut {string} = {}
