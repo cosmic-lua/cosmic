@@ -34,6 +34,17 @@ function fixture.invoke(root: string, output: string, args: {string},
   return nested_test_fixture.run(args, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) }).result
 end
 
+--- Skips the test where the run that said `text` could fork no worker on this host.
+function fixture.needs_forks(text: string)
+  if text:find("; sandboxed", 1, true) == nil then
+    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
+  end
+  local abi, _ = confine.landlock_abi()
+  if abi == nil or abi < 6 then
+    Test.skip("a worker forks where Landlock scopes signals, from ABI 6", "landlock:6")
+  end
+end
+
 --- A hung test that also started a process group of its own, which the
 --- end of its worker's group does not reach -- the fake `probe`,
 --- placed at the project's bin/probe and named by `marker`, which it

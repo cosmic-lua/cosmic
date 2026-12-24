@@ -392,11 +392,13 @@ function schema.rebuild(qualifier: string): {string}
     end
   end
   -- The words of `docs`, whole: `docs_fts` lists only their stems, which are not words to show a reader or to
-  -- search for again. An index of the same text unstemmed, made and dropped here, counts them. [`cosmic.doc`]'s
+  -- search for again. An index of the same text unstemmed, made and dropped here, counts them; it
+  -- keeps no positions or sizes, which no count reads. [`cosmic.doc`]'s
   -- `scope_to_program` counts a program's words the same way, for a run from source: a change here is one there.
   for _, statement in ipairs({
       "DELETE FROM " .. qualifier .. "docs_words",
-      "CREATE VIRTUAL TABLE temp.docs_whole USING fts5(symbol, signature, text, content='', tokenize='unicode61')",
+      "CREATE VIRTUAL TABLE temp.docs_whole USING fts5(symbol, signature, text, content='', detail=none, columnsize=0, " ..
+        "tokenize='unicode61')",
       "INSERT INTO temp.docs_whole (rowid, symbol, signature, text) SELECT id, symbol, signature, " ..
         link_text.untagged_sql("text") .. " FROM " .. qualifier .. "docs ORDER BY id",
       "CREATE VIRTUAL TABLE temp.docs_whole_words USING fts5vocab('temp', 'docs_whole', 'row')",

@@ -233,6 +233,8 @@ local function test_no_run_starts_that_could_pass_the_rounds_budget(dir: string)
   -- Two runs spend $1.80, and a third may spend $1.
   assert(status == 3 and #f.asked == 2, table.concat(f.said, "\n"))
   assert(f.said[#f.said]!:find("stopped: the next run could pass --round-usd: $1.80 is spent", 1, true) ~= nil, f.said[#f.said])
+  -- agent-eval.sh finds the failed runs by this line.
+  assert(Fs.read(dir .. "/runs/a/tree-cert-mode-1/grade.txt") == "grade: fail\ngraded")
 end
 
 local function test_a_round_stops_where_the_first_run_asked_no_model(dir: string)

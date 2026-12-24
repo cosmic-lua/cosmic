@@ -28,7 +28,7 @@ local function build_of(files: {{string}}, project?: boolean): Driver.Build, Dri
   local index = Driver.index(files, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
-    adjust = nil, external = { "cosmic.sys" },
+    adjust = nil,
     types = true, project = project,
     meant = TreeProgram.meant(index, true),
   })
@@ -76,26 +76,6 @@ local function test_one_program_is_built_over_modules_that_require_each_other_th
   local box = assert(build:parsed("box"))
   assert(box.lowered ~= nil and box.checked == nil)
   assert(build:parsed("nothing here") == nil and build:result("nothing here", true) == nil)
-end
-
-local function test_a_binding_met_as_a_file_is_read_is_left_untyped_and_is_no_other_builds()
-  local globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }
-  local source = "local Raw = require(\"cosmic.raw\")\nlocal n: integer = Raw.size()\nreturn n\n"
-  local asked: mut {string} = {}
-  local function codes(outside?: function(name: string): boolean): string
-    local build = Driver.new({ globals = globals, adjust = nil, external = {}, types = false, outside = outside })
-    build:provide(Driver.files(Driver.index({ { "m.tl", source } }, nothing)))
-    return codes_of(assert(build:result("m", true)).errors)
-  end
-  local met = codes(function(name: string): boolean
-    asked[#asked + 1] = name
-    return name == "cosmic.raw"
-  end)
-  assert(met:find("unchecked_binding", 1, true) ~= nil and met:find("module", 1, true) == nil, met)
-  assert(table.concat(asked, " ") == "cosmic.raw", table.concat(asked, " "))
-  -- The globals of the two builds are lowered once and shared: what the first met is not the second's.
-  local unmet = codes()
-  assert(unmet ~= met and unmet:find("unchecked_binding", 1, true) == nil, unmet)
 end
 
 local function test_two_modules_that_require_each_others_types_are_lowered_whichever_is_asked_first()
@@ -185,12 +165,6 @@ local function test_what_the_modules_of_a_circle_return_is_found_through_one_ano
   end
 end
 
-local function test_a_binding_of_c_is_typed_invalid_and_reported_where_it_is_used()
-  local build = build_of({ { "m.tl", "local sys = require(\"cosmic.sys\")\nlocal n: integer = sys.getpid()\nreturn n\n" } })
-  local result = assert(build:result("m", true))
-  assert(codes_of(result.errors) == "unchecked_binding", codes_of(result.errors))
-end
-
 local function test_a_module_a_provider_answers_with_text_is_lowered_for_its_types_and_never_checked()
   local build = build_of({ { "use.tl", "local Box = require(\"cosmic.box\")\nlocal b: Box = { n = 1 }\nreturn b\n" } })
   -- the `cosmic.*` modules of the binary, each its stub or source; this one has a mistake in a body it never checks
@@ -245,7 +219,7 @@ end
 --- The lines of the problems `module` has against globals declared by the file `std.d.tl` with `text`.
 local function problems_against(text: string, module: string): integer
   local build = Driver.new({
-    globals = { Driver.declarations("std", "std.d.tl", text, {}) }, adjust = nil, external = {}, types = true,
+    globals = { Driver.declarations("std", "std.d.tl", text, {}) }, adjust = nil, types = true,
   })
   build:provide(Driver.files(Driver.index({ { "m.tl", module } }, nothing)))
   local result = assert(build:result("m", true))
@@ -332,7 +306,7 @@ local function test_the_function_each_call_took_is_kept_by_the_id_of_the_call()
   assert(#took(6).tparams == 1)
   local literal = support.nth(took(7).params, 1).type
   assert((literal.tag == "fn") and #literal.params == 1)
-  local lean = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, external = {}, types = false })
+  local lean = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, types = false })
   lean:provide(Driver.files(Driver.index({ { "m.tl", source } }, nothing)))
   assert(next(assert(lean:result("m", true)).callees) == nil)
 end
@@ -351,13 +325,13 @@ local function test_the_type_report_is_by_the_id_of_each_node_when_asked_for_and
     end
   end
   assert(counted >= 8 and named >= 2, "typed " .. tostring(counted))
-  local lean = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, external = {}, types = false })
+  local lean = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, types = false })
   lean:provide(Driver.files(Driver.index(files, nothing)))
   assert(next(assert(lean:result("m", true)).types) == nil)
   -- the hint that reads the type of what a method is called on does not wait for the report
   local method = "local record R\n  get: function(self: R): integer\nend\nlocal r: R = { get = function(self: R): integer return 1 end }\n" ..
     "return r.get(r)\n"
-  local hinted = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, external = {}, types = false })
+  local hinted = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, types = false })
   hinted:provide(Driver.files(Driver.index({ { "h.tl", method } }, nothing)))
   local warned = assert(hinted:result("h", true))
   assert(#warned.warnings == 1 and warned.warnings[1].code == "method_dot", codes_of(warned.warnings))
@@ -370,7 +344,7 @@ local function test_the_test_functions_of_a_test_module_are_called_from_outside_
   local index = Driver.index({ { "w_test.tl", text }, { "w.tl", text } }, nothing)
   local test_source = assert(index.by_module["w_test"])
   test_source.tests = true
-  local tested = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, external = {}, types = false })
+  local tested = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }, adjust = nil, types = false })
   tested:provide(Driver.files(index))
   local discounted = assert(tested:result("w_test", true))
   assert(#discounted.warnings == 1, codes_of(discounted.warnings))
@@ -501,7 +475,7 @@ local function test_a_declaration_answers_to_its_whole_module_name_whichever_fil
     local winner = assert(index.by_module["p.foo"])
     assert(winner.dialect == "decl" and index.by_module["foo"] == nil and #winner.aliases == 0)
     local build = Driver.new({ globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
-      adjust = nil, external = {}, types = false })
+      adjust = nil, types = false })
     build:provide(Driver.files(index))
     local first = assert(build:parsed("p.foo"))
     assert(first.source.filename == "p/foo.d.tl" and build:parsed("foo") == nil)
@@ -694,7 +668,7 @@ local function test_a_test_module_is_a_file_that_ends_in_test_and_its_functions_
   local index = Driver.index({ { "a_test.tl", text }, { "a.tl", text }, { "a_tested.tl", text } }, nothing)
   assert(assert(index.by_module["a_test"]).tests and not assert(index.by_module["a"]).tests and
       not assert(index.by_module["a_tested"]).tests)
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(index))
   assert(#assert(build:result("a_test", true)).warnings == 0)
   assert(#assert(build:result("a", true)).warnings == 1)
@@ -721,7 +695,7 @@ local function test_a_source_written_from_another_file_is_the_module_it_says_and
   assert(index.by_module["x"] == nil and index.by_module["doc.guides.x.md"] == nil)
   local sys = assert(index.by_module["cosmic.sys"])
   assert(sys.filename == "gen/sys.d.tl" and sys.pinned == "core/sys.h" and sys.dialect == "decl")
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(index))
   -- a guide's findings are told under the file it comes from, and no marker holds them: the text the build writes from
   -- another file has none
@@ -740,7 +714,7 @@ end
 
 --- The Lua the generator writes of the module `m` of `text`.
 local function lua_of(text: string): string
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(Driver.index({ { "m.tl", text } }, nothing)))
   local read = assert(build:parsed("m"))
   return Codegen.generate(read.chunk, read.scoped).text
@@ -1051,7 +1025,7 @@ end
 
 local function test_a_replacement_is_read_as_written_and_keeps_what_the_module_was()
   local files = { { "m_test.tl", "local function test_x()\nend\n" }, { "d.tl", "return 1\n" } }
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(Driver.index(files, nothing)))
   local old = assert(build:parsed("m_test"))
   assert(old.source.tests)
@@ -1134,7 +1108,7 @@ local function undeclared_fixes(text: string): {string: string}
   local index = Driver.index({ { "use.tl", text } }, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
-    adjust = nil, external = { "cosmic.sys" }, types = true,
+    adjust = nil, types = true,
     meant = StandardMeant.wrap(TreeProgram.meant(index, true), CSV_DOCS),
   })
   build:provide(Driver.files(index))
@@ -1190,7 +1164,7 @@ local function test_a_withheld_library_is_never_said_to_be_used_directly()
     local index = Driver.index({ { "use.tl", "local m = require(\"" .. name .. "\")\nprint(m)\n" } }, nothing)
     local build = Driver.new({
       globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
-      adjust = Withheld.adjust, external = {}, types = false, library = { math = true, io = true },
+      adjust = Withheld.adjust, types = false, library = { math = true, io = true },
     })
     build:provide(Driver.files(index))
     local first = assert(assert(build:result("use", true)).errors[1])

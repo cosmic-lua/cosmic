@@ -79,46 +79,16 @@ end
 --- A checkout of the project at `root`, with `changed` written over it
 --- (a file to "" is left out).
 local function checkout(root: string, changed?: {string:string})
-  assert(Fs.mkdirs(root))
-  local files: mut {string:string} = {}
-  for name, source in pairs(project) do
-    files[name] = source
-  end
-  for name, source in pairs(changed or {}) do
-    files[name] = source
-  end
-  for name, source in pairs(files) do
-    if source ~= "" then assert(Fs.write(root .. "/" .. name, source)) end
-  end
+  SharedCacheFixture.checkout(project, root, changed)
 end
 
 local build = SharedCacheFixture.build
 
---- The environment the builds of a case run in, sharing through a
---- cache in `tmp`, and where that cache is.
-local function environment(tmp: string): mut {string:string}, string
-  local env = Test.environment()
-  local path = tmp .. "/cache/cache.db"
-  env["COSMIC_BUILD_CACHE"] = path
-  env["COSMIC_TEST_ALL"] = nil
-  -- It runs no test, so it sandboxes none: the same on every host.
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  return env, path
-end
+local environment = SharedCacheFixture.environment
 
 local built = SharedCacheFixture.built
 
---- Every row `sql` finds in the database at `path`, a line each.
-local function dump(path: string, sql: string): string
-  local db = assert(Sqlite.open(path))
-  local rows = assert(db:rows(sql))
-  assert(db:close())
-  local lines: mut {string} = {}
-  for _, row in ipairs(rows) do
-    lines[#lines + 1] = table.concat(row:as_texts(), "\t")
-  end
-  return table.concat(lines, "\n")
-end
+local dump = require("internal.build.parses_fixture").dump
 
 --- How many compiles the cache at `path` holds.
 local function rows_in(path: string): integer
@@ -178,7 +148,7 @@ end
 
 local function test_a_failed_compile_is_not_shared(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local env, path = environment(tmp)
+  local env, path = environment(tmp), tmp .. "/cache/cache.db"
   -- `z` sorts last, so everything else compiles before it fails.
   checkout(tmp .. "/first", { ["z.tl"] = "local z: integer = \"not a number\"\nreturn z\n" })
   local failed = build(tmp .. "/first", env, true)
@@ -201,7 +171,7 @@ end
 
 local function test_a_broken_cache_never_fails_a_build(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local env, path = environment(tmp)
+  local env, path = environment(tmp), tmp .. "/cache/cache.db"
   assert(Fs.mkdirs(tmp .. "/cache"))
   assert(Fs.write(path, string.rep("not a database\n", 512)))
   assert(Fs.chmod(path, 0x180))
@@ -227,7 +197,7 @@ end
 --- with the compile made, the cache kept on throughout.
 local function test_a_damaged_row_is_compiled_again_and_replaced(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local env, path = environment(tmp)
+  local env, path = environment(tmp), tmp .. "/cache/cache.db"
   checkout(tmp .. "/first")
   built(tmp .. "/first", env, "(3 compiled, 0 cached;")
   local keys: mut {string:string} = {}
@@ -277,7 +247,7 @@ end
 --- the table goes, and this format's is made and written.
 local function test_an_earlier_formats_table_is_dropped(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local env, path = environment(tmp)
+  local env, path = environment(tmp), tmp .. "/cache/cache.db"
   assert(Fs.mkdirs(tmp .. "/cache"))
   assert(Fs.chmod(tmp .. "/cache", 0x1c0))
   local db = assert(Sqlite.open(path, { writable = true }))
@@ -297,7 +267,7 @@ end
 --- beside where it leads, a directory no check saw.
 local function test_a_cache_file_that_is_a_link_is_refused(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local env, path = environment(tmp)
+  local env, path = environment(tmp), tmp .. "/cache/cache.db"
   assert(Fs.mkdirs(tmp .. "/cache"))
   assert(Fs.chmod(tmp .. "/cache", 0x1c0))
   assert(Fs.symlink(tmp .. "/elsewhere.db", path))
@@ -309,7 +279,7 @@ end
 
 local function test_two_builds_writing_at_once_keep_both(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local env, path = environment(tmp)
+  local env, path = environment(tmp), tmp .. "/cache/cache.db"
   -- Content of their own, so each writes three compiles.
   local function own(name: string): {string:string}
     return { ["a.tl"] = project_source("a.tl") .. "-- " .. name .. "\n", ["c.tl"] = reshaped(name) }
@@ -351,7 +321,7 @@ end
 --- the open tries again rather than leaving that build without the cache.
 local function test_a_cache_another_build_is_making_is_opened(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local _, path = environment(tmp)
+  local path = tmp .. "/cache/cache.db"
   assert(Fs.mkdirs(Fs.dirname(path)))
   assert(Fs.chmod(Fs.dirname(path), 0x1c0))
   local held = tmp .. "/held"

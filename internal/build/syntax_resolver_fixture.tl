@@ -25,7 +25,7 @@ function syntax_resolver_fixture.build_of(files: {string: string}, standard: {st
   end)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
-    adjust = nil, external = {}, types = false,
+    adjust = nil, types = false,
   })
   build:provide(Driver.files(index))
   build:provide(Driver.stubs(standard))
