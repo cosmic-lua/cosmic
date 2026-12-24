@@ -143,6 +143,7 @@ const core_sources = [_][]const u8{
     "scrypt.c",
     "spawn.c",
     "syscalls.c",
+    "syscalls_basic.c",
     "syscalls_fs.c",
     "text.c",
     "tls.c",

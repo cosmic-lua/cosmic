@@ -28,7 +28,8 @@ TreeTasks.all = {
   { name = "tree-cert-mode", landed = "4770980a", about = "`cosmic tailscale cert` writes a certificate chain and a " ..
       "key. Where the chain's file is there already, it is replaced and its mode set to 0644 again, though a person had " ..
       "closed it to 0600. A chain keeps the mode of the file it replaces, as other outputs of cosmic do. A new chain " ..
-      "keeps the mode it has today, and the key is 0600 whatever was there." },
+      "keeps the mode it has today, and the key is 0600 whatever was there. Leave the fields of the verb's `Io` record " ..
+      "as they are: other tests build one." },
   { name = "tree-service-hosts", landed = "b0d81153", about = "`service_hosts` of cosmic.tailnet.admin fails on every " ..
       "Service of a real tailnet: the live API names each host by `nodeId`, and not by `stableNodeID`. Read `nodeId` " ..
       "alone. Also give each host a string field `configured`, the API's `configured` (`ready` once the host serves " ..
@@ -65,7 +66,8 @@ TreeTasks.all = {
       "\"the language has no `+=`\" and a fix that is the assignment to write: \"write `a.n = a.n + 1`\". Do so for " ..
       "`+ - * / // % ^ .. | & << >>`, each before a `=`. A value of more than one token goes in parentheses: `a *= b + 1` " ..
       "gives \"write `a = a * (b + 1)`\". Where the target holds a call, a table or parentheses, or there are several " ..
-      "values, the fix is \"write the whole assignment, as `a = a + b`\", with the operator used; a target such as " ..
+      "values, the fix does not quote the source: it is the fixed words \"write the whole assignment, as " ..
+      "`a = a + b`\", where only the operator is the one used (`f()[1] *= 2` gives `a = a * b`). A target such as " ..
       "`a[\"k\"]` is still written out. The parser goes on after it, so this is the only error of a file that is " ..
       "otherwise right." },
 }
