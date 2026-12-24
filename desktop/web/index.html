@@ -20,6 +20,11 @@
   </section>
   <footer id="state"><span id="who" role="status"></span> <span id="mode"></span></footer>
 </main>
+<div id="working" hidden><span role="status"></span><button id="stop">Stop</button></div>
+<section id="ask" role="alertdialog" aria-labelledby="ask-text" aria-describedby="ask-why" hidden>
+  <p class="text" id="ask-text"></p><p class="why" id="ask-why"></p>
+  <button class="yes main">Allow</button> <button class="no">Don’t allow</button>
+</section>
 <template id="window">
   <article class="window">
     <header><h2></h2><button class="close" aria-label="Close">×</button></header>

@@ -35,6 +35,14 @@ b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
 #roof { position: fixed; top: 0; left: env(titlebar-area-x, 0px); width: env(titlebar-area-width, 100%); height: var(--roof); -webkit-app-region: drag; app-region: drag; }
 .glint { position: absolute; left: -2px; top: calc(-2px - var(--roof)); width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 7px 1px #97c4ff; opacity: 0; pointer-events: none; }
 
+body.asking iframe { pointer-events: none; }
+/* What the page asks for an agent lies over every window; nothing in a window can lie over it. */
+#ask { position: fixed; z-index: 1; top: calc(54px + var(--roof)); left: 50%; translate: -50%; width: min(520px, calc(100% - 24px)); padding: 18px 22px 20px; background: var(--bar); border: 1px solid var(--blue); border-radius: 10px; box-shadow: 0 14px 50px rgb(0 0 0 / .8); }
+#ask p { margin: 0 0 6px; overflow-wrap: anywhere; } #ask .text { max-height: 40vh; overflow: auto; color: var(--ink); font-weight: 600; } #ask .why { margin-bottom: 16px; color: var(--soft); }
+#ask .no { border: 1px solid var(--edge); padding: 7px 15px; } #ask button[aria-disabled=true] { opacity: .5; }
+#working { position: fixed; z-index: 1; top: calc(10px + var(--roof)); right: 12px; max-width: calc(100% - 24px); display: flex; align-items: center; padding: 5px 7px 5px 13px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / .6); font-size: 14px; color: var(--link); } #working span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34em; }
+#stop { margin-left: 8px; padding: 3px 10px; border: 1px solid var(--bad); color: var(--bad); }
+
 #gate { position: relative; width: min(400px, calc(100% - 24px)); margin: min(18vh, 150px) auto 0; padding: 30px 32px 32px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 #note { margin: 0 0 20px; color: var(--bad); } #note:empty { display: none; }
@@ -42,6 +50,9 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .main:hover { background: #69b1ff; color: #0a0a0a; } .main:disabled { opacity: .6; cursor: default; }
 
 .window { position: absolute; display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 14px 40px rgb(0 0 0 / .6); overflow: hidden; resize: both; min-width: 280px; min-height: 160px; }
+/* A window that an agent opened says so in a place its content cannot reach. */
+.window.agents > header::before { content: "Agent"; margin-right: 9px; padding: 1px 7px; border-radius: 4px; background: var(--pick); color: var(--link); font-size: 12px; font-weight: 600; }
+.window.asked { outline: 2px solid var(--blue); }
 .window.front { border-color: var(--edge); }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
 .window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

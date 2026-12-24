@@ -5,11 +5,13 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local DesktopServer = require("cmd.tabos.desktop")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Home = require("cmd.tabos.home")
 local HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
+local type McpServer = require("cosmic.mcp.server")
 local type Net = require("cosmic.net")
 local Pipes = require("cmd.tabos.pipe")
 local Poll = require("cosmic.poll")
@@ -65,6 +67,12 @@ local function asked(ask: Ask): (Sites.Ask) | (nil, Failure)
     body = if body is string then Codec.unbase64(body) else nil end, from = if from is string then from else "" end, page = ask["page"] == true, at = if at is string then at else nil end }
 end
 
+--- A question of the desktop's server that the page has not answered yet, or its answer.
+local record Asked
+  mut value?: Ask
+  mut why?: string
+end
+
 --- What the program is made of while it runs.
 local class Desk
   page: Pipes.Pipe
@@ -82,6 +90,12 @@ local class Desk
   --- The connections the terminal's programs dialed, by number.
   conns: mut {integer: Net.Conn}
   mut dialed: integer
+  --- The desktop's server of each agent that runs, by the page's number for it.
+  agents: mut {integer: McpServer.Instance}
+  --- The questions the page holds, by number.
+  asked: mut {integer: Asked}
+  mut questions: integer
+  answers: Poll.Waiters
 
   function send(self, value: Ask)
     local text = Json.encode(value)
@@ -470,6 +484,43 @@ local class Desk
     return {}
   end
 
+  --- Has the page do `what` for the agent `agent`: its answer. The page asks the person where it must, answers each
+  --- question, and gives up those of an agent that ended.
+  function ask_page(self, agent: integer, what: string, with: Ask): (Ask) | (nil, Failure)
+    self.questions = self.questions + 1
+    local number = self.questions
+    local question: Asked = {}
+    self.asked[number] = question
+    self:event("desk", { ask = number, agent = agent, what = what, with = with })
+    while question.value == nil and question.why == nil do
+      local ok, why = self.answers:wait()
+      if ok == nil then
+        self.asked[number] = nil
+        return nil, why
+      end
+    end
+    self.asked[number] = nil
+    local value = question.value
+    if value == nil then return nil, Failure.new(question.why or "no answer") end
+    return value
+  end
+
+  --- Answers `line`, a message of the agent `agent` to the desktop's server; no line ends that server.
+  function desktop(self, agent: integer, line?: string): Ask
+    if line == nil then
+      self.agents[agent] = nil
+      return {}
+    end
+    local server = self.agents[agent]
+    if server == nil then
+      server = DesktopServer.new(function(what: string, with: Ask): (Ask) | (nil, Failure)
+        return self:ask_page(agent, what, with)
+      end)
+      self.agents[agent] = server
+    end
+    return { line = DesktopServer.answer(server, line) }
+  end
+
   --- Closes the node and goes on without one; the next join is the same machine again.
   --- `again` where that join follows at once: the tab still counts as on its tailnet, and what an exit node carries
   --- goes no other way meanwhile.
@@ -520,6 +571,19 @@ local class Desk
       local number, body = ask["conn"], ask["body"]
       if not (number is integer) then return nil, Failure.new("send takes a connection") end
       return self:send_on(number, if body is string then Codec.unbase64(body) else nil end)
+    elseif what == "desktop" then
+      local agent, line = ask["agent"], ask["line"]
+      if not (agent is integer) then return nil, Failure.new("desktop takes an agent") end
+      return self:desktop(agent, if line is string then line else nil end)
+    elseif what == "answer" then
+      local number, value, why = ask["ask"], Json.object_of(ask["value"]), ask["why"]
+      local question = if number is integer then self.asked[number] else nil end
+      if question ~= nil then
+        question.value = value
+        if value == nil then question.why = if why is string then why else "no answer" end end
+        self.answers:wake()
+      end
+      return {}
     elseif what == "secret" then
       -- Of the page's own code alone: no program of the terminal can ask.
       local name, value = ask["name"], ask["value"]
@@ -674,7 +738,8 @@ return function(_argv: {string}): integer
     return 1
   end
   Poll.run(function()
-    local desk: Desk = { page = page, browser = browser, keys = keys, files = files, sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0 }
+    local desk: Desk = { page = page, browser = browser, keys = keys, files = files, sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
+      agents = {}, asked = {}, questions = 0, answers = Poll.waiters("tabos: outside its run") }
     desk:event("ready", {})
     local lines = Stream.lines(page, 2 * MOST)
     for line in lines:each() do

@@ -6,7 +6,7 @@ export const MOTD = 'A small machine, somewhere in the dark.\n\nType help.\n\n';
 const NEXT = [
   ['files', /^ls\b/, 'Some of these run: cosmic sky.tl', now => now.files.has('sky.tl')],
   ['window', /^cosmic sky\.tl$/, 'You can look at it: open sky.svg'],
-  ['listen', /^cosmic (agent )?key (anthropic|openai|openrouter)$/, 'It is listening now: cosmic agent ask "what can you see?"'],
+  ['listen', /^cosmic (agent )?key (anthropic|openai|openrouter)$/, 'It is listening now: cosmic agent ask "what is on my desktop?"'],
   ['cloned', /^(cosmic )?git clone\b/, 'It is yours to change. cd goes in, and git diff shows what you did.'],
   ['committed', /^(cosmic )?git commit\b/, 'Only this tab has that. To send it: cosmic key github, then git pr'],
   ['sends', /^cosmic key github$/, 'Your git can send now: git push, or git pr'],
