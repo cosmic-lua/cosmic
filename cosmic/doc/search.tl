@@ -1,7 +1,9 @@
 --- The search over a database's docs: names, words, guides and their sections of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
 
+local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
+local Yaml = require("cosmic.yaml")
 local link_text = require("internal.cosmic.link_text")
 local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
@@ -829,8 +831,10 @@ function Search.first_sentence(documented: string): string
   -- The first paragraph is cut out before its links are read: a module's whole text costs many times as much, and
   -- what is past the paragraph is never shown.
   local whole = String.trim(documented)
-  local front = whole:match("^%-%-%-\n(.-)\n%-%-%-\n")
-  if front ~= nil then whole = ("\n" .. front):match("\ndescription: ([^\n]*)") or "" end
+  local page = Yaml.front_matter(whole)
+  if page ~= nil and page.matter ~= nil then
+    whole = Json.string_of(page.matter["description"]) or ""
+  end
   local head = String.trim(link_text.unlinked(whole:match("^(.-)\n%s*\n") or whole))
   local paragraph = (head:match("^(.-)\n%s*\n") or head):gsub("%s+", " ")
   local quoted = false

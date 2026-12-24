@@ -3309,7 +3309,7 @@ end
 --- A guide that opens with front matter is a file for another program, so its page is the text as written, alone, to be
 --- kept in a file. The list of modules shows its description.
 local function test_a_guide_with_front_matter_is_printed_as_written(_: string)
-  local page = "---\nname: cosmic\ndescription: Writes programs. Use it for Teal.\n---\n\n# cosmic\n\nRead `Fs`.\n\n    code"
+  local page = "---\nname: cosmic\ndescription: >\n  Writes\n  programs. Use it for Teal.\n---\n\n# cosmic\n\nRead `Fs`.\n\n    code"
   local db = database({
     { "doc.guides.skill", "", "module", "", page, "doc/guides/skill.md", "1" },
     { "doc.guides.other", "", "module", "", "A guide.", "doc/guides/other.md", "1" },
