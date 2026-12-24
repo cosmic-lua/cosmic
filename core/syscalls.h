@@ -167,7 +167,9 @@ COSMIC_SYSCALL(open, 3);
 COSMIC_SYSCALL(open_temporary, 2);
 
 /*
- * --- Closes a descriptor.
+ * --- Closes a descriptor. One of a database file a connection of this process
+ * --- holds a lock on ([`cosmic.sqlite`]) is closed once the lock has ended, as an
+ * --- earlier close would end the lock; so is a `flock` taken through it let go.
  * ---@param fd integer the descriptor to close
  * ---@return boolean ok false on failure
  * ---@return string error what went wrong, when ok is false
@@ -818,7 +820,7 @@ COSMIC_SYSCALL(disposition, 2);
 COSMIC_SYSCALL(dup, 1);
 
 /*
- * --- Makes `to` name what `fd` names, closing what `to` named first. When `fd` is `to`, nothing changes, its close-on-exec flag included; otherwise `to` is left open across exec, as a process's standard descriptors are.
+ * --- Makes `to` name what `fd` names, closing what `to` named first. When `fd` is `to`, nothing changes, its close-on-exec flag included; otherwise `to` is left open across exec, as a process's standard descriptors are. Refused, EBUSY, where `to` names a database file a connection of this process holds a lock on, which the close would end.
  * ---@param fd integer the descriptor to copy
  * ---@param to integer the descriptor to make a copy of it
  * ---@return boolean ok false on failure
