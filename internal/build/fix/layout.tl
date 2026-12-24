@@ -355,8 +355,22 @@ local function semicolons_dropped(placed: Placed, tokens: Lexer.Tokens,
   return out, seams
 end
 
+--- The `;`, by place, that stand before a `(`: without one Lua may read a call of the value before it, which the parser
+--- refuses (`call_on_new_line`). Of a run of them, the last.
+local function before_parentheses(placed: Placed, tokens: Lexer.Tokens): mut {integer: boolean}
+  local kept: mut {integer: boolean} = {}
+  local semicolon = 0
+  for i = 1, #placed.token do
+    if placed.comment[i] == nil then
+      if semicolon > 0 and spells(placed, tokens, i, "(") then kept[semicolon] = true end
+      semicolon = if spells(placed, tokens, i, ";") then i else 0 end
+    end
+  end
+  return kept
+end
+
 --- `placed` without the `;` that end statements, which the parser reads as no statement (a file it lays out parses, so a
---- `;` it holds ends one). The line break before one moves to what follows it on its line, and a statement that followed
+--- `;` it holds ends one), but those before a `(` ([`before_parentheses`]). The line break before one moves to what follows it on its line, and a statement that followed
 --- one on its line begins a line ([`internal.build.fix.breaks`]), so no two statements become one.
 ---
 --- A `;` that begins its line parts the comments before its line's end from a declaration after it: a doc comment is
@@ -372,9 +386,8 @@ local function without_semicolons(placed: Placed, tokens: Lexer.Tokens, document
     end
   end
   if not any then return placed end
-  local none: {integer: boolean} = {}
-  local out, seams = semicolons_dropped(placed, tokens, none)
-  local kept: mut {integer: boolean} = {}
+  local kept = before_parentheses(placed, tokens)
+  local out, seams = semicolons_dropped(placed, tokens, kept)
   local keeps = false
   local starts: {integer: boolean}? = nil
   for at, semicolon in pairs(seams) do
