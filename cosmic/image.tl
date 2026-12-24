@@ -74,7 +74,8 @@ local record Image
     --- (2^26) by default. A larger one fails before any memory is taken
     --- for it. While it is read, a PNG takes 4 to 12 bytes a pixel (8
     --- for 8-bit RGBA), a progressive JPEG up to 16 (1 GiB at the
-    --- default), a GIF 4 and a WebP 6 to 9, and 3 MiB. Not positive raises.
+    --- default), a GIF 4, and a WebP 6 to 9 and 3 MiB more, or up to 14
+    --- where its first frame is smaller than the whole. Not positive raises.
     max_pixels?: integer
   end
 
@@ -205,26 +206,31 @@ local function webp_frame(bytes: string, width: integer, height: integer): (Fram
   local left, top = 0, 0
   local alpha = ""
   local animated = false
-  local at = 13
-  while at + 7 <= #bytes do
+  -- The walk is over the file, and then over the frame.
+  local at, last = 13, #bytes
+  while at + 7 <= last do
     local kind = bytes:sub(at, at + 3)
     local length = string.unpack("<I4", bytes, at + 4)
     local body = at + 8
+    local after = body + length
+    if after - 1 > #bytes then return refuse("truncated WebP") end
     if kind == "ANMF" then
-      if animated then return refuse("corrupt WebP (its first frame holds no image)") end
-      if body + 15 > #bytes then break end
+      if animated or length < 16 then break end
       animated = true
+      last, alpha = after - 1, ""
       left, top, width, height = string.unpack("<I3I3I3I3", bytes, body)
       left, top, width, height = left * 2, top * 2, width + 1, height + 1
       -- The frame's own chunks come after its place, its time and its flags.
       at = body + 16
     else
-      local after = body + length
       local wanted = kind == "ALPH" or kind == "VP8 " or kind == "VP8L"
-      if wanted and after - 1 > #bytes then break end
       -- A chunk of an odd length has a byte of padding.
       local padded = if wanted then bytes:sub(at, after - 1) .. string.rep("\0", length & 1) else "" end
       if kind == "ALPH" then
+        -- Wuffs takes the pixels that one with no compression lacks as clear.
+        if length < 1 or (((bytes:byte(body) or 0) & 3) == 0 and length < 1 + width * height) then
+          return refuse("truncated WebP")
+        end
         alpha = padded
       elseif wanted then
         if kind == "VP8 " and alpha ~= "" then
@@ -236,7 +242,8 @@ local function webp_frame(bytes: string, width: integer, height: integer): (Fram
       at = after + (length & 1)
     end
   end
-  return refuse("truncated WebP")
+  if not animated then return refuse("truncated WebP") end
+  return refuse("corrupt WebP (its first frame holds no image)")
 end
 
 --- `rgba`, the pixels of `frame`, on a canvas of `width` by `height` pixels
@@ -258,7 +265,9 @@ end
 --- The pixels of the WebP in `bytes`, on its whole canvas.
 local function webp_pixels(bytes: string, max_pixels: integer): (Image.Pixels) | (nil, Failure)
   local width, height = webp_size(bytes)
-  if width == nil or height == nil then return refuse("truncated WebP") end
+  if width == nil or height == nil then
+    return refuse("the webp header is cut short or names no size")
+  end
   if width * height > max_pixels then
     return refuse(("%d x %d is over the limit of %d pixels"):format(width, height, max_pixels))
   end

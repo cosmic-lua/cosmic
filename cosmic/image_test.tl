@@ -344,13 +344,27 @@ local function test_a_webp_that_makes_no_sense_is_refused()
   assert(refusal(webp(vp8x(2, 17, 9) .. anmf(0, 0, 16, 9, lossless))) == other)
   local empty = webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, "") .. anmf(0, 0, 17, 9, lossless))
   assert(refusal(empty) == "image: corrupt WebP (its first frame holds no image)")
+  -- Nor does a frame take the image or the alpha that stands beside it.
+  assert(refusal(webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, "") .. lossless)) == "image: corrupt WebP (its first frame holds no image)")
+  local alpha = image_fixture.riff("ALPH", "\0" .. string.rep("\7", 153))
+  local lossy = WEBP_LOSSY:sub(13)
+  assert_gradient(decoded(webp(vp8x(2, 17, 9) .. alpha .. anmf(0, 0, 17, 9, lossy))), 40, false)
+  assert(decoded(webp(vp8x(16, 17, 9) .. alpha .. lossy)).rgba:byte(4) == 7)
+  -- An alpha that is not compressed takes a byte a pixel, and one for its header.
+  local short = webp(vp8x(16, 17, 9) .. image_fixture.riff("ALPH", "\0" .. string.rep("\7", 152)) .. lossy)
+  assert(refusal(short) == "image: truncated WebP")
+  assert(refusal(webp(image_fixture.riff("what", string.rep("\1", 40)))) == "image: the webp header is cut short or names no size")
   -- The canvas is held to the limit, not only the frame on it.
   local wide = webp(vp8x(2, 1 << 24, 1 << 24) .. anmf(0, 0, 17, 9, lossless))
   assert(refusal(wide) == "image: 16777216 x 16777216 is over the limit of 67108864 pixels", refusal(wide))
   assert(refusal(WEBP_LOSSY, { max_pixels = 152 }) == "image: 17 x 9 is over the limit of 152 pixels")
   for _, whole in ipairs({ WEBP_LOSSY, WEBP_LOSSLESS, WEBP_LOSSY_ALPHA, outside }) do
     -- The last chunk may lack its byte of padding.
-    for n = 12, #whole - 2 do
+    for n = 12, 29 do
+      local text = refusal(whole:sub(1, n))
+      assert(text == "image: truncated WebP" or text == "image: the webp header is cut short or names no size", text)
+    end
+    for n = 30, #whole - 2 do
       assert(refusal(whole:sub(1, n)) == "image: truncated WebP", ("%d bytes: %s"):format(n, refusal(whole:sub(1, n))))
     end
   end
