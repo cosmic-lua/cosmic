@@ -627,8 +627,8 @@ function Tree.main(argv: {string}, given?: Tree.World): integer
     models[#models + 1] = arm.name .. "=" .. arm.model .. (if arm.claude then " (Claude Code)" else "" end)
   end
   local model = table.concat(models, " ")
-  local fixture = string.format("the arm's tree, by %s, at most $%s and %d s a run", if options.openrouter then "OpenRouter"
-    else "the Claude API" end, tostring(options.run_usd), options.timeout)
+  local fixture = string.format("the arm's tree, by %s, at most $%s and %d s a run, part %d of %d of the reps", if options.openrouter then "OpenRouter"
+    else "the Claude API" end, tostring(options.run_usd), options.timeout, options.part, options.parts)
   local began, began_why = Runs.begin(db, { id = round, model = model, reps = options.reps, fixture = fixture }, noted)
   if began == nil then
     world.say(began_why)
@@ -701,7 +701,7 @@ function Tree.main(argv: {string}, given?: Tree.World): integer
   for _, task in ipairs(options.tasks) do
     tasks[#tasks + 1] = { name = task.name, prompt = TreeTasks.prompt(task), truth = "", check = "" }
   end
-  assert(Fs.write(options.out .. "/report.md", Agent.report({ tools = tools, fixture = "cosmic's own tree at each arm's commit",
+  assert(Fs.write(options.out .. "/report.md", Agent.report({ tools = tools, fixture = string.format("cosmic's own tree at each arm's commit, part %d of %d of the reps", options.part, options.parts),
     out = options.out, tasks = tasks, reps = options.reps, model = model, timeout = options.timeout }, results) .. "\n"))
   print(options.out .. "/report.md")
   if not whole then return 3 end

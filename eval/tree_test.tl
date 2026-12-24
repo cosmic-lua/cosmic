@@ -124,6 +124,8 @@ local function test_the_workflows_jobs_make_a_whole_round()
   local whole: mut {string} = {}
   add_runs(whole, "all", "1/1")
   assert(#whole == 2 * 7 * #TreeTasks.all)
+  -- What shares the round's dollars among the jobs.
+  assert(text:find('EVAL_PAIRS: "' .. tostring(#TreeTasks.all // 2) .. '"', 1, true) ~= nil)
   table.sort(made)
   table.sort(whole)
   assert(table.concat(made, "\n") == table.concat(whole, "\n"))

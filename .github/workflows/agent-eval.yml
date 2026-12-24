@@ -55,7 +55,7 @@
           default: "agent",
         },
         usd: {
-          description: "The most a round of eval/tree may spend, in dollars. Its 8 jobs have an equal share each, of 0.25 or more",
+          description: "The most a round of eval/tree may spend, in dollars: 2 and 0.48 for each rep, or more",
           required: false,
           default: "4",
         },
@@ -163,6 +163,8 @@
         EVAL_TASKS: "${{ matrix.tasks }}",
         EVAL_PART: "${{ matrix.part }}",
         EVAL_JOBS: "${{ strategy.job-total }}",
+        # The pairs of tasks above, each counted once, parts or none.
+        EVAL_PAIRS: "4",
         EVAL_REPS: "${{ inputs.reps }}",
         EVAL_USD: "${{ inputs.usd }}",
         EVAL_RUNNER: "${{ inputs.runner }}",
@@ -191,12 +193,14 @@
 
         {
           name: "lay the tasks and prove their graders",
+          id: "prepare",
           "timeout-minutes": 60,
           run: "sh .github/scripts/agent-eval.sh tree-prepare",
         },
 
         {
           name: "run the round",
+          if: "steps.prepare.outputs.idle != 'true'",
           "timeout-minutes": 280,
           run: "exec cosmic-ci identity-run -- bin/cosmic eval/signer.tl -- sh .github/scripts/agent-eval.sh tree-round",
         },

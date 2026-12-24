@@ -19,8 +19,8 @@
 # runs, the guide's transcripts and main's other runs in the job's log.
 #
 # The `tree-` steps run eval/tree with `cosmic agent` on two commits of main, EVAL_OLD and EVAL_NEW: EVAL_TASKS,
-# and of EVAL_REPS the part EVAL_PART (K/N). The round is EVAL_JOBS such jobs and spends at most EVAL_USD, so each has an
-# equal share, and what one leaves goes to no other. EVAL_RUNNER claude has Claude Code work in the second arm. Its runs
+# and of EVAL_REPS the part EVAL_PART (K/N). The round is EVAL_JOBS such jobs, which make EVAL_PAIRS pairs of tasks, and
+# spends at most EVAL_USD: each job has a share of its own, and what one leaves goes to no other. EVAL_RUNNER claude has Claude Code work in the second arm. Its runs
 # last longer than an access token, so eval/signer.tl signs their requests in.
 # `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together.
 set -eu
@@ -49,6 +49,9 @@ refuse() {
 
 # The most one run may spend, in dollars.
 RUN_USD=0.25
+# What a run of eval/tree with Haiku is taken to cost where a round's dollars are too few for its runs: more than the
+# dearest job's mean, $0.026.
+EXPECT_USD=0.03
 
 # Claude Code, as npm serves it: its version, and the digest of its package for this platform.
 CLAUDE_VERSION=2.1.357
@@ -70,17 +73,16 @@ tree() {
     --part "$EVAL_PART" "$@"
 }
 
-# Ends a step of a job whose part holds no rep, as the third of five parts of two reps.
-end_if_idle() {
-  if [ "$EVAL_REPS" -lt "${EVAL_PART%/*}" ]; then
-    echo "agent-eval.sh: part $EVAL_PART of $EVAL_REPS reps is empty"
-    exit 0
-  fi
+# The reps of this job: those of 1 to EVAL_REPS that are every Nth from the Kth.
+own_reps() {
+  echo $(((EVAL_REPS + ${EVAL_PART#*/} - ${EVAL_PART%/*}) / ${EVAL_PART#*/}))
 }
 
-# This job's share of the round's dollars, rounded down.
+# This job's share of the round's dollars, rounded down: RUN_USD, which a run holds back while it is under way, and of
+# what all jobs leave after that, as much as it has of the reps.
 share() {
-  awk "BEGIN { printf \"%.4f\", int($EVAL_USD * 10000 / $EVAL_JOBS) / 10000 }"
+  awk "BEGIN { all = $EVAL_USD - $EVAL_JOBS * $RUN_USD
+    printf \"%.4f\", int(($RUN_USD + all * $(own_reps) / ($EVAL_PAIRS * $EVAL_REPS)) * 10000) / 10000 }"
 }
 
 case "${1-}" in
@@ -167,11 +169,19 @@ tree-prepare)
   case $EVAL_USD in
   *[!0-9.]* | "" | .* | *. | *.*.*) refuse "usd is dollars, such as 0.5" ;;
   esac
-  awk "BEGIN { exit !($(share) >= $RUN_USD) }" || refuse "usd is less than $RUN_USD, which one run may spend, for each of $EVAL_JOBS jobs"
   case $EVAL_REPS in
   *[!0-9]* | "" | 0*) refuse "reps is a whole number above 0" ;;
   esac
-  end_if_idle
+  # What an earlier attempt paid is not known here.
+  [ "$GITHUB_RUN_ATTEMPT" = 1 ] || refuse "a re-run could pass usd: dispatch a new round"
+  # A pair of tasks with two arms is 4 runs a rep.
+  need=$(awk "BEGIN { print $EVAL_JOBS * $RUN_USD + $EVAL_PAIRS * 4 * $EVAL_REPS * $EXPECT_USD }")
+  awk "BEGIN { exit !($EVAL_USD >= $need) }" || refuse "usd is too few for $EVAL_REPS reps: give $need or more"
+  if [ "$(own_reps)" -eq 0 ]; then
+    echo "agent-eval.sh: part $EVAL_PART of $EVAL_REPS reps is empty"
+    echo "idle=true" >> "$GITHUB_OUTPUT"
+    exit 0
+  fi
   for commit in "$EVAL_OLD" "$EVAL_NEW"; do
     # A model is asked in what these commits hold, so they are main's.
     git merge-base --is-ancestor "$commit" HEAD || refuse "not a commit of main: $commit"
@@ -194,7 +204,6 @@ tree-prepare)
   tree --prepare || [ $? -eq 1 ]
   ;;
 tree-round)
-  end_if_idle
   export PATH=/usr/local/bin:/usr/bin:/bin
   status=0
   # Each agent's own default for Haiku, said so that the round notes it.

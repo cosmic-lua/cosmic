@@ -614,8 +614,8 @@ On GitHub, agent-eval.yml runs such a round for `cosmic agent` with Haiku on two
 Haiku: low for `cosmic agent`, medium for Claude Code. Both commits must hold #6391, the last of the tasks to land.
 
 The round is 8 jobs of two tasks. The two slowest tasks rebuild cosmic in each run, so `--part` shares their reps among
-five of the jobs. `usd` is the most that the whole round may spend: each job has an eighth of it, so give more than you
-expect to pay. A run lasts longer than the access token of a job, so [`eval/signer.tl`] stands between the agents and the
+five of the jobs. `usd` is the most that the whole round may spend: each job has a share by its reps, so give more than you
+expect to pay, and dispatch a new round in place of a re-run, which is refused. A run lasts longer than the access token of a job, so [`eval/signer.tl`] stands between the agents and the
 API, and signs each request in with the token of that moment. The log of each job holds its runs.db.
 
 [`eval/claude.tl`]: claude.tl
