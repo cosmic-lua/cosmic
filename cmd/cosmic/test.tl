@@ -350,6 +350,15 @@ local function options_of(read: verb_spec.Read): Read
       end
     end
   end
+  if parsed.set["--bench"] ~= true and not fuzz_deep then
+    for _, flag in ipairs({ "--rounds", "--target-ms", "--json", "--against" }) do
+      -- `all` holds what the line gave; `values` holds --target-ms's default too.
+      if parsed.all[flag] ~= nil or parsed.set[flag] == true then
+        log:complain("test: " .. flag .. " is an option of a bench run, which --bench asks for")
+        return { code = 2 }
+      end
+    end
+  end
   -- The checked tool runs the line itself; one that is it already has nothing to build.
   if parsed.set["--checked"] == true and testing.configuration ~= "sanitized" then
     return { code = test_checked.all(root, argv) }
@@ -424,14 +433,6 @@ local function options_of(read: verb_spec.Read): Read
   elseif fuzz_deep then
     -- A deep fuzz run checks what it selects whatever verdict stands: its verdicts are of other inputs.
     forced = true
-  else
-    for _, flag in ipairs({ "--rounds", "--target-ms", "--json", "--against" }) do
-      -- `all` holds what the line gave; `values` holds --target-ms's default too.
-      if parsed.all[flag] ~= nil or parsed.set[flag] == true then
-        log:complain("test: " .. flag .. " is an option of a bench run, which --bench asks for")
-        return { code = 2 }
-      end
-    end
   end
   return { code = 0, options = {
     argv = argv, root = root, limits = limits, limit_words = limit_words(parsed), sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,

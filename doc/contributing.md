@@ -77,7 +77,7 @@ the daily run on the other platforms. it is for a failure
 there that you want to see here: `ci/run-local fixtures` runs edited
 `ci/fixtures/` again ([`ci/README.md`]). the launcher fixture's core is a
 stand-in that checks nothing: a case about the real core belongs in
-`runtime_test.tl`.
+[`ci/fixtures/runtime_test.tl`].
 
 a scripted edit (`sed`, a string replace) says nothing where its text is
 not found, and `cosmic fix` may have laid that text out anew since you
@@ -165,6 +165,7 @@ and the pin of the vendored libraries.
 [`bin/zig`]: ../bin/zig
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
+[`ci/fixtures/runtime_test.tl`]: ../ci/fixtures/runtime_test.tl
 [`ci/hand_over.tl`]: ../ci/hand_over.tl
 [`ci/README.md`]: ../ci/README.md
 [`ci/run-local`]: ../ci/run-local

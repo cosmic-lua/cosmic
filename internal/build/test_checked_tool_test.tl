@@ -32,5 +32,6 @@ local function test_the_verb_asks_for_the_checked_core_of_a_line_it_would_run(tm
     answers({ "sum_test.tl" }, 2, "only cosmic's own tree builds a checked core")
   end
   answers({ "gone_test.tl" }, 5, "gone_test.tl")
+  answers({ "--json", "sum_test.tl" }, 2, "is an option of a bench run")
   answers({ "--mutate", "sum_test.tl" }, 2, "leave out --checked")
 end
