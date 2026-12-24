@@ -136,6 +136,7 @@ local function fuzz_a_corrupt_host_program_is_refused_by_name(tmp: string): Fuzz
   end
   return Fuzz.target({
     name = "host program locator",
+    cost = 3,
     gen = gen(tail),
     check = function(input: string): boolean, string
       local f = Fuzz.unpack(input)

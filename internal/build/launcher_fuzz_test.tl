@@ -235,6 +235,7 @@ local function fuzz_a_damaged_header_runs_the_core_it_names_or_none(tmp: string)
   local leaf = tmp .. "/cores"
   return Fuzz.target({
     name = "launcher header",
+    cost = 5,
     gen = gen_header,
     check = function(input: string): boolean, string
       local given = artifact_of(input)
@@ -426,6 +427,7 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
   assert(Fs.set_mtime(newer, Clock.now_ns() // Clock.seconds(1) + 7200))
   return Fuzz.target({
     name = "launcher cache",
+    cost = 5,
     gen = gen_cache,
     check = function(input: string): boolean, string
       local fields = Fuzz.unpack(input)

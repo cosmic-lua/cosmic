@@ -1416,7 +1416,7 @@ chmod 755 o/bin/cosmic
   for name, value in pairs({ COSMIC_CI_REQUIRE_SANDBOX = "1", HOME = "/home/runner",
       HTTPS_PROXY = "http://proxy:3128", SSL_CERT_FILE = "/etc/ssl/cert.pem",
       XDG_CACHE_HOME = tmp .. "/cache", TARGET = "x86_64-linux-musl",
-      COSMIC_WORKER = "worker", FUZZ_ITERS = "0", COSMIC_TEST_SANDBOX = "1" }) do
+      COSMIC_WORKER = "worker", FUZZ_ITERS = "300", FUZZ_SEED = "1", COSMIC_TEST_SANDBOX = "1" }) do
     assert(env[name] == value, name .. " did not reach the suite: " .. tostring(env[name]))
   end
   assert(env["PATH"] ~= nil and env["PATH"] ~= "", "PATH did not reach the suite")
@@ -2081,8 +2081,8 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
       "INSERT INTO imports VALUES ('b_test', 'a')"))
   assert(db:close())
   local tool = "#!/bin/sh\ncase \",$COSMIC_TEST_PROMISES,\" in *,checked,*) echo x > \"$0.promised\" ;; esac\n" ..
-    "printf '%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
-    "\"$COSMIC_TEST_LEG\" \"$COSMIC_TEST_PLATFORM\" >> \"$0.ran\"\n" ..
+    "printf '%s|%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
+    "\"$COSMIC_TEST_LEG\" \"$COSMIC_TEST_PLATFORM\" \"$FUZZ_ITERS\" >> \"$0.ran\"\n" ..
     "if [ -e unchecked ]; then :; else echo 'test: run-time types: 3 fact wraps and 2 parameter checks written in the compile'; fi\n" ..
     "if [ -e writes ]; then echo x >> written; fi\n"
   Fixture.write(fake .. "/o/bin/cosmic", tool, 493)
@@ -2091,24 +2091,24 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
   assert(Fs.write(fake .. "/b_test.tl", ""))
   for _, case in ipairs({
       { phase = "changed-types", listed = "a.tl\na_test.tl\n", ok = "yes",
-          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64|\n" },
+          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64||0\n" },
       { phase = "changed-unsandboxed", listed = "a.tl\na_test.tl\n", ok = "yes",
-          ran = "test --all a_test.tl|0||macos-aarch64|other\n" },
+          ran = "test --all a_test.tl|0||macos-aarch64|other|300\n" },
       { phase = "changed-core", listed = "a_test.tl\n", ok = "yes" },
-      { phase = "changed-core", listed = "a.tl\n", ok = "no", ran = "test --all b_test.tl|1|120|linux-x86_64-checked|\n" },
-      { phase = "changed-core", ok = "no", ran = "test --all b_test.tl|1|120|linux-x86_64-checked|\n" },
+      { phase = "changed-core", listed = "a.tl\n", ok = "no", ran = "test --all b_test.tl|1|120|linux-x86_64-checked||0\n" },
+      { phase = "changed-core", ok = "no", ran = "test --all b_test.tl|1|120|linux-x86_64-checked||0\n" },
       { phase = "changed-types", listed = "a.tl\n", ok = "yes" },
       { phase = "changed-unsandboxed", ok = "yes" },
       -- A checked run that carried no check, and an unsandboxed one that wrote into the checkout, fail.
       { phase = "changed-types", listed = "a_test.tl\n", ok = "no", mark = "unchecked",
-          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64|\n" },
+          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64||0\n" },
       { phase = "changed-unsandboxed", listed = "a_test.tl\n", ok = "no", mark = "writes",
-          ran = "test --all a_test.tl|0||macos-aarch64|other\n" },
-      { phase = "named-suite", ok = "yes", ran = "test --all b_test.tl|1||linux-x86_64|\n" },
+          ran = "test --all a_test.tl|0||macos-aarch64|other|300\n" },
+      { phase = "named-suite", ok = "yes", ran = "test --all b_test.tl|1||linux-x86_64||300\n" },
       { phase = "named-suite", ok = "yes", worker = "linux-x86_64-checked-narrowing",
-          ran = "test --check-types --all b_test.tl|1|120|linux-x86_64-checked-narrowing|\n" },
+          ran = "test --check-types --all b_test.tl|1|120|linux-x86_64-checked-narrowing||0\n" },
       { phase = "named-suite", ok = "no", worker = "linux-x86_64-checked",
-          ran = "test --all b_test.tl|1|120|linux-x86_64-checked|\n" },
+          ran = "test --all b_test.tl|1|120|linux-x86_64-checked||0\n" },
   }) do
     if case.mark ~= nil then assert(Fs.write(fake .. "/" .. case.mark, "")) end
     local phase = assert(case.phase)

@@ -73,6 +73,7 @@ local PERSON <const>: Git.Person = { name = "A", email = "a@b", time = 170000000
 local function fuzz_git_commit(tmp: string): Fuzz.Target
   return Fuzz.target({
     name = "git commit power loss", gen = gen,
+    cost = 5,
     check = function(input: string): boolean, string
       return lose(tmp, input, function(live: string)
         git_fixture.empty(live)
@@ -106,7 +107,7 @@ end
 --- object the index or a commit names is in the store.
 local function fuzz_git_large_add(tmp: string): Fuzz.Target
   return Fuzz.target({
-    name = "git large add power loss", gen = gen,
+    cost = 5, name = "git large add power loss", gen = gen,
     check = function(input: string): boolean, string
       return lose(tmp, input, function(live: string)
         git_fixture.empty(live)
