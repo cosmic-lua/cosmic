@@ -274,6 +274,12 @@ local class Tunnel
     return nil
   end
 
+  --- Whether `address`, a numeric one, goes through the tunnel: a peer's
+  --- `AllowedIPs` holds it.
+  function takes(self, address: string): boolean
+    return self:unreachable(address) == nil
+  end
+
   --- Internal: why no packet can go to `address`; nil where one can.
   function unreachable(self, address: string): Failure?
     local bytes = Packet.address(address)
@@ -431,6 +437,8 @@ local record Wireguard
   type PeerStatus = PeerStatus
   --- Which relay a tunnel goes through ([`Options.relay`]).
   type Relay = RelayLinks.Through
+  --- What opens a relay's WebSocket ([`Relay`]'s `web_socket`).
+  type WebSocketDial = RelayLinks.Dial
   type Tunnel = Tunnel
 end
 

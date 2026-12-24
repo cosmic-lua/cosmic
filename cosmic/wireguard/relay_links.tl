@@ -23,8 +23,8 @@ local record Through
   --- The token its owner gave (`cosmic wireguard relay --token-file`), a secret.
   token: string
   --- What opens the WebSocket, for a program whose host has its own, as a
-  --- web page has: a stream of what the binary messages hold. Its task is
-  --- cancelled where it takes too long. Nil for [`WebSocket.connect`].
+  --- web page has: a stream of what the binary messages hold, once the relay
+  --- has taken it. Its task is cancelled where it takes too long. Nil for [`WebSocket.connect`].
   web_socket?: Dial
 end
 
