@@ -22,9 +22,9 @@ local class Keys is Store.State
       { name, Sqlite.blob(value) })
   end
 
-  --- Forgets the node, and keeps the person's own secrets.
+  --- Forgets the node, and keeps the person's own secrets and the WireGuard tunnel.
   function forget(self): (true) | (nil, Failure)
-    return self.db:run("DELETE FROM keep WHERE name NOT LIKE 'secret.%'")
+    return self.db:run("DELETE FROM keep WHERE name NOT LIKE 'secret.%' AND name NOT LIKE 'wireguard.%'")
   end
 end
 

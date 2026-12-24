@@ -18,3 +18,10 @@ A link can bring the key to join a tailnet with (`web/invite.js`):
 with `&control-key=mkey:…` where that server does not let a page read its key. The page names the server and asks first.
 What follows the `#` reaches no server, and the page takes it out of the address bar at once; the browser's history may
 still hold it, so make a key that serves once and ends soon. `tests/exit.cjs` tests the link and the exit node.
+
+`cosmic wireguard up home.conf --relay=wss://relay.example.com/` brings up a tunnel to a plain WireGuard peer, with a
+tailnet or without one. A browser sends no UDP, so `cosmic wireguard relay` has to run on a machine that reaches the
+peer (`--origin` names this page). The relay sees only what WireGuard encrypted. A host goes to the tailnet, then to the
+tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. While a tunnel for every address is not up,
+nothing goes another way; only `cosmic wireguard down` ends that. The config and the token lie with the node's keys,
+where no program reads them. `tests/wireguard.cjs` tests it.

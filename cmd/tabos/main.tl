@@ -19,6 +19,7 @@ local Markdown = require("cosmic.markdown")
 local Stream = require("cosmic.stream")
 local type Key = require("cosmic.key")
 local Tls = require("cosmic.tls")
+local Tunnels = require("cmd.tabos.tunnel")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Url = require("cosmic.url")
@@ -74,6 +75,8 @@ local class Desk
   streams: mut {integer: HttpClient.Response}
   --- Held while a line goes to the page.
   turn: Poll.Lock
+  --- The WireGuard tunnel, where the tab has one.
+  tunnel: Tunnels.Tunnel
   mut node?: Tailnet.Node
   mut up: boolean
   mut site?: Net.Acceptor
@@ -117,6 +120,14 @@ local class Desk
           " carries every site: `cosmic tailscale up --exit-node=` ends that")
     end
     return node
+  end
+
+  --- What carries a connection now: the tailnet, the tunnel, or both.
+  function ways(self): (Tunnels.Ways) | (nil, Failure)
+    local node, why = self:online()
+    if node ~= nil then return Tunnels.ways(self.tunnel, node) end
+    if not self.tunnel:wanted() then return nil, why end
+    return Tunnels.ways(self.tunnel, nil, if self:way_out() ~= "" then why else nil end)
   end
 
   --- Joins the tailnet as `ask` says, or as it was joined before.
@@ -264,11 +275,11 @@ local class Desk
 
   --- Reads a site's answer as it comes, in events.
   function stream(self, ask: Ask): (Ask) | (nil, Failure)
-    local node, why = self:online()
-    if node == nil then return nil, why end
+    local ways, why = self:ways()
+    if ways == nil then return nil, why end
     local wanted, bad = asked(ask)
     if wanted == nil then return nil, bad end
-    local res, failed = self.sites:open(node, wanted, HttpClient.FOREVER)
+    local res, failed = self.sites:open(ways, wanted, HttpClient.FOREVER)
     if res == nil then return nil, failed end
     self.dialed = self.dialed + 1
     local number = self.dialed
@@ -364,11 +375,13 @@ local class Desk
   --- Dials a machine of the tailnet for a program: the connection's number. What it sends arrives in events.
   --- With `tls` the node speaks TLS to the machine, and the program does not.
   function dial(self, host: string, port: integer, tls: boolean): (Ask) | (nil, Failure)
-    local node, why = self:online()
-    if node == nil then return nil, why end
-    local suffix = node:suffix()
-    if tls and suffix ~= "" and host:find("[.:]") == nil then host = host .. "." .. suffix end
-    local conn, why2 = node:dial(host, port, { timeout_ns = WAIT })
+    local ways, why = self:ways()
+    if ways == nil then return nil, why end
+    local suffix = ways:suffix()
+    if tls and ways:lookup(host) ~= nil and suffix ~= "" and host:find("[.:]") == nil then
+      host = host .. "." .. suffix
+    end
+    local conn, why2 = ways:dial(host, port, { timeout_ns = WAIT })
     if conn == nil then return nil, why2 end
     if tls then
       local client, why3 = Tls.client({ classical = true, ca = if self.sites.ca ~= "" then self.sites.ca else nil end })
@@ -447,7 +460,9 @@ local class Desk
       -- The companies whose models this tab holds a key for.
       local models: mut {Json.Value} = {}
       for _, company in ipairs({ "anthropic", "openai", "openrouter" }) do
-        if words((self.keys:read("secret." .. company))) ~= "" then models[#models + 1] = company end
+        if words((self.keys:read("secret." .. company))) ~= "" then
+          models[#models + 1] = company
+        end
       end
       return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "", exit = self:way_out(),
         models = Json.array(models) }
@@ -487,11 +502,11 @@ local class Desk
     elseif what == "status" then
       return self:status()
     elseif what == "fetch" then
-      local node, why = self:online()
-      if node == nil then return nil, why end
+      local ways, why = self:ways()
+      if ways == nil then return nil, why end
       local wanted, bad = asked(ask)
       if wanted == nil then return nil, bad end
-      local reply, body, final, cookies, site, led = self.sites:fetch(node, wanted)
+      local reply, body, final, cookies, site, led = self.sites:fetch(ways, wanted)
       if reply == nil then return nil, body end
       local headers: mut {string: Json.Value} = {}
       for name, value in pairs(reply.headers) do
@@ -524,18 +539,20 @@ local class Desk
       if not (text is string) then return nil, Failure.new("markdown takes a text") end
       return { html = Html.raw(Markdown.html(text)) }
     elseif what == "lookup" then
-      -- A numeric address is of the tailnet where a machine there has it.
-      local host, node = ask["host"], self.node
-      local out = self:way_out() ~= ""
-      if not (host is string) or node == nil or not self.up then
-        return { address = "", out = out }
-      end
-      local address = node:lookup(host) or ""
-      if address == host then
-        local who = node:whois(host)
-        if who == false then address = "" end
-      end
-      return { address = address, out = out }
+      local host = ask["host"]
+      if not (host is string) then return nil, Failure.new("lookup takes a host") end
+      local ways, _ = self:ways()
+      local address = if ways ~= nil then ways:lookup(host) or "" else "" end
+      if address ~= "" then return { address = address, out = self:way_out() ~= "" } end
+      -- What a tunnel for everything takes is no host of its own: an agent may go to it, by the browser.
+      if self.tunnel:carries_all() then return { address = "", out = true } end
+      return { address = self.tunnel:lookup(host), out = self:way_out() ~= "" or self.tunnel:claims(host) }
+    elseif what == "wireguard up" then
+      return self.tunnel:up(ask)
+    elseif what == "wireguard down" then
+      return self.tunnel:down(ask["forget"] == true)
+    elseif what == "wireguard status" then
+      return self.tunnel:status()
     elseif what == "exit" then
       local name = ask["name"]
       if not (name is string) then return nil, Failure.new("exit takes a name") end
@@ -586,8 +603,19 @@ return function(_argv: {string}): integer
     return 1
   end
   Poll.run(function()
-    local desk: Desk = { page = page, browser = browser, keys = keys, files = files, sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0 }
+    local tell: (function(line: string))? = nil
+    local tunnel = Tunnels.open(keys, function(line: string)
+      local say = tell
+      if say ~= nil then say(line) end
+    end, if browser then function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
+      return Pipes.taken_web_socket(url, protocols, Clock.seconds(15))
+    end else nil end)
+    local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0 }
+    tell = function(line: string) desk:event("log", { text = line }) end
     desk:event("ready", {})
+    if tunnel:wanted() then
+      Poll.spawn(function() tunnel:resume() end)
+    end
     local lines = Stream.lines(page, 2 * MOST)
     for line in lines:each() do
       Poll.spawn(function()
@@ -607,6 +635,7 @@ return function(_argv: {string}): integer
     end
     local node = desk.node
     if node ~= nil then node:close() end
+    tunnel:stop()
   end)
   return 0
 end

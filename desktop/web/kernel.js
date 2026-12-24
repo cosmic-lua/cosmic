@@ -58,6 +58,8 @@ export class Kernel {
     this.files = now;
     return [...now].map(([path, {bytes}]) => [path, bytes]);
   }
+  /** The text of the file `path`; undefined where there is none. */
+  async text(path) { const found = (await this.home()).find(([name]) => name === path); return found && decoder.decode(found[1]); }
   /** Writes a file, and gives it to every running program but `from`, which wrote it. */
   async write(path, bytes, from) {
     if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
@@ -155,7 +157,7 @@ export class Kernel {
     if (d !== undefined) return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
     return !host.includes('.') || /\.(ts\.net|local|internal|localhost)$/.test(host) || (this.suffix !== '' && host.endsWith('.' + this.suffix));
   }
-  /** Which way leads to `host`, a plain one: 'node', the tailnet and what its exit node carries, or 'browser', a public
+  /** Which way leads to `host`, a plain one: 'node', the tailnet, the WireGuard tunnel and what an exit node carries, or 'browser', a public
    *  site. An `agent` has the browser's way alone, exit node or not; so have the companies whose keys the page puts in. */
   async route(host, agent = false) {
     if (Object.values(MODELS).some(model => new URL(model.origin).hostname === host)) return 'browser';
@@ -173,13 +175,13 @@ export class Kernel {
     const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = program.token && host === 'api.github.com' ? 'browser' : await this.route(host, program.agent);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
     if (close === null) return;
-    if (program.agent && (kind === 'tcp' || way === 'node')) throw new Error('the agent does not reach the tailnet from this tab');
+    if (program.agent && (kind === 'tcp' || way === 'node')) throw new Error('the agent reaches neither the tailnet nor the WireGuard tunnel from this tab');
     const then = (writes, closes) => { write = writes; close = closes; };
     if (kind === 'tls' && way === 'browser') this.browser({host, port, agent: program.agent, git: program.git}, to, then); else this.tcp({host, port}, to, then, kind === 'tls');
     for (const bytes of early.splice(0)) write(bytes);
   }
 
-  /** A connection by the tab's node, to a machine of the tailnet or through its exit node, which speaks TLS there where `tls` is set. */
+  /** A connection by the tab's node, to a machine of the tailnet, or through the WireGuard tunnel or the exit node, which speaks TLS there where `tls` is set. */
   tcp({host, port}, to, on, tls = false) {
     const early = [];
     let conn, closed = false, turn = Promise.resolve();

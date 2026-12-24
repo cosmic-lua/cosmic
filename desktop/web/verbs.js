@@ -32,6 +32,7 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.tailscale(rest, io);
+    if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.wireguard(rest, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it.\n'); await tab.lock(); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
     if (verb === 'erase') {
@@ -79,6 +80,40 @@ export class Verbs {
       await tab.serve(rest[0] === 'on');
       if (rest[0] === 'on') io.out(`Your tailnet sees the files of this tab at http://${(await tab.status()).dns.replace(/\.$/, '')}/\n`);
     }
+  }
+
+  /** The tab's own WireGuard tunnel. A browser sends no UDP, so it goes through a relay, `cosmic wireguard relay` on a machine. */
+  async wireguard([verb, ...rest], io) {
+    const {tab} = this, tell = s => {
+      const state = !s.wanted ? 'down' : s.up ? 'up' : `not up${s.why ? ': ' + s.why : ' yet'}`;
+      io.out(s.kept ? `The tunnel is ${state}.\n` : 'This tab has no tunnel: `cosmic wireguard up FILE --relay=wss://…` makes one.\n');
+      if (!s.up) return;
+      io.out(`This tab is ${s.addresses}, by ${s.relay}\n`);
+      for (const p of s.peers) io.out(`${p.key}  ${p.endpoint}  ${p.seen ? `last handshake ${new Date(p.seen).toLocaleTimeString()}` : 'no handshake yet'}  ${p.rx} bytes in, ${p.tx} out\n  takes ${p.allowed}\n`);
+    };
+    if (verb === 'up') {
+      const [got, [file, ...more]] = options(rest, {relay: ''}), ask = {relay: got.relay};
+      if (more.length) throw new Error('cosmic wireguard up [FILE] [--relay=wss://…]');
+      if (got.relay !== undefined && !/^(wss:\/\/|ws:\/\/(127\.0\.0\.1|localhost)[:/])[^\s?#]+$/.test(got.relay)) throw new Error('--relay takes an address such as wss://relay.example.com/');
+      if (file) {
+        ask.config = await this.kernel.text(io.path(file));
+        if (ask.config === undefined) throw new Error(`no such file: ${file}`);
+      }
+      if (got.relay) ask.token = (await this.held(this.terminal.ask("The relay's token: ", true))).trim();
+      const {wanted} = await tab.wireguard('status');
+      const s = await this.held(tab.wireguard('up', ask), () => wanted || tab.wireguard('down').catch(() => {})).catch(error => {
+        // A browser tells a page nothing of why.
+        throw new Error(/relay at/.test(error.message) ? `${error.message}\nThe relay's own lines say why. It has to run with --origin=${location.origin}, the token you gave, and the config's Endpoint.` : error.message);
+      });
+      tell(s);
+      if (s.all) io.out("Its AllowedIPs take every address, so every site is now reached through it, and nothing goes another way while it is down. An agent's programs still use this browser. `cosmic wireguard down` ends that.\n");
+      if (file) io.out(`The config is kept with this tab's keys, where no program reads it. ${file} still holds your private key, and every program and agent here can read that: rm ${file}\n`);
+    } else if (verb === 'down') {
+      const [got, left] = options(rest, {forget: false});
+      if (left.length) throw new Error('cosmic wireguard down [--forget]');
+      await tab.wireguard('down', {forget: !!got.forget});
+      io.out(got.forget ? 'The tunnel is down, and its config and token are erased here.\n' : 'The tunnel is down. `cosmic wireguard up` brings it back.\n');
+    } else tell(await tab.wireguard('status'));
   }
 
   /** Keeps the token that `git push` and `git pr` need, or forgets it. */

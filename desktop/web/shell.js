@@ -16,6 +16,7 @@ cosmic repl                     try Teal, a line at a time
 cosmic docs "what you want"     find how
 cosmic agent                    someone who writes programs   (cosmic key openrouter)
 cosmic tailscale up             your other machines
+cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
 cosmic lock                     a lock that only your passkey opens
 
 files  machines  log            more windows
@@ -110,7 +111,7 @@ export class Shell {
   async exec({argv: [name, ...words], cwd, env, tty}, run) {
     delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
     const say = name => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) this.said(run, name, {bytes}); };
-    const io = {out: say('out'), err: say('err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, begun: program => {
+    const io = {out: say('out'), err: say('err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, path: file => this.path(file, cwd), begun: program => {
       run.program = program; run.stop = () => { run.over = true; program.kill(); };
       for (const bytes of run.early.splice(0)) program.input(bytes);
     }};
