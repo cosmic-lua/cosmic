@@ -9,6 +9,9 @@ local PrefixTable = require("internal.cosmic.prefix_table")
 
 local type Prefix = Ip.Prefix
 
+--- What a closed prefix has in place of a peer: no peer's key is empty.
+local CLOSED <const> = ""
+
 --- A table of prefixes and their peers, from [`AllowedIps.new`].
 local class Table
   --- Internal: the peer of each prefix.
@@ -38,9 +41,10 @@ local class Table
   end
 
   --- The peer whose longest prefix holds `address` (4 or 16 bytes); nil
-  --- where none does.
+  --- where none does, or a longer one is closed.
   function lookup(self, address: string): string?
-    return PrefixTable.lookup(self.peers, address)
+    local peer = PrefixTable.lookup(self.peers, address)
+    return if peer == CLOSED then nil else peer end
   end
 end
 
@@ -49,9 +53,14 @@ local record AllowedIps
   type Table = Table
 end
 
---- An empty table.
-function AllowedIps.new(): Table
-  return { peers = PrefixTable.new(), owned = {} }
+--- A table with no peers. An address whose longest prefix is one of
+--- `closed` has none, whatever shorter prefix a peer holds.
+function AllowedIps.new(closed?: {Prefix}): Table
+  local peers: PrefixTable.Table<string> = PrefixTable.new()
+  for _, prefix in ipairs(closed or {}) do
+    PrefixTable.put(peers, prefix, CLOSED)
+  end
+  return { peers = peers, owned = {} }
 end
 
 return AllowedIps

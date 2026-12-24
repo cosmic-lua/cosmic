@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "check.h"
 #include "fields_wuffs.h"
 #include "lauxlib.h"
 
@@ -31,7 +32,7 @@ static int fields_read (lua_State *L) {
   lua_Integer head_left = luaL_checkinteger(L, 4);
   lua_Integer count_left = luaL_checkinteger(L, 5);
   luaL_checktype(L, 6, LUA_TTABLE);
-  size_t start = from < 1 ? 0 : (size_t)from - 1;
+  size_t start = from < 1 ? 0 : cosmic_size((uint64_t)from - 1);
   if (start > size) start = size;
   wuffs_fields__reader reader;
   wuffs_base__status status = wuffs_fields__reader__initialize(&reader, sizeof reader, WUFFS_VERSION, 0);

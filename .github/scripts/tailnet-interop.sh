@@ -6,6 +6,7 @@
 # test, run in that container, finds them on its own loopback. gopeer is
 # a user's, derppeer a tagged node. gopeer's /tmp is a directory the leg's
 # container sees too: its LocalAPI socket, `tailscaled.sock`, is there, and
+# it is an exit node, whose routes headscale approves, and
 # its `tailscale serve` passes port 81 to `web.sock` there, which the test
 # listens at.
 #
@@ -130,6 +131,10 @@ EOF
   echo "::add-mask::$tagged"
   mkdir -p "$dir/gopeer"
   peer gopeer 41641 "$key" -e TS_SOCKS5_SERVER="127.0.0.1:$SOCKS" -v "$dir/gopeer:/tmp"
+  docker exec interop-gopeer tailscale --socket /tmp/tailscaled.sock set --advertise-exit-node >/dev/null
+  # Refused until control has heard of the routes.
+  retry 60 sh -c "docker exec interop-headscale headscale nodes approve-routes -i 1 -r 0.0.0.0/0,::/0 &&
+    docker exec interop-headscale headscale nodes list-routes | grep -q '0.0.0.0/0.*0.0.0.0/0'"
   docker exec interop-gopeer tailscale --socket /tmp/tailscaled.sock serve --bg --http 81 unix:/tmp/web.sock >/dev/null
   # Sends only over DERP, so a path through headscale's DERP is tested.
   peer derppeer 41642 "$tagged" -e TS_DEBUG_ALWAYS_USE_DERP=1 -e TS_SOCKS5_SERVER="127.0.0.1:$TAGGED_SOCKS"

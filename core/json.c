@@ -10,6 +10,7 @@
 
 #include "bytes.h"
 #include "chars.h"
+#include "check.h"
 #include "fail.h"
 #include "fault.h"
 #include "decimal.h"
@@ -1660,7 +1661,7 @@ static int put_object (struct encoding *e, int idx, lua_Integer count,
   if (put_byte(e, '{') < 0) return -1;
   luaL_checkstack(L, 4, "JSON nests too deeply");
   struct sorted_key *keys =
-      lua_newuserdatauv(L, 2 * (size_t)count * sizeof *keys, 0);
+      lua_newuserdatauv(L, cosmic_size(2 * (uint64_t)count * sizeof *keys), 0);
   /* The values as they are met, each read back by its key's position:
    * no key is made again to look its value up. The keys' bytes live in
    * the object, which is on the stack and which encoding does not change
@@ -3182,7 +3183,7 @@ static void push_sorted_keys (lua_State *L, int idx, lua_Integer n,
   if (small) {
     luaL_checkstack(L, LISTED_ON_STACK + 4, "JSON table scan");
   } else {
-    keys = lua_newuserdatauv(L, 2 * (size_t)n * sizeof *keys, 0);
+    keys = lua_newuserdatauv(L, cosmic_size(2 * (uint64_t)n * sizeof *keys), 0);
     lua_createtable(L, n > INT_MAX ? INT_MAX : (int)n, 0);
     met = lua_gettop(L);
   }
