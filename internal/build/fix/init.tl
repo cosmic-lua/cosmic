@@ -1562,7 +1562,13 @@ local function go_on_rebuilt(ctx: Fix, paths: {string}): integer?
   if not assert(ctx.standing).own or #(ctx.renamed or {}) == 0 then return nil end
   -- This run may have been entered by a rebuild itself, and the tree has moved since.
   reboot.release_entry()
-  return reboot.stale_exit(require("internal.build.fix.rename").rest(ctx.argv, paths))
+  local line = require("internal.build.fix.rename").rest(ctx.argv, paths)
+  local code = reboot.stale_exit(line)
+  if code ~= nil then
+    voice.complain("--rename: the files are renamed, but not laid out or checked: once the tool builds, run cosmic " ..
+        table.concat(line, " "))
+  end
+  return code
 end
 
 --- Starts the check of `ci/` on the pinned release beside a run over the whole tree.

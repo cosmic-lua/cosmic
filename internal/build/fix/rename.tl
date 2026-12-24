@@ -2,7 +2,8 @@
 --- class, at its declaration and at each place `cosmic uses` finds ([`cosmic.doc`]'s [`Doc.uses`]): a read or a call
 --- through the module, an alias of it, or a value the checker typed, and each link to it in a comment or a Markdown file.
 --- The rest of the run is the fix it is part of. Where it names no paths, that covers the files written and each Teal file that binds the module by
---- `require`, which it lays out and builds, so a place left there fails that build at its line.
+--- `require`, which it lays out and builds, so a place left there fails that build at its line. In cosmic's own
+--- tree a tool rebuilt from the renamed files does that, and a place left in a module it carries fails the rebuild.
 ---
 --- An edit is made only where it names one place. On a line of code that is a `.old` or `:old` after a name: the only one
 --- of the line, or each one after a name that the file binds to the module by `require`, or, in the file
@@ -75,10 +76,13 @@ end
 --- The line `argv` without its `--rename`, and with `paths` after it: what a rebuilt tool goes on with.
 function Rename.rest(argv: {string}, paths: {string}): {string}
   local out: mut {string} = {}
-  local skip = false
+  local skip, only_paths = false, false
   for _, word in ipairs(argv) do
     if skip then
       skip = false
+    elseif only_paths or word == "--" then
+      only_paths = true
+      out[#out + 1] = word
     elseif word == "--rename" then
       skip = true
     elseif not String.starts_with(word, "--rename=") then
@@ -529,15 +533,17 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
   local lines: mut {string: boolean} = {}
   local kept: mut {Left} = {}
   local count = 0
-  --- Makes `splices` in the file of `module`, and says whether it did: not in one that `keeps` the old name.
-  local function edit(module: string, splices: {Splice}): boolean
+  --- Makes `splices` in the text of the file of `module`. One that `keeps` the old name is so checked again, to find the
+  --- rest of its places, but the edit is none of the tree's.
+  local function edit(module: string, splices: {Splice})
     local text, file = texts[module]!, files[module]!
+    texts[module] = spliced(text, splices)
     if keeps(file) then
       for _, splice in ipairs(splices) do
         local _, above = text:sub(1, splice.offset - 1):gsub("\n", "")
         kept[#kept + 1] = { file = file, line = above + 1, why = PINNED }
       end
-      return false
+      return
     end
     for _, splice in ipairs(splices) do
       -- The line of the name, as `uses` gives it: an expression may start on one before.
@@ -545,9 +551,7 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
       lines[file .. ":" .. tostring(above + 1)] = true
     end
     count = count + #splices
-    texts[module] = spliced(text, splices)
     edited[file] = texts[module]!
-    return true
   end
   build:lower(due)
   local types = covered(build, module_of(built, declared), record)
@@ -559,7 +563,10 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
     for _, at in ipairs(declared_at(result, types.decls, old)) do
       splices[#splices + 1] = { offset = at, length = #old, text = new }
     end
-    if #splices > 0 and edit(module, splices) then redeclared[#redeclared + 1] = module end
+    if #splices > 0 then
+      edit(module, splices)
+      redeclared[#redeclared + 1] = module
+    end
   end
   for _, module in ipairs(redeclared) do
     local _ = build:replace(module, texts[module]!)
@@ -610,7 +617,10 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
           splices[#splices + 1] = splice
         end
       end
-      if #splices > 0 and edit(module, splices) then again[#again + 1] = module end
+      if #splices > 0 then
+        edit(module, splices)
+        again[#again + 1] = module
+      end
     end
     for _, module in ipairs(again) do
       local _ = build:replace(module, texts[module]!)
@@ -980,7 +990,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   end
   if on_release then
     voice.say("--rename: the release ci/cosmic-driver.pin names has " .. last .. " and not " .. new ..
-        ", and the tree has " .. new .. " alone: there, put a local function in its place, with a TODO that waits on " ..
+        ", and the tree has " .. new .. " alone: there, write what works with both (a local function in place of a call, no link), with a TODO that waits on " ..
         "ci/cosmic-driver.pin")
   end
   voice.say("--rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..

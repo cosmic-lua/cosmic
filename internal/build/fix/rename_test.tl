@@ -6,4 +6,5 @@ local function test_the_rest_of_a_rename_line_names_no_rename()
   for _, line in ipairs({ { "fix", "--rename", "A.b=c", "a.tl" }, { "fix", "--rename=A.b=c", "a.tl" } }) do
     assert(table.concat(Rename.rest(line, { "b.tl" }), " ") == "fix a.tl b.tl")
   end
+  assert(table.concat(Rename.rest({ "fix", "--rename", "A.b=c", "--", "--rename" }, {}), " ") == "fix -- --rename")
 end

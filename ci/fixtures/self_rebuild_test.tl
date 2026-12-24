@@ -881,6 +881,20 @@ local function test_self_rebuild_fix_verb(tmp: string)
   assert(not Fixture.read(second.err):find("the tool is stale", 1, true),
     "fix: second invocation reported staleness though the tool is fresh")
 
+  -- A stale tool that renames a member of a module it carries is rebuilt twice in the one command: before the rename,
+  -- and after it, to check the files renamed with a tool that knows the new name.
+  local clock_file = tree .. "/internal/build/clock.tl"
+  Fixture.write(clock_file, (Fixture.read(clock_file):gsub("\nreturn clock\n$", "\nlocal _ = 1\n%0")))
+  local renamed = Fixture.call_with_environment("fix-rename",
+    { program, "fix", "--rename", "internal.build.clock.clock.elapsed_ms=ms_since" }, tree, diagnostics, values,
+    2 * rebuild_timeout_ns)
+  local rename_said = Fixture.read(renamed.err)
+  assert(renamed.result.code == 0, "fix --rename: exit status was " .. tostring(renamed.result.code) .. "; it said:\n" ..
+      rename_said)
+  Fixture.contains(clock_file, "function clock.ms_since(")
+  assert(Fixture.count_occurrences(rename_said, "the tool is stale; rebuilding it from the tree") == 2,
+    "fix --rename: did not rebuild the tool before and after the rename:\n" .. rename_said)
+
   -- Files apart from the tool that the build refuses, one for what it holds and one that requires it: a run that
   -- names neither passes and says so, and a run that names either fails.
   Fixture.write(tree .. "/scratch_apart.tl", "local record scratch_apart\n  size: integer\nend\n\n" ..
