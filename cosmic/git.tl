@@ -1525,6 +1525,8 @@ local function load_pack(idx_path: string): (Pack) | (nil, Failure)
   if idx == nil then return nil, trouble end
   local p, why = PackIndex.parse(idx, idx_path)
   if p == nil then return refuse(why, idx_path) end
+  local st, _, errno = sys.stat(p.path)
+  if st == nil then return nil, Failure.system(errno, p.path) end
   return p
 end
 
@@ -2727,8 +2729,8 @@ end
 
 --- The fewest objects of a batch that go in a pack: fewer are loose, two syncs each.
 local PACK_FROM <const> = 32
---- The most bytes a batch holds before it is put in the store. A `git repack -d` or `git prune` that runs before the
---- index names those objects can take them out, as with a large `git add`.
+--- The most bytes a batch holds before it is put in the store. A `git repack -a -d` that runs before the index
+--- names those objects can take them out, as it can those of a large `git add`.
 local BATCH_BYTES <const> = 32 << 20
 --- The most bytes of an object that waits in a batch: the write of a larger one costs more than its syncs.
 local BATCH_OBJECT <const> = 512 << 10
@@ -3169,7 +3171,9 @@ local class Repository is Git.Repo
   --- Forgets the packs listed where others are in the store now, as another program or another [`Repo`] may have added
   --- one: whether it did.
   function forget_moved_packs(self): boolean
-    if self.packs == nil or table.concat(self:pack_indexes(), "\0") == self.listed then
+    if self.packs == nil then return false end
+    -- An index that did not read may be a new one of the same name now.
+    if self.pack_trouble == nil and table.concat(self:pack_indexes(), "\0") == self.listed then
       return false
     end
     self.packs = nil
@@ -3346,7 +3350,8 @@ local class Repository is Git.Repo
     return self:holds(oid) or (self:forget_moved_packs() and self:holds(oid))
   end
 
-  --- What [`has`] says from the packs listed before, for a writer: an object of a newer pack is only stored twice.
+  --- What [`has`] says from the packs listed before. For a writer, which only stores an object of a newer pack twice,
+  --- and for a loop over many objects, after one [`forget_moved_packs`]: a look at the store for each one absent is slow.
   function holds(self, oid: string): boolean
     if not is_oid(oid) then return false end
     for _, dir in ipairs(self.object_dirs) do
@@ -3439,15 +3444,6 @@ local class Repository is Git.Repo
       return true
     end)
     if stored == nil then return nil, trouble end
-    if stored == false then
-      -- Another program's, or one whose index does not read: that would leave the objects out of reach.
-      for _, object in ipairs(objects) do
-        if not self:holds(object.oid) then
-          local ok, wtrouble = self:write_loose(object.oid, object.kind, object.data)
-          if not ok then return nil, wtrouble end
-        end
-      end
-    end
     return true
   end
 
@@ -5333,14 +5329,15 @@ local class Repository is Git.Repo
     end
     if #commands == 0 then return true end
     local haves: mut {string} = {}
+    local _ = self:forget_moved_packs()
     for _, oid in pairs(ad.refs) do
-      if self:has(oid) then
+      if self:holds(oid) then
         local peeled, _ = self:peel(oid)
         if peeled ~= nil then haves[#haves + 1] = peeled end
       end
     end
     for _, oid in ipairs(ad.haves) do
-      if self:has(oid) then
+      if self:holds(oid) then
         local peeled, _ = self:peel(oid)
         if peeled ~= nil then haves[#haves + 1] = peeled end
       end
@@ -5675,8 +5672,9 @@ local class Repository is Git.Repo
       if e.oid == nil then return refuse("a delta's base is not in the pack") end
     end
     local absent: mut {string} = {}
+    local _ = self:forget_moved_packs()
     for oid in pairs(names) do
-      if by_oid[oid] == nil and not self:has(oid) then absent[#absent + 1] = oid end
+      if by_oid[oid] == nil and not self:holds(oid) then absent[#absent + 1] = oid end
     end
     if #absent > 0 then
       if steps ~= nil then steps.lacks() end
@@ -5731,7 +5729,8 @@ local class Repository is Git.Repo
   end
 
   --- Puts the pack that `fill` writes in the store, then its index, which says where its `objects` are: both are on
-  --- storage once this returns. False, and nothing written, where the store holds the pack with this checksum.
+  --- storage once this returns. False, and nothing written, where the store holds the pack with this checksum. One whose
+  --- index does not read, or that has only its index, is written again: its objects are out of reach.
   function store_pack(self, checksum: string, objects: {PackIndex.Object},
                       fill: function(Fs.Staged): (true) | (nil, Failure)): (boolean) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/pack"
@@ -5741,7 +5740,7 @@ local class Repository is Git.Repo
     self.packs = nil
     self.pack_trouble = nil
     local name = dir .. "/pack-" .. Codec.hex(checksum)
-    local present, _ = sys.lstat(name .. ".idx")
+    local present, _ = load_pack(name .. ".idx")
     if present ~= nil then return false end
     local packed, ptrouble = store_file(self.config, name .. ".pack", function(target: string): (true) | (nil, Failure)
       local file, ftrouble = Fs.create(target, 0x124)
@@ -6099,7 +6098,7 @@ local class Repository is Git.Repo
     for _, name in ipairs(order) do
       local oid = found[name]!
       -- Deepening asks again for what the store has: its cut moves.
-      local taken = self:has(oid) and (reached == nil or reached[oid] == true)
+      local taken = self:holds(oid) and (reached == nil or reached[oid] == true)
       if wanted[oid] == nil and (depth ~= nil or not taken) then
         wanted[oid] = true
         wants[#wants + 1] = oid
@@ -6119,7 +6118,7 @@ local class Repository is Git.Repo
     local had: mut {string:boolean} = {}
     local function have(oid: string?)
       if oid == nil then return end
-      if had[oid] == true or not self:has(oid) then return end
+      if had[oid] == true or not self:holds(oid) then return end
       local peeled, _ = self:peel(oid)
       if peeled == nil then return end
       if had[peeled] == true then return end
@@ -6247,11 +6246,11 @@ local class Repository is Git.Repo
     local cut_since = self:shallow_set()
     local held_there: mut {string} = {}
     for _, oid in ipairs(ad.shallow) do
-      local c = if cut_since[oid] == nil and self:has(oid) then (self:commit_info(oid)) else nil end
+      local c = if cut_since[oid] == nil and self:holds(oid) then (self:commit_info(oid)) else nil end
       local parented = c ~= nil
       if c ~= nil then
         for _, parent in ipairs(c.parents) do
-          if not self:has(parent) then parented = false end
+          if not self:holds(parent) then parented = false end
         end
       end
       if parented then held_there[#held_there + 1] = oid else cut_now[oid] = true end
@@ -6286,7 +6285,7 @@ local class Repository is Git.Repo
     local function settle(arriving: function(string): Git.Kind?, roots: {string}, trees: {string}): (true) | (nil, Failure)
       arrived = arriving
       local function held(oid: string): boolean
-        return arriving(oid) ~= nil or self:has(oid)
+        return arriving(oid) ~= nil or self:holds(oid)
       end
       for _, oid in ipairs(wants) do
         if not held(oid) then return refuse(url .. " sent a pack without " .. oid) end
@@ -6528,11 +6527,11 @@ local class Repository is Git.Repo
     if tags ~= "none" then
       for _, name in ipairs(names) do
         local oid = ad.refs[name]!
-        if name:find("^refs/tags/.") ~= nil and (found[name] ~= nil or (tags == "follow" and self:has(oid))) then
+        if name:find("^refs/tags/.") ~= nil and (found[name] ~= nil or (tags == "follow" and self:holds(oid))) then
           local current, ctrouble = self:ref_value(name)
           if current == nil then return nil, ctrouble end
           if current == false then
-            if self:has(oid) then
+            if self:holds(oid) then
               new_tags[#new_tags + 1] = name
               -- What was asked for was found whole before a ref moved.
               if found[name] ~= nil or (arrived ~= nil and arrived(oid) ~= nil) then

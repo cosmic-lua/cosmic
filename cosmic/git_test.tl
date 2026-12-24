@@ -251,23 +251,42 @@ local function test_a_large_add_makes_one_pack(tmp: string)
   assert(seen == 1)
 end
 
---- A pack of the same objects whose index does not read is no reason to leave them out.
-local function test_a_large_add_beside_its_own_damaged_pack(tmp: string)
+--- A pack that is there with a damaged index, or none but its index, is no reason to leave its objects out.
+local function test_a_damaged_pack_is_written_again(tmp: string)
   local root = tmp .. "/repo"
   empty(root, "main")
   local names: mut {string} = {}
   for i = 1, 40 do
-    names[i] = "f" .. tostring(i)
+    names[#names + 1] = "f" .. tostring(i)
     put(root, names[i]!, "text " .. tostring(i) .. "\n")
   end
   assert(assert(Git.open(root)):add(names))
-  local index = pack_files(root, "%.idx$")[1]!
-  assert(Fs.write(index, ""))
-  assert(Fs.remove(root .. "/.git/index"))
-  local repo = assert(Git.open(root))
-  assert(repo:add(names))
-  for i = 1, 40 do
-    assert(assert(repo:read(GitFixture.blob_oid("text " .. tostring(i) .. "\n"))).kind == "blob")
+  local index, path = pack_files(root, "%.idx$")[1]!, pack_files(root, "%.pack$")[1]!
+  local pack = assert(Fs.read(path))
+  local damage: {function()} = {
+    function() assert(Fs.write(index, "")) end,
+    function() assert(Fs.remove(path)) end,
+  }
+  local again: {function(Git.Repo)} = {
+    function(repo: Git.Repo)
+      assert(Fs.remove(root .. "/.git/index"))
+      assert(repo:add(names))
+    end,
+    function(repo: Git.Repo) assert(repo:index_pack(pack) == 40) end,
+  }
+  local before = assert(Git.open(root))
+  for _, harm in ipairs(damage) do
+    for _, store in ipairs(again) do
+      harm()
+      assert(not assert(Git.open(root)):has(GitFixture.blob_oid("text 1\n")))
+      -- Lists the packs with the damage there.
+      assert(not before:has(GitFixture.blob_oid("no such text\n")))
+      store(assert(Git.open(root)))
+      for i = 1, 40 do
+        assert(before:has(GitFixture.blob_oid("text " .. tostring(i) .. "\n")))
+      end
+      assert(#pack_files(root, "%.pack$") == 1)
+    end
   end
 end
 

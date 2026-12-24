@@ -185,6 +185,38 @@ local function test_a_large_add_is_synced(tmp: string)
   end
 end
 
+--- The power goes as a pack is kept in a store that a group shares, where each file is moved once more.
+local function test_a_shared_pack_is_synced(tmp: string)
+  local from, live = tmp .. "/from", tmp .. "/live"
+  git_fixture.empty(from)
+  git_fixture.empty(live)
+  assert(Fs.append(live .. "/.git/config", "[core]\n\tsharedRepository = group\n"))
+  local names: mut {string} = {}
+  for i = 1, 33 do
+    names[i] = "f" .. tostring(i)
+    assert(Fs.write(from .. "/" .. names[i]!, ("text %d\n"):format(i)))
+  end
+  assert(assert(Git.open(from)):add(names))
+  local pack = ""
+  for _, name in ipairs(assert(Fs.walk(from .. "/.git/objects/pack"))) do
+    if name:find("%.pack$") ~= nil then
+      pack = assert(Fs.read(from .. "/.git/objects/pack/" .. name))
+    end
+  end
+  local disk <close> = Disk.record(live)
+  assert(assert(Git.open(live)):index_pack(pack) == 33)
+  local rng = Rand.new(7)
+  for i = 1, 20 do
+    local left = ("%s/left%d"):format(tmp, i)
+    disk:after_power_loss(left, disk:count(), {
+      int = function(_self: Fuzz.Source, min: integer, max: integer): integer
+        return rng:int(min, max)
+      end,
+    })
+    assert(assert(Git.open(left)):read(git_fixture.blob_oid("text 1\n")))
+  end
+end
+
 --- Asks for a certificate in `dir` from a CA that is not there: why it came to nothing.
 local function unanswered(dir: string): string
   local auto = Acme.auto({
