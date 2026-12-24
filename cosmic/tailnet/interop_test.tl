@@ -206,7 +206,7 @@ local function test_an_app_behind_serve_names_who_asked()
         return Web.text(who.node.host_name .. " " .. who.login_name .. " tagged=" .. tostring(who.tagged))
       end),
     },
-  }, {
+  }, { server = {
     listeners = { Net.unix(path) },
     on_ready = function(_: {Net.Address}, server: Net.Server)
       local _ <close> = Defer.new(function() server:stop() end)
@@ -228,6 +228,6 @@ local function test_an_app_behind_serve_names_who_asked()
       node:close()
       ready = true
     end,
-  }))
+  } }))
   assert(ready)
 end

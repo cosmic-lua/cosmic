@@ -48,6 +48,7 @@ local Html = require("cosmic.html")
 local raw_chunks = require("internal.cosmic.chunks")
 local Slots = require("cosmic.template.slots")
 local raw_html = require("internal.cosmic.html")
+local raw_delta = require("internal.cosmic.delta")
 local Hpack = require("cosmic.http.hpack")
 local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
@@ -1284,6 +1285,18 @@ local function test_the_chunk_joiner_leaves_nothing_whenever_an_allocation_fails
     assert(joined ~= nil and #joined == 4000 and after == 2 * #body + 1)
   end)
   assert(ended > 0, "data past the inline buffer allocates")
+end
+
+--- A delta's result is written into Lua's own buffer; a refusal raises, and leaves nothing.
+local function test_a_delta_leaves_nothing_whenever_an_allocation_fails()
+  local base = ("a base's line\n"):rep(400)
+  -- The base's size, 5600, twice, low bits first; and a copy of it all.
+  local whole = "\xe0\x2b\xe0\x2b\xb0\xe0\x15"
+  local ended = AllocationFixture.under_every_failure(function()
+    assert(raw_delta.apply(base, whole, #base) == base)
+    assert(raw_delta.apply(base, whole .. "\0", #base) == nil)
+  end)
+  assert(ended > 0, "a result past the inline buffer allocates")
 end
 
 --- `decode` holds a yyjson document and `encode` its output on the C

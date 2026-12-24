@@ -98,14 +98,14 @@ local record VendorLibs
   pin: function(root: string, manifest: string, cache: string, base?: string, download?: Download): string?, string
 end
 
-VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua", "miniz", "sha1dc",
+VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "lua", "miniz", "sha1dc",
   "wuffs", "zstd", "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
 
-VendorLibs.trees = { "aws-lc", "cares", "expat", "lua", "mimalloc", "miniz",
+VendorLibs.trees = { "aws-lc", "cares", "lua", "mimalloc", "miniz",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
 
 VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h",
-  "core/darwin-compat/", "core/expat_config.h", "core/simd_text.cpp", "core/simd_text.h" }
+  "core/darwin-compat/", "core/simd_text.cpp", "core/simd_text.h" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..
   "aarch64-linux-musl\tLinux\taarch64\n" ..

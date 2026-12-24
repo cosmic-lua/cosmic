@@ -384,9 +384,11 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   format over the paths the pull request changed since its merge base with
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
-  that base among them, over the whole tree), and runs the root caller's
-  tests and, where the change reaches it, the proof of run-local as root
-  (`.github/scripts/run-local-proof.sh`). It then runs what else a train or macOS alone would fail of the
+  that base among them, over the whole tree), holds the core's Wuffs parsers
+  to their compiler where one changed (`.github/scripts/wuffs-parsers.sh`),
+  and runs the root caller's tests and, where the change reaches it, the
+  proof of run-local as root (`.github/scripts/run-local-proof.sh`). It then
+  runs what else a train or macOS alone would fail of the
   change's tests ([`ci/changed_tests.tl`]): the test modules it changed,
   with `--check-types` (`changed-types`) and unsandboxed
   (`changed-unsandboxed`), at most 30 of them, and none where the paths
