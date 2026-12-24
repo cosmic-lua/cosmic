@@ -14,7 +14,6 @@
 
 #include "trust.h"
 
-#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -40,6 +39,7 @@
 #include "fail.h"
 #include "guard.h"
 #include "memory.h"
+#include "retry.h"
 #include "sqlite3.h"
 #include "store.h"
 #include "tls.h"
@@ -183,15 +183,10 @@ static bool add_cert_file (void) {
     if (text == NULL) {
       ok = false;
     } else {
-      /* A file that shrank meanwhile is read as far as it goes. */
-      size_t got = 0;
-      while (got < size) {
-        ssize_t n = read(fd, text + got, size - got);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        got += (size_t)n;
-      }
-      ok = trust_text(text, got);
+      /* A file that shrank meanwhile is read as far as it goes; one whose
+       * read fails gives no root, as one that cannot be opened. */
+      ssize_t got = cosmic_read_full(fd, text, size);
+      ok = got < 0 || trust_text(text, (size_t)got);
       cosmic_free(text);
     }
   }
