@@ -1,6 +1,5 @@
 #include "surface.h"
 
-#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdbool.h>

@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
-#include <sys/types.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <sys/random.h>
