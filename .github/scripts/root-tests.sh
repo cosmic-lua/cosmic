@@ -32,15 +32,28 @@ fi
 tree=$(dirname "$(dirname "$tool")")
 trees=$(dirname "$tree")
 chmod go+x "$tree" "$trees" "$(dirname "$trees")"
+# The cgroup tests need the container's processes in a cgroup beside which more
+# can be made: one with processes in it gives no controller to those beneath it.
+# Docker mounts the container's own cgroups read-only. On a host whose
+# services have cgroups nothing is moved, and those tests fail for want of it.
+if grep -qx '0::/' /proc/self/cgroup; then
+  mount -o remount,bind,rw /sys/fs/cgroup
+  mkdir -p /sys/fs/cgroup/cosmic-tests
+  while read -r pid; do
+    # One that has ended since the read is left out.
+    echo "$pid" > /sys/fs/cgroup/cosmic-tests/cgroup.procs || true
+  done < /sys/fs/cgroup/cgroup.procs
+fi
 status=0
 # The leg whose promises (ci/capabilities.json's list, which
 # internal/build/workflows_test.tl holds this one to) fail a test that skips
 # for want of one of them, such as a root worker.
 COSMIC_TEST_LEG=linux-x86_64-root \
-COSMIC_TEST_PROMISES=root,sandbox,landlock,userns,nest,path:/bin/sh,path:/usr/bin/setpriv,loopback \
+COSMIC_TEST_PROMISES=root,sandbox,landlock,userns,nest,path:/bin/sh,path:/usr/bin/setpriv,loopback,path:/sys/fs/cgroup/cosmic-tests/cgroup.procs \
 timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_user_test.tl \
   cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl \
   cosmic/child_policy_grants_test.tl cosmic/child_policy_overflow_link_test.tl \
+  cosmic/child_policy_cgroup_test.tl \
   cosmic/child_policy_nest_test.tl:test_nest_hands_no_terminal_opened_for_its_path_alone \
   cosmic/child_policy_nest_test.tl:test_nest_hands_no_device_open_one_way \
   cosmic/tailscale_owner_test.tl cosmic/child_layers_test.tl cosmic/sandbox_caps_closed_test.tl \
