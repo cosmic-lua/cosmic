@@ -1,0 +1,8 @@
+file: src/lvm.c
+note: A place where `execute` may return to be called again (patch/lua/87-wasm-renew-declared.txt): any jump taken. A jump ends each turn of `while`, `repeat` and a loop by `goto`. The jump that `repeat` ends with is run by the test before it, so the place is in `dojump`, not at OP_JMP.
+--- find
+#define dojump(ci,i,e)	{ pc += GETARG_sJ(i) + e; updatetrap(ci); }
+--- replace
+#define dojump(ci,i,e)	{ pc += GETARG_sJ(i) + e; updatetrap(ci); \
+                          vmrenew(savepc(ci)); }
+--- end
