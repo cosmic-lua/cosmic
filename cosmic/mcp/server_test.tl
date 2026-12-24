@@ -10,6 +10,7 @@ local Json = require("cosmic.json")
 local Mcp = require("cosmic.mcp")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.mcp.server")
+local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local wire = require("cosmic.mcp.wire")
@@ -275,6 +276,96 @@ local function test_arguments_and_a_structure_are_held_to_their_schemas()
   local failed = measured(Mcp.result({ "no" }, { failed = true }), troubles)
   local f = object(decoded(failed:answer(request(9, "tools/call", '"name":"measure","arguments":{"word":"a"}')).body)["result"])
   assert(f["isError"] == true, "an error needs no structure")
+end
+
+local record Page
+  --- the page before it, none for the first
+  cursor?: string
+  size: integer
+end
+
+local record Listed
+  items: {string}
+  next?: string
+end
+
+local function test_a_tool_of_a_record_is_given_the_record()
+  local server = Server.new{ info = { name = "x", version = "1" }, tools = { Server.tool(Shape.record_of("Page"), {
+    name = "page", title = "Page", description = "A page.", annotations = { readOnlyHint = true }, icons = { { src = "data:," } }, scopes = { "read" },
+    limits = { size = { minimum = 1 } },
+    call = function(args: Page, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+      if args.size == 9 then return nil, Failure.new("no page of 9") end
+      return Mcp.result({ (args.cursor or "none") .. " " .. tostring(args.size) })
+    end,
+  }) } }
+  local tools = list(object(decoded(server:answer(request(1, "tools/list")).body)["result"])["tools"])
+  local listed = assert(Json.encode(object(tools[1])))
+  assert(listed == '{"annotations":{"readOnlyHint":true},"description":"A page.","icons":[{"src":"data:,"}],"inputSchema":{"additionalProperties":false,' ..
+      '"properties":{"cursor":{"description":"the page before it, none for the first","type":"string"},' ..
+      '"size":{"minimum":1,"type":"integer"}},"required":["size"],"type":"object"},"name":"page","title":"Page"}', listed)
+  --- What a call with `arguments` is told, and whether it failed.
+  local function said(arguments: string): string, boolean
+    local got = object(decoded(server:answer(request(2, "tools/call", '"name":"page","arguments":' .. arguments)).body)["result"])
+    return tostring(object(list(got["content"])[1])["text"]), got["isError"] == true
+  end
+  local whole, whole_failed = said('{"size":2.0}')
+  assert(whole == "none 2" and not whole_failed, whole)
+  assert(said('{"size":3,"cursor":"c"}') == "c 3")
+  for arguments, why in pairs({ ['{"size":0}'] = "/size", ["{}"] = "size", ['{"size":1,"curser":"c"}'] = "curser",
+      ['{"size":9}'] = "no page of 9" }) do
+    local text, failed = said(arguments)
+    assert(failed and text:find(why, 1, true) ~= nil, arguments .. ": " .. text)
+  end
+end
+
+local function test_limits_that_do_not_fit_raise_where_the_tool_is_made()
+  local function run(_: Page, _call: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+    return Mcp.result({})
+  end
+  local function listed(_: Page, _call: Server.Call): (Listed) | (nil, Failure)
+    return { items = {} }
+  end
+  local limits: {string: Json.Value} = { sise = { minimum = 1 } }
+  for _, make in ipairs({
+      function()
+        Server.tool(Shape.record_of("Page"), { name = "page", limits = limits, call = run })
+      end,
+      function()
+        Server.structured_tool(Shape.record_of("Page"), Shape.record_of("Listed"),
+          { name = "page", limits = limits, call = listed })
+      end,
+  }) do
+    local ok, why = pcall(make)
+    assert(not ok and tostring(why):find("server_test:%d+: mcp: tool page: the limits of Page: sise is no field") ~= nil, tostring(why))
+  end
+end
+
+local function test_a_structured_tool_gives_its_record()
+  local troubles: mut {string} = {}
+  local server = Server.new{ info = { name = "x", version = "1" },
+    on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
+    tools = { Server.structured_tool(Shape.record_of("Page"), Shape.record_of("Listed"), {
+      name = "page",
+      call = function(args: Page, _: Server.Call): (Listed) | (nil, Failure)
+        if args.size == 9 then return nil, Failure.new("no page of 9") end
+        if args.size == 8 then return { items = { "\xff" } } end
+        return { items = {}, next = args.cursor }
+      end,
+    }) } }
+  local tools = list(object(decoded(server:answer(request(1, "tools/list")).body)["result"])["tools"])
+  local promised = assert(Json.encode(object(object(tools[1])["outputSchema"])))
+  assert(promised == '{"additionalProperties":false,"properties":{"items":{"items":{"type":"string"},"type":"array"},' ..
+      '"next":{"type":"string"}},"required":["items"],"type":"object"}', promised)
+  local body = assert(server:answer(request(2, "tools/call", '"name":"page","arguments":{"size":1}')).body)
+  assert(body:find('"structuredContent":{"items":[]}', 1, true) ~= nil, body)
+  local failed = object(decoded(server:answer(request(3, "tools/call", '"name":"page","arguments":{"size":9}')).body)["result"])
+  assert(failed["isError"] == true)
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+  -- A result that JSON cannot hold is the server's fault, and the client is not told how.
+  local broken = object(decoded(server:answer(request(4, "tools/call", '"name":"page","arguments":{"size":8}')).body)["error"])
+  assert(broken["code"] == Mcp.INTERNAL_ERROR)
+  assert(#troubles == 1 and troubles[1]:find("tool page: its result: ", 1, true) == 1,
+    table.concat(troubles, "\n"))
 end
 
 local function test_a_schema_it_cannot_check_raises()
