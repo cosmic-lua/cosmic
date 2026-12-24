@@ -33,14 +33,14 @@ local function test_to_value_of_a_shared_ladder_is_linear()
   assert(ok, "four times the rungs cost more than six times as much: " .. why)
 end
 
---- The numbers that no table of powers settles cost some tens of times a plain one. libc's strtod, which they went to
+--- Numbers far from 1, and those that no table of powers settles, cost some tens of times a plain one. libc's strtod, which they went to
 --- once, takes hundreds of times as long for them, and a peer may send nothing else.
 local function test_no_number_is_slow_to_read()
   local function many(number: string): string
     return "[" .. (number .. ","):rep(4000) .. "1]"
   end
   local plain = many("1.25")
-  for _, number in ipairs({ "1e300", "9e307", "5e-324", "1e-400", "2.2250738585072011e-308", "12345678901234567895e280" }) do
+  for _, number in ipairs({ "1e300", "1e23", "9e307", "5e-324", "2.2250738585072011e-308", "99937128512538144721e-339" }) do
     local text = many(number)
     local ok, why = CpuTime.within(function() assert(Json.decode_array(plain)) end,
       function() assert(Json.decode_array(text)) end, 60)

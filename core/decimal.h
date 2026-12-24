@@ -1,5 +1,5 @@
 /* The double nearest a number written in decimal or hexadecimal digits, at a
- * cost that a short text cannot make large: libc's strtod takes 5 to 20 us
+ * cost that a short text cannot make large: musl's strtod takes 5 to 20 us
  * for `1e300` or `5e-324`, which a peer may write by the megabyte. */
 
 #ifndef COSMIC_DECIMAL_H

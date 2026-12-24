@@ -331,7 +331,7 @@ end
 local function test_a_number_is_the_nearest_float()
   local five: Json.DecodeOptions = { json5 = true }
   local ways: {Json.DecodeOptions} = { {}, five }
-  -- Halfway between 0 and the least float, whose 750 digits are 2^-1075's.
+  -- Halfway between 0 and the least float, whose 752 digits are 2^-1075's.
   local digits: {integer} = { 1 }
   for _ = 1, 1075 do
     local product: mut {integer} = {}
@@ -358,6 +358,16 @@ local function test_a_number_is_the_nearest_float()
       assert(value == float, ("%s is %s, not %.17g"):format(text:sub(1, 40), tostring(value), float))
     end
   end
+  -- Halfway between the largest float and 2^1024 is past the range, and all below it is not.
+  local limit = "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286" ..
+    "416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622" ..
+    "842914819860834936475292719074168444365510704342711559699508093042880177904174497792"
+  local under = limit:sub(1, -2) .. "1"
+  assert(#limit == 309 and decoded(under) == 1.7976931348623157e+308 and decoded("-" .. under) == -1.7976931348623157e+308)
+  assert(decoded(under .. "." .. ("9"):rep(900)) == 1.7976931348623157e+308)
+  assert(decode_failure(limit):match("infinity"))
+  assert(decoded("-" .. limit, five) == -math.huge and decoded("-9007199254740993.0") == -9007199254740992.0)
+  assert(decoded("9007199254740992." .. ("9"):rep(900)) == 9007199254740992.0)
   assert(decoded("0x20000000000001000000", five) == 2.0 ^ 77 and decoded("0x20000000000001000001", five) == 2.0 ^ 77 + 2.0 ^ 25)
   assert(decoded("0x1" .. ("0"):rep(256), five) == math.huge and decoded("1.7976931348623159e308", five) == math.huge)
   assert(decode_failure("1.7976931348623159e308"):match("infinity") and decode_failure("[1e309]"):match("infinity"))
@@ -1266,6 +1276,22 @@ local function test_format_keeps_order_and_numbers()
   local _, refused3 = Json.format("[-Infinity]", { json5 = true })
   assert(tostring(refused3) == "json: cannot format an infinite number at pointer \"/0\"")
   assert(assert(Json.format('["\\ud83d"]', { lone_surrogates = true })) == '["\u{fffd}"]')
+end
+
+--- An object with many keys is in the order of their UTF-16 too: a character past U+FFFF, whose surrogates are lower,
+--- comes before U+FFFD.
+local function test_canonical_orders_many_keys()
+  local members: mut {string} = {}
+  local want: mut {string} = {}
+  for i = 60, 11, -1 do
+    members[#members + 1] = '"k' .. tostring(i) .. '" : ' .. tostring(i)
+  end
+  for i = 11, 60 do
+    want[#want + 1] = '"k' .. tostring(i) .. '":' .. tostring(i)
+  end
+  local text = '{"\u{fffd}": 1, ' .. table.concat(members, ", ") .. ', "\u{1f600}": 2}'
+  local canonical = Json.canonical(text)
+  assert(canonical == "{" .. table.concat(want, ",") .. ',"\u{1f600}":2,"\u{fffd}":1}', canonical)
 end
 
 --- RFC 8785's own example, its number samples (appendix B) and its key

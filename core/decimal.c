@@ -25,12 +25,12 @@
 
 /* The most digits of a number that are compared: with one more digit for
  * all after them, they tell it from any point halfway between two doubles,
- * which has 767 at the most. */
+ * which has 768 at the most. */
 #define DIGITS_MOST 800
 
-/* The limbs of the largest number compared: 801 digits (2,661 bits) with
- * 1,075 bits of a double's exponent, or 10 to the 1,143 and a double. */
-#define LIMBS_MOST 132
+/* The limbs of the largest number compared: 801 digits, or five to the
+ * 1,124 and a double's 54 bits, are 84 at the most. The rest is to spare. */
+#define LIMBS_MOST 100
 
 /* A whole number, its lowest 32 bits first; none are at and past `used`. */
 struct big {

@@ -370,7 +370,7 @@ exists.
   for the one read, and keeps 64-bit integers exact. it writes tokens on
   a tape of 16 KB, as often as a text fills it, and the core's C makes
   the Lua values, so that no document stands beside them however large
-  the text is. it takes about the time yyjson took (0.85 to 1.18 of it,
+  the text is. it takes about the time yyjson took (0.86 to 1.13 of it,
   over 13 documents). yyjson still prints each float's shortest form.
 - The Protocol Buffers wire format moved to C on both halves. take an
   845-byte message of a hundred fields. a decoder written by hand on the
