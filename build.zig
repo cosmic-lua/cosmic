@@ -1113,7 +1113,7 @@ const closure_checked = [_][]const u8{
     "core/environment_test.c",          "test/portable/format_test.c",
     "core/cache_owner_test.c",          "test/portable/startup_hook.c",
     "test/portable/launcher_payload.c", "test/portable/launcher_socket_fd.c",
-    "core/unzstd.c",
+    "core/unzstd.c",                    "core/shortest.c",
 };
 
 /// What a copy of a C file holds ([`Own`]) against what the compiler
