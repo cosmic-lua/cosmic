@@ -15,7 +15,6 @@ local type Alt = Types.Alt
 local type Ctx = Context.Ctx
 local below = Context.below
 local id_key = Context.id_key
-local path_key = Context.path_key
 local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
@@ -159,7 +158,7 @@ local function left_out(ctx: Ctx, at: Ast.Node): string?, Type?
   if first == nil then return nil, nil end
   local _ = Ast.any(first.cond, function(n: Ast.Node): boolean
     if n.kind ~= "Name" and n.kind ~= "Field" then return false end
-    local key = path_key(ctx, n)
+    local key = Context.path_key(ctx, n)
     local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
     -- A value whose tests left one or more of its members, not one that a test showed to be nil or not.
     if fact ~= nil and fact.type.tag ~= "never" and fact.type.tag ~= "nil" and
