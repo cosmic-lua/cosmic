@@ -956,12 +956,19 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   local function start(node?: TsNode.Dialer, failed?: sandbox_node.Failed): Child.Result?, string
     started_here = true
     if ending(held) ~= 0 then return nil, "cancelled by a signal" end
-    return run(request.argv, {
+    -- Asked before the run, as [`run_here`] does: a terminal that hung up is none after it.
+    local passes = starts and decides(policy)
+    local ended, run_why = run(request.argv, {
       policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
       relay_log = "inherit", ends_with_parent = true, tailscale = if node == nil then machine_tailnet else nil end,
       tailnet = node, own_database = held.dir ~= nil,
       route_failed = failed,
     }, held.guard)
+    if ended == nil then return nil, run_why end
+    local guard = held.guard
+    -- As the program ends: a signal that comes later, as a node of the run's own closes, was not its to decide on.
+    if guard ~= nil and passes then held.decided = guard:count() end
+    return ended, ""
   end
   local result: Child.Result?
   local started: string
@@ -977,10 +984,6 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
     })
   end
   -- With a result, the program's status is told, and the guard ends this process as it closes ([`verb.run`]).
-  local guard = held.guard
-  if result ~= nil and guard ~= nil and starts and decides(policy) then
-    held.decided = guard:count()
-  end
   local signal = if result == nil then ending(held) else 0 end
   if signal ~= 0 then return 128 + signal end
   if result == nil and not started_here then
@@ -1030,7 +1033,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     local guard = held.guard
     if guard == nil then return end
     if guard:count() == held.decided then
-      local _, _ = guard:release()
+      local late, _ = guard:release()
+      -- One that came as the guard was released is delivered here.
+      if late ~= nil and guard:count() ~= held.decided then
+        local _, _ = sys.kill(sys.getpid(), late)
+      end
     else
       local _, _ = guard:close()
     end
