@@ -105,7 +105,7 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
   .window:not(.front) > header { flex: 1; min-height: 0; border-bottom: 0; } .window:not(.front) > .body { flex: 0; visibility: hidden; }
   /* While the keyboard is open, the others are low, and thin lines where there are many: the text keeps the room. */
   .typing .window:not(.front) { flex-basis: 24px; } .typing .window:not(.front) h2 { font-size: 12px; } .typing .window:not(.front) .close { visibility: hidden; }
-  .typing .window.front { flex-basis: 75%; }
+  .typing .window.front { flex-basis: calc(75% - 41px); }
   #desk:has(> .window) #state { display: none; }
   /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades. */
   .window:has(> .body > .term) { background: rgb(10 10 10 / .6); }
