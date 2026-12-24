@@ -86,6 +86,23 @@ function Unfilled.waits(ctx: Ctx, target: Ast.Exp): integer?
   return if id ~= nil and ctx.nil_starts[id] == true then id else nil end
 end
 
+--- The locals whose first store is still to come.
+function Unfilled.waiting(ctx: Ctx): {integer}
+  local out: mut {integer} = {}
+  for id in pairs(ctx.nil_starts) do
+    out[#out + 1] = id
+  end
+  return out
+end
+
+--- Whether a store gave one of the locals `waiting` its type since it was read ([`Unfilled.waiting`]).
+function Unfilled.filled_since(ctx: Ctx, waiting: {integer}): boolean
+  for _, id in ipairs(waiting) do
+    if ctx.nil_starts[id] == nil then return true end
+  end
+  return false
+end
+
 --- The first store of a value of type `t` in the local `id`, which was nil. Returns whether it gives the local its type: another
 --- nil says nothing, and `any` is no type that a store gives.
 function Unfilled.store_first(ctx: Ctx, id: integer, t: Type): boolean
@@ -95,7 +112,6 @@ function Unfilled.store_first(ctx: Ctx, id: integer, t: Type): boolean
   end
   ctx.nil_starts[id] = nil
   ctx.nil_starts_n = ctx.nil_starts_n - 1
-  ctx.nil_fills = ctx.nil_fills + 1
   ctx.vars[id] = if value.tag == "invalid" then value else ctx.store:optional(TableLiterals.widened(ctx, value, nil)) end
   return true
 end

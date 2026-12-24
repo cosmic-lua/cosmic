@@ -2325,7 +2325,7 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
     while true do
       round = round + 1
       local back = entry
-      local fills = ctx.nil_fills
+      local waiting = Unfilled.waiting(ctx)
       Unfilled.quietly(ctx, function()
         back = walk(head)
       end)
@@ -2333,8 +2333,9 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
       if round > ROUNDS then
         nxt = Flow.forget(nxt)
       end
-      -- A local that the pass gave a type was nil in the code before the store: one more pass reads it as typed.
-      if Flow.same(nxt, head) and ctx.nil_fills == fills then
+      -- A local from before the loop that the pass gave a type was nil in the code before the store: one more pass reads it as
+      -- typed. One that the body declares starts again in each pass.
+      if Flow.same(nxt, head) and not Unfilled.filled_since(ctx, waiting) then
         break
       end
       head = nxt
@@ -3185,7 +3186,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
-    nil_starts = {}, nil_starts_n = 0, nil_fills = 0,
+    nil_starts = {}, nil_starts_n = 0,
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

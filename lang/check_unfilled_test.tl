@@ -294,3 +294,12 @@ local function test_a_local_given_nil_that_a_function_may_read_or_write_first_is
   refused("local v = nil\nlocal function f(x: any) v = x print(v) end\nf(1)\n", "any_use")
   accepted("local v = nil\nprint(v)\n")
 end
+
+--- A local that the body of a loop declares starts again in each pass over it, which is no news to the loop.
+local function test_a_local_given_nil_in_a_loop_ends_the_passes_over_it()
+  accepted("local n = 1\nlocal s: string? = nil\nwhile n < 3 do\n  local x = nil\n  x = n\n  n = n + 1\n  print(x, s)\nend\n")
+  accepted("local function f(xs: {integer}?): integer\n  if xs == nil then return 0 end\n  local sum = 0\n  for _, x in ipairs(xs) do\n" ..
+      "    local hit = nil\n    if x > 1 then hit = x end\n    if hit ~= nil then sum = sum + hit end\n  end\n  return sum\nend\nprint(f({ 2 }))\n")
+  accepted("local last = nil\nfor i = 1, 3 do\n  local best = nil\n  for j = 1, 3 do\n    local near = nil\n    if best == nil or j > best then best = j end\n" ..
+      "    near = best\n    print(near)\n  end\n  last = best\n  print(i)\nend\nprint(last)\n")
+end
