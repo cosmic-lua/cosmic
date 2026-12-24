@@ -1057,13 +1057,14 @@
         },
         # On a train and a pull request, fetched and checked against its pin
         # with no cache restored, so the checks below run on what no restore wrote.
+        # `gate` compiles the checks below alone (ci/gate.tl): no other job runs meanwhile.
         {
           name: "fetch the pinned provenance driver",
           id: "driver-fetch",
           if: "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main'",
           "working-directory": "ci",
           shell: "sh",
-          run: "sh ../.github/scripts/cosmic-driver.sh",
+          run: "sh ../.github/scripts/cosmic-driver.sh gate",
         },
         # The ref's caches again, now every job has restored what it
         # restores, whether or not it passed: a cache written to the ref
