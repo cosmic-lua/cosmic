@@ -59,3 +59,11 @@ local function test_a_report_that_cannot_be_kept_says_why(tmp: string)
   local nowhere = Findings.text(text, "")
   assert(nowhere:match("[^\n]*$") == nowhere:match("[^\n]*; by file: a.tl %d+$"), nowhere:sub(-300))
 end
+
+--- Findings and the files a run changed are both left out, and each is counted.
+local function test_lines_that_are_no_finding_are_counted_beside_the_findings(tmp: string)
+  local shown = Findings.shown({ found("a.tl", 300, "not_assignable"), string.rep("fix: fixed  b.tl\n", 600) .. "fix: fixed  c.tl" },
+    tmp .. "/findings.txt")
+  local _, kept = shown.sections[2]!:gsub("fixed", "")
+  assert(shown.rest!:find(" more findings and " .. tostring(601 - kept) .. " more lines not shown; ", 1, true) ~= nil, shown.rest)
+end

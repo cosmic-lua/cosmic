@@ -155,3 +155,18 @@ local function test_only_apart_files_refused()
   assert(not refusals.apart_only(apart, { ["scratch.tl"] = { 1 }, ["internal/build/mid.tl"] = { 1 } }),
     "a module the tool carries held out")
 end
+
+--- A long text is bounded in its roots alone: the dependents and the count are said whatever is left out.
+local function test_a_bounded_text_keeps_the_dependents_and_the_count(tmp: string)
+  local lines, roots = tree()
+  local text = refusals.text(lines, roots)
+  assert(refusals.bounded(text, "") == text)
+  local long: mut {string} = {}
+  for i, line in ipairs(lines) do
+    long[#long + 1] = if i == 1 then line .. string.rep("\ninternal/build/one.tl:2:1: wrong (code): fix", 500) else line end
+  end
+  local path = tmp .. "/findings.txt"
+  local said = refusals.bounded(refusals.text(long, roots), path)
+  assert(#said < 9000 and said == refusals.text(long, roots, path), said)
+  assert(said:sub(-#"3 not compiled because they require one") == "3 not compiled because they require one", said:sub(-200))
+end

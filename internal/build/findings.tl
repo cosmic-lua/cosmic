@@ -129,26 +129,31 @@ function Findings.shown(sections: {string}, path: string): Findings.Shown
   local shown: mut {string} = {}
   local codes: mut {string: integer} = {}
   local files: mut {string: integer} = {}
+  -- Lines are counted where no finding was left out of a section: the files a run changed.
   local findings, lines = 0, 0
   for i, text in ipairs(sections) do
     local cut = cut_at(text, room[i]!)
     shown[#shown + 1] = (text:sub(1, cut):gsub("\n$", ""))
     if cut < #text then
+      local found, passed = 0, 0
       for line in (text:sub(cut + 1) .. "\n"):gmatch("([^\n]*)\n") do
-        lines = lines + 1
+        passed = passed + 1
         local begun = beginning(line)
         if begun ~= nil then
           local file, code = begun.file, begun.code
-          findings = findings + 1
+          found = found + 1
           if file ~= "" then files[file] = (files[file] or 0) + 1 end
           if code ~= "" then codes[code] = (codes[code] or 0) + 1 end
         end
       end
+      findings = findings + found
+      if found == 0 then lines = lines + passed end
     end
   end
-  if lines == 0 then return { sections = shown, rest = nil } end
-  local rest = if findings == 0 then plural.count(lines, "more line") else plural.count(findings, "more finding") end ..
-    " not shown"
+  if findings + lines == 0 then return { sections = shown, rest = nil } end
+  local rest = (if findings == 0 then "" else plural.count(findings, "more finding") end) ..
+    (if findings > 0 and lines > 0 then " and " else "" end) ..
+    (if lines == 0 then "" else plural.count(lines, "more line") end) .. " not shown"
   local by_code, by_file = ranked(codes), ranked(files)
   if by_code ~= "" then rest = rest .. "; by code: " .. by_code end
   if by_file ~= "" then rest = rest .. "; by file: " .. by_file end

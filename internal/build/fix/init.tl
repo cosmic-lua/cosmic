@@ -59,6 +59,7 @@ local Clock = require("cosmic.clock")
 local clock = require("internal.build.clock")
 local PinnedCi = require("internal.build.fix.pinned_ci")
 local docs = require("internal.build.docs")
+local refusals = require("internal.build.refusals")
 local Diff = require("cosmic.diff")
 local Doc = require("cosmic.doc")
 local flow = require("internal.build.flow")
@@ -2187,7 +2188,7 @@ local function find_unbuilt(ctx: Fix)
         unbuilt = apart
       else
         voice.say("note: the build left out files apart from the tool that it refused; this run names none of " ..
-            "them, so it goes on without them:\n" .. apart)
+            "them, so it goes on without them:\n" .. refusals.bounded(apart, ""))
       end
     end
   end
@@ -2782,7 +2783,11 @@ local function report(ctx: Fix): integer
         rest = rest .. line
       end
     end
-    if rest ~= "" then fail(ErrorRender.annotated(rest, read)) end
+    local parts = refusals.parted(rest)
+    if parts.roots ~= "" then fail(ErrorRender.annotated(parts.roots, read)) end
+    -- How many files the refusals hold out is said however many of the refusals are not.
+    ended()
+    if parts.closing ~= "" then add(voice.verb .. ": " .. parts.closing) end
   end
   ended()
   for _, line in ipairs(broken) do
