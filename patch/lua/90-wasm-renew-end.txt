@@ -1,0 +1,7 @@
+file: src/lvm.c
+note: The end of what `execute` was called for (patch/lua/87-wasm-renew-declared.txt).
+--- find
+          return;  /* end this frame */
+--- replace
+          vmfinish;  /* end this frame */
+--- end
