@@ -710,7 +710,7 @@ static size_t read_room (int fd, lua_Integer count, off_t offset) {
       if (left > READ_SMALL) room = left;
     }
   }
-  return (size_t)(count < room ? count : room);
+  return cosmic_size((uint64_t)(count < room ? count : room));
 }
 
 /* Where a read of up to READ_SMALL bytes lands before its bytes become

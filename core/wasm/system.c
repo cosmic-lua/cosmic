@@ -1,7 +1,8 @@
 /* What stands in the wasm core for the files it leaves out: core/syscalls.c,
- * core/spawn.c, core/socket.c, core/tls.c, core/profile.c and the sandbox. WASI has no processes, users, terminals or signals, and its
- * first preview no sockets. A call that is absent is in its table all the
- * same, and raises by its own name. */
+ * core/spawn.c, core/socket.c, core/profile.c and the sandbox. WASI has no
+ * processes, users, terminals or signals, and its first preview no sockets.
+ * A call that is absent is in its table all the same, and raises by its own
+ * name. */
 
 #include "compat.h"
 
@@ -27,7 +28,6 @@
 #include "socket.h"
 #include "sqlite3.h"
 #include "testing.h"
-#include "tls.h"
 #include "wait.h"
 
 _Atomic pid_t cosmic_own_pid;
@@ -107,7 +107,6 @@ static int open_absent (lua_State *L) {
   return 1;
 }
 
-int cosmic_open_tls (lua_State *L) { return open_absent(L); }
 int cosmic_open_socket (lua_State *L) { return open_absent(L); }
 
 /* The stand-ins below do what each does where a process has no such thing:
