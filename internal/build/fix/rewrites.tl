@@ -10,10 +10,9 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
 
---- The most rounds of rewrites a file is given, as a snippet is ([`Rewrite.fixed`]).
-local ROUNDS <const> = 4
-
 local record FixRewrites
+  --- The most rounds of rewrites a file is given, as a snippet is ([`Rewrite.fixed`]).
+  ROUNDS: integer
   --- What a run made or would make: a line for each rewrite (`a.tl:3:18: concat_type: `n` -> `tostring(n)``), the files
   --- written, why one could not be read or written, and notes of why none was looked for: the build's own refusal,
   --- which the run has told already, says the rest.
@@ -24,6 +23,8 @@ local record FixRewrites
     notes: {string}
   end
 end
+
+FixRewrites.ROUNDS = 4
 
 --- Makes the rewrites of the files of `files` (paths under `root`, as the build names them) in the tree at `root`, its
 --- standing `own`; where `checking`, it writes nothing and tells what it would make. A file written is laid out by `lay`
@@ -88,7 +89,7 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
           return checked(source.module, file, now, now == text)
         end, function(result: Driver.Outcome?): {Rewrite.Edit}
           return if result ~= nil then Pipeline.edits(result) else {} end
-        end, ROUNDS)
+        end, FixRewrites.ROUNDS)
         for _, line in ipairs(Rewrite.told(file, applied.made)) do
           told[#told + 1] = line
         end

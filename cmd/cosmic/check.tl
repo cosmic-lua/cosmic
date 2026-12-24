@@ -53,8 +53,8 @@ local function check_alone(files: {string}, layout: boolean): integer
     local text, _ = Fs.read(named)
     return text
   end
-  local refused, unlaid, mendable = 0, 0, 0
-  local unread = false
+  local refused, unlaid = 0, 0
+  local unread, mendable = false, false
   for _, file in ipairs(files) do
     local source, trouble = Fs.read(file)
     local why = ""
@@ -64,10 +64,7 @@ local function check_alone(files: {string}, layout: boolean): integer
     else
       local refusal = standalone.refusal(file, source)
       why = refusal.why
-      -- The checker rewrites nothing of a text that does not parse, so no error is counted twice.
-      if why ~= "" then
-        mendable = mendable + refusal.mendable + fix.mendable_syntax(file, source)
-      end
+      if refusal.mendable or (why ~= "" and fix.mends_syntax(file, source)) then mendable = true end
     end
     if why ~= "" then
       refused = refused + 1
@@ -90,7 +87,7 @@ local function check_alone(files: {string}, layout: boolean): integer
   if refused > 0 then
     said[#said + 1] = tostring(refused) .. " of " .. plural.count(#files, "file") .. " refused"
   end
-  if mendable > 0 then said[#said + 1] = fix.mendable(mendable) end
+  if mendable then said[#said + 1] = fix.MENDS end
   if unlaid > 0 then
     said[#said + 1] = plural.count(unlaid, "Teal file") .. (if unlaid == 1 then " is" else " are" end) ..
       " not laid out (`cosmic fix <paths>` lays them out)"

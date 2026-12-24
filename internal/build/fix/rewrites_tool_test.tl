@@ -100,19 +100,19 @@ local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   assert(Fs.write(root .. "/user.tl", USER))
   local checked = fix(root, { "user.tl" }, "check")
   assert(checked:find("check: would rewrite user.tl:4:15: concat_type: `n` -> `tostring(n)`", 1, true), checked)
-  assert(checked:find("1 error that `cosmic fix <paths>` mends for you", 1, true), checked)
+  assert(checked:find("`cosmic fix <paths>` mends at least one error for you", 1, true), checked)
   local unchanged, _ = Fs.read(root .. "/user.tl")
   assert(unchanged == USER, "a check writes nothing")
   local out = fix(root, { "user.tl" })
   assert(out:find("fix: rewrote user.tl:4:15: concat_type: `n` -> `tostring(n)`", 1, true), out)
-  assert(out:find("mends for you", 1, true) == nil, out)
+  assert(out:find("error for you", 1, true) == nil, out)
   local text = assert(Fs.read(root .. "/user.tl"))
   assert(text:find("print(\"n=\" .. tostring(n))\n", 1, true) and text:find("print(\"m=\" .. n) -- checked: concat_type\n", 1,
     true), text)
 end
 
---- A check tells the fix of a syntax error as it tells a rewrite, counts it once, and writes nothing.
-local function test_a_check_counts_a_syntax_error_that_fix_mends(tmp: string)
+--- A check tells the fix of a syntax error as it tells a rewrite, and writes nothing.
+local function test_a_check_tells_a_syntax_error_that_fix_mends(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/other.tl", OTHER))
@@ -120,9 +120,24 @@ local function test_a_check_counts_a_syntax_error_that_fix_mends(tmp: string)
   assert(Fs.write(root .. "/user.tl", source))
   local out = fix(root, { "user.tl" }, "check")
   assert(out:find("check: would rewrite user.tl:3:20: nil_union: `| nil` -> `?`", 1, true), out)
-  assert(out:find("1 error that `cosmic fix <paths>` mends for you", 1, true), out)
+  assert(out:find("`cosmic fix <paths>` mends at least one error for you", 1, true), out)
   local unchanged, _ = Fs.read(root .. "/user.tl")
   assert(unchanged == source, "a check writes nothing")
+end
+
+--- A file outside the project is rewritten and laid out too, a rewrite that bares another included, and a check of it says so.
+local function test_a_file_outside_the_project_gets_the_checkers_rewrites(tmp: string)
+  local root, file = tmp .. "/project", tmp .. "/apart.tl"
+  assert(Fs.mkdirs(root))
+  local source = "local m: {string: integer} = {}\nprint(\"x\" .. (m[\"a\"]   + (m[\"b\"] + 1)))\n"
+  assert(Fs.write(file, source))
+  local checked = fix(root, { file }, "check")
+  assert(checked:find("`cosmic fix <paths>` mends at least one error for you", 1, true), checked)
+  assert(assert(Fs.read(file)) == source, "a check writes nothing")
+  local out = fix(root, { file })
+  assert(out:find("fix: rewrote " .. file .. ":2:", 1, true) and out:find("refused", 1, true) == nil, out)
+  local again = fix(root, { file }, "check")
+  assert(again:find("0 to fix", 1, true), again)
 end
 
 --- A file whose errors all have a rewrite builds once they are written: the run passes.

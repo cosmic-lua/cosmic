@@ -74,8 +74,8 @@ local record standalone
   record Refusal
     --- Why the checker refuses it, "" where it is clean.
     why: string
-    --- How many of its errors `cosmic fix` rewrites ([`lang.rewrite`]).
-    mendable: integer
+    --- Whether `cosmic fix` rewrites an error of it ([`lang.rewrite`]).
+    mendable: boolean
   end
 end
 
@@ -290,7 +290,7 @@ function standalone.code(file: string, source: string, variables?: {string:strin
     if made.code == nil then
       if outcome ~= nil then
         outcome.refused = true
-        outcome.mendable = #(made.edits or {})
+        outcome.mendable = #(made.edits or {}) > 0
         for _, line in ipairs(made.told) do
           local problem = line.problem
           if problem ~= nil and problem.code == "require_unknown" then outcome.unfound = true end
@@ -472,9 +472,9 @@ end
 function standalone.refusal(file: string, source: string): standalone.Refusal
   local outcome: importer.Outcome = { refused = false }
   local code, trouble = standalone.code(file, source, nil, nil, outcome, true)
-  if code ~= nil then return { why = "", mendable = 0 } end
+  if code ~= nil then return { why = "", mendable = false } end
   local hint = if outcome.refused then project_hint(file, source) else "" end
-  return { why = trouble .. (if hint ~= "" then "\n" .. hint else "" end), mendable = outcome.mendable or 0 }
+  return { why = trouble .. (if hint ~= "" then "\n" .. hint else "" end), mendable = outcome.mendable == true }
 end
 
 --- Sets the global `arg` as `lua file a b` does: `arg[0]` is `file` and `arg[1]...` are the words of `argv` from slot 3.

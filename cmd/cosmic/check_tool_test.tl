@@ -38,18 +38,21 @@ local function test_a_file_outside_a_tree_is_checked_alone(tmp: string)
   assert(not built(root), "a check of a file alone built its directory")
 end
 
---- The summary of files checked alone counts the errors that `cosmic fix` rewrites, and only those.
-local function test_the_summary_names_the_errors_that_fix_mends(tmp: string)
+--- The summary of files checked alone names `cosmic fix` where it rewrites an error, of the types or the syntax, and
+--- nowhere else.
+local function test_the_summary_names_fix_where_it_mends_an_error(tmp: string)
   local root = tmp .. "/loose"
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/mended.tl", 'print(("a"):byte() + 1)\n'))
   assert(Fs.write(root .. "/syntax.tl", "local n: integer | nil = 4\nprint(n)\n"))
   assert(Fs.write(root .. "/wrong.tl", 'local n: integer = "text"\nprint(n)\n'))
-  local mended = tool_fixture.cosmic(root, { "check", "mended.tl", "syntax.tl", "wrong.tl" })
-  assert(mended.code == 1 and
-      mended.err:find("3 of 3 files refused, 2 errors that `cosmic fix <paths>` mends for you", 1, true) ~= nil, mended.out .. mended.err)
+  for _, file in ipairs({ "mended.tl", "syntax.tl" }) do
+    local mended = tool_fixture.cosmic(root, { "check", file, "wrong.tl" })
+    assert(mended.code == 1 and
+        mended.err:find("2 of 2 files refused, `cosmic fix <paths>` mends at least one error for you", 1, true) ~= nil, mended.out .. mended.err)
+  end
   local wrong = tool_fixture.cosmic(root, { "check", "wrong.tl" })
-  assert(wrong.code == 1 and wrong.err:find("mends for you", 1, true) == nil, wrong.out .. wrong.err)
+  assert(wrong.code == 1 and wrong.err:find("error for you", 1, true) == nil, wrong.out .. wrong.err)
 end
 
 --- A file that requires a module beside it is checked in its tree, and so is every file once the tree was built.
