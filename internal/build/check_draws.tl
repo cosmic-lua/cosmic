@@ -1,12 +1,11 @@
---- The programs the checker's fuzz properties draw ([`lang.check_flow_fuzz_test`], [`lang.check_total_fuzz_test`]; adapted to
---- the grammar by [`lang.check_drawn`]). They are programs of the fork's Teal, which the
---- fork's checker drew first; the properties hold what the checker does with them.
+--- The programs the checker's fuzz properties draw ([`lang.check_flow_fuzz_test`], [`lang.check_total_fuzz_test`]); the
+--- properties hold what the checker does with them.
 local Fuzz = require("cosmic.fuzz")
 
 --- What the program at a point of the draw can name: the locals of type
---- `integer | nil` (`ints`), of type `R | nil` (`recs`), the functions
+--- `integer?` (`ints`), of type `R?` (`recs`), the functions
 --- that take nothing and write fields (`procs`), and those that take an
---- `integer | nil` and return an `integer` (`funs`). `focus` lists the
+--- `integer?` and return an `integer` (`funs`). `focus` lists the
 --- places a guard around the point says are not nil, `rfocus` the same
 --- for `recs`: a bias towards uses that the checker must decide, not a
 --- claim that they are accepted.
@@ -20,11 +19,12 @@ local record Vis
   --- The locals of `ints` declared outside the function being drawn, which
   --- it may read and not assign.
   mut outer: {string}
-  --- The globals declared of type `integer | nil` (`G`, in a program
+  --- The globals declared of type `integer?` (`G`, in a program
   --- that draws shapes), which any function may assign.
   mut globals: {string}
   mut in_loop: boolean
-  mut cont: string?
+  --- Whether a `continue` may be drawn: in the body of some loops.
+  mut continues: boolean
   mut ret: string
 end
 
@@ -37,16 +37,10 @@ local record Gen
   --- A program of this kind never uses a place its guards do not name, nor
   --- clears one it tests, so most are accepted and exercise the constructs.
   mut calm: boolean
-  --- A loop that has a label takes a `goto` to it first.
-  mut want_goto: boolean
-  --- The labels a `goto` has been drawn for: a label nothing continues to
-  --- is refused, so one is written only for them.
-  jumped: mut {string:boolean}
+  --- A loop that may continue draws a `continue` first.
+  mut want_continue: boolean
   --- Depth of the function bodies the draw is inside.
   mut fn: integer
-  --- Whether the program holds a function that assigns a local declared
-  --- outside it, which the checker must refuse.
-  mut captures: boolean
   --- A program of this kind declares a global, metamethods and closers
   --- that write, and draws the shapes of `shape` beside the statements
   --- of any other: narrowing tests of strings, new bindings of a name whose
@@ -80,25 +74,25 @@ local FIELDS <const>: {string} = { "r.a", "r.b", "s.a", "s.b" }
 local function header(seed: integer): string
   return table.concat({
     "local record R",
-    "  a: integer | nil",
-    "  b: integer | nil",
-    "  n: integer",
+    "  mut a: integer?",
+    "  mut b: integer?",
+    "  mut n: integer",
     "end",
-    "local r: R = { a = 1, n = 0 }",
-    "local s: R = { b = 2, n = 0 }",
+    "local r: R = { a = 1, b = nil, n = 0 }",
+    "local s: R = { a = nil, b = 2, n = 0 }",
     "local record State",
-    "  count: integer",
-    "  sink: integer",
+    "  mut count: integer",
+    "  mut sink: integer",
     "end",
     "local st: State = { count = " .. tostring(seed) .. ", sink = 0 }",
     "local nums: {integer} = { 1, 2, 3 }",
-    "local opts: {integer | nil} = { 1, 2, 3 }",
-    "local function maybe(): integer | nil",
+    "local opts: {integer} = { 1, 2, 3 }",
+    "local function maybe(): integer?",
     "  st.count = st.count + 1",
     "  if st.count % 3 == 0 then return nil end",
     "  return st.count",
     "end",
-    "local function pick(): R | nil",
+    "local function pick(): R?",
     "  st.count = st.count + 1",
     "  if st.count % 3 == 0 then return nil end",
     "  if st.count % 2 == 0 then return r end",
@@ -108,7 +102,7 @@ local function header(seed: integer): string
     "  t.a = nil",
     "  t.b = nil",
     "end",
-    "local function id(v: integer | nil): integer | nil",
+    "local function id(v: integer?): integer?",
     "  return v",
     "end",
     "",
@@ -135,7 +129,7 @@ local function nest(v: Vis): Vis
   return {
     ints = dup(v.ints), recs = dup(v.recs), procs = dup(v.procs), funs = dup(v.funs),
     focus = dup(v.focus), rfocus = dup(v.rfocus), outer = dup(v.outer), globals = v.globals,
-    in_loop = v.in_loop, cont = v.cont, ret = v.ret,
+    in_loop = v.in_loop, continues = v.continues, ret = v.ret,
   }
 end
 
@@ -170,7 +164,7 @@ local function shared(v: Vis): {string}
   return out
 end
 
---- A place of type `integer | nil`, biased to those a guard names.
+--- A place of type `integer?`, biased to those a guard names.
 local function place(g: Gen, v: Vis): string
   if #v.focus > 0 and g.src:int(0, 2) > 0 then
     return Fuzz.pick(g.src, v.focus)
@@ -206,7 +200,7 @@ local function opt_expr(g: Gen, v: Vis): string
   return "(" .. place(g, v) .. " or nil)"
 end
 
---- An expression of type `integer | nil`, whichever its form: a local
+--- An expression of type `integer?`, whichever its form: a local
 --- declared from it without a type has that type, where `nil` or a literal
 --- would give one that nil is assignable to by the language's own rule.
 local function typed_expr(g: Gen, v: Vis): string
@@ -355,37 +349,26 @@ local function block(g: Gen, v: Vis, depth: integer, max: integer, facts?: Cond,
   g.depth = g.depth - 1
 end
 
---- A `goto` to `label`, the label that ends the body of the loop around it.
-local function jump(g: Gen, label: string): string
-  g.jumped[label] = true
-  return "goto " .. label
-end
-
---- A loop body: the statements, then the label a `goto` skips to, when one
---- was drawn.
-local function loop_body(g: Gen, v: Vis, depth: integer, label: string?, facts?: Cond)
+--- A loop body: a jump out of it or on to its next turn, where one is drawn, then the
+--- statements, which may hold a `continue` where `continues`.
+local function loop_body(g: Gen, v: Vis, depth: integer, continues: boolean, facts?: Cond)
   local inner = nest(v)
   inner.in_loop = true
-  inner.cont = label
+  inner.continues = continues
   -- A test made before the loop may be undone by the body, where the loop
   -- comes round: only the loop's own test is carried in.
   inner.focus = {}
   inner.rfocus = {}
   if facts then learn(inner, facts.yes, facts.ryes) end
   g.depth = g.depth + 1
-  if g.want_goto or g.src:int(0, 1) == 0 then
+  if g.want_continue or g.src:int(0, 1) == 0 then
     local c = cond(g, inner, 1)
-    add(g, "if " .. c.text .. " then " .. (if label ~= nil and (g.want_goto or g.src:int(0, 1) == 0) then jump(g, label) else "break" end) .. " end")
+    add(g, "if " .. c.text .. " then " .. (if continues and (g.want_continue or g.src:int(0, 1) == 0) then "continue" else "break" end) .. " end")
   end
   local n = 0
   while g.fuel > 0 and Fuzz.more(g.src, n, 4) do
     n = n + 1
     stmt(g, inner, depth)
-  end
-  if label ~= nil and g.jumped[label] == true then
-    g.depth = g.depth - 1
-    add(g, "::" .. label .. "::")
-    g.depth = g.depth + 1
   end
   g.depth = g.depth - 1
 end
@@ -415,14 +398,14 @@ local function proc(g: Gen, outside: Vis)
   outside.procs[#outside.procs + 1] = name
 end
 
---- A function of an `integer | nil` parameter, whose body is drawn like
+--- A function of an `integer?` parameter, whose body is drawn like
 --- the program's and which calls only what was declared before it.
 local function fun(g: Gen, v: Vis, depth: integer)
   local name, param = fresh(g, "f"), fresh(g, "x")
-  add(g, "local function " .. name .. "(" .. param .. ": integer | nil): integer")
+  add(g, "local function " .. name .. "(" .. param .. ": integer?): integer")
   local inner = nest(v)
   inner.in_loop = false
-  inner.cont = nil
+  inner.continues = false
   inner.ret = "return st.sink"
   inner.outer = dup(v.ints)
   inner.ints[#inner.ints + 1] = param
@@ -467,27 +450,27 @@ local function declare(g: Gen, v: Vis)
     if #tested > 0 and g.src:int(0, 2) > 0 then p = Fuzz.pick(g.src, tested) end
     -- Typed: untyped, a copy of a narrowed local is `integer`, which a later
     -- nil is assigned to by the language's own rule.
-    add(g, "local " .. p .. ": integer | nil = " .. p)
+    add(g, "local " .. p .. ": integer? = " .. p)
     return
   end
   if k == 0 then
-    add(g, "local " .. name .. ": integer | nil")
+    add(g, "local " .. name .. ": integer?")
   elseif k == 1 then
     -- Two names, each with its type: the list is positional, so one type
     -- would leave the second name the type of its value.
     local other = fresh(g, "x")
-    add(g, "local " .. name .. ", " .. other .. ": integer | nil, integer | nil = " .. opt_expr(g, v) .. ", " .. opt_expr(g, v))
+    add(g, "local " .. name .. ", " .. other .. ": integer?, integer? = " .. opt_expr(g, v) .. ", " .. opt_expr(g, v))
     v.ints[#v.ints + 1] = other
   elseif k == 2 then
     -- A type for the first name only: refused, and once raised.
-    add(g, "local " .. name .. ": integer | nil, " .. fresh(g, "y") .. " = " .. opt_expr(g, v) .. ", 2")
+    add(g, "local " .. name .. ": integer?, " .. fresh(g, "y") .. " = " .. opt_expr(g, v) .. ", 2")
     return
   elseif k == 3 then
     local other = fresh(g, "x")
     add(g, "local " .. name .. ", " .. other .. " = " .. typed_expr(g, v) .. ", " .. typed_expr(g, v))
     v.ints[#v.ints + 1] = other
   else
-    add(g, "local " .. name .. ": integer | nil = " .. opt_expr(g, v))
+    add(g, "local " .. name .. ": integer? = " .. opt_expr(g, v))
   end
   v.ints[#v.ints + 1] = name
 end
@@ -548,11 +531,10 @@ local function early_exit(g: Gen, v: Vis)
   local c = cond(g, v, 1)
   local how = g.src:int(0, 3)
   local leave: string
-  local cont = v.cont
   if how == 0 and v.in_loop then
     leave = "break"
-  elseif how == 1 and cont ~= nil then
-    leave = jump(g, cont)
+  elseif how == 1 and v.continues then
+    leave = "continue"
   else
     leave = v.ret
   end
@@ -562,13 +544,10 @@ end
 
 --- What a function made to clear `p` writes: `p` itself when it is a field, and
 --- else, a local being no function's to assign, either a field or, drawn
---- only to be refused (`g.captures`), the local.
+--- only to be refused, the local.
 local function cleared(g: Gen, v: Vis, p: string): string
   if p:find(".", 1, true) ~= nil or has(v.globals, p) then return p end
-  if g.src:int(0, 1) == 0 then
-    g.captures = true
-    return p
-  end
+  if g.src:int(0, 1) == 0 then return p end
   return Fuzz.pick(g.src, shared(v))
 end
 
@@ -663,7 +642,7 @@ local function drop_plan(g: Gen, v: Vis, p: string, hoist: boolean): Plan
     elseif k == 7 and hoist then
       -- A local of the name hides the global where a function sets it.
       pre = { "local function " .. name .. "() " .. p .. " = nil end" }
-      body = { "do", "  local " .. p .. ": integer | nil = 1", "  local _ = " .. p, "  " .. name .. "()", "end" }
+      body = { "do", "  local " .. p .. ": integer? = 1", "  local _ = " .. p, "  " .. name .. "()", "end" }
     elseif k == 8 then
       body = close_lines(g, "g")
     elseif k == 9 then
@@ -816,13 +795,12 @@ local function assert_stmt(g: Gen, v: Vis)
   learn(v, c.yes, c.ryes)
 end
 
-local function loop(g: Gen, v: Vis, depth: integer, kind?: integer, labelled?: boolean)
+local function loop(g: Gen, v: Vis, depth: integer, kind?: integer, continued?: boolean)
   local k = kind or g.src:int(0, 6)
   if k == 5 then k = 1 end
   if k == 6 then k = 2 end
   local i = fresh(g, "i")
-  local label: string? = nil
-  if labelled == true or g.src:int(0, 2) > 0 then label = fresh(g, "next") end
+  local continues = continued == true or g.src:int(0, 2) > 0
   if k == 0 then
     local c = cond(g, v, 1)
     add(g, "local " .. i .. " = 0")
@@ -830,7 +808,7 @@ local function loop(g: Gen, v: Vis, depth: integer, kind?: integer, labelled?: b
     g.depth = g.depth + 1
     add(g, i .. " = " .. i .. " + 1")
     g.depth = g.depth - 1
-    loop_body(g, v, depth - 1, label, c)
+    loop_body(g, v, depth - 1, continues, c)
     add(g, "end")
   elseif k == 1 then
     local c = cond(g, v, 1)
@@ -839,9 +817,9 @@ local function loop(g: Gen, v: Vis, depth: integer, kind?: integer, labelled?: b
     g.depth = g.depth + 1
     add(g, i .. " = " .. i .. " + 1")
     g.depth = g.depth - 1
-    -- A `goto` to a label before `until` would jump into the scope of the
-    -- locals the condition can see.
-    loop_body(g, v, depth - 1, nil)
+    -- A `continue` would jump into the scope of the locals the condition of
+    -- `until` can see.
+    loop_body(g, v, depth - 1, false)
     add(g, "until " .. i .. " >= 3 or " .. c.text)
   elseif k == 2 then
     add(g, "for " .. i .. " = " .. Fuzz.pick(g.src, { "1, 3", "3, 1, -1", "1, 2", "0, 3, 2" }) .. " do")
@@ -849,24 +827,24 @@ local function loop(g: Gen, v: Vis, depth: integer, kind?: integer, labelled?: b
     local loopvar = fresh(g, "x")
     -- Not the index itself: nil is assignable to its type, `integer`, so a use after
     -- that write is no fault of the narrowing.
-    add(g, "  local " .. loopvar .. ": integer | nil = " .. i)
+    add(g, "  local " .. loopvar .. ": integer? = " .. i)
     inner.ints[#inner.ints + 1] = loopvar
-    loop_body(g, inner, depth - 1, label)
+    loop_body(g, inner, depth - 1, continues)
     add(g, "end")
   else
     local value = fresh(g, "x")
     local inner = nest(v)
     if k == 3 then
-      -- Elements of type `integer`: a copy typed `integer | nil` is the place, since nil is
+      -- Elements of type `integer`: a copy typed `integer?` is the place, since nil is
       -- assignable to `integer` and a use after that is no fault of the checker's.
       local element = fresh(g, "e")
       add(g, "for _, " .. element .. " in ipairs(nums) do")
-      add(g, "  local " .. value .. ": integer | nil = " .. element)
+      add(g, "  local " .. value .. ": integer? = " .. element)
     else
       add(g, "for _, " .. value .. " in ipairs(opts) do")
     end
     inner.ints[#inner.ints + 1] = value
-    loop_body(g, inner, depth - 1, label)
+    loop_body(g, inner, depth - 1, continues)
     add(g, "end")
   end
 end
@@ -879,12 +857,12 @@ end
 local function str_nest(g: Gen)
   local a, b = "\"'\"", "\"!\""
   local var = fresh(g, "c")
-  add(g, "local " .. var .. ": string | nil = " .. Fuzz.pick(g.src, { a, a, a, a, "mstr()", b }))
+  add(g, "local " .. var .. ": string? = " .. Fuzz.pick(g.src, { a, a, a, a, "mstr()", b }))
   if g.src:int(0, 3) == 0 then
     local copy = fresh(g, "c")
     -- Typed: a copy of a local the declaration narrowed has the type it was
     -- narrowed to, which nil is assignable to by the language's own rule.
-    add(g, "local " .. copy .. ": string | nil = " .. var)
+    add(g, "local " .. copy .. ": string? = " .. var)
     var = copy
   end
   if g.src:int(0, 1) == 0 then
@@ -1088,7 +1066,7 @@ local function shadow_global(g: Gen)
   add(g, "if G then")
   add(g, "  do")
   -- Not from a call, which drops what is known of the global as it is.
-  add(g, "    local G: integer | nil = " .. Fuzz.pick(g.src, { "1", "2", "nil" }))
+  add(g, "    local G: integer? = " .. Fuzz.pick(g.src, { "1", "2", "nil" }))
   add(g, "    local _ = G")
   if set <= 1 then
     add(g, "    " .. name .. "()")
@@ -1163,7 +1141,7 @@ stmt = function(g: Gen, v: Vis, depth: integer)
   if k <= 19 and depth > 0 then return loop(g, v, depth) end
   if k == 20 then
     local name = fresh(g, "o")
-    add(g, "local " .. name .. ": R | nil = pick()")
+    add(g, "local " .. name .. ": R? = pick()")
     v.recs[#v.recs + 1] = name
     return
   end
@@ -1174,19 +1152,14 @@ stmt = function(g: Gen, v: Vis, depth: integer)
   if k == 25 and #v.funs > 0 then
     return add(g, "st.sink = st.sink + " .. Fuzz.pick(g.src, v.funs) .. "(" .. place(g, v) .. ")")
   end
-  local cont = v.cont
-  if k >= 26 and cont ~= nil then
-    return add(g, "if " .. cond(g, v, 1).text .. " then " .. jump(g, cont) .. " end")
+  if k >= 26 and v.continues then
+    return add(g, "if " .. cond(g, v, 1).text .. " then continue end")
   end
   if k >= 26 and v.in_loop then
     return add(g, "if " .. cond(g, v, 1).text .. " then break end")
   end
   return add(g, "st.sink = st.sink + " .. int_expr(g, v))
 end
-
---- The line that ends a program holding a function that assigns a local
---- declared outside it, which the checker must refuse as such.
-local CAPTURES_MARK <const> = "-- captures\n"
 
 --- What a program that draws shapes begins with: a global `G`, a function
 --- that returns a string or nil, a record whose metamethods each write a
@@ -1199,8 +1172,8 @@ local function prologue(g: Gen)
   local function emit(text: string)
     lines[#lines + 1] = text
   end
-  emit("global G: integer | nil = maybe()")
-  emit("local function mstr(): string | nil")
+  emit("global G: integer? = maybe()")
+  emit("local function mstr(): string?")
   emit("  st.count = st.count + 1")
   emit("  if st.count % 3 == 0 then return nil end")
   emit("  if st.count % 2 == 0 then return \"'\" end")
@@ -1213,12 +1186,12 @@ local function prologue(g: Gen)
   emit("local keyed: {K:integer} = { [\"'\"] = 1, [\"!\"] = 2 }")
   emit("local record M")
   emit("  v: integer")
-  emit("  metamethod __add: function(M, M): M")
-  emit("  metamethod __index: function(M, string): integer")
-  emit("  metamethod __newindex: function(M, string, integer)")
-  emit("  metamethod __len: function(M): integer")
-  emit("  metamethod __eq: function(M, M): boolean")
-  emit("  metamethod __concat: function(M, M): string")
+  emit("  __add: function(M, M): M")
+  emit("  __index: function(M, string): integer")
+  emit("  __newindex: function(M, string, integer)")
+  emit("  __len: function(M): integer")
+  emit("  __eq: function(M, M): boolean")
+  emit("  __concat: function(M, M): string")
   emit("end")
   emit("local mmt = {")
   emit("  __add = function(a: M, _b: M): M " .. writes() .. " return a end,")
@@ -1232,7 +1205,7 @@ local function prologue(g: Gen)
   emit("local mm2: M = setmetatable({ v = 2 } as M, mmt)")
   emit("local record Closer")
   emit("  fire: function()")
-  emit("  metamethod __close: function(Closer)")
+  emit("  __close: function(Closer)")
   emit("end")
   emit("local close_mt = { __close = function(c: Closer) c.fire() end } as metatable<Closer>")
   emit("local function closer(f: function()): Closer")
@@ -1243,10 +1216,11 @@ local function prologue(g: Gen)
   emit("local clo_g = closer(function() G = nil end)")
 end
 
---- A well-formed program: the header, statements, and `return sink`.
+--- A well-formed program: the header, and a call of a function of the
+--- statements drawn, which returns `st.sink`.
 local function gen_program(src: Fuzz.Source): string
-  local g: Gen = { src = src, lines = {}, id = 0, fuel = 45, depth = 0, calm = src:int(0, 3) == 0, want_goto = false,
-    jumped = {}, fn = 0, captures = false, shapes = false, budget = 0, drawn = 0 }
+  local g: Gen = { src = src, lines = {}, id = 0, fuel = 45, depth = 0, calm = src:int(0, 3) == 0, want_continue = false,
+    fn = 0, shapes = false, budget = 0, drawn = 0 }
   g.shapes = src:int(0, 3) == 0
   -- The other statements of a program with shapes are mostly calm, so that
   -- a shape the checker takes is not hidden by a refusal elsewhere.
@@ -1254,7 +1228,7 @@ local function gen_program(src: Fuzz.Source): string
   g.budget = src:int(1, 3)
   local text = header(src:int(0, 2))
   local v: Vis = { ints = {}, recs = {}, procs = {}, funs = {}, focus = {}, rfocus = {}, outer = {}, globals = {},
-    in_loop = false, cont = nil, ret = "return st.sink" }
+    in_loop = false, continues = false, ret = "return st.sink" }
   if g.shapes then
     prologue(g)
     v.globals = { "G" }
@@ -1262,7 +1236,7 @@ local function gen_program(src: Fuzz.Source): string
   -- Two locals to begin with, so that the draws have places to test.
   for _ = 1, 2 do
     local name = fresh(g, "x")
-    add(g, "local " .. name .. ": integer | nil = " .. opt_expr(g, v))
+    add(g, "local " .. name .. ": integer? = " .. opt_expr(g, v))
     v.ints[#v.ints + 1] = name
   end
   local n = 0
@@ -1279,9 +1253,9 @@ local function gen_program(src: Fuzz.Source): string
     -- a chain with an `elseif`, a loop, a guard that leaves.
     g.fuel = 20
     if_chain(g, v, 2, 1)
-    g.want_goto = true
+    g.want_continue = true
     loop(g, v, 2, 0, true)
-    g.want_goto = false
+    g.want_continue = false
     loop(g, v, 2, 2)
     loop(g, v, 2, 1)
     loop(g, v, 2, 3)
@@ -1296,7 +1270,7 @@ local function gen_program(src: Fuzz.Source): string
     local i = fresh(g, "i")
     local inner = nest(v)
     inner.in_loop = true
-    inner.cont = nil
+    inner.continues = false
     inner.focus = {}
     inner.rfocus = {}
     add(g, "for " .. i .. " = 1, 3 do")
@@ -1311,7 +1285,7 @@ local function gen_program(src: Fuzz.Source): string
     add(g, "end")
   end
   g.lines[#g.lines + 1] = "return st.sink"
-  return text .. table.concat(g.lines, "\n") .. "\n" .. (if g.captures then CAPTURES_MARK else "" end)
+  return text .. "local function main(): integer\n" .. table.concat(g.lines, "\n") .. "\nend\nlocal _ = main()\n"
 end
 
 --- A program, one in three edited at random bytes.
@@ -1324,9 +1298,6 @@ local function gen_any(src: Fuzz.Source): string
 end
 
 local record programs
-  --- The line that ends a program holding a function that assigns a local
-  --- declared outside it, which the checker must refuse as such.
-  mut captures_mark: string
   --- A well-formed program: the generator of the soundness property.
   mut well_formed: function(Fuzz.Source): string
   --- A well-formed program, one in three edited at random bytes: the
@@ -1334,7 +1305,6 @@ local record programs
   mut any: function(Fuzz.Source): string
 end
 
-programs.captures_mark = CAPTURES_MARK
 programs.well_formed = gen_program
 programs.any = gen_any
 
