@@ -45,7 +45,7 @@
 --- a record, class or interface from one; it is narrowed by `x ~= nil`, `x == nil` and the truthiness of an optional,
 --- `v is T`, `type(v) == "..."`, a tag compared with a literal (`v.kind == "a"`), a call of a function declared `v is T`,
 --- `not`, `and` and `or` of these, `assert(c)` and a call of a function declared `asserts v is T`, and by a branch
---- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). an `if` meets
+--- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). An `if` meets
 --- the ends of its arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
 --- a function declared `(T) | (nil, E)`) are tied, and a test of one (`ok`, `not ok`, `ok == true`, `ok == nil`) narrows the
 --- others to the lists it leaves until a local of the statement is assigned ([`Context.Tie`]); a loop is walked to a fixed point, its head

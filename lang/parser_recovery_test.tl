@@ -157,7 +157,13 @@ local function test_a_match_is_refused_once_and_skipped()
   local parsed = parse(source)
   assert(codes(parsed) == "match_statement", codes(parsed))
   assert(#parsed.chunk.body.stats == 2 and stat_at(parsed, 2).kind == "Local", tree(parsed))
-  assert(codes(parse("match v do")) == "match_statement")
+  for _, old in ipairs({ "match #\"abc\" do | 3 then f() end", "match f(1,\n  2) do\n| A a then g(a)\nend", "match (f()) do | _ then g() end",
+      "match v do\n| A then local record R\n  end: integer\nend\n| B then local f: function(integer): integer = g\n  print(v.end)\nend",
+      "match v do\n| A then local h = function() return { end = 1 } end\nend" }) do
+    local one = parse(old .. "\nlocal a: = 1")
+    assert(codes(one) == "match_statement expected_type", codes(one) .. " for " .. old)
+  end
+  clean("match(x) do f() end\nmatch(x)\ndo f() end")
   clean("local match = 1\nmatch = 2\nmatch(a, b)\nlocal function f(match) return match end")
 end
 

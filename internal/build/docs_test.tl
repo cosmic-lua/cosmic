@@ -171,7 +171,7 @@ local function test_looks_up_a_symbol_as_declared(dir: string)
 end
 
 --- A function a module exports under another name than its local one (a
---- local cannot be called `match`) is documented on the record's field,
+--- local cannot be called `goto`) is documented on the record's field,
 --- which is the name a caller looks up.
 local function test_a_function_exported_under_another_name_is_documented_on_its_field(dir: string)
   local db = built(dir, { ["lib/ast/found.tl"] = source(

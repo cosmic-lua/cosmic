@@ -2880,16 +2880,21 @@ local function named_as_a_variable(): boolean
     (nxt == "(" and S.ys[S.pos + 1] == S.ys[S.pos]))
 end
 
---- Whether the current token begins `match v do`, a statement of an older grammar: the name `match`, a name, and a `do`
---- further on their line.
+--- Whether the current token begins `match v do | ...`, a statement of an older grammar: a `|` begins no statement, so no
+--- program that uses `match` as a name has a `do` with one after it there.
 local function at_match(): boolean
-  if S.text ~= "match" or peek_kind(1) ~= "identifier" then
+  if S.text ~= "match" then
     return false
   end
-  local i = S.pos + 1
-  while S.ys[i] == S.ys[S.pos] do
-    if S.texts[i] == "do" then
-      return true
+  local i, open = S.pos + 1, 0
+  while S.kinds[i] ~= nil and S.kinds[i] ~= "$EOF$" and (open > 0 or same_line(i)) do
+    local t = S.texts[i]
+    if t == "(" or t == "{" or t == "[" then
+      open = open + 1
+    elseif t == ")" or t == "}" or t == "]" then
+      open = open - 1
+    elseif t == "do" and open == 0 then
+      return S.texts[i + 1] == "|"
     end
     i = i + 1
   end
@@ -2902,8 +2907,11 @@ local function refuse_match(): Ast.Stat
   report("match_statement", first, "`match` is not in the grammar")
   local open = 0
   while S.kind ~= "$EOF$" do
-    local t = S.text
-    if t == "do" or t == "if" or t == "function" then
+    local t, before, after = S.text, S.texts[S.pos - 1], peek_text(1)
+    if before == "." or (before == ":" and t ~= "function") or after == ":" or after == "=" then
+      -- The name of a field.
+    elseif t == "do" or t == "if" or (t == "function" and before ~= ":") or
+        (DECL_WORD[t] == true and t ~= "type" and peek_kind(1) == "identifier") then
       open = open + 1
     elseif t == "end" then
       open = open - 1
