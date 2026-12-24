@@ -929,7 +929,9 @@ function around it, is a [`cosmic.defer`]:
 ## a method with type parameters of its own
 
 A method of a class may take type parameters, written after its name as a function's are. Each call solves them from
-its arguments, and a class's own parameters stay in scope. An interface's generic function field, such as
+its arguments, and a class's own parameters stay in scope. A function written in the call gives what its return list
+says, also where it leaves its own parameters untyped: `map({ 1, 2 }, function(x): string return tostring(x) end)` is a
+`{string}`. An interface's generic function field, such as
 `get: function<T>(Store, Key<T>): T?`, is met by a generic method of the same type.
 
 ```text

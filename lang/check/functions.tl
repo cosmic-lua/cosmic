@@ -31,7 +31,7 @@ end
 local rtype_base = Functions.rtype_base
 
 --- The return alternatives a written return list stands for, from the types the lowering gave its items.
-local function alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
+function Functions.alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
   local alts: mut {Alt} = {}
   for l, list in ipairs(rets.lists) do
     local alt: Alt = { items = {} }
@@ -56,6 +56,7 @@ local function alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
   end
   return alts
 end
+local alts_of_rets = Functions.alts_of_rets
 
 --- The one function type of `expected`, or nil: the type itself, or the function of an optional.
 local function expected_function(ctx: Ctx, expected: Type?): Fn?
