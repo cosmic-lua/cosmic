@@ -694,7 +694,7 @@
           name: "keep only this run's compiles and parses",
           id: "compiles-trim",
           if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
-          run: "cosmic-ci compiles-trim \"${{ steps.setup.outputs.since }}\" \"${{ runner.temp }}/compiles-restored.db\"",
+          run: "cosmic-ci compiles-trim \"${{ steps.setup.outputs.since }}\"",
         },
         # A run that failed keeps what it restored too (`whole`). Else cut
         # to the rows this run used, named by their digest, for the save.

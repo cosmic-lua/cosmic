@@ -4,16 +4,13 @@
 --- `digest=<hex>` in $GITHUB_OUTPUT is a SHA-256 of the retained rows,
 --- every column but `used_ns`, which each run stamps again. A save's key is
 --- the cache's prefix and that digest, so a run that kept only rows already
---- saved names that entry's key again and saves nothing new. `fresh=<n>` is
---- how many retained compiles a copy of what the leg restored lacks. Unknown
---- tables and unreadable caches are retained and reported.
+--- saved names that entry's key again and saves nothing new. Unknown tables
+--- and unreadable caches are retained and reported.
 local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")
-local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")
 local StepEnv = require("ci.step_env")
 local String = require("cosmic.string")
-local Signal = require("cosmic.signal")
 local Shape = require("cosmic.shape")
 
 local record CacheTrim
@@ -26,7 +23,6 @@ local record CacheTrim
     paths: {string}
     since_ns?: integer
     whole: boolean
-    mut restored?: string
   end
   --- What a trim said: standard output and the diagnostics.
   record Said
@@ -38,18 +34,6 @@ local record CacheTrim
     mut code: integer
     mut out: string
     mut err: string
-  end
-  --- Whether cleaning a snapshot is safe.
-  enum Ownership
-    "owned"
-    "aliased"
-    "unknown"
-  end
-  --- What [`CacheTrim.snapshot_safe`] returns: `owned` where the snapshot is nobody else's,
-  --- `aliased` where it names the live cache, `unknown` where it could not be told.
-  record Snapshot
-    ownership: Ownership
-    why: string
   end
 end
 local enum State
@@ -75,7 +59,6 @@ local record Report
   version: integer
   files: {File}
   digest?: string
-  fresh?: integer
   warnings: {string}
 end
 local REPORT <const> = Shape.record_of("Report")
@@ -99,98 +82,21 @@ local function report(text: string, request: CacheTrim.Request): Report?, string
     for _, n in ipairs({ file.kept or 0, file.removed or 0, file.before_bytes or 0, file.after_bytes or 0 }) do
       if n < 0 then return nil, "cache report has a negative count" end
     end
+    -- Compiles in a format the driver does not know are never cut, so saving them would grow the cache with each run.
+    for _, name in ipairs(file.unknown_tables) do
+      if name:match("^compiled_v%d+$") ~= nil then
+        return nil, "cache holds an unknown compile format, " .. name
+      end
+    end
   end
   if value.digest ~= nil and not present then
     return nil, "cache report digests no existing file"
-  end
-  if value.fresh ~= nil and (value.digest == nil or request.family ~= "compiles" or request.restored == nil) then
-    return nil, "cache report has an unexpected fresh count"
-  end
-  local fresh = value.fresh
-  if fresh ~= nil and fresh < 0 then
-    return nil, "cache report has a negative fresh count"
   end
   local digest = value.digest
   if digest ~= nil and (#digest ~= 64 or not digest:match("^[0-9a-f]+$")) then
     return nil, "cache report has an invalid digest"
   end
   return value, ""
-end
-
---- Normalize absent names too; resolve existing parents before comparing.
-local function spelling(path: string): string?, string
-  local seams = Seams.calls()
-  local resolved, trouble = seams.fs_absolute(path)
-  if resolved ~= nil then return resolved, "" end
-  local status, why = seams.fs_status(path)
-  if status == nil then return nil, tostring(why) end
-  if status.exists then return nil, trouble end
-  local parent, parent_trouble = spelling(Fs.dirname(path))
-  if parent == nil then return nil, parent_trouble end
-  local parts: mut {string} = {}
-  for part in (parent .. "/" .. Fs.basename(path)):gmatch("[^/]+") do
-    if part == ".." then
-      table.remove(parts)
-    elseif part ~= "." then
-      parts[#parts + 1] = part
-    end
-  end
-  return "/" .. table.concat(parts, "/"), ""
-end
-
---- Snapshot cleanup must not name the live cache or any live sidecar,
---- through its spelling, a symlink or an existing hard link. An inspection
---- failure cannot establish ownership, so it retains the snapshot too.
-function CacheTrim.snapshot_safe(live: string, restored: string): CacheTrim.Snapshot
-  local seams = Seams.calls()
-  for _, left in ipairs({ "", "-wal", "-shm" }) do
-    for _, right in ipairs({ "", "-wal", "-shm" }) do
-      local a, b = live .. left, restored .. right
-      local ca, why = spelling(a)
-      if ca == nil then return { ownership = "unknown", why = why } end
-      local cb, trouble = spelling(b)
-      if cb == nil then return { ownership = "unknown", why = trouble } end
-      if ca == cb then
-        return { ownership = "aliased", why = "RESTORED aliases the live cache or its sidecars" }
-      end
-      local sa, a_trouble = Fs.stat(a)
-      if sa == nil then
-        local there, _ = seams.fs_status(a)
-        if there == nil or there.exists then
-          return { ownership = "unknown", why = tostring(a_trouble) }
-        end
-      end
-      local sb, b_trouble = Fs.stat(b)
-      if sb == nil then
-        local there, _ = seams.fs_status(b)
-        if there == nil or there.exists then
-          return { ownership = "unknown", why = tostring(b_trouble) }
-        end
-      end
-      if sa ~= nil and sb ~= nil and sa.dev == sb.dev and sa.ino == sb.ino then
-        return { ownership = "aliased", why = "RESTORED aliases the live cache or its sidecars" }
-      end
-    end
-  end
-  return { ownership = "owned", why = "" }
-end
-
-local function remove_snapshot(path: string): string
-  local failures: mut {string} = {}
-  for _, suffix in ipairs({ "", "-wal", "-shm" }) do
-    local name = path .. suffix
-    local status, trouble = Seams.calls().fs_status(name)
-    if status == nil then
-      failures[#failures + 1] = tostring(trouble)
-    elseif status.exists then
-      local ok, why = Fs.remove(name)
-      if not ok then
-        local said = tostring(why)
-        failures[#failures + 1] = said
-      end
-    end
-  end
-  return table.concat(failures, "\n")
 end
 
 local function output(env: {string:string}, values: string): string
@@ -217,11 +123,6 @@ local function invoke(request: CacheTrim.Request): Invoked
     words[#words + 1] = "--since-ns"
     words[#words + 1] = tostring(request.since_ns)
   end
-  local restored = request.restored
-  if restored ~= nil then
-    words[#words + 1] = "--restored"
-    words[#words + 1] = restored
-  end
   words[#words + 1] = "--json"
   local driver = BuildPaths.driver(words, Seams.calls().env_all())
   local result, trouble = Seams.calls().child_run(driver.argv, { timeout_ns = Child.FOREVER, env = driver.env, fds = driver.fds,
@@ -237,8 +138,10 @@ local function invoke(request: CacheTrim.Request): Invoked
   return { report = decoded, trouble = result.stderr or "" }
 end
 
---- The body of [`CacheTrim.run`] while `guard` holds the signals.
-local function trim(guard: Signal.Guard, request: CacheTrim.Request, env: {string:string}, verb: string): string, string
+--- Trims `request`'s files, and publishes save outputs only from a complete
+--- validated report. A signal ends the driver before it publishes any.
+function CacheTrim.run(request: CacheTrim.Request, env: {string:string}): CacheTrim.Said
+  local verb = request.family .. "-trim"
   local value: Report? = nil
   local trouble = ""
   if #request.paths > 0 then
@@ -249,18 +152,8 @@ local function trim(guard: Signal.Guard, request: CacheTrim.Request, env: {strin
     end)
     if ok then value, trouble = invoked.report, invoked.trouble else trouble = tostring(raised) end
   end
-  local restored = request.restored
-  if restored ~= nil then
-    local why = remove_snapshot(restored)
-    if why ~= "" then
-      value = nil
-      trouble = trouble .. "\n" .. why
-    end
-  end
-  if guard:cancelled() ~= 0 then return "", verb .. ": maintenance cancelled\n" end
   if value == nil then
-    if trouble == "" then return "", "" end
-    return "", verb .. ": " .. trouble .. "\n"
+    return { out = "", err = if trouble == "" then "" else verb .. ": " .. trouble .. "\n" end }
   end
   local lines: mut {string} = {}
   for _, file in ipairs(value.files) do
@@ -293,31 +186,9 @@ local function trim(guard: Signal.Guard, request: CacheTrim.Request, env: {strin
     values = "digest=" .. digest .. "\n"
     lines[#lines + 1] = verb .. ": digest " .. digest .. "\n"
   end
-  local fresh = value.fresh
-  if fresh ~= nil then
-    values = values .. "fresh=" .. tostring(fresh) .. "\n"
-    lines[#lines + 1] = verb .. ": " .. String.counted(fresh, "compile") .. " not in what was restored\n"
-  end
   local unsaid = output(env, values)
   if unsaid ~= "" then trouble = trouble .. verb .. ": " .. unsaid .. "\n" end
-  return table.concat(lines), trouble
-end
-
---- Cleans the owned snapshot before Child.run's signal is redelivered,
---- and publishes save outputs only from a complete validated report.
-function CacheTrim.run(request: CacheTrim.Request, env: {string:string}): CacheTrim.Said
-  local verb = request.family .. "-trim"
-  local opened, guard_trouble = Seams.calls().signal_guard()
-  if opened == nil then
-    local restored = request.restored
-    local cleanup = ""
-    if restored ~= nil then cleanup = remove_snapshot(restored) end
-    if cleanup ~= "" then cleanup = "\n" .. cleanup end
-    return { out = "", err = verb .. ": " .. guard_trouble .. cleanup .. "\n" }
-  end
-  local guard <close> = opened
-  local lines, trouble = trim(guard, request, env, verb)
-  return { out = lines, err = trouble }
+  return { out = table.concat(lines), err = trouble }
 end
 
 --- SINCE as nanoseconds, checked before multiplication can overflow.

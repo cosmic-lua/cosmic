@@ -1,4 +1,3 @@
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -199,16 +198,6 @@ local function test_a_damaged_artifact_is_not_rewritten(tmp: string)
   local bytes = Fixture.synthetic(tmp .. "/a.db", "/a")
   local ok, why = pcall(ArtifactRow.with, "T" .. bytes:sub(2), tmp .. "/b.db", nil)
   assert(not ok and tostring(why):find("do not match the digest", 1, true) ~= nil, tostring(why))
-end
-
---- What a child wrote as it ended is seen; one that ends without writing is told, and not waited for.
-local function test_a_wait_for_a_childs_file_ends_with_the_child(tmp: string)
-  for _, writes in ipairs({ true, false }) do
-    local path = tmp .. "/" .. tostring(writes)
-    local child <close> = assert(Child.start({ "/bin/sh", "-c", if writes then "echo up > " .. path else "exit 0" end },
-      { timeout_ns = Child.FOREVER }))
-    assert(Fixture.appears(path, child) == writes)
-  end
 end
 
 --- A call that exited 0 but whose settle left remains did not succeed,

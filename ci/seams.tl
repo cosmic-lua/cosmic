@@ -7,10 +7,8 @@
 local Child = require("cosmic.child")
 local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
-local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
-local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
 
 local record Seams
@@ -19,13 +17,10 @@ local record Seams
     mut child_run: function(argv: {string}, options?: Child.Options): Child.Result?, string
     mut env_all: function(): {string:string}
     mut env_get: function(name: string): string?
-    mut fs_absolute: function(path: string): string?, string
     mut fs_append: function(path: string, data: string, mode?: integer): boolean, string
-    mut fs_status: function(path: string): (Fs.Status) | (nil, Failure)
     mut fs_put: function(fd: integer, bytes: string): boolean, string
     fs_read: function(path: string): string?, string
     proc_user: function(name: string): Proc.User?, string
-    mut signal_guard: function(): Signal.Guard?, string
     sys_getuid: function(): integer
     sys_mkdtemp: function(template: string): (string) | (nil, string, integer)
     sys_pread: function(fd: integer, count: integer, offset: integer): (string) | (nil, string, integer)
@@ -44,17 +39,11 @@ local current: Seams.Calls = {
   end,
   env_all = Env.all,
   env_get = Env.get,
-  fs_absolute = function(path: string): string?, string
-    local real, why = Fs.absolute(path)
-    if real == nil then return nil, tostring(why) end
-    return real, ""
-  end,
   fs_append = function(path: string, data: string, mode?: integer): boolean, string
     local appended, why = Fs.append(path, data, mode)
     if not appended then return false, tostring(why) end
     return true, ""
   end,
-  fs_status = Fs.status,
   fs_put = function(fd: integer, data: string): boolean, string
     local wrote, why = Descriptor.put(fd, data)
     if not wrote then return false, tostring(why) end
@@ -70,11 +59,6 @@ local current: Seams.Calls = {
     local account, why = Proc.user(name)
     if account == nil then return nil, tostring(why) end
     return account, ""
-  end,
-  signal_guard = function(): Signal.Guard?, string
-    local guard, why = Signal.guard()
-    if guard == nil then return nil, tostring(why) end
-    return guard, ""
   end,
   sys_getuid = sys.getuid,
   -- Bound and given back, on both checkers: the pinned release declares one list `string?, string, integer`, this

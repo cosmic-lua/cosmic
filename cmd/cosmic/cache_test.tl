@@ -23,10 +23,8 @@ local function compiled(db: Sqlite.Handle, key: string, stamp: integer)
     { { text = key }, { integer = stamp } }))
 end
 
-local function trim(path: string, family: maintenance.Family, since?: integer,
-                    restored?: string): maintenance.Result
-  return maintenance.run({ family = family, paths = { path }, since_ns = since,
-    whole = since == nil, restored = restored })
+local function trim(path: string, family: maintenance.Family, since?: integer): maintenance.Result
+  return maintenance.run({ family = family, paths = { path }, since_ns = since, whole = since == nil })
 end
 
 local function count(path: string, name: string): integer
@@ -67,25 +65,17 @@ local function test_bridge_rows_are_trimmed_with_the_compiles(tmp: string)
   assert(file.removed == 1 and #file.unknown_tables == 0 and count(path, "bridge_v2") == 1)
 end
 
-local function test_equal_cutoff_is_kept_and_fresh_counts_only_compiles(tmp: string)
-  local path, old = tmp .. "/cache.db", tmp .. "/snapshot.db"
+local function test_equal_cutoff_is_kept(tmp: string)
+  local path = tmp .. "/cache.db"
   local db = database(path, formats.compiles)
   compiled(db, "old", 4)
   compiled(db, "equal", 5)
   compiled(db, "new", 6)
   assert(db:exec("INSERT INTO parsed_v1 VALUES ('a','s',0,'',x'','d',0,5)"))
   assert(db:close())
-  db = database(old, formats.compiles)
-  compiled(db, "equal", 1)
-  assert(db:close())
-  local result = trim(path, "compiles", 5, old)
+  local result = trim(path, "compiles", 5)
   assert(result.complete, table.concat(result.report.warnings, ";"))
   assert(support.nth(result.report.files, 1).kept == 3 and support.nth(result.report.files, 1).removed == 1)
-  assert(result.report.fresh == 1)
-  assert(count(old, "compiled_v2") == 1, "the snapshot belongs to the caller")
-  local absent = trim(path, "compiles", 5, tmp .. "/absent.db")
-  assert(absent.complete and absent.report.fresh == 2)
-  assert(not assert(Fs.status(tmp .. "/absent.db")).exists)
 end
 
 local function test_verdicts_keep_unreached_then_trim_all_supported_tables(tmp: string)
@@ -133,8 +123,6 @@ local function test_future_shapes_and_constraints_remain_whole(tmp: string)
   assert(result.complete and support.nth(result.report.files, 1).kept == 3 and support.nth(result.report.files, 1).removed == 0)
   assert(#support.nth(result.report.files, 1).unknown_tables == 3 and #support.nth(result.report.files, 1).unstamped_tables == 1)
   assert(result.report.digest ~= nil)
-  local compared = trim(path, "compiles", 5, tmp .. "/missing")
-  assert(not compared.complete and compared.report.fresh == nil and #compared.report.warnings == 1)
 end
 
 local function test_trigger_cannot_delete_unrelated_data(tmp: string)
@@ -447,7 +435,7 @@ local function test_one_failed_verdict_file_suppresses_the_aggregate_save(tmp: s
   assert(db:close())
   assert(Fs.write(broken, "unreadable active cache"))
   local result = maintenance.run({ family = "verdicts", paths = { healthy, broken }, whole = true })
-  assert(not result.complete and result.report.digest == nil and result.report.fresh == nil)
+  assert(not result.complete and result.report.digest == nil)
   assert(#result.report.files == 2 and support.nth(result.report.files, 1).state == "kept" and
       support.nth(result.report.files, 1).kept == 1 and support.nth(result.report.files, 2).state == "failed")
   assert(count(healthy, "stores_v1") == 1 and assert(Fs.read(broken)) == "unreadable active cache")
