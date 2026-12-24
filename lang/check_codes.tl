@@ -233,6 +233,9 @@ local record Codes
     argument?: Argument
     --- Set where the error has one rewrite that puts it right with the meaning kept; nil where a fix needs a choice.
     rewrite?: Rewrite
+    --- What the fix changes, where one change puts right each error of the code with this text: each write to one view
+    --- names the view's declaration.
+    cause?: string
   end
 
   --- The rule behind a code.
@@ -527,7 +530,9 @@ Codes.catalog = {
   {
     code = "or_mix", rule = "honest `or` and `and`",
     why = "`or` replaces false as well as nil, and `and` answers its left operand when that is false or nil, so " ..
-      "the operands are both booleans or the left is a `T?` for a `T` that is not a boolean nor a type parameter",
+      "the operands are both booleans or the left is a `T?` for a `T` that is not a boolean nor a type parameter. " ..
+      "The default is another `T`. It is of another type only where the variable, field, argument, item or result it " ..
+      "is written to is declared to take both, as an item of a list of bound values takes `Sqlite.NULL`",
     fix = "write the test: `if <a> == nil then <b> else <a> end`, or make both operands booleans",
   },
   {

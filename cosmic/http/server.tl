@@ -923,16 +923,6 @@ local function weakened(headers: mut {string: string | {string}})
   end
 end
 
---- A new encoder for `coding`, nil where there is none.
-local function encoder_for(coding: string): Compress.Stream?
-  if coding == "zstd" then
-    local encoder, _ = Compress.encoder("zstd")
-    return encoder
-  end
-  local encoder, _ = Compress.encoder("gzip")
-  return encoder
-end
-
 --- A 304 for a request of `accepts`, with the Vary and the weak ETag
 --- the 200 it stands for would carry (RFC 9110 section 15.4.5) where
 --- that 200 would be compressed: a coding is chosen, and the reply is
@@ -1014,15 +1004,16 @@ local function compressed(s: Serving, accepts: string?, reply: Server.Reply): Se
     length = reply.length, close = reply.close, until_gone = reply.until_gone }
   if coding == "identity" then return unchanged end
   if not body is string and s.encoding >= MOST_ENCODING then return unchanged end
-  local encoder = encoder_for(coding)
-  if encoder == nil then return unchanged end
+  local format: Compress.Format = if coding == "zstd" then "zstd" else "gzip" end
   local smaller: string | Stream.Reader
   if body is string then
-    local _freed <close> = encoder
-    local out, _ = Stream.run(encoder, body)
+    -- Whole, so zstd knows the size and takes tables that fit it.
+    local out, _ = Compress.encode(format, body)
     if out == nil or #out >= #body then return unchanged end
     smaller = out
   else
+    local encoder, _ = Compress.encoder(format)
+    if encoder == nil then return unchanged end
     local reader: EncodedReader = { s = s, encoder = encoder, encoded = Stream.transform(body, encoder),
       closed = false, skip = nil }
     s.encoding = s.encoding + 1

@@ -1193,6 +1193,17 @@ the full contract.
   its corpus, in name order, then the first `n` inputs a run draws. A
   bench uses them, so a kept failure is a bench input as well as a test.
 
+## a loss of power
+
+Code that keeps state in files is tested with a disk that loses power:
+[`internal/build/disk_fixture.tl`] records what the code changes beneath a
+directory, and writes what a disk could hold had the power gone after any
+one change. Unsynced bytes come back whole, cut, as zeros or not at all.
+[`internal/build/power_loss_test.tl`] has one `fuzz_*` property for each
+store. A new store gets one there. It checks two things: the store opens, and it
+holds each thing it said it kept. [`Fs.save`] is the call that keeps a
+file through this, and [`Fs.write`] is not.
+
 ## a change to the checker's verdicts
 
 A change to the type checker must move no verdict, or must move only the
@@ -1711,6 +1722,8 @@ Other rules:
 [`Fs.data_dir`]: ../cosmic/fs.tl
 [`Fs.mkdtemp`]: ../cosmic/fs.tl
 [`Fs.program_cache_dir`]: ../cosmic/fs.tl
+[`Fs.save`]: ../cosmic/fs.tl
+[`Fs.write`]: ../cosmic/fs.tl
 [`Fuzz.inputs`]: ../cosmic/fuzz.tl
 [`Fuzz.label`]: ../cosmic/fuzz.tl
 [`Fuzz.more`]: ../cosmic/fuzz.tl
@@ -1750,12 +1763,14 @@ Other rules:
 [`internal.build.tree_checks`]: ../internal/build/tree_checks/init.tl
 [`internal.cosmic.symbols`]: ../internal/cosmic/symbols.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
+[`internal/build/disk_fixture.tl`]: ../internal/build/disk_fixture.tl
 [`internal/build/dispatch_sites.tl`]: ../internal/build/dispatch_sites.tl
 [`internal/build/dispatched_features_test.tl`]: ../internal/build/dispatched_features_test.tl
 [`internal/build/fact_hook_tool_test.tl`]: ../internal/build/fact_hook_tool_test.tl
 [`internal/build/findings.tl`]: ../internal/build/findings.tl
 [`internal/build/fix/format_speed_test.tl`]: ../internal/build/fix/format_speed_test.tl
 [`internal/build/harness_epoch_test.tl`]: ../internal/build/harness_epoch_test.tl
+[`internal/build/power_loss_test.tl`]: ../internal/build/power_loss_test.tl
 [`internal/build/rebuild_lock_tool_test.tl`]: ../internal/build/rebuild_lock_tool_test.tl
 [`internal/build/stamp.tl`]: ../internal/build/stamp.tl
 [`internal/build/test.tl`]: ../internal/build/test.tl

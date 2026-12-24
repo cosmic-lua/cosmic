@@ -462,6 +462,9 @@ local record Types
   --- and an atom have none. The list may be the type's own: it is not changed.
   parts: function(t: Type): {Type}
 
+  --- The types that the parameters and the results of `f` name: [`Types.parts`] of it without the bounds.
+  signature: function(f: Fn): {Type}
+
   --- The declaration that lists `decl` among the declarations `supers` and what those list, or
   --- nil: `decl` itself where one of `supers` is `decl`. A declaration with no body lists
   --- nothing, so a cycle shows when its last declaration is defined. [`Store.define`] raises for
@@ -733,6 +736,36 @@ local function render(t: Type, sub: function(Type): string): string
   return table.concat(parts)
 end
 
+--- Adds the types that the parameters and the results of `f` name to `parts`, in order.
+local function add_signature(parts: mut {Type}, f: Fn)
+  for _, p in ipairs(f.params) do
+    parts[#parts + 1] = p.type
+  end
+  local rest = f.rest
+  if rest ~= nil then
+    parts[#parts + 1] = rest
+  end
+  for _, alt in ipairs(f.rets) do
+    for _, item in ipairs(alt.items) do
+      parts[#parts + 1] = item
+    end
+    local tail = alt.tail
+    if tail ~= nil then
+      parts[#parts + 1] = tail
+    end
+    local narrows = alt.narrows
+    if narrows ~= nil then
+      parts[#parts + 1] = narrows.to
+    end
+  end
+end
+
+function Types.signature(f: Fn): {Type}
+  local parts: mut {Type} = {}
+  add_signature(parts, f)
+  return parts
+end
+
 function Types.parts(t: Type): {Type}
   local parts: mut {Type} = {}
   if (t.tag == "named") then
@@ -749,26 +782,7 @@ function Types.parts(t: Type): {Type}
         parts[#parts + 1] = bound
       end
     end
-    for _, p in ipairs(t.params) do
-      parts[#parts + 1] = p.type
-    end
-    local rest = t.rest
-    if rest ~= nil then
-      parts[#parts + 1] = rest
-    end
-    for _, alt in ipairs(t.rets) do
-      for _, item in ipairs(alt.items) do
-        parts[#parts + 1] = item
-      end
-      local tail = alt.tail
-      if tail ~= nil then
-        parts[#parts + 1] = tail
-      end
-      local narrows = alt.narrows
-      if narrows ~= nil then
-        parts[#parts + 1] = narrows.to
-      end
-    end
+    add_signature(parts, t)
   end
   return parts
 end
