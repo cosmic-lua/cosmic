@@ -33,11 +33,7 @@ local function made(level: integer, methods: string | {string}, pattern: string,
   else
     plain = handler
   end
-  local limit = opts and opts.body_limit
-  if limit ~= nil and not (math.type(limit) == "integer" and limit >= 0) then
-    error(("web: the body_limit of %q is %s, not an integer from 0"):format(pattern, tostring(limit)), level)
-  end
-  return { methods = list, pattern = pattern, handler = plain, input = input, body_limit = limit,
+  return { methods = list, pattern = pattern, handler = plain, input = input, body_limit = opts and opts.body_limit,
     name = (opts and opts.name) or "", middleware = (opts and opts.middleware) or {} }
 end
 

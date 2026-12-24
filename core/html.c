@@ -8,6 +8,7 @@
 #include "bytes.h"
 #include "chars.h"
 #include "escape.h"
+#include "fail.h"
 #include "lauxlib.h"
 
 #define SAFE_HTML_TYPE "cosmic.html.SafeHtml"
@@ -451,9 +452,8 @@ static int html_url_query (lua_State *L) {
       lua_pop(L, 2);
     }
     if (!pair) {
-      lua_pushnil(L);
       lua_pushfstring(L, "html: pair %I is not two strings", (lua_Integer)i);
-      return 2;
+      return cosmic_refused_from_top(L);
     }
     lua_pop(L, 1);
   }

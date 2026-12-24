@@ -2,7 +2,7 @@
 --- with each [`Request`], its body a Reader, and writes the [`Reply`] it
 --- returns. [`Server.range`] and [`Server.none_match`] read a request's
 --- Range and If-None-Match for it, [`Server.encoding`] its Accept-Encoding,
---- and [`ServeSpec.compress`] has the server compress replies. It is apart from [`cosmic.http`], the
+--- and [`Transport.compress`] has the server compress replies. It is apart from [`cosmic.http`], the
 --- client, so a program that only fetches does not carry a server.
 ---
 ---     local Net = require("cosmic.net")
@@ -215,9 +215,42 @@ local record Server
     mut upgrade?: function(Upgraded)
   end
 
-  --- What [`Server.serve`] serves, and how. A field of the wrong shape, or
-  --- one not named here, raises, naming it.
-  record ServeSpec
+  --- What a server takes on at most; a field left nil has its default.
+  record Limits
+    --- The most connections open at once (256). At the limit, a
+    --- client that comes is served in the place of the connection
+    --- idle longest, which is closed (see [`Server.serve`]).
+    connections?: integer
+    --- The most bytes of a request's head (64 KiB), past which it
+    --- gets 431, and of the head with a chunked body's chunk
+    --- extensions and trailers, past which 413.
+    head_bytes?: integer
+    --- The most bytes of one line of a head (8 KiB), its CRLF
+    --- included, past which 431; and of a chunked body's size line or
+    --- trailer, past which 413.
+    line_bytes?: integer
+    --- The most header lines of a head (100), past which 431.
+    max_headers?: integer
+    --- The most bytes of a request's body (1 MiB); past it, 413. See
+    --- [`Server.ServeSpec.body_limit`] for a route's own.
+    body_bytes?: integer
+    --- The most requests an HTTP/2 connection has in flight at once
+    --- (100): a handler running, or its reply being sent. A stream
+    --- the client resets counts until its handler returns. Past it,
+    --- a new stream is refused (REFUSED_STREAM), which a client sends
+    --- again.
+    streams?: integer
+    --- The most connections a 101 has handed to another protocol
+    --- ([`Server.Reply.upgrade`]: WebSockets) at once: half of
+    --- `connections` by default. Such a connection is never idle, so
+    --- none closes to make room, and ordinary requests keep the rest.
+    upgrades?: integer
+  end
+
+  --- What a caller of a server sets, however the server is made:
+  --- [`Server.ServeSpec`] has these, and so does the `server` of
+  --- [`cosmic.web.ServeOptions`].
+  interface Transport
     --- Where to listen, as [`Net.ServeSpec.listeners`].
     listeners?: {Net.Address}
     --- Listeners already open, as [`Net.ServeSpec.listening`]: a
@@ -228,58 +261,8 @@ local record Server
     --- [`Net.ServeSpec.listen`]: a private socket file is
     --- `{ mode = 0x180, stale = "replace" }`.
     listen?: Net.ListenOptions
-    --- Handles one request, in the connection's task: see [`Server.serve`].
-    handle: function(Request): Reply
-    --- What a server takes on at most; a field left nil has its default.
-    record Limits
-      --- The most connections open at once (256). At the limit, a
-      --- client that comes is served in the place of the connection
-      --- idle longest, which is closed (see [`Server.serve`]).
-      connections?: integer
-      --- The most bytes of a request's head (64 KiB), past which it
-      --- gets 431, and of the head with a chunked body's chunk
-      --- extensions and trailers, past which 413.
-      head_bytes?: integer
-      --- The most bytes of one line of a head (8 KiB), its CRLF
-      --- included, past which 431; and of a chunked body's size line or
-      --- trailer, past which 413.
-      line_bytes?: integer
-      --- The most header lines of a head (100), past which 431.
-      max_headers?: integer
-      --- The most bytes of a request's body (1 MiB); past it, 413. See
-      --- [`Server.ServeSpec.body_limit`] for a route's own.
-      body_bytes?: integer
-      --- The most requests an HTTP/2 connection has in flight at once
-      --- (100): a handler running, or its reply being sent. A stream
-      --- the client resets counts until its handler returns. Past it,
-      --- a new stream is refused (REFUSED_STREAM), which a client sends
-      --- again.
-      streams?: integer
-      --- The most connections a 101 has handed to another protocol
-      --- ([`Server.Reply.upgrade`]: WebSockets) at once: half of
-      --- `connections` by default. Such a connection is never idle, so
-      --- none closes to make room, and ordinary requests keep the rest.
-      upgrades?: integer
-    end
     --- Bounds on what the server takes on; nil for every default.
     limits?: Limits
-    --- The most bytes of the body of `req`, in place of
-    --- `limits.body_bytes`, which nil keeps: so an upload route takes
-    --- more than the rest, or a form route less. Called for a request
-    --- that has a body (a Content-Length of 0 says it has none), in the
-    --- connection's task once the head is read, before the body, with
-    --- the request the handler then gets: its method, path, headers,
-    --- peer and `tls`, so a request the app refuses anyway (a host it
-    --- does not answer to, a request in the clear) keeps the server's
-    --- limit. Its body reads nothing yet: a read fails; and it must not
-    --- call [`wait_gone`]. A
-    --- Content-Length past the limit gets 413 at once, before a client
-    --- waiting with `Expect: 100-continue` sends the body, and a
-    --- chunked body 413 once past it. What it raises, or a value but
-    --- nil or an integer from 0, gets 500, and goes to `on_error`. It
-    --- must not wait: a head with a large Content-Length is held by
-    --- nothing else until it returns.
-    body_limit?: function(req: Request): integer?
     --- Serves HTTPS, presenting these certificates: see
     --- [`Net.ServeSpec.tls`]. Nil to serve in the clear. A client is
     --- served HTTP/2 where it chooses `h2` by ALPN, which it can only
@@ -344,13 +327,6 @@ local record Server
     on_ready?: function(addresses: {Net.Address}, server: Net.Server)
     --- As [`Net.ServeSpec.on_listen`].
     on_listen?: function(addresses: {Net.Address}, server: Net.Server)
-    --- As [`Net.ServeSpec.on_start`]: called once in a task of the
-    --- server's run, before any listener opens; it may wait on
-    --- [`cosmic.poll`], and a [`Failure`] it returns stops
-    --- [`Server.serve`] before it listens, which returns it.
-    on_start?: function(): (true) | (nil, Failure)
-    --- As [`Net.ServeSpec.on_end`].
-    on_end?: function()
     --- As [`Net.ServeSpec.on_stop`]: called once, as the server begins
     --- to stop, in a task of its run. The server has by then marked
     --- itself stopping (a reply in flight is sent with `Connection:
@@ -359,6 +335,42 @@ local record Server
     --- raises goes to [`Server.ServeSpec.on_error`] and the server stops
     --- all the same.
     on_stop?: function(server: Net.Server)
+  end
+
+  --- A [`Server.Transport`] on its own: what a framework that has its own
+  --- handler takes from its caller.
+  record Options is Transport
+  end
+
+  --- What [`Server.serve`] takes: a [`Server.Transport`] and these. A field
+  --- of the wrong shape, or one not named here, raises, naming it.
+  record ServeSpec is Transport
+    --- Handles one request, in the connection's task: see [`Server.serve`].
+    handle: function(Request): Reply
+    --- The most bytes of the body of `req`, in place of
+    --- `limits.body_bytes`, which nil keeps: so an upload route takes
+    --- more than the rest, or a form route less. Called for a request
+    --- that has a body (a Content-Length of 0 says it has none), in the
+    --- connection's task once the head is read, before the body, with
+    --- the request the handler then gets: its method, path, headers,
+    --- peer and `tls`, so a request the app refuses anyway (a host it
+    --- does not answer to, a request in the clear) keeps the server's
+    --- limit. Its body reads nothing yet: a read fails; and it must not
+    --- call [`wait_gone`]. A
+    --- Content-Length past the limit gets 413 at once, before a client
+    --- waiting with `Expect: 100-continue` sends the body, and a
+    --- chunked body 413 once past it. What it raises, or a value but
+    --- nil or an integer from 0, gets 500, and goes to `on_error`. It
+    --- must not wait: a head with a large Content-Length is held by
+    --- nothing else until it returns.
+    body_limit?: function(req: Request): integer?
+    --- As [`Net.ServeSpec.on_start`]: called once in a task of the
+    --- server's run, before any listener opens; it may wait on
+    --- [`cosmic.poll`], and a [`Failure`] it returns stops
+    --- [`Server.serve`] before it listens, which returns it.
+    on_start?: function(): (true) | (nil, Failure)
+    --- As [`Net.ServeSpec.on_end`].
+    on_end?: function()
     --- Given what a handler raised, with its stack, or why its reply
     --- could not be sent; nil to write each to stderr. See
     --- [`Net.ServeSpec.on_error`].

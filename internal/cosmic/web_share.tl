@@ -1,27 +1,22 @@
 --- Internal: a client's share of what a [`cosmic.web`] app holds open at
 --- once -- event streams and WebSockets, counted together against the
---- app's `max_streams` and `max_streams_per_client` -- and the key that
---- [`Web.oidc`] limits a client's logins by.
+--- app's `max_streams` and `max_streams_per_client`.
 
+local Attempts = require("cosmic.web.attempts")
 local Ip = require("internal.cosmic.ip")
 local type Types = require("cosmic.web.types")
 
 local record Share end
 
---- The key of `req`'s client for a count of what it holds: its address
---- bytes, an IPv6 address's first 8 (a /64, which one host commonly
---- holds whole), an IPv4-mapped one's 4. Nil for a client not counted:
---- none, or one on the loopback, which is this machine (a development
---- server's browser, or a proxy beside the app that `trusted_proxy` does
---- not name, whose visitors would all be one client).
+--- The key of `req`'s client for a count of what it holds:
+--- [`Attempts.client_key`]'s. Nil for a client not counted: none, or one
+--- on the loopback, which is this machine (a development server's
+--- browser, or a proxy beside the app that `trusted_proxy` does not name,
+--- whose visitors would all be one client).
 function Share.client_key(req: Types.Request): string?
   local client = req.client
-  if client == nil or Ip.loopback(client.host) then return nil end
-  local bytes = Ip.address(client.host)
-  if bytes == nil then return nil end
-  bytes = Ip.unmapped(bytes)
-  local key = string.char(table.unpack(bytes))
-  return if #key == 16 then key:sub(1, 8) else key end
+  if client == nil or Ip.loopback(client.host) or Ip.address(client.host) == nil then return nil end
+  return Attempts.client_key(req)
 end
 
 --- Why `app` holds no more open, `what` its name for them ("streams"), for

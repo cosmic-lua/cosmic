@@ -1,0 +1,8 @@
+ann: 3 visits, mean 126.7, max 200
+bob: 2 visits, mean 87.5, max 95
+cat: 1 visits, mean 300.0, max 300
+a -> ann@2026-03-01 bob@2026-03-03
+b+c -> ann@2026-03-01 ann@2026-03-02 ann@2026-03-03 bob@2026-03-03
+none -> nothing
+ann -60 +140
+bob +15

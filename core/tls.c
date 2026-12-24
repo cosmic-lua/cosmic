@@ -22,6 +22,7 @@
 #include "check.h"
 #include "crypto.h"
 #include "errnos.h"
+#include "fail.h"
 #include "guard.h"
 #include "trust.h"
 #include "lauxlib.h"
@@ -747,12 +748,9 @@ static int tls_client (lua_State *L) {
      * each connection of cosmic.http, and reading takes about 23 us a
      * root. */
     X509_STORE *store = cosmic_trust_chosen_store(roots, roots_size);
-    if (store == NULL) {
-      lua_pushnil(L);
-      lua_pushliteral(L, "tls: the roots: one is no certificate, or there "
-                         "was no memory to read them");
-      return 2;
-    }
+    if (store == NULL)
+      return cosmic_refused(L, "tls: the roots: one is no certificate, or there "
+                               "was no memory to read them");
     ERR_clear_error();
     SSL_CTX_set_cert_store(c->ctx, store);
     c->verify = true;

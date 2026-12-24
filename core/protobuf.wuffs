@@ -1,0 +1,175 @@
+// The fields of a protobuf message (protobuf.dev, "Encoding"), read one after the other for core/protobuf.c.
+// core/protobuf_wuffs.h is the C made of this file: doc/c.md says how to make it again.
+
+pub status "#a varint holds more than 64 bits"
+
+pub status "#the bytes end inside a varint"
+
+pub status "#a field number above 536870911"
+
+pub status "#a field number of 0"
+
+// The bytes end inside the 4 or 8 of a fixed number.
+pub status "#the bytes end inside a fixed number"
+
+pub status "#a length passes the end of the bytes"
+
+// Wire types 3 and 4, which nothing writes any longer.
+pub status "#a group"
+
+// Wire types 6 and 7.
+pub status "#no wire type"
+
+pub struct reader?(
+        // Where the next byte to read is.
+        f_at     : base.u64,
+        f_number : base.u32,
+        f_wire   : base.u32[..= 7],
+        f_value  : base.u64,
+        f_length : base.u64,
+)
+
+// at is where the next byte to read is, in the bytes each method is given.
+pub func reader.at() base.u64 {
+    return this.f_at
+}
+
+// number is of the field whose key was read.
+pub func reader.number() base.u32 {
+    return this.f_number
+}
+
+// wire is the wire type of the field whose key was read.
+pub func reader.wire() base.u32 {
+    return this.f_wire
+}
+
+// value is the integer read last. For a length-delimited field, it is where its first byte is.
+pub func reader.value() base.u64 {
+    return this.f_value
+}
+
+// length is how many bytes the length-delimited field read last has, and 0 for another.
+pub func reader.length() base.u64 {
+    return this.f_length
+}
+
+// varint! reads a varint, of 10 bytes at the most: the tenth has the 64th bit alone.
+pub func reader.varint!(src: roslice base.u8) base.status {
+    var at    : base.u64
+    var bits  : base.u64
+    var shift : base.u32[..= 63]
+    var c     : base.u8
+
+    at = this.f_at
+    while true {
+        if at >= args.src.length() {
+            return "#the bytes end inside a varint"
+        }
+        assert at < args.src.length() via "a < b: b > a"()
+        c = args.src[at]
+        at ~mod+= 1
+        if (shift > 56) and (c > 1) {
+            return "#a varint holds more than 64 bits"
+        }
+        bits |= ((c & 0x7F) as base.u64) ~mod<< shift
+        if (c < 0x80) or (shift > 56) {
+            break
+        }
+        shift += 7
+    }
+    this.f_at = at
+    this.f_value = bits
+    return ok
+}
+
+// fixed32! reads the 4 bytes of a little-endian integer.
+pub func reader.fixed32!(src: roslice base.u8) base.status {
+    var rest : roslice base.u8
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    if rest.length() < 4 {
+        return "#the bytes end inside a fixed number"
+    }
+    this.f_value = rest.peek_u32le() as base.u64
+    this.f_at ~mod+= 4
+    return ok
+}
+
+// fixed64! reads the 8 bytes of a little-endian integer.
+pub func reader.fixed64!(src: roslice base.u8) base.status {
+    var rest : roslice base.u8
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    if rest.length() < 8 {
+        return "#the bytes end inside a fixed number"
+    }
+    this.f_value = rest.peek_u64le()
+    this.f_at ~mod+= 8
+    return ok
+}
+
+// key! reads what a field begins with, its number and its wire type.
+pub func reader.key!(src: roslice base.u8) base.status {
+    var status : base.status
+    var number : base.u64
+
+    status = this.varint!(src: args.src)
+    if not status.is_ok() {
+        return status
+    }
+    number = this.f_value >> 3
+    if number > 0x1FFF_FFFF {
+        return "#a field number above 536870911"
+    }
+    if number == 0 {
+        return "#a field number of 0"
+    }
+    this.f_number = (number & 0x1FFF_FFFF) as base.u32
+    this.f_wire = (this.f_value & 7) as base.u32
+    return ok
+}
+
+// field! reads the value of the field whose key was read.
+pub func reader.field!(src: roslice base.u8) base.status {
+    var status : base.status
+    var rest   : roslice base.u8
+    var length : base.u64
+
+    this.f_length = 0
+    if this.f_wire == 0 {
+        status = this.varint!(src: args.src)
+        return status
+    } else if this.f_wire == 1 {
+        status = this.fixed64!(src: args.src)
+        return status
+    } else if this.f_wire == 5 {
+        status = this.fixed32!(src: args.src)
+        return status
+    } else if this.f_wire == 2 {
+        status = this.varint!(src: args.src)
+        if not status.is_ok() {
+            return status
+        }
+        // The length C is given is a slice's own, so the compiler demands the check of it.
+        length = this.f_value
+        if this.f_at <= args.src.length() {
+            rest = args.src[this.f_at ..]
+        }
+        if length > rest.length() {
+            return "#a length passes the end of the bytes"
+        }
+        rest = rest[.. length]
+        this.f_length = rest.length()
+        this.f_value = this.f_at
+        this.f_at ~mod+= this.f_length
+        return ok
+    } else if this.f_wire <= 4 {
+        return "#a group"
+    }
+    return "#no wire type"
+}

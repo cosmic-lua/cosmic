@@ -6,7 +6,8 @@
  *
  * A binding outside that table whose Teal type is `(T) | (nil, Failure)`
  * returns `nil, Failure` through cosmic_failure: no errno, and no Teal
- * re-wrap of its words.
+ * re-wrap of its words. One whose Teal wrapper makes the Failure returns
+ * `nil, why` through cosmic_refused.
  */
 
 #ifndef COSMIC_FAIL_H
@@ -30,6 +31,20 @@ static inline int cosmic_fail_effect (lua_State *L, int number) {
   lua_pushstring(L, cosmic_errno_describe(number, NULL));
   lua_pushinteger(L, number);
   return 3;
+}
+
+/* nil and the message on top of the stack. */
+static inline int cosmic_refused_from_top (lua_State *L) {
+  lua_pushnil(L);
+  lua_insert(L, -2);
+  return 2;
+}
+
+/* nil and `why`, as [`cosmic_refused_from_top`]. */
+static inline int cosmic_refused (lua_State *L, const char *why) {
+  lua_pushnil(L);
+  lua_pushstring(L, why);
+  return 2;
 }
 
 static inline int cosmic_ok (lua_State *L) {
@@ -66,18 +81,14 @@ static inline int cosmic_failure_from_top (lua_State *L) {
     lua_pushliteral(L, "cosmic.failure");
     if (lua_pcall(L, 1, 1, 0) != LUA_OK || !lua_istable(L, -1)) {
       lua_pop(L, 1);
-      lua_pushnil(L);
-      lua_insert(L, -2);
-      return 2;
+      return cosmic_refused_from_top(L);
     }
   }
   lua_getfield(L, -1, "new");
   lua_remove(L, -2);
   lua_insert(L, -2);
   lua_call(L, 1, 1);
-  lua_pushnil(L);
-  lua_insert(L, -2);
-  return 2;
+  return cosmic_refused_from_top(L);
 }
 
 /* nil and a Failure of `message`, as [`cosmic_failure_from_top`]. */

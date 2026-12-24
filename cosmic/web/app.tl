@@ -145,7 +145,7 @@ local function raised_by(fn: function()): string?
   return tostring(err)
 end
 
---- An acceptor of [`ServeOptions.listening`] that notes, in `opened`, the
+--- An acceptor of `server.listening` of [`Web.serve`] that notes, in `opened`, the
 --- listener each connection it takes names: a stack's listener may wrap
 --- another (a [`cosmic.tailnet`] node's names its stack's), so its own
 --- `address` is not what a request's `raw.listener` holds.
@@ -350,13 +350,14 @@ local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " .
 --- it raises, once the server has closed. Returns true once the server has
 --- stopped cleanly, or nil and why it did not serve, or did not stop cleanly.
 function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
+  local given: Server.Options = opts.server or {}
   local sink = assert(app.spec.sink)
   local listeners: mut {Net.Address} = {}
-  for _, address in ipairs(opts.listeners or {}) do
+  for _, address in ipairs(given.listeners or {}) do
     listeners[#listeners + 1] = address
   end
-  local tls = opts.tls
-  local clear = opts.clear
+  local tls = given.tls
+  local clear = given.clear
   local handle = app.handle
   local acme = opts.acme
   if acme ~= nil then
@@ -410,11 +411,11 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   -- Web.tailnet with no node names no one at: the machine's daemon
   -- knows nothing of a stack's addresses. Kept across serves of the app.
   local listening: mut {Net.Acceptor} = {}
-  for _, acceptor in ipairs(opts.listening or {}) do
+  for _, acceptor in ipairs(given.listening or {}) do
     local noted: Noted = { address = acceptor.address, inner = acceptor, opened = app.opened }
     listening[#listening + 1] = noted
   end
-  local beyond = #(opts.listening or {}) > 0
+  local beyond = #(given.listening or {}) > 0
   for _, address in ipairs(everywhere) do
     if not machine_only(address) then beyond = true end
   end
@@ -432,7 +433,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     sink:line("debug is on and the app listens beyond the loopback: a fault shows its stack to whoever asks")
   end
   app.stopped = false
-  app.stream_limit = app.spec.max_streams or (((opts.limits or {}).connections or 256) // 2)
+  app.stream_limit = app.spec.max_streams or (((given.limits or {}).connections or 256) // 2)
   app.client_stream_limit = per_client_limit(app)
   local served: Served = { failure = nil, shutdown = nil }
   local lifespan = app.spec.lifespan
@@ -467,7 +468,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   local filed: Tailscale.Serving? = nil
   local refusal: Failure? = nil
-  local on_ready = opts.on_ready
+  local on_ready = given.on_ready
   local function ready(addresses: {Net.Address}, server: Net.Server)
     if put_up ~= nil then
       -- The daemon may pass a request on as soon as it has the
@@ -488,10 +489,10 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   local ran, raised = pcall(function()
     local ok, why = Server.serve({
-      listen = opts.listen,
-      listeners = listeners, listening = if opts.listening ~= nil then listening else nil end, clear = clear, limits = opts.limits, tls = tls, timeout_ns = opts.timeout_ns,
-      idle_ns = opts.idle_ns, head_ns = opts.head_ns, body_ns = opts.body_ns, compress = opts.compress,
-      grace_ns = opts.grace_ns or GRACE_NS, on_start = start, on_ready = ready, on_listen = opts.on_listen,
+      listen = given.listen,
+      listeners = listeners, listening = if given.listening ~= nil then listening else nil end, clear = clear, limits = given.limits, tls = tls, timeout_ns = given.timeout_ns,
+      idle_ns = given.idle_ns, head_ns = given.head_ns, body_ns = given.body_ns, compress = given.compress,
+      grace_ns = given.grace_ns or GRACE_NS, on_start = start, on_ready = ready, on_listen = given.on_listen,
       -- The lifespan's cleanup runs in the run, so what its start began
       -- there (a tailnet node's tasks) ends before the run waits for it.
       on_end = function()
@@ -529,7 +530,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
           local trouble = raised_by(close)
           if trouble ~= nil then sink:line("on_stop: " .. trouble) end
         end
-        if opts.on_stop ~= nil then opts.on_stop(server) end
+        if given.on_stop ~= nil then given.on_stop(server) end
       end,
       on_error = function(trouble: string) sink:line(trouble) end,
     })

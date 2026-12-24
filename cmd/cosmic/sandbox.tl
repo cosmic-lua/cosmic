@@ -190,6 +190,7 @@ local limits <const>: {Limit} = {
   { flag = "--file-bytes", field = "file_bytes" },
   { flag = "--cpu-seconds", field = "cpu_seconds" },
   { flag = "--processes", field = "processes" },
+  { flag = "--tmp-bytes", field = "tmp_bytes" },
 }
 
 --- The fields of a policy's `setup` the flags give.
