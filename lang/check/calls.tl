@@ -2431,7 +2431,7 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
         return Calls.generic(ctx, node, callee, first, args, recv, recv_node, expected)
       end
       local strict = refined ~= nil and library ~= nil and library.fn == "format"
-      ctx.plain_calls[node.id] = true
+      ctx.plain_calls[node.id] = Context.untrusted(ctx)
       return apply_function(ctx, node, callee, refined or first, args, recv, recv_node, nil, nil, strict)
     end
     report(ctx, "not_callable", callee_node, quoted(callee) .. " is " .. tq(ctx, first) .. ", which is not a function",

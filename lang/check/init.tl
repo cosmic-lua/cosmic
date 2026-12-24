@@ -106,6 +106,7 @@ local show = Context.show
 local subject = Context.subject
 local text_of = Context.text_of
 local tq = Context.tq
+local untrusted = Context.untrusted
 local view = Context.view
 
 local Refusals = require("lang.check.refusals")
@@ -1238,7 +1239,7 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
   -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
   -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
   -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
-  if (call.kind == "Call" or call.kind == "MethodCall") and ctx.plain_calls[call.id] ~= true then
+  if (call.kind == "Call" or call.kind == "MethodCall") and ctx.plain_calls[call.id] == nil then
     for _, given in ipairs(call.args) do
       local at = peel(given)
       local id = if at.kind == "Name" then at.binding else nil end
@@ -1274,25 +1275,11 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
   end
 end
 
---- How many errors are reported that may say a type is not what the program meant: those in the body of a function leave its
---- type as it is written.
-local function untrusted(ctx: Ctx): integer
-  return #ctx.errors - ctx.body_errors
-end
-
 --- Whether the lists the call `value` returns are what its function declares, where `reported` errors had been told before
 --- it was checked: an error in an argument (`sleep(n // 10 * 9)`) leaves a plain function's lists as they are, and no local
---- that takes them may be told a second error for it. A function named by a path of names alone (`M.f`, `o.p:m`) has its
---- type whatever the arguments are; one read from the result of another call (`make(x):get()`) may have it from an error.
+--- that takes them may be told a second error for it. One in what gave the function (`make(x):get()`) may have made its type.
 local function lists_stand(ctx: Ctx, value: Ast.Exp?, reported: integer): boolean
-  if untrusted(ctx) == reported then return true end
-  local call = if value ~= nil then peel(value) else nil end
-  if call == nil or ctx.plain_calls[call.id] ~= true then return false end
-  local at = if call.kind == "Call" then peel(call.callee) elseif call.kind == "MethodCall" then peel(call.object) else call end
-  while at.kind == "Field" do
-    at = peel(at.object)
-  end
-  return at.kind == "Name"
+  return untrusted(ctx) == reported or (value ~= nil and ctx.plain_calls[peel(value).id] == reported)
 end
 
 --- Ties the locals the assignment `s` gives the values `vals` of one call ([`tie_locals`]). Each keeps the type it is

@@ -301,7 +301,7 @@ local function held_field(ctx: Ctx, got: Type, want: Type): Types.Field?, Type
   local held: Type = want
   for _, field in ipairs(body.fields) do
     local t = field.type
-    if t.tag == "named" and t.decl == want.decl and not t.value then
+    if t.tag == "named" and t.decl == want.decl and not t.value and field.name:find("^[%a_][%w_]*$") ~= nil then
       if found ~= nil then return nil, want end
       found, held = field, Lookup.put_in(ctx, got, t)
     end

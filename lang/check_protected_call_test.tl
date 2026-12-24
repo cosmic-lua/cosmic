@@ -268,6 +268,10 @@ local function test_an_error_in_an_argument_of_a_plain_function_leaves_the_local
   refused(wait .. "local ok, why = wait(n // 10 * 9)" .. rest, "mixed_operators")
   refused(wait .. "local ok, why = wait(1)\n  ok, why = wait(n // 10 * 9)" .. rest, "mixed_operators")
   refused(wait .. "local ok, why = wait(\"a\")" .. rest, "not_assignable")
+  local waiter = "local class P\n  k: integer\n  function wait(self, n: integer): (true, nil) | (nil, string)\n" ..
+    "    if n > self.k then return nil, \"long\" end\n    return true, nil\n  end\nend\n" ..
+    "function P.new(k: integer): P\n  return { k = k }\nend\n"
+  refused(waiter .. "local ok, why = P.new(1):wait(7 // 10 * 9)\nif not ok then print(#why) end\n", "mixed_operators")
   -- The type of a method's receiver may itself come of the argument refused: its lists are not known then.
   local box = "local class Box<T>\n  v: T\n  function get(self): (true, T) | (nil, nil)\n    return true, self.v\n  end\nend\n" ..
     "function Box.new<T>(v: T, w: T): Box<T>\n  print(w)\n  return { v = v }\nend\n"
