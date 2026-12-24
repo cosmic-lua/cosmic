@@ -42,7 +42,7 @@ values.
 - `core/NAME.wuffs` is the parser: bytes in, bytes and numbers out. It
   allocates nothing.
 - `core/NAME_wuffs.h` is the C the compiler makes of it. Do not edit it.
-- `core/NAME.c` includes that header, sizes the buffers and makes the Lua
+- `core/NAME.c` ([`core/json.c`] for `jsontape`) includes that header, sizes the buffers and makes the Lua
   values. Limits, and what a failure means, stay in Teal.
 
 After an edit of a `.wuffs` file, run
@@ -123,6 +123,7 @@ file on it. [`doc/contributing.md`] lists the rest of the checks.
 [`core/fail.h`]: ../core/fail.h
 [`core/guard.h`]: ../core/guard.h
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
+[`core/json.c`]: ../core/json.c
 [`core/store.c`]: ../core/store.c
 [`core/syscalls.h`]: ../core/syscalls.h
 [`core/vendor_symbols.zig`]: ../core/vendor_symbols.zig

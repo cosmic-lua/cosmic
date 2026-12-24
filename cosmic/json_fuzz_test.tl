@@ -5,9 +5,9 @@
 --- depth limits hold exactly; and JSON Lines is total and round-trips.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 ---
---- yyjson itself is fuzzed upstream. What these reach is this tree's
---- own C in core/json.c -- the walk from yyjson's document into Lua
---- values, the encoder, its error paths -- and the Teal above it.
+--- They reach the reader (core/jsontape.wuffs), the C in core/json.c that
+--- makes Lua values of its tokens, the encoder, the error paths of each,
+--- and the Teal above them.
 
 local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
@@ -310,8 +310,8 @@ local function decode_holds(input: string): boolean, string
       end
       if once_err:match("^json: duplicate key ") then
         -- A key twice comes before whatever the text holds after it,
-        -- which may nest too deep to read.
-        if err ~= "" and not err:match("^json: JSON nests deeper ") then
+        -- which may nest too deep to read or be no JSON.
+        if err ~= "" and not err:match("^json: JSON nests deeper ") and not err:match("^json: invalid JSON at ") then
           return false, where .. ": a key twice in text that did not read: " .. err
         end
         if not once_err:match('^json: duplicate key at line %d+, column %d+ %(pointer "[^\n]*"%)$') then
@@ -559,8 +559,7 @@ local function emit(b: Built, text: string)
   b.length = b.length + #text
 end
 
---- A gap: one of JSON5's own where the text is JSON5, before a key too
---- (patch/yyjson/05-json5-key-space-minify.txt).
+--- A gap: one of JSON5's own where the text is JSON5, before a key too.
 local function gap(src: Fuzz.Source, b: Built)
   if b.json5 and src:int(0, 3) == 0 then
     emit(b, Fuzz.pick(src, JSON5_GAPS))
