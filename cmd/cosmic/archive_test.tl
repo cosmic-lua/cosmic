@@ -20,10 +20,11 @@ local sys = require("cosmic.sys")
 local archive = require("cmd.cosmic.archive")
 local support = require("internal.build.test_support_fixture")
 local ShapeFixture = require("internal.build.shape_fixture")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- The fields of [`cosmic.fs`], for a test that stands in for its functions
 --- a while.
-local fs_fields = Fs as {string:any} -- checked: cast_refused
+local fs_fields = Fs as mut {string:any} -- checked: cast_refused
 
 --- One line of `list --json`. `mtime` is a `number`, which
 --- keeps an integer and a float apart where `integer` would read 5.0 as 5.
@@ -223,10 +224,10 @@ local function test_list_spools_no_temporary_file_for_a_tar_stream_but_does_for_
   local made = 0
   local real_mkdtemp = Fs.mkdtemp
   local patched = fs_fields
-  patched.mkdtemp = function(prefix: string): (string) | (nil, Failure)
+  Untyped.put(patched, "mkdtemp", function(prefix: string): (string) | (nil, Failure)
     made = made + 1
     return real_mkdtemp(prefix)
-  end
+  end)
   local ok, err = pcall(function(): string
     for _, gzip in ipairs({ false, true }) do
       local bytes = assert(Fs.read(make_tar(tmp .. "/t.tar", SAMPLE, gzip)))
@@ -240,7 +241,7 @@ local function test_list_spools_no_temporary_file_for_a_tar_stream_but_does_for_
     assert(made == 1, "a zip needs its file")
     return ""
   end)
-  patched.mkdtemp = real_mkdtemp
+  Untyped.put(patched, "mkdtemp", real_mkdtemp)
   assert(ok, err)
 end
 
@@ -533,8 +534,8 @@ local function test_create_streams_a_large_file_into_a_zip_in_bounded_memory(tmp
   local real_open = Stream.open
   local reads = 0
   local peak = 0.0
-  local patched = Stream as {string:any} -- checked: cast_refused
-  patched.open = function(path: string): (Stream.Reader) | (nil, Failure)
+  local patched = Stream as mut {string:any} -- checked: cast_refused
+  Untyped.put(patched, "open", function(path: string): (Stream.Reader) | (nil, Failure)
     local opened, why = real_open(path)
     if opened == nil then return nil, why end
     if path:sub(-7) ~= "big.txt" then return opened end
@@ -549,9 +550,9 @@ local function test_create_streams_a_large_file_into_a_zip_in_bounded_memory(tmp
       close = function(_self: Stream.Reader): (true) | (nil, Failure) return inner:close() end,
     }
     return wrapped
-  end
+  end)
   local ok, ran = pcall(in_dir, src, { "create", tmp .. "/out.zip", "big.txt" })
-  patched.open = real_open
+  Untyped.put(patched, "open", real_open)
   assert(ok, ran)
   local made = ran as bare_fixture.Ran -- checked: cast_refused
   assert(made.code == 0 and made.err == "", made.err)
@@ -584,8 +585,8 @@ local function create_counting(src: string, out: string, extra: string): bare_fi
   local real_open = Stream.open
   local opens = 0
   local closes = 0
-  local patched = Stream as {string:any} -- checked: cast_refused
-  patched.open = function(path: string): (Stream.Reader) | (nil, Failure)
+  local patched = Stream as mut {string:any} -- checked: cast_refused
+  Untyped.put(patched, "open", function(path: string): (Stream.Reader) | (nil, Failure)
     local opened, why = real_open(path)
     if opened == nil then return nil, why end
     if path:sub(-4) ~= ".txt" then return opened end
@@ -608,9 +609,9 @@ local function create_counting(src: string, out: string, extra: string): bare_fi
       end,
     }
     return wrapped
-  end
+  end)
   local ok, ran = pcall(in_dir, src, { "create", out, "tree" })
-  patched.open = real_open
+  Untyped.put(patched, "open", real_open)
   assert(ok, ran)
   return ran as bare_fixture.Ran, opens, closes -- checked: cast_refused
 end
@@ -749,15 +750,15 @@ local function test_create_resolves_no_path_but_the_output(tmp: string)
   assert(Fs.write(src .. "/tree/sub/OUT.zip", "a third"))
   local real = Fs.absolute
   local resolved: mut {string} = {}
-  fs_fields.absolute = function(path: string): (string) | (nil, Failure)
+  Untyped.put(fs_fields, "absolute", function(path: string): (string) | (nil, Failure)
     resolved[#resolved + 1] = path
     return real(path)
-  end
+  end)
   local ran: bare_fixture.Ran?
   local ok, why = pcall(function()
     ran = in_dir(src, { "create", "--force", "out.zip", "." })
   end)
-  fs_fields.absolute = real
+  Untyped.put(fs_fields, "absolute", real)
   assert(ok, tostring(why))
   local out = assert(ran).out
   assert(out:find("\ntree/out.zip\n", 1, true) ~= nil and out:find("\nout.zip\n", 1, true) == nil, out)
@@ -870,11 +871,11 @@ local function test_a_new_directory_takes_a_file_in_one_reading(tmp: string)
   local path = make_tar(tmp .. "/n.tgz", SAMPLE, true)
   local real_list = Archive.list
   local looks = 0
-  local patched = Archive as {string:any} -- checked: cast_refused
-  patched.list = function(source: string | Archive.Reader): ({Archive.Entry}) | (nil, Failure)
+  local patched = Archive as mut {string:any} -- checked: cast_refused
+  Untyped.put(patched, "list", function(source: string | Archive.Reader): ({Archive.Entry}) | (nil, Failure)
     looks = looks + 1
     return real_list(source)
-  end
+  end)
   local ok, why = pcall(function()
     local ran = run({ "extract", path, "-C", tmp .. "/deep/new" })
     assert(ran.code == 0 and looks == 0, ran.err .. tostring(looks))
@@ -894,7 +895,7 @@ local function test_a_new_directory_takes_a_file_in_one_reading(tmp: string)
     local theirs = run({ "extract", path, "-C", tmp .. "/theirs" })
     assert(theirs.code == 0 and looks == 5, theirs.err)
   end)
-  patched.list = real_list
+  Untyped.put(patched, "list", real_list)
   assert(ok, tostring(why))
 end
 
@@ -976,15 +977,15 @@ local function counting_mkdtemp(body: function()): integer
   local made = 0
   local real = Fs.mkdtemp
   local patched = fs_fields
-  patched.mkdtemp = function(prefix: string): (string) | (nil, Failure)
+  Untyped.put(patched, "mkdtemp", function(prefix: string): (string) | (nil, Failure)
     made = made + 1
     return real(prefix)
-  end
+  end)
   local ok, err = pcall(function(): string
     body()
     return ""
   end)
-  patched.mkdtemp = real
+  Untyped.put(patched, "mkdtemp", real)
   assert(ok, err)
   return made
 end
@@ -1143,15 +1144,15 @@ local function run_moving(tmp: string, members: {Member}, dest: string, rel: str
   local real = Fs.rename
   local ran_before = false
   local result: bare_fixture.Ran?
-  fs_fields.rename = function(from: string, to: string): (true) | (nil, Failure)
+  Untyped.put(fs_fields, "rename", function(from: string, to: string): (true) | (nil, Failure)
     if to == dest .. "/" .. rel and not ran_before then
       ran_before = true
       before()
     end
     return real(from, to)
-  end
+  end)
   local ok, why = pcall(function() result = run({ "extract", "-", "-C", dest }, bytes) end)
-  fs_fields.rename = real
+  Untyped.put(fs_fields, "rename", real)
   assert(ok, tostring(why))
   assert(ran_before, "nothing was moved to " .. rel)
   return assert(result)
@@ -1257,15 +1258,15 @@ local function test_a_file_that_cannot_be_put_back_is_kept(tmp: string)
   assert(Fs.mkdirs(dest))
   assert(Fs.write(dest .. "/f.txt", "precious"))
   local real = Fs.rename
-  fs_fields.rename = function(from: string, to: string): (true) | (nil, Failure)
+  Untyped.put(fs_fields, "rename", function(from: string, to: string): (true) | (nil, Failure)
     if to == dest .. "/f.txt" then return nil, Failure.new("injected failure", from) end
     return real(from, to)
-  end
+  end)
   local result: bare_fixture.Ran?
   local ok, why = pcall(function()
     result = run({ "extract", "--force", "-", "-C", dest }, bytes)
   end)
-  fs_fields.rename = real
+  Untyped.put(fs_fields, "rename", real)
   assert(ok, tostring(why))
   local ran = assert(result)
   local stage = assert(ran.err:match("and ([^ ]*/%.cosmic%-extract%-%w+)/aside the replaced files"), ran.err)
@@ -1294,7 +1295,7 @@ local function test_a_new_directory_removed_before_it_is_used_is_made_again(tmp:
   local dest = tmp .. "/dest"
   local real = Fs.mkdirs
   local removed = false
-  fs_fields.mkdirs = function(path: string): (true) | (nil, Failure)
+  Untyped.put(fs_fields, "mkdirs", function(path: string): (true) | (nil, Failure)
     local made, why = real(path)
     if path == dest and not removed then
       removed = true
@@ -1302,10 +1303,10 @@ local function test_a_new_directory_removed_before_it_is_used_is_made_again(tmp:
     end
     if not made then return nil, why end
     return true
-  end
+  end)
   local code = -1
   local ok, why = pcall(function() code = run({ "extract", "-", "-C", dest }, bytes).code end)
-  fs_fields.mkdirs = real
+  Untyped.put(fs_fields, "mkdirs", real)
   assert(ok and removed and code == 0, tostring(why) .. tostring(code))
   assert(assert(Fs.read(dest .. "/top.txt")) == "top")
 end
@@ -1396,18 +1397,18 @@ local function test_a_move_that_fails_partway_is_undone(tmp: string)
   local real = Fs.rename
   local patched = fs_fields
   local into = 0
-  patched.rename = function(from: string, to: string): (true) | (nil, Failure)
+  Untyped.put(patched, "rename", function(from: string, to: string): (true) | (nil, Failure)
     if to:find(dest .. "/", 1, true) == 1 and from:find("/tree/", 1, true) ~= nil then
       into = into + 1
       if into == 3 then return nil, Failure.new("injected failure", from) end
     end
     return real(from, to)
-  end
+  end)
   local ok, ran = pcall(run, { "extract", "--force", "-", "-C", dest }, bytes)
-  patched.rename = real
+  Untyped.put(patched, "rename", real)
   assert(ok, ran)
   local result = ran as bare_fixture.Ran -- checked: cast_refused
-  assert(result.code == 5 and result.err:find("injected failure", 1, true), result.err)
+  assert(result.code == 5 and result.err:find("injected failure", 1, true) ~= nil, result.err)
   -- The complaint names the destination, not the staging directory the
   -- rename moved from.
   assert(result.err:find(dest .. "/", 1, true) and not result.err:find("cosmic-extract", 1, true), result.err)

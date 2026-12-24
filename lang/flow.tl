@@ -584,7 +584,7 @@ function Flow.declare(f: Flow.State, id: integer, unset: boolean): Flow.State
     return g
   end
   local out = copy_unset(g.unset)
-  out[id] = unset or nil -- checked: or_mix
+  if unset then out[id] = true else out[id] = nil end
   return made(g.live, g.facts, g.paths, g.lens, out, g.unsets + (if unset then 1 else -1 end), g.gone)
 end
 

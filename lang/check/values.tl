@@ -99,6 +99,21 @@ function ValueLists.optional_first(ctx: Ctx, alts: {Alt}): Type?
   return ctx.store:optional(first)
 end
 
+--- The first value of a call that answers one of `alts`, whichever it is.
+function ValueLists.any_first(ctx: Ctx, alts: {Alt}): Type
+  local store = ctx.store
+  local firsts: mut {Type} = {}
+  local booleans = true
+  for _, alt in ipairs(alts) do
+    local tail = alt.tail
+    local first = alt.items[1] or (if tail ~= nil then store:optional(tail) else ctx.nil_type end)
+    if first.tag == "invalid" then return first end
+    booleans = booleans and (first.tag == "true" or first.tag == "false" or first.tag == "boolean")
+    firsts[#firsts + 1] = first
+  end
+  return if booleans then store.boolean else store:union(firsts) end
+end
+
 --- What a fix says to test of the locals bound to a call returning `alts`: "the first", or the name of the first value that is
 --- `true` in one list and `false` in another, or nil in one and never nil in another, where the first value tells nothing.
 local function telling(ctx: Ctx, alts: {Alt}): string
@@ -138,7 +153,7 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
         " lists of values, which is no value",
       raises .. "bind its values and test " .. telling(ctx, alts) .. " (`local " .. Naming.bound(alts) .. " = " .. call .. "`)" .. taken ..
         Naming.json_hint(call))
-    return ctx.invalid
+    return Context.kept(ctx, node, ValueLists.any_first(ctx, alts))
   end
   local alt = alts[1]
   if #alt.items > 1 or alt.tail ~= nil then

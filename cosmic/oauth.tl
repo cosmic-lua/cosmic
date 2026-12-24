@@ -25,6 +25,7 @@
 --- @public
 
 local Codec = require("cosmic.codec")
+local clip <const> = require("internal.cosmic.clip").quoted
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
@@ -94,13 +95,14 @@ local record Oauth
     --- type is refused.
     token_type?: string
     --- Seconds the access token lasts, from the reply: nil where it
-    --- does not say, or says a number that is not a whole one above 0.
-    expires_in?: integer
+    --- does not say, or says a number that is not a whole one above 0,
+    --- and 2^32 (136 years) where it says more.
+    expires_in_seconds?: integer
     --- The refresh token, where the reply gave one.
     refresh_token?: string
     --- Seconds the refresh token lasts, where the reply says
     --- (`refresh_token_expires_in`, as GitHub sends).
-    refresh_expires_in?: integer
+    refresh_expires_in_seconds?: integer
     --- The scopes granted, where the reply names them.
     scopes?: {string}
     --- The ID token of an OpenID Connect reply.
@@ -111,23 +113,11 @@ end
 --- The most bytes of a document [`Oauth.document`] takes, and of a token
 --- endpoint's reply [`Oauth.post`] takes by default.
 local MAX_BYTES <const> = 64 * 1024
+--- The longest life of a token, in seconds: a time now and this one, in
+--- nanoseconds, add up to an integer.
+local LONGEST_LIFE <const> = 1 << 32
 
 local refuse <const> = Failure.refuser("oauth")
-
---- `text`, a value a server sent, as words in a message: quoted, and at most `n` bytes, cut where a
---- character starts.
----
----     assert(Oauth.clip("abc", 2) == '"ab"...')
-function Oauth.clip(text: string, n: integer): string
-  if #text <= n then return Json.quote(text) end
-  local at = n
-  while at > 0 do
-    local b = assert(text:byte(at + 1))
-    if b < 0x80 or b >= 0xC0 then break end
-    at = at - 1
-  end
-  return Json.quote(text:sub(1, at)) .. "..."
-end
 
 --- `count` random bytes as base64url: a `state`, a `nonce`, a verifier.
 function Oauth.random(count: integer): (string) | (nil, Failure)
@@ -152,7 +142,7 @@ end
 --- message: the code `error`, then `description` in brackets, each
 --- quoted and cut short, as a server wrote them.
 function Oauth.refusal(error_code: string, description?: string): string
-  return Oauth.clip(error_code, 100) .. (if description ~= nil then " (" .. Oauth.clip(description, 200) .. ")" else "" end)
+  return clip(error_code, 100) .. (if description ~= nil then " (" .. clip(description, 200) .. ")" else "" end)
 end
 
 --- The JSON document at `url`, such as an authorization server's
@@ -236,7 +226,7 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
   end
   local function positive(name: string): integer?
     local n = Json.integer_of(object[name])
-    if n ~= nil and n > 0 then return n end
+    if n ~= nil and n > 0 then return math.min(n, LONGEST_LIFE) end
     return nil
   end
   local scopes: {string}? = nil
@@ -248,8 +238,8 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
     end
     scopes = list
   end
-  return { access_token = access, token_type = kind, expires_in = positive("expires_in"),
-    refresh_token = Json.string_of(object["refresh_token"]), refresh_expires_in = positive("refresh_token_expires_in"),
+  return { access_token = access, token_type = kind, expires_in_seconds = positive("expires_in"),
+    refresh_token = Json.string_of(object["refresh_token"]), refresh_expires_in_seconds = positive("refresh_token_expires_in"),
     scopes = scopes, id_token = Json.string_of(object["id_token"]) }
 end
 

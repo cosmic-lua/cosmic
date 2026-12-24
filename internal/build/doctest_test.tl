@@ -10,7 +10,6 @@
 local Fs = require("cosmic.fs")
 local Sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local GrammarMode = require("internal.build.grammar_mode")
 local importer = require("internal.build.importer")
 local work = require("internal.build.work")
 
@@ -103,7 +102,7 @@ local function compile_fixture(root: string): importer.Result?, string
     return nil, stage_trouble
   end
   local result, compile_trouble = importer.compile(handle,
-    GrammarMode.tool("doctest-test"),
+    "doctest-test",
     false,
     nil,
     false)
@@ -180,7 +179,7 @@ local function test_an_output_matching_example_actually_passes()
   assert(#m.tests == 1 and m.tests[1] == "test_1",
     "expected exactly test_1, got " .. table.concat(m.tests, ","))
   local mod = load_module(m)
-  local fn = mod.test_1 as function(...: any): (any...) -- checked: cast_refused, map_field
+  local fn = mod.test_1 as function(string): (any...) -- checked: cast_refused, map_field
   local ok, err = pcall(fn, fresh_tmp())
   assert(ok, "expected the matching example to pass, got: " .. tostring(err))
 end
@@ -235,7 +234,7 @@ local function test_a_tilde_fenced_example_actually_passes()
     "expected a long tilde-fenced example to be extracted as test_1, got " ..
       table.concat(m.tests, ","))
   local mod = load_module(m)
-  local fn = mod.test_1 as function(...: any): (any...) -- checked: cast_refused, map_field
+  local fn = mod.test_1 as function(string): (any...) -- checked: cast_refused, map_field
   local ok, err = pcall(fn, fresh_tmp())
   assert(ok, "expected the tilde-fenced example to pass, got: " .. tostring(err))
 end
@@ -248,7 +247,7 @@ local function test_an_output_mismatching_example_fails_clearly()
   local m = find_module(result, "doc.guides.fixture")
   assert(m ~= nil, "doc.guides.fixture was not among the compiled modules")
   local mod = load_module(m)
-  local fn = mod.test_1 as function(...: any): (any...) -- checked: cast_refused, map_field
+  local fn = mod.test_1 as function(string): (any...) -- checked: cast_refused, map_field
   local ok, err = pcall(fn, fresh_tmp())
   assert(not ok, "expected the mismatching example to fail")
   local message = tostring(err)

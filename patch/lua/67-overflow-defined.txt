@@ -1,0 +1,25 @@
+file: src/ldebug.c
+note: The error of patch/lua/66-overflow-declared.txt names both operands, and cosmic.number's function that wraps where there is one. `a - 1` is compiled as `a + -1`, and the instruction after it, for the metamethod, tells that the source subtracts.
+--- find
+l_noret luaG_runerror (lua_State *L, const char *fmt, ...) {
+--- replace
+l_noret luaG_overflow (lua_State *L, const char *op, lua_Integer a,
+                       lua_Integer b) {
+  if (*op == '+' && isLua(L->ci)) {
+    Instruction next = *(L->ci->u.l.savedpc - 1);  /* passed over */
+    if (GET_OPCODE(next) == OP_MMBINI && GETARG_C(next) == TM_SUB) {
+      op = "-";
+      b = GETARG_sB(next);
+    }
+  }
+  const char *hint = (*op == '+') ? " (Number.wrapping_add wraps on purpose)" :
+                     (*op == '-') ? " (Number.wrapping_sub wraps on purpose)" :
+                     (*op == '*') ? " (Number.wrapping_mul wraps on purpose)" :
+                     "";
+  luaG_runerror(L, "attempt to compute %I %s %I, which no integer holds%s",
+                (LUAI_UACINT)a, op, (LUAI_UACINT)b, hint);
+}
+
+
+l_noret luaG_runerror (lua_State *L, const char *fmt, ...) {
+--- end

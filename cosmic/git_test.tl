@@ -299,7 +299,7 @@ local function test_ignored_lists_what_the_trees_gitignore_files_ignore(tmp: str
   assert(Fs.mkdirs(root .. "/vendor/lib/.git/objects"))
   assert(Fs.mkdirs(root .. "/vendor/lib/.git/refs"))
   put(root, "vendor/lib/.git/HEAD", "ref: refs/heads/main\n")
-  local repo = assert(Git.open(root, true))
+  local repo = assert(Git.open(root, { plain = true }))
   local found = assert(repo:ignored())
   assert(table.concat(found, ",") == "dir/y.log,out/,x.log", table.concat(found, ","))
 end
@@ -334,7 +334,7 @@ local function test_commit_is_one_git_accepts(tmp: string)
   assert(repo:rev("HEAD~1")! == oid and repo:head()! == after)
 end
 
---- `merge_base` names the newest commit two histories share, `is_shallow` reads the `shallow` file, and `files` lists
+--- `merge_base` names the newest commit two histories share, `shallow` reads the `shallow` file, and `files` lists
 --- every file of a commit by its path.
 local function test_merge_base_shallow_and_files(tmp: string)
   local root = scratch(tmp)
@@ -349,10 +349,10 @@ local function test_merge_base_shallow_and_files(tmp: string)
   local moved = assert(repo:commit({ message = "moved", author = WHO, committer = WHO }))
   assert(repo:merge_base("main", "side")! == SECOND)
   assert(repo:merge_base("side", moved)! == SECOND)
-  assert(not repo:is_shallow())
+  assert(not repo:shallow())
   put(root, ".git/shallow", FIRST .. "\n")
   local cut = assert(Git.open(root))
-  assert(cut:is_shallow())
+  assert(cut:shallow())
   local files = assert(repo:files("HEAD~3"))
   assert(files["a.txt"]!.oid == FIRST_A and files["a.txt"]!.mode == "100644" and files["a.txt"]!.name == "a.txt")
   local now = assert(repo:files("HEAD"))
@@ -392,7 +392,7 @@ local function test_merge_base_with_skew_and_criss_cross(tmp: string)
   local e = raw_commit(root, { b }, 50)
   local d = raw_commit(root, { e, f }, 100000)
   local a = raw_commit(root, { b }, 5000)
-  local repo = assert(Git.open(root, true))
+  local repo = assert(Git.open(root, { plain = true }))
   -- Old-timed e hides the base b behind f, which reaches o first.
   assert(repo:merge_base(a, d)! == b)
   assert(repo:merge_base(d, a)! == b)
@@ -402,9 +402,9 @@ local function test_merge_base_with_skew_and_criss_cross(tmp: string)
   local m2 = raw_commit(root, { y, x }, 3100)
   assert(repo:merge_base(m1, m2)! == y)
   assert(repo:merge_base(m2, m1)! == y)
-  assert(not repo:is_shallow())
+  assert(not repo:shallow())
   put(root, ".git/shallow", "")
-  assert(assert(Git.open(root, true)):is_shallow())
+  assert(assert(Git.open(root, { plain = true })):shallow())
 end
 
 --- Runs the Teal `chunk` in a child of this program, in `cwd`, with `env` added to its environment and `args` as its
@@ -426,7 +426,7 @@ local function test_ignored_ignores_the_global_ignorecase(tmp: string)
   put(root, "OUT/gen.txt", "g\n")
   put(root, "home/.gitconfig", "[core]\n\tignorecase = true\n")
   local chunk = 'local Git = require("cosmic.git") local Fs = require("cosmic.fs") ' ..
-    'local found = assert(assert(Git.open(..., true)):ignored()) assert(Fs.put(1, table.concat(found, ",")))'
+    'local found = assert(assert(Git.open(..., { plain = true })):ignored()) assert(Fs.put(1, table.concat(found, ",")))'
   local plain = with_env(chunk, { root }, { HOME = tmp .. "/nowhere" }, tmp)
   local from_home = with_env(chunk, { root }, { HOME = tmp .. "/fold/home", GIT_CONFIG_GLOBAL = tmp .. "/fold/home/.gitconfig" }, tmp)
   assert(plain == "" and from_home == plain, plain .. " | " .. from_home)
@@ -436,7 +436,7 @@ local function test_ignored_ignores_the_global_ignorecase(tmp: string)
   put(folded, ".gitignore", "*.log\nOut/\n")
   put(folded, "x.LOG", "x\n")
   put(folded, "OUT/gen.txt", "g\n")
-  local found = assert(assert(Git.open(folded, true)):ignored())
+  local found = assert(assert(Git.open(folded, { plain = true })):ignored())
   assert(table.concat(found, ",") == "OUT/,x.LOG", table.concat(found, ","))
 end
 
@@ -477,9 +477,9 @@ local function test_open_a_submodule_that_git_made(tmp: string)
     put(gitdir, "config", config .. "[core]\n\tworktree = " .. worktree .. "\n")
   end
   names("../../../../app/sub")
-  local repo = assert(Git.open(sub, true))
+  local repo = assert(Git.open(sub, { plain = true }))
   assert(repo.worktree == sub and repo:head() == THIRD, repo.worktree)
-  assert(assert(Git.open(sub .. "/dir", true)).worktree == sub)
+  assert(assert(Git.open(sub .. "/dir", { plain = true })).worktree == sub)
   put(sub, "new.txt", "new\n")
   assert(repo:add({ "new.txt" }))
   assert(repo:commit({ message = "in a submodule", author = WHO, committer = WHO }))
@@ -487,21 +487,21 @@ local function test_open_a_submodule_that_git_made(tmp: string)
   assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "status is not clean")
   -- A linked worktree has the submodule's config, which names the main one.
   local wt = assert(repo:worktree_add(tmp .. "/wt", THIRD))
-  assert(assert(Git.open(tmp .. "/wt", true)):head() == THIRD)
+  assert(assert(Git.open(tmp .. "/wt", { plain = true })):head() == THIRD)
   local none, why = wt:worktree_add(sub, "HEAD")
   assert(none == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
   -- With extensions.worktreeConfig git takes core.worktree for the linked one too.
   put(gitdir, "config", assert(Fs.read(gitdir .. "/config")) .. "[extensions]\n\tworktreeConfig = true\n")
-  assert(Git.open(sub, true))
-  local other, other_why = Git.open(tmp .. "/wt", true)
+  assert(Git.open(sub, { plain = true }))
+  local other, other_why = Git.open(tmp .. "/wt", { plain = true })
   assert(other == nil and tostring(other_why):find("core.worktree is ../../../../app/sub, not", 1, true) ~= nil,
     tostring(other_why))
   -- Its own config.worktree names it, a relative path from its own files.
   put(gitdir, "worktrees/wt/config.worktree", "[core]\n\tworktree = " .. string.rep("../", 7) .. "wt\n")
-  assert(Git.open(tmp .. "/wt", true))
+  assert(Git.open(tmp .. "/wt", { plain = true }))
   for _, elsewhere in ipairs({ "../../../..", tmp, "../../../../app/none", "." }) do
     names(elsewhere)
-    local refused, trouble = Git.open(sub, true)
+    local refused, trouble = Git.open(sub, { plain = true })
     assert(refused == nil and tostring(trouble):find("core.worktree is " .. elsewhere, 1, true) ~= nil, tostring(trouble))
   end
 end
@@ -517,13 +517,13 @@ local function test_worktree_remove_keeps_a_main_worktree_its_config_names(tmp: 
   put(made, ".git", "gitdir: " .. gitdir .. "\n")
   local config = assert(Fs.read(gitdir .. "/config"))
   put(gitdir, "config", config .. "[core]\n\tworktree = " .. made .. "\n")
-  local repo = assert(Git.open(made, true))
+  local repo = assert(Git.open(made, { plain = true }))
   assert(repo:worktree_add(top .. "/big", "HEAD"))
   local from = assert(repo:worktree_add(top .. "/other", "HEAD"))
   assert(Fs.rename(made, top .. "/big/main"))
   local named = "[core]\n\tworktree = " .. top .. "/big/main\n"
   local function kept()
-    local gone, why = from:worktree_remove(top .. "/big", true)
+    local gone, why = from:worktree_remove(top .. "/big", { force = true })
     assert(gone == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
     assert(assert(Fs.status(top .. "/big/main/a.txt")).exists)
   end
@@ -536,7 +536,7 @@ local function test_worktree_remove_keeps_a_main_worktree_its_config_names(tmp: 
   put(gitdir, "config.worktree", "worktree\n")
   assert(#assert(from:worktrees()) == 2)
   assert(#assert(from:worktree_prune()) == 0)
-  assert(from:worktree_remove(top .. "/big", true) == nil)
+  assert(from:worktree_remove(top .. "/big", { force = true }) == nil)
   assert(assert(Fs.status(top .. "/big/main/a.txt")).exists)
 end
 
@@ -545,13 +545,13 @@ end
 local function test_worktree_remove_keeps_the_main_worktree_of_a_dot_git_elsewhere(tmp: string)
   local made = scratch(tmp)
   local top = assert(Fs.absolute(tmp))
-  local repo = assert(Git.open(made, true))
+  local repo = assert(Git.open(made, { plain = true }))
   assert(repo:worktree_add(top .. "/big", "HEAD"))
   local from = assert(repo:worktree_add(top .. "/other", "HEAD"))
   put(top, "big/main/a.txt", "mine\n")
   local config = assert(Fs.read(made .. "/.git/config"))
   put(made, ".git/config", config .. "[core]\n\tworktree = " .. top .. "/big/main\n")
-  local gone, why = from:worktree_remove(top .. "/big", true)
+  local gone, why = from:worktree_remove(top .. "/big", { force = true })
   assert(gone == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
   assert(Fs.read(top .. "/big/main/a.txt") == "mine\n")
 end
@@ -573,12 +573,12 @@ local function test_status_of_a_gitlink(tmp: string)
     assert(Fs.mkdirs(root .. "/sub/.git/refs"))
   end
   sub_head(recorded)
-  local at_rest = assert(assert(Git.open(root, true)):status())
+  local at_rest = assert(assert(Git.open(root, { plain = true })):status())
   for _, c in ipairs(at_rest.unstaged) do
     assert(c.path ~= "sub", "at_rest submodule listed " .. c.kind)
   end
   sub_head(string.rep("cd", 20))
-  local moved = assert(assert(Git.open(root, true)):status())
+  local moved = assert(assert(Git.open(root, { plain = true })):status())
   local kinds: mut {string} = {}
   for _, c in ipairs(moved.unstaged) do
     kinds[#kinds + 1] = c.kind .. " " .. c.path
@@ -587,17 +587,17 @@ local function test_status_of_a_gitlink(tmp: string)
   -- A .git without objects is no repository, so git does not call the
   -- submodule modified.
   assert(Fs.remove_tree(root .. "/sub/.git/objects"))
-  local bare_head = assert(assert(Git.open(root, true)):status())
+  local bare_head = assert(assert(Git.open(root, { plain = true })):status())
   for _, c in ipairs(bare_head.unstaged) do
     assert(c.path ~= "sub", "a .git of a HEAD alone listed " .. c.kind)
   end
   assert(Fs.remove_tree(root .. "/sub"))
   put(root, "sub", "a file\n")
-  local replaced = assert(assert(Git.open(root, true)):status())
+  local replaced = assert(assert(Git.open(root, { plain = true })):status())
   assert(replaced.unstaged[1]!.kind == "typechange" and #replaced.untracked == 0)
   assert(Fs.remove(root .. "/sub"))
   assert(Fs.symlink("elsewhere", root .. "/sub"))
-  replaced = assert(assert(Git.open(root, true)):status())
+  replaced = assert(assert(Git.open(root, { plain = true })):status())
   assert(replaced.unstaged[1]!.kind == "typechange" and #replaced.untracked == 0)
 end
 
@@ -789,7 +789,7 @@ end
 local function test_an_empty_dot_git_is_no_repository(tmp: string)
   local dir = tmp .. "/emptygit"
   assert(Fs.mkdirs(dir .. "/.git"))
-  local repo, why = Git.open(dir, true)
+  local repo, why = Git.open(dir, { plain = true })
   assert(repo == nil and tostring(why):find("not inside a git worktree", 1, true) ~= nil, tostring(why))
 end
 
@@ -961,7 +961,7 @@ local function test_worktree_add_remove_and_prune(tmp: string)
   local st = assert(wt:status())
   assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "status is not clean")
   -- Opened again from its directory, it is the same worktree.
-  local again = assert(Git.open(path, true))
+  local again = assert(Git.open(path, { plain = true }))
   assert(again:head() == SECOND and again.commondir == repo.commondir)
   local listed = assert(repo:worktrees())
   assert(#listed == 1 and listed[1]!.name == "wt" and listed[1]!.path == path)
@@ -983,9 +983,9 @@ local function test_worktree_add_remove_and_prune(tmp: string)
   -- Remove refuses an untracked file unless forced.
   put(path, "scratch.txt", "mine\n")
   local kept, kept_why = repo:worktree_remove(path)
-  assert(kept == nil and tostring(kept_why):find("pass force", 1, true) ~= nil, tostring(kept_why))
+  assert(kept == nil and tostring(kept_why):find("{ force = true }", 1, true) ~= nil, tostring(kept_why))
   assert(Fs.read(path .. "/scratch.txt") == "mine\n")
-  assert(repo:worktree_remove(path, true))
+  assert(repo:worktree_remove(path, { force = true }))
   assert(not assert(Fs.status(path)).exists and not assert(Fs.status(admin)).exists)
   local refused, refused_why = repo:worktree_remove(root)
   assert(refused == nil and tostring(refused_why):find("no linked worktree", 1, true) ~= nil, tostring(refused_why))
@@ -1000,7 +1000,7 @@ local function test_worktree_add_remove_and_prune(tmp: string)
   local left = assert(repo:worktrees())
   assert(#left == 1 and left[1]!.name == "wt1" and left[1]!.locked == "on a removable disk\n")
   assert(not assert(Fs.status(repo.commondir .. "/worktrees/third")).exists)
-  local locked, locked_why = repo:worktree_remove(tmp .. "/other/wt", true)
+  local locked, locked_why = repo:worktree_remove(tmp .. "/other/wt", { force = true })
   assert(locked == nil and tostring(locked_why):find("locked: on a removable disk", 1, true) ~= nil, tostring(locked_why))
 end
 
@@ -1042,24 +1042,24 @@ local function test_worktree_files_written_by_others(tmp: string)
   local name = next(assert(repo:files("HEAD")))!
   assert(Fs.write(live .. "/" .. name, "changed\n"))
   local kept, kept_why = repo:worktree_remove(live)
-  assert(kept == nil and tostring(kept_why):find("pass force", 1, true) ~= nil, tostring(kept_why))
+  assert(kept == nil and tostring(kept_why):find("{ force = true }", 1, true) ~= nil, tostring(kept_why))
   -- A .git that is a link, or that names another worktree's files, is refused.
   local other = tmp .. "/other"
   assert(repo:worktree_add(other, "HEAD"))
   local dotgit = assert(Fs.read(live .. "/.git"))
   assert(Fs.remove(live .. "/.git"))
   assert(Fs.symlink(other .. "/.git", live .. "/.git"))
-  local linked, linked_why = repo:worktree_remove(live, true)
+  local linked, linked_why = repo:worktree_remove(live, { force = true })
   assert(linked == nil and tostring(linked_why):find("not a regular file", 1, true) ~= nil, tostring(linked_why))
   assert(Fs.remove(live .. "/.git"))
   assert(Fs.write(live .. "/.git", "gitdir: " .. common .. "/worktrees/other\n"))
-  local crossed, crossed_why = repo:worktree_remove(live, true)
+  local crossed, crossed_why = repo:worktree_remove(live, { force = true })
   assert(crossed == nil and tostring(crossed_why):find("not the worktree's files", 1, true) ~= nil, tostring(crossed_why))
   assert(Fs.write(live .. "/.git", dotgit))
   -- A worktree file that names the directory holding the main worktree.
   assert(Fs.mkdirs(common .. "/worktrees/evil"))
   assert(Fs.write(common .. "/worktrees/evil/gitdir", tmp .. "/.git\n"))
-  local evil, evil_why = repo:worktree_remove(tmp, true)
+  local evil, evil_why = repo:worktree_remove(tmp, { force = true })
   assert(evil == nil and tostring(evil_why):find("main worktree", 1, true) ~= nil, tostring(evil_why))
   assert(assert(Fs.status(root .. "/.git")).exists)
   assert(Fs.remove_tree(common .. "/worktrees/evil"))
@@ -1067,7 +1067,7 @@ local function test_worktree_files_written_by_others(tmp: string)
   assert(Fs.remove_tree(other))
   assert(repo:worktree_remove(other))
   assert(not assert(Fs.status(common .. "/worktrees/other")).exists)
-  assert(repo:worktree_remove(live, true))
+  assert(repo:worktree_remove(live, { force = true }))
 end
 
 --- Untracked files as `git status -uall` lists them: ignore rules from
@@ -1245,6 +1245,13 @@ local function test_index_version_4_round_trips(tmp: string)
   assert(repo:add({ "dir/sub/one.txt", "dir/sub/two.txt", "dir/subx.txt", "a.txt" }))
   local raw = assert(Fs.read(root .. "/.git/index"))
   assert(raw:sub(1, 8) == "DIRC\0\0\0\4", "not index version 4")
+  -- A first entry that drops more bytes of the path before it than any path has, in a count of many bytes.
+  local head, rest = raw:sub(1, 12 + 62), raw:sub(12 + 62 + 2, -21)
+  local hostile = head .. ("\xff"):rep(9) .. "\x7f" .. rest
+  assert(Fs.write(root .. "/.git/index", hostile .. Hash.digest("unsafe-sha1", hostile)))
+  local _, malformed = assert(Git.open(root)):status()
+  assert(tostring(malformed):find("index entry is malformed", 1, true) ~= nil, tostring(malformed))
+  assert(Fs.write(root .. "/.git/index", raw))
   local again = assert(Git.open(root))
   local before = assert(again:status())
   assert(#before.staged == 4 and #before.unstaged == 0, "staged " .. tostring(#before.staged))

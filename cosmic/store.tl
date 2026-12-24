@@ -736,7 +736,7 @@ local function write_database(names: {string}, file: string, main: string?,
         if not added then
           return nil, Failure.new(script.name .. ": " .. tostring(why))
         end
-        for _, edge in ipairs(script.requires or {}) do -- checked: condition_type, literal_needs_type
+        for _, edge in ipairs(script.requires or {}) do -- checked: condition_type
           if present[edge] == true then
             local inserted, insert_trouble = db:run(
               "INSERT OR IGNORE INTO imports (path, requires) VALUES (?1, ?2)",

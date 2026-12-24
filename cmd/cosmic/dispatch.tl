@@ -163,10 +163,7 @@ end
 --- wrote, with `argv` as the run's command line, the file at slot 1.
 local function run_projected(file: string, argv: {string}, tree_root: Root, name: string, database: string): integer
   local Store = require("cosmic.store")
-  -- TODO: attach this run's published projection before its writer releases
-  -- the publication lock, once writer exposes a stable-consumption callback:
-  -- another successful build can replace the path before this attach.
-  --
+  -- Another build of the tree may have replaced it since this run wrote it: the run then stands on that build.
   -- The projection is the tool's own output of this run, not a file it was handed.
   local attached, attach_trouble = Store.attach(database, { unchecked_bytecode = true })
   if not attached then
@@ -188,7 +185,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
     given = argv[slot]
   end
   -- The file's top level finds its words in `arg` and in its `...`, as `lua file a b` gives them.
-  rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
+  rawset(_G as mut {string:mut {integer:string}}, "arg", arguments) -- checked: cast_refused, unchecked_binding
   -- What [`Proc.relaunch`] takes as `script`, so the program can start itself again.
   local source_run = require("internal.cosmic.source_run")
   source_run.script = tree_root.file
@@ -576,7 +573,7 @@ function Dispatch.main(argv: {string}): integer
     -- A chunk read from standard input, run as `-e` runs one: `echo 'print(1)' | cosmic -`. Read here, not
     -- through cosmic.flags, which `-e` never loads.
     local Fs = require("cosmic.fs")
-    if require("cosmic.proc").is_tty(Fs.stdin) then
+    if require("cosmic.proc").tty(Fs.stdin) then
       log:complain("- runs standard input as a chunk, and standard input is a terminal: pipe the code in, " ..
           "or give a file; see `cosmic help -e`")
       return 5

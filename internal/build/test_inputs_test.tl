@@ -120,8 +120,10 @@ local function test_the_default_inputs_are_the_closure_and_the_pinned_environmen
   assert(table.concat(files, " ") ==
       "lib/declared.d.tl lib/deep/init.tl lib/helper.tl lib/thing_test.tl", table.concat(files, " "))
   assert(#effective.reads == 0 and #effective.host == 0)
-  assert(effective.env.TMPDIR and effective.env.HOME and effective.env.FUZZ_SEED and effective.env["FUZZ_SECONDS"]) -- checked: map_field*3
-  assert(not effective.env.USER) -- checked: map_field
+  for _, name in ipairs({ "TMPDIR", "HOME", "FUZZ_SEED", "FUZZ_SECONDS" }) do
+    assert(effective.env[name] == true, name)
+  end
+  assert(effective.env["USER"] == nil)
   assert(next(effective.network) == nil)
   assert(not effective.tool and not effective.store)
 end
@@ -154,7 +156,7 @@ local function test_a_declaration_adds_to_the_defaults()
   local effective = test_inputs.effective(m, by_path, staged)
   assert(table.concat(effective.reads, " ") == "data/", table.concat(effective.reads, " "))
   assert(table.concat(effective.host, " ") == "/etc/localtime")
-  assert(effective.env.FLAVOUR and effective.env.TMPDIR) -- checked: map_field*2
+  assert(effective.env["FLAVOUR"] == true and effective.env["TMPDIR"] == true)
   assert(effective.network["127.0.0.1"] == true and next(effective.network, "127.0.0.1") == nil)
   assert(effective.tool and effective.store)
 end
@@ -356,10 +358,9 @@ local function test_a_lua_closure_holds_what_the_checker_loads()
 end
 
 --- What `lua` adds to a closure is no reader of the compiler's identity
---- (`compiler_sought`): cmd.cosmic.dispatch reaches it only through
---- internal.build.run_stamp ([`run_stamp.own_tool`]), so an edit to the compiler
+--- (`compiler_sought`), so an edit to the compiler
 --- runs a module that declares `lua` no more; a reader of its own
---- closure, internal.build.run_stamp, still keys it, whether it declares `lua` or not.
+--- closure, internal.build.reboot, still keys it, whether it declares `lua` or not.
 local function test_what_lua_adds_reads_no_compiler()
   local closure = { "lib.thing_test" }
   for _, name in ipairs(test_inputs.lua_loads) do
@@ -370,7 +371,7 @@ local function test_what_lua_adds_reads_no_compiler()
   end
   assert(not key_parts.reads_compiler(test_inputs.compiler_sought(closure, true)))
   assert(not key_parts.reads_compiler(test_inputs.compiler_sought(closure, false)))
-  closure[#closure + 1] = "internal.build.run_stamp"
+  closure[#closure + 1] = "internal.build.reboot"
   assert(key_parts.reads_compiler(test_inputs.compiler_sought(closure, true)))
   assert(key_parts.reads_compiler(test_inputs.compiler_sought(closure, false)))
 end

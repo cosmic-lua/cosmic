@@ -217,7 +217,7 @@ local COMPRESSED <const> = "\x12\x34\x85\x00\x00\x01\x00\x07\x00\x02\x00\x01" ..
 --- The message [`FULL`] and [`COMPRESSED`] hold, each record made from the field of its type.
 local function every_type(): Dns.Message
   local function at(name: string, ttl: integer, rtype: integer): Dns.Record
-    return { name = name, type = rtype, class = Dns.IN, cache_flush = false, ttl = ttl }
+    return { name = name, type = rtype, class = Dns.IN, cache_flush = false, ttl_seconds = ttl }
   end
   local instance = "My\\.Web\\\\Site._http._tcp.example.com"
   return {
@@ -265,7 +265,7 @@ local function test_every_type_is_read_into_its_field()
     return record
   end
   local a = answer(1, Dns.A)
-  assert(a.address == "192.0.2.1" and a.rdata == "\xc0\x00\x02\x01" and a.ttl == 300 and a.name == "example.com")
+  assert(a.address == "192.0.2.1" and a.rdata == "\xc0\x00\x02\x01" and a.ttl_seconds == 300 and a.name == "example.com")
   assert(a.target == nil and a.mx == nil and a.txt == nil and a.srv == nil and a.soa == nil)
   assert(answer(2, Dns.AAAA).address == "2001:db8::1")
   assert(answer(3, Dns.CNAME).target == "www.example.com")
@@ -276,10 +276,10 @@ local function test_every_type_is_read_into_its_field()
   assert(answer(6, Dns.PTR).target == "My\\.Web\\\\Site._http._tcp.example.com")
   local service = answer(7, Dns.SRV)
   local srv = assert(service.srv)
-  assert(service.name == "My\\.Web\\\\Site._http._tcp.example.com" and service.ttl == 120)
+  assert(service.name == "My\\.Web\\\\Site._http._tcp.example.com" and service.ttl_seconds == 120)
   assert(srv.priority == 1 and srv.weight == 2 and srv.port == 8080 and srv.target == "www.example.com")
   local ns, start = assert(message.authorities[1]), assert(message.authorities[2])
-  assert(ns.type == Dns.NS and ns.target == "ns1.example.com" and ns.ttl == 86400)
+  assert(ns.type == Dns.NS and ns.target == "ns1.example.com" and ns.ttl_seconds == 86400)
   local soa = assert(start.soa)
   assert(start.type == Dns.SOA and soa.mname == "ns1.example.com" and soa.rname == "host\\.master.example.com")
   assert(soa.serial == 2024010101 and soa.refresh == 7200 and soa.retry == 900 and soa.expire == 1209600)
@@ -326,7 +326,7 @@ end
 local function address_record(rtype: integer, address: string): Dns.Message
   return {
     ...empty(),
-    answers = { { name = ".", type = rtype, class = Dns.IN, cache_flush = false, ttl = 0, address = address } },
+    answers = { { name = ".", type = rtype, class = Dns.IN, cache_flush = false, ttl_seconds = 0, address = address } },
   }
 end
 
@@ -366,7 +366,7 @@ local function test_txt_strings_keep_their_bytes_and_order()
   local function writing(strings: {string}): Dns.Message
     return {
       ...empty(),
-      answers = { { name = ".", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl = 0, txt = strings } },
+      answers = { { name = ".", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl_seconds = 0, txt = strings } },
     }
   end
   assert(answer_of(written(writing({}))).rdata == "\x00")
@@ -391,29 +391,29 @@ local function test_attributes_reads_keys_and_values()
 end
 
 local function test_a_record_with_no_field_of_its_type_is_its_rdata()
-  local unknown: Dns.Record = { name = "example.com", type = 65280, class = Dns.IN, cache_flush = false, ttl = 7,
+  local unknown: Dns.Record = { name = "example.com", type = 65280, class = Dns.IN, cache_flush = false, ttl_seconds = 7,
     rdata = "\x00\xc0\x0c raw" }
   -- Another class gives the data of a type another shape: an A record of the Chaos class holds no four bytes.
-  local chaos: Dns.Record = { name = "example.com", type = Dns.A, class = 3, cache_flush = false, ttl = 7,
+  local chaos: Dns.Record = { name = "example.com", type = Dns.A, class = 3, cache_flush = false, ttl_seconds = 7,
     rdata = "\x01a\x00\x12\x34", address = "192.0.2.1" }
-  local opaque: Dns.Record = { name = "example.com", type = Dns.MX, class = Dns.IN, cache_flush = false, ttl = 7,
+  local opaque: Dns.Record = { name = "example.com", type = Dns.MX, class = Dns.IN, cache_flush = false, ttl_seconds = 7,
     rdata = "\x00\x05\x00" }
   local wire = assert(Dns.encode({ ...empty(), answers = { unknown, chaos, opaque } }))
   local message = assert(Dns.decode(wire))
   local first, second, third = assert(message.answers[1]), assert(message.answers[2]), assert(message.answers[3])
-  assert(first.type == 65280 and first.rdata == "\x00\xc0\x0c raw" and first.ttl == 7)
+  assert(first.type == 65280 and first.rdata == "\x00\xc0\x0c raw" and first.ttl_seconds == 7)
   assert(first.address == nil and first.target == nil and first.txt == nil)
   assert(second.class == 3 and second.rdata == "\x01a\x00\x12\x34" and second.address == nil)
   assert(assert(third.mx).preference == 5 and assert(third.mx).exchange == ".")
   assert(assert(Dns.encode(message)) == wire)
   unwritable({
     ...empty(),
-    answers = { { name = "example.com", type = Dns.A, class = Dns.IN, cache_flush = false, ttl = 7 } },
+    answers = { { name = "example.com", type = Dns.A, class = Dns.IN, cache_flush = false, ttl_seconds = 7 } },
   })
   -- The field of another type is not this record's data.
   unwritable({
     ...empty(),
-    answers = { { name = "example.com", type = Dns.A, class = Dns.IN, cache_flush = false, ttl = 7, target = "a" } },
+    answers = { { name = "example.com", type = Dns.A, class = Dns.IN, cache_flush = false, ttl_seconds = 7, target = "a" } },
   })
   -- A field wins over the rdata beside it, so a decoded record with a field changed is written as changed.
   local moved = answer_of(written({
@@ -460,7 +460,7 @@ end
 
 --- The top bit of a record's class is multicast DNS's cache-flush bit, and is no part of `class`.
 local function test_the_top_bit_of_a_class_is_not_the_class()
-  local flushed: Dns.Record = { name = "host.local", type = Dns.A, class = Dns.IN, cache_flush = true, ttl = 120,
+  local flushed: Dns.Record = { name = "host.local", type = Dns.A, class = Dns.IN, cache_flush = true, ttl_seconds = 120,
     address = "10.0.0.42" }
   local wire = assert(Dns.encode({ ...empty(), questions = {}, answers = { flushed } }))
   assert(wire:sub(13) == "\x04host\x05local\x00" .. "\x00\x01\x80\x01\x00\x00\x00\x78\x00\x04" .. "\x0a\x00\x00\x2a")
@@ -491,7 +491,7 @@ local function test_a_caa_record_is_its_flags_tag_and_value()
   -- A value may be empty, and holds any bytes.
   local bare = assert(answer_of(answering(Dns.CAA, "\x00\x05iodef")).caa)
   assert(bare.flags == 0 and bare.tag == "iodef" and bare.value == "")
-  local record: Dns.Record = { name = "a", type = Dns.CAA, class = Dns.IN, cache_flush = false, ttl = 0,
+  local record: Dns.Record = { name = "a", type = Dns.CAA, class = Dns.IN, cache_flush = false, ttl_seconds = 0,
     caa = { flags = 128, tag = "issue", value = "letsencrypt.org" } }
   local back = assert(Dns.decode(assert(Dns.encode({ ...empty(), answers = { record } }))))
   assert(assert(back.answers[1]).rdata == data)
@@ -517,7 +517,7 @@ local function test_an_https_record_is_its_priority_target_and_params()
     assert(table.concat(assert(svcb.ipv6hint), " ") == "2001:db8::1")
     local others = assert(svcb.others)
     assert(others[7] == "/q" and others[65280] == "" and others[1] == nil)
-    local record: Dns.Record = { name = "a", type = rtype, class = Dns.IN, cache_flush = false, ttl = 0, svcb = svcb }
+    local record: Dns.Record = { name = "a", type = rtype, class = Dns.IN, cache_flush = false, ttl_seconds = 0, svcb = svcb }
     assert(answer_of(written({ ...empty(), answers = { record } })).rdata == data)
   end
   -- An alias has no params, and each is nil.
@@ -560,15 +560,15 @@ local function test_encode_refuses_what_does_not_fit()
   local function record(fields: Dns.Record): Dns.Message
     return { ...empty(), additionals = { fields } }
   end
-  local base: Dns.Record = { name = "a", type = 99, class = Dns.IN, cache_flush = false, ttl = 0, rdata = "" }
+  local base: Dns.Record = { name = "a", type = 99, class = Dns.IN, cache_flush = false, ttl_seconds = 0, rdata = "" }
   assert(Dns.encode(record(base)))
-  assert(Dns.encode(record({ ...base, type = 65535, class = 32767, ttl = 4294967295, rdata = ("x"):rep(65000) })))
+  assert(Dns.encode(record({ ...base, type = 65535, class = 32767, ttl_seconds = 4294967295, rdata = ("x"):rep(65000) })))
   for _, fields in ipairs({
       { ...base, type = 65536 },
       { ...base, type = -1 },
       { ...base, class = 32768 },
-      { ...base, ttl = 4294967296 },
-      { ...base, ttl = -1 },
+      { ...base, ttl_seconds = 4294967296 },
+      { ...base, ttl_seconds = -1 },
       { ...base, name = "a..b" },
       { ...base, name = ("a"):rep(64) },
       { ...base, rdata = ("x"):rep(65536) },
@@ -778,7 +778,7 @@ end
 local function test_an_address_with_a_leading_zero_is_unwritable()
   local function with(rtype: integer, address: string): Dns.Message
     return { ...empty(), answers = { { name = "example.com", type = rtype, class = Dns.IN, cache_flush = false,
-      ttl = 60, address = address } } }
+      ttl_seconds = 60, address = address } } }
   end
   assert(Dns.encode(with(Dns.A, "10.0.0.1")) ~= nil)
   for _, address in ipairs({ "010.0.0.1", "10.0.0.01", "256.0.0.1" }) do

@@ -85,6 +85,18 @@ local function test_a_long_text_run_in_small_chunks_reads_in_linear_time()
   assert(ok, "four times the text cost more than eight times the time: " .. why)
 end
 
+--- A section is read as it comes, also by a parser that reads an open token again at every chunk.
+local function test_a_long_section_in_small_chunks_reads_in_linear_time()
+  local small = "<r><![CDATA[" .. string.rep("text]", 20000) .. "]]></r>"
+  local large = "<r><![CDATA[" .. string.rep("text]", 80000) .. "]]></r>"
+  local ok, why = CpuTime.within(function()
+    assert(feed(small, 64, { eager = true }) == 3)
+  end, function()
+    assert(feed(large, 64, { eager = true }) == 3)
+  end, 8)
+  assert(ok, "four times the section cost more than eight times the time: " .. why)
+end
+
 local function test_subtrees_read_in_linear_time()
   local small = assert(Xml.events(table_of(500)))
   local large = assert(Xml.events(table_of(2000)))

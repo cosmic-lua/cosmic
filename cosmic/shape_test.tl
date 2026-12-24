@@ -1,6 +1,7 @@
 local Bench = require("cosmic.bench")
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
+local Untyped = require("internal.build.untyped_fixture")
 
 local record Server
   host: string
@@ -374,8 +375,8 @@ local function test_a_key_that_is_not_an_identifier_is_quoted_in_the_path()
 end
 
 local function test_a_cyclic_value_is_walked_as_deep_as_the_spec()
-  local t: {string: any} = { name = "loop" } -- checked: any_use
-  t.self = t -- checked: map_field
+  local t: mut {string: any} = { name = "loop" } -- checked: any_use
+  Untyped.put(t, "self", t)
   local v, err = Shape.into(t, Shape.record_of("Looping").spec)
   assert(v ~= nil, err)
   assert(assert(Json.encode_any(v)) == '{"name":"loop","self":{"name":"loop"}}')
@@ -388,19 +389,19 @@ end
 
 local function test_into_answers_only_the_first_of_several_failures()
   local spec = Shape.record_of("Cfg").spec
-  local value: {string: any} = {
+  local value: mut {string: any} = {
     port = "8080", level = "warn", -- checked: any_use*2
     rows = untyped({ { id = 1 }, { id = "b" }, { id = true } }),
     tags = untyped({ b = 1, a = "x", c = true }),
   }
   fails(value, spec, "$.host: missing")
-  value.host = "h" -- checked: map_field
+  Untyped.put(value, "host", "h")
   fails(value, spec, '$.level: want one of "debug", "info", got "warn"')
-  value.level = "info" -- checked: map_field
+  Untyped.put(value, "level", "info")
   fails(value, spec, "$.port: want integer, got string")
-  value.port = 8080 -- checked: map_field
+  Untyped.put(value, "port", 8080)
   fails(value, spec, "$.rows[0].id: want string, got integer")
-  value.rows = { { id = "a" } } -- checked: map_field
+  Untyped.put(value, "rows", { { id = "a" } })
   fails(value, spec, "$.tags.a: want boolean, got string")
 end
 
@@ -724,6 +725,48 @@ local function test_misses_finds_each_value_that_does_not_fit()
   got = misses_of(odd, FAULTY:strict())
   assert(got == ":type", got)
   assert(misses_of({ either = { dot = 1 }, rows = { 1 } }, FAULTY) == "")
+end
+
+local function test_a_list_is_read_whatever_order_its_keys_were_set_in()
+  local ints = Shape.list(Shape.integer)
+  local back: mut {integer: integer | string} = {}
+  for i = 40, 1, -1 do
+    back[i] = i
+  end
+  local out = Shape.into(back, ints)!
+  assert(#out == 40 and out[1] == 1 and out[40] == 40 and Json.is_array(out))
+  back[17] = "x"
+  local _, wrong = Shape.into(back, ints)
+  assert(tostring(wrong) == "$[16]: want integer, got string", wrong)
+  back[17] = nil
+  local _, hole = Shape.into(back, ints)
+  assert(tostring(hole) == "$[16]: missing", hole)
+end
+
+local function test_a_map_reports_its_first_miss_in_byte_order()
+  local ints = Shape.map(Shape.integer)
+  local many: mut {string: integer | string} = {}
+  for i = 99, 10, -1 do
+    many["k" .. tostring(i)] = i
+    if i % 7 == 0 then many["k" .. tostring(i)] = "x" end
+  end
+  local _, wrong = Shape.into(many, ints)
+  assert(tostring(wrong) == "$.k14: want integer, got string", wrong)
+  -- Of many values that do not fit, few are checked: each miss costs its message.
+  local calls = 0
+  local counted: Shape.Spec<integer> = {
+    check = function(value: any): (true, integer) | (false, Shape.Miss)
+      calls = calls + 1
+      return Shape.integer.check(value)
+    end,
+  }
+  local bad: mut {string: string} = {}
+  for i = 1000, 1999 do
+    bad["k" .. tostring(i)] = "x"
+  end
+  local _, first = Shape.into(bad, Shape.map(counted))
+  assert(tostring(first) == "$.k1000: want integer, got string", first)
+  assert(calls < 200, calls)
 end
 
 -- Benches of 10000 lines of JSON, some 1.8 MB: the text decoded, and the values it holds checked and copied by a spec.

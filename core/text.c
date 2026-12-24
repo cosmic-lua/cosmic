@@ -800,7 +800,7 @@ static lua_Integer packed_digits (const char *s, size_t end, size_t *at) {
 /* `packed(text)`: `text` with each line that holds a tab and ends with a
  * newline rewritten after its first tab: each integer that opens a run
  * there (digits, then optionally `+` and any digits) spelled as its
- * distance, wrapping as Lua integers do, from the last integer the run
+ * distance, wrapping as Number.wrapping_sub does, from the last integer the run
  * before it ended on (0 before the first), the rest of the line as it is. Every other line is kept as it is. A run's
  * end is its first plus the digits after its `+`, or its first alone. */
 static int text_packed (lua_State *L) {

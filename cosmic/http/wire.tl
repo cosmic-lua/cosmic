@@ -18,6 +18,7 @@ local Number = require("cosmic.number")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
+local chunks_raw = require("internal.cosmic.chunks")
 local text_raw = require("internal.cosmic.text")
 
 local record wire
@@ -1453,6 +1454,22 @@ local class StepParser is wire.Parser
           return framed(self, pos + 2)
         end
       end
+      if phase == "size" and self.line_size == 0 then
+        -- Chunks whole in the bytes given, as most small ones are, read in
+        -- the core and joined up to the first it would not take as it is:
+        -- one with an extension, one cut short or malformed, the last, or
+        -- one past what may be given, which the lines below read or refuse.
+        -- The size lines it takes, of 9 bytes at most, are within any
+        -- `line_bytes` that took the head's `Transfer-Encoding: chunked`.
+        local room = self.body_bytes - self.body_size
+        if most ~= nil and most < room then room = most end
+        local piece, after = chunks_raw.join(chunk, pos, room)
+        if piece ~= nil then
+          self.used = self.used + (after - pos)
+          self.body_size = self.body_size + #piece
+          return { step = "data", next = after, piece = piece, code = 0, reason = "" }
+        end
+      end
       if LINE_PHASE[phase] == true then
         local lf = chunk:find("\n", pos, true)
         local stop = lf or (size + 1)
@@ -1504,7 +1521,7 @@ local class StepParser is wire.Parser
         local want = self.left
         if most ~= nil and most < want then want = most end
         -- Held to what is here first: a length of `math.maxinteger`, which
-        -- one of more than 18 digits is read as, wraps where it is added to.
+        -- one of more than 18 digits is read as, would overflow where it is added to.
         want = math.min(want, size - pos + 1)
         local piece = if pos == 1 and want == size then chunk else chunk:sub(pos, pos + want - 1) end
         pos = pos + #piece

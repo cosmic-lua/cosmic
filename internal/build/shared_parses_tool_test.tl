@@ -99,7 +99,7 @@ end
 
 --- The environment the builds of a case run in, sharing through a
 --- cache in `tmp`, and where that cache is.
-local function environment(tmp: string): {string:string}, string
+local function environment(tmp: string): mut {string:string}, string
   local env = Test.environment()
   local path = tmp .. "/cache/cache.db"
   env.COSMIC_BUILD_CACHE = path -- checked: map_field
@@ -234,7 +234,7 @@ end
 local function test_the_cache_turned_off_shares_no_parse(tmp: string)
   tmp = assert(Fs.absolute(tmp))
   local env = environment(tmp)
-  env.COSMIC_BUILD_CACHE = "0" -- checked: map_field
+  env["COSMIC_BUILD_CACHE"] = "0"
   checkout(tmp .. "/first")
   built_as(tmp .. "/first", env, "(4 compiled, 0 cached; 4 sources parsed;")
   checkout(tmp .. "/second")

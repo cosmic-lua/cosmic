@@ -215,7 +215,7 @@ local function multipart_token(req: Types.Request): string?
   req.raw.body = Stream.prepend(head, body)
   local reader, _ = Multipart.reader(Stream.from_string(head), { boundary = boundary, max_parts = 1 })
   if reader == nil then return nil end
-  local part, _ = reader:next_part()
+  local part, _ = reader:next()
   local value: string? = nil
   if part ~= nil and part ~= false and part.name == Csrf.FIELD and part.filename == nil then
     local read, _ = Stream.read_up_to(part.body, TOKEN_LENGTH + 1)

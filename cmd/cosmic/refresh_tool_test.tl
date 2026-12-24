@@ -101,7 +101,7 @@ end
     ["zoneinfo/Etc/GMT"] = assert(Fs.read(zones .. "/Etc/GMT")),
   })
   local refreshed = tmp .. "/refreshed"
-  assert(refresh.binary(itself, refreshed, { datasets.tzdata }, { tzdata = archive })) -- checked: map_field
+  assert(refresh.binary(itself, refreshed, { datasets["tzdata"]! }, { tzdata = archive }))
   ok, text = run(refreshed, "refreshed")
   assert(not ok and text:find("1 of 1 test failed", 1, true) ~= nil and text:find("Europe/Paris", 1, true) ~= nil, text)
 end

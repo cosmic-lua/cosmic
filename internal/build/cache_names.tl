@@ -5,7 +5,7 @@
 --- The two are apart, and this module requires nothing, because the
 --- analyzer checks a declaration's names against these as it parses
 --- ([`internal.build.syntax_analyzer`]). That puts this module in the analyzer's identity
---- and the compiler's ([`internal.build.identity`]'s `compiler_identity`). [`internal.build.caches`]
+--- and that of the code that compiles ([`internal.build.code_identity`]). [`internal.build.caches`]
 --- reaches internal/build/zig.tl to find the zig cache, so it is in neither.
 
 local record cache_names

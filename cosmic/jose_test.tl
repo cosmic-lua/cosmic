@@ -262,22 +262,30 @@ local function test_verify_jwt_refuses()
   refused(token({}, "aud"), "audience")
   refused(token({ aud = Json.array({ "client", 7 }) }), "no string")
   refused(token({ exp = NOW - 61 }), "expired")
-  refused(token({ exp = NOW - 1 }), "expired", { issuer = OPTS.issuer, audience = "client", now = NOW, leeway = 0 })
+  refused(token({ exp = NOW - 1 }), "expired", { issuer = OPTS.issuer, audience = "client", now = NOW, leeway_seconds = 0 })
   refused(token({}, "exp"), "no exp")
+  refused(token({ nbf = math.maxinteger }), "not valid yet")
+  refused(token({ iat = math.maxinteger }), "issued in the future")
+  refused(token({ exp = math.mininteger }), "expired")
   refused(token({ exp = "soon" }), "no number")
   refused(token({ exp = 1e300 }), "no number")
   refused(token({ nbf = -1e300 }), "no number")
   refused(token({ nbf = NOW + 61 }), "not valid yet")
   refused(token({ iat = NOW + 61 }), "issued in the future")
   refused(token({ iat = NOW + 1 }), "issued in the future",
-    { issuer = OPTS.issuer, audience = "client", now = NOW, leeway = 0 })
+    { issuer = OPTS.issuer, audience = "client", now = NOW, leeway_seconds = 0 })
   refused(token({ sub = 7 }), "no sub")
   refused(token({}, "sub"), "no sub")
   refused(token({ sub = "" }), "no sub")
-  refused(token({ exp = NOW }), "expired", { issuer = OPTS.issuer, audience = "client", now = NOW, leeway = 0 })
-  refused(token({ nbf = NOW + 1 }), "not valid yet", { issuer = OPTS.issuer, audience = "client", now = NOW, leeway = 0 })
+  refused(token({ exp = NOW }), "expired", { issuer = OPTS.issuer, audience = "client", now = NOW, leeway_seconds = 0 })
+  refused(token({ nbf = NOW + 1 }), "not valid yet", { issuer = OPTS.issuer, audience = "client", now = NOW, leeway_seconds = 0 })
   refused(Jose.sign(signer, { iss = "x" }, { typ = "JWT" }), "typ",
     { issuer = "x", audience = "client", now = NOW, typ = "at+jwt" })
+end
+
+local function test_verify_jwt_takes_dates_at_the_ends_of_the_integers()
+  assert(Jose.verify_jwt(token({ exp = math.maxinteger, nbf = math.mininteger, iat = math.mininteger }),
+    { verifier(signer, "k") }, OPTS))
 end
 
 --- A token is taken within the leeway of its times, either side.
@@ -286,7 +294,7 @@ local function test_verify_jwt_takes_the_leeway()
   assert(Jose.verify_jwt(token({ nbf = NOW + 30 }), { verifier(signer, "k") }, OPTS))
   assert(Jose.verify_jwt(token({ iat = NOW + 30 }), { verifier(signer, "k") }, OPTS))
   assert(Jose.verify_jwt(token({ exp = NOW + 1 }), { verifier(signer, "k") },
-    { issuer = OPTS.issuer, audience = "client", now = NOW, leeway = 0 }))
+    { issuer = OPTS.issuer, audience = "client", now = NOW, leeway_seconds = 0 }))
 end
 
 --- A token past 64 KiB is refused before it is read, though it is
@@ -331,7 +339,7 @@ local function sample_claims(): {string: Json.Value}
   return { iss = "https://id.example.com", sub = "ada", aud = "my-app", exp = Clock.now_ns() // 1000000000 + 3600 }
 end
 
-local function signing(b: Bench.B, curve: Key.Alg)
+local function signing(b: Bench.B, curve: Key.Algorithm)
   local key, claims = Key.generate(curve), sample_claims()
   b.reset()
   for _ = 1, b.n do
@@ -339,7 +347,7 @@ local function signing(b: Bench.B, curve: Key.Alg)
   end
 end
 
-local function verifying(b: Bench.B, curve: Key.Alg)
+local function verifying(b: Bench.B, curve: Key.Algorithm)
   local key = Key.generate(curve)
   local signed = Jose.sign(key, sample_claims(), { typ = "JWT", kid = "k" })
   local keys = Jose.keys({ keys = Json.array({ Jose.jwk(key.public, "k") }) })!

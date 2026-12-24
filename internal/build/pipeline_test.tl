@@ -110,7 +110,7 @@ local function test_a_test_module_hands_its_tests_back_and_none_is_unused()
   local made = assert(generated(source, "test", { "test_a", "test_b" }))
   assert(made.lua:find("\nreturn { test_a = test_a, test_b = test_b }\n", 1, true) ~= nil, made.lua)
   local tests = value_of(made.lua) as {string: function(): integer} -- checked: cast_refused
-  assert(tests.test_a() == 1 and tests.test_b() == 2)
+  assert(tests["test_a"]!() == 1 and tests["test_b"]!() == 2)
   -- the same module is not a test: its functions are unused
   local plain, why = generated(source)
   assert(plain == nil and why:find("unused_function", 1, true) ~= nil, tostring(why))
@@ -183,7 +183,7 @@ end
 local function test_an_if_expression_over_a_value_that_is_never_false_is_not_written_as_a_call()
   -- the middle is a cast to a string: no literal, so only what [`Truthy.never_false`] knows of it keeps the `and` and `or`
   local made = assert(generated("local n = 3\nlocal y: any = \"v\" -- checked: any_use\n" ..
-      "local s: string = n > 2 and (y as string) or \"z\" -- checked: cast_refused\nreturn s\n", "example"))
+      "local s: string = n > 2 and (y as string) or \"z\" -- checked: and_ternary, cast_refused\nreturn s\n", "example"))
   assert(made.lua:find("function", 1, true) == nil, made.lua)
   assert(value_of(made.lua) == "v")
 end
@@ -469,9 +469,9 @@ local function test_a_private_module_of_a_package_may_answer_two_results()
     tostring(open_why))
 end
 
---- A boot names the code that reads from the tree it stages, since the release that runs it carries another: the modules the
---- pipeline reaches, and no other, once the tree is parsed.
-local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: string)
+--- A boot names the code that compiles from the tree it stages, since the release that runs it carries another: the modules the
+--- pipeline reaches, and no other, before the tree is parsed as after it.
+local function test_the_code_that_compiles_is_named_from_the_staged_tree(tmp: string)
   local root = tmp .. "/named"
   local function write(path: string, text: string)
     assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
@@ -483,16 +483,15 @@ local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: strin
   write("internal/build/other.tl", "return 2\n")
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
-  local unparsed, why = code_identity.coded_of("tool", handle.db)
-  assert(unparsed == nil and why:find("is not parsed yet", 1, true) ~= nil, tostring(why))
+  local first = assert(code_identity.coded_of(handle.db, "basis"))
   assert(importer.derive(handle))
-  local first = assert(code_identity.coded_of("tool", handle.db))
-  assert(#first == 64 and code_identity.coded_of("another tool", handle.db) ~= first, "the tool is no part of the identity")
+  assert(code_identity.coded_of(handle.db, "basis") == first, "a parse moved the identity")
+  assert(#first == 64 and code_identity.coded_of(handle.db, "another basis") ~= first, "the basis is no part of the identity")
   local function again(path: string, text: string): string
     write(path, text)
     assert(work.stage(handle, { own = false }))
     assert(importer.derive(handle))
-    return (assert(code_identity.coded_of("tool", handle.db)))
+    return (assert(code_identity.coded_of(handle.db, "basis")))
   end
   -- a module the pipeline does not reach moves nothing; one it reaches, directly or not, moves it
   assert(again("internal/build/other.tl", "return 3\n") == first, "a module the pipeline does not reach moved the identity")
@@ -502,6 +501,14 @@ local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: strin
   assert(reader ~= first, "an edit to a module the pipeline requires did not move the identity")
   assert(again("lang/check.tl", "return 4\n") ~= reader, "an edit to a module it reaches through another did not move the identity")
   assert(work.close(handle))
+  local bare = tmp .. "/bare"
+  assert(Fs.mkdirs(bare))
+  assert(Fs.write(bare .. "/a.tl", "return 1\n"))
+  local other = assert(work.open(bare))
+  assert(work.stage(other, { own = false }))
+  local none, why = code_identity.coded_of(other.db, "basis")
+  assert(none == nil and why:find("holds no internal/build/pipeline.tl", 1, true) ~= nil, why)
+  assert(work.close(other))
 end
 
 --- A project's file of the fork's checker's name is a module of it like any other.
@@ -542,7 +549,7 @@ local function test_a_staged_project_is_built_from_its_inputs_and_compiles_to_wh
       local made = assert(Pipeline.generate(m, pipeline))
       assert(#made.bytecode > 0)
       if m.path == "m" then
-        assert((value_of(made.lua) as {string: function(integer): integer}).double(21) == 42) -- checked: cast_refused
+        assert((value_of(made.lua) as {string: function(integer): integer})["double"]!(21) == 42) -- checked: cast_refused
       else
         assert(made.lua:find("return { test_m = test_m }", 1, true) ~= nil)
       end

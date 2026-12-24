@@ -3566,7 +3566,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- A malformed policy is refused for its own rule even where this root
   -- cannot map a child: the static checks above need no mapped user.
   if user == nil and user_trouble ~= "" then return unplanned(user_trouble) end
-  rlimits.nproc = counted -- checked: map_field
+  if counted ~= nil then rlimits["nproc"] = counted else rlimits["nproc"] = nil end
   local promises: mut {string} = {}
   for _, promise in ipairs(require("cosmic.sandbox").calls(merged)) do
     promises[#promises + 1] = promise
@@ -3670,7 +3670,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   end
   -- The pty's slave, where stdin is on it, is the child's controlling
   -- terminal, which the profile grants and /dev/tty with it.
-  local terminal = (pty ~= nil and pty.streams[0] and pty.name) or nil -- checked: or_mix
+  local terminal = if pty ~= nil and pty.streams[0] == true then pty.name else nil end
   -- This program, granted, and a program on a `database` run as their
   -- core, as Linux's start has them ([`core_of`]): the launcher would fork
   -- and unpack a core into a cache the profile does not grant. The profile
@@ -4006,7 +4006,8 @@ local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.
     end
     port = held_port
   end
-  local log = opts.relay_log or "null" -- checked: or_mix
+  local asked_log = opts.relay_log
+  local log: RelayLog | integer = if asked_log ~= nil then asked_log else "null" end
   local config = handover.config
   config.log = if log == "null" then "null" else "stderr" end
   config.token = token
@@ -4079,7 +4080,7 @@ end
 --- Reads the relay's next line, which must be `wanted`: true; or false and
 --- why, the relay ended. A relay that said `error: why` fails with why.
 local function relay_says(launch: RelayLaunch, wanted: string, log: RelayLog | integer): boolean, string
-  local line, read_trouble = launch.lines:read()
+  local line, read_trouble = launch.lines:next()
   if line == wanted then return true, "" end
   if line is string then
     kill_relay(launch.handle)

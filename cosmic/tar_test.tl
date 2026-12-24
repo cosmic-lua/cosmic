@@ -516,6 +516,15 @@ local function test_a_pax_record_shorter_than_its_own_length_ends_the_records()
   assert(ok, why)
 end
 
+local function test_a_pax_record_longer_than_the_header_ends_the_records()
+  for _, length in ipairs({ "100", tostring(math.maxinteger) }) do
+    local records = "14 path=whole\n" .. length .. " path=evil\n"
+    local entry = entry_of(Tar.reader(Stream.from_string(header("PaxHeaders/f", "x", #records) .. padded(records) ..
+        header("f", "0", 0) .. END)))
+    assert(entry.path == "whole", entry.path)
+  end
+end
+
 local function test_typeflag_7_is_a_file_and_sparse_or_unknown_ones_are_other()
   local sparse_rec = " GNU.sparse.major=1\n"
   sparse_rec = tostring(#sparse_rec + 2) .. sparse_rec

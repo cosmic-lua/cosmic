@@ -109,7 +109,7 @@ local function test_each_field_kind_is_read_through_its_own_check()
   -- the record is built field by field, and the node describes its fields in byte order
   has(source, why, '= { ["a"] = sh_v')
   has(source, why, '{ kind = "record", optional = false, fields = {')
-  has(source, why, 'Shape.build.object(sh_value, { "a", "b", "i", "inner", "level", "list", "map", "maybe", "n", "o", "omitted", "s" }, sh_s1)')
+  has(source, why, 'local sh_n: {string} = { "a", "b", "i", "inner", "level", "list", "map", "maybe", "n", "o", "omitted", "s" } ')
   has(source, why, '{ kind = "one_of", optional = false, values = { "debug", "warn" } }')
 end
 

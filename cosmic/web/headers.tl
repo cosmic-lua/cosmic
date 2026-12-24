@@ -6,7 +6,7 @@
 ---     middleware = {
 ---       Headers.middleware{
 ---         csp = Csp.htmx_default(),
----         hsts = { max_age = 31536000 },
+---         hsts = { max_age_seconds = 31536000 },
 ---       },
 ---     }
 ---
@@ -24,7 +24,7 @@
 --- turns the camera, the microphone and geolocation off. A field set to ""
 --- omits its header. Off until asked for: `Cross-Origin-Resource-Policy` (it
 --- breaks cross-origin API clients and CDN images), HSTS (it sticks in a
---- browser for the whole `max_age`) and the CSP (it wants testing, so try it
+--- browser for the whole `max_age_seconds`) and the CSP (it wants testing, so try it
 --- with `csp_report_only`). HSTS is sent only on a request that came over
 --- https, which `trusted_proxy` decides behind a proxy.
 ---
@@ -49,10 +49,10 @@ local record Headers
   --- A Strict-Transport-Security policy.
   record Hsts
     --- Seconds the browser remembers (required).
-    max_age: integer
+    max_age_seconds: integer
     --- Add `includeSubDomains` (false).
     include_subdomains?: boolean
-    --- Add `preload` (false); needs `include_subdomains` and a `max_age`
+    --- Add `preload` (false); needs `include_subdomains` and a `max_age_seconds`
     --- of a year or more.
     preload?: boolean
   end
@@ -179,13 +179,13 @@ function Headers.middleware(opts?: Headers.Options): Types.Middleware
   local opts_hsts = opts.hsts
   if opts_hsts ~= nil then
     local h = opts_hsts
-    if math.type(h.max_age) ~= "integer" or h.max_age < 0 then
-      error("headers: hsts.max_age is a number of seconds, 0 or more", 2)
+    if math.type(h.max_age_seconds) ~= "integer" or h.max_age_seconds < 0 then
+      error("headers: hsts.max_age_seconds is a number of seconds, 0 or more", 2)
     end
-    if h.preload == true and not (h.include_subdomains == true and h.max_age >= 31536000) then
-      error("headers: hsts.preload needs include_subdomains and a max_age of a year (31536000) or more", 2)
+    if h.preload == true and not (h.include_subdomains == true and h.max_age_seconds >= 31536000) then
+      error("headers: hsts.preload needs include_subdomains and a max_age_seconds of a year (31536000) or more", 2)
     end
-    hsts = "max-age=" .. tostring(h.max_age) .. (if h.include_subdomains == true then "; includeSubDomains" else "" end) ..
+    hsts = "max-age=" .. tostring(h.max_age_seconds) .. (if h.include_subdomains == true then "; includeSubDomains" else "" end) ..
       (if h.preload == true then "; preload" else "" end)
   end
 

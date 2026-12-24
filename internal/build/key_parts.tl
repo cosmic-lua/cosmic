@@ -114,15 +114,13 @@ function key_parts.tree_name(path: string, tree: string, output?: string): strin
   return tree_marker .. "/" .. rest
 end
 
---- The compiler's identity ([`Store.meta`]'s `compiler` or `compiled_by`),
+--- What compiled the running tool ([`Store.meta`]'s `compiled_by`),
 --- which a closure store does not carry: a worker's reads of it are
 --- served from the running tool's own `meta`, so a test whose closure
 --- holds one of its readers is keyed by the tool's (internal.build.declared_key's
 --- [`Spec.compiler`]).
 local compiler_readers <const>: {string} = {
-  "internal.build.embed", "internal.build.fresh_tool", "internal.build.reboot",
-  "internal.build.rebuild", "internal.build.run_stamp", "internal.build.test_key", "internal.build.tree_checks.build", "core.allocation_test",
-  "cosmic.store_handles_test", "doc.guides.internal.portable-runtime",
+  "internal.build.fresh_tool", "internal.build.reboot", "internal.build.test_key",
 }
 
 --- The meta rows a worker is given only where its closure holds a
@@ -155,12 +153,12 @@ local compiler_readers <const>: {string} = {
 ---   over a handle of the store.
 local meta_readers <const>: {string:key_parts.MetaReaders} = {
   compiler = {
-    keys = { "compiler", "compiled_by" }, readers = compiler_readers, carriers = {
+    keys = { "compiled_by" }, readers = compiler_readers, carriers = {
       "internal.build.importer_boot_test", "internal.build.shared_parses_test", "cosmic.web.assets_test", "internal.build.writer",
     },
   },
   image_hash = {
-    keys = { "image_hash" }, readers = { "internal.build.fresh_tool", "internal.build.identity", "internal.build.reboot", "internal.build.run_stamp" },
+    keys = { "image_hash" }, readers = { "internal.build.code_hash", "internal.build.fresh_tool", "internal.build.reboot", "internal.build.run_stamp" },
     carriers = { "internal.build.importer_boot_test", "internal.build.shared_parses_test", "internal.build.test_key",
       "cosmic.store", "cosmic.web.assets_test", "internal.build.writer" },
   },

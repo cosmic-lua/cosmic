@@ -215,7 +215,7 @@ end
 
 --- The cell `i` of `row` as text, or nil for NULL.
 local function maybe_text(row: Sqlite.Row, i: integer): string?
-  if row:is_null(i) then return nil end
+  if row:null(i) then return nil end
   return row:text(i)
 end
 
@@ -304,11 +304,11 @@ function Runs.begin(db: Runs.Store, round: Runs.Round, arms: {Runs.Arm}): (true)
       elseif row:text(1) ~= arm.sha then
         return nil, Failure.new("arm " .. arm.name .. " of round " .. round.id .. " ran binary " .. row:text(1) ..
             ", and --tool now names " .. arm.sha .. ": go on with the same binary, or begin another round")
-      elseif row:is_null(5) then
+      elseif row:null(5) then
         return nil, Failure.new("arm " .. arm.name .. " of round " .. round.id .. " has no eval_arms row, so its " ..
             "--effort, --drop and --commands are not known: begin another round")
       elseif maybe_text(row, 2) ~= arm.effort or maybe_text(row, 3) ~= arm.drop or
-          (not row:is_null(4) and row:integer(4) == 1) ~= (arm.commands == true) then
+          (not row:null(4) and row:integer(4) == 1) ~= (arm.commands == true) then
         return nil, Failure.new("arm " .. arm.name .. " of round " .. round.id .. " ran with another --effort, " ..
             "--drop or --commands than now: go on with the same, or begin another round")
       end
@@ -362,7 +362,7 @@ local COLUMNS <const> = "arm, task, rep, grade, why, wall, requests, input, outp
 local function result_of(row: Sqlite.Row): Runs.Result
   local result: Runs.Result = { tool = row:text(1), task = row:text(2), rep = row:integer(3), grade = row:text(4),
     why = maybe_text(row, 5), wall = row:number(6) }
-  if not row:is_null(7) then
+  if not row:null(7) then
     result.spent = { requests = row:integer(7), input = row:integer(8), output = row:integer(9),
       cache_read = row:integer(10), cache_write = row:integer(11), cost = row:number(12), seconds = row:number(13),
       tools = row:integer(14), runs = row:integer(15), refused = row:integer(16), first_read = row:integer(17),

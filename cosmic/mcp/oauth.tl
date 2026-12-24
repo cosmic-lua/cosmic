@@ -148,14 +148,20 @@ local record McpOAuth
     wait_ns?: integer
   end
 
+  --- How [`Auth.challenged`] may answer a challenge.
+  record ChallengeOptions
+    --- False to sign in again without trying the refresh token.
+    may_refresh?: boolean
+  end
+
   --- What [`McpOAuth.new`] makes: the sign-in state of one endpoint.
   record Auth
     --- The `Authorization` header to send, or nil before a sign-in.
     authorization: function(): string?
     --- After a response of `status` (401 or 403) with the challenge
-    --- `header`: refreshes (where `may_refresh`), signs in or steps up,
+    --- `header`: refreshes (unless `opts.may_refresh` is false), signs in or steps up,
     --- for the request to be sent again; how, or why it cannot be.
-    challenged: function(status: integer, header?: string, may_refresh?: boolean): (Remedy) | (nil, Failure)
+    challenged: function(status: integer, header?: string, opts?: ChallengeOptions): (Remedy) | (nil, Failure)
   end
 
   --- How a refusal was met: the token refreshed, or a sign-in (this
@@ -170,12 +176,12 @@ local TIMEOUT_NS <const> = Clock.seconds(30)
 local WAIT_NS <const> = Clock.minutes(5)
 local CALLBACK <const> = "/callback"
 
-local clip <const> = Oauth.clip
+local clip <const> = require("internal.cosmic.clip").quoted
 
 --- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
 --- unspecified address (`0.0.0.0`, `::`).
 local function on_this_machine(host: string): boolean
-  return Url.loopback(host, true) or Ip.unspecified(host)
+  return Url.loopback(host, { browser = true }) or Ip.unspecified(host)
 end
 
 --- Where the flow's requests may go, and for how long.
@@ -559,7 +565,7 @@ local function tokens_of(got: Http.Reply, scopes: {string}, server: Issuer, reso
   if made.token_type == nil then
     return nil, Failure.new("mcp: oauth: the token endpoint gave a token_type that is not Bearer")
   end
-  local life = made.expires_in
+  local life = made.expires_in_seconds
   return { access_token = made.access_token, refresh_token = made.refresh_token or refresh,
     expires = if life ~= nil then Clock.now_ns() // 1000000000 + life else nil end, scopes = made.scopes or scopes,
     issuer = server.issuer, token_endpoint = server.token_endpoint,
@@ -748,7 +754,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
       local held = tokens
       if held == nil then return nil end
       local expires = held.expires
-      if expires == nil or Clock.now_ns() // 1000000000 < expires - 30 then
+      if expires == nil or Clock.now_ns() // 1000000000 + 30 < expires then
         return "Bearer " .. held.access_token
       end
       -- One request alone spends the refresh token: a server that rotates it may revoke every token at its second use.
@@ -768,7 +774,8 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     end
   end
 
-  local function challenged(status: integer, header?: string, may_refresh?: boolean): (McpOAuth.Remedy) | (nil, Failure)
+  local function challenged(status: integer, header?: string, how?: McpOAuth.ChallengeOptions): (McpOAuth.Remedy) | (nil, Failure)
+    local may_refresh = how == nil or how.may_refresh ~= false
     while flight:under_way() do
       -- Another request of the session signs in or refreshes now: wait for it, and send again with what it got.
       local refresh = renewing
@@ -780,7 +787,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     end
     local why = Failure.new("mcp: oauth: the sign-in failed")
     alone(false, function(): McpOAuth.Remedy?
-      local got, failure = answer(status, header, may_refresh ~= false)
+      local got, failure = answer(status, header, may_refresh)
       if got == nil then why = failure end
       return got
     end)

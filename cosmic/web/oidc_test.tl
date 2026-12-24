@@ -178,8 +178,8 @@ local record Extra
   params?: {string: string}
   keep_claims?: {string}
   provider_logout?: string
-  max_age?: integer
-  algs?: {Jose.Alg}
+  max_age_ns?: integer
+  algs?: {Jose.Algorithm}
   store?: Session.Store
 end
 
@@ -190,7 +190,7 @@ local function app_of(p: Provider, extra?: Extra): Web.App
   local opts: Web.OidcOptions = {
     issuer = ISSUER, client_id = e.client_id or CLIENT, redirect_uri = REDIRECT,
     client_secret = e.client_secret, scopes = e.scopes, params = e.params, keep_claims = e.keep_claims,
-    provider_logout = e.provider_logout, max_age = e.max_age, algs = e.algs,
+    provider_logout = e.provider_logout, max_age_ns = e.max_age_ns, algs = e.algs,
     fetch = fetch_of(p), now = function(): integer return p.now end,
   }
   return Web.app{
@@ -560,7 +560,7 @@ end
 
 local function test_max_age()
   local p = provider_new()
-  local client = browser(app_of(p, { max_age = 100 }))
+  local client = browser(app_of(p, { max_age_ns = Clock.seconds(100) }))
   callback(client, start(client, p))
   assert(client:get("/"):text() ~= "nobody")
   p.now = p.now + 100
@@ -576,7 +576,7 @@ local function test_options_that_cannot_work_raise()
   raises({ issuer = ISSUER, client_id = "", redirect_uri = REDIRECT }, "client_id")
   raises({ issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, params = { state = "x" } }, "state")
   raises({ issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, login_path = "//x" }, "login_path")
-  raises({ issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, max_age = 0 }, "max_age")
+  raises({ issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, max_age_ns = Clock.seconds(0) }, "max_age_ns")
   -- This program fetches the issuer, and a name such as localhost may resolve anywhere; a browser goes to the
   -- redirect, and it keeps localhost on this machine.
   raises({ issuer = "http://localhost:8080", client_id = CLIENT, redirect_uri = REDIRECT }, "issuer")

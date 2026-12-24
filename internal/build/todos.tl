@@ -428,7 +428,7 @@ local function rows_of(db: Database, head: string): {Row}?, string
       "LEFT JOIN blames b ON b.path = f.path AND b.line = t.line " ..
       "AND b.sha256 = t.sha256 AND b.head = ?1 " ..
       "ORDER BY f.path, t.line", { { text = head } }, function(row: Sqlite.Row): Row
-        local blamed = not row:is_null(6)
+        local blamed = not row:null(6)
         return {
           todo = {
             id = row:integer(10),

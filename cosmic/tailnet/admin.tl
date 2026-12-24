@@ -30,6 +30,7 @@
 --- was sent is not; a transport error that holds one has it cut out.
 --- @public
 
+local clip <const> = require("internal.cosmic.clip").quoted
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -87,7 +88,7 @@ local record Admin
     token: string
     --- Seconds it lasts from when it was made: 3600 as Tailscale makes
     --- them; nil where the reply does not say.
-    expires_in?: integer
+    expires_in_seconds?: integer
     --- The scopes it holds, where the reply names them.
     scopes?: {string}
   end
@@ -251,7 +252,7 @@ local function said(response: Http.Reply): string
   local object = Json.decode_object(response.body)
   if object == nil then
     if response.body == "" then return status end
-    return status .. ": " .. Oauth.clip(response.body, 200)
+    return status .. ": " .. clip(response.body, 200)
   end
   local parts: mut {string} = { Json.string_of(object["message"]) or "no message" }
   -- A policy Tailscale refuses names each failing test under `data`.
@@ -276,7 +277,7 @@ local function root(api?: string): (string) | (nil, Failure)
   if parts == nil or not Url.secure(parts) then
     -- Named by scheme and host alone: userinfo may hold a password.
     local named = if parts ~= nil then Url.origin(parts.scheme, parts.host, parts.port) else "that does not parse" end
-    return refuse("the API root " .. Oauth.clip(named, 80) ..
+    return refuse("the API root " .. clip(named, 80) ..
         " is not https (or http to a loopback address), so no token was sent over it")
   end
   return (text:gsub("/+$", ""))
@@ -316,7 +317,7 @@ local function on_tailnet(client: Admin.Client, path: string): string
   local tailnet = client.tailnet or "-"
   -- A tailnet that would leave its place in the path is a bug of the caller's.
   if tailnet ~= "-" and tailnet:find("^[%w][%w%-_.@]*$") == nil then
-    error("tailnet.admin: not a tailnet: " .. Oauth.clip(tailnet, 80), 3)
+    error("tailnet.admin: not a tailnet: " .. clip(tailnet, 80), 3)
   end
   return "/tailnet/" .. tailnet .. path
 end
@@ -325,7 +326,7 @@ end
 --- Service's name.
 local function part(what: string, id: string): (string) | (nil, Failure)
   if id:find("^[%w][%w%-_.:]*$") == nil then
-    return refuse("not a " .. what .. ": " .. Oauth.clip(id, 80))
+    return refuse("not a " .. what .. ": " .. clip(id, 80))
   end
   return id
 end
@@ -385,7 +386,7 @@ function Admin.oauth_token(id: string, secret: string, opts: Admin.TokenOptions)
   if got == nil then return refuse(JsonApi.scrub(tostring(trouble), secret)) end
   local tokens, refused = Oauth.tokens(got)
   if tokens == nil then return refuse(JsonApi.scrub(tostring(refused), secret)) end
-  return { token = tokens.access_token, expires_in = tokens.expires_in, scopes = tokens.scopes }
+  return { token = tokens.access_token, expires_in_seconds = tokens.expires_in_seconds, scopes = tokens.scopes }
 end
 
 --- The policy file, as HuJSON, with its ETag.
@@ -595,7 +596,7 @@ end
 
 local function service_name(name: string): (string) | (nil, Failure)
   if not TsNode.service_name_ok(name) then
-    return refuse("not a Service name, svc: and a DNS label (svc:wiki): " .. Oauth.clip(name, 80))
+    return refuse("not a Service name, svc: and a DNS label (svc:wiki): " .. clip(name, 80))
   end
   return name
 end

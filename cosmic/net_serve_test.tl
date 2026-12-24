@@ -106,7 +106,7 @@ local function test_an_error_in_one_connection_leaves_the_others_served()
       local steady <close> = client(Array.at(addresses, 1))
       local failing <close> = client(Array.at(addresses, 1))
       assert(failing.conn:write("boom\n"))
-      local gone, why = failing.lines:read()
+      local gone, why = failing.lines:next()
       assert(gone == false, why)
       assert(steady.conn:write("still\n"))
       assert(Test.line(steady.lines) == "still")
@@ -174,7 +174,7 @@ local function test_timeout_ns_bounds_each_connection()
     end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local idle <close> = client(Array.at(addresses, 1))
-      local ended, reason = idle.lines:read()
+      local ended, reason = idle.lines:next()
       assert(ended == false, reason)
       server:stop()
     end,
@@ -199,7 +199,7 @@ local function stop_drains_then_kills_after_grace_ns_at(path: string?)
     serve = function(conn: Net.Conn)
       started = started + 1
       local lines = Stream.lines(conn)
-      local line, why = lines:read()
+      local line, why = lines:next()
       if line == nil then
         stuck_why = tostring(why)
         return
@@ -222,7 +222,7 @@ local function stop_drains_then_kills_after_grace_ns_at(path: string?)
     end,
   })
   returned_at = Clock.monotonic_ns()
-  local ended, why = assert(stuck, "the server was ready").lines:read()
+  local ended, why = assert(stuck, "the server was ready").lines:next()
   assert(ended == false, why)
   local _, _ = assert(stuck, "the server was ready").conn:close()
   assert(answer == "slow", answer)
@@ -335,7 +335,7 @@ local function test_a_protocol_ignoring_failures_is_killed_at_grace_ns()
     end,
   })
   for _, c in ipairs(held) do
-    local ended, why = c.lines:read()
+    local ended, why = c.lines:next()
     assert(ended == false, why)
     local _, _ = c.conn:close()
   end
@@ -365,7 +365,7 @@ local function test_a_killed_protocols_close_error_is_reported()
       server:stop()
     end,
   })
-  local ended, why = assert(held, "the server was ready").lines:read()
+  local ended, why = assert(held, "the server was ready").lines:next()
   assert(ended == false, why)
   local _, _ = assert(held, "the server was ready").conn:close()
   assert(#errors == 1 and errors[1] == "broken close", table.concat(errors, "\n"))
@@ -721,7 +721,7 @@ local function stopped_with_an_idle_client(closing: boolean, grace_ns: integer):
       local lines = Stream.lines(conn)
       while true do
         idle[conn] = true
-        local line, _ = lines:read()
+        local line, _ = lines:next()
         idle[conn] = nil
         if line == nil or line == false then return end
         assert(conn:write(line .. "\n"))
@@ -745,7 +745,7 @@ local function stopped_with_an_idle_client(closing: boolean, grace_ns: integer):
   end
   assert(Net.serve(spec))
   local took = Clock.monotonic_ns() - stopped_at
-  local ended, why = assert(idle_client, "the server was ready").lines:read()
+  local ended, why = assert(idle_client, "the server was ready").lines:next()
   local _, _ = assert(idle_client, "the server was ready").conn:close()
   return took, tostring(ended) .. "," .. tostring(why)
 end
@@ -852,7 +852,7 @@ local function test_on_stop_runs_when_stopped_from_a_coroutine()
       Poll.spawn(function()
         local c <close> = client(Array.at(addresses, 1))
         assert(c.conn:write("stop\n"))
-        local _, _ = c.lines:read()
+        local _, _ = c.lines:next()
       end)
     end,
   })

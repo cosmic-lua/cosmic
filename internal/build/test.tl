@@ -145,7 +145,6 @@ local Refusals = require("internal.build.refusals")
 local exit_status = require("internal.build.exit_status")
 local TerminalText = require("internal.build.terminal_text")
 local type Module = importer.Module
-local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
@@ -2219,7 +2218,7 @@ end
 --- The exit code to stop with, or nil to go on.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
-  local tool, database = GrammarMode.tool(assert(ctx.tool)), assert(ctx.database)
+  local tool, database = assert(ctx.tool), assert(ctx.database)
   local root, own = assert(ctx.root), ctx.own_tree == true
   local result: importer.Result? = nil
   if ctx.checks ~= true then

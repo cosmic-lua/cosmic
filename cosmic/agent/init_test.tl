@@ -236,8 +236,8 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   local one, two = assert(rows[1]), assert(rows[2])
   assert(one:integer(1) == 2 and one:text(2) == "claude-opus-5-6" and one:text(3) == "end_turn")
   assert(one:integer(4) == 104000 and one:integer(5) == 1000 and one:integer(6) == 200 and one:text(7) == "")
-  assert(one:integer(8) == 1 and one:is_null(9))
-  assert(two:is_null(1) and two:integer(6) == 500 and two:text(9) == "HTTP 500: down")
+  assert(one:integer(8) == 1 and one:null(9))
+  assert(two:null(1) and two:integer(6) == 500 and two:text(9) == "HTTP 500: down")
   local headers = assert(db:rows("SELECT headers, request_id FROM requests WHERE status = 200"))
   assert(assert(headers[1]):text(1) == '{"anthropic-ratelimit-tokens-remaining":"9","request-id":"req_1","server":"x"}',
     assert(headers[1]):text(1))
@@ -276,7 +276,7 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   local sent_headers = assert(asked[1]):text(1)
   assert(sent_headers:find("anthropic-version", 1, true) ~= nil and sent_headers:find("x-api-key", 1, true) == nil and
       sent_headers:find('"k"', 1, true) == nil, sent_headers)
-  assert(not assert(asked[1]):is_null(2))
+  assert(not assert(asked[1]):null(2))
   -- The whole body sent is its shape, its system prompt and the messages before its reply.
   local shapes = assert(db:rows([[SELECT count(DISTINCT shape), count(*), (SELECT count(*) FROM shapes),
     (SELECT body FROM shapes) FROM requests]]))
@@ -301,6 +301,7 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   -- A fallback's reply is priced by the model that served it.
   assert(Agent.cost("claude-opus-5", { input_tokens = 1000000, cache_read_input_tokens = 1000000 }) == 5.5)
   assert(Agent.cost("another", { output_tokens = 1 }) == nil)
+  assert(assert(Agent.cost("claude-opus-5", { input_tokens = math.maxinteger })) > 1e12)
   -- After a fallback, each attempt at its own model's price.
   local fell: {string: Json.Value} = { input_tokens = 1000000, iterations = {
     { type = "message", model = "claude-opus-5-6", input_tokens = 1000000, output_tokens = 0 },

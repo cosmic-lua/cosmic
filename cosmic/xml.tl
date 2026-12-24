@@ -1,4 +1,4 @@
---- XML text as a stream of events: a reader over expat.
+--- XML text as a stream of events, and events as XML text.
 ---
 ---     local p <close> = assert(Xml.parser())
 ---     local first = assert(p:feed('<a href="x">hi'))
@@ -10,44 +10,41 @@
 --- A parser takes the text a chunk at a time, split anywhere, and returns
 --- each chunk with events in document order: those it completes, or
 --- fewer. An event may come with a later chunk than the one that
---- completes it, and every one has come once `finish` returns: expat
---- puts off reading again a token a chunk left open until the text it
---- holds has doubled, so a large token fed in small chunks costs linear
+--- completes it, and every one has come once `finish` returns: a token
+--- that a chunk leaves open is read again only when the text held has
+--- doubled, so a large token fed in small chunks costs linear
 --- time, not quadratic. A parser made `eager` reads it again at every
 --- chunk instead, so each chunk returns every event it completes, which
 --- a protocol that waits for a reply element before it sends more
 --- needs. A run of character data is one `text` event however the
 --- chunks split it: it is held back, whole, until markup follows it or
 --- the input ends, and a run longer than `max_text` bytes is refused.
---- CDATA
---- sections, character references and the predefined and declared
---- entities are read into the text they stand for, and the text is
---- UTF-8, whatever encoding the document declares (UTF-8, UTF-16,
---- ISO-8859-1 or US-ASCII). A name is returned as written: `p:x` stays
---- `p:x` unless the parser was asked for namespaces, when an element's
---- or attribute's name in one is `{uri}local`, Clark's notation, or for
---- local names, when it is `x`; either way a prefix with no declaration
---- is refused.
+--- Only runs of text have a limit: a tag, a comment, an instruction and a
+--- document type are held whole, however long.
+--- CDATA sections, character references and the five entities of XML
+--- itself (`&lt;`, `&gt;`, `&amp;`, `&quot;` and `&apos;`) are read into
+--- the text they stand for, and the text is UTF-8, whatever encoding the
+--- document declares (UTF-8, UTF-16, ISO-8859-1 or US-ASCII). A name is
+--- returned as written: `p:x` stays `p:x` unless the parser was asked for
+--- namespaces, when an element's or attribute's name in one is
+--- `{uri}local`, Clark's notation, or for local names, when it is `x`;
+--- either way a prefix with no declaration is refused.
+---
+--- No document type is read. One that only names its declarations
+--- (`<!DOCTYPE plist PUBLIC "..." "...">`) is passed over, and nothing is
+--- fetched. One that holds declarations (`<!DOCTYPE a [ ... ]>`) is
+--- refused, so no document declares an entity or an attribute's default
+--- value here. Another program must expand such a document first.
 ---
 --- What is refused, naming `line N, column M` (both from 1; a column
---- counts characters): text that is not well-formed XML, a run of text
---- past `max_text`, an encoding
---- other than the four above, an entity whose expansion grows past
---- expat's amplification limits, and a small text that repeats itself into
---- large events: a long namespace name is in the name of every element
---- under it, a DTD's default attributes in every element of their type, and
---- an entity's elements at every reference. Names and attributes may come
---- to 8 MiB in all events, or 100 times the text read so far, and there may
---- be 65,536 events, or one for each byte read. An attribute, and a
---- namespace bound, counts for 32 bytes beside its name and value. Refused
---- as well are start tags that together have more than 64 Mi (2^26)
---- attributes declared in the DTD for their elements, and 100 for each byte
---- read, whether or not a tag holds them. No external entity or DTD is ever
---- read: a reference to an external entity in content is skipped, and so is
---- one to an entity a document with an external DTD leaves undeclared, as
---- XML allows a parser that reads no DTD; one in an attribute value is
---- refused. With namespaces, a namespace name holding `}` is refused too,
---- since Clark's notation could not be read back.
+--- counts characters): text that is not well-formed XML, a document type
+--- that holds declarations, an entity other than the five, a run of text
+--- past `max_text`, an encoding other than the four above, and, with
+--- `namespaces`, a small text that repeats a long namespace name in the
+--- name of every element under it: what these names come to in all events
+--- may be 8 MiB, or 100 times the text read so far. A
+--- namespace name holding `}` is refused too, since Clark's notation
+--- could not be read back.
 ---
 --- A failure finishes the parser, as does `finish`, a raise inside a
 --- call (out of memory), or closing it: `feed` and `finish` raise on a
@@ -97,7 +94,8 @@ local record Xml
     --- returns every event a chunk completes.
     eager?: boolean
     --- The longest run of text a parser holds, in bytes: 64 MiB when
-    --- absent. A longer one is refused. Under 1 raises.
+    --- absent, counted as the document writes it, in UTF-8 (`&lt;` is 4).
+    --- A longer one is refused. Under 1 raises.
     max_text?: integer
     --- Return a name in a namespace as its local part alone: `x:id` and
     --- `{urn:x}id` are both `id`. Namespaces are read as with

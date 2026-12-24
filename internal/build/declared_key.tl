@@ -52,7 +52,7 @@
 ---   system it says it is, and the name it gives its system;
 --- - the module's graph key ([`internal.build.module`]'s `graph_key`), over its
 ---   import graph's kinds and sources, the standard library's included;
---- - the compiler's identity ([`internal.build.identity`]'s `Identities`), as the
+--- - the compiler's identity ([`internal.build.code_identity`]), as the
 ---   running tool names it, only where the module's import closure holds
 ---   a module that reads it ([`internal.build.key_parts`]' `meta_readers`), which a worker's
 ---   [`Store.meta`] returns from the tool's own database --
@@ -88,7 +88,7 @@
 ---
 --- The compiler is held by what it made, not by its identity. Its
 --- identity digests every module a compile or a parse runs to decide
---- what it stores ([`internal.build.identity`]'s `compiler_identity`), most of whose
+--- what it stores ([`internal.build.code_identity`]), most of whose
 --- edits change nothing it makes (a refactor, a comment, a faster
 --- path): holding it would run every test again for an edit to any of
 --- them. What a worker runs of the
@@ -137,8 +137,8 @@
 --- holds as well -- the names of the tree's modules and declarations a
 --- `require` or a lookup in the store refuses -- which it hands a
 --- worker and no other part of a key names. It would be unsound to
---- read the compiler's identity by any means but [`Store.meta`]'s
---- `compiler` and `compiled_by`.
+--- read what compiled the tool by any means but [`Store.meta`]'s
+--- `compiled_by`.
 ---
 --- The host caches it declares are not: they are content-addressed,
 --- and never change a result ([`internal.build.caches`]). Nor are the variables
@@ -261,8 +261,8 @@ local record declared_key
     --- are in `closure_store`, and the graph's key moves with a comment.
     module_key: string
     runtime: string
-    --- The compiler's identity as the running tool's `meta` names it --
-    --- its `compiler` and `compiled_by` -- where the module's closure
+    --- The identity of the code that compiles, and of the code that compiled
+    --- the running tool (its `meta`'s `compiled_by`), where the module's closure
     --- reads it ([`reads_compiler`]), and "" elsewhere.
     compiler: string
     --- The harness's epoch (internal/build/harness_epoch.tl) and the digest
@@ -1322,7 +1322,7 @@ function declared_key.preimage(digests: declared_key.Digests,
   for _, read in ipairs(effective.reads) do
     reads[#reads + 1] = read
   end
-  if effective.tool or spec.runs_tool then -- checked: or_mix
+  if effective.tool or spec.runs_tool == true then
     -- o/bin, as its sandbox gives it, each program in it by what it
     -- runs as rather than its bytes (`program`): a rebuild that moved
     -- only what the whole tree's edits move leaves it.
@@ -1491,10 +1491,10 @@ local function features(listed?: {string}, machine?: string): {string}
     local names, _ = sys.uname()
     machine = if names ~= nil then names.machine else nil end
   end
-  local kept = machine ~= nil and dispatched[machine] or nil -- checked: and_ternary
+  local kept = if machine ~= nil then dispatched[machine] else nil end
   local sorted: mut {string} = {}
   for flag in pairs(seen) do
-    if kept == nil or kept[flag] then sorted[#sorted + 1] = flag end
+    if kept == nil or kept[flag] == true then sorted[#sorted + 1] = flag end
   end
   table.sort(sorted)
   return sorted
