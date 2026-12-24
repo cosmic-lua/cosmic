@@ -659,6 +659,17 @@ local CASES <const>: {Case} = {
     fix = "to count down write `for i = #xs, 1, -1 do`, or test the length with an `if`",
   },
   {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, 0, 2 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `0`, so its body runs only where `#xs` is at most 0",
+    fix = "to count down write `for i = #xs, 0, -2 do`, or test the length with an `if`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, -3 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `-3`, so its body never runs", fix = "to count down write `for i = #xs, -3, -1 do`",
+  },
+  {
     code = "loop_never_counts", at = { line = 1, column = 9 }, source = "for i = 3, 1 do\n  print(i)\nend\n",
     msg = "this `for` counts up from `3` to `1`, so its body never runs", fix = "to count down write `for i = 3, 1, -1 do`",
   },
@@ -3061,7 +3072,7 @@ local function test_a_numeric_loop_that_never_counts_is_refused()
   end
   -- One pass is a pass, and what is not written out is not judged.
   for _, loop in ipairs({ "1, 1", "1, 3", "3, 1, -1", "3, 1, -2", "#xs, 1, -1", "#xs, 10", "#xs + 1, 3", "1, #xs", "0, #xs - 1", "1, n",
-      "n, 1", "3, 1, n", "#xs, n", "0, #xs, -1" }) do
+      "n, 1", "3, 1, n", "#xs, n", "0, #xs, -1", "3, #xs, -1", "10, #xs, -1", "#xs, 2" }) do
     Programs.accepted("local xs = { 1, 2 }\nlocal n = tonumber(\"3\") or 0\nfor i = " .. loop .. " do print(i, #xs, n) end\n")
   end
 end

@@ -2470,8 +2470,8 @@ local function numeric_bound(ctx: Ctx, e: Ast.Exp, what: string): integer
 end
 
 --- Reports the loop `s` where what is written shows that it cannot count: a step of 0, at which Lua raises, a literal start
---- past a literal limit, and a length counted to 1 with no step of -1 (`for i = #xs, 1 do`), which runs its body for a
---- list of one item alone.
+--- past a literal limit, and a length counted up to 1 or less (`for i = #xs, 1 do`), or 1 counted down to a length, which runs
+--- its body for a list of one item or none alone.
 local function loop_counts(ctx: Ctx, s: Ast.ForNum)
   local function number_of(e: Ast.Exp?): number?
     if e == nil then return nil end
@@ -2497,17 +2497,20 @@ local function loop_counts(ctx: Ctx, s: Ast.ForNum)
   local from, to = number_of(s.from), number_of(s.to)
   local up = step > 0
   local start, limit = text_of(ctx, s.from), text_of(ctx, s.to)
-  local never = from ~= nil and to ~= nil and (if up then from > to else from < to end)
+  -- A length is 0 or more, so it never counts up to less.
+  local never = (from ~= nil and to ~= nil and (if up then from > to else from < to end)) or
+    (up and counts_length(s.from) and to ~= nil and to < 0)
   local down = up and counts_length(s.from) and to ~= nil and to <= 1
-  local rising = not up and from ~= nil and from >= 1 and counts_length(s.to)
+  local rising = not up and from == 1 and counts_length(s.to)
   if not (never or down or rising) then return end
   local name = s.var.name
-  local back = "to count down write `for " .. name .. " = " .. start .. ", " .. limit .. ", -1 do`"
-  local forth = "to count up write `for " .. name .. " = " .. start .. ", " .. limit .. " do`"
+  -- The same step the other way; a step of 1 is left out.
+  local by = if step == -1 then "" elseif up then ", -" .. tostring(step) else ", " .. tostring(-step) end
+  local other = "to count " .. (if up then "down" else "up" end) .. " write `for " .. name .. " = " .. start .. ", " .. limit .. by .. " do`"
   report(ctx, "loop_never_counts", s.from, "this `for` counts " .. (if up then "up" else "down" end) .. " from " ..
       quoted(start) .. " to " .. quoted(limit) .. ", so its body " .. (if never then "never runs" else
-        "runs only where " .. quoted(if down then start else limit end) .. " is at most 1" end),
-    (if up then back else forth end) .. (if never then "" else ", or test the length with an `if`" end), {})
+        "runs only where " .. quoted(if down then start else limit end) .. " is at most " .. (if down then limit else start end) end),
+    other .. (if never then "" else ", or test the length with an `if`" end), {})
 end
 
 local function for_numeric(ctx: Ctx, s: Ast.ForNum)
