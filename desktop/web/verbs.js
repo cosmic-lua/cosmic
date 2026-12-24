@@ -33,7 +33,7 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.tailscale(rest, io);
-    if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
+    if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
     if (verb === 'erase') {
       const sure = await this.held(this.terminal.ask('Erase the keys and files of this tab? Type yes: '));

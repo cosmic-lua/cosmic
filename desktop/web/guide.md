@@ -120,7 +120,7 @@ Try things a line at a time. Begin with `Json.encode({ star = "Vega" })`:
 cosmic repl
 ```
 
-## 6. One file is all of it
+## 6. Take it home
 
 The language, the library, the tools and these pages are one file. It runs on Linux and macOS, and in this tab.
 

@@ -49,15 +49,16 @@ Polaris,Ursa Minor,2.53,89.26,1.98
 ]==],
   ["sky.tl"] = [==[
 --- Draws the sky. The stars come from stars.csv, and what this writes, sky.svg, is the picture behind your windows.
+--- It is written in Teal: Lua, with types that are checked before it runs.
 local CsvFile = require("cosmic.csv.file")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Svg = require("cosmic.svg")
 
 -- Change one of these, and run it again.
-local LINES <const> = "#009fff"
-local STARS <const> = "#fafafa"
-local NAMES <const> = "#97c4ff"
+local LINES <const> = "dodgerblue"
+local STARS <const> = "white"
+local NAMES <const> = "lightskyblue"
 local DUST <const> = 900
 
 local db = assert(Sqlite.memory())
@@ -122,9 +123,11 @@ return function(words: {string}): integer
   if #words > 0 then
     assert(db:run("INSERT INTO note (text) VALUES (?1)", { table.concat(words, " ") }))
   end
-  for _, row in ipairs(assert(db:rows("SELECT id, text FROM note ORDER BY id"))) do
+  local notes = assert(db:rows("SELECT id, text FROM note ORDER BY id"))
+  for _, row in ipairs(notes) do
     print(row:integer(1), row:text(2))
   end
+  if #notes == 0 then print("No notes yet.") end
   assert(db:close())
   return 0
 end

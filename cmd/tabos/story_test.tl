@@ -1,0 +1,91 @@
+--- Holds [`cmd.tabos.story`]: what a visitor is told, and when.
+
+local Fs = require("cosmic.fs")
+local Home = require("cmd.tabos.home")
+local Json = require("cosmic.json")
+local Samples = require("cmd.tabos.samples")
+local Story = require("cmd.tabos.story")
+
+--- A story over new databases, and its files. `seen` is what an older version kept.
+local function fresh(seen?: string): (Story.Story, Home.Files)
+  local dir = assert(Fs.mkdtemp("story"))
+  local keys, files = Home.open(dir)
+  if keys == nil then error(files.message) end
+  if seen ~= nil then assert(keys:write("secret.seen", seen)) end
+  return Story.open(keys, files), files
+end
+
+--- What the page is told after `line` ended with `status`.
+local function after(story: Story.Story, line: string, status?: integer): string
+  local got = assert(story:act({ about = "line", line = line, status = status or 0 }))
+  local say = got["say"]
+  return if say is string then say else "" end
+end
+
+local function hint(story: Story.Story): string
+  local say = assert(story:act({ about = "hint" }))["say"]
+  return if say is string then say else "" end
+end
+
+local function has(text: string, part: string)
+  assert(text:find(part, 1, true) ~= nil, "no " .. part .. " in: " .. text)
+end
+
+local function test_the_story_goes_on_as_it_is_followed()
+  local story, files = fresh()
+  has(tostring(assert(story:act({ about = "arrive", name = "" }))["motd"]), "somewhere in the dark")
+  assert(#assert(files:list()) == 4)
+  has(after(story, "ls"), "cosmic sky.tl")
+  has(after(story, "cosmic sky.tl"), "edit sky.tl")
+  -- The same picture again is no change.
+  assert(after(story, "cosmic sky.tl") == "")
+  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("dodgerblue", "orange")), "text/plain"))
+  has(after(story, "cosmic sky.tl", 1), "The sky is as it was")
+  has(after(story, "cosmic sky.tl"), "cosmic lost.tl")
+  has(after(story, "cosmic lost.tl", 1), "It never began")
+  has(after(story, 'cosmic sql "SELECT hours FROM stars WHERE constellation IS NULL" stars.csv'), "edit stars.csv")
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
+  local named = after(story, "cosmic sky.tl && ls")
+  has(named, "There you are.")
+  has(named, "cosmic lock")
+  -- Who makes no passkey is not held up, and hears of it again.
+  has(after(story, "cosmic lock", 130), "cosmic repl")
+  assert(not (story.seen["lock"] == true))
+end
+
+local function test_who_does_other_things_is_left_alone()
+  local story = fresh()
+  assert(story:act({ about = "arrive", name = "" }))
+  assert(after(story, "uname -a") == "")
+  assert(after(story, "cosmic docs Fs.read") == "")
+  assert(after(story, "terminal") == "")
+  assert(story:act({ about = "word", name = "mute", on = true }))
+  assert(after(story, "ls") == "")
+  assert(assert(story:act({ about = "rest", time = "12:00" }))["say"] == "")
+  has(hint(story), "cosmic sky.tl")
+end
+
+local function test_hint_goes_on_where_it_is_asked_twice()
+  local story = fresh()
+  assert(story:act({ about = "arrive", name = "" }))
+  has(hint(story), "ls")
+  has(hint(story), "cosmic sky.tl")
+  has(hint(story), "0 of 17")
+end
+
+local function test_a_message_comes_once()
+  local story = fresh()
+  assert(story:act({ about = "arrive", name = "" }))
+  local first, second = assert(story:act({ about = "rest", time = "12:00" }))["say"], assert(story:act({ about = "rest", time = "12:01" }))["say"]
+  has(tostring(first), "mesg n")
+  assert(first ~= second and not tostring(second):find("mesg n", 1, true))
+end
+
+local function test_a_store_of_an_older_version_gets_no_files_and_keeps_its_words()
+  local story, files = fresh("here lock edit sql open at-a-database")
+  local got = assert(story:act({ about = "arrive", name = "" }))
+  assert(#assert(files:list()) == 0)
+  assert(#assert(Json.array_of(got["lit"])) == 3)
+  assert(assert(story:act({ about = "word", name = "open" }))["is"] == true)
+  assert(not hint(story):find("cosmic sky.tl", 1, true), "a program that is not there")
+end

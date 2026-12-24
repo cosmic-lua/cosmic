@@ -206,7 +206,7 @@ export class Terminal {
       take();
       this.put(`${this.tail}${input.type === 'password' ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
       if (this.asking) { this.asking = null; input.type = 'text'; }
-      this.idle = false; this.ran_line = null; this.shell.interrupt();
+      this.idle = false; this.shell.interrupt();
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }

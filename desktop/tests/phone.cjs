@@ -43,6 +43,6 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
  await t.p.evaluate(()=>[...document.querySelectorAll('.window > header')].at(-1).click());
  assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['INPUT','Terminal 2']);
- await t.type('edit oops.tl');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='oops.tl',null,{timeout:3000});assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY');
+ await t.type('edit lost.tl');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='lost.tl',null,{timeout:3000});assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY');
  await t.p.evaluate(()=>keyboard(0));await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await shot(6);
  console.log('phone ok');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});

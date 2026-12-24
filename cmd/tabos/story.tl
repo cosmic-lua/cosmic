@@ -54,52 +54,66 @@ end
 local DRAW <const> = "^cosmic %S*sky%.tl"
 
 local STEPS <const>: {Step} = {
-  { name = "ls", words = "Look around.", line = "ls", by = { "^ls%f[%W]" } },
+  { name = "ls", words = "Is anyone there?", line = "ls", by = { "^ls%f[%W]" } },
   { name = "light", words = "One of these makes light.", line = "cosmic sky.tl", by = { DRAW },
     when = function(now: Now): boolean return now.has["sky.tl"] == true end },
-  { name = "edit", words = "A program drew that, and it is yours. Change a color near its top, then press Run.", line = "edit sky.tl", by = { DRAW },
+  { name = "edit", words = "A program drew that, and it is yours. Change a color near its top, to orange for one, then press Run.", line = "edit sky.tl", by = { DRAW },
     when = function(now: Now): boolean return now.has["sky.tl"] == true end,
     did = function(now: Now): boolean return now.changed end, after = "Nobody else has that sky." },
   { name = "check", words = "One star up there belongs to no constellation. Someone began a program to find it.", line = "cosmic lost.tl",
     by = { "^cosmic .*lost%.tl", "^cosmic .*oops%.tl" }, failed = true,
     when = function(now: Now): boolean return now.has["lost.tl"] == true and now.star == "?" end },
-  { name = "sql", words = "You can ask the file itself.", line = 'cosmic sql "SELECT * FROM stars WHERE constellation IS NULL" stars.csv',
+  { name = "sql", words = "Mend it with `edit lost.tl`, or ask the list of stars yourself.", line = 'cosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv',
     by = { "^cosmic sql%f[%W]" }, when = function(now: Now): boolean
       return now.has["stars.csv"] == true
     end },
-  { name = "name", words = "It has no name. Write yours before the first comma of its line, and save. Then draw again: cosmic sky.tl", line = "edit stars.csv",
+  { name = "name", words = "It has no name. Write yours before the first comma of its line, and save. Then draw again: `cosmic sky.tl`", line = "edit stars.csv",
     by = { DRAW }, when = function(now: Now): boolean
       return now.star == "?" and now.has["sky.tl"] == true
     end,
     did = function(now: Now): boolean return now.star ~= "" and now.star ~= "?" end, after = "There you are." },
-  { name = "lock", words = "This is your place now, and whoever sits here can walk in. A passkey closes the door. Lose the passkey, and what is here is lost.", line = "cosmic lock",
+  { name = "lock", words = "This is your place now. A passkey keeps it so: without it nobody gets in, you neither. Or leave the door open, and type `hint`.", line = "cosmic lock",
     by = { "^cosmic lock" }, when = function(now: Now): boolean return not now.locked end },
   { name = "repl", words = 'It talks back. Try 6 * 7, or ("star"):rep(3). exit() leaves.', line = "cosmic repl", by = { "^cosmic repl", "^repl" } },
+  { name = "docs", words = "Everything is written down somewhere.", line = "cosmic docs Svg.circle", by = { "^cosmic docs" } },
+  { name = "guide", words = "All of this is one file, and it runs on your computer, too.", line = "guide home", by = { "^guide" } },
+  { name = "notes", words = "A program can remember.", line = "cosmic notes.tl Look up tonight", by = { "^cosmic .*notes%.tl" },
+    when = function(now: Now): boolean return now.has["notes.tl"] == true end },
+  { name = "git", words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
+    by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
   { name = "agent", words = "Someone here writes programs. They need a key.", line = "cosmic key openrouter", by = { "^cosmic key %l", "^cosmic agent key %l" },
     when = function(now: Now): boolean return not now.model end, did = function(now: Now): boolean
       return now.model
     end,
-    after = 'They are listening: cosmic agent ask "give my sky a moon"' },
-  { name = "docs", words = "Everything is written down somewhere.", line = 'cosmic docs "read a csv file"', by = { "^cosmic docs" } },
-  { name = "git", words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
-    by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
+    after = 'They are listening: `cosmic agent ask "give my sky a moon"`' },
   { name = "terminal", words = "One terminal is rarely enough.", line = "terminal", by = { "^terminal" } },
-  { name = "notes", words = "A program can remember.", line = "cosmic notes.tl Look up tonight", by = { "^cosmic .*notes%.tl" },
-    when = function(now: Now): boolean return now.has["notes.tl"] == true end },
   { name = "tailnet", words = "There are other machines out here. Some may be yours.", line = "cosmic tailscale up", by = { "^cosmic tailscale up" },
-    when = function(now: Now): boolean return not now.up end, after = "There they are: machines" },
+    when = function(now: Now): boolean return not now.up end, after = "There they are: `machines`" },
   { name = "serve", words = "They can see your files, too, if you let them.", line = "cosmic tailscale serve on", by = { "^cosmic tailscale serve on" },
     when = function(now: Now): boolean return now.up end },
   { name = "install", words = "This place can have a window of its own, and stay when the network goes.", line = "install", by = { "^install$" },
     when = function(now: Now): boolean return now.offered end },
-  { name = "guide", words = "All of this is one file. It runs on your computer, too, and this says how.", line = "guide", by = { "^guide" } },
 }
+
+--- The number of the step that ends the story, `lock`; those after it are doors.
+local STORY <const> = 7
 
 --- What is said once after a line that is no step: its name, its pattern, and the words.
 local ASIDES <const>: {{string}} = {
-  { "committed", "^git commit", "Only this tab has that. To send it: cosmic key github, then git pr" },
-  { "sends", "^cosmic key github$", "Your git can send now: git push, or git pr" },
+  { "mended", "^cosmic %S*lost%.tl", "You finished what they began." },
+  { "committed", "^git commit", "Only this tab has that. To send it: `cosmic key github`, then `git pr`" },
+  { "sends", "^cosmic key github$", "Your git can send now: `git push`, or `git pr`" },
 }
+
+--- `line` as a link that writes it at the prompt.
+local function typed(line: string): string
+  return "\27]8;;type:\a" .. line .. "\27]8;;\a"
+end
+
+--- `words` with such a link for each line in `backquotes`.
+local function linked(words: string): string
+  return (words:gsub("`([^`]+)`", typed))
+end
 
 --- A first scene: the title of the browser's tab, the first words, and the name of the step they speak of.
 local record Scene
@@ -115,7 +129,7 @@ local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small m
 local SCENES <const>: {string: Scene} = {
   ["a-terminal"] = { title = "cosmic, as a terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" },
   ["a-database"] = { title = "cosmic, as a database", first = "sql",
-    motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT * FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\n' },
+    motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\n' },
   ["a-tailnet-client"] = { title = "cosmic, as a tailnet client", first = "tailnet",
     motd = "There are other machines out here. Some may be yours.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\n" },
   ["an-agent"] = { title = "cosmic, as an agent", first = "agent",
@@ -209,7 +223,7 @@ local class Story
   function offer(self, at: integer): string
     local step = STEPS[at]!
     self.offered, self.hinted = at, false
-    return step.words .. "\n\n    \27]8;;type:\a" .. step.line .. "\27]8;;\a\n"
+    return linked(step.words) .. "\n\n    " .. typed(step.line) .. "\n"
   end
 
   --- What `line`, which ended with `status`, did: the words that follow it, or "".
@@ -217,17 +231,17 @@ local class Story
     local said: mut {string} = {}
     local follows = false
     for part in line:gmatch("[^;&|]+") do
-      local typed = part:match("^%s*(.-)%s*$") or ""
+      local typed_part = part:match("^%s*(.-)%s*$") or ""
       for at, step in ipairs(STEPS) do
         local does = false
         for _, pattern in ipairs(step.by) do
-          does = does or typed:find(pattern) ~= nil
+          does = does or typed_part:find(pattern) ~= nil
         end
         local did = step.did
         if does and not (self.seen[step.name] == true) and (status == 0 or step.failed == true) and (did == nil or did(now)) then
           self.seen[step.name] = true
           -- The story goes on for whoever is in it, and a door leads to the next where it was the one that was offered.
-          if at == self.offered or at < 7 then
+          if at == self.offered or at < STORY then
             follows = true
             self.offered = at
           end
@@ -235,16 +249,20 @@ local class Story
           if step.name == "check" and status ~= 0 then
             words = "It never began: cosmic reads a whole program before any of it runs, and says how to mend it."
           end
-          if words ~= nil then said[#said + 1] = words end
+          if words ~= nil then said[#said + 1] = linked(words) end
         end
       end
       for _, aside in ipairs(ASIDES) do
-        if status == 0 and typed:find(aside[2]!) ~= nil and not (self.seen[aside[1]!] == true) then
+        if status == 0 and typed_part:find(aside[2]!) ~= nil and not (self.seen[aside[1]!] == true) then
           self.seen[aside[1]!] = true
-          said[#said + 1] = aside[3]!
+          said[#said + 1] = linked(aside[3]!)
         end
       end
-      if status ~= 0 and typed:find(DRAW) ~= nil and now.changed and not (self.seen["refused"] == true) then
+      -- Who goes on without a passkey, or cannot make one, is not held up: `hint` speaks of it again.
+      if status ~= 0 and typed_part:find("^cosmic lock") ~= nil and self.offered == STORY then
+        follows = true
+      end
+      if status ~= 0 and typed_part:find(DRAW) ~= nil and now.changed and not (self.seen["refused"] == true) then
         self.seen["refused"] = true
         said[#said + 1] = "The sky is as it was: cosmic reads a whole program before any of it runs. Mend it, and run it again."
       end
@@ -267,8 +285,7 @@ local class Story
     if at == 0 then return "Every star that can be lit is lit.\n" end
     local words = self:offer(at)
     self.hinted = true
-    local lit = #STEPS - dark
-    return ("%s\n%d %s lit, %d dark.\n"):format(words, lit, if lit == 1 then "star" else "stars" end, dark)
+    return ("%s\nEach thing you find lights a star: %d of %d.\n"):format(words, #STEPS - dark, #STEPS)
   end
 
   --- What `wall` writes when the hands rest, at `time`, or "".

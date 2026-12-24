@@ -94,7 +94,7 @@ export class Shell {
   async exec({argv: [name, ...words], cwd, env, tty}, run) {
     delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
     const say = name => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) this.said(run, name, {bytes}); };
-    const io = {out: say('out'), err: say('err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, begun: program => {
+    const io = {out: say('out'), err: say(tty[1] && tty[2] ? 'out' : 'err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, begun: program => {
       run.program = program; run.stop = () => { run.over = true; program.kill(); };
       for (const bytes of run.early.splice(0)) program.input(bytes);
     }};
@@ -121,7 +121,8 @@ export class Shell {
         return void await tab.open(path !== null && files.some(file => file.path === path) ? path : words[0]);
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
-      case 'machines': case 'files': case 'log': case 'guide': tab.window(name); return;
+      case 'machines': case 'files': case 'log': tab.window(name); return;
+      case 'guide': if (words.length > 1 || (words[0] ?? 'home') !== 'home') throw new Error('guide [home]'); tab.window(words[0] ? 'home' : name); return;
       case 'terminal': tab.window('another'); return;
       case 'hint': io.out(await tab.hint()); return;
       case 'install': io.out(await tab.install() + '\n'); return;

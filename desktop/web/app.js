@@ -83,7 +83,7 @@ const on = {
   },
   conn(event) { kernel.conn(event); },
   piece({stream, body}) { const take = pieces.get(stream); if (body === undefined) pieces.delete(stream); take?.(body === undefined ? null : from64(body)); },
-  files() { refresh('files'); painted().catch(error => note(error.message)); },
+  files() { refresh('files'); for (const w of windows.values()) if (w.fresh && !w.unsaved) w.fresh().catch(error => note(error.message)); painted().catch(error => note(error.message)); },
   log({text}) { note(text); },
   broken({why}) { note(why); halt(); failed?.(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); who('stopped'); },
 };
@@ -571,7 +571,7 @@ document.addEventListener('fullscreenchange', () => { if (document.fullscreenEle
 addEventListener('beforeunload', event => {
   if (!leaving && ([...kernel.live].some(program => !program.shell) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines, files, log, guide, terminal: () => shellWindow(), another: () => shellWindow(true)};
+const apps = {machines, files, log, guide, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
 function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
 
@@ -656,7 +656,9 @@ async function view(path) {
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'null'); else open_out(to); }
 async function edit(path, draft) {
-  const w = show('edit ' + path, path, 480, 340);
+  // The first stands beside the terminal, so that both are seen.
+  const alone = PHONE.matches || ![...windows.keys()].some(key => key === 'guide' || key.startsWith('edit '));
+  const w = show('edit ' + path, path, 480, alone ? 560 : 340, alone); if (alone) room(w);
   if (w.unsaved) return;
   const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array();
   const {node, text, draw} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
@@ -668,6 +670,8 @@ async function edit(path, draft) {
   text.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); saved(); } });
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
   if (draft !== undefined) w.unsaved = true;
+  // What another window or a program writes shows here, unless it would drop a change.
+  w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { text.value = now; draw(); } };
   tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
 }
 let terminals = 0;
@@ -737,14 +741,17 @@ function type(line) {
 }
 /** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
 const rendered = async text => (await cosmic('markdown', {text})).html;
-/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied: `console`, to finish and run here, and `text`, for a computer. */
-async function guide() {
-  const w = show('guide', 'Guide', 420, 640, true);
-  if (w.body.firstChild) return;
-  const page = el('div', null, {className: 'guide'}); w.body.append(page);
-  // The terminal makes room for it, where there is some.
+/** Moves the terminal to the left of `w`, a window at the right edge, where there is room. */
+function room(w) {
   const main = windows.get('terminal 1')?.node, left = w.node.offsetLeft - 16 - (main?.offsetWidth ?? 0);
-  if (main && left >= 16 && main.offsetLeft > left) main.style.left = left + 'px';
+  if (main && left >= 4 && main.offsetLeft > left) main.style.left = left + 'px';
+}
+/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied: `console`, to finish and run here, and `text`, for a computer. */
+async function guide(part) {
+  const w = show('guide', 'Guide', 420, 640, true);
+  const to = () => { if (part) [...w.body.querySelectorAll('h2')].find(one => one.textContent.endsWith(part))?.scrollIntoView(); };
+  if (w.body.firstChild) return to();
+  const page = el('div', null, {className: 'guide'}); w.body.append(page); room(w);
   const got = await fetch(beside('guide.md'));
   if (!got.ok) throw new Error(`the guide did not load (${got.status})`);
   page.append(...new DOMParser().parseFromString(await rendered(await got.text()), 'text/html').body.childNodes);
@@ -759,6 +766,7 @@ async function guide() {
     button.append(el('span', says), el('code', line));
     does.remove(); block.replaceWith(button);
   }
+  to();
 }
 function log() {
   const w = show('log', 'Log', 560, 260);
