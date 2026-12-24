@@ -3033,8 +3033,8 @@ local record KeepSteps
   --- pack names that the store holds and it does not: commits and what
   --- tags are on, then trees.
   settle: function((function(string): Git.Kind?), {string}, {string}): (true) | (nil, Failure)
-  --- Called once the pack is written under a temporary name, or is found
-  --- in the store.
+  --- Called once the pack is written under a temporary name, where the
+  --- close to come may still fail, or is found in the store.
   land: function(): (true) | (nil, Failure)
   --- Called before a pack is refused that names what neither it nor the
   --- store holds.

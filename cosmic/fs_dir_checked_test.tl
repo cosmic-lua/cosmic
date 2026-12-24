@@ -1,4 +1,4 @@
---- [`Fs.dir`]'s writes and [`Fs.write_new`] against I/O failures the checked core's fault
+--- [`Fs.dir`]'s writes, [`Fs.create`] and [`Fs.write_new`] against I/O failures the checked core's fault
 --- points make. Another core has no fault points, so this module requires
 --- `checked`.
 
@@ -21,6 +21,29 @@ local function test_a_failed_write_leaves_no_temporary_file(tmp: string)
     assert(wrote == nil and why.errno == sys.ENOSPC, tostring(why))
     assert(table.concat(assert(Fs.list(tmp)), " ") == "a", point .. " left a file")
     assert(d:read("a") == "before", point)
+  end
+end
+
+--- A small write that [`Fs.create`] held back fails where it is written at last: `sync` and `close` say so, the path
+--- keeps what it had and no temporary file is left.
+local function test_a_failed_write_that_was_held_back_is_reported(tmp: string)
+  local path = tmp .. "/a"
+  assert(Fs.write(path, "before"))
+  for _, synced in ipairs({ true, false }) do
+    local file = assert(Fs.create(path))
+    assert(file:write("after"))
+    testing.fail_at("write")
+    if synced then
+      local flushed, why = file:sync()
+      assert(flushed == nil and why.errno == sys.ENOSPC, tostring(why))
+      local more, more_why = file:write("more")
+      assert(more == nil and more_why.errno == sys.ENOSPC, tostring(more_why))
+    end
+    local closed, close_why = file:close()
+    assert(not testing.fail_at(), "write was never reached")
+    assert(closed == nil and close_why.errno == sys.ENOSPC, tostring(close_why))
+    assert(Fs.read(path) == "before")
+    assert(table.concat(assert(Fs.list(tmp)), " ") == "a", "a file is left")
   end
 end
 
