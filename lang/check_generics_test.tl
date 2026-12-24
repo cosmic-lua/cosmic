@@ -248,6 +248,19 @@ local function test_a_function_literal_takes_its_parameter_types_from_the_instan
       "print(v)\n", "nil")
 end
 
+local function test_a_literal_that_gives_a_parameter_nothing_else_does_is_typed_alone()
+  assert(type_of("local ys = identity({ 1, 2 })\n", "ys") == "mut {integer}")
+  assert(type_of("local s = identity(\"a\")\n", "s") == "string")
+  stands("for _, x in ipairs({ \"a\", \"b\" }) do print(x) end\n", "a,b")
+end
+
+local function test_an_argument_at_a_position_without_a_type_parameter_is_given_that_type_to_expect()
+  -- `empty` has no argument to solve its parameter from: the position of `take` that wants `{integer}` does.
+  local head = "local function take<T>(x: T, xs: {integer}): T\n  return x\nend\n"
+  stands(head .. "print(take(\"a\", empty()))\n", "a")
+  assert(codes_of(head .. "local r = take(\"a\", empty())\n") == "")
+end
+
 local function test_a_function_that_takes_any_stands_for_one_that_takes_a_type_and_gives_the_parameter_no_type()
   local map = "local function map<T, U>(xs: {T}, f: function(T): U): {U}\n  local out: mut {U} = {}\n" ..
     "  for i, x in ipairs(xs) do out[i] = f(x) end\n  return out\nend\n"
@@ -268,19 +281,6 @@ local function test_a_function_that_takes_any_stands_for_one_that_takes_a_type_a
   -- What such a function answers is still held to the type wanted, and one that takes a type is none for callers that pass any.
   refused("local function id(v: any): any return v end\nlocal g: function(integer): integer = id\nprint(g(1))\n", "any_use")
   refused("local function len(s: string): integer return #s end\nlocal g: function(any): integer = len\nprint(g(1))\n", "any_use")
-end
-
-local function test_a_literal_that_gives_a_parameter_nothing_else_does_is_typed_alone()
-  assert(type_of("local ys = identity({ 1, 2 })\n", "ys") == "mut {integer}")
-  assert(type_of("local s = identity(\"a\")\n", "s") == "string")
-  stands("for _, x in ipairs({ \"a\", \"b\" }) do print(x) end\n", "a,b")
-end
-
-local function test_an_argument_at_a_position_without_a_type_parameter_is_given_that_type_to_expect()
-  -- `empty` has no argument to solve its parameter from: the position of `take` that wants `{integer}` does.
-  local head = "local function take<T>(x: T, xs: {integer}): T\n  return x\nend\n"
-  stands(head .. "print(take(\"a\", empty()))\n", "a")
-  assert(codes_of(head .. "local r = take(\"a\", empty())\n") == "")
 end
 
 local function test_two_upper_bounds_meet_in_the_narrower_and_a_union_is_matched_by_what_its_other_members_leave()
