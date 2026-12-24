@@ -335,8 +335,7 @@ The other workflows, by job, run:
 - tests.yml `tests`: `platform`
 - fuzz.yml `fuzz`: `fuzz`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
-- zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
-- zig-mirrors.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
+- zig-copy.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
 - probe-branches.yml `sweep`: `probe-branches`, [`ci/probe_branches.tl`]
 - bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
@@ -734,7 +733,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/unentered.tl`]: unentered.tl
 [`ci/verdicts.tl`]: verdicts.tl
 [`ci/zig_copy.tl`]: zig_copy.tl
-[`ci/zig_mirrors.tl`]: zig_mirrors.tl
 [`ci/zig_restat.tl`]: zig_restat.tl
 [`Fixture.figure`]: fixture.tl
 [`fixtures/self_rebuild_test.tl`]: fixtures/self_rebuild_test.tl

@@ -14,7 +14,7 @@
 ---
 --- The tarball `zig-<host>-<version>.tar.xz` is downloaded, checked by
 --- [`Http.download`]'s `digests` option, from this project's copy of the
---- release, a few of zig's community mirrors and then
+--- release and then
 --- `https://ziglang.org/download/<version>/`, retried in rounds
 --- ([`ZigFetch.sources`], [`ZigFetch.fetch`]). It goes into a uniquely
 --- named scratch wrapper under `cache`, is extracted with
@@ -65,52 +65,21 @@ local record ZigFetch
 end
 
 --- Where this project keeps its copies of zig's release tarballs: the
---- GitHub release `zig-<version>`, which zig-mirrors.yml's `copy` job
+--- GitHub release `zig-<version>`, which zig-copy.yml
 --- makes once bin/zig.pin on main names the version (ci/zig_copy.tl). It
 --- is asked first: a host that reached GitHub for the bootstrap release
---- reaches it too, where a network may refuse the mirrors, and
---- ziglang.org may serve a few hundred KB/s. A version with no copy yet
---- costs an attempt a round.
+--- reaches it too, and ziglang.org may serve a few hundred KB/s. A
+--- version with no copy yet costs an attempt a round, so until the copy
+--- is made, a change of the pin is fetched from ziglang.org alone.
 local COPIES <const> = "https://github.com/cosmic-lua/cosmic/releases/download/zig-"
 
---- zig's community mirrors of `https://ziglang.org/download/`, copied
---- from https://ziglang.org/download/community-mirrors.txt on
---- 2026-12-16. zig-mirrors.yml fails each Monday where they differ
---- (ci/zig_mirrors.tl); refresh this list by copying that file's lines here. A
---- mirror may be down or lack a release, which costs an attempt each
---- when drawn, ziglang.org still ending every round. A mirror serves a
---- release's files flat, at `<mirror>/<name>`. No mirror is trusted:
---- each download is held to [`bin/zig.pin`]'s sha256, so a stale, broken
---- or hostile one costs an attempt and nothing more, and the minisign
---- signature zig publishes beside each file is not needed.
-local MIRRORS <const>: {string} = {
-  "https://pkg.hexops.org/zig",
-  "https://zigmirror.hryx.net/zig",
-  "https://zig.linus.dev/zig",
-  "https://zig.squirl.dev",
-  "https://zig.mirror.mschae23.de/zig",
-  "https://ziglang.freetls.fastly.net",
-  "https://zig.tilok.dev",
-  "https://zig-mirror.tsimnet.eu/zig",
-  "https://pkg.earth/zig",
-  "https://fs.liujiacai.net/zigbuilds",
-  "https://zigmirror.com",
-  "https://zig.chainsafe.dev",
-  "https://zig.savalione.com",
-  "https://zig.bcr.ist",
-  "https://zig.vortan.dev/zig",
-  "https://pkg.alexrp.com/zig",
-}
-
---- How many of `MIRRORS` one install tries before ziglang.org.
-local MIRRORS_TRIED <const> = 4
 --- How many times over the sources an install goes before it gives up.
 local ROUNDS <const> = 3
 --- The pause before round `n` is `(n - 1)` times this.
 local BACKOFF_NS <const> = 2 * SECOND
 
---- What bounds the attempts, this project's copy counted as a mirror.
---- The limits are there to stop a slow or hostile mirror, not a slow
+--- What bounds the attempts. A mirror is every source but the last: this
+--- project's copy. The limits are there to stop a slow mirror, not a slow
 --- link, which slows every source alike:
 ---
 --- - A mirror attempt gives up on no connection in 10 s, under 64 KiB/s
@@ -135,43 +104,9 @@ local FALLBACK_LOW_SPEED_NS <const> = 60 * SECOND
 local BUDGET_NS <const> = 12 * 60 * SECOND
 
 --- The URLs to fetch `name`, zig `version`'s release tarball, from, in
---- the order to try them: this project's copy, `MIRRORS_TRIED` of
---- `mirrors` in a random order (`random(n)` picks from 1 to n,
---- `math.random` by default), then ziglang.org.
----
---- zig asks automated downloaders, CI above all, to use the community
---- mirrors and keep ziglang.org, which is served on a budget, for last.
---- Shuffling spreads that load and keeps one dead mirror from being
---- every run's first attempt. ziglang.org comes last rather than never,
---- so a list gone stale still installs. Each mirror URL carries
---- `?source=cosmic`, which zig asks for so mirror operators can tell who
---- fetches.
-function ZigFetch.sources(version: string, name: string, mirrors: {string},
-                          random?: function(integer): integer): {string}
-  local pick: function(integer): integer = function(n: integer): integer return math.random(n) end
-  if random ~= nil then pick = random end
-  local order: mut {string} = {}
-  for _, mirror in ipairs(mirrors) do
-    order[#order + 1] = mirror
-  end
-  for i = #order, 2, -1 do
-    local j = pick(i)
-    local at_i, at_j = order[i], order[j]
-    if at_i ~= nil and at_j ~= nil and i ~= j then
-      -- A swap by removal and insertion: an index write to the array would be a hole.
-      table.remove(order, i)
-      table.remove(order, j)
-      table.insert(order, j, at_i)
-      table.insert(order, i, at_j)
-    end
-  end
-  local out: mut {string} = { COPIES .. version .. "/" .. name }
-  for i, mirror in ipairs(order) do
-    if i > MIRRORS_TRIED then break end
-    out[#out + 1] = mirror .. "/" .. name .. "?source=cosmic"
-  end
-  out[#out + 1] = "https://ziglang.org/download/" .. version .. "/" .. name
-  return out
+--- the order to try them: this project's copy, then ziglang.org.
+function ZigFetch.sources(version: string, name: string): {string}
+  return { COPIES .. version .. "/" .. name, "https://ziglang.org/download/" .. version .. "/" .. name }
 end
 
 --- How many downloads [`ZigFetch.fetch`] has tried.
@@ -191,11 +126,10 @@ end
 --- rounding changes the budget) and, when given, to `sha256`.
 function ZigFetch.limits(connect_ns: integer, low_speed_bytes: integer, low_speed_ns: integer,
                          timeout_ns: integer, sha256?: string): Http.DownloadOptions
-  -- A community mirror's certificate may come from any CA Mozilla trusts,
-  -- and the download is held to its sha256 whoever serves it, so it
-  -- trusts every root rather than the minimal set a request trusts by
-  -- default. For the same reason it takes a classical key exchange too: a
-  -- mirror may offer no hybrid ML-KEM one.
+  -- The download is held to its sha256 whoever serves it, so it trusts
+  -- every root Mozilla does rather than the minimal set a request trusts by
+  -- default, and takes a classical key exchange too: ziglang.org may offer
+  -- no hybrid ML-KEM one.
   return { connect_timeout_ns = connect_ns, low_speed_bytes = low_speed_bytes,
     low_speed_ns = low_speed_ns, timeout_ns = timeout_ns, roots = "mozilla", classical = true,
     digests = if sha256 ~= nil then { ["sha256"] = sha256 } else nil end }
@@ -210,8 +144,7 @@ end
 
 --- Downloads the file whose sha256 is `sha256` to `path` from the first
 --- of `urls` that serves it, going over them up to `ROUNDS` times with a
---- growing pause between rounds. Every url but the last, this project's
---- copy among them, is held to the mirror limits and the budget; the
+--- growing pause between rounds. Every url but the last is held to the mirror limits and the budget; the
 --- last is the fallback (ziglang.org), held only to a stall guard (see the limits above
 --- `CONNECT_TIMEOUT_NS`). Once the budget is spent the mirrors are
 --- skipped and the fallback is tried one last time.
@@ -310,7 +243,7 @@ local function unpack(work: string, version: string, host: string,
   end
   local name = "zig-" .. host .. "-" .. version .. ".tar.xz"
   local archive = work .. "/" .. name
-  local ok, dtrouble = ZigFetch.fetch(ZigFetch.sources(version, name, MIRRORS), archive, sha256)
+  local ok, dtrouble = ZigFetch.fetch(ZigFetch.sources(version, name), archive, sha256)
   if not ok then
     return nil, "download of " .. name .. " failed: " .. dtrouble
   end
