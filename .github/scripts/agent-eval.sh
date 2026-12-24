@@ -263,7 +263,7 @@ tree-gather)
       [ -s "$run/$name" ] || continue
       printf '\n===== failed %s/%s\n' "${run#"$results/runs/"}" "$name"
       # Its end, where an agent's answer is; set in, as a line of a model's could pass for the start of a file.
-      tail -c 30000 "$run/$name" | sed 's/^/| /'
+      tail -c 30000 "$run/$name" | tr '\r' '\n' | sed 's/^/| /'
     done
   done
   printf '\n::%s::\n' "$stop"
