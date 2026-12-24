@@ -1,5 +1,6 @@
 --- The search over a database's docs: names, words, guides and their sections of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
 
+local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
@@ -89,7 +90,7 @@ end
 --- never one, whatever database is read, as in [`Doc.index`], so a bare
 --- name means what a user of a library means by it. A public source has no guide for those working on the tree
 --- ([`symbols.is_public_guide`]).
-function Search.modules_ending(db: Sqlite.Handle, public: boolean, query: string): {Entry}?, string
+function Search.modules_ending(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
   local guides = if public then " AND (d.module NOT GLOB 'doc.guides.*' OR " .. symbols.guide_module("d.module") ..
       ")" else "" end
   local rows, trouble = db:rows(
@@ -97,9 +98,9 @@ function Search.modules_ending(db: Sqlite.Handle, public: boolean, query: string
       " ORDER BY d.module LIKE 'cosmic.%', d.module, d.id",
     { text(query) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- What a lookup of its name finds for a module with no documentation
@@ -107,15 +108,15 @@ end
 --- comment (a `cmd/<name>/main.tl` that returns a function has no
 --- record to hold it). `module` is the module's whole name.
 function Search.module_symbol(db: Sqlite.Handle, public: boolean,
-                              module: string): {Entry}?, string
+                              module: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND " ..
       symbols.shown_in(db, "d", public) .. " ORDER BY d.exported DESC, d.id LIMIT 1",
     { text(module) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- `entries` less the definitions a field stands for. A function a
@@ -170,27 +171,27 @@ end
 --- worked example a lowercase name names by its own
 --- (`records_interfaces_methods`, which the compiler's see-also hints
 --- print), as itself.
-function Search.named(db: Sqlite.Handle, public: boolean, query: string): {Entry}?, string
+function Search.named(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.named_where("d") ..
       " AND " .. symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.id",
     { text(query) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local out = one_per_declaration(entries_of(rows))
   -- A symbol of the name wins: an example named for the function it shows is on that function's page already.
   if #out > 0 or query:match("^%l[%w_]*$") == nil then
-    return out, ""
+    return out
   end
   local examples, examples_trouble = db:rows(
     "SELECT " .. example_columns .. " FROM examples e WHERE e.name = ?1 AND " ..
       symbols.public_only("e.module", public) .. " ORDER BY e.module, e.file, e.line",
     { text(query) })
   if examples == nil then
-    return nil, tostring(examples_trouble)
+    return nil, examples_trouble
   end
-  return example_entries(examples), ""
+  return example_entries(examples)
 end
 
 --- The rows named exactly by one of `names` (`d.symbol IN (...)`), and
@@ -198,7 +199,7 @@ end
 --- Unlike `named`, it matches only the symbol as declared, never a last
 --- name: a caller passing several names already knows what each one is.
 function Search.named_all(db: Sqlite.Handle, public: boolean,
-                          names: {string}): {Entry}?, string
+                          names: {string}): ({Entry}) | (nil, Failure)
   local placeholders: mut {string} = {}
   local args: mut {Sqlite.Value} = {}
   for index, name in ipairs(names) do
@@ -212,9 +213,9 @@ function Search.named_all(db: Sqlite.Handle, public: boolean,
       symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.id",
     args)
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- The symbols a module offers, for the listing under a module's own
@@ -236,7 +237,7 @@ end
 --- module that is itself callable) is listed too, by its signature; one
 --- of a nested record (its `__close`) is that record's, as its other
 --- fields are.
-function Search.declared_in(db: Sqlite.Handle, public: boolean, module: string): {Entry}?, string
+function Search.declared_in(db: Sqlite.Handle, public: boolean, module: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 " ..
       "AND d.symbol <> '' AND (d.kind NOT IN ('field', 'value', 'metamethod') OR " ..
@@ -248,9 +249,9 @@ function Search.declared_in(db: Sqlite.Handle, public: boolean, module: string):
       symbols.shown_in(db, "d", public) .. " ORDER BY d.id",
     { text(module) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- The fields of every record and interface in `module`, and the values
@@ -258,31 +259,31 @@ end
 --- A field of a `local` record, or one named `_...`, is left out of a
 --- public source, as it is from every other view of it.
 function Search.members_of(db: Sqlite.Handle, public: boolean,
-                           module: string): {Entry}?, string
+                           module: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND " ..
       "d.kind IN ('field', 'value') AND " .. symbols.shown_in(db, "d", public) ..
       " ORDER BY d.id",
     { text(module) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- Every module's own documentation row, and every documented record
 --- a module declares at its top: one of them says what a module is for
 --- when its opening comment sits on it rather than above it.
-function Search.modules_of(db: Sqlite.Handle, public: boolean): {Entry}?, string
+function Search.modules_of(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE (d.symbol = '' OR " ..
       "(d.kind = 'record' AND d.symbol NOT LIKE '%.%' AND d.text <> '')) AND " ..
       symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.line",
     {})
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- A GLOB matching documentation that spells `word` as code: in
@@ -359,16 +360,16 @@ local fts_query = Search.fts_query
 --- `name` as code: what a reader who looked up a raw binding
 --- ("unlink", "getpid") most likely wanted instead.
 function Search.stand_ins(db: Sqlite.Handle, public: boolean,
-                          name: string): {Entry}?, string
+                          name: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE d.module <> 'cosmic.sys' " ..
       "AND d.kind IN ('function', 'method') AND d.exported = 1 AND lower(" .. SHOWN_TEXT .. ") GLOB ?1 AND " ..
       symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.id LIMIT 20",
     { text(spelled_as_code(name)) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- For a qualified name that names nothing (`Proc.which`), what its
@@ -378,7 +379,7 @@ end
 --- name wrong sees the name they wanted among its neighbours, rather
 --- than whatever elsewhere happens to use the word.
 function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
-                       name: string): {Entry}?, string
+                       name: string): ({Entry}) | (nil, Failure)
   -- The build keeps a member's own name in `symbol` (`find`) and the
   -- name it was written as in `source_symbol` ([`Proc.find`]).
   local member = qualifier .. "[.:]*"
@@ -392,10 +393,10 @@ function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
       { text(fts), text(spelled_as_code(lead_word(name))), text(lead_word(name):lower()),
         text(member) })
     if rows == nil then
-      return nil, tostring(trouble)
+      return nil, trouble
     end
     if #rows > 0 then
-      return entries_of(rows), ""
+      return entries_of(rows)
     end
   end
   local rows, trouble = db:rows(
@@ -404,9 +405,9 @@ function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
       symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.id",
     { text(member) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- How the columns of `docs_fts` count toward relevance: a word in a
@@ -439,7 +440,7 @@ end
 --- more of the words first and, among equals, the better match by
 --- relevance. Each row's last field is its id.
 local function partly_searched(db: Sqlite.Handle, public: boolean,
-                               words: {string}): Sqlite.Rows?, string
+                               words: {string}): (Sqlite.Rows) | (nil, Failure)
   local matched: mut {integer:integer} = {}
   local score: mut {integer:number} = {}
   for _, word in ipairs(words) do
@@ -448,7 +449,7 @@ local function partly_searched(db: Sqlite.Handle, public: boolean,
         "JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ?1 AND " ..
         symbols.shown_in(db, "d", public), { text('"' .. word .. '"') })
     if rows == nil then
-      return nil, tostring(trouble)
+      return nil, trouble
     end
     for _, row in ipairs(rows) do
       local id = row:integer(1)
@@ -472,14 +473,14 @@ local function partly_searched(db: Sqlite.Handle, public: boolean,
   end)
   while #ids > CLOSEST do ids[#ids] = nil end
   if #ids == 0 then
-    return {}, ""
+    return {}
   end
   -- The ids are integers this function read, so they are safe to spell out.
   local rows, trouble = db:rows(
     "SELECT " .. columns .. ", d.id FROM docs d WHERE d.id IN (" ..
       table.concat(ids, ",") .. ")", {})
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local by_id: mut {integer:Sqlite.Row} = {}
   for _, row in ipairs(rows) do
@@ -490,7 +491,7 @@ local function partly_searched(db: Sqlite.Handle, public: boolean,
     local row = by_id[id]
     if row ~= nil then out[#out + 1] = row end
   end
-  return out, ""
+  return out
 end
 
 --- `word` in lowercase without an ending that makes it a longer form of
@@ -512,7 +513,7 @@ end
 --- as code, where it is not a parameter of theirs, then by relevance,
 --- weighing a word in the name above one in the prose.
 local function searched_docs(db: Sqlite.Handle, public: boolean,
-                             query: string): {Entry}?, string
+                             query: string): ({Entry}) | (nil, Failure)
   local lead = lead_word(query)
   local words = query_words(query)
   -- What a function stands in for is a question about one word: with
@@ -577,31 +578,31 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
       "), d.module, d.id LIMIT " .. tostring(LIMIT),
     binds)
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- The rows carrying some words of `query` when none carries them all,
 --- at most `CLOSEST`; nothing when it has fewer than two words to carry.
 function Search.closest(db: Sqlite.Handle, public: boolean,
-                        query: string): {Entry}?, string
+                        query: string): ({Entry}) | (nil, Failure)
   local words = query_words(query)
   if #words < 2 then
-    return {}, ""
+    return {}
   end
   local rows, trouble = partly_searched(db, public, words)
   if rows == nil then
     return nil, trouble
   end
-  return entries_of(rows), ""
+  return entries_of(rows)
 end
 
 --- Every worked example whose own name, comment, or checked source carries
 --- every word of `query`. An example is returned as itself, not as one of
 --- the symbols it calls: its source cannot say which of several calls is
 --- its subject.
-local function searched_examples(db: Sqlite.Handle, public: boolean, fts: string): {Entry}?, string
+local function searched_examples(db: Sqlite.Handle, public: boolean, fts: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. example_columns .. " FROM examples_fts " ..
       "JOIN examples e ON e.id = examples_fts.rowid " ..
@@ -610,9 +611,9 @@ local function searched_examples(db: Sqlite.Handle, public: boolean, fts: string
       " ORDER BY bm25(examples_fts, 3.0, 2.0, 0.2), e.module, e.file, e.line LIMIT 20",
     { text(fts) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
-  return example_entries(rows), ""
+  return example_entries(rows)
 end
 
 --- Raises where `db` is a test's pure store, which leaves the documentation out: every query would find
@@ -627,27 +628,26 @@ end
 
 --- Whether `db` holds the shipped tables at all: a database built
 --- before they existed lacks them.
-function Search.has_docs(db: Sqlite.Handle): boolean?, string
+function Search.has_docs(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'docs'")
-  if rows == nil then return nil, tostring(trouble) end
-  return #rows > 0, ""
+  if rows == nil then return nil, trouble end
+  return #rows > 0
 end
 local has_docs = Search.has_docs
 
--- Doc.documented, its failure in words.
-function Search.documented_text(db: Sqlite.Handle): boolean?, string
+function Search.documented(db: Sqlite.Handle): (boolean) | (nil, Failure)
   Search.refuse_pure(db)
   return has_docs(db)
 end
 
 --- Whether `db` holds `links`: a database built before it existed has
 --- no links to read.
-function Search.has_links(db: Sqlite.Handle): boolean?, string
+function Search.has_links(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'links'")
-  if rows == nil then return nil, tostring(trouble) end
-  return #rows > 0, ""
+  if rows == nil then return nil, trouble end
+  return #rows > 0
 end
 
 --- The text of `word` a section is searched for: its stem, so "narrowing"
@@ -718,7 +718,7 @@ end
 --- Each guide is split here rather than indexed, since the index holds
 --- one row for a whole page, which its length buries and a hit shows
 --- only the opening of.
-local function guide_sections(db: Sqlite.Handle, public: boolean, query: string): {Entry}?, string
+local function guide_sections(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
   local words: mut {string} = {}
   for _, word in ipairs(query_words(query)) do
     words[#words + 1] = stem(word)
@@ -731,7 +731,7 @@ local function guide_sections(db: Sqlite.Handle, public: boolean, query: string)
     "SELECT " .. columns .. " FROM docs d WHERE d.symbol = '' AND d.kind = 'module' AND " ..
       guides .. " ORDER BY d.module")
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local scored: mut {Scored} = {}
   for _, guide in ipairs(entries_of(rows)) do
@@ -768,15 +768,15 @@ local function guide_sections(db: Sqlite.Handle, public: boolean, query: string)
     if index > SECTIONS then break end
     out[index] = item.entry
   end
-  return out, ""
+  return out
 end
 
 --- [`searched_docs`] and [`searched_examples`] together. Each example is kept once
 --- as itself; documentation rows retain their real symbol identity.
-function Search.searched(db: Sqlite.Handle, public: boolean, query: string): {Entry}?, string
+function Search.searched(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
   local fts = fts_query(query)
   if fts == "" then
-    return {}, ""
+    return {}
   end
   local from_docs, docs_trouble = searched_docs(db, public, query)
   if from_docs == nil then
@@ -820,7 +820,7 @@ function Search.searched(db: Sqlite.Handle, public: boolean, query: string): {En
   for _, entry in ipairs(from_examples) do
     out[#out + 1] = entry
   end
-  return out, ""
+  return out
 end
 
 --- The first sentence of `documented`'s first paragraph, on one line:

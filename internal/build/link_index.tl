@@ -734,7 +734,9 @@ local function add_docs(out: symbol_index.Index, db: Database, qualifier: string
       file = row:text(4), kind = row:text(5), signature = row:text(6), exported = row:integer(7) == 1,
       shown = true, database = database, id = row:integer(8) })
   end
-  return symbol_index.add_bound(out, db, qualifier)
+  local bound, bound_trouble = symbol_index.add_bound(out, db, qualifier)
+  if not bound then return false, tostring(bound_trouble) end
+  return true, ""
 end
 
 --- Adds to `index` the rows of `library`'s databases that `cosmic docs`
@@ -778,7 +780,7 @@ local function add_library(index: symbol_index.Index, held: {string: boolean},
     end
     local bound, bound_trouble = symbol_index.add_bound(index, db, "")
     if not bound then
-      return false, bound_trouble
+      return false, tostring(bound_trouble)
     end
   end
   return true, ""

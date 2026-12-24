@@ -576,7 +576,7 @@ local function index_of(view: Doc.View): symbol_index.Index?, string
   end
   for _, db in ipairs(view.databases) do
     local bound, bound_trouble = symbol_index.add_bound(index, db, "")
-    if not bound then return nil, bound_trouble end
+    if not bound then return nil, tostring(bound_trouble) end
   end
   return index, ""
 end

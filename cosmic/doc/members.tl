@@ -1,5 +1,6 @@
 --- The members of a module or record a page lists: in full, by last name, through an alias, and their uses of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
 
+local type Failure = require("cosmic.failure")
 local Removed = require("cosmic.removed")
 local Sqlite = require("cosmic.sqlite")
 local alias_members = require("internal.cosmic.alias_members")
@@ -41,13 +42,13 @@ end
 --- What a dotted query names through a type alias, else as a module's
 --- member written in full ([`cosmic.fs.read`], [`cosmic.flags.help`]),
 --- as a link names one.
-function Members.in_full(view: View, query: string): {Entry}?, string
+function Members.in_full(view: View, query: string): ({Entry}) | (nil, Failure)
   local through, through_trouble = Members.through_alias(view, query)
   if through == nil then
     return nil, through_trouble
   end
   if #through > 0 then
-    return through, ""
+    return through
   end
   local out: mut {Entry} = {}
   local at = 1
@@ -66,17 +67,17 @@ function Members.in_full(view: View, query: string): {Entry}?, string
     end
     at = dot + 1
   end
-  return out, ""
+  return out
 end
 
 --- What `Q.name` names when `Q` is the last name of a module, either
 --- case (`Cli.order`, `fs.read`): that module's member `name`, as a
 --- caller that requires it under that name reads it.
-function Members.by_last_name(view: View, query: string): {Entry}?, string
+function Members.by_last_name(view: View, query: string): ({Entry}) | (nil, Failure)
   local out: mut {Entry} = {}
   local qualifier, name = query:match("^([%w_]+)%.(.+)$")
   if qualifier == nil or name == nil then
-    return out, ""
+    return out
   end
   local modules: mut {string} = {}
   for module in pairs(view.owners) do
@@ -97,7 +98,7 @@ function Members.by_last_name(view: View, query: string): {Entry}?, string
       out[#out + 1] = entry
     end
   end
-  return out, ""
+  return out
 end
 
 --- What a name [`cosmic.removed`] lists as withheld resolves to: one entry of kind `removed` saying what to write
@@ -119,14 +120,14 @@ end
 --- The uses of `module`'s member recorded as `used`, and the links to
 --- its row `symbol`, in `db`.
 local function member_uses(db: Sqlite.Handle, public: boolean, module: string, symbol: string,
-                           used: string): {Use}?, string
+                           used: string): ({Use}) | (nil, Failure)
   local out: mut {Use} = {}
   local rows, trouble = db:rows(
     "SELECT from_module, from_file, line FROM uses WHERE module = ?1 AND symbol = ?2 AND " ..
       symbols.public_only("module", public) .. " AND " ..
       symbols.public_callers("from_module", public), { text(module), text(used) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   for _, row in ipairs(rows) do
     out[#out + 1] = { module = module, symbol = used, from_module = row:text(1), from_file = row:text(2),
@@ -137,7 +138,7 @@ local function member_uses(db: Sqlite.Handle, public: boolean, module: string, s
     return nil, linked_trouble
   end
   if not linked then
-    return out, ""
+    return out
   end
   local links, links_trouble = db:rows(
     "SELECT from_module, from_file, line FROM links WHERE kind = 'symbol' AND module = ?1 " ..
@@ -145,19 +146,19 @@ local function member_uses(db: Sqlite.Handle, public: boolean, module: string, s
       symbols.public_callers("from_module", public) .. " ORDER BY from_file, line, column",
     { text(module), text(symbol) })
   if links == nil then
-    return nil, tostring(links_trouble)
+    return nil, links_trouble
   end
   for _, row in ipairs(links) do
     out[#out + 1] = { module = module, symbol = symbol, from_module = row:text(1), from_file = row:text(2),
       line = row:integer(3), link = true, path = "", anchor = "" }
   end
-  return out, ""
+  return out
 end
 
--- Doc.uses, its failure in words.
-function Members.uses_text(view: View, query: string): {Use}?, string
+-- [`Doc.uses`].
+function Members.uses(view: View, query: string): ({Use}) | (nil, Failure)
   local found, trouble = across(view,
-    function(db: Sqlite.Handle, public: boolean): {Use}?, string
+    function(db: Sqlite.Handle, public: boolean): ({Use}) | (nil, Failure)
       return uses_of(db, public, query)
     end, calling_module, linked_module)
   if found == nil then
@@ -175,12 +176,12 @@ function Members.uses_text(view: View, query: string): {Use}?, string
   end
   for _, entry in ipairs(members) do
     local used, used_trouble = used_as(view, entry)
-    if used == nil and used_trouble ~= "" then
+    if used == nil then
       return nil, used_trouble
     end
     local more, more_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Use}?, string
-        return member_uses(db, public, entry.module, entry.symbol, used or entry.symbol)
+      function(db: Sqlite.Handle, public: boolean): ({Use}) | (nil, Failure)
+        return member_uses(db, public, entry.module, entry.symbol, if used ~= false then used else entry.symbol end)
       end, calling_module, linked_module)
     if more == nil then
       return nil, more_trouble
@@ -211,7 +212,7 @@ function Members.uses_text(view: View, query: string): {Use}?, string
     if a.path ~= b.path then return a.path < b.path end
     return a.anchor < b.anchor
   end)
-  return out, ""
+  return out
 end
 
 --- Whether the function `signature` writes has a parameter named `word` in its own list, not in a function type one of
@@ -238,7 +239,7 @@ local function takes_name(signature: string, word: string): boolean
 end
 
 --- The exported functions of `db` whose signature names a parameter `word` (`path` of `Fs.basename(path: string)`).
-function Members.taking_of(db: Sqlite.Handle, public: boolean, word: string): {Taking}?, string
+function Members.taking_of(db: Sqlite.Handle, public: boolean, word: string): ({Taking}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT module, symbol, signature FROM docs WHERE kind = 'function' AND exported = 1 AND " ..
       symbols.public_only("module", public) .. " AND (" ..
@@ -246,7 +247,7 @@ function Members.taking_of(db: Sqlite.Handle, public: boolean, word: string): {T
       "instr(signature, ', ' || ?1 || ':') > 0 OR instr(signature, ', ' || ?1 || '?:') > 0) ORDER BY module, symbol",
     { text(word) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local out: mut {Taking} = {}
   for _, row in ipairs(rows) do
@@ -254,14 +255,14 @@ function Members.taking_of(db: Sqlite.Handle, public: boolean, word: string): {T
       out[#out + 1] = { module = row:text(1), symbol = row:text(2) }
     end
   end
-  return out, ""
+  return out
 end
 
 --- The members named `name` of the types `owners` stand for, each as
 --- the owner's own member ([`Handle.close`] of [`cosmic.sqlite`] for the
 --- `close` of the record its `Handle` aliases).
 function Members.aliased_members(view: View, owners: {Entry},
-                                 name: string): {Entry}?, string
+                                 name: string): ({Entry}) | (nil, Failure)
   return alias_members.named(type_source(view), owners, name)
 end
 
@@ -270,13 +271,13 @@ end
 --- class alone where the class is the module's own ([`Handle.exec`]), or a
 --- member of a type nested in the one an alias stands for
 --- (`Shop.Item.Tag.name`).
-function Members.through_alias(view: View, query: string): {Entry}?, string
+function Members.through_alias(view: View, query: string): ({Entry}) | (nil, Failure)
   local prefix, name = query:match("^([%w_][%w_%.]*)%.([%w_]+)$")
   if prefix == nil or name == nil then
-    return {}, ""
+    return {}
   end
   local owners, owners_trouble = across(view,
-    function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+    function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
       return named(db, public, prefix)
     end, entry_module)
   if owners == nil then
@@ -300,10 +301,10 @@ end
 --- [`Doc.exact`] does, the member of a type an alias of the module
 --- stands for ([`Handle.close`] of [`cosmic.sqlite`]). None when the view
 --- holds no such module. The database that owns the module is read.
-function Members.member_of(view: View, module: string, name: string): {Entry}?, string
+function Members.member_of(view: View, module: string, name: string): ({Entry}) | (nil, Failure)
   local owner = view.owners[module]
   if owner == nil then
-    return {}, ""
+    return {}
   end
   local db = database_of(view, owner)
   local shown = symbols.shown_in(db, "d", view.public[owner] == true)
@@ -312,32 +313,32 @@ function Members.member_of(view: View, module: string, name: string): {Entry}?, 
     "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.member_where("d") .. " AND " ..
       shown .. " ORDER BY d.id", { text(module), text(dotted) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local found = entries_of(rows)
   if #found > 0 then
-    return found, ""
+    return found
   end
   local record, record_trouble = value_record(db, module)
-  if record == nil and record_trouble ~= "" then
+  if record == nil then
     return nil, record_trouble
   end
-  if record ~= nil then
+  if record ~= false then
     local typed, typed_trouble = db:rows(
       "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND d.exported = 1 AND " ..
         "replace(d.source_symbol, ':', '.') = ?2 AND " .. shown .. " ORDER BY d.id",
       { text(module), text(record .. "." .. dotted) })
     if typed == nil then
-      return nil, tostring(typed_trouble)
+      return nil, typed_trouble
     end
     found = entries_of(typed)
     if #found > 0 then
-      return found, ""
+      return found
     end
   end
   local prefix, last = dotted:match("^(.+)%.([%w_]+)$")
   if prefix == nil or last == nil then
-    return found, ""
+    return found
   end
   local owners, owners_trouble = Members.member_of(view, module, prefix)
   if owners == nil then

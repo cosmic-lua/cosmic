@@ -4,6 +4,7 @@
 --- ([`internal.build.importer`]), so a hint never names a row `cosmic docs <word>`
 --- would disagree with. It requires neither, so both may require it.
 
+local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 
 local record symbols
@@ -127,16 +128,16 @@ end
 
 --- The modules `db` records as public ([`public_modules`]), each set: what
 --- a public source covers. Nil and why when they cannot be read.
-function symbols.public_modules(db: Sqlite.Handle): {string: boolean}?, string
+function symbols.public_modules(db: Sqlite.Handle): ({string: boolean}) | (nil, Failure)
   local rows, trouble = db:rows("SELECT path FROM public_modules")
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local out: mut {string: boolean} = {}
   for _, row in ipairs(rows) do
     out[row:text(1)] = true
   end
-  return out, ""
+  return out
 end
 
 --- The rows a public source shows, as a condition on the
@@ -461,25 +462,25 @@ end
 --- `bound` of the database `db` holds under `qualifier` (`""` or `"out."`), where it holds that table, one written
 --- before it existed binding none. A key `into` already holds is kept, so the first database read that binds a
 --- name wins.
-function symbols.add_bound(into: mut {string: string}, db: Sqlite.Handle, qualifier: string): boolean, string
+function symbols.add_bound(into: mut {string: string}, db: Sqlite.Handle, qualifier: string): (true) | (nil, Failure)
   local held, held_trouble = db:rows("SELECT 1 FROM " .. qualifier ..
       "sqlite_schema WHERE type = 'table' AND name = 'bound'")
   if held == nil then
-    return false, tostring(held_trouble)
+    return nil, held_trouble
   end
   if #held == 0 then
-    return true, ""
+    return true
   end
   local rows, trouble = db:rows(
     "SELECT path, name, requires FROM " .. qualifier .. "bound ORDER BY path, name")
   if rows == nil then
-    return false, tostring(trouble)
+    return nil, trouble
   end
   for _, row in ipairs(rows) do
     local key = row:text(1) .. "\n" .. row:text(2)
     if into[key] == nil then into[key] = row:text(3) end
   end
-  return true, ""
+  return true
 end
 
 return symbols
