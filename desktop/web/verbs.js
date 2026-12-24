@@ -32,8 +32,9 @@ export class Verbs {
    *  is typed, `io.cwd` and `io.env` are what the shell gives it, and `io.begun` takes the program once it is started. */
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
-    if (this.agent && /^(tailscale|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    if (this.agent && /^(tailscale|wireguard|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.tailscale(rest, io);
+    if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.wireguard(rest, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
     if (verb === 'erase') {
@@ -70,7 +71,8 @@ export class Verbs {
       if (!(await tab.hello()).control) await this.quietly(() => this.seal(io));
       const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
         login: url => { this.terminal.print('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); this.terminal.print('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
-      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
+      const {tunnel} = await tab.hello();
+      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] && tunnel.all ? `The WireGuard tunnel carries every site, so ${me.exit} carries none until \`cosmic wireguard down\`.\n` : got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
     } else if (verb === 'down') { await tab.down(); io.out('The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n'); }
     else if (verb === 'logout') { await tab.logout(); io.out("The machine's key is erased here. Remove the machine from the tailnet's own list too.\n"); }
     else if (verb === 'status') {
@@ -90,6 +92,20 @@ export class Verbs {
 
   /** Does `work`, which asks for a key: what is typed ahead of the question is not shown, and goes to nothing else. */
   async quietly(work) { this.terminal.hush(true); try { return await work(); } finally { this.terminal.hush(false); } }
+  /** The tab's own WireGuard tunnel, whose words the tab's own program reads and says. */
+  async wireguard(words, io) {
+    const {tab} = this, ask = {words, cwd: io.cwd};
+    let got = await tab.wireguard(ask);
+    if (got.asks) {
+      await this.quietly(async () => {
+        await this.seal(io);
+        if (got.question) ask.token = (await this.held(this.terminal.ask(got.question, true))).trim();
+      });
+      got = await this.held(tab.wireguard({token: '', ...ask}), tab.cancel);
+    }
+    io.out(got.text);
+  }
+
   /** Offers a passkey before the first secret is kept, so that it is written open only for whoever says so, once. `key` is the
    *  form of the key that is asked for next. */
   async seal(io, key) {

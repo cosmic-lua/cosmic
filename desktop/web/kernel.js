@@ -234,7 +234,7 @@ export class Kernel {
     for (const bytes of early.splice(0)) write(bytes);
   }
 
-  /** A connection by the tab's node, to a machine of the tailnet or through its exit node, which speaks TLS there where `tls` is set. */
+  /** A connection by the tab's node, to a machine of the tailnet, or through the WireGuard tunnel or the exit node, which speaks TLS there where `tls` is set. */
   tcp({host, port}, to, on, tls = false) {
     const early = [];
     let conn, closed = false, turn = Promise.resolve();

@@ -11,6 +11,8 @@ export const SCENES = {
     files: ['stars.csv', 'notes.tl'], next: ['notes']},
   'a-tailnet-client': {title: 'cosmic, as a tailnet client', motd: 'There are other machines out here. Some are yours.\n\nType: cosmic tailscale up\n\nThen: machines\n\n',
     files: [], next: ['serve']},
+  'a-wireguard-client': {title: 'cosmic, as a WireGuard client', motd: 'A private network, and no program to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: cosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\n\n',
+    files: [], next: ['lock']},
   'an-agent': {title: 'cosmic, as an agent', motd: 'There is someone here who writes programs. They need a key.\n\nType: cosmic key openrouter (or anthropic, or openai)\n\nThen: cosmic agent chat\n\n',
     files: ['stars.csv', 'sky.tl'], next: ['lock']},
 };
