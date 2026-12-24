@@ -1,4 +1,4 @@
---- Fuzz property for [`artifact.split`]: `cosmic pack --refresh` reads the
+--- Fuzz property for [`artifact.split`] and [`artifact.intact`]: `cosmic pack --refresh` reads the
 --- trailer of whatever file `--binary` names, so a corrupt one must be
 --- refused by name -- never a raise, nor a head and database that are
 --- not the file's own bytes. Each input edits a small program's
@@ -66,7 +66,7 @@ local function fuzz_split_is_total(): Fuzz.Target
     name = "artifact split",
     gen = gen(programs),
     check = function(input: string): boolean, string
-      local parts, trouble = artifact.split(input)
+      local parts, trouble = artifact.intact(input)
       if parts == nil then
         Fuzz.label("refused")
         if trouble == "" then return false, "refused without a reason" end
@@ -75,7 +75,7 @@ local function fuzz_split_is_total(): Fuzz.Target
       Fuzz.label("split")
       if not String.starts_with(input, parts.head) or
           input:sub(#parts.head + 1, #parts.head + #parts.database) ~= parts.database or
-          #parts.head + #parts.database + 48 ~= #input then
+          #parts.head + #parts.database + 80 ~= #input then
         return false, "the parts are not the file's own bytes"
       end
       if artifact.rejoin(parts, parts.database) ~= input then

@@ -7,11 +7,11 @@ local test_key = require("internal.build.test_key")
 --- A program whose head is `head_bytes` long ahead of `database`, as a
 --- portable program's trailer and manifest lay one out.
 local function program_of(head_bytes: integer, database: string): string
-  local manifest = "CosmicM1" .. string.pack(">I4I4I8", 2, 4096, head_bytes)
+  local manifest = "CosmicM1" .. string.pack(">I4I4I8", 3, 4096, head_bytes)
   manifest = manifest .. string.rep("\0", 4096 - #manifest)
   local head = string.rep("c", head_bytes - 4096) .. manifest
-  local trailer = "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 2, 48, head_bytes - 4096, 4096, head_bytes, #database)
-  return head .. database .. trailer
+  local trailer = "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 3, 48, head_bytes - 4096, 4096, head_bytes, #database)
+  return head .. database .. string.rep("d", 32) .. trailer
 end
 
 --- Every run that seals takes the program's database from its file, which
@@ -29,7 +29,7 @@ local function test_the_programs_database_is_read_without_what_is_ahead_of_it(tm
     if offset < least then least = offset end
   end))
   assert(carried.database == database and carried.offset == ahead and not carried.host)
-  -- The trailer, the manifest's head and the database.
+  -- The trailer, the manifest's head and the database; not the digest, which takes every byte to check.
   assert(read == #database + 48 + 24, "it read " .. tostring(read) .. " bytes for a database of " .. tostring(#database))
   assert(least == ahead - 4096, "it read from " .. tostring(least) .. ", ahead of the manifest")
 end

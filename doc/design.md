@@ -737,10 +737,11 @@ line information, so a runtime error names its line. the bytecode
 header check is the safety net. target-specific bytes live only in
 manifest ranges, outside the database.
 
-the binary is a versioned portable artifact (version 2). it is a POSIX
+the binary is a versioned portable artifact (version 3). it is a POSIX
 shell launcher, aligned stored ranges (each release core compressed,
 with the decoder stub of its target), a fixed manifest, one SQLite
-database, and a fixed trailer. [The portable runtime implementation
+database, a sha256 of every byte ahead of it, and a fixed trailer.
+[The portable runtime implementation
 guide](guides/internal/portable-runtime.md) follows those bytes
 through startup, project embedding, self-rebuild, and CI.
 
@@ -751,7 +752,16 @@ range (offset, length, sha256), and the core it decodes to (length,
 sha256). the core's length and digest are its identity. the cache
 entry is named for them. the stamp, the runtime identity, a verdict's
 key and the launcher's environment hold them. a raw entry's two are
-equal. a reader of version 2 refuses version 1 by name.
+equal. a reader of version 3 refuses versions 1 and 2 by name.
+
+a start never reads the digest of the whole file: it would cost more
+than the start. `cosmic pack` and `cosmic bom <file>` check it before
+they copy a file or list what it holds, so a damaged database or a
+damaged core of another system is refused there and not copied on.
+`cosmic build` and [`Store.host_program`] copy parts of the program
+that runs without it: `cosmic pack` with no file tells whether that
+program is whole. the digest finds damage, not a forger, who can write
+the digest too.
 
 the launcher retains an open descriptor before executing the selected
 core. startup validates the complete manifest and trailer against
@@ -779,7 +789,7 @@ the compressed cores. the runtime's own readers never decode.
 reads the running cached core and hashes it again. `trusted_database`
 (for [`Store.own_database`]) reads the database range of the retained
 artifact, so a portable program can make a host program of itself; it
-checks no digest, since the manifest holds none for the database.
+checks no digest, as the file's own covers every byte of the file.
 
 the database is read-only, and the runtime never writes it. it is
 opened with `immutable=1`, so SQLite skips locks and staleness checks
