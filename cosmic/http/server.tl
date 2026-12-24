@@ -794,7 +794,7 @@ local ows <const> = Fields.ows
 --- What a reply with no Reader body holds in place of the drop of one.
 local NOTHING_TO_DROP <const> = Defer.new(function() end)
 
---- How much of a list a client sends is read. A browser's own lists
+--- How much of a list a client sends is read element by element. A browser's own lists
 --- are a tenth of it, and reading one costs time for each byte.
 local LIST_BYTES <const> = 1024
 
@@ -1979,8 +1979,8 @@ end
 --- `*` names a representation that exists, so a handler asks only of
 --- one it has. A list element that is no entity tag names nothing, and
 --- the rest are still read. Past a list's first 1024 bytes `etag` is
---- only searched for, so it is found in what is no list too. An `etag`
---- that is no entity tag raises.
+--- only searched for, so it is found in what is no list, or across two
+--- tags, too. An `etag` that is no entity tag raises.
 function Server.none_match(header: string?, etag: string): boolean
   local own = entity_tag(etag, 1)
   if own == nil or own.last ~= #etag then
