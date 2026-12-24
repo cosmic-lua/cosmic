@@ -19,6 +19,11 @@ export class Terminal {
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);
     this.live.append(this.prompt, line); this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
+    this.node.onclick = event => {
+      const line = event.target.closest('.types')?.textContent;
+      if (line === undefined || !this.idle || !getSelection().isCollapsed) return;
+      this.input.value = line; this.hues.draw(); this.input.focus({preventScroll: true}); this.down();
+    };
     this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
     this.input.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
     this.input.onpaste = event => {
@@ -92,6 +97,9 @@ export class Terminal {
   }
   /** Puts `text` before the line being typed, in the colors its own escapes ask for. */
   put(text, kind) {
+    // A link to `type:` is a line that a click writes at the prompt, as it is read here. To enter it is up to who reads it.
+    const [before, line, ...after] = text.split(/\x1b\]8;;type:\x07([^\x1b\n]*)\x1b\]8;;\x07/);
+    if (line !== undefined) { if (before) this.put(before, kind); this.add(Object.assign(el('span', 'types'), {textContent: line}), line.length); for (const [i, part] of after.entries()) if (i % 2) this.add(Object.assign(el('span', 'types'), {textContent: part}), part.length); else if (part) this.put(part, kind); return; }
     for (const [i, part] of text.split(/\x1b\[([\d;]*)m/).entries()) {
       if (i % 2) { this.colored(part); continue; }
       if (!part) continue;
@@ -136,7 +144,7 @@ export class Terminal {
     if (this.tail) this.show_text('\n', '');
     const line = this.ran_line;
     this.ran_line = null;
-    if (line != null && status === 0) this.ran?.(line, this)?.catch?.(() => {});
+    if (line != null) this.ran?.(line, status, this)?.catch?.(() => {});
   }
   /** The shell waits for a line. */
   ready() { this.idle = true; this.shell.prompted = true; this.next(); }

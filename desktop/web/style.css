@@ -35,6 +35,14 @@ b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
 #roof { position: fixed; top: 0; left: env(titlebar-area-x, 0px); width: env(titlebar-area-width, 100%); height: var(--roof); -webkit-app-region: drag; app-region: drag; }
 .glint { position: absolute; left: -2px; top: calc(-2px - var(--roof)); width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 7px 1px #97c4ff; opacity: 0; pointer-events: none; }
 
+/* What the visitor's program drew. The windows let it through, a new one for a moment more. */
+.heaven { position: absolute; top: calc(-1 * var(--roof)); left: 0; width: 100%; height: calc(100% + var(--roof)); object-fit: cover; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.window { transition: background .8s, opacity .8s; } .painted .window:has(> .body > .term) { background: rgb(17 17 17 / .82); }
+/* Where windows lie over one another, their words do not mix. */
+.painted #desk:has(> .window ~ .window) .window:has(> .body > .term) { background: var(--paper); }
+body.looking #desk .window.window.window { background: rgb(17 17 17 / .2); } .looking .window:not(.front) { opacity: .15; }
+.term .types { color: var(--link); cursor: pointer; } .term .types:hover { text-decoration: underline; }
+
 #gate { position: relative; width: min(400px, calc(100% - 24px)); margin: min(18vh, 150px) auto 0; padding: 30px 32px 32px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 #note { margin: 0 0 20px; color: var(--bad); } #note:empty { display: none; }
@@ -115,7 +123,7 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
   .typing .window.front { flex-basis: calc(75% - 41px); }
   #desk:has(> .window) #state { display: none; }
   /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades. */
-  .window:has(> .body > .term) { background: rgb(10 10 10 / .6); }
+  .window:has(> .body > .term), .painted #desk .window.window:has(> .body > .term) { background: rgb(10 10 10 / .7); }
   .term { overscroll-behavior: contain; -webkit-mask-image: linear-gradient(#0000, #000 16px); mask-image: linear-gradient(#0000, #000 16px); }
   /* A cursor that shows before the keyboard is open too. */
   .live input:placeholder-shown { background: linear-gradient(var(--blue), var(--blue)) 0 / .6em 100% no-repeat; }

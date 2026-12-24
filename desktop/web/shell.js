@@ -4,28 +4,12 @@ import {Verbs} from './verbs.js';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 
-const HELP = `ls  cat  cp  mv  rm  grep  sed      files, as on Linux   (help all)
-open  edit                      a window for a file, or for a site
-cosmic image                    a picture, right here          (drop one, or paste it)
-terminal                        another one of these
-guide                           a way through, one line at a time
-
-cosmic help                     all that cosmic does
-git clone URL                   someone's code, to change       (cosmic key github)
-cosmic repl                     try Teal, a line at a time
-cosmic docs "what you want"     find how
-cosmic agent                    someone who writes programs   (cosmic key openrouter)
-cosmic tailscale up             your other machines
-cosmic lock                     a lock that only your passkey opens
-
-files  machines  log            more windows
-`;
-/** HELP for a terminal of `columns`: where a line is too long for it, what a command does goes below the command. */
-const help = columns => HELP.split('\n').every(line => line.length <= columns) ? HELP
-  : HELP.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
+/** `text`, the help of cmd/tabos/story.tl, for a terminal of `columns`: where a line is too long for it, what a command does goes below the command. */
+const help = (text, columns) => text.split('\n').every(line => line.length <= columns) ? text
+  : text.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
 const HERE = '/home/tab';
 /** The commands that the shell leaves to this page. */
-const PAGE = ['cosmic', 'edit', 'files', 'guide', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
+const PAGE = ['cosmic', 'edit', 'files', 'guide', 'hint', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock. */
@@ -38,7 +22,7 @@ export class Shell {
       this.runs.clear(); this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream),
-        env: {COSMIC_SHELL_PAGE: PAGE.join(' '), COSMIC_SHELL_HELP: help(columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
+        env: {COSMIC_SHELL_PAGE: PAGE.join(' '), COSMIC_SHELL_HELP: help(this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
           TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'},
       });
       terminal.attach(program);
@@ -139,6 +123,7 @@ export class Shell {
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
       case 'machines': case 'files': case 'log': case 'guide': tab.window(name); return;
       case 'terminal': tab.window('another'); return;
+      case 'hint': io.out(await tab.hint()); return;
       case 'install': io.out(await tab.install() + '\n'); return;
       case 'mesg':
         if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw new Error('mesg y|n');

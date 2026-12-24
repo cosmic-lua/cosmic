@@ -4,9 +4,6 @@ import {invitation, invitations, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
-import {SAMPLES} from './samples.js';
-import {Hints, MOTD} from './hints.js';
-import {SCENES} from './scenes.js';
 import {COSMIC, TAB, Unloaded, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
@@ -19,8 +16,8 @@ if (top !== self) { document.body.textContent = 'This page does not run in a fra
 const TAILSCALE = 'https://controlplane.tailscale.com';
 // Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
-/** What the page's address names: see scenes.js. */
-const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1), SCENE = Object.hasOwn(SCENES, NAME) ? SCENES[NAME] : {motd: MOTD, files: Object.keys(SAMPLES), next: []};
+/** What the page's address names, such as `a-database`: see cmd/tabos/story.tl. */
+const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
 /** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 const beside = name => new URL(name, import.meta.url).href;
 const decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -86,7 +83,7 @@ const on = {
   },
   conn(event) { kernel.conn(event); },
   piece({stream, body}) { const take = pieces.get(stream); if (body === undefined) pieces.delete(stream); take?.(body === undefined ? null : from64(body)); },
-  files() { refresh('files'); },
+  files() { refresh('files'); painted().catch(error => note(error.message)); },
   log({text}) { note(text); },
   broken({why}) { note(why); halt(); failed?.(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); who('stopped'); },
 };
@@ -154,8 +151,8 @@ const tab = {
   ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
   locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
-  unsealed: () => !!self.PublicKeyCredential && !keep.lock && !hints.seen.has('open'),
-  async leave_open() { hints.seen.add('open'); await told(); },
+  unsealed: () => !!self.PublicKeyCredential && !keep.lock && !open_said,
+  async leave_open() { open_said = true; await word('open', true); },
   unask() { Lock.over.abort(new Error('stopped')); Lock.over = new AbortController(); },
   lock: () => change(async () => {
     if (keep.lock) throw new Error('this tab is locked with a passkey already');
@@ -179,7 +176,8 @@ const tab = {
     if ((await tab.files()).some(file => file.path === path)) await view(path); else browse(what);
   },
   /** Whether messages may come to the terminals; `on` sets it. */
-  async messages(on) { if (on !== undefined) { hints.seen[on ? 'delete' : 'add']('mute'); await told(); } return !hints.seen.has('mute'); },
+  messages: async on => !await word('mute', on === undefined ? undefined : !on),
+  hint: async () => (await story('hint')).say, help: () => scene.help,
   install: () => install(), edit: path => edit(path), window: name => open(name),
 };
 
@@ -353,14 +351,12 @@ async function desktop(key) {
   $('gate').hidden = true;
   const all = rest();
   all.catch(() => {});
-  hints = new Hints(new Set((await tab.secret('seen').catch(() => ({value: ''}))).value.split(' ').filter(Boolean)), SCENE.next);
-  // A scene brings its files once; the plain address does so on a first visit alone.
-  const scene = 'at-' + NAME, first = SCENE.title ? !hints.seen.has(scene) : !hints.seen.size && !(await cosmic('files')).files.length;
+  scene = await cosmic('story', {about: 'arrive', name: NAME}); open_said = await word('open');
+  document.title = scene.title; heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
-  if (first) await sampled(SCENE.files).catch(error => note(error.message));
-  hints.seen.add('here'); if (SCENE.title) { hints.seen.add(scene); document.title = SCENE.title; } told().catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
   await back();
+  painted().catch(error => note(error.message));
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
@@ -515,7 +511,7 @@ async function back() {
   } catch (error) { note(error.message); was = {all: []}; }
   was.all = was.all.filter(one => !one.key.startsWith('terminal ') || (Array.isArray(one.past) && Array.isArray(one.text) && one.text.every(Array.isArray)));
   const main = was.all.find(({key}) => key === 'terminal 1'), {control} = await cosmic('hello');
-  if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
+  if (main) { top = again(main); if (scene.title !== 'cosmic' && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + scene.motd, 'hello'); } else open('terminal');
   for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
   top ??= windows.get('terminal 1');
   front(top); (top.terminal ?? windows.get('terminal 1').terminal).input.focus();
@@ -665,11 +661,14 @@ async function edit(path, draft) {
   const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array();
   const {node, text, draw} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path;
-  const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
-  save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
+  const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
+  const saved = save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } return true; } catch (error) { w.title(error.message); return false; } };
+  // Saves it, and types the line that runs it, so that its words have a terminal to go to.
+  run.onclick = async () => { if (await saved()) type(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
+  text.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); saved(); } });
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
   if (draft !== undefined) w.unsaved = true;
-  tools.append(save); w.body.replaceChildren(tools, node); draw();
+  tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
 }
 let terminals = 0;
 /** The terminal in front, or a new one where there is none, or where `another` is asked for. */
@@ -686,43 +685,55 @@ function shellWindow(another = false, was) {
     // The one that is always there: its shell may end, and another begins in it.
     w.node.querySelector('.close').remove(); w.main = true; w.node.classList.add('first');
   }
-  if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(SCENE.motd, 'hello');
+  if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(scene.motd, 'hello');
   w.gone = () => shell.stop();
-  shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(SCENE.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
+  shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(scene.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
   terminal.input.focus();
   return w;
 }
-let hints = new Hints(new Set());
-const told = () => tab.secret('seen', [...hints.seen].join(' '));
-const names = async () => new Set((await tab.files()).map(file => file.path));
-async function ran(line, terminal) {
-  const before = hints.seen.size, words = hints.after(line.trim(), {files: await names()});
-  if (words) terminal.say(words, 'hint');
-  if (hints.seen.size > before) await told();
+// --- the story, which cosmic tells (cmd/tabos/story.tl), and the sky ------------------------------
+/** What the page showed first, and whether its visitor goes on without a passkey. */
+let scene, open_said = false;
+/** Asks for the next words: `about` a line that ran, a `hint`, or a `rest` of the hands. The stars that this lit shine. */
+async function story(about, more) {
+  const {models} = await cosmic('hello'), got = await cosmic('story', {about, model: models.length > 0, up, locked: !!keep.lock || !self.PublicKeyCredential, offered: !!offer || (IOS && !alone()), ...more});
+  if (got.lit) heaven.light(got.lit, true);
+  return got;
 }
-for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { hints.touched = Date.now(); }, true);
+const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;
+async function ran(line, status, terminal) { const {say} = await story('line', {line, status}); if (say) terminal.say(say, 'hint'); }
+/** The hands: when they last did something, when a message last came, and how many did. */
+const hands = {touched: Date.now(), said: Date.now(), count: 0,
+  /** Whether it is time for a message: they have rested for 20 s, the first comes after half a minute, and each waits longer than the last. */
+  rest(now = Date.now()) { return now - this.touched > 20_000 && now - this.said > (this.count ? Math.min(this.count + 1, 8) : 0.5) * 60_000; }};
+for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { hands.touched = Date.now(); }, true);
 /** Says the next message in every terminal where nothing runs and nothing is typed, if the one in front is such a one. */
 async function wall() {
   const free = w => w.terminal?.idle && !w.terminal.input.value && !w.terminal.queue.length;
   const all = [...windows.values()].filter(w => w.terminal).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex);
-  if (document.hidden || waiting || !all.length || !free(all[0]) || !hints.due()) return;
-  const {models} = await cosmic('hello'), files = await names();
-  if (!free(all[0]) || !hints.due()) return;
-  const words = hints.message({router: models.length > 0, up, files, locked: !!keep.lock, offered: !!offer || (IOS && !alone()), barred: barred()});
-  if (!words) return;
-  for (const w of all) if (free(w)) w.terminal.say(words, 'hint');
-  await told();
+  if (document.hidden || waiting || !all.length || !free(all[0]) || !hands.rest()) return;
+  hands.said = Date.now(); hands.count++;
+  const {say} = await story('rest', {time: new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})});
+  if (say) for (const w of all) if (free(w)) w.terminal.say(say, 'hint');
+}
+const heaven = sky($('sky'));
+let painting = Promise.resolve(), drawn = 0;
+/** Shows the file sky.svg behind the windows, as an image, in which nothing runs; without one, there are the page's own few stars. */
+function painted() {
+  return painting = painting.catch(() => {}).then(async () => {
+    const file = (await cosmic('files')).files.find(({path}) => path === 'sky.svg'), at = file?.at ?? 0;
+    // One that stops the tab would do so at each start.
+    if (at === drawn || tries > 2) return;
+    const fresh = drawn !== 0 || performance.now() > 10_000; drawn = at;
+    if (!file || file.size > 4 << 20) return heaven.paint(null);
+    await heaven.paint(`data:image/svg+xml;base64,${(await cosmic('read', {path: 'sky.svg'})).body}`, fresh);
+  });
 }
 /** Types `line` in a terminal where nothing runs, and enters it. */
 function type(line) {
   const idle = [...windows.values()].filter(w => w.terminal?.idle).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
   const w = idle ?? shellWindow(true);
   front(w); w.terminal.input.focus(); w.terminal.enter(line);
-}
-/** Writes those of the samples `names` that are not here. */
-async function sampled(names = []) {
-  const here = new Set((await tab.files()).map(file => file.path));
-  for (const name of names) if (!here.has(name)) await tab.write(name, encoder.encode(SAMPLES[name]));
 }
 /** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
 const rendered = async text => (await cosmic('markdown', {text})).html;
@@ -742,7 +753,7 @@ async function guide() {
     const button = el('button', null, {onclick: async () => {
       try {
         if (!runs) { await navigator.clipboard.writeText(line); button.firstChild.textContent = here ? 'Copied. Paste it here, with your own words in it' : 'Copied. Paste it in a terminal of your computer'; setTimeout(() => { button.firstChild.textContent = says; }, 4000); return; }
-        await sampled(Object.keys(SAMPLES).filter(name => line.includes(name) || (line.includes('.tl') && name === 'stars.csv'))); type(line); button.classList.add('done');
+        await cosmic('story', {about: 'bring'}); type(line); button.classList.add('done');
       } catch (error) { note(error.message); }
     }});
     button.append(el('span', says), el('code', line));
@@ -907,10 +918,10 @@ async function land() {
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
-sky($('sky')); phone($('desk')); begin();
+phone($('desk')); begin();
 
 dropping({
-  ready: () => Boolean(hints) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
+  ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
   terminal: node => [...windows.values()].find(w => w.terminal && w.node.contains(node))?.terminal,
   files: () => open('files'), refused: text => { note(text); open('log'); },
 });

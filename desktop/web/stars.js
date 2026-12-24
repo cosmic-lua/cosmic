@@ -1,8 +1,13 @@
-// The sky behind the windows: drawn once, and drawn again when the window changes size. Now and then one star brightens
+// The sky behind the windows. A few stars are the page's own, and so is one for each thing its visitor has done (`light`);
+// over them lies the picture that the visitor's own program draws (`paint`), a file that is shown as an image, in which
+// nothing runs. The page's stars are drawn once, and again when the window changes size. Now and then one star brightens
 // and fades; between two there is nothing to do, and none does where less motion is asked for or the page is hidden.
+/** Where the stars of what was done stand, in hundredths of the sky: beside a terminal in the middle, where there is room. */
+const DONE = [[9, 22], [91, 13], [14, 71], [87, 66], [30, 7], [72, 93], [5, 47], [95, 40], [47, 95], [58, 5], [22, 90], [81, 28], [12, 9], [93, 88], [17, 42], [84, 82], [38, 91]];
 export function sky(canvas) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  let stars = [], timer;
+  let stars = [], timer, lit = [];
+  const place = number => { const [x, y] = DONE[(number - 1) % DONE.length]; return {x: x * canvas.clientWidth / 100, y: y * canvas.clientHeight / 100}; };
   function draw() {
     const scale = Math.min(devicePixelRatio || 1, 2), {clientWidth: wide, clientHeight: tall} = canvas, pen = canvas.getContext('2d');
     canvas.width = wide * scale; canvas.height = tall * scale;
@@ -11,12 +16,18 @@ export function sky(canvas) {
     let seed = 20261224;
     const next = () => { seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ seed >>> 12) >>> 0) / 2 ** 32; };
     stars = [];
-    for (let left = Math.round(wide * tall / 3600); left > 0; left--) {
+    for (let left = Math.round(wide * tall / 6000); left > 0; left--) {
       const far = next() ** 3, star = {x: next() * wide, y: next() * tall, size: 0.45 + 0.75 * far, light: 0.2 + 0.6 * far, tint: next()};
       pen.globalAlpha = star.light;
       pen.fillStyle = star.tint < 0.12 ? '#97c4ff' : star.tint < 0.18 ? '#ffde80' : '#fafafa';
       pen.beginPath(); pen.arc(star.x, star.y, star.size, 0, 7); pen.fill();
       if (far > 0.35) stars.push(star);
+    }
+    for (const {x, y} of lit.map(place)) {
+      const glow = pen.createRadialGradient(x, y, 0, x, y, 9);
+      glow.addColorStop(0, '#ffcc8166'); glow.addColorStop(1, '#ffcc8100');
+      pen.globalAlpha = 1; pen.fillStyle = glow; pen.fillRect(x - 9, y - 9, 18, 18);
+      pen.fillStyle = '#ffe3b8'; pen.beginPath(); pen.arc(x, y, 1.7, 0, 7); pen.fill();
     }
   }
   const glint = document.createElement('i');
@@ -34,4 +45,29 @@ export function sky(canvas) {
   draw(); shine();
   new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { draw(); shine(); }, 60); }).observe(canvas);
   document.addEventListener('visibilitychange', shine); calm.addEventListener('change', shine);
+  let shown = null, looks;
+  return {
+    /** Lights the stars of `numbers`; `fresh` ones flare. */
+    light(numbers, fresh = false) {
+      const more = numbers.filter(number => !lit.includes(number));
+      if (!more.length) return;
+      lit = numbers; draw();
+      if (fresh && !calm.matches) for (const {x, y} of more.map(place)) {
+        const flare = document.createElement('i');
+        flare.className = 'glint flare'; canvas.after(flare);
+        flare.animate([{opacity: 0, transform: `translate(${x}px, ${y}px) scale(1)`}, {opacity: 1, transform: `translate(${x}px, ${y}px) scale(3)`, offset: 0.25}, {opacity: 0, transform: `translate(${x}px, ${y}px) scale(1)`}], {duration: 3200, easing: 'ease-out'}).onfinish = () => flare.remove();
+      }
+    },
+    /** Shows the picture at `url`, or none. A `fresh` one is seen through the windows for a moment. One that is damaged changes nothing. */
+    async paint(url, fresh = false) {
+      const image = url && Object.assign(document.createElement('img'), {className: 'heaven', alt: '', src: url});
+      if (image && !await image.decode().then(() => true, () => false)) return;
+      const last = shown;
+      shown = image;
+      if (image) { (last ?? glint).after(image); image.animate([{opacity: 0}, {opacity: 1}], {duration: calm.matches ? 0 : fresh ? 1600 : 500, easing: 'ease-out'}); }
+      if (last) last.animate([{opacity: 1}, {opacity: 0}], {duration: calm.matches ? 0 : 900}).onfinish = () => last.remove();
+      document.body.classList.toggle('painted', !!image);
+      if (image && fresh) { document.body.classList.add('looking'); clearTimeout(looks); looks = setTimeout(() => document.body.classList.remove('looking'), 3200); }
+    },
+  };
 }

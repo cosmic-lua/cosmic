@@ -18,6 +18,7 @@ local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
 local Stream = require("cosmic.stream")
+local Story = require("cmd.tabos.story")
 local type Key = require("cosmic.key")
 local Tls = require("cosmic.tls")
 local TailKey = require("cosmic.tailnet.key")
@@ -71,6 +72,7 @@ local class Desk
   browser: boolean
   keys: Home.Keys
   files: Home.Files
+  story: Story.Story
   mut sites: Sites.Sites
   --- The answers that are read as they come, by number.
   streams: mut {integer: HttpClient.Response}
@@ -530,6 +532,8 @@ local class Desk
         return {}
       end
       return { value = words((self.keys:read("secret." .. name))) }
+    elseif what == "story" then
+      return self.story:act(ask)
     elseif what == "remove" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("remove takes a path") end
@@ -674,7 +678,7 @@ return function(_argv: {string}): integer
     return 1
   end
   Poll.run(function()
-    local desk: Desk = { page = page, browser = browser, keys = keys, files = files, sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0 }
+    local desk: Desk = { page = page, browser = browser, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0 }
     desk:event("ready", {})
     local lines = Stream.lines(page, 2 * MOST)
     for line in lines:each() do
