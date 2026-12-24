@@ -1,0 +1,23 @@
+--- `cosmic sh`: a shell with its commands in it.
+--- @public
+
+local Flags = require("cosmic.flags")
+
+local command: Flags.Command = {
+  about = "a shell, with its commands in it",
+  usage = "[-i] [-e] [-u] [-x] [-c <commands> | <file>] [args]",
+  spec = {
+    ["-c"] = { value = "commands", about = "run these commands; the words after are `$0`, `$1` and on" },
+    ["-i"] = { about = "prompt, though the input is no terminal" },
+    ["-e"] = { about = "end at the first command that fails, as `set -e`" },
+    ["-u"] = { about = "refuse a variable that is not set, as `set -u`" },
+    ["-x"] = { about = "print each command before it runs, as `set -x`" },
+  },
+  examples = {
+    { line = "", about = "a prompt" },
+    { line = "-c 'ls | wc -l'", about = "run a line" },
+    { line = "build.sh all", about = "run a file of commands, with a word for it" },
+  },
+}
+
+return command
