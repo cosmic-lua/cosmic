@@ -27,7 +27,7 @@
 --- a module of cosmic's. What it does with the names it has is refused as anywhere: a call of a function that is gone, a
 --- failure not tested. A block that does not parse is text, unless a line of it starts with `local`.
 ---
---- An example is compiled by the new checker as a file alone ([`internal.build.pipeline`]'s `checked_alone`): the standard library
+--- An example is compiled by the checker as a file alone ([`internal.build.pipeline`]'s `checked_alone`): the standard library
 --- is the declarations the tool carries. What the examples still write that the checker refuses is held by markers, as in
 --- the rest of the tree ([`internal.build.markers`]): `-- checked: <code>` at the end of the line, which is part of the text shown, so a
 --- marker in an example file is the marker its chunk is judged by. A finding with no marker on its line is refused, and so
@@ -125,7 +125,7 @@ function example_checks.kept_in(db: Sqlite.Handle, salt: string): example_checks
   }
 end
 
---- What the new checker says of each of `items`, `{ name, source }`, as that chunk alone: all in one build, so what they
+--- What the checker says of each of `items`, `{ name, source }`, as that chunk alone: all in one build, so what they
 --- read of the standard library is checked once.
 local function problems(options: Pipeline.Options, items: {{string}}): {{Driver.Told}}
   local out: mut {{Driver.Told}} = {}

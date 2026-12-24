@@ -1,6 +1,6 @@
 --- `cosmic fix`: check a tree's Teal, C, YAML, Markdown and Zig, and write back what it can set right.
 ---
---- It reads each Teal file with the new checker's parser ([`internal.build.syntax_node`]), as written, and holds it to what the
+--- It reads each Teal file with the checker's parser ([`internal.build.syntax_node`]), as written, and holds it to what the
 --- verb checks of a file: that it parses, that its links resolve ([`internal.build.syntax_links`]) and that no function of it
 --- repeats one the standard library has ([`internal.build.fix.near`], read off its doc comments by [`internal.build.syntax_analyzer`]). It
 --- lays Teal out with [`internal.build.fix.format`]: a file it refuses (a syntax error, a layout that is not the same file or not a
@@ -27,7 +27,7 @@
 --- fixed by hand. A header is held to the rules through the files that include it.
 ---
 --- When it covers every Teal source of cosmic's own tree (`cosmic check .`, as CI runs it), it also builds the
---- tree's projection with the new checker and holds it to the checks only the whole tree can settle
+--- tree's projection with the checker and holds it to the checks only the whole tree can settle
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
 --- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
@@ -354,7 +354,7 @@ local function checked_alone(root: string, own: boolean, path: string): boolean
   return not identity.is_input(relative, false)
 end
 
---- The fixture of forms the new grammar refuses on purpose (a project written in them is refused in the new checker's words,
+--- The fixture of forms the new grammar refuses on purpose (a project written in them is refused in the checker's words,
 --- [`internal.build.project_grammar_tool_test`]): never a file to read.
 local refused_on_purpose <const>: string = "testdata/projects/fork_only"
 
@@ -2184,7 +2184,7 @@ local function check_alone(ctx: Fix)
 end
 
 --- A tree the build refuses fails the run, saying why: a PASS would read as a tree that builds, which `cosmic test` then
---- refuses. The new checker's build, in its own words: over the whole tree the tree checks' projection says so; a
+--- refuses. The checker's build, in its own words: over the whole tree the tree checks' projection says so; a
 --- narrower run builds the project here.
 local function find_unbuilt(ctx: Fix)
   local picked = assert(ctx.picked)
@@ -2803,7 +2803,7 @@ local function report(ctx: Fix): integer
   -- build in the same words: the line is said once. The build's refusal
   -- comes before the links, whose failures it may be the cause of.
   if unbuilt ~= nil and failed[plain(unbuilt)] ~= true then
-    -- The new checker's refusal lists every file it refused, one per line, among them a file the new parser could not
+    -- The checker's refusal lists every file it refused, one per line, among them a file the new parser could not
     -- read, whose line the file's own check said already.
     local rest = ""
     for line in (unbuilt .. "\n"):gmatch("(.-)\n") do

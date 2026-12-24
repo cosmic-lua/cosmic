@@ -1145,9 +1145,9 @@ local function test_compile_identity_follows_the_compiler_not_the_stdlib()
     "an edit to the names the checker strips did not move the compile identity")
 end
 
---- The declarations the new checker types a program against, [`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`], are carried as
+--- The declarations the checker types a program against, [`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`], are carried as
 --- text, so an edit to one moves what every compile is a function of and the tool's boot hash, but not the core's image: no
---- boot compiles them. They are the new grammar's, so the fork, which compiles every declaration file, never reads them.
+--- boot compiles them.
 local function test_compile_identity_follows_the_new_checkers_declarations()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-identity-new-declarations-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang", "patch/lua", "vendor/lua", "bin" }) do
@@ -1172,7 +1172,7 @@ local function test_compile_identity_follows_the_new_checkers_declarations()
     return { compiled, found.runtime_basis, fingerprint.image, fingerprint.boot }, assert(rows[1]):integer(1) == 0
   end
   local original, none_is_input = hashes()
-  assert(none_is_input, "a declaration file of the new checker is an input of the build")
+  assert(none_is_input, "a declaration file of the checker is an input of the build")
   for _, file in ipairs({ "lang/stdlib.d.tl", "lang/prelude.d.tl" }) do
     local before = hashes()
     assert(Fs.write(root .. "/" .. file, "do\n   global record Other\n   end\nend\n"))

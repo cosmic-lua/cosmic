@@ -3,11 +3,9 @@
 --- the comments of a tree ([`lang.lexer`]'s tokens carry them), what the file declares where each comment stands, and
 --- the links the build records of a source ([`SyntaxLinkText.found`]).
 ---
---- It replaced the functions [`internal.cosmic.link_text`] had for the fork's tree and tokens ([`comments_of`],
---- `teal_comments`, `declarations`, `found`). What a comment sees is the same: the
+--- What a comment sees: the
 --- names its top-level block binds, those a nested block binds where Lua has them in scope, and each function by its
---- path and each top-level type's members. A class is read as the record and the `function R:m()` methods the fork's
---- source wrote.
+--- path and each top-level type's members.
 local Ast = require("lang.ast")
 local Lexical = require("internal.build.syntax_scopes")
 local LinkText = require("internal.cosmic.link_text")

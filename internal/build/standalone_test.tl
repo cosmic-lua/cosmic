@@ -5,7 +5,7 @@
 
 local Test = require("cosmic.test")
 local standalone = require("internal.build.standalone")
--- The new checker types a file against the declarations the tool carries, which only a worker that holds the tool's database
+-- The checker types a file against the declarations the tool carries, which only a worker that holds the tool's database
 -- ("cosmic") has.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 

@@ -1,4 +1,4 @@
---- Tests of [`internal.build.syntax_contracts`]: each program is read by the new checker and the breaches of each rule it says
+--- Tests of [`internal.build.syntax_contracts`]: each program is read by the checker and the breaches of each rule it says
 --- are the ones the test names, and the programs that keep the rules get none, with the places where the checker's types
 --- make the result differ named in a test of their own.
 local Rules = require("internal.build.contract_rules")

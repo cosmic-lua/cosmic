@@ -1,4 +1,4 @@
---- Fuzz properties for the new checker's parser ([`lang.parser`]), over three
+--- Fuzz properties for the checker's parser ([`lang.parser`]), over three
 --- kinds of input. A program drawn from the grammar parses with no error and
 --- the same tree every time, and each of its statements, cut out by its
 --- tokens, parses alone to the tree it has in place. The same program with a
