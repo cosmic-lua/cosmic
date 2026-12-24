@@ -453,11 +453,21 @@ end
 
 --- A pax time is read to its second, and one no integer holds is passed over.
 local function test_a_pax_mtime_past_64_bits_is_passed_over()
-  for text, want in pairs({ ["1.9"] = 1, ["-1.5"] = -2, ["1e300"] = 0, ["-1e300"] = 0, ["9223372036854775808"] = 0 }) do
+  for text, want in pairs({ ["1.9"] = 1, ["-1.5"] = -2, ["1e300"] = 0, ["0x10"] = 0, ["9223372036854775808"] = 0,
+      ["-9223372036854777856"] = 0 }) do
     local rec = pax_rec("mtime", text)
     local entry = entry_of(Tar.reader(Stream.from_string(header("PaxHeaders/f", "x", #rec) .. padded(rec) ..
         header("f", "0", 0) .. END)))
     assert(entry.mtime == want and math.type(entry.mtime) == "integer", text .. ": " .. tostring(entry.mtime))
+  end
+end
+
+local function test_a_pax_owner_that_is_no_decimal_integer_is_passed_over()
+  for text, want in pairs({ ["7"] = 7, ["-5"] = -5, ["0x10"] = 0, ["1e3"] = 0, ["1.0"] = 0 }) do
+    local records = pax_rec("uid", text) .. pax_rec("gid", text)
+    local entry = entry_of(Tar.reader(Stream.from_string(header("P", "x", #records) .. padded(records) ..
+        header("f", "0", 0) .. END)))
+    assert(entry.uid == want and entry.gid == want, text)
   end
 end
 
@@ -498,9 +508,9 @@ local function test_a_long_number_in_a_pax_header_is_refused()
   end
 end
 
---- A pax record whose length is too short to hold its own digits ends the records. Stepping by such a length would read
---- the same digits again from the next byte on, a copy of them each time.
-local function test_a_pax_record_shorter_than_its_own_length_ends_the_records()
+--- A pax record whose length is too short to hold its own digits is refused, and at once: stepping by such a length
+--- would read the same digits again from the next byte on, a copy of them each time.
+local function test_a_pax_record_shorter_than_its_own_length_is_refused()
   local size = 20000
   local records = ("0"):rep(size) .. "1 path=evil\n"
   local raw = header("PaxHeaders/f", "x", #records) .. padded(records) .. header("f", "0", 0) .. END
@@ -510,19 +520,76 @@ local function test_a_pax_record_shorter_than_its_own_length_ends_the_records()
     gen = function(_src: Fuzz.Source): string return "" end,
     check = function(input: string): boolean, string
       local entry, trouble = Tar.reader(Stream.from_string(input)):next()
-      return entry ~= nil and entry ~= false and entry.path == "f", tostring(trouble)
+      return entry == nil and tostring(trouble) == "tar: malformed pax record", tostring(trouble)
     end,
   }, raw)
   assert(ok, why)
 end
 
-local function test_a_pax_record_longer_than_the_header_ends_the_records()
-  for _, length in ipairs({ "100", tostring(math.maxinteger) }) do
-    local records = "14 path=whole\n" .. length .. " path=evil\n"
-    local entry = entry_of(Tar.reader(Stream.from_string(header("PaxHeaders/f", "x", #records) .. padded(records) ..
-        header("f", "0", 0) .. END)))
-    assert(entry.path == "whole", entry.path)
+--- What the reader makes of the file `f` after a pax header of `records`: its first entry, or why there is none.
+local function after_pax(records: string): Tar.Reader
+  return Tar.reader(Stream.from_string(header("PaxHeaders/f", "x", #records) .. padded(records) ..
+      header("f", "0", 3) .. padded("abc") .. END))
+end
+
+local function test_a_malformed_pax_record_is_refused()
+  for _, record in ipairs({
+      "100 path=evil\n", tostring(math.maxinteger) .. " path=evil\n", "13 path=evil\n\n", "12 path=evil",
+      "path=evil\n", "0 path=evil\n", ("9"):rep(40) .. " path=evil\n", "8 path\n", "9 =evil\n", "10 a\0b=c\n", "2 ", "3 \n", "1",
+  }) do
+    local entry, trouble = after_pax("14 path=whole\n" .. record):next()
+    assert(entry == nil and tostring(trouble) == "tar: malformed pax record", ("%q: %s"):format(record, tostring(trouble)))
   end
+  assert(entry_of(after_pax("14 path=whole\n\0\0")).path == "whole", "NULs pad the records")
+end
+
+--- A pax size is decimal digits, and no other text that Lua reads as a number.
+local function test_a_pax_size_is_decimal()
+  for _, size in ipairs({ "0x3", "3e0", " 3", "-3", "+3", "3.0", "99999999999999999999" }) do
+    local entry, trouble = after_pax(pax_rec("size", size)):next()
+    assert(entry == nil and tostring(trouble):find("bad pax size", 1, true) ~= nil, size .. ": " .. tostring(trouble))
+  end
+end
+
+--- An empty value takes back what a global header says of its key: the entry's own header stands.
+local function test_an_empty_pax_value_leaves_what_the_header_says()
+  local entry = entry_of(after_pax(pax_rec("path", "") .. pax_rec("size", "")))
+  assert(entry.path == "f" and entry.size == 3)
+  local shared, own = pax_rec("mtime", "5"), pax_rec("mtime", "")
+  local r = Tar.reader(Stream.from_string(header("P", "g", #shared) .. padded(shared) .. header("a", "0", 0) ..
+      header("P", "x", #own) .. padded(own) .. header("b", "0", 0) .. header("c", "0", 0) .. END))
+  assert(entry_of(r).mtime == 5 and entry_of(r).mtime == 0 and entry_of(r).mtime == 5)
+end
+
+--- The size in the header of a link or a directory is no body's: old tars state a hard link's.
+local function test_a_header_that_no_body_follows_has_no_size()
+  for _, flag in ipairs({ "1", "2", "3", "4", "5", "6" }) do
+    local r = Tar.reader(Stream.from_string(header("a", flag, 321) .. header("b", "0", 0) .. END))
+    assert(entry_of(r).size == 0 and entry_of(r).path == "b" and ended(r), flag)
+  end
+end
+
+--- Tars older than POSIX write a directory as a file with a name that ends in a slash.
+local function test_a_file_with_a_name_that_ends_in_a_slash_is_a_directory()
+  for _, flag in ipairs({ "\0", "0" }) do
+    local r = Tar.reader(Stream.from_string(header("d/", flag, 0) .. header("b", flag, 0) .. END))
+    assert(entry_of(r).kind == "dir" and entry_of(r).kind == "file" and ended(r))
+    local entry, why = Tar.reader(Stream.from_string(header("d/", flag, 1) .. padded("x") .. END)):next()
+    assert(entry == nil and tostring(why) == "tar: a directory with a body: d/", tostring(why))
+  end
+end
+
+local function test_an_archive_that_ends_after_an_entrys_first_header_is_refused()
+  local record = pax_rec("path", "a")
+  for _, start in ipairs({ header("P", "x", #record) .. padded(record), header("L", "L", 2) .. padded("a\0"),
+      header("K", "K", 2) .. padded("a\0") }) do
+    for _, rest in ipairs({ "", END }) do
+      local entry, trouble = Tar.reader(Stream.from_string(start .. rest)):next()
+      assert(entry == nil and tostring(trouble) == "tar: the archive ends between an entry's headers", tostring(trouble))
+    end
+  end
+  local comment = pax_rec("comment", "git writes one for an empty tree")
+  assert(ended(Tar.reader(Stream.from_string(header("P", "g", #comment) .. padded(comment) .. END))))
 end
 
 local function test_typeflag_7_is_a_file_and_sparse_or_unknown_ones_are_other()
@@ -695,6 +762,13 @@ local function test_a_stale_entry_cannot_be_opened()
   assert(assert(Stream.read_all((assert(b:open())))) == "two")
 end
 
+local function test_a_file_with_a_directorys_path_is_refused()
+  local w = Tar.writer(Stream.collect())
+  local ok, why = w:add_file("a/", "x")
+  assert(ok == nil and tostring(why) == "tar: a file's path ends in /: a/", tostring(why))
+  assert(w:add_file("a", "x") and w:close())
+end
+
 local function test_a_reader_body_is_read_to_its_stated_size_and_no_further()
   local source = Stream.from_string("abcdefghij")
   local c = Stream.collect()
@@ -852,14 +926,9 @@ local function test_the_last_record_of_a_pax_key_stands()
     { pax_rec("path", "a") .. pax_rec("path", "b"), "b" },
     -- Only what stands is checked.
     { pax_rec("path", "a\0b") .. pax_rec("path", "c"), "c" },
-    { ("4 =\n"):rep(1000) .. "2 " .. pax_rec("path", "a=b") .. "5 no\n" .. pax_rec("paths", "c"), "a=b" },
+    { ("5 a=\n"):rep(1000) .. pax_rec("path", "a=b") .. pax_rec("paths", "c"), "a=b" },
     { pax_rec("comment", "path=c"), "file" },
     { "012 path=ab\n", "ab" },
-    { pax_rec("path", "a") .. "0 path=b\n" .. pax_rec("path", "c"), "a" },
-    { pax_rec("path", "a") .. "99 path=b\n", "a" },
-    { pax_rec("path", "a") .. ("9"):rep(40) .. " path=b\n", "a" },
-    { pax_rec("path", "a") .. "9", "a" },
-    { pax_rec("path", "a") .. "3 \n" .. pax_rec("path", "b"), "b" },
   }
   for _, case in ipairs(cases) do
     local body, name = case[1]!, case[2]!
@@ -869,10 +938,10 @@ local function test_the_last_record_of_a_pax_key_stands()
   end
 end
 
---- A header's records are read in one pass in C: a quarter of a million of them take no more of the interpreter's
+--- A header's records are read in one pass in C: two hundred thousand of them take no more of the interpreter's
 --- instructions than a few do.
 local function test_many_short_pax_records_cost_little()
-  local records = ("4 =\n"):rep(1 << 18)
+  local records = ("5 a=\n"):rep(200000)
   local ok, why = Fuzz.replay({
     name = "many pax records",
     budget = 20000,

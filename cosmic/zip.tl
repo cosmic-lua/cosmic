@@ -33,7 +33,7 @@ local record Zip
   --- is stored. Its `kind` is "file", "dir", "symlink" (an entry whose
   --- external attributes say S_IFLNK, whose body is the target, also
   --- given as `linkpath`), or "other" for a symlink whose body is
-  --- encrypted; its `mode` comes from the
+  --- encrypted or has a method that is not read; its `mode` comes from the
   --- external attributes of an entry made by a Unix zip tool; and its
   --- `mtime` is read from the DOS date and time as UTC, to two seconds.
   interface Entry is Stream.ArchiveEntry
@@ -60,7 +60,7 @@ local record Zip
     --- for Zstandard, any other number for a method `method` leaves nil.
     method_number: integer
     --- Whether the body is encrypted. Such an entry is listed; its `open`
-    --- fails. A symlink's target is its body, so an encrypted one is `other`.
+    --- fails. A symlink's target is its body, so an encrypted one is "other".
     encrypted: boolean
     --- The CRC-32 the archive records for the uncompressed body.
     crc32: integer
@@ -632,7 +632,7 @@ local function next_record(c: Cursor, bare?: boolean):
   if (name_len > 0 and buf:byte(name_end) == 47) or unix_type == S_IFDIR then -- '/'
     kind = "dir"
   elseif unix_type == S_IFLNK then
-    kind = if (flags & 1) == 0 then "symlink" else "other" end
+    kind = if (flags & 1) == 0 and METHOD_NAMES[method] ~= nil then "symlink" else "other" end
   end
   -- [`open_reader`]'s first pass checks this too, so an entry with a zip64
   -- value no Lua integer holds (2^63 or more reads negative) is refused

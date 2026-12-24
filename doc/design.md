@@ -163,7 +163,7 @@ kernel                               Linux; macOS
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     wuffs                            vendored, patched (patch/)
     c-ares, aws-lc                   vendored, patched (patch/)
-    miniz, zstd, sha1dc              vendored pristine
+    zstd, sha1dc                     vendored pristine
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -1342,7 +1342,7 @@ file once for all of them. a record whose anchor does not match fails
 the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
-extensions, miniz, Wuffs, zstd, c-ares, sha1dc, mimalloc, AWS-LC,
+extensions, Wuffs, zstd, c-ares, sha1dc, mimalloc, AWS-LC,
 Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
