@@ -83,7 +83,9 @@ local record testing
   --- "TIOCSWINSZ" fails a [`sys.setwinsize`] (EIO), and "restore_dumpable"
   --- a start as this process is made dumpable, or not, again (EPERM,
   --- core/spawn.c), as "abandon_start" does, leaving its sandbox to be
-  --- reaped by a later start or wait.
+  --- reaped by a later start or wait. While databases are recorded ([`record_databases`]), "database_write" fails a
+  --- write of SQLite's as a full disk would, and "database_sync", "database_truncate" and "database_delete" fail one
+  --- sync, truncation and removal as a broken one would.
   fail_at: function(point?: string, skip?: integer): boolean
 
   --- The most bytes the Lua allocator and the core's own C heap
@@ -162,6 +164,15 @@ local record testing
   --- Puts back the functions [`hold_waits`] took out.
   release_waits: function()
 
+  --- With true, every database opened from here goes through a VFS that notes what SQLite changes on disk; with
+  --- false, none any more, and what was noted is dropped (core/database_record.c).
+  record_databases: function(on: boolean)
+
+  --- What SQLite changed on disk since the last call, in order, as [`string.pack`]'s "<c1 i8 i8 i8 s4" writes each
+  --- change: its kind, the file's device and inode, a number and bytes. "c" is a file made, of the permission bits
+  --- and the path given; "w" bytes written at an offset; "t" a size set; "s" a sync, and "l" one that failed, so that
+  --- what it was to keep is lost; "d" the file at a path removed, with its directory synced where the number is not 0.
+  database_changes: function(): string
   --- Puts `call` in the place of [`cosmic.sys`]'s own function `name`, and returns the one that was there, which the
   --- caller puts back; real in every core. Raises where there is none. Code that took the function in a local before
   --- keeps the host's.

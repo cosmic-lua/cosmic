@@ -49,6 +49,7 @@
 #include "fail.h"
 #include "executable.h"
 #include "crypto.h"
+#include "database_record.h"
 #include "lauxlib.h"
 #include "memory.h"
 #include "namespace_calls.h"
@@ -546,6 +547,7 @@ int cosmic_open_testing (lua_State *L) {
   cosmic_add_test_thread(L);
   cosmic_add_start_memory(L);
   cosmic_add_held_waits(L);
+  cosmic_add_database_record(L);
   cosmic_add_vector_kernel(L);
   cosmic_add_entropy_source(L);
   lua_pushliteral(L, COSMIC_CONFIGURATION_NAME);

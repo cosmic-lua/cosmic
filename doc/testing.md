@@ -1204,6 +1204,10 @@ store. A new store gets one there. It checks two things: the store opens, and it
 holds each thing it said it kept. [`Fs.save`] is the call that keeps a
 file through this, and [`Fs.write`] is not.
 
+The checked core also records what SQLite writes, and can fail its writes and
+syncs. [`internal/build/power_loss_checked_test.tl`] holds a database to the
+same two things on such a disk.
+
 ## a change to the checker's verdicts
 
 A change to the type checker must move no verdict, or must move only the
@@ -1770,6 +1774,7 @@ Other rules:
 [`internal/build/findings.tl`]: ../internal/build/findings.tl
 [`internal/build/fix/format_speed_test.tl`]: ../internal/build/fix/format_speed_test.tl
 [`internal/build/harness_epoch_test.tl`]: ../internal/build/harness_epoch_test.tl
+[`internal/build/power_loss_checked_test.tl`]: ../internal/build/power_loss_checked_test.tl
 [`internal/build/power_loss_test.tl`]: ../internal/build/power_loss_test.tl
 [`internal/build/rebuild_lock_tool_test.tl`]: ../internal/build/rebuild_lock_tool_test.tl
 [`internal/build/stamp.tl`]: ../internal/build/stamp.tl

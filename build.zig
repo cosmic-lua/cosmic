@@ -1116,6 +1116,7 @@ const closure_checked = [_][]const u8{
     "core/cache_owner_test.c",          "test/portable/startup_hook.c",
     "test/portable/launcher_payload.c", "test/portable/launcher_socket_fd.c",
     "core/unzstd.c",                    "core/shortest.c",
+    "core/database_record.c",
 };
 
 /// What a copy of a C file holds ([`Own`]) against what the compiler
@@ -1406,6 +1407,7 @@ fn ownCoreFiles(b: *std.Build, configuration: Configuration, portable_startup_te
         if (portable_startup_test_hooks) "test/portable/startup_hook.c" else "core/startup_hook.c",
         if (configuration.sanitize) "core/testing_checked.c" else "core/testing.c",
     }) catch @panic("OOM");
+    if (configuration.sanitize) paths.append(b.allocator, "core/database_record.c") catch @panic("OOM");
     return paths.items;
 }
 
