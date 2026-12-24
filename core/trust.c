@@ -580,12 +580,6 @@ X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len) {
   return store;
 }
 
-static int failed (lua_State *L, const char *why) {
-  lua_pushnil(L);
-  lua_pushstring(L, why);
-  return 2;
-}
-
 /* check_certificate(der): true, "" when AWS-LC reads `der` as one
  * X.509 certificate, as [`load_roots`] reads each of `ca_roots`; false
  * and why when it does not. What `cosmic pack --refresh` holds a
@@ -622,7 +616,7 @@ static int check_certificate (lua_State *L) {
  * client's roots from. */
 static int trust_roots (lua_State *L) {
   const char *trouble = roots_ready ? NULL : load_roots(L);
-  if (trouble != NULL) return failed(L, trouble);
+  if (trouble != NULL) return cosmic_refused(L, trouble);
   lua_createtable(L, 0, 2);
   lua_createtable(L, carried_roots, 0);
   lua_newtable(L);
@@ -735,12 +729,12 @@ static int public_key (lua_State *L) {
     }
   }
   if (no_memory) return luaL_error(L, "http: no memory to read a certificate");
-  if (crt == NULL) return failed(L, why);
+  if (crt == NULL) return cosmic_refused(L, why);
   guard->resource = crt;
   if (!cosmic_tls_push_public_key(L, X509_get_X509_PUBKEY(crt))) {
     lua_pop(L, 1);
     ERR_clear_error();
-    return failed(L, "its public key cannot be written");
+    return cosmic_refused(L, "its public key cannot be written");
   }
   return cosmic_succeeded(L);
 }

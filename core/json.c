@@ -1017,13 +1017,6 @@ static yyjson_doc *read_text (lua_State *L, struct reading *r,
   }
 }
 
-/* Returns nil and the message on top of the stack. */
-static int refused (lua_State *L) {
-  lua_pushnil(L);
-  lua_insert(L, -2);
-  return 2;
-}
-
 /* ---- a large text, a piece at a time ------------------------------ */
 
 /* A yyjson document takes 16 bytes for each key and value, and holds a
@@ -1540,7 +1533,7 @@ static int json_decode (lua_State *L) {
   /* Building the value allocates, and an allocation can raise: the
    * guard frees the document then, and on every return. */
   struct cosmic_guard *guard = cosmic_guard_push(L, release_doc);
-  if (!push_decoded(&d, &r, guard, only ? 10 : 0)) return refused(L);
+  if (!push_decoded(&d, &r, guard, only ? 10 : 0)) return cosmic_refused_from_top(L);
   return cosmic_succeeded(L);
 }
 
@@ -1617,7 +1610,7 @@ static int json_decode_lines (lua_State *L) {
       r.text = at;
       r.len = (size_t)(stop - at);
       r.layout.record = number;
-      if (!push_decoded(&d, &r, guard, only ? 9 : 0)) return refused(L);
+      if (!push_decoded(&d, &r, guard, only ? 9 : 0)) return cosmic_refused_from_top(L);
       /* A `null` line without `null` is a hole: nil is not stored. */
       lua_rawseti(L, values, count);
       /* A repaired copy of a line's text (lone surrogates) sits below. */
@@ -3456,7 +3449,7 @@ static int json_format (lua_State *L) {
   lua_settop(L, 9);
   struct cosmic_guard *doc_guard = cosmic_guard_push(L, release_doc);
   yyjson_doc *doc = read_text(L, &r, doc_guard, true);
-  if (doc == NULL) return refused(L);
+  if (doc == NULL) return cosmic_refused_from_top(L);
   if (!canonical) {
     /* What decode refuses is refused with its message: yyjson reads a
      * number as its text with checks of its own, which word a failure
@@ -3468,7 +3461,7 @@ static int json_format (lua_State *L) {
     doc_guard->resource = NULL;
     r.flags |= YYJSON_READ_NUMBER_AS_RAW;
     doc = read_text(L, &r, doc_guard, false);
-    if (doc == NULL) return refused(L);
+    if (doc == NULL) return cosmic_refused_from_top(L);
   }
   e.guard = cosmic_guard_push(L, cosmic_free);
   /* The text written again is about as long as the text read, so its
@@ -3968,11 +3961,7 @@ static int json_holey (lua_State *L) {
 static int json_number (lua_State *L) {
   size_t n;
   const char *s = luaL_checklstring(L, 1, &n);
-  if (!is_json_number(s, n)) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "not a JSON number");
-    return 2;
-  }
+  if (!is_json_number(s, n)) return cosmic_refused(L, "not a JSON number");
   push_big_number(L, s, n);
   lua_pushliteral(L, "");
   return 2;
