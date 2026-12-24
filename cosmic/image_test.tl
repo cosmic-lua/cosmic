@@ -944,7 +944,10 @@ local function test_text_keeps_a_picture_in_its_cells()
   assert(of(1, 1) == "c=1 1x1", of(1, 1))
   assert(of(640, 384) == "c=80 640x384", of(640, 384))
   assert(of(2560, 160) == "c=80 1280x80", of(2560, 160))
-  assert(of(400, 1600, { columns = 80, rows = 10 }) == "r=10 80x320", of(400, 1600, { columns = 80, rows = 10 }))
+  assert(of(400, 1600, { columns = 80, rows = 10 }) == "c=5 80x320", of(400, 1600, { columns = 80, rows = 10 }))
+  -- A whole column would be 192 rows of it.
+  assert(of(1, 384) == "r=24 1x384", of(1, 384))
+  assert(of(100, 384) == "r=24 100x384", of(100, 384))
   assert(of(2, 9000, { rows = 2 }) == "r=2 1x64", of(2, 9000, { rows = 2 }))
   local wrong: {Image.TextOptions} = { { columns = 0 }, { rows = 0 } }
   for _, opts in ipairs(wrong) do

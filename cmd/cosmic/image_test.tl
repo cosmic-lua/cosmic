@@ -48,7 +48,7 @@ local function test_it_goes_on_past_a_file_that_fails()
     { ["notes.txt"] = "hello", ["cut.png"] = png:sub(1, 40), ["a\27[2J.png"] = png }, {})
   assert(ran.code == 5, tostring(ran.code))
   assert(ran.err:find("none.png: no such file", 1, true) ~= nil, ran.err)
-  assert(ran.err:find("notes.txt: image: not a PNG, JPEG, GIF or WebP image", 1, true) ~= nil, ran.err)
+  assert(ran.err:find("image: notes.txt: not a PNG, JPEG, GIF or WebP image", 1, true) ~= nil, ran.err)
   assert(ran.err:find("cut.png: ", 1, true) ~= nil, ran.err)
   assert(ran.out:find("\27[2J", 1, true) == nil and ran.out:find("\27_G", 1, true) ~= nil, "a name moved the terminal")
 end
@@ -94,6 +94,8 @@ local function test_the_program_draws_in_the_terminals_that_can(tmp: string)
     assert(out:sub(1, #line) == line and out:find("\27_Ga=T,f=100,q=2,c=10,m=0;", 1, true) ~= nil, out)
   end
   local not_these: {{string: string}} = { { TERM = "xterm-256color" }, { TERM = "xterm-kitty", TMUX = "/tmp/tmux" },
+    { TERM = "xterm-256color", TERM_PROGRAM = "WezTerm", STY = "1.x" }, { TERM = "dumb", TERM_PROGRAM = "WezTerm" },
+    { TERM = "xterm-256color", TERM_PROGRAM = "vscode", KONSOLE_VERSION = "250400" },
     { TERM = "tmux-256color", TERM_PROGRAM = "ghostty" } }
   for _, env in ipairs(not_these) do
     local out = on_a_terminal(tmp, env)

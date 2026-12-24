@@ -4,11 +4,13 @@
 --- a PNG made here of the pixels, not the file.
 ---
 --- Exit 0 is ok, 2 a command line it refuses, 5 a file it cannot read, that is
---- no image or is damaged, or a write that failed. It goes on past a file that
+--- no image or is damaged, or a write that failed. Damage past the header shows
+--- only where the picture is drawn. It goes on past a file that
 --- fails. Complaints go to standard error as `cosmic: image: ...`. Its `spec`
 --- (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.image")
+local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Image = require("cosmic.image")
@@ -34,6 +36,11 @@ end
 
 --- What the formats are called.
 local NAMES <const>: {Image.Format: string} = { png = "PNG", jpeg = "JPEG", gif = "GIF", webp = "WebP" }
+
+--- `why` as a complaint, which names the verb: without the module's own name.
+local function said(name: string, why: Failure): string
+  return name .. ": " .. (tostring(why):gsub("^image: ", ""))
+end
 
 local standard: verb.Io = {
   out = bare.out,
@@ -63,7 +70,7 @@ local function show(file: string, to: verb.Io, complain: function(line: string),
   end
   local info, info_why = Image.info(bytes)
   if info == nil then
-    complain(name .. ": " .. tostring(info_why))
+    complain(said(name, info_why))
     return bare.undone
   end
   local wrote = bare.written(complain, to.out(("%s: %s, %d x %d\n"):format(bare.escape(name), NAMES[info.format] or info.format,
@@ -71,12 +78,12 @@ local function show(file: string, to: verb.Io, complain: function(line: string),
   if wrote ~= bare.ok or cells == nil then return wrote end
   local pixels, pixels_why = Image.decode(bytes)
   if pixels == nil then
-    complain(name .. ": " .. tostring(pixels_why))
+    complain(said(name, pixels_why))
     return bare.undone
   end
   local text, text_why = Image.text(pixels, cells)
   if text == nil then
-    complain(name .. ": " .. tostring(text_why))
+    complain(said(name, text_why))
     return bare.undone
   end
   return bare.written(complain, to.out(text))
@@ -122,7 +129,7 @@ verb.spec = {
   tests = { "cmd.cosmic.image_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`image` prints a line for each picture, and the picture where the terminal draws them; it exits 0 when it printed them all, 2 when it refuses its command line, 5 when it cannot read a file, a file is no image or is damaged, or a write fails.",
+  exits = "`image` prints a line for each picture, and the picture where the terminal draws them; it exits 0 when it printed them all, 2 when it refuses its command line, 5 when it cannot read a file, a file is no image or shows damage (past the header, only where it is drawn), or a write fails.",
   passthrough = "its output is the pictures, so its exit status is the verdict (cmd/cosmic/image_test.tl)",
 }
 
