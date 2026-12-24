@@ -192,13 +192,13 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
   -- unless it refused only files the tool carries none of ([`refusals.boot_goes_on`]): tests, a root script, another app.
   local refused = result.refused
   if refusals.boot_goes_on(refused, result.refusal_roots, Env.get("COSMIC_BOOT_WHOLE")) then
-    log:complain(refusals.text(refused, result.refusal_roots or {}))
+    log:complain(refusals.text(refused, result.refusal_roots or {}, output.findings))
     log:complain("boot: " .. refusals.written_without_uncarried())
   elseif #refused > 0 then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local moved_paths, _ = work.moved_since_stage(handle)
     local _, _ = work.close(handle)
-    log:complain(refusals.text(refused, result.refusal_roots or {}))
+    log:complain(refusals.text(refused, result.refusal_roots or {}, output.findings))
     -- Files that moved under the stage may be what it refused: a boot after it may not refuse them.
     if moved_paths ~= nil and #moved_paths > 0 then
       log:complain("boot: " .. work.moved_line(moved_paths))

@@ -59,6 +59,7 @@ local Clock = require("cosmic.clock")
 local clock = require("internal.build.clock")
 local PinnedCi = require("internal.build.fix.pinned_ci")
 local docs = require("internal.build.docs")
+local refusals = require("internal.build.refusals")
 local Diff = require("cosmic.diff")
 local Doc = require("cosmic.doc")
 local flow = require("internal.build.flow")
@@ -79,6 +80,7 @@ local near = require("internal.build.fix.near")
 local ignored = require("internal.build.fix.ignored")
 local Ast = require("lang.ast")
 local ErrorRender = require("internal.build.error_render")
+local Findings = require("internal.build.findings")
 local SourceParse = require("internal.build.source_parse")
 local Declarations = require("lang.declarations")
 local SyntaxLinks = require("internal.build.syntax_links")
@@ -2210,7 +2212,7 @@ local function find_unbuilt(ctx: Fix)
         unbuilt = apart
       else
         voice.say("note: the build left out files apart from the tool that it refused; this run names none of " ..
-            "them, so it goes on without them:\n" .. apart)
+            "them, so it goes on without them (`cosmic check <file>` tells all of one):\n" .. refusals.bounded(apart, ""))
       end
     end
   end
@@ -2716,7 +2718,7 @@ local function unbuilt_cause(why: string, refused: {string}): string
   return table.concat(shown, ", ") .. more .. " refused; why above"
 end
 
---- Says each failure, finding and change, then the summary. Returns the
+--- Says each failure, finding and change, as many as [`Findings.shown`] prints, then the summary. Returns the
 --- exit code: 0 when nothing is left to fix.
 local function report(ctx: Fix): integer
   local link_only = assert(ctx.link_only)
@@ -2741,6 +2743,19 @@ local function report(ctx: Fix): integer
     local named = if file ~= nil then under(root, file) else nil end
     return if file ~= nil and named ~= nil and named ~= "" then named .. bare:sub(#file + 1) else bare end
   end
+  -- What to say, the lines of one kind in a section: too many of one kind leave the others their room.
+  local sections: mut {string} = {}
+  local section: mut {string} = {}
+  local function add(line: string)
+    section[#section + 1] = line
+  end
+  local function fail(line: string)
+    add(voice.verb .. ": FAIL  " .. line)
+  end
+  local function ended()
+    if #section > 0 then sections[#sections + 1] = table.concat(section, "\n") end
+    section = {}
+  end
   local failed: mut {string:boolean} = {}
   -- A person reads the failures: each line that names a place shows the source line under it.
   local function read(named: string): string?
@@ -2751,8 +2766,9 @@ local function report(ctx: Fix): integer
     for one in (line .. "\n"):gmatch("(.-)\n") do
       failed[plain(one)] = true
     end
-    voice.say("FAIL  " .. ErrorRender.annotated(line, read))
+    fail(ErrorRender.annotated(line, read))
   end
+  ended()
   -- The files the build refused, by the places its refusal names, and those refused alone.
   local refused: mut {string:boolean} = {}
   for file in pairs(ctx.apart_refused or {}) do
@@ -2766,16 +2782,22 @@ local function report(ctx: Fix): integer
   for _, file in ipairs(unlaid) do
     if refused[(file:gsub("^%./", ""))] == true then
       -- Its errors are what to fix first: the diff would stand beside them, of lines that will change.
-      voice.say("FAIL  " .. fix.unlaid_and_refused(file))
+      fail(fix.unlaid_and_refused(file))
     else
-      voice.say("FAIL  not laid out  " .. file)
+      fail("not laid out  " .. file)
       local diff = unlaid_diff[file]
-      if diff ~= nil then log:say(TerminalText.lines(diff)) end
+      if diff ~= nil then add(diff) end
     end
   end
+  ended()
+  -- How many files the refusals hold out is said however many of the refusals are not.
+  local closings: mut {string} = {}
   for _, line in ipairs(findings) do
-    voice.say("FAIL  " .. ErrorRender.annotated(line, read))
+    local parts = refusals.parted(line)
+    fail(ErrorRender.annotated(parts.roots, read))
+    if parts.closing ~= "" then closings[#closings + 1] = parts.closing end
   end
+  ended()
   -- A file that does not parse is refused by its own check and by the
   -- build in the same words: the line is said once. The build's refusal
   -- comes before the links, whose failures it may be the cause of.
@@ -2789,20 +2811,28 @@ local function report(ctx: Fix): integer
         rest = rest .. line
       end
     end
-    if rest ~= "" then voice.say("FAIL  " .. ErrorRender.annotated(rest, read)) end
+    local parts = refusals.parted(rest)
+    if parts.roots ~= "" then fail(ErrorRender.annotated(parts.roots, read)) end
+    if parts.closing ~= "" then closings[#closings + 1] = parts.closing end
   end
+  ended()
+  for _, closing in ipairs(closings) do
+    add(voice.verb .. ": " .. closing)
+  end
+  ended()
   for _, line in ipairs(broken) do
-    voice.say("FAIL  " .. line)
+    fail(line)
   end
   for _, line in ipairs(would) do
-    voice.say("FAIL  " .. line)
+    fail(line)
   end
   for _, line in ipairs(redefined) do
-    voice.say("FAIL  " .. line)
+    fail(line)
   end
   if links_unbuilt ~= nil then
-    voice.say("FAIL  " .. links_unbuilt)
+    fail(links_unbuilt)
   end
+  ended()
   local linked = link_only
   -- A file laid out that the build refused is not fixed: its layout is sound whatever its types (internal.build.fix.equiv), so
   -- it is written, but saying "fixed" beside its refusal reads as the refusal gone.
@@ -2810,13 +2840,20 @@ local function report(ctx: Fix): integer
   for _, file in ipairs(changed) do
     if refused[(file:gsub("^%./", ""))] == true then
       laid_refused = laid_refused + 1
-      voice.say((if checking == true then "would lay out  " else "laid out  " end) .. file ..
+      add(voice.verb .. ": " .. (if checking == true then "would lay out  " else "laid out  " end) .. file ..
           "; it does not check (above)")
     else
-      voice.say((if checking == true then "would fix  " else "fixed  " end) .. file ..
+      add(voice.verb .. ": " .. (if checking == true then "would fix  " else "fixed  " end) .. file ..
           (if linked[file] == true then " (links)" else "" end))
     end
   end
+  ended()
+  local directory, _ = build_paths.optional(root)
+  local shown = Findings.shown(sections, if directory == nil then "" else build_paths.under(directory).findings end)
+  for _, text in ipairs(shown.sections) do
+    if text ~= "" then log:say(TerminalText.lines(text)) end
+  end
+  if shown.rest ~= nil then voice.say(shown.rest) end
   if #failures > 0 or #unlaid > 0 or #findings > 0 or #broken > 0 or #would > 0 or #redefined > 0 or
       unbuilt ~= nil or links_unbuilt ~= nil then
     local said: mut {string} = {}

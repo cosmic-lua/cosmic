@@ -347,7 +347,11 @@ function rebuild.here_built(verb: string): boolean, string
   local at, trouble = Fs.absolute(".")
   if at == nil then return false, tostring(trouble) end
   local found, _ = where(at)
-  return project(at, verb, found ~= nil and not found.project and looks_unbuilt(at))
+  local built, why = project(at, verb, found ~= nil and not found.project and looks_unbuilt(at))
+  local directory, _ = build_paths.optional(at)
+  if built then return true, "" end
+  if directory == nil then return false, why end
+  return false, refusals.bounded(why, build_paths.under(directory).findings)
 end
 
 --- Builds the project at `root`, the working directory by default, as

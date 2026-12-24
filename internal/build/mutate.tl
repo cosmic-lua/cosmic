@@ -59,6 +59,7 @@ local sys = require("cosmic.sys")
 local TestReached = require("internal.build.test_reached")
 local test_checked = require("internal.build.test_checked")
 local build_paths = require("internal.build.paths")
+local refusals = require("internal.build.refusals")
 local identity = require("internal.build.identity")
 local logger = require("internal.build.logger")
 local log = logger.log
@@ -987,7 +988,7 @@ function mutate.run(options: mutate.Options): integer
   -- follows the recovery, since a mutant left behind may not build.
   local built, built_trouble = rebuild.here("test", true, root)
   if not built then
-    log:complain("test: --mutate: " .. built_trouble)
+    log:complain("test: --mutate: " .. refusals.bounded(built_trouble, build_paths.resolve(root).findings))
     return 5
   end
   local path = root .. "/" .. options.file

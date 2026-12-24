@@ -162,3 +162,23 @@ local function test_the_root_named_is_the_whole_tree(tmp: string)
   local out = fix(root, false, { "." })
   assert(out:find("fixed  both.tl\n", 1, true), out)
 end
+
+--- A project that refuses more than a report prints says the first findings, how many it left out, and the file that
+--- holds each of them.
+local function test_a_report_too_long_to_print_names_the_file_that_holds_it(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  for m = 1, 4 do
+    assert(Fs.write(root .. "/m" .. tostring(m) .. ".tl", string.rep('print(("x"):rep("s"))\n', 60)))
+  end
+  local function kept(said: string)
+    assert(#said < 11000, tostring(#said))
+    local left, at = said:match("\n[^\n]-(%d+) more findings not shown; by code: [^\n]*; all of them are in (/[^\n]*/findings%.txt)\n")
+    assert(left ~= nil and at ~= nil, said)
+    local _, shown = said:gsub("%(not_assignable%): ", "")
+    local _, all = assert(Fs.read(at)):gsub("%(not_assignable%): ", "")
+    assert(all == 240 and tostring(all - shown) == left, tostring(shown) .. " shown, " .. left .. " left of " .. tostring(all))
+  end
+  kept(fix(root, true))
+  kept(fix(root, false))
+end
