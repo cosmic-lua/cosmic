@@ -1,12 +1,15 @@
 --- `cosmic agent ask [prompt...] | <chat|policy|prompt|resume|rpc|serve|sessions|show> ...`: a
---- small coding agent, after pi. It is Claude, with one tool, run: it
+--- small coding agent, after pi. It is Claude or another model, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
 --- `--commands` lets them, and query what the agent has kept. Every
 --- snippet is held to a sandbox.
 ---
---- To start, go to the directory to work in and set `ANTHROPIC_API_KEY`
---- (for other credentials, see `cosmic docs cosmic.agent.auth`):
+--- To start, go to the directory to work in and set the API key of a
+--- provider: `ANTHROPIC_API_KEY` (Claude; for other credentials, see
+--- `cosmic docs cosmic.agent.auth`), `OPENAI_API_KEY` (the GPT models,
+--- Codex's too) or `OPENROUTER_API_KEY` (models of many makers). Or keep
+--- one with `cosmic agent key`:
 ---
 ---     cosmic agent ask 'what does this repository do?'
 ---     cosmic agent chat                      a conversation, a prompt a line
@@ -22,8 +25,8 @@
 ---   with it, a large one made smaller first; repeat it for more, up to 20
 ---   (`cosmic agent ask --image shot.png 'what is wrong here?'`).
 ---   `--audio path` sends a sound (WAV, MP3, M4A, Ogg or FLAC, up to
----   10 MiB) the same way, to a model that hears it, with `--provider openrouter`: the Claude
----   API takes no audio.
+---   10 MiB) the same way, to a model that hears it, with `--provider openrouter`: the other
+---   providers take no audio here.
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
 ---   for the turn to end. A failed turn does not end the chat.
@@ -47,6 +50,12 @@
 ---   request, and runs no tool; the session behind it does, held to the
 ---   sandbox as every session is. Close the page and the session goes on;
 ---   open the URL again and the page shows what happened.
+--- - `key [provider]` keeps the API key of `anthropic`, `openai` or
+---   `openrouter`, for runs whose environment sets none. It asks for the
+---   key and does not show it, or reads a line of standard input. The key
+---   goes to `~/.config/cosmic/agent-keys.json`, which you alone can read
+---   and the sandboxed tools cannot. `--clear` forgets it. With no provider it says
+---   which keys are set.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `show` prints a kept session as Markdown: the newest in this
 ---   directory, or `--session`'s. `--full` prints every line of it.
@@ -59,13 +68,21 @@
 ---
 --- Model and session:
 ---
---- - `--model opus|sonnet|haiku` picks the latest of each (default opus).
---- - `--provider anthropic|openrouter` picks where the conversation goes
----   (default anthropic, or `COSMIC_AGENT_PROVIDER`). With openrouter,
----   `--model` names any OpenRouter model that takes tools, as maker and
----   model (`--model anthropic/claude-haiku-4.5`; a name with a slash
----   picks openrouter by itself), and `OPENROUTER_API_KEY` signs
----   (`cosmic docs cosmic.agent.openrouter`).
+--- - `--model` picks the model, and with it the provider:
+---   `opus`, `sonnet` or `haiku`, the latest of each, of Anthropic
+---   (`ANTHROPIC_API_KEY`); `astra`, `sol`, `terra` or `luna`, the
+---   latest of each, or a full `gpt-...` name, of OpenAI
+---   (`OPENAI_API_KEY`, `cosmic docs cosmic.agent.openai`); and a maker
+---   and model (`anthropic/claude-haiku-5.5`), any that takes tools, of
+---   OpenRouter (`OPENROUTER_API_KEY`, `cosmic docs
+---   cosmic.agent.openrouter`).
+--- - With no `--model`, a session goes on with its own model, and a fresh
+---   one takes the first provider whose key is set: `opus` of Anthropic,
+---   else `sol` of OpenAI, else `anthropic/claude-sonnet-5.6` of
+---   OpenRouter. Unless Anthropic's is the only key, a line on standard
+---   error says which model answers.
+--- - `--provider anthropic|openai|openrouter`, or `COSMIC_AGENT_PROVIDER`,
+---   sets the provider outright. A key goes to its own provider alone.
 --- - `--effort low|medium|high|xhigh|max` sets how hard it thinks
 ---   (default low for haiku, medium for the rest).
 --- - `--budget tokens=N,cost=USD,turns=N,time=N[s|m|h]` caps what each
@@ -181,10 +198,11 @@
 local Flags = require("cosmic.flags")
 
 local model: Flags.Option = { value = "name",
-  about = "opus, sonnet or haiku, the latest of each (default opus, or the session's own); with --provider openrouter, vendor/name" }
-local provider: Flags.Option = { value = "name", about = "where the conversation goes: anthropic (the default) or " ..
-    "openrouter, which needs OPENROUTER_API_KEY (default COSMIC_AGENT_PROVIDER)",
-  choices = { "anthropic", "openrouter" } }
+  about = "opus, sonnet or haiku; astra, sol, terra, luna or gpt-... of OpenAI; vendor/name of OpenRouter " ..
+    "(default the session's own, else one by the key that is set)" }
+local provider: Flags.Option = { value = "name", about = "where the conversation goes (default COSMIC_AGENT_PROVIDER, else the " ..
+    "model's, else the first whose key is set)",
+  choices = { "anthropic", "openai", "openrouter" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }
 local continue_: Flags.Option = { about = "go on with the newest session in this directory, not a fresh one" }
@@ -285,6 +303,8 @@ local command: Flags.Command = {
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--uncap"] = uncap, ["--commands"] = commands } },
+    key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown; with none, say which are set",
+      usage = "[--clear] [provider]", spec = { ["--clear"] = { about = "forget the kept key" } } },
     worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },

@@ -13,6 +13,7 @@ local Sessions = require("cosmic.agent.sessions")
 local Sandbox = require("cosmic.sandbox")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
+local type Streamed = require("cosmic.agent.stream")
 local Tools = require("cosmic.agent.tools")
 
 local record agent_fixture
@@ -184,6 +185,12 @@ function agent_fixture.api(replies: {Json.Value}): Api
     return { status = 200, headers = h, body = agent_fixture.streamed(reply) }
   end
   return { replies = texts, sent = sent, bodies = bodies, headers = headers, send = send }
+end
+
+--- What reads `text` as a provider reads a streamed reply.
+function agent_fixture.reading(text: string): Streamed.Read
+  local whole = Stream.from_string(text)
+  return function(): (string | false) | (nil, Failure) return whole:read() end
 end
 
 --- The `i`th request `a` was sent, as the text sent.
