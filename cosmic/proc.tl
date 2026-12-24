@@ -343,6 +343,25 @@ function Proc.tty(fd: integer): boolean
   return sys.isatty(fd)
 end
 
+--- The terminals that read the kitty graphics protocol, by the TERM_PROGRAM they set. "cosmic" is the terminal of
+--- cosmic's own desktop in a browser.
+local DRAWS <const>: {string: boolean} = { ghostty = true, WezTerm = true, ["iTerm.app"] = true, WarpTerminal = true,
+  cosmic = true }
+
+--- Whether a stream is a terminal that draws pictures: what [`Image.text`]
+--- makes. It is one that the environment names as kitty, Ghostty, iTerm2,
+--- WezTerm, Konsole or Warp. False for any other, inside tmux or screen, and
+--- where the terminal's name did not come along, as over most ssh connections.
+function Proc.draws(fd: integer): boolean
+  if not sys.isatty(fd) then return false end
+  local term = Env.get("TERM") or ""
+  if Env.get("TMUX") ~= nil or term:match("^tmux") ~= nil or term:match("^screen") ~= nil then
+    return false
+  end
+  return term == "xterm-kitty" or term == "xterm-ghostty" or DRAWS[Env.get("TERM_PROGRAM") or ""] == true or
+    Env.get("KONSOLE_VERSION") ~= nil
+end
+
 --- Replaces this process with the program `argv[1]` names, run with
 --- `argv` -- its first element the path, and the program's own name --
 --- and `opts.env` as its whole environment, by default this process's

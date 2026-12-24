@@ -1,8 +1,8 @@
 --- Raster images: [`Image.info`] reads the format and the size out of a
 --- PNG's, JPEG's, GIF's or WebP's header, [`Image.decode`] gives its
 --- pixels, [`Image.frames`] those of each frame of an animation,
---- [`Image.resize`] makes them larger or smaller, and [`Image.encode`] writes
---- them as a PNG or a JPEG.
+--- [`Image.resize`] makes them larger or smaller, [`Image.encode`] writes
+--- them as a PNG or a JPEG, and [`Image.text`] draws them in a terminal.
 ---
 ---     local bytes = assert(Fs.read("photo.jpg"))
 ---     local info = assert(Image.info(bytes))
@@ -20,6 +20,7 @@
 --- Of an animated PNG, GIF or WebP, [`Image.decode`] gives the first
 --- frame, with nothing around it where it is smaller than the whole.
 
+local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
 
@@ -297,6 +298,15 @@ local record Image
     --- where one below keeps a colour for every four: text and thin lines
     --- need that. Any other raises, and so does one for a PNG.
     quality?: integer
+  end
+
+  --- How [`Image.text`] draws.
+  record TextOptions
+    --- The most columns of the terminal the picture takes, default 80.
+    --- Less than 1 raises.
+    columns?: integer
+    --- The most rows it takes, default 24. Less than 1 raises.
+    rows?: integer
   end
 end
 
@@ -633,6 +643,55 @@ function Image.encode(pixels: Image.Pixels, opts?: Image.EncodeOptions): (string
   local colour = if opaque then 2 else 6 end
   return PNG_MAGIC .. chunk("IHDR", string.pack(">I4I4BBBBB", width, height, 8, colour, 0, 0, 0)) ..
     chunk("IDAT", data) .. chunk("IEND", "")
+end
+
+--- A character's cell as [`Image.text`] counts it, in pixels: half as wide as it is high, as in most fonts.
+local CELL_WIDTH <const>, CELL_HEIGHT <const> = 8, 16
+--- The most pixels that are sent for one of those: a sharp screen has about so many.
+local SHARP <const> = 2
+--- The most base64 the protocol takes in one escape.
+local ESCAPE_MOST <const> = 4096
+
+--- The text that draws `pixels` in a terminal, with a newline after it: the
+--- escapes of the kitty graphics protocol, which kitty, Ghostty, iTerm2,
+--- WezTerm, Konsole and Warp read. [`Proc.draws`] says whether a stream is
+--- such a terminal; another may show nothing, or stray characters. The
+--- picture keeps its proportion in at most `opts.columns` by `opts.rows`
+--- cells, and is not made larger than it is. One with more pixels than a
+--- sharp screen shows there is made smaller first. Nil and a Failure where
+--- memory runs out. Raises as [`Image.encode`].
+---
+---     if Proc.draws(Fs.stdout.fd) then
+---       print(assert(Image.text(assert(Image.decode(bytes)), { columns = 40 })))
+---     end
+function Image.text(pixels: Image.Pixels, opts?: Image.TextOptions): (string) | (nil, Failure)
+  check_pixels(pixels)
+  local columns = if opts ~= nil and opts.columns ~= nil then opts.columns else 80 end
+  local rows = if opts ~= nil and opts.rows ~= nil then opts.rows else 24 end
+  if columns < 1 or rows < 1 then error("image: columns and rows must be at least 1", 2) end
+  local wide, high = pixels.width / CELL_WIDTH, pixels.height / CELL_HEIGHT
+  local scale = math.min(1.0, columns / wide, rows / high)
+  -- One side is named, and the terminal finds the other: the one that is held to its limit, or the width.
+  local side = if rows / high < math.min(1.0, columns / wide) then "r=" .. tostring(rows) else
+    "c=" .. tostring(math.min(columns, math.ceil(wide * scale))) end
+  local drawn = pixels
+  if scale * SHARP < 1 then
+    local small, why = Image.resize(pixels, math.max(1, math.floor(pixels.width * scale * SHARP)),
+      math.max(1, math.floor(pixels.height * scale * SHARP)))
+    if small == nil then return nil, why end
+    drawn = small
+  end
+  local png, why = Image.encode(drawn)
+  if png == nil then return nil, why end
+  local data = Codec.base64(png)
+  local parts: mut {string} = {}
+  for from = 1, #data, ESCAPE_MOST do
+    -- q=2: the terminal answers nothing, which would be read as typed.
+    parts[#parts + 1] = "\27_G" .. (if from == 1 then "a=T,f=100,q=2," .. side .. "," else "" end) ..
+      (if from + ESCAPE_MOST <= #data then "m=1;" else "m=0;" end) .. data:sub(from, from + ESCAPE_MOST - 1) .. "\27\\"
+  end
+  parts[#parts + 1] = "\n"
+  return table.concat(parts)
 end
 
 return Image

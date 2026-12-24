@@ -1,0 +1,129 @@
+--- `cosmic image`: pictures in the terminal, and what each is.
+--- [`cosmic.image`] reads and draws them; this reads the command line and the
+--- files, and writes. A file may come from anyone: what the terminal gets is
+--- a PNG made here of the pixels, not the file.
+---
+--- Exit 0 is ok, 2 a command line it refuses, 5 a file it cannot read, that is
+--- no image or is damaged, or a write that failed. It goes on past a file that
+--- fails. Complaints go to standard error as `cosmic: image: ...`. Its `spec`
+--- (cmd/cosmic/verb_spec.tl) is `bare`.
+
+local Verb = require("cmd.cosmic.help.image")
+local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Image = require("cosmic.image")
+local Proc = require("cosmic.proc")
+local bare = require("internal.build.bare")
+local sys = require("cosmic.sys")
+local verb_spec = require("cmd.cosmic.verb_spec")
+
+--- The `cosmic image` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
+local record verb
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
+  mut spec: verb_spec.Spec
+  --- Where `run` reads and writes: what a test stands in for.
+  record Io is bare.Io
+    --- Standard input: [`bare.stdin`].
+    stdin: bare.Stdin
+    --- Reads a file whole: [`Fs.read`].
+    read: function(path: string): string?, string
+    --- The cells of the terminal that standard output is, or nil where it draws no pictures.
+    cells: function(): Image.TextOptions?
+  end
+end
+
+--- What the formats are called.
+local NAMES <const>: {Image.Format: string} = { png = "PNG", jpeg = "JPEG", gif = "GIF", webp = "WebP" }
+
+local standard: verb.Io = {
+  out = bare.out,
+  err = bare.err,
+  stdin = bare.stdin,
+  read = function(path: string): string?, string
+    local text, why = Fs.read(path)
+    if text == nil then return nil, tostring(why) end
+    return text, ""
+  end,
+  cells = function(): Image.TextOptions?
+    if not Proc.draws(Fs.stdout.fd) then return nil end
+    local size, _ = sys.winsize(Fs.stdout.fd)
+    if size == nil or size.columns < 1 or size.rows < 1 then return {} end
+    -- The picture's line and the prompt stay in sight with it.
+    return { columns = size.columns, rows = math.max(1, size.rows - 2) }
+  end,
+}
+
+--- Shows the picture in `file` ("-": standard input) in `cells`, or its line alone where that is nil: the exit code.
+local function show(file: string, to: verb.Io, complain: function(line: string), cells?: Image.TextOptions): integer
+  local name = if file == "-" then "standard input" else file end
+  local bytes, why = bare.input(file, to.stdin, to.read)
+  if bytes == nil then
+    complain(why)
+    return bare.undone
+  end
+  local info, info_why = Image.info(bytes)
+  if info == nil then
+    complain(name .. ": " .. tostring(info_why))
+    return bare.undone
+  end
+  local wrote = bare.written(complain, to.out(("%s: %s, %d x %d\n"):format(bare.escape(name), NAMES[info.format] or info.format,
+    info.width, info.height)))
+  if wrote ~= bare.ok or cells == nil then return wrote end
+  local pixels, pixels_why = Image.decode(bytes)
+  if pixels == nil then
+    complain(name .. ": " .. tostring(pixels_why))
+    return bare.undone
+  end
+  local text, text_why = Image.text(pixels, cells)
+  if text == nil then
+    complain(name .. ": " .. tostring(text_why))
+    return bare.undone
+  end
+  return bare.written(complain, to.out(text))
+end
+
+--- Runs the command Flags.dispatch read (`given`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(given: verb_spec.Read, to: verb.Io): integer
+  local complain = bare.complainer("image", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic image", complain)
+  local files = given.line.words
+  if #files == 0 then return refuse("name a file, or - for standard input") end
+  local piped = 0
+  for _, file in ipairs(files) do
+    if file == "" then return refuse(bare.empty_file) end
+    if file == "-" then piped = piped + 1 end
+  end
+  if piped > 1 then return refuse("- is standard input, which is read once") end
+  local cells = to.cells()
+  local code = bare.ok
+  for _, file in ipairs(files) do
+    code = math.max(code, show(file, to, complain, cells))
+  end
+  return code
+end
+
+--- `cosmic image <file|->...`: prints what each picture is, and draws it where
+--- the terminal can, and returns the exit code: 0 ok, 2 a command line it
+--- refuses, 5 a file or a write that failed. `argv` is the command line, `image` at slot 1. `io` is where it reads
+--- and writes; the process's own when nil.
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("image", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
+--- The `image` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree,
+--- so it is never stale-checked.
+verb.spec = {
+  name = "image",
+  guide = "more quick tools",
+  tests = { "cmd.cosmic.image_test" },
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
+  bare = true,
+  exits = "`image` prints a line for each picture, and the picture where the terminal draws them; it exits 0 when it printed them all, 2 when it refuses its command line, 5 when it cannot read a file, a file is no image or is damaged, or a write fails.",
+  passthrough = "its output is the pictures, so its exit status is the verdict (cmd/cosmic/image_test.tl)",
+}
+
+return verb
