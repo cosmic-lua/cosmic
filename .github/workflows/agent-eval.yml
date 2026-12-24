@@ -54,6 +54,11 @@
           required: false,
           default: "agent",
         },
+        effort: {
+          description: "The effort of the `new` arm: low, medium, high, xhigh or max; its agent's own for Haiku if empty. `old` has low",
+          required: false,
+          default: "",
+        },
         usd: {
           description: "The most a round of eval/tree may spend, in dollars: 4 and 0.48 for each rep, or more",
           required: false,
@@ -168,6 +173,7 @@
         EVAL_REPS: "${{ inputs.reps }}",
         EVAL_USD: "${{ inputs.usd }}",
         EVAL_RUNNER: "${{ inputs.runner }}",
+        EVAL_EFFORT: "${{ inputs.effort }}",
         ANTHROPIC_FEDERATION_RULE_ID: "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}",
         ANTHROPIC_ORGANIZATION_ID: "${{ vars.ANTHROPIC_ORGANIZATION_ID }}",
         ANTHROPIC_SERVICE_ACCOUNT_ID: "${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}",
