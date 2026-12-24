@@ -3100,7 +3100,7 @@ function worker.run(argv: {string}): integer
         report.message = report.message .. unseen_note(report.message, loading.unseen)
       end
     else
-      local fn: any = produced is {string: any} and produced[chosen] or nil -- checked: and_ternary, is_on_record
+      local fn: any = if produced is {string: any} then produced[chosen] else nil end -- checked: is_on_record
       if not (fn is function(...: any): (any...)) then -- checked: is_on_record
         report.message = module_path .. " has no test named " .. chosen
       else

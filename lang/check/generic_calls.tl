@@ -80,7 +80,7 @@ function GenericCalls.union_method(ctx: Ctx, node: Ast.MethodCall, u: Union): Ty
       if not agree then
         local other = first
         report(ctx, "not_callable", node, subject(ctx, node) .. " calls the method " .. quoted(node.name) .. " of each member " ..
-            "of " .. tq(ctx, u) .. ", and " .. tq(ctx, other ~= nil and other or m) .. " and " .. tq(ctx, m) .. -- checked: and_ternary
+            "of " .. tq(ctx, u) .. ", and " .. tq(ctx, if other ~= nil then other else m end) .. " and " .. tq(ctx, m) ..
             " declare it differently: " .. quoted(show(ctx, first_declared)) .. " and " ..
             quoted(show(ctx, declared[1] or read)),
           "narrow the value to one member first (`x.kind == \"...\"` or `x is T`)" ..
@@ -94,7 +94,7 @@ function GenericCalls.union_method(ctx: Ctx, node: Ast.MethodCall, u: Union): Ty
   if list == nil or list[1] == nil then
     return nil, nil
   end
-  return list[1], #list > 1 and list or nil -- checked: and_ternary
+  return list[1], if #list > 1 then list else nil end
 end
 
 --- The Teal the overloads are written in, for `overload_none`.

@@ -8,9 +8,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "delta_wuffs.h"
 #include "fail.h"
 #include "lauxlib.h"
+
+/* Not watched for coverage, and its loop is called through a function that
+ * is not watched either, as core/json.c's reader: the marks take a tenth of the
+ * time. */
+#pragma clang attribute push(__attribute__((no_sanitize("coverage"))), apply_to = function)
+#include "delta_wuffs.h"
+#pragma clang attribute pop
+
+/* Writes to `to` what `delta` makes of `base`. */
+static __attribute__((noinline, no_sanitize("coverage")))
+wuffs_base__status apply (wuffs_delta__applier *applier, wuffs_base__slice_u8 to,
+                          wuffs_base__slice_u8 base, wuffs_base__slice_u8 delta) {
+  return wuffs_delta__applier__apply(applier, to, base, delta);
+}
 
 /* The string argument `arg`, as Wuffs takes it. Nothing writes through
  * what this returns: Wuffs has one slice type in C for both. */
