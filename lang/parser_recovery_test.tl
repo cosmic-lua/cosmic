@@ -150,57 +150,22 @@ end
 
 -- match arms
 
-local function test_a_bar_inside_brackets_or_that_begins_no_line_continues_the_expression()
-  local arms = {
-    "local x = (a\n      | b)",
-    "local x = {A\n      | B}",
-    "f(a\n      | b)",
-    "f(a\n      | (b))",
-    "local t: A\n      | B",
-    "local x = a\n      | b",
-  }
-  for _, body in ipairs(arms) do
-    local source = "match f() do\n  | A v then\n    " .. body .. "\n  | B e then error(e)\nend"
-    local stat = stat_at(parse(source), 1)
-    assert((stat.kind == "Match") and #stat.arms == 2, "two arms: " .. body)
-    assert(codes(parse(source)) == "", "no error: " .. body)
-  end
-end
-
-local function test_a_bar_and_a_paren_that_begin_a_line_in_an_arm_begin_the_next_arm()
-  local parsed = parse("match f() do\n  | A v then\n    local x = a\n    return x\n  | B e then error(e)\nend")
-  assert(codes(parsed) == "")
-  local source = "match f() do\n  | A v then\n    local x = a\n    | (b)\nend"
-  local e = the_error(source, "expected_token")
-  has(e.fix, "an expression that goes on to the next line keeps its operator at the end of the line before", "the hint")
-end
-
-local function test_a_function_literal_in_an_arm_has_the_union_of_lists_of_its_own_signature()
-  local source = "match f() do\n  | A v then local g = function(): (true, A)\n    | (false, B)\n    return end\n  | B e then h()\nend"
+--- A `match` is refused once, whatever its arms hold, and the statement after its `end` is read. The name is one like
+--- any other.
+local function test_a_match_is_refused_once_and_skipped()
+  local source = "match pcall(f) do\n  | (true, v) then if v then g(v) end\n  | (false, e) then for i = 1, 2 do error(e) end\nend\nlocal after = 1"
   local parsed = parse(source)
-  assert(codes(parsed) == "", codes(parsed))
-  has(tree(parsed), "(Rets [[(TypeBool true) (TypeName [\"A\"])] [(TypeBool false) (TypeName [\"B\"])]])", "two lists")
-  local stat = stat_at(parsed, 1)
-  assert((stat.kind == "Match") and #stat.arms == 2)
-end
-
-local function test_an_arm_that_is_a_list_of_values_is_refused_once_and_read_as_an_arm()
-  local parsed = parse("match pcall(f) do\n  | (true, v) then g(v)\n  | (false, e) then error(e)\nend\nlocal after = 1")
-  assert(codes(parsed) == "match_value_list", codes(parsed))
-  has(error_at(parsed, 1).msg, "`(true, v)` is a list of values", "the message")
-  has(error_at(parsed, 1).fix, "`local ok, v = pcall(f)`, then `if ok then", "the fix")
-  local stat = stat_at(parsed, 1)
-  assert((stat.kind == "Match") and #stat.arms == 2, "two arms")
-  -- A type in parentheses, a value list of one among them, is a type.
-  assert(codes(parse("match v do\n  | (true) then f()\n  | (A | B) x then g(x)\nend")) == "")
-end
-
-local function test_an_if_in_an_arm_that_is_not_closed_is_blamed_not_the_bar()
-  local parsed = parse("match f() do\n  | A v then\n    if v then\n      g()\n  | B e then error(e)\nend")
-  assert(codes(parsed) == "unclosed", codes(parsed))
-  has(error_at(parsed, 1).msg, "to close the `if` on line 3", "blames the if")
-  local stat = stat_at(parsed, 1)
-  assert((stat.kind == "Match") and #stat.arms == 2)
+  assert(codes(parsed) == "match_statement", codes(parsed))
+  assert(#parsed.chunk.body.stats == 2 and stat_at(parsed, 2).kind == "Local", tree(parsed))
+  for _, old in ipairs({ "match #\"abc\" do | 3 then\n  f()\nend", "match f(1,\n  2) do\n| A a then g(a)\nend",
+      "match f(function(): T return 1 end) do\n| _ then g()\nend",
+      "match v do\n| A then\n  local record R\n    end: integer\n  end\n| B then\n  local f: {function(): integer} = g\n  print(v.end)\nend" }) do
+    local one = parse(old .. "\nlocal a: = 1")
+    assert(codes(one) == "match_statement expected_type", codes(one) .. " for " .. old)
+  end
+  assert(codes(parse("match (f()) do | _ then if a then g() end end\nx = 1")) == "match_statement")
+  clean("match(x) do f() end\nmatch(x)\ndo f() end")
+  clean("local match = 1\nmatch = 2\nmatch(a, b)\nlocal function f(match) return match end")
 end
 
 -- repeat and continue
@@ -211,10 +176,6 @@ local function test_a_local_after_a_continue_in_a_repeat_body_is_refused_whether
   local other = error_at(parse("repeat\n  if c then continue end\n  local y = 1\nuntil done"), 1)
   has(other.fix, "wrap the code from `local y` to the end of the body in `do ... end`", "not read")
   assert(other.y == 3 and other.x == 3, "at the local")
-  -- The name an arm of a `match` binds in a function of the `until` is the arm's, and no read of the local.
-  local bound = error_at(parse("repeat\n  if c then continue end\n  local y = 1\n" ..
-      "until g(function(v) match v do | A y then return y end end)"), 1)
-  has(bound.fix, "wrap the code from `local y`", "bound by an arm")
   local at = other.other
   assert(at ~= nil and at.y == 2 and at.x == 13, "and the continue")
   local fn = the_error("repeat\n  if c then continue end\n  local function g() end\nuntil done", "continue_skips_local")
@@ -370,14 +331,14 @@ local function test_the_function_statements_that_name_a_method_say_where_it_goes
 end
 
 local function test_a_reserved_word_where_a_name_is_used_says_it_is_reserved_and_suggests_a_rename()
-  local parsed = parse("match(p)\ncontinue(p)\nmut = 1\nuserdata.x = 1\nlocal function f(match) end\nlocal goto = 1")
+  local parsed = parse("as(p)\ncontinue(p)\nmut = 1\nuserdata.x = 1\nlocal function f(as) end\nlocal goto = 1")
   assert(codes(parsed) == "reserved_word reserved_word reserved_word reserved_word reserved_word reserved_word", codes(parsed))
-  has(error_at(parsed, 1).fix, "`matched`", "match")
+  has(error_at(parsed, 1).fix, "`alias`", "as")
   has(error_at(parsed, 2).fix, "`continued`", "continue")
   has(error_at(parsed, 3).fix, "`mutable`", "mut")
-  has(error_at(parsed, 5).fix, "`matched`", "a parameter")
-  has(tree(parsed), "(CallStat (Call (Name \"match\") [(Name \"p\")])) (CallStat (Call (Name \"continue\") [(Name \"p\")])) (Assign [(Name \"mut\")] [(Integer 1)])", "read as the names")
-  clean("local m = s:match(p)\nlocal c = t.continue(p)\nmatch f(p) do\n  | (A | B) v then g(v)\nend")
+  has(error_at(parsed, 5).fix, "`alias`", "a parameter")
+  has(tree(parsed), "(CallStat (Call (Name \"as\") [(Name \"p\")])) (CallStat (Call (Name \"continue\") [(Name \"p\")])) (Assign [(Name \"mut\")] [(Integer 1)])", "read as the names")
+  clean("local m = s:match(p)\nlocal c = t.continue(p)")
 end
 
 --- A `;` ends a statement, as in Lua, and is no statement; one between a table's items is refused, and the rest of
@@ -490,14 +451,14 @@ end
 -- reserved words at the start of a statement
 
 local function test_a_reserved_word_assigned_to_or_called_is_read_as_the_name_it_was_meant_for()
-  local parsed = parse("match = 1\ncontinue = true\nmatch(a, b)\ncontinue(a)\ncontinue, match = 1, 2")
+  local parsed = parse("mut = 1\ncontinue = true\nmut(a, b)\ncontinue(a)\ncontinue, mut = 1, 2")
   assert(codes(parsed) == "reserved_word reserved_word reserved_word reserved_word reserved_word reserved_word", codes(parsed))
-  has(error_at(parsed, 1).fix, "`matched`", "match")
+  has(error_at(parsed, 1).fix, "`mutable`", "mut")
   has(error_at(parsed, 2).fix, "`continued`", "continue")
-  has(tree(parsed), "(Assign [(Name \"match\")] [(Integer 1)]) (Assign [(Name \"continue\")] [(Boolean true)]) " ..
-      "(CallStat (Call (Name \"match\") [(Name \"a\") (Name \"b\")])) (CallStat (Call (Name \"continue\") [(Name \"a\")]))", "tree")
+  has(tree(parsed), "(Assign [(Name \"mut\")] [(Integer 1)]) (Assign [(Name \"continue\")] [(Boolean true)]) " ..
+      "(CallStat (Call (Name \"mut\") [(Name \"a\") (Name \"b\")])) (CallStat (Call (Name \"continue\") [(Name \"a\")]))", "tree")
   assert(#parsed.chunk.body.stats == 5)
-  clean("match f(a, b) do\n  | A x then continue_()\nend\nfor i = 1, 2 do continue end")
+  clean("for i = 1, 2 do continue end")
 end
 
 -- what a repeat's body declares

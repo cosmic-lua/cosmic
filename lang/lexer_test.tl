@@ -68,7 +68,7 @@ local function test_every_reserved_word_is_a_keyword()
 end
 
 local function test_the_words_the_grammar_adds_are_reserved()
-  assert(table.concat(Lexer.added, " ") == "match continue mut is asserts userdata as")
+  assert(table.concat(Lexer.added, " ") == "continue mut is asserts userdata as")
   for _, word in ipairs(Lexer.added) do
     assert(Lexer.reserved[word] == true, word)
     assert(shape(word) == "keyword:" .. word)
@@ -84,7 +84,7 @@ end
 
 local function test_a_reserved_word_stands_where_a_field_name_does()
   local sources = {
-    "s:match(p)", "t.continue", "t.userdata", "{ match = 1, as = 2 }", "userdata: boolean",
+    "s:is(p)", "t.continue", "t.userdata", "{ is = 1, as = 2 }", "userdata: boolean",
     "mut mut: T", "end: string", "x.goto", "{ goto = 1 }", "goto: boolean", "goto ?: T",
   }
   for _, source in ipairs(sources) do
@@ -587,16 +587,12 @@ local function test_a_whole_program_lexes_with_its_places()
     "end",
     "",
     "local function show(r: Reply?): string",
-    "  match fetch() do",
-    "    | string body then return body",
-    "  end",
     "  return if r then r.body else \"\" end",
     "end",
     "",
   }, "\n")
   local lexed = lex(source)
   assert(#lexed.errors == 0)
-  assert(shape(source):find("keyword:match identifier:fetch (:( ):) keyword:do op:| identifier:string identifier:body", 1, true))
   assert(shape(source):find("keyword:return keyword:if identifier:r keyword:then", 1, true))
 end
 

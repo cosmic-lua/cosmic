@@ -46,13 +46,6 @@ local function test_a_function_in_a_block_is_indented_with_it()
     "local M = {}\nfunction M.go(self: any)\n  return 1\nend\n")
 end
 
-local function test_the_arms_of_a_match_are_laid_out_like_the_arms_of_an_if()
-  lays("match f(x) do\n| (A | B) v then\nprint(v)\n| _ then\nprint(1)\nend\n",
-    "match f(x) do\n| (A | B) v then\n  print(v)\n| _ then\n  print(1)\nend\n")
-  lays("if y then\n  match f(x) do\n      | (A | B) v then print(v)\n   | _ then\n  print(1)\n  end\nend\n",
-    "if y then\n  match f(x) do\n  | (A | B) v then print(v)\n  | _ then\n    print(1)\n  end\nend\n")
-end
-
 local function test_the_members_of_a_record_a_class_an_interface_and_an_enum_are_indented()
   -- The body of a record, an interface or an enum is the author's (the previous formatter wrote it as it found it).
   lays("local record R\nx: integer\n--- the name\nname?: string\nend\n", "local record R\nx: integer\n--- the name\nname?: string\nend\n")
@@ -126,8 +119,6 @@ local function test_a_comment_before_a_closer_moves_as_the_last_statement_of_the
   lays("if x then\n    y()\n    -- c\nelseif z then\n  w()\n    -- d\nelse\n  v()\n      -- e\nend\n",
     "if x then\n  y()\n  -- c\nelseif z then\n  w()\n    -- d\nelse\n  v()\n      -- e\nend\n")
   lays("repeat\n  x()\n  -- c\nuntil y\n", "repeat\n  x()\n  -- c\nuntil y\n")
-  lays("match f() do\n| (true) then\n  x()\n  -- c\n| (false) then\n  y()\nend\n",
-    "match f() do\n| (true) then\n  x()\n  -- c\n| (false) then\n  y()\nend\n")
   lays("local record R\n  x: integer\n  -- c\nend\n", "local record R\n  x: integer\n  -- c\nend\n")
   lays("  local record R\n      x: integer\n      -- c\n  end\n", "local record R\n    x: integer\n    -- c\nend\n")
 end
@@ -172,11 +163,7 @@ local function test_a_comment_in_an_empty_body_keeps_its_column_while_its_statem
   lays("while x do\n        -- c\nend\n", "while x do\n        -- c\nend\n")
 end
 
-local function test_a_comment_in_a_match_arm_or_a_method_of_a_class_moves_as_in_any_other_body()
-  lays("match f() do\n| (true) then\n      -- c\n| (false) then\n  y()\n    -- d\nend\n",
-    "match f() do\n| (true) then\n      -- c\n| (false) then\n  y()\n    -- d\nend\n")
-  lays("  match f() do\n  | (true) then\n      x()\n      -- c\n  | (false) then\n      y()\n      -- d\n  end\n",
-    "match f() do\n| (true) then\n  x()\n  -- c\n| (false) then\n  y()\n  -- d\nend\n")
+local function test_a_comment_in_a_method_of_a_class_moves_as_in_any_other_body()
   lays("local class C\n  function m(self)\n      -- c\n  end\n  function n(self)\n    x()\n    -- d\n  end\nend\n",
     "local class C\n  function m(self)\n      -- c\n  end\n  function n(self)\n    x()\n    -- d\n  end\nend\n")
   lays("    local class C\n      function m(self)\n          x()\n          -- c\n      end\n    end\n",

@@ -80,10 +80,6 @@ local record Codes
     "failure_ignored"
     -- a call of the library that does nothing but answer a value, as a statement that drops it
     "value_unused"
-    -- a type the value of a `match` may have that no arm takes
-    "match_missing"
-    -- a `match` arm no value reaches
-    "match_redundant"
     -- more or fewer values than names or targets
     "value_count"
     -- `...` in a function that has no rest parameter
@@ -484,18 +480,6 @@ Codes.catalog = {
       "string and leaves `s` as it was), so a call of it as a statement does nothing, and its value was meant to be used",
     fix = "use the value (`s = s:upper()`, `local up = s:upper()`), delete the statement, or drop the value on purpose where the call " ..
       "is made to raise (`local _ = s:rep(n)`)",
-  },
-  {
-    code = "match_missing", rule = "a `match` takes every value",
-    why = "the arms of a `match` cover the types the value may have exactly, so exhaustiveness is checked in one place " ..
-      "and a case left out is found where the `match` is written and not when the program meets it",
-    fix = "add the arm that takes the type: `| T v then ...`, or `| _ then ...` for every value the arms leave",
-  },
-  {
-    code = "match_redundant", rule = "a `match` takes every value",
-    why = "an arm runs only for a type no arm before it takes, so an arm that takes nothing, or only what an earlier arm " ..
-      "takes, can never run",
-    fix = "delete the arm, or test a type the arms before it leave",
   },
   {
     code = "value_count", rule = "a name has a value",

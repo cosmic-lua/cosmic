@@ -1603,7 +1603,12 @@ end
 --- whether this mount takes no write, and `written` those of its sources a
 --- write there changes in place: an overlay's upper directory (a file of a
 --- lower one is copied up first), and each that is no overlay's or loop
---- device's.
+--- device's. `beneath` is the mounts that this one's file system alone
+--- hides, with what lies on it, and, for a hidden one, those beneath the
+--- one that hides it: they were there as it was mounted, so its sources may
+--- lie on them. `over` is the devices of the file systems that hide it, or
+--- hide one that does: they may not have been there yet, so a source may lie
+--- on what they hide as well.
 local record Mount
   id: string
   parent: string
@@ -1612,12 +1617,15 @@ local record Mount
   point: string
   kind: string
   readonly: boolean
-  sources: {string}
-  written: {string}
+  mut sources: {string}
+  mut written: {string}
+  mut beneath: {Mount}
+  mut over: {string:boolean}
 end
 
 -- TODO: a source named relative to the directory it was mounted from,
--- or renamed, removed or hidden by a mount since, is no path here, and
+-- through a link that a mount hides now, or renamed, removed or hidden by
+-- another's mount since, is no path here, and
 -- what it shows is not told (a container's root overlay names its
 -- layers in the runtime's namespace, so failing closed on one would
 -- refuse every grant); nor are the sources of aufs (branches in
@@ -1706,16 +1714,19 @@ end
 --- of device `dev` with super options `options` shows besides its device's
 --- ([`Mount`]). A block device is told by its number, whatever name it was
 --- mounted by, and by its name where the file system has a number of its
---- own (btrfs). The second list is the mount's `written`.
-local function sources_of(kind: string, source: string, dev: string, options: string): ({string}, {string})
+--- own (btrfs). The second list is the mount's `written`, and the others are
+--- the two as the mount names them, whether or not a name leads anywhere now.
+local function sources_of(kind: string, source: string, dev: string, options: string): ({string}, {string}, {string}, {string})
   local named: mut {string} = {}
   local in_place = true
   local upper: string? = nil
+  local upper_named: {string} = {}
   if kind == "overlay" then
     named = overlay_dirs(options)
     in_place = false
     local value = ("," .. options):match(",upperdir=([^,]*)")
     if value ~= nil then
+      upper_named = { mount_field(value) }
       local real, _ = sys.realpath(mount_field(value))
       upper = real
     end
@@ -1750,7 +1761,8 @@ local function sources_of(kind: string, source: string, dev: string, options: st
       if real ~= nil then out[#out + 1] = real end
     end
   end
-  return out, if in_place then out elseif upper ~= nil then { upper } else {} end
+  return out, if in_place then out elseif upper ~= nil then { upper } else {} end, named,
+    if in_place then named else upper_named end
 end
 
 -- TODO: a loop device whose backing file /sys cannot tell (no /sys in this
@@ -1758,39 +1770,21 @@ end
 -- joins to the device it was mounted by, is not told; waits on a caller
 -- that needs caps where /sys is not mounted.
 
---- This process's mounts, but for those another hides, which show nothing:
---- one is hidden by a mount made on it at its own point, and by one made
---- at a directory above its point on the mount it lies on; and so is each
---- that lies on a hidden one, but for the mount that hides it. Of
---- the mounts that lie on another, wherever that is, it hides none. Nil
---- where /proc cannot tell.
-local function mounts_of(): {Mount}?
-  local text, _ = Fs.read("/proc/self/mountinfo")
-  if text == nil then return nil end
-  local all: mut {Mount} = {}
-  local by_id: mut {string:Mount} = {}
+--- The ids of the mounts of `all` that no other hides: one is hidden by a
+--- mount made on it at its own point, and by one made at a directory above
+--- its point on the mount it lies on; and so is each that lies on a hidden
+--- one, but for the mount that hides it. Of the mounts that lie on another,
+--- wherever that is, it hides none. Those of the device `without`, and what
+--- lies on them, are taken not to be there.
+local function shown_ids(all: {Mount}, by_id: {string:Mount}, without?: string): {string:boolean}
   -- The points of the mounts that lie on each mount, by its id.
   local on: mut {string:mut {string:boolean}} = {}
-  for line in text:gmatch("[^\n]+") do
-    local id, parent, dev, root, point, flags = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+)")
-    local kind, source, options = line:match(" %- (%S+) (%S*) (%S*)$")
-    if id ~= nil and parent ~= nil and dev ~= nil and root ~= nil and point ~= nil then
-      local sources: {string} = {}
-      local written: {string} = {}
-      if kind ~= nil then
-        sources, written = sources_of(kind, source!, dev, options!)
-      end
-      local readonly = ("," .. (flags or "") .. ","):find(",ro,", 1, true) ~= nil
-      local mount: Mount = { id = id, parent = parent, dev = dev, root = mount_field(root), point = mount_field(point),
-        kind = kind or "", readonly = readonly, sources = sources, written = written }
-      all[#all + 1] = mount
-      by_id[id] = mount
-      -- The first mount of all may name itself as its parent.
-      if parent ~= id then
-        local siblings: mut {string:boolean} = on[parent] or {}
-        siblings[mount.point] = true
-        on[parent] = siblings
-      end
+  for _, mount in ipairs(all) do
+    -- The first mount of all may name itself as its parent.
+    if mount.parent ~= mount.id and mount.dev ~= without then
+      local siblings: mut {string:boolean} = on[mount.parent] or {}
+      siblings[mount.point] = true
+      on[mount.parent] = siblings
     end
   end
   -- Whether a directory above the point of `mount` has a mount of its own on the one `mount` lies on.
@@ -1805,9 +1799,9 @@ local function mounts_of(): {Mount}?
   end
   local is_covered: mut {string:boolean} = {}
   for _, mount in ipairs(all) do
-    is_covered[mount.id] = covered(mount)
+    is_covered[mount.id] = mount.dev == without or covered(mount)
   end
-  local out: mut {Mount} = {}
+  local out: mut {string:boolean} = {}
   for _, mount in ipairs(all) do
     local lying = on[mount.id]
     local hidden = lying ~= nil and lying[mount.point] == true
@@ -1818,7 +1812,193 @@ local function mounts_of(): {Mount}?
       if is_covered[at.id] == true then hidden = true end
       at = by_id[at.parent]
     end
-    if not hidden then out[#out + 1] = mount end
+    if not hidden then out[mount.id] = true end
+  end
+  return out
+end
+
+--- The mount of `beneath` ([`Mount`]) that holds `path` nearest, or nil.
+local function hidden_holder(path: string, beneath: {Mount}): Mount?
+  local out: Mount? = nil
+  for _, mount in ipairs(beneath) do
+    if within(path, mount.point) and (out == nil or #mount.point > #out.point) then out = mount end
+  end
+  return out
+end
+
+--- `path`, which may lead nowhere now, cleaned and with each `..` taken by
+--- name, as though it went through no link.
+local function plain_path(path: string): string
+  local at = clean_path(path)
+  if path:sub(1, 1) ~= "/" or at:find("/..", 1, true) == nil then return at end
+  local parts: mut {string} = {}
+  for part in at:gmatch("[^/]+") do
+    if part == ".." then
+      parts[#parts] = nil
+    else
+      parts[#parts + 1] = part
+    end
+  end
+  return "/" .. table.concat(parts, "/")
+end
+
+--- This process's mounts, but for those another hides ([`shown_ids`]),
+--- which show nothing. Nil where /proc cannot tell.
+local function mounts_of(): {Mount}?
+  local text, _ = Fs.read("/proc/self/mountinfo")
+  if text == nil then return nil end
+  local all: mut {Mount} = {}
+  local by_id: mut {string:Mount} = {}
+  -- By its device, what a mount with sources names them, and those it writes.
+  local named: mut {string:{string}} = {}
+  local named_written: mut {string:{string}} = {}
+  for line in text:gmatch("[^\n]+") do
+    local id, parent, dev, root, point, flags = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+)")
+    local kind, source, options = line:match(" %- (%S+) (%S*) (%S*)$")
+    if id ~= nil and parent ~= nil and dev ~= nil and root ~= nil and point ~= nil then
+      local sources: {string} = {}
+      local written: {string} = {}
+      if kind ~= nil then
+        local names: {string}
+        local names_written: {string}
+        sources, written, names, names_written = sources_of(kind, source!, dev, options!)
+        if #names > 0 then
+          named[dev], named_written[dev] = names, names_written
+        end
+      end
+      local readonly = ("," .. (flags or "") .. ","):find(",ro,", 1, true) ~= nil
+      local mount: Mount = { id = id, parent = parent, dev = dev, root = mount_field(root), point = mount_field(point),
+        kind = kind or "", readonly = readonly, sources = sources, written = written, beneath = {}, over = {} }
+      all[#all + 1] = mount
+      by_id[id] = mount
+    end
+  end
+  local shown = shown_ids(all, by_id)
+  -- Where a mount hides another ([`shown_ids`]): the mount it lies on, and its point.
+  local taken: mut {string:boolean} = {}
+  for _, mount in ipairs(all) do
+    taken[mount.parent .. " " .. mount.point] = true
+  end
+  local hiding: mut {string:boolean} = {}
+  for _, mount in ipairs(all) do
+    if shown[mount.id] == nil then
+      local at = mount.point
+      hiding[mount.id .. " " .. at] = true
+      while at ~= "/" and at:sub(1, 1) == "/" do
+        at = Fs.dirname(at)
+        local key = mount.parent .. " " .. at
+        if taken[key] == true then hiding[key] = true end
+      end
+    end
+  end
+  local beneath: mut {string:mut {Mount}} = {}
+  for _, mount in ipairs(all) do
+    if hiding[mount.parent .. " " .. mount.point] == true and named[mount.dev] ~= nil and beneath[mount.dev] == nil then
+      local without = shown_ids(all, by_id, mount.dev)
+      local only: mut {Mount} = {}
+      for _, each in ipairs(all) do
+        if without[each.id] == true and shown[each.id] == nil then only[#only + 1] = each end
+      end
+      beneath[mount.dev] = only
+    end
+  end
+  -- What is beneath a mount was there as one it hides was mounted, so the sources of that one may lie there too.
+  local pending: mut {string} = {}
+  for dev in pairs(beneath) do
+    pending[#pending + 1] = dev
+  end
+  while #pending > 0 do
+    local under = beneath[assert(table.remove(pending), "pending is not empty inside the loop")] or {}
+    for _, hidden in ipairs(under) do
+      if named[hidden.dev] ~= nil then
+        local of_hidden: mut {Mount} = beneath[hidden.dev] or {}
+        beneath[hidden.dev] = of_hidden
+        local has: mut {string:boolean} = {}
+        for _, each in ipairs(of_hidden) do
+          has[each.id] = true
+        end
+        local before = #of_hidden
+        for _, each in ipairs(under) do
+          if each.dev ~= hidden.dev and has[each.id] == nil then
+            of_hidden[#of_hidden + 1] = each
+          end
+        end
+        if #of_hidden > before then pending[#pending + 1] = hidden.dev end
+      end
+    end
+  end
+  -- By its device, those of the file systems that hide it, and then those that hide them too (`over`).
+  local hiders: mut {string:mut {string:boolean}} = {}
+  for dev, under in pairs(beneath) do
+    for _, hidden in ipairs(under) do
+      if named[hidden.dev] ~= nil and hidden.dev ~= dev then
+        local of_hidden: mut {string:boolean} = hiders[hidden.dev] or {}
+        of_hidden[dev] = true
+        hiders[hidden.dev] = of_hidden
+      end
+    end
+  end
+  local over_of: mut {string:{string:boolean}} = {}
+  for dev in pairs(hiders) do
+    local all_over: mut {string:boolean} = {}
+    local left: mut {string} = { dev }
+    while #left > 0 do
+      for above in pairs(hiders[assert(table.remove(left), "left is not empty inside the loop")] or {}) do
+        if all_over[above] == nil and above ~= dev then
+          all_over[above] = true
+          left[#left + 1] = above
+        end
+      end
+    end
+    over_of[dev] = all_over
+  end
+  -- By its device, the mounts of a file system that names sources, but for one at /, and where one of them is whole: a
+  -- container's root names those of the host, and so does a bind of a part of it.
+  local own: mut {string:mut {Mount}} = {}
+  local whole: mut {string:boolean} = {}
+  for _, mount in ipairs(all) do
+    if named[mount.dev] ~= nil and mount.root == "/" and mount.point ~= "/" then
+      whole[mount.dev] = true
+    end
+  end
+  for _, mount in ipairs(all) do
+    if whole[mount.dev] == true and mount.point ~= "/" then
+      local same: mut {Mount} = own[mount.dev] or {}
+      same[#same + 1] = mount
+      own[mount.dev] = same
+    end
+  end
+  -- `paths` and those of `names` that the mounts of `dev` hide, being above them or above what holds them, which lead
+  -- elsewhere now, or nowhere.
+  local function with_hidden(paths: {string}, names: {string}, dev: string): {string}
+    local out: mut {string} = {}
+    local has: mut {string:boolean} = {}
+    for _, path in ipairs(paths) do
+      out[#out + 1] = path
+      has[path] = true
+    end
+    for _, given in ipairs(names) do
+      local path = plain_path(given)
+      if path:sub(1, 1) == "/" and has[path] == nil then
+        has[path] = true
+        local is_hidden = hidden_holder(path, own[dev] or {}) ~= nil or hidden_holder(path, beneath[dev] or {}) ~= nil
+        for above in pairs(over_of[dev] or {}) do
+          is_hidden = is_hidden or hidden_holder(path, own[above] or {}) ~= nil
+        end
+        if is_hidden then out[#out + 1] = path end
+      end
+    end
+    return out
+  end
+  local out: mut {Mount} = {}
+  for _, mount in ipairs(all) do
+    if named[mount.dev] ~= nil then
+      mount.beneath = beneath[mount.dev] or {}
+      mount.over = over_of[mount.dev] or {}
+      mount.sources = with_hidden(mount.sources, named[mount.dev]!, mount.dev)
+      mount.written = with_hidden(mount.written, named_written[mount.dev]!, mount.dev)
+    end
+    if shown[mount.id] == true then out[#out + 1] = mount end
   end
   return out
 end
@@ -1849,18 +2029,27 @@ end
 --- whether it is behind the cap (a source of what the cap shows);
 --- whether a write there leaves the cap's files as they are (`copied`);
 --- whether a FUSE mount led to it by a name (`crossed`); and, for a source,
---- its path as the mount names it (`source`), and whether it is where the
---- cap's files are rather than all that may hold them (`exact`), and is the
---- place its name leads to (`nearest`: [`Source`]).
+--- whether it is where the cap's files are rather than all that may hold
+--- them (`exact`).
 local record Holding
   place: Place
   through: {string:boolean}
   behind: boolean
   copied: boolean
   crossed: boolean
-  source?: string
   exact?: boolean
-  nearest?: boolean
+end
+
+--- A place that a source of a cap's files may be ([`cap_aliases`]): whose
+--- source it is, by the device of the mount that names it and its path as
+--- that names it (`source`); and `exact` ([`Holding`]) and `nearest`
+--- ([`Source`]).
+local record Sought
+  source: string
+  path: string
+  place: Place
+  exact: boolean
+  nearest: boolean
 end
 
 --- Another name of a cap ([`cap_aliases`]); whether a write there is
@@ -1882,9 +2071,9 @@ local record Unseen
 end
 
 --- A host path the file system `dev` of type `kind` shows ([`Mount`]'s
---- `sources`), a place it may be, whether that is the one its name leads to
---- but for the file system's own mounts (`nearest`), rather than one a mount
---- there hides, whether it is a file (a loop device's), and whether a write to the file system changes it in place.
+--- `sources`), a place it may be, whether that is one its name leads to
+--- but for the file system's own mounts (`nearest`), rather than one another
+--- mount hides, whether it is a file (a loop device's), and whether a write to the file system changes it in place.
 local record Source
   dev: string
   kind: string
@@ -1922,16 +2111,27 @@ local function place_of(path: string, by_point: {string:mut {Mount}}): Place?
   end
 end
 
---- The places `path`, a source of the file system `dev`, may have been as
---- that was mounted: there in each mount that holds it, since a mount made
---- later, `dev`'s own among them, may hide the one it was read from.
-local function source_places(path: string, dev: string, by_point: {string:mut {Mount}}): {Place}
-  local out: mut {Place} = {}
+--- The places `path`, a source of the file system `mount` is of, may have
+--- been as that was mounted, each with whether it is `nearest` ([`Source`]):
+--- there in each mount that holds it, since a mount made later, its own
+--- among them, may hide the one it was read from. Those its own hides
+--- ([`Mount`]'s `beneath`) are told, so what lies above them is not nearest.
+local function source_places(path: string, mount: Mount, by_point: {string:mut {Mount}}): {{place: Place, nearest: boolean}}
+  local out: mut {{place: Place, nearest: boolean}} = {}
+  local hidden = hidden_holder(path, mount.beneath)
+  local nearest = true
+  local function add(holder: Mount, is_nearest: boolean)
+    local file = joined(holder.root, tail_of(path, holder.point))
+    out[#out + 1] = { place = { dev = holder.dev, file = file }, nearest = is_nearest }
+  end
+  if hidden ~= nil then add(hidden, true) end
   local at = path
   while true do
-    for _, mount in ipairs(by_point[at] or {}) do
-      if mount.dev ~= dev then
-        out[#out + 1] = { dev = mount.dev, file = joined(mount.root, tail_of(path, mount.point)) }
+    if hidden ~= nil and #at < #hidden.point then nearest = false end
+    for _, each in ipairs(by_point[at] or {}) do
+      if each.dev ~= mount.dev then
+        add(each, nearest)
+        if mount.over[each.dev] == nil then nearest = false end
       end
     end
     if at == "/" or at == "." then return out end
@@ -1959,9 +2159,23 @@ local function shown_by(mounts: {Mount}): Shown
     list[#list + 1] = source
     into[key] = list
   end
-  for dev, same in pairs(by_dev) do
-    -- Each mount of a file system shows the same sources.
-    local first = same[1]!
+  -- One mount of each file system, which shows the same sources as its others: those of a hidden one that another is
+  -- made of too.
+  local firsts: mut {string:Mount} = {}
+  local pending: mut {Mount} = {}
+  for _, mount in ipairs(mounts) do
+    pending[#pending + 1] = mount
+  end
+  while #pending > 0 do
+    local mount = assert(table.remove(pending), "pending is not empty inside the loop")
+    if firsts[mount.dev] == nil then
+      firsts[mount.dev] = mount
+      for _, under in ipairs(mount.beneath) do
+        pending[#pending + 1] = under
+      end
+    end
+  end
+  for dev, first in pairs(firsts) do
     local kind = first.kind
     for _, path in ipairs(first.sources) do
       local is_file = false
@@ -1973,9 +2187,10 @@ local function shown_by(mounts: {Mount}): Shown
       for _, one in ipairs(first.written) do
         written = written or one == path
       end
-      for nth, place in ipairs(source_places(path, dev, by_point)) do
-        local source: Source = { dev = dev, kind = kind, path = path, place = place, nearest = nth == 1, is_file = is_file,
-          written = written }
+      for _, found in ipairs(source_places(path, first, by_point)) do
+        local place = found.place
+        local source: Source = { dev = dev, kind = kind, path = path, place = place, nearest = found.nearest,
+          is_file = is_file, written = written }
         put(sources, dev, source)
         put(at_place, place_key(place.dev, place.file), source)
         local above = place.file
@@ -2046,11 +2261,16 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     end
     return out
   end
+  local sought: mut {Sought} = {}
   -- Where a cap's place is on its way: a source of the file system it is on.
   local function behind(from: Holding, dev: string, file: string, source: string, exact: boolean, nearest: boolean)
     if from.through[dev] ~= nil then return end
-    add({ place = { dev = dev, file = file }, through = passed(from, from.place.dev), behind = true, copied = false,
-      crossed = false, source = source, exact = exact, nearest = nearest })
+    local place: Place = { dev = dev, file = file }
+    -- Kept for each file system that names it: one may lead to the place where another's name leads elsewhere now.
+    local named = place_key(from.place.dev, source)
+    sought[#sought + 1] = { source = named, path = source, place = place, exact = exact, nearest = nearest }
+    add({ place = place, through = passed(from, from.place.dev), behind = true, copied = false, crossed = false,
+      exact = exact })
   end
   -- What shows a cap's place: `file` of the file system `source` is of.
   local function shows(from: Holding, source: Source, file: string, by_name: boolean)
@@ -2133,10 +2353,11 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     i = i + 1
   end
   local out: mut {Alias} = {}
-  -- By its path, whether each source is shown where its name leads: a mount that shows what is hidden there shows
-  -- another directory.
-  local source_shown: mut {string:boolean} = {}
+  -- The places whose files are read by some name: a mount that shows what is hidden there shows another directory.
+  local is_read: mut {string:boolean} = {}
   for _, each in ipairs(found) do
+    -- The cap's own are read with it.
+    if not each.behind then is_read[place_key(each.place.dev, each.place.file)] = true end
     for _, name in ipairs(names(each.place)) do
       if not within(name, at) then
         -- A mount made later may show something else by the name.
@@ -2146,16 +2367,23 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
         out[#out + 1] = { path = name, copied = each.copied, made_of = made_of,
           exact = each.exact ~= false }
         -- A bind of a part of it shows that part alone.
-        if made_of and each.source ~= nil and each.nearest == true and here!.file == each.place.file then
-          source_shown[each.source] = true
+        if made_of and here!.file == each.place.file then
+          is_read[place_key(each.place.dev, each.place.file)] = true
         end
       end
     end
   end
+  -- The sources that may be where no name reads them.
+  local lost: mut {string:boolean} = {}
+  for _, each in ipairs(sought) do
+    if each.nearest and is_read[place_key(each.place.dev, each.place.file)] == nil then
+      lost[each.source] = true
+    end
+  end
   local unseen: mut {Unseen} = {}
-  for _, each in ipairs(found) do
-    if each.source ~= nil and each.exact == true and source_shown[each.source] == nil then
-      unseen[#unseen + 1] = { path = each.source, dev = each.place.dev }
+  for _, each in ipairs(sought) do
+    if each.exact and lost[each.source] == true and is_read[place_key(each.place.dev, each.place.file)] == nil then
+      unseen[#unseen + 1] = { path = each.path, dev = each.place.dev }
     end
   end
   return out, unseen
@@ -2355,8 +2583,9 @@ end
 --- name leads to now. Any other mount writes the directory it was mounted
 --- from, whatever a mount beneath that, or its own, now shows by the name:
 --- the source is then on the mount that holds that directory, and
---- `hidden_at` names what hides it or a part of it. A mount of the very
---- directory it lies on hides nothing, and is read as well.
+--- `hidden_at` names what hides it or a part of it. That mount may be one
+--- `mount`'s own file system hides whole ([`Mount`]'s `beneath`). A mount of
+--- the very directory it lies on hides nothing, and is read as well.
 local function roots_of(source: string, shown: string, mount: Mount, by_point: {string:Mount}, mounts: {Mount}): {Root}
   if mount.kind:sub(1, 4) == "fuse" then
     return { { path = source, mount = mount_at(source, by_point), shown = shown, by = mount } }
@@ -2365,25 +2594,38 @@ local function roots_of(source: string, shown: string, mount: Mount, by_point: {
   for _, written in ipairs(mount.written) do
     if within(source, written) then top = written end
   end
-  local holds = mount_at(top, by_point)
-  while holds ~= nil and holds.dev == mount.dev and holds.point ~= "/" do
-    holds = mount_at(Fs.dirname(holds.point), by_point)
-  end
-  if holds == nil then return {} end
   local out: mut {Root} = {}
-  local hidden_at: mut {string} = {}
-  for _, each in ipairs(mounts) do
-    -- One above the directory is told to hide it where it is the mount's own, and not where what holds it lies within.
-    local at = within(each.point, top) or (each.dev == mount.dev and within(each.point, holds.point))
-    if at and each ~= holds and (within(each.point, source) or within(source, each.point)) then
-      if each.dev ~= holds.dev or each.root ~= joined(holds.root, tail_of(each.point, holds.point)) then
-        hidden_at[#hidden_at + 1] = each.point
-      elseif each.point ~= source and within(each.point, source) then
-        out[#out + 1] = { path = each.point, mount = each, shown = shown, by = mount }
+  -- What shows by the source's name now, which hides a `beneath` one.
+  local over = mount_at(top, by_point)
+  local function add(holds: Mount, is_hidden: boolean)
+    local hidden_at: mut {string} = {}
+    for _, each in ipairs(mounts) do
+      -- One above the directory is told to hide it where it is the mount's own, and not where what holds it lies within,
+      -- unless it hides that.
+      local at = within(each.point, top) or (each.dev == mount.dev and
+        within(each.point, holds.point)) or (is_hidden and each == over)
+      if at and each ~= holds and (within(each.point, source) or within(source, each.point)) then
+        if each.dev ~= holds.dev or each.root ~= joined(holds.root, tail_of(each.point, holds.point)) then
+          hidden_at[#hidden_at + 1] = each.point
+        elseif each.point ~= source and within(each.point, source) then
+          out[#out + 1] = { path = each.point, mount = each, shown = shown, by = mount }
+        end
       end
     end
+    out[#out + 1] = { path = source, mount = holds, shown = shown, by = mount, hidden_at = hidden_at }
   end
-  out[#out + 1] = { path = source, mount = holds, shown = shown, by = mount, hidden_at = hidden_at }
+  local hidden = hidden_holder(top, mount.beneath)
+  if hidden ~= nil then add(hidden, true) end
+  local holds = mount_at(top, by_point)
+  while holds ~= nil and (holds.dev == mount.dev or mount.over[holds.dev] == true) and holds.point ~= "/" do
+    -- One that hides the mount now may have held the source as it was mounted, where it was there first.
+    if holds.dev ~= mount.dev and (hidden == nil or #holds.point >= #hidden.point) then
+      add(holds, false)
+    end
+    holds = mount_at(Fs.dirname(holds.point), by_point)
+  end
+  -- One above what the mount hides did not hold the source.
+  if holds ~= nil and (hidden == nil or #holds.point >= #hidden.point) then add(holds, false) end
   return out
 end
 

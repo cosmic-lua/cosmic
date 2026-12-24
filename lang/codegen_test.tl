@@ -1,7 +1,7 @@
 --- The code generator ([`lang.codegen`]). Each case is a program in the grammar of the new checker and the Lua the generator
 --- writes of it, line for line. The cases are the constructs that are respellings and layout, the statements
 --- and expressions of Lua, and the places the generator puts a line break or an indent. A case of a meaning or a new
---- construct (`match`, `class`) is run or refused instead.
+--- construct (`class`, a test of a type) is run or refused instead.
 
 local Ast = require("lang.ast")
 local BoundaryChecks = require("lang.boundary_checks")
@@ -1068,63 +1068,6 @@ end
 
 -- the new constructs ---------------------------------------------------------------------------------------------
 
-local function test_a_match_runs_the_arm_of_its_type_and_binds_the_value()
-  local source = table.concat({
-    "local function g(v: string | integer): string",
-    "  match v do",
-    "  | string s then",
-    "    return \"text \" .. s",
-    "  | integer n then",
-    "    return \"number \" .. n",
-    "  end",
-    "end",
-    "return g(\"a\"), g(1)",
-  }, "\n") .. "\n"
-  local first, second = run(source)
-  assert(first == "text a" and second == "number 1", tostring(first) .. " " .. tostring(second))
-end
-
-local function test_a_match_keeps_every_statement_on_its_line()
-  local source = table.concat({
-    "local function f(): integer | string return 1 end",
-    "match f() do",
-    "| integer n then",
-    "  print(n)",
-    "| string s then",
-    "  print(s)",
-    "end",
-    "local after = 1",
-  }, "\n") .. "\n"
-  local lines: mut {string} = {}
-  for line in (generated(source).text .. "\n"):gmatch("(.-)\n") do
-    lines[#lines + 1] = line
-  end
-  local four, six = lines[4], lines[6]
-  assert(lines[8] == "local after = 1" and four ~= nil and four:find("print(n)", 1, true) ~= nil and six ~= nil and
-      six:find("print(s)", 1, true) ~= nil, table.concat(lines, "\n"))
-end
-
-local function test_nested_matches_do_not_share_their_temporaries()
-  local source = table.concat({
-    "local function g(a: integer | string, b: integer | string): string",
-    "  match a do",
-    "  | integer x then",
-    "    match b do",
-    "    | integer y then return \"ii\"",
-    "    | string z then return \"is\"",
-    "    end",
-    "  | string w then",
-    "    return \"s\"",
-    "  end",
-    "  return \"?\"",
-    "end",
-    "return g(1, 1), g(1, \"\"), g(\"\", 1)",
-  }, "\n") .. "\n"
-  local text = generated(source).text
-  local a, b, c = run(source)
-  assert(a == "ii" and b == "is" and c == "s", text)
-end
-
 local function test_a_protected_call_is_an_ordinary_call()
   local source = "local ok, err = pcall(function() error(\"x\", 0) end)\nreturn ok, err\n"
   local ok, err = run(source)
@@ -1977,21 +1920,7 @@ end
 -- Names the generator adds ---------------------------------------------------------------------------------------------
 
 --- A program may name its variables as the generator names the ones it adds: each reads and writes its own.
-local function test_a_variable_named_as_one_a_match_or_a_test_adds_is_the_programs_own()
-  local a, b, c = run(program(
-    "local function f(v: string | integer): string",
-    "  local __m1 = \"mine\"",
-    "  match v do",
-    "  | string s then",
-    "    match #s do",
-    "    | integer __m2 then __m1 = __m1 .. __m2",
-    "    end",
-    "  | integer n then __m1 = __m1 .. \" \" .. n",
-    "  end",
-    "  return __m1",
-    "end",
-    "return f(\"abc\"), f(7)"))
-  assert(a == "mine3" and b == "mine 7" and c == nil, tostring(a) .. ", " .. tostring(b))
+local function test_a_variable_named_as_one_a_test_adds_is_the_programs_own()
   local d, e = run_classes(program(
     "local class __v",
     "  n: integer",
