@@ -97,6 +97,21 @@ local function test_a_refused_allocation_raises_and_is_counted()
   assert(testing.allow_allocations() == 0, "the count starts over")
 end
 
+--- A sort of a plain list works in memory of its own, and in place where it is refused: it raises nothing.
+local function test_a_sort_with_no_memory_is_done_in_place()
+  local texts, numbers: mut {string}, mut {integer} = {}, {}
+  for i = 1, 100 do
+    texts[#texts + 1] = ("%03d"):format((i * 37) % 101)
+    numbers[#numbers + 1] = (i * 37) % 101
+  end
+  testing.fail_allocations(0)
+  table.sort(texts)
+  table.sort(numbers)
+  local refused = testing.allow_allocations()
+  assert(refused == 2, "each sort asks for memory once: " .. tostring(refused))
+  for i = 1, 100 do assert(numbers[i] == i and texts[i] == ("%03d"):format(i)) end
+end
+
 local function test_readdir_releases_its_directory_whenever_an_allocation_fails(tmp: string)
   assert(sys.mkdir(tmp .. "/d"))
   for i = 1, 40 do
