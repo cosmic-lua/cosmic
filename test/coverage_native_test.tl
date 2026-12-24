@@ -64,7 +64,8 @@ local function test_function_entries_are_observable_lines()
   assert(entered, "hashing entered no function of core/crypto.c")
 end
 
---- A mark in each block of a parser written in Wuffs costs up to half as long again over a text (core/wuffs.h).
+--- No function of a parser written in Wuffs has a mark of its own (core/wuffs.h). One inlined into the core's own C does,
+--- which this does not see.
 local function test_no_function_of_a_wuffs_parser_is_watched()
   for _, f in ipairs(Coverage.native_functions()) do
     assert(f.path:match("_wuffs%.h$") == nil, f.path .. ": " .. f.name .. " is watched")

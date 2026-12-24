@@ -30,6 +30,9 @@ WuffsParsers.PIN = "vendor/wuffs/PIN"
 --- [`core/wuffs.h`] includes from the vendored file.
 local BASE <const> = "#include \"./wuffs-base.c\"\n"
 
+--- What the header of a parser ends with, after the compiler's C: the end of what [`WuffsParsers.opening`] begins.
+local CLOSING <const> = "\n#pragma clang attribute pop\n"
+
 --- The names of the parsers in `core/`, of the tree at the working directory, sorted.
 function WuffsParsers.names(): ({string}) | (nil, Failure)
   local entries, why = Fs.list("core")
@@ -61,7 +64,8 @@ end
 
 --- What the header of the parser `name` begins with, ahead of the compiler's C, where version
 --- `version` of the compiler made it of `source`: a comment that names both, and what makes the C a library's to
---- this tree's checks, with no warning of ours and no finding of the analyzer, and its methods static.
+--- this tree's checks, with no warning of ours, no finding of the analyzer and no mark of coverage, and its methods
+--- static.
 function WuffsParsers.opening(name: string, source: string, version: string): string
   return table.concat({
     "/* The C of " .. WuffsParsers.source_path(name) .. ": do not edit it;",
@@ -70,6 +74,7 @@ function WuffsParsers.opening(name: string, source: string, version: string): st
     " * sha256 " .. Hash.hex_sha256(source) .. " */",
     "",
     "#pragma clang system_header",
+    "#pragma clang attribute push(__attribute__((no_sanitize(\"coverage\"))), apply_to = function)",
     "",
     "#define WUFFS_IMPLEMENTATION",
     "#define WUFFS_CONFIG__STATIC_FUNCTIONS",
@@ -89,7 +94,7 @@ function WuffsParsers.header(name: string, source: string, version: string, made
     return nil, Failure.new("wuffs: the C of " .. name .. " does not include wuffs-base.c")
   end
   local laid, why = layout.rendered(WuffsParsers.opening(name, source, version) ..
-      made:sub(1, at - 1) .. "#include \"wuffs.h\"\n" .. made:sub(stop + 1))
+      made:sub(1, at - 1) .. "#include \"wuffs.h\"\n" .. made:sub(stop + 1) .. CLOSING)
   if laid == nil then return nil, Failure.new("wuffs: the C of " .. name .. ": " .. why) end
   return laid
 end

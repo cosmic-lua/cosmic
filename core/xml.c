@@ -209,11 +209,11 @@ static wuffs_base__slice_u8 slice (const char *s, size_t len) {
   return wuffs_base__make_slice_u8((uint8_t *)s, len);
 }
 
-PARSER_CALL wuffs_base__status next (wuffs_xml__scanner *scanner, wuffs_base__slice_u8 text) {
+PARSER_CALL wuffs_base__status scan_next (wuffs_xml__scanner *scanner, wuffs_base__slice_u8 text) {
   return wuffs_xml__scanner__next(scanner, text);
 }
 
-PARSER_CALL void pass (wuffs_xml__scanner *scanner, wuffs_base__slice_u8 text) {
+PARSER_CALL void scan_pass (wuffs_xml__scanner *scanner, wuffs_base__slice_u8 text) {
   wuffs_xml__scanner__pass(scanner, text);
 }
 
@@ -230,7 +230,7 @@ PARSER_CALL wuffs_base__status scan_convert (wuffs_xml__scanner *scanner, wuffs_
 /* Counts the lines and columns of `text` up to `offset`. */
 static void locate (struct parser *p, size_t offset) {
   if (offset > p->located) {
-    pass(&p->scanner, slice(at(&p->text, p->located), offset - p->located));
+    scan_pass(&p->scanner, slice(at(&p->text, p->located), offset - p->located));
     p->located = offset;
   }
 }
@@ -694,7 +694,7 @@ static size_t read_tokens (lua_State *L, struct parser *p) {
   wuffs_xml__scanner__restart(scanner);
   size_t begin = 0;
   for (;;) {
-    wuffs_base__status status = next(scanner, slice(p->text.data, p->checked));
+    wuffs_base__status status = scan_next(scanner, slice(p->text.data, p->checked));
     size_t end = (size_t)wuffs_xml__scanner__at(scanner);
     if (status.repr == wuffs_xml__error__more) {
       /* A reference that has not ended is character data too, and has no

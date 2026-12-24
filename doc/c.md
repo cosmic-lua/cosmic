@@ -43,12 +43,12 @@ values.
   allocates nothing.
 - `core/NAME_wuffs.h` is the C the compiler makes of it. Do not edit it.
 - `core/NAME.c` ([`core/json.c`] for `jsontape`) includes that header, sizes the buffers and makes the Lua
-  values. Limits, and what a failure means, stay in Teal. Coverage does not
-  watch a parser, but it watches one that is inlined into this file: call a
-  method that loops over many bytes through a function declared `PARSER_CALL`
-  ([`core/wuffs.h`]), where a measurement shows a gain. It was up to a third
-  of the time for HTML, and nothing for [`core/chunks.wuffs`] and
-  [`core/protobuf.wuffs`].
+  values. Limits, and what a failure means, stay in Teal. Coverage watches
+  no function of a parser, but it watches what is inlined into this file:
+  call a method that loops over many bytes through a function declared
+  `PARSER_CALL` ([`core/wuffs.h`]) where a measurement shows a gain. The
+  marks take up to a third of the time over HTML, and nothing that shows in
+  [`core/chunks.wuffs`] and [`core/protobuf.wuffs`].
 
 After an edit of a `.wuffs` file, run
 [`bin/wuffs-parsers`] with Go on `PATH`, and

@@ -12,24 +12,14 @@
 #ifndef COSMIC_WUFFS_H
 #define COSMIC_WUFFS_H
 
-/* No code of Wuffs, a parser of the core's own among it, is watched for the
- * coverage of core/coverage.c, as no library is: over a text, a mark in each
- * of its blocks takes up to half as long again. */
-#define UNWATCHED __attribute__((no_sanitize("coverage")))
-
 #define WUFFS_CONFIG__AVOID_CPU_ARCH
-#pragma clang attribute push(UNWATCHED, apply_to = function)
 #include "wuffs-v0.4.c"
-#pragma clang attribute pop
 
-#ifdef WUFFS_CONFIG__STATIC_FUNCTIONS
-#undef WUFFS_BASE__GENERATED_C_CODE
-#define WUFFS_BASE__GENERATED_C_CODE UNWATCHED __attribute__((no_sanitize("unsigned-integer-overflow")))
-
-/* Declares a function that hands a parser its bytes. What is inlined into a
- * function that is watched is watched with it, so a loop over many bytes
- * is called through one of these. */
-#define PARSER_CALL static __attribute__((noinline)) UNWATCHED
-#endif
+/* Declares a function that hands a parser its bytes. Coverage
+ * (core/coverage.c) watches no function of a parser, but what is inlined
+ * into a function that is watched is watched with it, and over a text a mark
+ * in each block takes up to half as long again. So a parser's loop is called
+ * through one of these where a measurement shows a gain. */
+#define PARSER_CALL static __attribute__((noinline, no_sanitize("coverage")))
 
 #endif

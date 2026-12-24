@@ -372,7 +372,7 @@ local projection_core <const> = "path IN (" ..
   "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/regex_unicode.c', 'core/shortest.c', 'core/shortest.h', " ..
   "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/meta.h', 'core/text.h', " ..
   "'core/words.h', 'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
-  "'core/vfs.c', 'core/vfs.h', 'core/decimal.c', 'core/decimal.h', 'core/jsontape_wuffs.h')"
+  "'core/vfs.c', 'core/vfs.h', 'core/decimal.c', 'core/decimal.h', 'core/jsontape_wuffs.h', 'core/wuffs.h')"
 
 --- The row of `meta` [`identity.record_fingerprint`] writes beside `image_hash`: the same hash with the core's own C
 --- narrowed to `projection_core`, which the links' code identity ([`Identities.linker`]) holds in place of the image's.
