@@ -221,7 +221,7 @@ local function test_the_lifespan_runs_at_the_first_request_and_cleans_up_on_clos
     }
   end
   do
-    local client <close> = Web.test_client(make()) -- checked: close_not_closable
+    local client <close> = Web.test_client(make())
     assert(#events == 0, "nothing runs before the first request")
     assert(client:get("/"):text() == "2")
     assert(client:get("/"):text() == "3")

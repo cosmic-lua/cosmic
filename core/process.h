@@ -240,6 +240,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * ---@field binds {Bind} the files and directories the child has
  * ---@field tmp integer|nil the size in bytes of a /tmp of the root's own: a tmpfs, noexec unless `tmp_exec`, which `grants` are given read, write and create beneath, unless /tmp or / is among the binds; nil for no /tmp
  * ---@field tmp_exec boolean|nil with `tmp`, whether what is made in that /tmp may execute: the tmpfs is not mounted noexec and `grants` are given execute beneath it too, as a grant `rwxc` is; nil or false for a /tmp that cannot run what it holds. Needs `tmp`, or it raises
+ * ---@field above string|nil the absolute path of the directory the empty directory the root is built on is made in; nil for TMPDIR, or /tmp where that names none. The start removes what it made
  */
 
 /*
@@ -266,7 +267,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * --- One path a child is granted, and what it may do there (`Sandbox`'s `grants`).
  * ---@class Grant
  * ---@field path string the file or directory, as this process sees it: a relative one from its working directory, resolved once, through links, when the child starts; it must exist, or the start fails naming it
- * ---@field access string letters of "rwxcu", in any order: `r` reads files and lists directories; `w` writes and truncates files (a truncation that opens no descriptor to write -- truncate(2), O_TRUNC beside O_RDONLY -- needs Landlock ABI 3: below it the child's filter refuses it); `x` runs files; `c` creates and removes files, directories, links, fifos and sockets (never a device node), and renames and links between granted paths (Landlock ABI 2 and up; EXDEV where no grant allows the move); `u` connects to the unix socket at the path (Landlock ABI 9: below it the start fails, EOPNOTSUPP, naming the ABI the kernel gives, unless the child has an `unveil`: Landlock then cannot tell one socket from another, so the caller must bind no socket but this one into the root -- `cosmic.child`'s policy start refuses a `u` grant below ABI 9 beside any directory or other socket grant). A grant on a directory reaches what is beneath it; on a file, what a file takes -- `c` on one grants nothing
+ * ---@field access string letters of "rwxcu", in any order: `r` reads files and lists directories; `w` writes and truncates files (a truncation that opens no descriptor to write -- truncate(2), O_TRUNC beside O_RDONLY -- needs Landlock ABI 3: below it the child's filter refuses it); `x` runs files; `c` creates and removes files, directories, links, fifos and sockets (never a device node), and renames and links between granted paths (Landlock ABI 2 and up; EXDEV where no grant allows the move); `u` connects to the unix socket at the path (Landlock ABI 9: below it the start fails, EOPNOTSUPP, naming the ABI the kernel gives, unless the child has an `unveil`: Landlock then cannot tell one socket from another, so the caller must bind no socket but this one into the root -- `cosmic.child`'s policy start refuses a `u` grant below ABI 9 beside any directory or other socket grant). A grant on a directory reaches what is beneath it; on a file, what a file takes -- `c` on one grants nothing. `n` beside another letter holds the grant to its name: the path is a real path, and the start fails (ESTALE) where a link is on it by then
  */
 
 /*

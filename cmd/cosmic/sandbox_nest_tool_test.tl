@@ -81,13 +81,13 @@ end
 --- The empty directory a start builds its root on is removed where another process moved it meanwhile, whether the
 --- start then fails or not.
 local function test_a_moved_root_directory_is_removed(tmp: string)
-  local top = assert(sys.realpath(tmp)) .. "/top"
-  assert(Fs.mkdirs(top))
+  if sys.geteuid() == 0 then Test.skip("only root may move a root caller's") end
+  local top = assert(sys.realpath(fixture.starts(tmp).path))
   local program = assert(Proc.executable())
   local words = { "sandbox", "--isolate=file", "--grant", tmp .. ":r", "--grant", program .. ":rx", "--", program, "--version" }
   -- Whether the host gives a sandbox is asked before anything is moved: a start whose directory is moved fails by
   -- whichever errno its next step meets, some of them (EACCES) a host's refusal too.
-  local unmoved = fixture.sealing(tmp, words, top)
+  local unmoved = fixture.sealing(tmp, words, tmp)
   if unmoved.code == 125 and ChildPolicy.unsandboxable(unmoved.err) then
     Test.skip(unmoved.err, ChildPolicy.need(unmoved.err))
   end
@@ -99,7 +99,7 @@ local sys = require("cosmic.sys")
 local top = arg[1]!
 local moved = 0
 assert(Fs.stdout:write("ready\n"))
-while not assert(Fs.status(top .. "/../stop")).exists do
+while not assert(Fs.status(arg[2]! .. "/stop")).exists do
   for _, name in ipairs(assert(Fs.list(top))) do
     if name:find("^cosmic%-root%-") ~= nil then
       -- The start opens it right after it makes it, and does not find one moved before that.
@@ -107,19 +107,19 @@ while not assert(Fs.status(top .. "/../stop")).exists do
       local ok, _ = sys.rename(top .. "/" .. name, top .. "/moved-" .. tostring(moved + 1))
       if ok then
         moved = moved + 1
-        assert(Fs.write(top .. "/../moved", tostring(moved)))
+        assert(Fs.write(arg[2]! .. "/moved", tostring(moved)))
       end
     end
   end
 end
-]], top }, { stdout = "stream", timeout_ns = Clock.seconds(60) })
+]], top, tmp }, { stdout = "stream", timeout_ns = Clock.seconds(60) })
   local child <close> = assert(Child.start(mover.argv, mover.options))
   assert(assert(child.stdout_stream):read(6) == "ready\n")
   local runs = 0
   while Fs.read(tmp .. "/moved") == nil do
     runs = runs + 1
     assert(runs < 100, "no start's directory was moved")
-    local ran = fixture.sealing(tmp, words, top)
+    local ran = fixture.sealing(tmp, words, tmp)
     if ran.code ~= 0 then
       -- The mover writes `moved` just after it moves the directory, so a start can fail before it is there.
       local waited = 0

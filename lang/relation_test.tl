@@ -877,14 +877,22 @@ end
 local function test_any_does_not_widen_a_function_parameter_or_return()
   local w = world()
   local s = w.store
-  -- Contravariance does not widen it: a callback that takes any is no callback for one that takes a string.
-  refused(w, func(w, { s.any }, {}), func(w, { s.string }, {}), "any_sink", "parameter 1")
+  -- A function that takes any takes what the callers of the other pass, as a call of it would. A function that takes a
+  -- string is none for callers that pass any.
+  assert(below(w, func(w, { s.any }, {}), func(w, { s.string }, {})))
+  assert(below(w, func(w, { s.any }, {}), func(w, { s:optional(s:array(s.string, true)) }, {})))
+  assert(below(w, s:fn({ rest = s.any }), s:fn({ params = { { type = s.string } }, rest = s.integer })))
+  -- Through two functions it turns round twice.
+  local given, taken = func(w, { s.any }, {}), func(w, { s.string }, {})
+  assert(below(w, func(w, { taken }, {}), func(w, { given }, {})))
+  refused(w, func(w, { given }, {}), func(w, { taken }, {}), "any_source", "parameter 1 > parameter 1")
   refused(w, func(w, { s.string }, {}), func(w, { s.any }, {}), "any_source", "parameter 1")
   assert(below(w, func(w, { s.any }, {}), func(w, { s.any }, {})))
   refused(w, func(w, {}, { s.string }), func(w, {}, { s.any }), "any_sink", "alternative 1 > item 1")
   refused(w, func(w, {}, { s.any }), func(w, {}, { s.string }), "any_source", "alternative 1 > item 1")
   assert(below(w, func(w, {}, { s.any }), func(w, {}, { s.any })))
-  refused(w, func(w, { s.any }, {}), func(w, { named(w, "Node") }, {}), "any_sink", "parameter 1")
+  assert(below(w, func(w, { s.any }, {}), func(w, { named(w, "Node") }, {})))
+  refused(w, func(w, { s.any }, { s.string }), func(w, { s.string }, { s.any }), "any_sink", "alternative 1 > item 1")
 end
 
 -- type variables ----------------------------------------------------------------------------------

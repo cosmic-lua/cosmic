@@ -1113,11 +1113,11 @@ does run runs in a process of its own.
 
   the boot bridge's own compiles share the file too, in a table of
   their own ([`core/bridge.lua`]). they are the compiler's, and every
-  module it loads up to [`internal.build.boot`]. they are keyed by the digest
-  of every `.tl` and `.h` under the root, and of the compiler and the
-  bridge, since no import graph exists yet to key them by. a boot of a
-  tree none of whose `.tl` or `.h` has changed compiles nothing in the
-  bridge. an edit to any one of them compiles it all again.
+  module it loads up to [`internal.build.boot`]. they are keyed by the
+  compiler, the core that runs it, the bridge, the headers of `core/`,
+  and each file an earlier boot read, or looked for, to compile them. a boot of a tree in which none of those has
+  changed compiles nothing in the bridge. an edit to any one of them
+  compiles it all again.
 - *fast*: compile and check run in one process, in one transaction,
   against declarations already in the database. sometimes a build has
   many sources to parse or modules to compile: a boot, or the first

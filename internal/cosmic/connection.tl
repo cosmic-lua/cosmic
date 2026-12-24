@@ -58,12 +58,6 @@ local function waited(fd: integer, writable: boolean, timeout_ns: integer?): boo
   return true, ""
 end
 
---- When a call that waits `limit` (nil for no limit) from now must end.
-local function deadline_of(limit: integer?): integer?
-  if limit == nil then return nil end
-  return Clock.monotonic_ns() + limit
-end
-
 local type Shutdown = Stream.Shutdown
 
 local type Duplex = Stream.Duplex
@@ -263,7 +257,7 @@ local class SocketConn is Duplex
   function alert(self)
     local failure = self.write_failure
     if failure ~= "" then return end
-    local _, _ = self:flush(deadline_of(0), false)
+    local _, _ = self:flush(Clock.deadline(0), false)
     self.write_failure = failure
   end
 
@@ -317,7 +311,7 @@ local class SocketConn is Duplex
     if carrier ~= nil then
       if not (carrier is SocketConn) then return nil, Failure.of_words(OUTSIDE) end
       if session == nil then return carrier:offer(data, from, to) end
-      local ok, why = self:flush(deadline_of(0), false)
+      local ok, why = self:flush(Clock.deadline(0), false)
       if not ok then return nil, Failure.of_words(why) end
       if self:unsent() then return 0 end
       to = math.min(to, from + WRITE_SLICE - 1)
@@ -327,7 +321,7 @@ local class SocketConn is Duplex
       local took, why, stop = session:write(data, from, to - from + 1)
       if took ~= nil then
         if carrier ~= nil then
-          local ok, unhanded = self:flush(deadline_of(0), false)
+          local ok, unhanded = self:flush(Clock.deadline(0), false)
           if not ok then return nil, Failure.of_words(unhanded) end
         end
         return took
@@ -420,7 +414,7 @@ local class SocketConn is Duplex
       -- One deadline for the call, however many waits a handshake or a
       -- record takes: a peer sending a byte a wait would hold a read for
       -- ever, and the server's head and idle deadlines with it.
-      local deadline = deadline_of(self.limit)
+      local deadline = Clock.deadline(self.limit)
       while true do
         if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
         local data, why, stop = session:read(max_bytes or DEFAULT_READ)
@@ -498,7 +492,7 @@ local class SocketConn is Duplex
     local fd = self.fd
     local session = self.session
     if session ~= nil then
-      local deadline = deadline_of(self.limit)
+      local deadline = Clock.deadline(self.limit)
       -- Over a carrier a slice at a time, each handed over before the
       -- next is encrypted, so a large write is never held whole in
       -- records.
@@ -538,7 +532,7 @@ local class SocketConn is Duplex
     end
     -- One deadline for the call, as over TLS: a peer that takes a byte
     -- each wait would hold the write for ever.
-    local deadline = deadline_of(self.limit)
+    local deadline = Clock.deadline(self.limit)
     while from <= to do
       local sent, why, errno = raw.send(fd, data, from, to)
       if sent ~= nil then
@@ -574,7 +568,7 @@ local class SocketConn is Duplex
     if session == nil then return true, "" end
     if not self.open then return false, "net: the connection is closed" end
     if self.read_failure ~= "" then return false, self.read_failure end
-    local deadline = deadline_of(self.limit)
+    local deadline = Clock.deadline(self.limit)
     while true do
       local done, why, stop, dropped = session:handshake()
       -- A client's last flight is written as its handshake ends.
@@ -765,7 +759,7 @@ local class SocketConn is Duplex
     Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
     local carrier = self.carrier
     if carrier ~= nil then return carrier:wait_gone(timeout_ns) end
-    local deadline = deadline_of(timeout_ns)
+    local deadline = Clock.deadline(timeout_ns)
     while true do
       if not self.open then return nil, Failure.new("net: the connection is closed") end
       if raw.peer_gone(self.fd) then return true end
@@ -833,7 +827,7 @@ local class SocketConn is Duplex
       -- (or the carrier) takes it now; a TLS session is never resumed,
       -- so one lost costs the peer only that certainty.
       local _, _ = session:close_notify()
-      local _, _ = self:flush(deadline_of(self.limit), true)
+      local _, _ = self:flush(Clock.deadline(self.limit), true)
     end
     local carrier = self.carrier
     if carrier ~= nil then return carrier:shutdown(how) end
@@ -854,7 +848,7 @@ local class SocketConn is Duplex
       -- be full where a socket's would take them at once.
       if self.write_failure == "" then
         local _, _ = session:close_notify()
-        local _, _ = self:flush(deadline_of(self.limit), true)
+        local _, _ = self:flush(Clock.deadline(self.limit), true)
       end
       self.open = false
       session:free()

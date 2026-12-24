@@ -94,7 +94,7 @@ end
 local record Change
   from: integer
   to: integer
-  lines: {string}
+  lines: mut {string}
 end
 
 --- The line of a hunk as the text holds it.
@@ -103,16 +103,104 @@ local function raw(line: Diff.Line): string
   return line.text .. "\n"
 end
 
---- The changes that turn `base` into `side`, in order.
-local function changes(base: string, side: string): {Change}
-  local out: mut {Change} = {}
+--- A change that may still move: its lines are those of `lines` from `first` to `last`, so that a move of one line takes
+--- one off an end and puts it at the other, however many there are.
+local record Moving
+  mut from: integer
+  mut to: integer
+  lines: mut {integer: string}
+  mut first: integer
+  mut last: integer
+end
+
+--- Moves `c` up over the lines of `base` that are the same as those at its end, to the line `least` at most: where it only
+--- adds lines or only removes some, that does not change what it makes of the text. Any other change stays.
+local function raise(base: {string}, c: Moving, least: integer)
+  local adds, removes = c.last >= c.first, c.to > c.from
+  if adds and removes then return end
+  while c.from > least do
+    local line = assert(base[c.from - 1])
+    if line ~= (if adds then c.lines[c.last] else base[c.to - 1] end) then return end
+    if adds then
+      c.first, c.last = c.first - 1, c.last - 1
+      c.lines[c.first] = line
+    end
+    c.from, c.to = c.from - 1, c.to - 1
+  end
+end
+
+--- Moves `c` down as [`raise`] moves it up, to before the line `most` at most.
+local function lower(base: {string}, c: Moving, most: integer)
+  local adds, removes = c.last >= c.first, c.to > c.from
+  if adds and removes then return end
+  while c.to < most do
+    local line = assert(base[c.to])
+    if line ~= (if adds then c.lines[c.first] else base[c.from] end) then return end
+    if adds then
+      c.first, c.last = c.first + 1, c.last + 1
+      c.lines[c.last] = line
+    end
+    c.from, c.to = c.from + 1, c.to + 1
+  end
+end
+
+--- `before` and `after`, which begins where `before` ends, as one change. The shorter is copied to the longer.
+local function joined(before: Moving, after: Moving): Moving
+  if before.last - before.first < after.last - after.first then
+    for i = before.last, before.first, -1 do
+      after.first = after.first - 1
+      after.lines[after.first] = assert(before.lines[i])
+    end
+    after.from = before.from
+    return after
+  end
+  for i = after.first, after.last do
+    before.last = before.last + 1
+    before.lines[before.last] = assert(after.lines[i])
+  end
+  before.to = after.to
+  return before
+end
+
+--- The changes that turn `base` into `side`, in order. Where a change could stand at several places (one more of two equal
+--- lines, one less), a diff picks one by what is around it. So each is moved up as far as it goes, where it joins the
+--- change it meets, and then down as far as it goes, as git does it: an edit that both sides make is then at one place on
+--- both, unless the changes around it hold it at two.
+local function changes(base: string, lines: {string}, side: string): {Change}
+  local found: mut {Moving} = {}
   for _, h in ipairs(Diff.lines(base, side, { context = 0 })) do
-    local added: mut {string} = {}
+    local added: mut {integer: string} = {}
+    local count = 0
     for _, l in ipairs(h.lines) do
-      if l.op == "add" then added[#added + 1] = raw(l) end
+      if l.op == "add" then
+        count = count + 1
+        added[count] = raw(l)
+      end
     end
     local from = if h.old_count == 0 then h.old_start + 1 else h.old_start end
-    out[#out + 1] = { from = from, to = from + h.old_count, lines = added }
+    found[#found + 1] = { from = from, to = from + h.old_count, lines = added, first = 1, last = count }
+  end
+  local moved: mut {Moving} = {}
+  for i, change in ipairs(found) do
+    local c = change
+    while true do
+      local before = moved[#moved]
+      raise(lines, c, if before == nil then 1 else before.to end)
+      if before == nil or c.from > before.to then break end
+      table.remove(moved)
+      c = joined(before, c)
+    end
+    local after = found[i + 1]
+    lower(lines, c, if after == nil then #lines + 1 else after.from end)
+    moved[#moved + 1] = c
+  end
+  local out: mut {Change} = {}
+  for _, c in ipairs(moved) do
+    local kept: mut {string} = {}
+    for i = c.first, c.last do
+      kept[#kept + 1] = assert(c.lines[i])
+    end
+    out[#out + 1] = { from = c.from, to = c.to, lines = kept }
   end
   return out
 end
@@ -174,7 +262,7 @@ end
 --- Returns the text and the number of conflicts.
 function Merge.three(base: string, ours: string, theirs: string): Merge.Merged
   local lines = split(base)
-  local mine, yours = changes(base, ours), changes(base, theirs)
+  local mine, yours = changes(base, lines, ours), changes(base, lines, theirs)
   local open, close = "<<<<<<< ours\n", ">>>>>>> theirs\n"
   local out: mut {string} = {}
   local at, i, j, conflicts = 1, 1, 1, 0

@@ -244,8 +244,17 @@ function Clock.ceil(ns: integer, unit: integer): integer
   return ns // unit + (if ns % unit ~= 0 then 1 else 0 end)
 end
 
+--- When a wait of `timeout_ns` from now ends, on [`monotonic_ns`]: `nil` for a wait with no end, which a timeout of
+--- `nil` means, and one too long for the clock to count (over 200 years). [`left`] says what is left of it.
+function Clock.deadline(timeout_ns?: integer): integer?
+  if timeout_ns == nil then return nil end
+  local now = Clock.monotonic_ns()
+  if timeout_ns > math.maxinteger - now then return nil end
+  return now + timeout_ns
+end
+
 --- What is left of a wait that ends at `deadline` on [`monotonic_ns`], from 0: `nil` for a wait with no end, as a
---- timeout of `nil` means. Take the deadline once (`Clock.monotonic_ns() + limit`) and pass `Clock.left(deadline)`
+--- timeout of `nil` means. Take the deadline once (`Clock.deadline(limit)`) and pass `Clock.left(deadline)`
 --- to each wait, so that all of them together end within `limit`.
 function Clock.left(deadline?: integer): integer?
   if deadline == nil then return nil end

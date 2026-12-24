@@ -2,7 +2,7 @@
 --- PNG's, JPEG's, GIF's or WebP's header, [`Image.decode`] gives its
 --- pixels, [`Image.frames`] those of each frame of an animation,
 --- [`Image.resize`] makes them larger or smaller, and [`Image.encode`] writes
---- them as a PNG.
+--- them as a PNG or a JPEG.
 ---
 ---     local bytes = assert(Fs.read("photo.jpg"))
 ---     local info = assert(Image.info(bytes))
@@ -283,9 +283,20 @@ local record Image
 
   --- How [`Image.encode`] writes.
   record EncodeOptions
-    --- How hard to compress, 1 to 9, default 6, as [`Compress.encode`]
-    --- does for zlib. Any other raises.
+    --- What to write. `"png"`, the default, loses nothing: for a
+    --- screenshot, a drawing, or a picture that will be changed again.
+    --- `"jpeg"` keeps what the eye sees, in about a tenth of the bytes:
+    --- for a photo.
+    format?: "png" | "jpeg"
+    --- How hard to compress a PNG, 1 to 9, default 6, as
+    --- [`Compress.encode`] does for zlib. Any other raises, and so does one
+    --- for a JPEG.
     level?: integer
+    --- How true a JPEG is to the pixels, 1 to 100, default 85, on the scale
+    --- that most programs share. From 90 on it keeps each pixel's colour,
+    --- where one below keeps a colour for every four: text and thin lines
+    --- need that. Any other raises, and so does one for a PNG.
+    quality?: integer
   end
 end
 
@@ -578,23 +589,41 @@ function Image.resize(pixels: Image.Pixels, width: integer, height: integer): (I
   return { width = width, height = height, rgba = rgba }
 end
 
+--- The most pixels a JPEG's side may have.
+local JPEG_SIDE <const> = 65535
+
 --- One of a PNG's chunks.
 local function chunk(kind: string, data: string): string
   return string.pack(">I4", #data) .. kind .. data .. string.pack(">I4", raw_compress.crc32(kind .. data))
 end
 
 --- `pixels` as a PNG, with nothing lost: 8 bits a channel, and no alpha
---- where every pixel is opaque. Nil and a Failure where memory runs out,
---- and for more than 2 GiB of compressed data. Raises where `pixels.rgba` is
+--- where every pixel is opaque. Or, where `opts.format` says so, as a JPEG
+--- (baseline, 8 bits), which has no alpha: a pixel that is not opaque is
+--- drawn over white. Nil and a Failure where memory runs out, for more than
+--- 2 GiB of a PNG's compressed data, and for a JPEG with a side over 65535
+--- pixels, the most it can have. Raises where `pixels.rgba` is
 --- not `width * height * 4` bytes, or a side is less than 1 or more than
 --- 2147483647.
 ---
 ---     local red = { width = 2, height = 1, rgba = string.rep("\255\0\0\255", 2) }
 ---     local bytes = assert(Image.encode(red))
+---     local photo = assert(Image.encode(red, { format = "jpeg", quality = 80 }))
 function Image.encode(pixels: Image.Pixels, opts?: Image.EncodeOptions): (string) | (nil, Failure)
   check_pixels(pixels)
   local width, height = pixels.width, pixels.height
   local level = if opts ~= nil then opts.level else nil end
+  local quality = if opts ~= nil then opts.quality else nil end
+  if opts ~= nil and opts.format == "jpeg" then
+    if level ~= nil then error("image: level is for a PNG; a JPEG takes quality", 2) end
+    quality = quality or 85
+    if quality < 1 or quality > 100 then error("image: quality must be 1 to 100", 2) end
+    if width > JPEG_SIDE or height > JPEG_SIDE then
+      return refuse(("a JPEG's side is at most %d pixels, and this is %d x %d"):format(JPEG_SIDE, width, height))
+    end
+    return raw.jpeg(pixels.rgba, width, height, quality)
+  end
+  if quality ~= nil then error("image: quality is for a JPEG; a PNG takes level", 2) end
   if level ~= nil and (level < 1 or level > 9) then error("image: level must be 1 to 9", 2) end
   local rows, opaque = raw.filter(pixels.rgba, width, height)
   if rows == nil then return nil, opaque end

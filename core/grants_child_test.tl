@@ -522,3 +522,17 @@ local function test_c_on_a_file_grants_nothing(tmp: string)
   assert(removed.code == 1 and removed.said:find(DENIED, 1, true) ~= nil, "not removed: " .. removed.said)
   assert(assert(Fs.read(file)) == "kept\n")
 end
+
+--- `n` holds a grant to its name: a path that leads elsewhere through a link fails the start, and the real one does not.
+local function test_n_refuses_a_grant_that_a_link_leads_elsewhere(tmp: string)
+  local real = assert(Fs.absolute(tmp))
+  local probe = assert(Fake.build(real .. "/fake", "internal.build.grants_child_fake"))
+  assert(Fs.mkdirs(real .. "/dir"))
+  assert(Fs.write(real .. "/dir/f", "kept\n"))
+  assert(sys.symlink(real .. "/dir", real .. "/way"))
+  local named = under(real, probe, { { path = real .. "/dir", access = "rn" } }, { "cat", real .. "/dir/f" })
+  assert(named.code == 0 and named.said == "kept\n", named.said)
+  local followed = start(real, probe, { { path = probe, access = "rx" }, { path = real .. "/way", access = "rn" } },
+    { "print", "never" })
+  assert(tostring(followed.refused):lower():find("stale", 1, true) ~= nil, tostring(followed.refused))
+end

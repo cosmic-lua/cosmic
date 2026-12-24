@@ -141,7 +141,7 @@ local record Web
   type Body<B is Some> = Types.Body<B>
   --- A typed route's three slots.
   type Input<P is Some, Q is Some, B is Some> = Types.Input<P,Q,B>
-  --- An app driven in-process.
+  --- An app driven in-process. Hold it in a `<close>` variable to run the app's cleanup at the end of the block.
   type TestClient = Testing.Client
   --- A client of an app served on the loopback.
   type LoopbackClient = Testing.Loopback
@@ -318,7 +318,8 @@ local record Web
 
   --- Compiles routes and middleware into an app: see [`App.new`].
   app: function(spec: Types.AppSpec): Types.App
-  --- Serves an app until the server stops: true, or nil and a [`Failure`]
+  --- Serves an app until the server stops: at a SIGHUP, SIGINT or
+  --- SIGTERM, or a call of its `stop`. Then true, or nil and a [`Failure`]
   --- when the lifespan, a listener or the tailnet refuses, or the app is in
   --- development mode and has a `trusted_proxy` or a listener beyond the
   --- loopback. Raises for more than one of `acme`, `tls` and `tailnet`.

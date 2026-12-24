@@ -778,6 +778,96 @@ local function test_a_resize_is_the_same_on_every_platform()
   assert(Codec.hex(Hash.sha256(small.rgba)) == "5ef96e4dccfdb7e6440efd63f0d3402a23bf75b826cc6dc7618f6c5f9bf3059a", Codec.hex(Hash.sha256(small.rgba)))
 end
 
+--- The most a channel of `got` is off from `want`'s, and the mean.
+local function off_by(got: Image.Pixels, want: Image.Pixels): (integer, number)
+  assert(got.width == want.width and got.height == want.height)
+  local most, sum = 0, 0
+  for at = 1, #want.rgba do
+    local off = math.abs(assert(got.rgba:byte(at)) - assert(want.rgba:byte(at)))
+    most, sum = math.max(most, off), sum + off
+  end
+  return most, sum / #want.rgba
+end
+
+local function jpeg(image: Image.Pixels, quality?: integer): string
+  local bytes = assert(Image.encode(image, { format = "jpeg", quality = quality }))
+  local info = assert(Image.info(bytes))
+  assert(info.format == "jpeg" and info.width == image.width and info.height == image.height)
+  return bytes
+end
+
+local function test_a_jpeg_is_near_what_was_written()
+  -- Of every size around a square's, with a different last row and column.
+  for _, size in ipairs({ { 1, 1 }, { 7, 9 }, { 8, 8 }, { 15, 17 }, { 16, 16 }, { 33, 5 }, { 2, 40 } }) do
+    local width, height = assert(size[1]), assert(size[2])
+    local parts: mut {string} = {}
+    for y = 0, height - 1 do
+      for x = 0, width - 1 do
+        parts[#parts + 1] = string.char(40 + x * 5, 250 - y * 5, 90 + x + y, 255)
+      end
+    end
+    local image: Image.Pixels = { width = width, height = height, rgba = table.concat(parts) }
+    local best = off_by(decoded(jpeg(image, 100)), image)
+    assert(best <= 3, ("%d x %d, quality 100: off by %d"):format(width, height, best))
+    local most, mean = off_by(decoded(jpeg(image)), image)
+    assert(most <= 24 and mean < 4, ("%d x %d: off by %d, %f"):format(width, height, most, mean))
+  end
+end
+
+local function test_a_jpeg_of_noise_holds_every_code()
+  -- Noise of full strength needs the largest numbers there are.
+  local seed = 5
+  local parts: mut {string} = {}
+  for _ = 1, 64 * 64 do
+    local three = {}
+    for c = 1, 3 do
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      three[c] = ((seed >> 20) & 1) * 255
+    end
+    parts[#parts + 1] = string.char(assert(three[1]), assert(three[2]), assert(three[3]), 255)
+  end
+  local noise: Image.Pixels = { width = 64, height = 64, rgba = table.concat(parts) }
+  local lengths: mut {integer} = {}
+  for i, quality in ipairs({ 1, 10, 50, 89, 90, 100 }) do
+    local bytes = jpeg(noise, quality)
+    lengths[i] = #bytes
+    assert(i == 1 or #bytes > assert(lengths[i - 1]), tostring(quality))
+    local most = off_by(decoded(bytes), noise)
+    assert(quality < 100 or most <= 6, tostring(most))
+  end
+  -- 85 is what it does with nothing asked.
+  assert(jpeg(noise) == jpeg(noise, 85) and jpeg(noise) ~= jpeg(noise, 84))
+end
+
+local function test_a_jpeg_is_the_same_on_every_platform()
+  local bytes = jpeg(decoded(BASELINE), 75) .. jpeg(decoded(BASELINE), 95)
+  assert(Codec.hex(Hash.sha256(bytes)) == "2e8bd3d89d018ea4c4cadb00965d8a79e170dbea6112b22ce9d901f75fc1fd4d", Codec.hex(Hash.sha256(bytes)))
+end
+
+local function test_a_jpeg_is_over_white_and_has_no_alpha()
+  local half = pixel(decoded(jpeg(plain(9, 9, "\0\0\0\128"), 100)), 4, 4)
+  assert(math.abs(assert(half[1]) - 127) <= 1 and half[4] == 255, tostring(half[1]))
+  local clear = decoded(jpeg(plain(3, 3, "\9\0\77\0"), 100))
+  assert(clear.rgba == string.rep("\255", 36))
+end
+
+local function test_a_jpeg_refuses_what_it_can_not_be()
+  local long = plain(65536, 1, "\1\2\3\255")
+  local bytes, why = Image.encode(long, { format = "jpeg" })
+  assert(bytes == nil and tostring(why) == "image: a JPEG's side is at most 65535 pixels, and this is 65536 x 1",
+    tostring(why))
+  assert(decoded(jpeg(plain(65535, 1, "\1\2\3\255"))).width == 65535)
+  local dot = plain(1, 1, "\1\2\3\255")
+  for _, quality in ipairs({ 0, 101, -1 }) do
+    assert(Test.raises(function()
+      local _, _ = Image.encode(dot, { format = "jpeg", quality = quality })
+    end,
+      "image: quality must be 1 to 100"))
+  end
+  assert(Test.raises(function() local _, _ = Image.encode(dot, { format = "jpeg", level = 6 }) end, "level is for a PNG"))
+  assert(Test.raises(function() local _, _ = Image.encode(dot, { quality = 85 }) end, "quality is for a JPEG"))
+end
+
 local function test_a_size_that_is_none_raises()
   local dot = plain(1, 1, "\1\2\3\255")
   for _, size in ipairs({ { 0, 1 }, { 1, 0 }, { -1, 1 }, { 1 << 31, 1 } }) do
@@ -841,5 +931,14 @@ local function bench_encode_png_1_megapixel(b: Bench.B)
   b.reset()
   for _ = 1, b.n do
     local _ = Image.encode(image)!
+  end
+end
+
+local function bench_encode_jpeg_1_megapixel(b: Bench.B)
+  local image = decoded(megapixel())
+  b.bytes = #image.rgba
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Image.encode(image, { format = "jpeg" })!
   end
 end

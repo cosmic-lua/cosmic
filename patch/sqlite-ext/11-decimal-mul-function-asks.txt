@@ -1,0 +1,11 @@
+file: ext/misc/decimal.c
+note: decimal_mul() lets its product be stopped.
+--- find
+  decimalMul(pA, pB);
+  if( pA->oom ){
+--- replace
+  decimalAsked = context;
+  decimalMul(pA, pB);
+  decimalAsked = 0;
+  if( pA->oom ){
+--- end

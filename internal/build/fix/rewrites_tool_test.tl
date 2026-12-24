@@ -92,6 +92,27 @@ local function test_each_syntax_error_of_a_file_is_told_once(tmp: string)
   end
 end
 
+--- A module's name that nothing declares gets its `require`; one the file requires under another name is written so.
+local function test_a_missing_require_is_added_and_a_modules_other_name_is_written(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/adds.tl", "--- Prints a number.\n\nprint(Json.encode(1))\n"))
+  assert(Fs.write(root .. "/other.tl", "local J = require(\"cosmic.json\")\n\nprint(J.encode(1), Json.encode(2))\n"))
+  local out = fix(root, { "adds.tl", "other.tl" })
+  assert(out:find("fix: rewrote other.tl:3:20: unknown_variable: `Json` -> `J`", 1, true), out)
+  assert(out:find("unknown_variable: `local Json = require(\"cosmic.json\")` written", 1, true), out)
+  local adds, other = assert(Fs.read(root .. "/adds.tl")), assert(Fs.read(root .. "/other.tl"))
+  assert(adds == "--- Prints a number.\n\nlocal Json = require(\"cosmic.json\")\n\nprint(Json.encode(1))\n", adds)
+  assert(other == "local J = require(\"cosmic.json\")\n\nprint(J.encode(1), J.encode(2))\n", other)
+  local many = "print(Json.encode(1), Codec.hex(\"a\"), Hash.hex_sha256(\"a\"), Clock.seconds(1), Url.escape(\"a\"))\n"
+  assert(Fs.write(root .. "/many.tl", many))
+  out = fix(root, { "many.tl" })
+  local all = assert(Fs.read(root .. "/many.tl"))
+  assert(all == "local Clock = require(\"cosmic.clock\")\nlocal Codec = require(\"cosmic.codec\")\n" ..
+      "local Hash = require(\"cosmic.hash\")\nlocal Json = require(\"cosmic.json\")\nlocal Url = require(\"cosmic.url\")\n\n" .. many,
+    out .. "\n" .. all)
+end
+
 --- The run tells each rewrite and writes it; a finding a marker holds is left. `cosmic check` writes nothing.
 local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   local root = tmp .. "/project"
@@ -123,6 +144,25 @@ local function test_a_check_tells_a_syntax_error_that_fix_mends(tmp: string)
   assert(out:find("`cosmic fix <paths>` makes the rewrite told above", 1, true), out)
   local unchanged, _ = Fs.read(root .. "/user.tl")
   assert(unchanged == source, "a check writes nothing")
+end
+
+--- The missing `end` of an `if` expression is written, and a pattern that ended its long string early gets longer brackets.
+local function test_a_missing_end_and_a_string_ended_early_are_mended(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/user.tl", "local n = if #arg > 0 then 1 else 2\nprint(n, (\"a]\"):find([[[^/]]]))\n"))
+  local out = fix(root, { "user.tl" })
+  assert(out:find("fix: rewrote user.tl:1:35: unclosed: `end` written", 1, true), out)
+  local text = assert(Fs.read(root .. "/user.tl"))
+  assert(text == "local n = if #arg > 0 then 1 else 2 end\nprint(n, (\"a]\"):find([=[[^/]]=]))\n", out .. "\n" .. text)
+  -- One error hides the next: each is mended in its turn.
+  local hidden = "local function f(a: boolean): integer\n  return if a then 1 else 2\nend\nprint(f(true))\n" ..
+    "print((\"x\"):find([[[^/]]]), (\"x\"):find([[[^a]]]))\n"
+  assert(Fs.write(root .. "/two.tl", hidden))
+  out = fix(root, { "two.tl" })
+  text = assert(Fs.read(root .. "/two.tl"))
+  assert(text == "local function f(a: boolean): integer\n  return if a then 1 else 2 end\nend\nprint(f(true))\n" ..
+      "print((\"x\"):find([=[[^/]]=]), (\"x\"):find([=[[^a]]=]))\n", out .. "\n" .. text)
 end
 
 --- A file outside the project is rewritten and laid out too, a rewrite that bares another included, and a check of it says so.

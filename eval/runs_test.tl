@@ -12,7 +12,7 @@ local function spent(refused: integer): Runs.Spent
   return { requests = 3, input = 10, output = 20, cache_read = 30, cache_write = 40, cost = 0.5, seconds = 2.5,
     tools = 4, runs = 3, refused = refused, codes = { field_unknown = refused }, causes = { ["lang: x"] = refused },
     layers = { lang = refused }, guesses = { ["Json.nope (field_unknown)"] = 1 }, resends = 1, sorts = 0,
-    helpers = { sed = 2 }, printed = { files = 7 }, first_read = 5, start = 80, subagents = 0.125 }
+    helpers = { sed = 2 }, printed = { files = 7 }, first_read = 5, start = 80, subagents = 0.125, compactions = 3 }
 end
 
 local function result(tool: string, task: string, rep: integer, grade: string, refused: integer): Runs.Result
@@ -41,7 +41,7 @@ local function test_a_run_put_is_found_again_with_what_it_spent()
   assert(got.grade == "pass" and got.wall == 12.5 and got.tool == "a")
   local s = assert(got.spent)
   assert(s.requests == 3 and s.refused == 2 and s.cost == 0.5 and s.codes["field_unknown"] == 2 and s.helpers["sed"] == 2)
-  assert(s.layers["lang"] == 2 and s.first_read == 5 and s.start == 80 and s.subagents == 0.125 and s.resends == 1)
+  assert(s.layers["lang"] == 2 and s.first_read == 5 and s.start == 80 and s.subagents == 0.125 and s.compactions == 3 and s.resends == 1)
   -- A second put of the same run replaces it.
   assert(Runs.put(db, "r1", arm, "m", result("a", "t", 1, "fail", 0)))
   assert(assert(known(db)).grade == "fail")
@@ -92,6 +92,23 @@ local function test_an_earlier_round_is_found_by_tool_with_its_causes_and_the_ne
   assert(none == nil and none_why == "it holds no other round", tostring(none_why))
   local empty, empty_why = Runs.against(path, "new", "old")
   assert(empty == nil and empty_why:find("round new has no runs", 1, true) ~= nil, tostring(empty_why))
+end
+
+local function test_a_database_of_before_compactions_were_counted_is_read_and_goes_on(tmp: string)
+  local path = tmp .. "/runs.db"
+  local db = assert(Runs.open(path))
+  assert(Runs.begin(db, { id = "r1", model = "haiku", reps = 2, fixture = "/f" }, { { name = "a", sha = "s", path = "/c" } }))
+  assert(Runs.put(db, "r1", { name = "a", sha = "s", path = "/c" }, "haiku", result("a", "todos", 1, "pass", 2)))
+  assert(db:exec("ALTER TABLE runs DROP COLUMN compactions"))
+  assert(db:close())
+  local old = assert(Sqlite.open(path))
+  assert(assert(assert(Runs.results(old, "r1"))[1]).spent!.compactions == 0)
+  assert(old:close())
+  local again = assert(Runs.open(path))
+  assert(Runs.put(again, "r1", { name = "a", sha = "s", path = "/c" }, "haiku", result("a", "todos", 2, "pass", 2)))
+  local all = assert(Runs.results(again, "r1"))
+  assert(all[1]!.spent!.compactions == 0 and all[2]!.spent!.compactions == 3)
+  assert(again:close())
 end
 
 local function test_a_file_that_is_no_runs_database_is_refused_as_one(tmp: string)

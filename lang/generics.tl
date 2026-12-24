@@ -14,7 +14,8 @@
 ---   solver takes as exact even where the relation reads it as covariant or contravariant. The variable is exactly that
 ---   type, and two exact types are one type or conflict.
 ---
---- A variable is its exact type, else its lower bound, else its upper bound. A solution is never trusted: the caller
+--- A variable is its exact type, else its lower bound, else its upper bound. An upper bound of `any` holds nothing back: a
+--- function that takes `any` takes every type, so it gives the variable a type only where nothing else does. A solution is never trusted: the caller
 --- puts it in the parameters and checks every argument against them, so a wrong guess here is an error there and never
 --- a hole. A position whose shape the type found lacks (a view where a `mut` collection is wanted) taints the variables
 --- of the pattern, which are then not reported unsolved: the argument check reports the mistake once.
@@ -115,6 +116,10 @@ local record Generics
 
   --- Whether a pattern still names a variable that [`Generics.value`] has no type for.
   unsolved: function(s: Solver, pattern: Type): boolean
+
+  --- Whether a pattern still names a variable that has no type, or `any` only because a function takes `any` there: a
+  --- literal of its own type gives it a better one.
+  open: function(s: Solver, pattern: Type): boolean
 
   --- The own variables `t` names (depth 0 at the top; those of a generic function type inside it are its own).
   names: function(t: Type): {integer: boolean}
@@ -232,11 +237,16 @@ local function join(s: Generics.Solver, a: Type, b: Type): Type?
   return nil
 end
 
---- The type that is below both `a` and `b`, or nil.
+--- Whether `t` keeps to the upper bound `upper`. A position that takes `any` takes every type.
+local function within(s: Generics.Solver, t: Type, upper: Type): boolean
+  return upper.tag == "any" or s.hooks.below(t, upper)
+end
+
+--- The type that is within both `a` and `b`, or nil.
 local function meet(s: Generics.Solver, a: Type, b: Type): Type?
-  if s.hooks.below(a, b) then
+  if within(s, a, b) then
     return a
-  elseif s.hooks.below(b, a) then
+  elseif within(s, b, a) then
     return b
   end
   return nil
@@ -607,6 +617,13 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
         target = only
       end
     end
+    -- A view returned where a `mut` collection is wanted is refused for that, and not for a parameter with no type.
+    local wanted = Types.unfold(target)
+    if pattern.tag == "array" and not pattern.mut and wanted.tag == "array" and wanted.mut then
+      target = s.store:array(wanted.element)
+    elseif pattern.tag == "map" and not pattern.mut and wanted.tag == "map" and wanted.mut then
+      target = s.store:map(wanted.key, wanted.value)
+    end
   end
   visit(aside, pattern, target, "from", 0)
   for index in pairs(aside.invalid_at) do
@@ -656,19 +673,22 @@ function Generics.value(s: Generics.Solver, index: integer): Type?
   if exact ~= nil then
     if lower ~= nil and not s.hooks.below(lower, exact) then
       conflict(s, index, exact, lower, s.exact_at[index], s.lower_at[index], true)
-    elseif upper ~= nil and not s.hooks.below(exact, upper) then
+    elseif upper ~= nil and not within(s, exact, upper) then
       conflict(s, index, upper, exact, s.upper_at[index], s.exact_at[index], true)
     end
     return exact
   elseif lower ~= nil then
     local hint = s.hint[index]
-    if hint ~= nil and s.hooks.below(lower, hint) and (upper == nil or s.hooks.below(hint, upper)) then
+    if hint ~= nil and s.hooks.below(lower, hint) and (upper == nil or within(s, hint, upper)) then
       return hint
     end
-    if upper ~= nil and not s.hooks.below(lower, upper) then
+    if upper ~= nil and not within(s, lower, upper) then
       conflict(s, index, lower, upper, s.lower_at[index], s.upper_at[index], false)
     end
     return lower
+  end
+  if upper ~= nil and upper.tag == "any" then
+    return s.fallback[index] or upper
   end
   return upper or s.fallback[index]
 end
@@ -691,6 +711,17 @@ function Generics.settle_lists(s: Generics.Solver)
       end
     end
   end
+end
+
+function Generics.open(s: Generics.Solver, pattern: Type): boolean
+  for index in pairs(Generics.names(pattern)) do
+    local upper = s.upper[index]
+    if s.exact[index] == nil and s.lower[index] == nil and s.fallback[index] == nil and
+        (upper == nil or upper.tag == "any") then
+      return true
+    end
+  end
+  return false
 end
 
 function Generics.unsolved(s: Generics.Solver, pattern: Type): boolean

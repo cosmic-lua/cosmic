@@ -410,7 +410,8 @@ print(count("[1, 2, 3]"))
 nothing reports. Four ways to read that name the case instead (`index_may_be_nil`, `cosmic docs index_may_be_nil`).
 
 A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. So does a loop that
-counts down, `for i = #xs, 1, -1 do`. It holds when the loop runs between a literal of 1 or more and `#xs` of a local
+counts down, `for i = #xs, 1, -1 do`. A loop that never counts as it is written (`for i =
+3, 1 do`, a step of 0), or only for a list of at most one item (`for i = #xs, 1 do` with no step), is `loop_never_counts`. A read holds when the loop runs between a literal of 1 or more and `#xs` of a local
 `xs`, its step is a literal or left out, and the body cannot change `xs`. Where other code may name `xs`, that last means:
 
 - It calls only functions that run no code of the program. `assert` and `type` run none, whatever they are given.
@@ -549,6 +550,7 @@ print(math.floor(total))
 An integer has 64 bits. `+`, `-`, `*`, `//` and `math.abs` raise an error when the result needs more, where Lua gives a
 wrong number in silence. A `for` loop may run to `math.maxinteger`. A hash or another algorithm that is defined to keep
 the low 64 bits says so, with [`Number.wrapping_add`], [`Number.wrapping_sub`] or [`Number.wrapping_mul`] of [`cosmic.number`].
+A hexadecimal literal of more than 64 bits, which Lua cuts in silence, is `hex_wraps`.
 Compare before you compute where an input picks the number: `offset > size - length` instead of
 `offset + length > size`.
 
@@ -594,6 +596,15 @@ end
 ```output
 15
 ```
+
+## a condition is asked once
+
+A test that calls nothing answers the same the second time. So a condition written twice in one `if` chain, `and` or `or` is
+`condition_repeated`: `elseif a == 1` after `if a == 1`, `b and b`, `s == "a" or s == "a"`. Most often another test was
+meant. In an `and`, only plain booleans are judged: `s and n and s` gives `s`. A `<` of a class is taken to answer the
+same, though it runs the `__lt` of the class. A condition that calls a function may be written again, and so may one with such a call between. An
+`elseif` after branches that take every value there is (`elseif v == "c"` where `v` is `"a" | "b"` and both were tested) is
+`condition_repeated` too; an `else` there is not.
 
 ## a line that begins with a parenthesis
 
@@ -772,6 +783,10 @@ The record made for a literal has its fields and no others, so it is also a valu
 are maps of strings, such as [`Json.Value`]: `local warm = { id = "x", usage = { n = 1 } }` is passed to [`Json.encode`]
 as it is. A declared record is not, since a value of it may hold other fields.
 
+A local that starts as nil (`local best = nil`) takes its type from the first value stored in it: `best = x`, where `x` is an
+`integer`, makes it an `integer?`. Where a function reads it before the last store, or stores in it, declare it: `local best:
+integer? = nil`.
+
 An empty literal with no type (`local rows = {}`, or one of several locals: `local total, rows = 0, {}`) takes its
 type from the first thing stored in it: `rows[#rows + 1] = row` or `table.insert(rows, row)` makes an array of the
 row, and `seen[name] = true` a map of the key. A field written first makes a map of string. The local's fields are
@@ -929,7 +944,9 @@ function around it, is a [`cosmic.defer`]:
 ## a method with type parameters of its own
 
 A method of a class may take type parameters, written after its name as a function's are. Each call solves them from
-its arguments, and a class's own parameters stay in scope. An interface's generic function field, such as
+its arguments, and a class's own parameters stay in scope. A function written in the call gives what its return list
+says, also where it leaves its own parameters untyped: `map({ 1, 2 }, function(x): string return tostring(x) end)` is a
+`{string}`. An interface's generic function field, such as
 `get: function<T>(Store, Key<T>): T?`, is met by a generic method of the same type.
 
 ```text

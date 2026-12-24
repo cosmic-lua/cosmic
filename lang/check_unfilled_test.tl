@@ -253,3 +253,53 @@ end
 local function test_a_passed_table_takes_the_type_the_parameter_wants()
   accepted("local function fill(t: mut {string})\n  t[#t + 1] = \"a\"\nend\nlocal out = {}\nfill(out)\n")
 end
+
+-- a local that starts nil ---------------------------------------------------------------------------------------------
+
+local NEXT_ONE <const> = "local function next_one(n: integer): string? return if n > 1 then \"a\" else nil end end\n"
+
+local function test_a_local_given_nil_takes_its_type_from_the_first_store()
+  typed("local best = nil\nbest = 1\n", "best", "integer?")
+  typed("local best = nil\nfor _, x in ipairs({ 3, 1 }) do\n  if best == nil or x > best then best = x end\nend\nprint(best)\n", "best", "integer?")
+  typed(NEXT_ONE .. "local s = nil\nfor i = 1, 3 do\n  s = next_one(i)\n  if s ~= nil then break end\nend\nprint(s)\n", "s", "string?")
+  typed("local a, b = nil, 0\na, b = \"x\", 1\nprint(a, b)\n", "a", "string?")
+  typed("local xs = nil\nxs = { 1, 2 }\nprint(xs)\n", "xs", "mut {integer}?")
+  typed("local s = nil\nif #\"a\" > 1 then s = 1 elseif #\"b\" > 1 then s = nil else s = 2 end\nprint(s)\n", "s", "integer?")
+  -- Another nil says nothing.
+  typed("local s = nil\ns = nil\ns = \"a\"\nprint(s)\n", "s", "string?")
+  -- What is stored later is held to it, and so is a read.
+  refused("local s = nil\ns = 1\ns = \"a\"\nprint(s)\n", "not_assignable")
+  refused("local s = nil\nfor i = 1, 3 do\n  s = i\nend\nprint(s + 1)\n", "nil_not_allowed")
+  accepted("local s = nil\ns = 1\nprint(s + 1)\n")
+end
+
+local function test_the_code_of_a_loop_before_the_first_store_is_checked_with_the_type()
+  -- The second pass compares an integer with a string: the first alone would find a nil that is never compared.
+  refused("local best = nil\nfor i = 1, 3 do\n  if best ~= nil and best > \"a\" then print(i) end\n  best = i\nend\n", "operand_type")
+  refused("local best = nil\nlocal n = 0\nwhile n < 3 do\n  if best ~= nil then print(best:upper()) end\n  n = n + 1\n  best = n\nend\n", "not_indexable")
+  refused("local best = nil\nlocal n = 0\nrepeat\n  for _ = 1, 2 do\n    if best ~= nil then print(#best) end\n  end\n  n = n + 1\n  best = n\nuntil n > 3\n",
+    "operand_type")
+  -- What the code before the store does where the local is no longer nil reaches the head of the loop.
+  refused("local best = nil\nlocal held: string? = \"a\"\nfor i = 1, 3 do\n  if best ~= nil then held = nil end\n  if held ~= nil then print(i) end\n" ..
+      "  best = i\nend\nprint(#held)\n", "nil_not_allowed")
+end
+
+local function test_a_local_given_nil_that_a_function_may_read_or_write_first_is_declared()
+  local fix = "declare `best` optional where it is made: `local best: integer? = nil`"
+  refused("local best = nil\nlocal function get(): integer? return best end\nbest = 1\nprint(get())\n", "not_assignable", nil, fix)
+  refused("local best = nil\nlocal function set() best = 1 end\nset()\nprint(best)\n", "not_assignable", nil, fix)
+  -- One made after the last store reads what is stored.
+  accepted("local best = nil\nfor i = 1, 3 do best = i end\nlocal function get(): integer? return best end\nprint(get())\n")
+  -- Nothing says a type.
+  refused("local v = nil\nlocal function f(x: any) v = x print(v) end\nf(1)\n", "any_use")
+  accepted("local v = nil\nprint(v)\n")
+end
+
+--- A local that the body of a loop declares starts again in each pass over it, which is no news to the loop.
+local function test_a_local_given_nil_in_a_loop_ends_the_passes_over_it()
+  accepted("local n = 1\nlocal s: string? = nil\nwhile n < 3 do\n  local x = nil\n  x = n\n  n = n + 1\n  print(x, s)\nend\n")
+  accepted("local function f(xs: {integer}?): integer\n  if xs == nil then return 0 end\n  local sum = 0\n  for _, x in ipairs(xs) do\n" ..
+      "    local hit = nil\n    if x > 1 then hit = x end\n    if hit ~= nil then sum = sum + hit end\n  end\n  return sum\nend\nprint(f({ 2 }))\n")
+  accepted("local last = nil\nfor i = 1, 3 do\n  local best = nil\n  for j = 1, 3 do\n    local near = nil\n    if best == nil or j > best then best = j end\n" ..
+      "    near = best\n    print(near)\n  end\n  last = best\n  print(i)\nend\nprint(last)\n")
+end

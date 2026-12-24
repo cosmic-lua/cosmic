@@ -229,7 +229,6 @@ end
 --- The `cache` verb as [`cmd/cosmic/verb_list.tl`] lists it.
 verb.spec = {
   name = "cache", bare = true,
-  run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   exits = "`cache` prints the caches, or what `clean` removed, and nothing after; it exits 0 when it did, 2 when it " ..
     "refuses its command line, and 5 when something that was to go stayed, or its output could not be written.",

@@ -150,6 +150,23 @@ local function test_the_seed_refuses_a_declaration_beside_a_source(tmp: string)
   assert(code ~= nil and code_why == "" and code.file == "code.tl")
 end
 
+--- What the seed says it read for a module is every file that decides it: the globals, the module and what it requires,
+--- each under every name it could have, there or not.
+local function test_the_seed_names_each_file_that_decides_a_module(tmp: string)
+  local program = seeded(tmp)
+  assert(Fs.write(tmp .. "/uses.tl", "local code = require(\"code\")\nlocal n: integer = code\nreturn n\n"))
+  assert(program.module("uses"))
+  local named: mut {string: boolean} = {}
+  for _, file in ipairs(program.reads()) do
+    named[file] = true
+  end
+  for _, file in ipairs({ "lang/prelude.d.tl", "lang/stdlib.d.tl", "uses.d.tl", "uses/init.d.tl", "uses.tl", "uses/init.tl",
+      "code.d.tl", "code/init.d.tl", "code.tl", "code/init.tl" }) do
+    assert(named[file] == true, file .. " is not named")
+  end
+  assert(named["both.tl"] == nil, "a file nothing asked for is named")
+end
+
 --- The seed holds the two files of the globals to the line that says they are the language's, and a declaration it is asked
 --- for to one that names a kind, as a build does.
 local function test_the_seed_refuses_declarations_that_name_no_kind(tmp: string)

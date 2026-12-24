@@ -108,7 +108,8 @@ local record work
   --- run's handle, or nil where another run held the write lock, which it
   --- waited for no more than to find it held, or where the file was of
   --- another schema that it did not make again: [`work.try_open`] makes
-  --- none, and [`work.try_open_remaking`] none another run may be using.
+  --- none, and [`work.try_open_remaking`] none another run may be using and
+  --- none of a newer schema.
   record Opening
     handle: Handle?
     --- The schema the file was found of, where it was not this module's:
@@ -541,11 +542,12 @@ local function keep(fd?: integer)
 end
 
 --- Whether a file of the schema `found` is one that an open in the mode
---- `remake` ([`opened`]) may remove. Only "older" asks the schemas'
---- order: a file of a newer schema was made by a newer tool, which an
---- older tool must leave to it.
+--- `remake` ([`opened`]) may remove. A file of a newer schema was made by a
+--- newer tool: "not newer" and "older" leave it to that tool, and "older"
+--- leaves one whose schema is no count too.
 local function removable(remake: string, found: string): boolean
   if remake == "any" then return true end
+  if remake == "not newer" then return order_of(found) ~= "newer" end
   return remake == "older" and order_of(found) == "older"
 end
 
@@ -554,6 +556,7 @@ end
 --- its tables when new, puts it in write-ahead mode ([`to_wal`]), and
 --- counts this run. A file whose schema is not this module's holds
 --- nothing the tree cannot produce: where `remake` is "any", the open removes it,
+--- where "not newer", unless its schema is newer than this module's,
 --- and where "older", only one of an older schema than this module's, which
 --- this tool is the newer writer of ([`removable`]),
 --- holding the checkout's rebuild lock ([`internal.build.rebuild_lock`]) and the
@@ -782,13 +785,17 @@ end
 
 --- Opens `root`'s working database as [`work.try_open`] does, waiting for
 --- no other run, but a file of another schema it removes and makes again
---- as [`work.open`] does, where no run holds the checkout's rebuild lock
---- ([`internal.build.rebuild_lock`]) or the file's write lock. Where one does, it
---- returns no handle and the schema it found. The check a verb that only
---- reads makes of the tool ([`reboot.stale_exit`]) opens it so: where the
---- locks are free it is a writer's.
-function work.try_open_remaking(root: string): work.Opening?, string
-  return opened(root, nil, false, "any", false)
+--- as [`work.open`] does, unless a run holds the checkout's rebuild lock
+--- ([`internal.build.rebuild_lock`]) or the file's write lock, or the schema is
+--- newer than this tool's and the tool is not `root`'s `own` ([`tree.own_tool`]):
+--- a verb that only reads, run by an older release in a checkout, would
+--- otherwise cost the checkout's tool a whole stage. An own tool remakes
+--- any: it is the one that stages the tree next, or finds by that stage
+--- that it is stale. Where it is left, it returns no handle and the schema
+--- it found. The check a verb that only reads makes of the tool
+--- ([`reboot.stale_exit`]) opens it so.
+function work.try_open_remaking(root: string, own: boolean): work.Opening?, string
+  return opened(root, nil, false, if own then "any" else "not newer" end, false)
 end
 
 --- Opens `root`'s working database as [`work.try_open_remaking`] does, but
@@ -829,6 +836,12 @@ function work.tell_busy(verb: string, path: string)
   tell_once("busy", path, verb .. ": " .. work.holding(path) .. "; not waiting for it, reading what it last committed")
 end
 
+--- Whether a file is at `path`.
+local function there(path: string): boolean
+  local status, _ = Fs.status(path)
+  return status ~= nil and status.exists
+end
+
 --- What a build of the project at `root`, by this tool, does to a database
 --- it left unread, as the line that says so ends: where `root` is known, the
 --- command to run, and where it is not, the project it is run in.
@@ -845,10 +858,13 @@ end
 --- misread. A lookup removes one of an older schema itself
 --- ([`work.try_open_older`]), so this is said of a newer one, or one a run holds.
 function work.tell_other_schema(verb: string, path: string, schema: string, root?: string)
-  -- A newer tool's file is not one to advise making again: that removes it.
-  local advice = if order_of(schema) == "newer" then
-    "a newer tool wrote it" .. (if root ~= nil then "; use that tool in " .. root else "" end) else
-    remedy(root) end
+  local advice = remedy(root)
+  if order_of(schema) == "newer" then
+    -- Making a newer tool's file again removes it, so the advice is that tool first, and alone in a checkout of
+    -- cosmic's, whose tests no other tool runs.
+    advice = "a newer tool wrote it" .. (if root == nil then "" elseif there(root .. "/bin/cosmic") then
+      "; run bin/cosmic in " .. root else "; use that tool in " .. root .. ", or, for this one, " .. advice end)
+  end
   tell_once("other_schema", path, verb .. ": " .. path .. " is of schema " .. schema ..
       ", not this tool's " .. version .. "; reading none of it and leaving it where it is: " ..
       advice)

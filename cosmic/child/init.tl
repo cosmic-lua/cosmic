@@ -1411,7 +1411,9 @@ local function remove_tmp(self: Handle): string
   local dir = self._tmp
   if dir == nil then return "" end
   self._tmp = nil
-  local removed, why = Fs.remove_tree(dir)
+  local above = self._tmp_above
+  self._tmp_above = nil
+  local removed, why = Hold.remove_tmp(dir, above)
   if not removed then
     return "child: the policy's tmp " .. dir .. " was not removed: " .. tostring(why)
   end
@@ -2067,6 +2069,8 @@ local class Handle
   --- The temporary directory a policy's `tmp` made for the child, removed
   --- once the child is settled; nil for none.
   mut _tmp: string?
+  --- The descriptor [`Hold.remove_tmp`] takes with it, or nil.
+  mut _tmp_above: integer?
   --- The directory of the certificates the program is to trust, removed once
   --- the child is settled ([`internal.cosmic.relay_start`]'s `secured`); nil
   --- for none.
@@ -2114,9 +2118,7 @@ local class Handle
       end
       return end_child(self)
     end
-    local deadline: integer?
-    if timeout_ns ~= nil then deadline = now() + timeout_ns end
-    deadline = sooner(deadline, self)
+    local deadline = sooner(Clock.deadline(timeout_ns), self)
     -- Services the child's pipes until it exits, `deadline` passes (nil)
     -- or the wait cannot go on: a signal the innermost open guard
     -- caught, a task cancelled, a child that cannot be asked about.
@@ -2240,7 +2242,7 @@ local function make_handle(pid: integer, process_group: boolean, limit: integer,
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
     _explicit_close = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
-    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
+    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _tmp_above = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
     _seatbelt = nil, resolved = resolved,
   }
   -- Owned only once the handle is made, with its finalizer, so the finalizer covers the child from then.
@@ -3973,8 +3975,7 @@ end
 
 --- Seals `main` ([`RELAY_MAIN`], or [`RELAY_CREDENTIAL_MAIN`]) and what it requires into a directory of its own,
 --- which the user a root caller's program runs as can search and read
---- (the 0700 one [`Fs.mkdtemp`] makes is shut to it, and its parents are
---- TMPDIR's, which the start says if they are too). The start removes it once
+--- (the 0700 one [`StartFiles.mkdtemp`] makes is shut to it). The start removes it once
 --- the relay has opened the database, before the program exists. Nil and why where this
 --- program does not carry the module or the database cannot be written.
 local function seal_relay(main: string): RelayProgram?, string
@@ -3983,7 +3984,7 @@ local function seal_relay(main: string): RelayProgram?, string
     return nil, "this program does not carry " .. main .. ", the relay's program (" ..
       (tostring(names):gsub("^.-:%d+: ", "")) .. "): a policy with connect needs a program that has it"
   end
-  local made, dir_trouble = Fs.mkdtemp("cosmic-relay-")
+  local made, dir_trouble = require("internal.cosmic.start_files").mkdtemp("cosmic-relay-")
   if made == nil then return nil, tostring(dir_trouble) end
   local dir: string = made
   local function fail(why: string): nil, string
@@ -4522,7 +4523,7 @@ end
 --- Removes what a start that failed had made for its child: the directory
 --- of `tmp`, and `cgroup`.
 local function unmake(held: Held?, cgroup: Cgroup.Made?)
-  if held ~= nil and held.tmp ~= "" then local _, _ = Fs.remove_tree(held.tmp) end
+  if held ~= nil and held.tmp ~= "" then local _, _ = Hold.remove_tmp(held.tmp, held.tmp_above) end
   if cgroup ~= nil then
     local _, _ = sys.close(cgroup.procs)
     local _ = require("cosmic.child.cgroup").remove(cgroup.path)
@@ -4606,6 +4607,10 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     if channel ~= nil then
       sandbox.relay = { fd = channel[1], ports = { require("internal.cosmic.relay_config").http_port, require("internal.cosmic.relay_config").socks_port } } -- checked: field_fixed, index_may_be_nil
     end
+    local unveil = sandbox.unveil
+    if unveil ~= nil then
+      sandbox = { ...sandbox, unveil = { ...unveil, above = require("internal.cosmic.start_files").directory() } }
+    end
     local why = if held.wants_tmp then make_tmp(held) else "" end
     local layer = held.layer
     if why == "" and layer ~= nil then held.env["COSMIC_SANDBOX_LAYER"] = layer_text(layer) end
@@ -4654,12 +4659,11 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     if code == 0 then return nil, Failure.new(said) end
     return nil, Failure.system(code, nil, said)
   end
-  local deadline: integer?
   local timeout = opts.timeout_ns
-  if timeout ~= Child.FOREVER then deadline = now() + timeout end
+  local deadline = Clock.deadline(if timeout ~= Child.FOREVER then timeout else nil end)
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
     opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
-  if held ~= nil and held.tmp ~= "" then h._tmp = held.tmp end
+  if held ~= nil and held.tmp ~= "" then h._tmp, h._tmp_above = held.tmp, held.tmp_above end
   if cgroup ~= nil then
     h._cgroup = cgroup.path
     local _, _ = sys.close(cgroup.procs)
@@ -5022,7 +5026,7 @@ end
 function Child.wait_any(handles: {Handle}, timeout_ns?: integer): (Handle) | (nil, Failure)
   if #handles == 0 then error("child: no handles to wait for", 2) end
   Poll.checked_ns(timeout_ns, "child", "timeout_ns", 2)
-  local deadline = if timeout_ns ~= nil then now() + timeout_ns else nil end
+  local deadline = Clock.deadline(timeout_ns)
   while true do
     for _, h in ipairs(handles) do
       if h._result then return h end
