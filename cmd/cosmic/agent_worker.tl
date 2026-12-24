@@ -613,7 +613,8 @@ end
 --- passes, the lines of each module of the trees it requires among them. It reads what a snippet may load, as `cosmic
 --- fix` checks a file of a tree, so an unused name is refused, where a snippet's is not; a `_test.tl` file is checked
 --- as a test. It reads the trees anew each time, into a map of its own, so the snippets' checker still sees what
---- changed since it read them.
+--- changed since it read them. A file that passes is laid out as `cosmic fix` lays it out, since a check of its
+--- tree refuses one that is not; the formatter is loaded at the first file.
 local function checks_of(loading: Loading): Host.Checks
   return function(path: string, text: string): {string}
     local given = loading.options
@@ -625,7 +626,7 @@ local function checks_of(loading: Loading): Host.Checks
     -- `cosmic.*` module is read from the tree, so a file is checked against the stdlib it is beside, not the one built.
     local own = Nearby.own(loading.roots, Store.meta("built_from"))
     local strict: Pipeline.Options = { globals = given.globals, types = given.types, project = given.project,
-      lax = false, nearby = found, standard = function(module: string): Driver.Source?
+      lax = false, contracts = true, nearby = found, standard = function(module: string): Driver.Source?
         -- Only the stdlib's names: the tree's other modules go through `near`, which records them as found.
         local stdlib = module == "cosmic" or LibraryNames.has(module)
         if #own > 0 and stdlib then
@@ -644,7 +645,10 @@ local function checks_of(loading: Loading): Host.Checks
         return carried(module) or (if trees then near(module) else nil end)
       end }
     local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
-    if made.code ~= nil then return {} end
+    if made.code ~= nil then
+      require("internal.build.fix").format_file(path, text)
+      return {}
+    end
     -- A text whose grammar is refused may be told of that alone. The modules it uses and does not require are told with it:
     -- a snippet needs no such require, so the model forgets them in a file, and would learn of them a request later.
     local grammar = false

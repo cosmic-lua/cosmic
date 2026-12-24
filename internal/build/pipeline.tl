@@ -98,6 +98,9 @@ local record Pipeline
     --- `c and x or y` (and_ternary) and operators that mix without parentheses (mixed_operators) are let pass in it
     --- too. An agent's snippet is not one: it is told the rewrite, so the model learns it.
     mut throwaway?: boolean
+    --- Whether a text checked alone is held to what a run of its tree holds it to besides the checker: the error-slot
+    --- discipline ([`internal.build.syntax_contracts`]). A run holds it to none, and so does a snippet, which no one calls.
+    mut contracts?: boolean
     --- The modules of the working directory's tree that the checked text requires, by module, each its file and its
     --- text: what `standard` read of the tree ([`internal.build.chunk_requires`]), and so what the text is checked with and what runs
     --- with it. Their bodies are checked as the text's are, and their Lua written beside its own
@@ -172,8 +175,8 @@ local record Pipeline
   --- binary carries ([`Pipeline.carried`]) and written for `options`: nil and every line the checker refuses it for. A
   --- warning is a refusal. Nothing is pinned but what a lone source returns: with `declared_return`, it is held to a declaration as
   --- a tree holds a module's (`export_not_declared`), as for a file, whose entry point its tree would hold so; without, it
-  --- is free, as for a chunk of `cosmic -e`, whose `return` is its exit code. The contracts, the test tail and the
-  --- record-field uses are the tree's compile alone.
+  --- is free, as for a chunk of `cosmic -e`, whose `return` is its exit code. The contracts are asked for by
+  --- [`Pipeline.Options.contracts`]; the test tail and the record-field uses are the tree's compile alone.
   lone: function(file: string, text: string, options: Options, tests?: boolean, declared_return?: boolean): string?, string
 
   --- The modules the source `text`, the file `file`, requires by a literal name, in the order they stand (a type-only require
@@ -1245,6 +1248,23 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
   return Pipeline.moved_back(second, file, y, #lead, #prefix)
 end
 
+--- The breaches of the error-slot discipline in `result`, what `build` made of the file `file`: none where the
+--- discipline does not hold such a file.
+local function breaches_alone(build: Driver.Build, result: Driver.Outcome, file: string): {Driver.Told}
+  local subject = Report.of(build.program, result)
+  if subject == nil or not SyntaxContracts.applies(file) then return {} end
+  -- As in a run of the tree, a type error leaves which exemptions the module needs unknown.
+  local read = SyntaxContracts.check(subject, nil, nil, if #result.errors > 0 then result.errors else nil end)
+  local told: mut {Driver.Told} = {}
+  for _, line in ipairs(read.unplaced) do
+    told[#told + 1] = { text = line, file = file }
+  end
+  for _, line in ipairs(filed(file, result, read.problems)) do
+    told[#told + 1] = line
+  end
+  return told
+end
+
 --- What a build holding `module`, the file `file`, lowered made of it ([`Pipeline.Alone`]), its calls resolved
 --- ([`TreeProgram.splice`]).
 local function alone_of(build: Driver.Build, module: string, file: string, options: Pipeline.Options,
@@ -1282,6 +1302,11 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
     return near[name]!.text
   end
   if not result.broken then
+    if options.contracts == true then
+      for _, line in ipairs(breaches_alone(build, result, file)) do
+        told[#told + 1] = line
+      end
+    end
     for _, line in ipairs(overreach(file, result, beside)) do
       told[#told + 1] = line
     end
@@ -1299,16 +1324,8 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
       end
       if not near.broken then
         -- What a run of the tree holds the module to besides: the error-slot discipline, and a project's refusals.
-        local subject = Report.of(build.program, near)
-        if subject ~= nil and SyntaxContracts.applies(near_file) then
-          -- As in a run of the tree, a type error leaves which exemptions the module needs unknown.
-          local read = SyntaxContracts.check(subject, nil, nil, if #near.errors > 0 then near.errors else nil end)
-          for _, line in ipairs(read.unplaced) do
-            told[#told + 1] = { text = line, file = near_file }
-          end
-          for _, line in ipairs(filed(near_file, near, read.problems)) do
-            told[#told + 1] = line
-          end
+        for _, line in ipairs(breaches_alone(build, near, near_file)) do
+          told[#told + 1] = line
         end
         for _, line in ipairs(overreach(near_file, near, beside)) do
           told[#told + 1] = line

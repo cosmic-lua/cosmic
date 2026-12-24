@@ -325,6 +325,7 @@ give values in place of text, and raise where they fail:
   and [`Host.git_commit`]: the repository, read and committed with no git
   program and no hook.
 - [`Host.check`]: checks a file the program wrote, by its type, and
+  lays out a Teal file that passes, as `cosmic fix` does.
   [`Host.test`] runs a cosmic project's tests.
 - [`Host.uses`], [`Host.rename`] and [`Host.unused`]: where a cosmic
   project's names are used, a name changed everywhere, and the functions
