@@ -73,7 +73,7 @@ local record SyntaxCodes
     -- a tuple type, a bare `function` type,
     -- `metamethod`, several supertypes, a type parameter on a function
     -- literal, an attribute that is not `const` or `close`
-    "mut_needs_collection" "string_call" "variadic_type" "optional_type" "tuple_type" "readonly_field"
+    "mut_needs_collection" "string_call" "call_on_new_line" "variadic_type" "optional_type" "tuple_type" "readonly_field"
     "bare_function_type" "metamethod" "several_supers"
     "generic_function_literal" "bad_attribute"
     -- `f<T>(x)`, a call with a type argument; a record type in braces whose key is no name, or names a field twice
@@ -377,6 +377,11 @@ SyntaxCodes.parser = {
     code = "string_call", rule = LEFT_OUT,
     why = "`f 'x'` and `f [[x]]` have no form: a call has parentheses",
     fix = "put the string in parentheses: `<callee>(<string>)`",
+  },
+  {
+    code = "call_on_new_line", rule = LEFT_OUT,
+    why = "after a name, a call or a `)`, Lua reads a `(` on the next line as a call of it, where the line looks like a statement",
+    fix = "for the call, write the `(` on the line where `<value>` ends; for a statement, give the value in the parentheses a name on the line above and begin with the name",
   },
   {
     code = "variadic_type", rule = LEFT_OUT,

@@ -1557,6 +1557,12 @@ local function parse_suffixes(first: integer, e: Ast.Exp, prefix: boolean): Ast.
       e = { kind = "MethodCall", id = 0, first = first, last = S.pos - 1, object = e, name = name, args = args }
     elseif t == "(" then
       if begins_line(S.pos) then
+        if prefix and S.tables == 0 then
+          local callee = quoted_text(first, S.pos - 1)
+          report("call_on_new_line", S.pos, "a `(` that begins a line begins a statement here, and in Lua it calls the value before it, `" ..
+              callee .. "`", "for the call, write the `(` on the line where `" .. callee .. "` ends; for a statement, " ..
+              "give the value in the parentheses a name on the line above and begin with the name")
+        end
         break
       end
       local args = parse_args()

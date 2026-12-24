@@ -1,8 +1,11 @@
 --- Plain Lua means here what it means to Lua. The rule: where Lua runs a program to its end, cosmic refuses the program,
 --- or the program prints what it prints under Lua, or it raises an error. It never runs on with another result.
 ---
+--- The programs are held as the compiler writes them. How `cosmic` runs a file is not: that `print` writes the items of a
+--- table, and that a file's returned `main` is called.
+---
 --- `gives` is what an unpatched Lua 5.5 prints (built from the sources that the vendored Lua is made of, before cosmic's
---- patches), so it is written down here and never taken from a run of cosmic. A change that starts to take a program of
+--- patches), run on the text of the row, so it is written down here and never taken from a run of cosmic. A change that starts to take a program of
 --- `REFUSED` moves its row to `TAKEN`, where the result is compared.
 local Fs = require("cosmic.fs")
 local Programs = require("lang.check_programs")
@@ -131,8 +134,14 @@ print(m // -1)]==], gives = "-9223372036854775808" },
   { lua = [==[print(math.abs(math.mininteger))]==], gives = "-9223372036854775808" },
 }
 
---- The programs of Lua that cosmic refuses, so that none of them runs with another meaning.
+--- The programs of Lua that cosmic refuses, so that none of them runs with another meaning. The code of each is pinned: a
+--- program that is refused for another fault than the one its row is here for shows nothing.
 local REFUSED: {Plain} = {
+  { lua = [==[local g = print
+local pick = coroutine.wrap(function() coroutine.yield(print) end)
+local y = pick
+(g)("hi")
+print(type(y))]==], gives = "hi\nnil", refused = "call_on_new_line" },
   { lua = [==[local n = 3
 print("n=" .. n)]==], gives = "n=3", refused = "concat_type" },
   { lua = [==[local n = 3
