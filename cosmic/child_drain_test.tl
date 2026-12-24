@@ -205,7 +205,7 @@ end
 local function test_a_write_killed_with_nothing_written_leaves_the_stdin_stream()
   local h <close> = start('assert(require("cosmic.clock").sleep(require("cosmic.clock").ms(300))) ' ..
       'local Fs, all = require("cosmic.fs"), "" ' ..
-      'while true do local got = assert(Fs.take(0, 65536)) if got == "" then break end all = all .. got end ' ..
+      'while true do local got = Fs.stdin:read(65536)! if got == false then break end all = all .. got end ' ..
       'assert(all:find("^x+y$"))',
     { timeout_ns = Clock.seconds(20), stdin = "stream" })
   local stdin = assert(h.stdin_stream)
