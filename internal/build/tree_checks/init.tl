@@ -720,7 +720,7 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   for _, line in ipairs(tree_docs.unnamed_types(db, paths)) do
     findings[#findings + 1] = "unnamed types: " .. line
   end
-  -- The docs a tool carries hold none of a test's, so an edit of tests alone moves none of what these read.
+  -- A tool carries no test and no docs of one ([`internal.build.writer`]'s `carried`), so an edit of tests alone moves none of what these read.
   local tests_alone = true
   for path in pairs(paths) do
     if path:match("_test%.tl$") == nil then tests_alone = false end
