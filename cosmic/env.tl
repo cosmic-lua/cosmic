@@ -129,10 +129,6 @@ local record Env
     "TMPDIR"
     --- The time zone.
     "TZ"
-    --- What terminal it is; "dumb" is one with no escapes.
-    "TERM"
-    --- Anything but "" asks for text without color.
-    "NO_COLOR"
   end
 end
 

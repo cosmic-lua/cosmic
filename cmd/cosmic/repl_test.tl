@@ -60,6 +60,13 @@ old()
   same(out, "\"1!\"\n1\n")
 end
 
+--- An entry that names a module nothing required yet may begin with `local` too.
+local function test_an_entry_that_requires_a_module_leaves_the_next_alone()
+  local out, err = talked("local _, _ = Json.encode({ 1 })\n1 + 1\n")
+  same(err, "")
+  same(out, "2\n")
+end
+
 local function test_values_are_shown()
   local out, err = talked([[
 1, "a\nb", nil
