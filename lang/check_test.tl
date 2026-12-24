@@ -216,7 +216,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "return_unexpected", source = "local function f()\n  return 1\nend\n",
-    msg = "this function returns nothing, and this returns 1 value", fix = "declare the return list: `function f(): T`",
+    msg = "this function returns nothing, and this returns 1 value", fix = "declare the return list after the parameters: `): integer`, as in `function(): integer return ... end`",
   },
   {
     code = "return_unexpected", source = "local function f(): never\n  return\nend\n",
@@ -818,6 +818,35 @@ local function test_a_number_as_a_condition_is_told_to_be_removed_or_declared_op
 end
 
 --- The `mut` that makes the elements of a field writable stands before its type, not before its name.
+--- The fix of a value returned with no return list, of an argument that may be nil and of `or` with another type is what to
+--- write, and a program that writes it is taken.
+local function test_a_fix_shows_the_whole_of_what_to_write()
+  local get = "local function get(s: string): (string) | (nil, integer)\n  if s == \"\" then return nil, 1 end\n  return s\nend\n"
+  local calls: {{string}} = {
+    { "return 1, \"x\"", "(integer, string)" }, { "return get(\"a\")", "(string) | (nil, integer)" }, { "return get(\"a\")!", "string" },
+  }
+  for _, case in ipairs(calls) do
+    local body, list = case[1]!, case[2]!
+    local fix = first_error(get .. "print(pcall(function() " .. body .. " end))\n", "return_unexpected").fix
+    assert(has(fix, "as in `function(): " .. list .. " return ... end`"), fix)
+    local taken = Programs.codes(Programs.run(get .. "print(pcall(function(): " .. list .. " " .. body .. " end))\n"))
+    assert(taken == "", taken .. " of " .. list)
+  end
+  local lists = "local lists: mut {string: mut {integer}} = {}\n"
+  local field = first_error(lists .. "table.insert(lists[\"a\"], 1)\n", "overload_none").fix
+  assert(has(field, "argument 1, `lists[\"a\"]`, may be nil") and has(field, "`local v = lists[\"a\"]`, then `if v ~= nil then`"), field)
+  assert(Programs.codes(Programs.run(lists .. "local v = lists[\"a\"]\nif v ~= nil then\n  table.insert(v, 1)\nend\n")) == "")
+  local named = first_error(lists .. "local v = lists[\"a\"]\ntable.insert(v, 1)\n", "overload_none").fix
+  assert(has(named, "test it first (`if v ~= nil then`)"), named)
+  -- An argument of another type is refused for that, nil or not.
+  local other = first_error("local function f(s: string?)\n  table.insert(s, 1)\nend\nprint(f)\n", "overload_none").fix
+  assert(not has(other, "may be nil"), other)
+  local mixed = "local record Null end\nlocal NULL: Null = {}\nlocal function f(s: string?): string | Null\n  return "
+  local either = first_error(mixed .. "s or NULL\nend\nprint(f)\n", "or_mix").fix
+  assert(has(either, "`if s ~= nil then s else NULL end`"), either)
+  assert(Programs.codes(Programs.run(mixed .. "if s ~= nil then s else NULL end\nend\nprint(f)\n")) == "")
+end
+
 local function test_a_view_held_by_a_field_is_told_the_whole_declaration_of_the_field()
   local function fix(fields: string, body: string, code: Codes.Code): string
     return first_error("local record Room\n  " .. fields .. "\nend\nlocal function f(r: Room)\n  " .. body .. "\nend\n", code).fix

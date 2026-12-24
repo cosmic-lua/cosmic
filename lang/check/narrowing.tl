@@ -441,18 +441,18 @@ function Narrowing.compare_edges(ctx: Ctx, f: Flow.State, node: Ast.Binary): Flo
   return no, yes
 end
 
---- The key of the fact that the local `id` is tied to the others of its statement: rooted in the local, so that an
---- assignment to it, a new declaration of it, or a function made before an assignment to it takes the fact away, and a join
---- keeps it only where both paths have it.
-function Narrowing.tie_key(ctx: Ctx, id: integer): string
-  return id_key(ctx, id) .. ".#tie"
+--- The key of the fact that the local `id` is tied to the others of `tie`: rooted in the local, so that an assignment to it,
+--- a new declaration of it, or a function made before an assignment to it takes the fact away, and a join keeps it only
+--- where both paths have it.
+function Narrowing.tie_key(ctx: Ctx, tie: Context.Tie, id: integer): string
+  return id_key(ctx, id) .. ".#tie" .. tie.mark
 end
 local tie_key = Narrowing.tie_key
 
 --- The key of the fact that a test showed the call of `tie` did not return its list `n`: rooted in the first local, as its tie
 --- is.
 local function left_out(ctx: Ctx, tie: Context.Tie, n: integer): string
-  return tie_key(ctx, (assert(tie.ids[1], "a tie has locals"))) .. "." .. tostring(n)
+  return tie_key(ctx, tie, (assert(tie.ids[1], "a tie has locals"))) .. "." .. tostring(n)
 end
 
 --- What a test asks of a local of a tie: whether it is true (`if v`), nil (`v == nil`), or the `true` or `false` it is
@@ -511,18 +511,26 @@ end
 
 --- The states `yes` and `no` a test of `e` leaves, with what the test says of the locals `e` is tied to: on each edge,
 --- the call returned one of the lists whose value for `e` may take that edge. They stay as they are where `e` is no local
---- of a tie, or where one of the locals has been assigned since the statement. `f` is the state the test is made in.
+--- of a tie, or where one of the locals has been assigned alone since the statement. `f` is the state the test is made in.
 function Narrowing.tie_edges(ctx: Ctx, f: Flow.State, e: Ast.Node, asked: Asked, yes: Flow.State,
                              no: Flow.State): Flow.State, Flow.State
   local at = peel(e)
   local id = if at.kind == "Name" then at.binding else nil end
-  local tie = if id ~= nil then ctx.ties[id] else nil end
+  local tie: Context.Tie? = nil
+  local ties = if id ~= nil then ctx.ties[id] else nil end
+  if id ~= nil and ties ~= nil then
+    for _, made in ipairs(ties) do
+      if Flow.fact(f, tie_key(ctx, made, id)) ~= nil then
+        tie = made
+      end
+    end
+  end
   if id == nil or tie == nil or place_of(ctx, f, at) == nil then
     return yes, no
   end
   local position = 0
   for i, other in ipairs(tie.ids) do
-    if Flow.fact(f, tie_key(ctx, other)) == nil or ctx.unfixed_now[other] == true then
+    if Flow.fact(f, tie_key(ctx, tie, other)) == nil or ctx.unfixed_now[other] == true then
       return yes, no
     end
     if other == id then

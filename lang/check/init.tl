@@ -51,8 +51,8 @@
 --- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). `if` and `match` meet
 --- the ends of their arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
 --- a function declared `(T) | (nil, E)`) are tied, and a test of one (`ok`, `not ok`, `ok == true`, `ok == nil`) narrows the
---- others to the lists it leaves until a local of the statement is assigned ([`Context.Tie`]); a loop is walked to a fixed point, its head
---- being where the entry and the back edge meet.
+--- others to the lists it leaves until one of them is assigned alone ([`Context.Tie`]); a loop is walked to a fixed point, its
+--- head being where the entry and the back edge meet.
 --- An assignment drops the fact of the local and of the paths from it, then narrows the local to the view of the value's
 --- type where that is below the declared type (an initializer likewise). A function
 --- starts from the facts of the code around it except those of a local assigned after the function is made
@@ -134,6 +134,7 @@ local type Pending = Writes.Pending
 local type Prepared = Calls.Prepared
 local UNDECLARED_CALL_FIX = Operands.UNDECLARED_CALL_FIX
 local UNDECLARED_RETURN_FIX = Operands.UNDECLARED_RETURN_FIX
+local lists_text = Functions.lists_text
 local type Values = ValueLists.Values
 local assign_fix = Functions.assign_fix
 local boolean_literal = ValueLists.boolean_literal
@@ -726,12 +727,13 @@ end
 --- reported again where the store is checked, so it is dropped, unless the key itself filled or refused an unfilled
 --- local, which is not asked again.
 local function quiet_key(ctx: Ctx, key: Ast.Exp): Type
-  local mark, held = #ctx.errors, ctx.unfilled_n
+  local mark, held, body_errors = #ctx.errors, ctx.unfilled_n, ctx.body_errors
   local k = ctx.walk.expr(ctx, key, nil)
   if ctx.unfilled_n == held then
     while #ctx.errors > mark do
       table.remove(ctx.errors)
     end
+    ctx.body_errors = body_errors
   end
   return k
 end
@@ -1233,16 +1235,13 @@ local function same_lists(a: {Alt}, b: {Alt}): boolean
   return true
 end
 
---- Ties the locals of `s` when they take all the values of one call that returns one of several lists (`local ok, r =
---- pcall(f)`): a test of one local leaves the others what the lists it does not rule out give them, until any of the locals is
---- assigned ([`Narrowing.tie_edges`]). The tie is a fact of each local, so it ends wherever a fact of a local ends. A
---- local that a function assigns is no place, and ties nothing.
-local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
-  local alts = vals.lists
-  if alts == nil or #alts < 2 or #s.values ~= 1 or #s.bindings < 2 or #ctx.errors ~= errors then
-    return
-  end
-  local call = peel(s.values[1])
+--- Ties the locals `ids`, which take all the values `vals` of one call `value` that returns one of several lists (`local ok,
+--- r = pcall(f)`): a test of one local leaves the others what the lists it does not rule out give them, until one of the
+--- locals is assigned alone ([`Narrowing.tie_edges`]). The tie is a fact of each local, so it ends wherever a fact of a local
+--- ends. Two calls that give the same locals the same lists make the same tie, which so stands after both branches of an
+--- `if`. A local that a function assigns is no place, and ties nothing.
+local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
+  local call = peel(value)
   -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
   -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
   -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
@@ -1256,22 +1255,67 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
       end
     end
   end
-  for _, b in ipairs(s.bindings) do
-    local v = ctx.scoped.vars[b.id]
+  for _, id in ipairs(ids) do
+    local v = ctx.scoped.vars[id]
     if v == nil or v.closure_assigned or PLACE_KINDS[v.kind] ~= true then
       return
     end
   end
-  local ids: mut {integer} = {}
-  for i, b in ipairs(s.bindings) do
-    ids[i] = b.id
+  local first = assert(ids[1], "a tie has locals")
+  local tie: Tie? = nil
+  for _, made in ipairs(ctx.ties[first] or {}) do
+    if table.concat(made.ids, " ") == table.concat(ids, " ") and same_lists(made.lists, alts) then
+      tie = made
+    end
   end
-  local last = ctx.ties[ids[1]!]
-  local tie: Tie = if last ~= nil and same_lists(last.lists, alts) then last else { ids = ids, lists = alts } end
+  if tie == nil then
+    tie = { mark = tostring(first) .. "_" .. tostring(#(ctx.ties[first] or {})), ids = ids, lists = alts }
+    for _, id in ipairs(ids) do
+      local made = ctx.ties[id] or {}
+      made[#made + 1] = tie
+      ctx.ties[id] = made
+    end
+  end
   for _, id in ipairs(ids) do
-    ctx.ties[id] = tie
-    ctx.flow = Flow.narrow(ctx.flow, tie_key(ctx, id), ctx.store.boolean, ctx.store.integer)
+    ctx.flow = Flow.narrow(ctx.flow, tie_key(ctx, tie, id), ctx.store.boolean, ctx.store.integer)
   end
+end
+
+--- How many errors are reported that may say a type is not what the program meant: those in the body of a function leave its
+--- type as it is written.
+local function untrusted(ctx: Ctx): integer
+  return #ctx.errors - ctx.body_errors
+end
+
+--- Ties the locals the assignment `s` gives the values `vals` of one call ([`tie_locals`]). Each keeps the type it is
+--- declared with, so a list gives it no `mut` that its type does not have.
+local function tie_assigned(ctx: Ctx, s: Ast.Assign, vals: Values)
+  local alts, value = vals.lists, s.values[1]
+  if alts == nil or #alts < 2 or value == nil or #s.values ~= 1 or #s.targets < 2 then
+    return
+  end
+  local ids: mut {integer} = {}
+  local given: mut {integer: boolean} = {}
+  for _, target in ipairs(s.targets) do
+    local id = if target.kind == "Name" then target.binding else nil end
+    if id == nil or given[id] == true then
+      return
+    end
+    given[id] = true
+    ids[#ids + 1] = id
+  end
+  local lists: mut {Alt} = {}
+  for _, alt in ipairs(alts) do
+    local items: mut {Type} = {}
+    for i, item in ipairs(alt.items) do
+      local id = ids[i]
+      local declared = if id ~= nil then ctx.vars[id] else nil end
+      local seen = view(ctx.store, item)
+      items[i] = if declared ~= nil and below(ctx, seen, declared) then seen else item end
+    end
+    lists[#lists + 1] = { items = items, tail = if alt.tail ~= nil then view(ctx.store, alt.tail) else nil end }
+  end
+  tie_locals(ctx, ids, value, lists)
 end
 
 --- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
@@ -1378,7 +1422,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       return
     end
   end
-  local reported = #ctx.errors
+  local reported = untrusted(ctx)
   local vals = values_of(ctx, s.values, wants, nil)
   local counted = check_counts(ctx, s, n, vals, s.values, "name")
   check_dropped(ctx, s, n, vals.lists, s.values)
@@ -1451,8 +1495,14 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       Tests.closes(ctx)
     end
   end
-  if counted and next(wants) == nil then
-    tie_locals(ctx, s, vals, reported)
+  local alts, only = vals.lists, s.values[1]
+  if counted and next(wants) == nil and alts ~= nil and #alts > 1 and only ~= nil and #s.values == 1 and #s.bindings > 1 and
+      untrusted(ctx) == reported then
+    local ids: mut {integer} = {}
+    for i, b in ipairs(s.bindings) do
+      ids[i] = b.id
+    end
+    tie_locals(ctx, ids, only, alts)
   end
   local_boundaries(ctx, s, wants)
 end
@@ -1931,6 +1981,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       end
     end
   end
+  local reported = untrusted(ctx)
   local vals = check_assignment(ctx, s)
   check_dropped(ctx, s, #s.targets, if vals ~= nil then vals.lists else nil end, s.values)
   given_by(ctx, s)
@@ -1963,6 +2014,9 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       end
     end
   end
+  if vals ~= nil and untrusted(ctx) == reported then
+    tie_assigned(ctx, s, vals)
+  end
 end
 
 --- Whether `list` fits the return list `alt`: the same number of values, or more with a tail, each below its item.
@@ -1994,6 +2048,31 @@ local function list_fits(ctx: Ctx, types: {Type}, tail: Type?, alt: Alt): boolea
     end
   end
   return true
+end
+
+--- Reports that `s` returns a value from a function that returns nothing, with the return list that takes its values
+--- `vals`, `lists` where they are one of several lists.
+local function report_returned(ctx: Ctx, s: Ast.Return, vals: Values, lists: {Alt})
+  local frame = ctx.frames[#ctx.frames]!
+  local fix = "remove the value"
+  if not frame.declared then
+    frame.unsure = true
+    local known = true
+    for _, list in ipairs(lists) do
+      for _, item in ipairs(list.items) do
+        known = known and item.tag ~= "invalid"
+      end
+    end
+    local text = if #lists == 1 and #lists[1]!.items == 1 and lists[1]!.tail == nil then show(ctx, lists[1]!.items[1]!) else
+      lists_text(ctx, lists) end
+    fix = if known then "declare the return list after the parameters: `): " .. text .. "`, as in `function(): " .. text ..
+        " return ... end`" else UNDECLARED_RETURN_FIX end
+    if returns_call(s) then
+      fix = fix .. UNDECLARED_CALL_FIX
+    end
+  end
+  local count = if #lists > 1 then "one of " .. tostring(#lists) .. " lists of values" else plural(#vals.types, "value") end
+  report(ctx, "return_unexpected", s, "this function returns nothing, and this returns " .. count, fix)
 end
 
 --- Lists the values of the `return` `s` a checked run checks ([`Check.Boundary`]), each against `wants`, what its position
@@ -2103,6 +2182,18 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   local last = s.values[n]
   local several = vals.lists
   if several ~= nil then
+    if not frame.declared and #alts == 1 and #alts[1]!.items == 0 and alts[1]!.tail == nil then
+      local lists: mut {Alt} = {}
+      for _, got in ipairs(several) do
+        local items: mut {Type} = { table.unpack(vals.types) }
+        for _, item in ipairs(got.items) do
+          items[#items + 1] = item
+        end
+        lists[#lists + 1] = { items = items, tail = got.tail }
+      end
+      report_returned(ctx, s, vals, lists)
+      return
+    end
     for _, got in ipairs(several) do
       -- The values before the last one stand ahead of each of its lists.
       local items: mut {Type} = {}
@@ -2127,8 +2218,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     local alt = alts[1]
     if #alt.items == 0 and alt.tail == nil then
       if #vals.types > 0 or vals.tail ~= nil then
-        report(ctx, "return_unexpected", s, "this function returns nothing, and this returns " .. plural(#vals.types, "value"),
-          if frame.declared then "remove the value" elseif returns_call(s) then UNDECLARED_CALL_FIX else UNDECLARED_RETURN_FIX end)
+        report_returned(ctx, s, vals, { { items = vals.types, tail = vals.tail } })
       end
       return
     end
@@ -3120,7 +3210,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     walk = { expr = expr, lists_of = lists_of, leaf = leaf, evaluate = evaluate, edges = edges, block = block, stats = stats,
       stat = stat },
     program = program, store = store, judge = program.judge, input = input, lowered = lowered, scoped = input.scoped,
-    tokens = input.chunk.tokens, filename = input.filename, errors = {}, vars = {}, frames = {}, binders = {},
+    tokens = input.chunk.tokens, filename = input.filename, errors = {}, body_errors = 0, vars = {}, frames = {}, binders = {},
     bounds = {}, fn_names = Naming.declared(program, input.module), lenient = 0, no_drop = false, members = {}, value_members = {}, pending = {}, within = 0, probes = {}, condition_logic = {},
     load = LoadOrder.new(0, function(_decl: Decl, _name: string): boolean
       return false
@@ -3238,7 +3328,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end
   end
   ctx.frames[1] = {
-    alts = {}, rest = store.string, chunk = true, declared = false, owner = "", narrows = nil, narrowed_id = 0, narrowed_name = "",
+    alts = {}, rest = store.string, chunk = true, declared = false, owner = "", narrows = nil, narrowed_id = 0, narrowed_name = "", unsure = false,
     narrowed_type = nil,
   }
   block(ctx, input.chunk.body)

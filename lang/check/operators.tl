@@ -327,8 +327,8 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
   if both == nil then
     report(ctx, "or_mix", node, subject(ctx, node.left) .. " is " .. tq(ctx, left) .. " and " .. subject(ctx, node.right) ..
         " is " .. tq(ctx, right) .. ", which have no common type for the default",
-      "give a default of " .. tq(ctx, kept) .. ", or write the test: `if " .. text_of(ctx, node.left) .. " == nil then " ..
-        "... end`", { show(ctx, left), show(ctx, right) })
+      "give a default of " .. tq(ctx, kept) .. ", or, where either may stand, write the test: `if " .. text_of(ctx, node.left) ..
+        " ~= nil then " .. text_of(ctx, node.left) .. " else " .. text_of(ctx, node.right) .. " end`", { show(ctx, left), show(ctx, right) })
     ctx.refused_logic[node.id] = true
     return Context.kept(ctx, node, store:union({ kept, right }))
   end

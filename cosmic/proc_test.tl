@@ -21,10 +21,10 @@ local function test_find_searches_a_path_as_a_shell_does(dir: string)
   local found, trouble = Proc.find("tool", path)
   assert(found == dir .. "/b/tool" and trouble == nil, tostring(found))
   found, trouble = Proc.find("tool", dir .. "/a")
-  assert(found == nil and trouble ~= nil and trouble.errno == sys.EACCES and trouble.path == dir .. "/a/tool",
+  assert(found == nil and trouble.errno == sys.EACCES and trouble.path == dir .. "/a/tool",
     tostring(trouble))
   found, trouble = Proc.find("tool", dir .. "/d:" .. dir .. "/nowhere")
-  assert(found == nil and trouble ~= nil and trouble.errno == sys.ENOENT and tostring(trouble) ==
+  assert(found == nil and trouble.errno == sys.ENOENT and tostring(trouble) ==
       "tool: No such file or directory", tostring(trouble))
   found, trouble = Proc.find("./anything", "")
   assert(found == "./anything" and trouble == nil)
