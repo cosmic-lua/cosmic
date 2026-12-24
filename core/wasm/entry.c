@@ -173,7 +173,7 @@ int main (int argc, char **argv) {
    * over its own environment may name a directory the program has not: it
    * then works in "/", as without a name. */
   const char *here = getenv("PWD");
-  if (here != NULL && chdir(here) != 0) errno = 0;
+  if (here != NULL) (void)chdir(here);
   cosmic_store_install(running.L, running.db, NULL);
   if (!hosted) return finish(cosmic_run_main(running.L, argc, argv));
   if (!cosmic_prepare_main(running.L, argc, argv)) return finish(cosmic_main_status());
