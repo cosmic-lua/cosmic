@@ -528,6 +528,13 @@ local function planted_file(r: Run, got: Flags.Parsed, here: string): string
   return ""
 end
 
+--- What the environment names and the tools of `got` are not given, a line each ([`Policy.left_out`]).
+local function left_out(r: Run, got: Flags.Parsed): {string}
+  local config, _ = config_of(r, got, cwd(r))
+  -- A config that is refused is told of where the policy is made.
+  return if config ~= nil then Policy.left_out(cwd(r), config) else {} end
+end
+
 -- What each unit of --budget's time is, in seconds.
 local SECONDS_OF <const>: {string: number} = { [""] = 1, s = 1, m = 60, h = 3600 }
 
@@ -1488,6 +1495,9 @@ local function policy(r: Run, got: Flags.Parsed): integer
   for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do
     lines[#lines + 1] = line
   end
+  for _, line in ipairs(left_out(r, got)) do
+    lines[#lines + 1] = line
+  end
   return printed(r, table.concat(lines, "\n"))
 end
 
@@ -2035,6 +2045,12 @@ local function run_read(read: verb_spec.Read, io?: verb.Io): integer
   if planted ~= "" then
     complain(sub .. ": " .. planted)
     return bare.refused
+  end
+  -- A session held already was told as it started, and `policy` lists them.
+  if SESSIONS[sub] == true and to.env("COSMIC_AGENT_HELD") ~= "1" then
+    for _, line in ipairs(left_out(r, parsed)) do
+      complain(line)
+    end
   end
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then

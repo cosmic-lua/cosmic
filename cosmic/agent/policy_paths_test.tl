@@ -374,6 +374,18 @@ local function test_a_path_entry_or_cert_through_a_link_out_of_the_tree_is_left_
     assert(not allows(of(dir .. "/tools:" .. dir .. "/venv/bin"), away .. "/f", "r"), mode)
     assert(allows(of(own), away .. "/f", "r"), mode)
     assert(not allows(of("", dir .. "/ca.pem"), away .. "/f", "r"), mode)
+    -- Each is told of once, and one that is granted, or not there, is not.
+    local told = Policy.left_out(dir, { mode = mode, network = false, grants = {}, cert_file = dir .. "/ca.pem",
+      path = table.concat({ dir .. "/tools", dir .. "/venv/bin", dir .. "/tools", dir .. "/gone" }, ":") })
+    assert(#told == 2 and told[1]!:find("PATH's " .. dir .. "/tools is left out: reached through the link", 1, true) == 1 and
+        told[2]!:find("SSL_CERT_FILE " .. dir .. "/ca.pem is left out: ", 1, true) == 1, table.concat(told, "\n"))
+    assert(#Policy.left_out(dir, { mode = mode, network = false, path = dir .. "/tools",
+      grants = { { path = away, letters = "rx" } } }) == 0, "one that a grant holds")
+    assert(#Policy.left_out(dir, { mode = mode, network = false, path = dir .. "/tools",
+      grants = { { path = away, letters = "r" } } }) == 1, "one that a grant only reads")
+    for _, path in ipairs({ dir .. "/tools:" .. own, own .. ":" .. dir .. "/tools" }) do
+      assert(#Policy.left_out(dir, { mode = mode, network = false, grants = {}, path = path }) == 0, path)
+    end
     assert(allows(of("", away .. "/f"), away .. "/f", "r"), mode)
   end
 end

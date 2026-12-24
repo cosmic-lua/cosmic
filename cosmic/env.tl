@@ -12,6 +12,8 @@ local record Env
     "COSMIC_AUTO_BOOT"
     --- "1" has a boot write no tool from a tree with any refused file, a test's among them, as CI does.
     "COSMIC_BOOT_WHOLE"
+    --- The files a `cosmic fix` that started a boot names, a line each, whose refused ones the boot rewrites.
+    "COSMIC_BOOT_MENDS"
     --- The path of the session file a replaced `cosmic lsp` hands its successor.
     "COSMIC_LSP_HANDOFF"
     --- The process id of a `cosmic lsp` that listened and was replaced, whose place its successor takes, and the files it
