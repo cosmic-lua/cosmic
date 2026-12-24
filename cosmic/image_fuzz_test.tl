@@ -138,6 +138,14 @@ local function fuzz_reading_any_image_is_total(): Fuzz.Target
         if again.rgba ~= image.rgba or again.width ~= image.width then
           return false, "written and read, it is another image"
         end
+        local small = assert(Image.resize(image, (#input * 7) % 40 + 1, (#input * 5) % 40 + 1))
+        if #small.rgba ~= small.width * small.height * 4 then
+          return false, "resized, it is not of its size"
+        end
+        local photo = assert(Image.decode(assert(Image.encode(small, { format = "jpeg", quality = #input % 100 + 1 }))))
+        if photo.width ~= small.width or photo.height ~= small.height then
+          return false, "as a JPEG, it has another size"
+        end
       end
       -- The same bytes give the same pixels: none is left from the heap.
       return assert(Image.decode(input)).rgba == image.rgba, "a second reading gave other pixels"
