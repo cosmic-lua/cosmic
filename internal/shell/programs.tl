@@ -50,6 +50,11 @@ function Programs.in_page(): boolean
   return in_page
 end
 
+--- Whether the page has a program `name`.
+function Programs.served(name: string): boolean
+  return in_page and String.contains(" " .. (Env.get("COSMIC_SHELL_PAGE") or "") .. " ", " " .. name .. " ")
+end
+
 --- Copies what `read` gives to `open` until its end.
 local function pump(read: function(): (string | false) | (nil, Failure), open: Flow.Open?, close: function())
   -- A program whose reader has gone is told so by its own next write.
@@ -138,8 +143,7 @@ local started = 0
 
 local function start_in_page(launch: Shells.Launch): integer?
   local name = launch.argv[1] or ""
-  local served = " " .. (Env.get("COSMIC_SHELL_PAGE") or "") .. " "
-  if not String.contains(served, " " .. name .. " ") then return nil end
+  if not Programs.served(name) then return nil end
   started = started + 1
   local id = tostring(started)
   local env: mut {string: Json.Value} = {}
@@ -314,9 +318,8 @@ end
 --- Where the program `name` is, or nil.
 function Programs.find(name: string, path: string): string?
   if in_page then
-    local served = " " .. (Env.get("COSMIC_SHELL_PAGE") or "") .. " "
     if STANDS_IN[name] == true then return "cosmic " .. name end
-    return if String.contains(served, " " .. name .. " ") then name else nil end
+    return if Programs.served(name) then name else nil end
   end
   if name == "cosmic" then
     local own, _ = Proc.executable()
