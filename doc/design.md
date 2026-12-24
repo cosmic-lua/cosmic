@@ -405,6 +405,8 @@ exists.
   says how the text after a tag is read. its limit is on work, not on
   size or depth: those steps can take time that grows with the square
   of the text, and a real page takes under one step a byte.
+  [`cosmic.html.markdown`] writes that tree as Markdown, in Teal: it
+  reads no bytes of the page's own syntax, and it escapes every word.
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -674,7 +676,7 @@ input to the build, never to the runtime. one database holds:
   so a checker building another tree against this binary can type
   what it requires. Two rows are no module: `lang.prelude` and
   `lang.stdlib`. they are the text of [`lang/prelude.d.tl`] and of
-  [`lang/stdlib.d.tl`], the globals the new checker types a project
+  [`lang/stdlib.d.tl`], the globals the checker types a project
   against ([`internal/build/checker_declarations.tl`]).
 - **catalog**: the errors a program can meet. there is one row per
   literal `return nil, ...` or `return false, ...` message under a
@@ -2243,6 +2245,7 @@ with the status `proposed`.
 [`cosmic.errno`]: ../cosmic/errno.tl
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
+[`cosmic.html.markdown`]: ../cosmic/html/markdown.tl
 [`cosmic.html.tree`]: ../cosmic/html/tree.tl
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.h1`]: ../cosmic/http/h1.tl

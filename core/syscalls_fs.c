@@ -58,6 +58,7 @@
 #include "process.h"
 #include "portable.h"
 #include "retry.h"
+#include "sqlite.h"
 #include "store.h"
 #include "syscalls.h"
 
@@ -448,6 +449,62 @@ static int truncate_opened (int fd, int flags) {
 }
 #endif
 
+/* The last held file opened to be read, and how often descriptors had been
+ * shared then ([`cosmic_files_shared`]). One is enough: a whole read opens
+ * and closes with no other between. */
+static struct {
+  int fd;
+  unsigned shares;
+} read_of_held = { -1, 0 };
+static unsigned shares;
+
+void cosmic_files_shared (void) {
+  shares++;
+}
+
+int cosmic_close_file (int fd) {
+  bool again = fd == read_of_held.fd && shares == read_of_held.shares;
+  if (fd == read_of_held.fd) read_of_held.fd = -1;
+  if (!cosmic_unix_holds(NULL)) return close(fd);
+#if defined(__linux__)
+  /* The close of an O_PATH descriptor ends no lock. */
+  int flags = fcntl(fd, F_GETFL);
+  if (flags >= 0 && (flags & O_PATH) != 0) return close(fd);
+#endif
+  int kept = cosmic_unix_keep_fd(fd, again);
+  if (kept == 0) return close(fd);
+  if (kept < 0) {
+    errno = EBADF;
+    return -1;
+  }
+  return 0;
+}
+
+/* An open of `path` from `dir` that only reads a file this process holds an
+ * SQLite lock on: a descriptor kept from an earlier read of it, at its
+ * start, or -1 where there is none. */
+static int read_held_again (int dir, const char *path, int flags) {
+  int plain = flags & ~(O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+  struct stat st;
+  if (plain != O_RDONLY || !cosmic_unix_holds(NULL) ||
+      fstatat(dir, path, &st, (flags & O_NOFOLLOW) != 0 ? AT_SYMLINK_NOFOLLOW : 0) != 0)
+    return -1;
+  int fd = cosmic_unix_take_fd(&st);
+  if (fd >= 0) (void)lseek(fd, 0, SEEK_SET);
+  return fd;
+}
+
+/* Notes `fd`, just opened with `flags`, where it is a read of a held file. */
+static void note_opened (int fd, int flags) {
+  int plain = flags & ~(O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+  struct stat st;
+  if (fd == read_of_held.fd) read_of_held.fd = -1;
+  if (plain == O_RDONLY && cosmic_unix_holds(NULL) && fstat(fd, &st) == 0 && cosmic_unix_holds(&st)) {
+    read_of_held.fd = fd;
+    read_of_held.shares = shares;
+  }
+}
+
 #if defined(__linux__)
 /* `open` where an artifact is retained and /proc is mounted: the path is
  * resolved by the kernel once, and only a file that is not the artifact
@@ -473,9 +530,10 @@ static int open_resolved_once (lua_State *L, const char *path, int flags, int mo
   if ((uint64_t)st.st_dev != artifact->device || (uint64_t)st.st_ino != artifact->inode) {
     int refused = truncating ? truncate_opened(fd, flags) : 0;
     if (refused != 0) {
-      close(fd);
+      cosmic_close_file(fd);
       return cosmic_fail(L, refused);
     }
+    note_opened(fd, flags);
     lua_pushinteger(L, fd);
     return 1;
   }
@@ -499,9 +557,10 @@ static int open_resolved_once (lua_State *L, const char *path, int flags, int mo
   if (fd < 0) return cosmic_fail(L, number);
   refused = truncating ? truncate_opened(fd, flags) : 0;
   if (refused != 0) {
-    close(fd);
+    cosmic_close_file(fd);
     return cosmic_fail(L, refused);
   }
+  note_opened(fd, flags);
   lua_pushinteger(L, fd);
   return 1;
 }
@@ -514,6 +573,12 @@ COSMIC_SYSCALL(open, 3) {
   int mode = cosmic_optint(L, 3, 0644);
   const struct cosmic_artifact *artifact = cosmic_store_artifact(L);
   bool follow = (flags & O_NOFOLLOW) == 0;
+  int again = read_held_again(AT_FDCWD, path, flags);
+  if (again >= 0) {
+    note_opened(again, flags);
+    lua_pushinteger(L, again);
+    return 1;
+  }
 #if defined(__linux__)
   if (artifact != NULL && access("/proc/self/fd", F_OK) == 0) {
     return open_resolved_once(L, path, flags, mode, follow, artifact);
@@ -546,10 +611,11 @@ COSMIC_SYSCALL(open, 3) {
     if (refused == 0 && truncating) refused = truncate_opened(fd, flags);
 #endif
     if (refused != 0) {
-      close(fd);
+      cosmic_close_file(fd);
       return cosmic_fail(L, refused);
     }
   }
+  note_opened(fd, flags);
   lua_pushinteger(L, fd);
   return 1;
 }
@@ -609,7 +675,7 @@ COSMIC_SYSCALL(close, 1) {
   int fd = cosmic_checkfd(L, 1);
   /* Closed even where close fails, as Linux closes it on EINTR. */
   cosmic_fd_closed(fd);
-  if (close(fd) != 0) {
+  if (cosmic_close_file(fd) != 0) {
     return cosmic_fail_effect(L, errno);
   }
   return cosmic_ok(L);
@@ -1170,7 +1236,12 @@ COSMIC_SYSCALL(openat, 4) {
    * ([`artifact_through_descriptor`]). Asked before the open, since
    * asking may raise. */
   const struct cosmic_artifact *artifact = cosmic_store_artifact(L);
-  int fd;
+  int fd = read_held_again(dir, name, flags | O_NOFOLLOW);
+  if (fd >= 0) {
+    note_opened(fd, flags);
+    lua_pushinteger(L, fd);
+    return 1;
+  }
   COSMIC_RETRY(fd, openat(dir, name, flags | O_NOFOLLOW | O_CLOEXEC, (mode_t)mode));
   if (fd < 0) return cosmic_fail(L, errno);
   if (artifact != NULL) {
@@ -1184,6 +1255,7 @@ COSMIC_SYSCALL(openat, 4) {
       return cosmic_fail(L, refused);
     }
   }
+  note_opened(fd, flags);
   lua_pushinteger(L, fd);
   return 1;
 }

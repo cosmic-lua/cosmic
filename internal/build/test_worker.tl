@@ -138,7 +138,7 @@ local record worker
   --- or the write for a return value and a field. The same boundary, place
   --- and kinds again count up `count`.
   ---
-  --- A "fact" is the exception: a read whose type the new checker narrowed
+  --- A "fact" is the exception: a read whose type the checker narrowed
   --- ([`lang.fact_wraps`]), of a value the conclusion is false of. `at` is
   --- the read (`file:line:column`), `target` the place as written, `declared`
   --- what the checker proved ("not nil", "one of a|b") and `actual` what the
@@ -917,7 +917,7 @@ local function fact_broken(at: string, name: string, declared: string, actual: s
   lua_error("fact violated at " .. at .. ": " .. name .. " is " .. actual .. ", the checker proved " .. declared, 0)
 end
 
--- The hook the code of the new checker calls at each read of a place whose
+-- The hook the code of the checker calls at each read of a place whose
 -- type a test narrowed: `__fact(v, taken, place, strings, classes, tag, tags,
 -- at)` ([`lang.fact_wraps`]). It returns `v`, or records the violation and
 -- raises as the fork's "n" check does, since the checker's own conclusion
@@ -1013,7 +1013,7 @@ end
 --- Defines the global `__cosmic_tc` the Lua of a checked run calls, with what the tests ahead of its call read
 --- ([`lang.boundary_checks`]): `__cosmic_ty` and `__cosmic_mt` (`type` and `math.type`, as the module took them) and
 --- `__cosmic_cl` (the names of the classes). `__cosmic_tc` is defined last, since the tests run only where it is. The hook
---- records what [`worker.violations`] returns, and `__fact`, which the Lua the new checker's code generator writes calls at
+--- records what [`worker.violations`] returns, and `__fact`, which the Lua the checker's code generator writes calls at
 --- a read it narrowed ([`lang.fact_wraps`]) and which records a violation of kind "fact" (the place of the read, the
 --- place as written, what the checker proved and what the value was) before it fails the read. Install them before a
 --- test's module loads: the boundaries its load crosses are checked too.

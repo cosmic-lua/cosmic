@@ -53,6 +53,7 @@ local ControlMap = require("cosmic.tailnet.control_map")
 local Exchange = require("cosmic.tailnet.exchange")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
+local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Message = require("cosmic.http.message")
@@ -303,8 +304,7 @@ local function target(url: string, fallback?: boolean): (Target) | (nil, Failure
   end
   local host = parts.host
   local port = parts.port
-  local name = Exchange.bracketed(host)
-  local named = if port ~= nil then name .. ":" .. tostring(port) else name end
+  local named = Ip.authority(host, port)
   if parts.scheme == "https" then
     if port ~= nil then
       return { host = host, authority = named, attempts = { { scheme = "https", port = port } } }

@@ -25,7 +25,7 @@ local record FixRead
   written_candidates_of: function(source: string, file: string): {near.Candidate}?
 
   --- What a run keeps of `file`'s parse: what its links read (`facts`), what the notes compare (`ready`), and, with
-  --- `whole` (a run whose tree checks read every file), what those checks keep of the parse. `chunk` is the new checker's
+  --- `whole` (a run whose tree checks read every file), what those checks keep of the parse. `chunk` is the checker's
   --- tree of `source`, as written.
   off: function(file: string, chunk: Ast.Chunk, source: string, facts: mut {string: Links.Facts},
     ready: mut {string: {near.Candidate}}, whole: boolean): ReadMemo.Read

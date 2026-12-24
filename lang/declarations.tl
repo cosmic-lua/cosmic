@@ -1,4 +1,4 @@
---- The lowering of the new checker's declarations and annotations:
+--- The lowering of the checker's declarations and annotations:
 --- every type declaration of a module (record, class, interface, enum, userdata and alias) and every
 --- type written in it (`local x: T`, a parameter, a return, an `is` test, a field) becomes a type of a
 --- [`lang.types`] store, once [`lang.scopes`] has resolved the names.
@@ -335,7 +335,7 @@ local record Declarations
     --- The functions its `function R.m(...)` statements gave a declaration, by name: members of the declaration used
     --- as a value (`R.m(...)`), the table of its functions, and of no instance of it ([`Types.Named`]'s `value`).
     --
-    -- TODO: write the statics into the row of the declaration, once the rows of the new checker are written: a
+    -- TODO: write the statics into the row of the declaration, once the rows of the checker are written: a
     -- module that imports it reads them from the program until then.
     statics: mut {Decl: {string: Types.Field}}
     --- The fields of a record of a module in the new grammar that are never nil and that no statement of the module gives
@@ -390,6 +390,9 @@ local record Declarations
 
   --- The names of the type parameters of `list`.
   parameter_names: function(list: {Ast.TypeParam}): {string}
+  --- Whether the lists `a` and `b` are told apart at a position: it is `true` in one and `false` in the other, or `nil` in
+  --- one and a value that is never nil, as `present` says, in the other.
+  told_apart: function(a: Types.Alt, b: Types.Alt, present: function(Type): boolean): boolean
 
   --- The fields `decl` has from the interfaces it lists and leaves out ([`Declarations.inherited`]).
   inherited: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
@@ -575,7 +578,7 @@ Declarations.catalog = {
   {
     code = "optional_metamethod", rule = "an optional field is a plain value",
     why = "Lua reads a metamethod from the table that has it, so a field named for one that may be nil is a function " ..
-      "that may be missing where Lua calls it, and the fork refused it (\"a metamethod cannot be optional\")",
+      "that may be missing where Lua calls it",
     fix = "make <field> a field the literal always gives, or rename it: a name that begins with two underscores is " ..
       "a metamethod's",
   },
@@ -607,7 +610,7 @@ Declarations.catalog = {
   {
     code = "metamethod_unknown", rule = "dispatch only through declared types",
     why = "a name that begins with two underscores is read by Lua as a metamethod of the table that holds it, and the field " ..
-      "of a record or interface with such a name stands for one (the fork wrote `metamethod __x:`), so a name that is " ..
+      "of a record or interface with such a name stands for one, so a name that is " ..
       "no metamethod's is a mistake that no call finds: Lua never reads it",
     fix = "rename <field> without the leading underscores, or write the name of the metamethod you mean: __add, __sub, " ..
       "__mul, __div, __mod, __pow, __unm, __idiv, __band, __bor, __bxor, __bnot, __shl, __shr, __concat, __len, __eq, " ..
@@ -1445,9 +1448,7 @@ local function names_positions(names: {string}): {string: integer}
   return out
 end
 
---- Whether the lists `a` and `b` are told apart at a position: it is `true` in one and `false` in the other, or `nil` in
---- one and a value that is never nil in the other.
-local function told_apart(a: Types.Alt, b: Types.Alt, present: function(Type): boolean): boolean
+function Declarations.told_apart(a: Types.Alt, b: Types.Alt, present: function(Type): boolean): boolean
   for i, left in ipairs(a.items) do
     local right = b.items[i]
     if right == nil then
@@ -1534,7 +1535,7 @@ local function lower_rets(ctx: Ctx, rets: Ast.Rets, positions: {string: integer}
   end
   for i, first in ipairs(alts) do
     for j, second in ipairs(alts) do
-      if j > i and not told_apart(first, second, present) then
+      if j > i and not Declarations.told_apart(first, second, present) then
         local one, other = spell_alt(ctx, first), spell_alt(ctx, second)
         local open = unbounded_at_head(first, second, bounded)
         report_at(ctx, "lists_overlap", rets, "the return lists " .. quoted(one) .. " and " .. quoted(other) ..
