@@ -238,6 +238,21 @@ local function test_the_markers_are_kept_by_each_files_text(dir: string)
   assert(memo:close())
 end
 
+--- A run of some paths tells the types that the API of those files names and their modules lack, and no other file's.
+local function test_a_run_of_some_paths_tells_the_unnamed_types_of_those_files(dir: string)
+  local thing = "cosmic/thing.tl"
+  local root = own_tree(dir, "unnamed", { [thing] = source("--- A thing.", "", "local enum Where", '  "here"', "end", "",
+    "local record Thing", "end", "", "--- Puts it.", "function Thing.put(place: Where): Where", "  return place", "end", "",
+    "return Thing") })
+  assert(built(root) == "")
+  local standing = assert(Tree.standing(root, (assert(Tree.built_from(root)))))
+  local lines = joined(tree_checks.named(root, standing, { [root .. "/" .. thing] = thing }, true))
+  assert(lines:find("unnamed types: " .. thing .. ":3: cosmic.thing: Where is named by the API", 1, true) ~= nil, lines)
+  local other = "internal/build/importer.tl"
+  lines = joined(tree_checks.named(root, standing, { [root .. "/" .. other] = other }, true))
+  assert(lines:find("unnamed types", 1, true) == nil, lines)
+end
+
 --- A run of some paths that finds another tool's file in the place of the working database its build wrote, as a run
 --- beside it leaves one, builds again and tells the markers of those paths.
 local function test_a_working_database_replaced_since_the_build_is_made_again(dir: string)
