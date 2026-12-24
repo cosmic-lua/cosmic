@@ -1,0 +1,6 @@
+{"name": "weekly", "steps": [
+ {"fetch": "https://example.com/a.csv", "retries": "3"},
+ {"run": ["sort", 7]},
+ {"sleep": 1},
+ {"wait": "long"}
+], "on": {"day": "someday", "hour": 4.5}}
