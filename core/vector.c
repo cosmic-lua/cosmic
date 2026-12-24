@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fail.h"
 #include "guard.h"
 #include "memory.h"
 #include "meta.h"
@@ -1001,9 +1002,7 @@ static bool check_interrupt (void) {
 
 /* What a long call that stopped for a signal returns: `nil, "interrupted"`. */
 static int interrupted (lua_State *L) {
-  lua_pushnil(L);
-  lua_pushliteral(L, "interrupted");
-  return 2;
+  return cosmic_refused(L, "interrupted");
 }
 
 /* How often a row loop asks: a power of two minus one, to mask a row
@@ -1714,21 +1713,13 @@ static int vector_unpack (lua_State *L) {
 static int vector_from_json (lua_State *L) {
   size_t text_len;
   const char *text = luaL_checklstring(L, 1, &text_len);
-  if (strlen(text) != text_len) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "a vector's text holds no NUL");
-    return 2;
-  }
+  if (strlen(text) != text_len) return cosmic_refused(L, "a vector's text holds no NUL");
   /* The parsed block is the guard's: pushing the result allocates, and
    * a raise there must not leak the block. */
   struct cosmic_guard *guard = cosmic_guard_push(L, sqlite3_free);
   struct vector v;
   const char *why = parse_text(text, &v);
-  if (why != NULL) {
-    lua_pushnil(L);
-    lua_pushstring(L, why);
-    return 2;
-  }
+  if (why != NULL) return cosmic_refused(L, why);
   guard->resource = v.owned;
   lua_pushlstring(L, (const char *)v.values, v.dims * sizeof(float));
   cosmic_guard_release(guard);
@@ -2607,11 +2598,7 @@ static const char *lua_block (lua_State *L, int arg, struct corpus *b) {
 static int vector_block_info (lua_State *L) {
   struct corpus b;
   const char *why = lua_block(L, 1, &b);
-  if (why != NULL) {
-    lua_pushnil(L);
-    lua_pushstring(L, why);
-    return 2;
-  }
+  if (why != NULL) return cosmic_refused(L, why);
   lua_pushinteger(L, (lua_Integer)b.dims);
   lua_pushstring(L, storage_names[b.storage]);
   lua_pushinteger(L, (lua_Integer)b.count);

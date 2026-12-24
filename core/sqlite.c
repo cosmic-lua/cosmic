@@ -932,9 +932,7 @@ static int open_database (lua_State *L, bool result) {
   /* SQLite takes a C string: a NUL would silently open a shorter path. */
   if (memchr(path, '\0', path_len) != NULL) {
     if (result) return luaL_error(L, "sqlite: the path contains an embedded NUL byte");
-    lua_pushnil(L);
-    lua_pushstring(L, "the path contains an embedded NUL byte");
-    return 2;
+    return cosmic_refused(L, "the path contains an embedded NUL byte");
   }
   /* `path` is an ordinary filename, never a `file:` URI: SQLITE_OPEN_URI
    * is set only for the one URI this file builds itself, from an escaped
@@ -1024,9 +1022,7 @@ static int sqlite_open (lua_State *L) {
 static int stopped_or_failed (lua_State *L, const struct handle *h, sqlite3 *db, int rc) {
   const char *reason = stopped_reason(h, rc);
   if (reason == NULL) return failed(L, db, rc);
-  lua_pushnil(L);
-  lua_pushstring(L, reason);
-  return 2;
+  return cosmic_refused(L, reason);
 }
 
 static int sqlite_open_result (lua_State *L) {
@@ -1253,15 +1249,11 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
   const char *sql = luaL_checklstring(L, 2, &len);
   if (len > INT_MAX) {
     if (result) return luaL_error(L, "sqlite: SQL is too long");
-    lua_pushnil(L);
-    lua_pushstring(L, "SQL is too long");
-    return 2;
+    return cosmic_refused(L, "SQL is too long");
   }
   if (memchr(sql, '\0', len) != NULL) {
     if (result) return luaL_error(L, "sqlite: SQL contains an embedded NUL byte");
-    lua_pushnil(L);
-    lua_pushstring(L, "SQL contains an embedded NUL byte");
-    return 2;
+    return cosmic_refused(L, "SQL contains an embedded NUL byte");
   }
   struct statement *s = lua_newuserdatauv(L, sizeof *s, 1);
   int statement_index = lua_gettop(L);
@@ -1314,9 +1306,7 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
   }
   if (s->stmt == NULL) {
     if (result) return luaL_error(L, "sqlite: SQL contains no statement");
-    lua_pushnil(L);
-    lua_pushstring(L, "SQL contains no statement");
-    return 2;
+    return cosmic_refused(L, "SQL contains no statement");
   }
 
   sqlite3_stmt *extra = NULL;
@@ -1340,9 +1330,7 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
     sqlite3_finalize(s->stmt);
     s->stmt = NULL;
     if (result) return luaL_error(L, "sqlite: SQL contains more than one statement");
-    lua_pushnil(L);
-    lua_pushstring(L, "SQL contains more than one statement");
-    return 2;
+    return cosmic_refused(L, "SQL contains more than one statement");
   }
   if (result) {
     lua_pushvalue(L, statement_index);
