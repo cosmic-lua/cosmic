@@ -13,8 +13,8 @@ local record verb_spec
   record Spec
     --- The word that names it on the command line; the overview of `cmd.cosmic.help.<name>` is its prose.
     name: string
-    --- Runs the command line, `name` at slot 1, and returns the exit code; nil for a verb that has `parsed` and is
-    --- always handed the line read: one that runs no program ([`program_slot`]) and has no `own_line`.
+    --- Runs the command line, `name` at slot 1, and returns the exit code; nil for a verb that has `parsed` and
+    --- runs no program ([`program_slot`]): it is run by the line read alone.
     run?: function(argv: {string}): integer
     --- Runs the line [`Flags.dispatch`] already read for [`cmd/cosmic/dispatch.tl`] ([`verb_spec.read`]), so the
     --- line is parsed once; nil for a verb that reads its own line in `run`.

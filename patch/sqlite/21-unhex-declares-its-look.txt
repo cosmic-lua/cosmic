@@ -1,0 +1,10 @@
+file: sqlite3.c
+note: The look of the record before this one.
+--- find
+    u8 d;                         /* Least significant digit of next byte */
+
+--- replace
+    u8 d;                         /* Least significant digit of next byte */
+    CosmicLook look = { sqlite3_context_db_handle(pCtx), 0, 0 };
+
+--- end

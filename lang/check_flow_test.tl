@@ -86,7 +86,7 @@ local function test_and_or_and_not_combine_what_their_operands_say()
       "  return #s + #t\nend\nprint(f())\n", "0")
   -- What follows an `if` knows what every way through it knows, the one that took no branch included.
   refused("local s = find()\nif st.n < 0 then\n  if s == nil then\n    return\n  end\nend\nprint(#s)\n", "nil_not_allowed")
-  refused("local s = find()\nif st.n < 0 then\n  if s == nil then\n    return\n  end\nelseif st.n < 0 then\n  print(1)\nend\nprint(#s)\n", "nil_not_allowed")
+  refused("local s = find()\nif st.n < 0 then\n  if s == nil then\n    return\n  end\nelseif st.n < -1 then\n  print(1)\nend\nprint(#s)\n", "nil_not_allowed")
   -- `or` tells nothing when it holds, `and` nothing when it does not.
   refused("local s = find()\nlocal t = find()\nif s ~= nil or t ~= nil then\n  print(#s)\nend\n", "nil_not_allowed")
   refused("local s = find()\nlocal t = find()\nif s ~= nil and t ~= nil then\nelse\n  print(#s)\nend\n", "nil_not_allowed")

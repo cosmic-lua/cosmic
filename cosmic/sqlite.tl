@@ -1232,6 +1232,11 @@ local class Handle
   --- SQLite's `SQLITE_READONLY` (8), and an immutable one says the mode stayed as it
   --- was. A borrowed handle raises.
   ---
+  --- The handles of the file share its `-shm` file, mapped into memory: a
+  --- program that may write that file can end this one with SIGBUS, by
+  --- making the file shorter. So keep a database in this mode where only
+  --- programs you trust can write.
+  ---
   ---     local db = assert(Sqlite.open(path, { writable = true }))
   ---     assert(db:wal())
   function wal(self): (true) | (nil, Failure)
@@ -1292,9 +1297,13 @@ local class Handle
   end
 
   --- Stops each later call that runs past `limit_ns` from its start,
-  --- checked every 1000 of SQLite's steps, and within a long step of a
-  --- `csv` table: the call returns a failure
-  --- of kind "timeout" with code [`Sqlite.INTERRUPT`]. `rows`, of the
+  --- checked every 1000 of SQLite's steps, within a long step of a `csv`
+  --- table, and within the functions known to take much longer than it
+  --- takes to read their arguments (`LIKE`, `GLOB`, `REGEXP`, `instr`,
+  --- `replace`, `trim`, `unhex`, `json_patch`, `decimal_mul`,
+  --- `decimal_pow2`, and FTS5's `highlight` and `snippet`); any other
+  --- function runs to its end. The call returns a failure of
+  --- kind "timeout" with code [`Sqlite.INTERRUPT`]. `rows`, of the
   --- handle or a [`Statement`], reads all its rows under one limit;
   --- [`Handle.map`] and a query have one for each row. While a limit is
   --- set, a signal the innermost guard catches stops a call too, of
@@ -1460,7 +1469,8 @@ local class Handle
   --- lower value makes a file that holds more unreadable, and 0 reads
   --- none. `"trigger_steps"` bounds the statements of one trigger, those
   --- a schema already holds included. `"parser_depth"` acts as 50 below
-  --- 50, though it reads back as set.
+  --- 50, though it reads back as set. A borrowed handle's limits are only
+  --- read: a value of 0 or more raises.
   function limit(self, name: string, value: integer): integer
     return self.connection:limit(name, value)
   end

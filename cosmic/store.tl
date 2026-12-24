@@ -23,6 +23,7 @@ local Sqlite = require("cosmic.sqlite")
 local layout = require("internal.cosmic.artifact_layout")
 local LibraryNames = require("internal.cosmic.library_names")
 local StampRows = require("internal.cosmic.stamp_rows")
+local StartFiles = require("internal.cosmic.start_files")
 
 local extra: any = select(2, ...) -- checked: any_use
 local store: raw_store
@@ -656,7 +657,8 @@ local function write_database(names: {string}, file: string, main: string?,
   for _, name in ipairs(names) do
     present[name] = true
   end
-  local out, open_trouble = Sqlite.open(file, { writable = true })
+  -- The file is read back at once and removed, so no write of it waits for the disk.
+  local out, open_trouble = Sqlite.open(file, { writable = true, synchronous = "off" })
   if out == nil then
     return false, tostring(open_trouble)
   end
@@ -931,7 +933,7 @@ function Store.seal(names: {string}, path: string,
   elseif image ~= nil then
     table.insert(identity, 1, { key = "image_hash", value = image })
   end
-  local made_scratch, scratch_trouble = Fs.mkdtemp("seal-")
+  local made_scratch, scratch_trouble = StartFiles.mkdtemp("seal-")
   if made_scratch == nil then return nil, scratch_trouble end
   local scratch: string = made_scratch
   local function build(): string?, string
@@ -962,7 +964,9 @@ function Store.seal(names: {string}, path: string,
   end
   local digest, trouble = build()
   local _, _ = Fs.remove_tree(scratch)
-  if digest == nil then return nil, Failure.new(trouble) end
+  if digest == nil then
+    return nil, Failure.new(trouble .. " (it is sealed in " .. Fs.dirname(scratch) .. ", then written to " .. path .. ")")
+  end
   return digest
 end
 

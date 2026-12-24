@@ -6,6 +6,12 @@
 --- mut {T} = {}` would. A field write makes a map of string. That local's fields are then the keys of their names, so
 --- `c.x` is `c["x"]` and is `T?` where read. A read of the local before any store, with no array or map expected of it,
 --- is refused: nothing says what it holds yet.
+---
+--- A local given `nil` and no type (`local best = nil`) takes its type from the first store of another value: `best = x` makes it
+--- a `T?`, as the declaration `local best: T? = nil` would. Until then it is nil, which is what a read of it finds. A loop is
+--- walked quietly until no store in it gives such a type, so that the code before the store is checked with the type that a
+--- second pass finds there. A local that a function names before the last store is left out: that function runs whenever it
+--- is called.
 
 local Ast = require("lang.ast")
 local Flow = require("lang.flow")
@@ -58,6 +64,56 @@ function Unfilled.declare(ctx: Ctx, id: integer, lit: Ast.Table)
   ctx.unfilled[id] = lit
   ctx.unfilled_literals[lit.id] = true
   ctx.vars[id] = ctx.invalid
+end
+
+--- Notes that the local `b`, declared by a statement that writes no type, is given a literal `nil`, so that its first store gives it a
+--- type. Not one that nothing stores in, nor one that a function stores in or may read before the last store.
+function Unfilled.start_nil(ctx: Ctx, b: Ast.Binding, given: Ast.Exp)
+  local v = ctx.scoped.vars[b.id]
+  if peel(given).kind ~= "Nil" or b.attr ~= nil or v == nil or not v.assigned or v.closure_assigned then
+    return
+  end
+  for _, capture in ipairs(v.captures) do
+    if capture.after then return end
+  end
+  if ctx.nil_starts[b.id] == nil then ctx.nil_starts_n = ctx.nil_starts_n + 1 end
+  ctx.nil_starts[b.id] = true
+end
+
+--- The local that the assignment target `target` names, where its first store is still to come ([`Unfilled.start_nil`]).
+function Unfilled.waits(ctx: Ctx, target: Ast.Exp): integer?
+  local id = if target.kind == "Name" then target.binding else nil end
+  return if id ~= nil and ctx.nil_starts[id] == true then id else nil end
+end
+
+--- The locals whose first store is still to come.
+function Unfilled.waiting(ctx: Ctx): {integer}
+  local out: mut {integer} = {}
+  for id in pairs(ctx.nil_starts) do
+    out[#out + 1] = id
+  end
+  return out
+end
+
+--- Whether a store gave one of the locals `waiting` its type since it was read ([`Unfilled.waiting`]).
+function Unfilled.filled_since(ctx: Ctx, waiting: {integer}): boolean
+  for _, id in ipairs(waiting) do
+    if ctx.nil_starts[id] == nil then return true end
+  end
+  return false
+end
+
+--- The first store of a value of type `t` in the local `id`, which was nil. Returns whether it gives the local its type: another
+--- nil says nothing, and `any` is no type that a store gives.
+function Unfilled.store_first(ctx: Ctx, id: integer, t: Type): boolean
+  local value = if t.tag == "union" then ctx.store:non_nil(t) else t end
+  if value.tag == "nil" or value.tag == "never" or value.tag == "any" or (value.tag == "invalid" and ctx.quiet > 0) then
+    return false
+  end
+  ctx.nil_starts[id] = nil
+  ctx.nil_starts_n = ctx.nil_starts_n - 1
+  ctx.vars[id] = if value.tag == "invalid" then value else ctx.store:optional(TableLiterals.widened(ctx, value, nil)) end
+  return true
 end
 
 --- Gives the unfilled local `id` the type `t` (invalid where its first use is refused).

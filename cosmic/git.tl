@@ -4412,7 +4412,7 @@ local class Repository is Git.Repo
 
   function add(self, paths: {string}, opts?: Git.AddOptions): (true) | (nil, Failure)
     local limit = if opts ~= nil then opts.timeout_ns else nil end
-    local deadline = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
+    local deadline = Clock.deadline(limit)
     local lock, ltrouble = take_lock(self.config, self:index_path(), "")
     if lock == nil then return nil, ltrouble end
     -- Dropped where the work raises too, as it does with no memory left: a lock left there refuses each later `add`.

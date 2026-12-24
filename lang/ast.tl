@@ -612,6 +612,10 @@ end
 
 local type Visit = function(Ast.Node)
 
+function Ast.base(node: Ast.Node): Ast.Base
+  return node
+end
+
 --- How to visit the children of each kind that has any, in source order. A kind with no field that holds a node
 --- ([`Break`], [`Name`], ...) has no entry. An entry takes a [`Node`] and tests its kind once, which narrows it to the
 --- record whose fields it reads, so no field is read by name from a string: lang/ast_test.tl holds the table to
@@ -633,11 +637,20 @@ local WALK <const>: {string: function(Ast.Node, Visit)} = {
   end,
   Local = function(n: Ast.Node, visit: Visit)
     if n.kind == "Local" then
+      -- A type stands before the names after it where each name was given its own (`local a: A, b: B`), which the parser
+      -- refuses and reads.
+      local typed = 1
       for _, item in ipairs(n.bindings) do
+        local before = n.types[typed]
+        while before ~= nil and Ast.base(before).first < item.first do
+          visit(before)
+          typed = typed + 1
+          before = n.types[typed]
+        end
         visit(item)
       end
-      for _, item in ipairs(n.types) do
-        visit(item)
+      for i, item in ipairs(n.types) do
+        if i >= typed then visit(item) end
       end
       for _, item in ipairs(n.values) do
         visit(item)
@@ -1056,10 +1069,6 @@ function Ast.children(node: Ast.Node, visit: function(Ast.Node))
 end
 
 local children = Ast.children
-
-function Ast.base(node: Ast.Node): Ast.Base
-  return node
-end
 
 function Ast.peel(e: Ast.Node): Ast.Node
   local at = e

@@ -79,10 +79,16 @@ local function parenthesizes(e: Rewrite.Edit): boolean
   return e.before == "(" and e.after == ")" and e.text == nil
 end
 
+--- Whether `e` puts a text in and takes nothing out.
+local function inserts(e: Rewrite.Edit): boolean
+  return e.length == 0 and e.text ~= nil and e.before == "" and e.after == ""
+end
+
 --- `text` with `edits` made to it. Of two edits whose places overlap, the first made is kept and the other left: the
 --- text it was about is gone. But parentheses change nothing of what they stand around, so those inside the place of
 --- an edit that keeps its text are made with it, however deep they nest. The same edit twice (two stages that tell one
---- error) is made once.
+--- error) is made once. Different texts put in at one place are all made, in the order of their bytes; of those that end
+--- with an empty line, as a `require` before the first statement does, the last alone keeps it.
 function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
   local sorted: mut {Rewrite.Edit} = {}
   for _, e in ipairs(edits) do
@@ -90,7 +96,8 @@ function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
   end
   table.sort(sorted, function(a: Rewrite.Edit, b: Rewrite.Edit): boolean
     if a.offset ~= b.offset then return a.offset < b.offset end
-    return a.length > b.length
+    if a.length ~= b.length then return a.length > b.length end
+    return (a.text or "") < (b.text or "")
   end)
   local made: mut {Rewrite.Made} = {}
   local splices: mut {Rewrite.Splice} = {}
@@ -111,6 +118,21 @@ function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
     close(e.offset)
     local stop = e.offset + e.length
     local around = open[#open]
+    local put = splices[#splices]
+    if put ~= nil and around ~= nil and inserts(e) and inserts(around) and around.offset == e.offset then
+      local text_put = e.text or ""
+      if text_put ~= around.text then
+        made[#made + 1] = { code = e.code, y = e.y, x = e.x, was = "", now = text_put }
+        if put.text:sub(-2) == "\n\n" and text_put:sub(-2) == "\n\n" then
+          splices[#splices] = nil
+          splices[#splices + 1] = { offset = put.offset, length = 0, text = put.text:sub(1, -2) }
+        end
+        splices[#splices + 1] = { offset = e.offset, length = 0, text = text_put }
+        open[#open] = nil
+        open[#open + 1] = e
+      end
+      continue
+    end
     local fits: boolean
     if around == nil then
       fits = e.offset >= free and stop <= #text + 1
@@ -159,13 +181,14 @@ function Rewrite.fixed<R>(text: string, check: function(text: string): R, edits_
   return { text = now, made = made, checked = result }
 end
 
---- What `made` changed in the file `file`, a line for each: `file:y:x: code: `was` -> `now``, with a space for each line break.
+--- What `made` changed in the file `file`, a line for each: `file:y:x: code: `was` -> `now``, or `` `now` written `` where it
+--- replaces nothing, with a space for each line break.
 function Rewrite.told(file: string, made: {Rewrite.Made}): {string}
   local out: mut {string} = {}
   for _, m in ipairs(made) do
     local was, now = m.was:gsub("\n%s*", " "), m.now:gsub("\n%s*", " ")
-    out[#out + 1] = file .. ":" .. tostring(m.y) .. ":" .. tostring(m.x) .. ": " .. m.code .. ": `" .. was .. "` -> `" ..
-      now .. "`"
+    out[#out + 1] = file .. ":" .. tostring(m.y) .. ":" .. tostring(m.x) .. ": " .. m.code .. ": " ..
+      (if was == "" then "`" .. now:match("^%s*(.-)%s*$")! .. "` written" else "`" .. was .. "` -> `" .. now .. "`" end)
   end
   return out
 end

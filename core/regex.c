@@ -1561,7 +1561,17 @@ struct scratch {
   int32_t *current;
   int32_t *best;
   struct thread_list list[2];
+  /* Where the caller may stop a match ([`cosmic_regex_test`]): asked with
+   * `asked` each LOOK_THREADS threads stepped, and `halted` once it said to. */
+  bool (*stopped)(void *asked);
+  void *asked;
+  size_t stepped;
+  bool halted;
 };
+
+/* The threads a match steps between two questions whether to stop: under a
+ * millisecond of work. */
+#define LOOK_THREADS 65536
 
 static bool class_has (const struct program *p, u32 index, u32 cp) {
   const struct cls *k = &p->cls[index];
@@ -1972,6 +1982,12 @@ static bool run (const struct program *p, struct scratch *sc,
     size_t width = 0;
     if (pos < n) width = subject_char(s + pos, n - pos, &cp);
     next->count = 0;
+    sc->stepped += now->count;
+    if (sc->stepped >= LOOK_THREADS && sc->stopped != NULL) {
+      sc->stepped = 0;
+      sc->halted = sc->stopped(sc->asked);
+      if (sc->halted) return false;
+    }
     u32 stamp = next_stamp(p, sc);
     for (u32 i = 0; i < now->count; i++) {
       const struct inst *in = &p->inst[now->pc[i]];
@@ -2640,8 +2656,14 @@ struct cosmic_regex *cosmic_regex_new (const char *pattern, size_t length,
   return r;
 }
 
-bool cosmic_regex_test (struct cosmic_regex *r, const char *text, size_t length) {
-  return run(r->program, r->scratch, (const unsigned char *)text, length, 0, 0);
+int cosmic_regex_test (struct cosmic_regex *r, const char *text, size_t length,
+                       bool (*stopped)(void *asked), void *asked) {
+  struct scratch *sc = r->scratch;
+  sc->stopped = stopped;
+  sc->asked = asked;
+  sc->halted = false;
+  bool found = run(r->program, sc, (const unsigned char *)text, length, 0, 0);
+  return sc->halted ? -1 : found;
 }
 
 void cosmic_regex_free (struct cosmic_regex *r) {

@@ -141,7 +141,7 @@ local record Web
   type Body<B is Some> = Types.Body<B>
   --- A typed route's three slots.
   type Input<P is Some, Q is Some, B is Some> = Types.Input<P,Q,B>
-  --- An app driven in-process.
+  --- An app driven in-process. Hold it in a `<close>` variable to run the app's cleanup at the end of the block.
   type TestClient = Testing.Client
   --- A client of an app served on the loopback.
   type LoopbackClient = Testing.Loopback

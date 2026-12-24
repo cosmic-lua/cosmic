@@ -1,0 +1,7 @@
+file: sqlite3.c
+note: unistr() finds the next escape with strchr(), which in the C library cosmic links reads to the end of the text first, so many escapes took the square of its length. memchr() stops at the byte it finds.
+--- find
+    const char *z = strchr(&zIn[i],'\\');
+--- replace
+    const char *z = memchr(&zIn[i],'\\',nIn-i);
+--- end

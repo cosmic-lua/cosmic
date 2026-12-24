@@ -938,7 +938,7 @@ local class Connection is h2_connection.Role<H2.Exchange>
   function request(self, request: H2.Request): (ResponseReader) | (nil, Failure)
     local fields, why = request_fields(request)
     if fields == nil then return nil, why end
-    local deadline = if request.timeout_ns ~= nil then Clock.monotonic_ns() + request.timeout_ns else nil end
+    local deadline = Clock.deadline(request.timeout_ns)
     while true do
       -- Before the connection's failure: a request after GOAWAY was not
       -- sent, and can go on a new connection.
@@ -999,7 +999,7 @@ local class Connection is h2_connection.Role<H2.Exchange>
     local payload = string.pack(">I8", self.pings_sent)
     self.answered[payload] = false
     enqueue(self.core, frame_bytes(H2.PING, 0, 0, payload))
-    local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+    local deadline = Clock.deadline(timeout_ns)
     while self.answered[payload] ~= true do
       local gone = self.core.failed
       if gone ~= nil then

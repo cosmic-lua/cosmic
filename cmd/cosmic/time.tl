@@ -472,7 +472,6 @@ verb.spec = {
   name = "time",
   guide = "more quick tools",
   tests = { "cmd.cosmic.time_test", "cmd.cosmic.time_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`time` prints its answer and nothing after; it exits 0 when it did, 1 when an `add` has no result, 2 when it refuses its command line, a time, a duration or a zone, 5 when a write fails.",

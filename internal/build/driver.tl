@@ -36,6 +36,7 @@ local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
 local Markers = require("internal.build.markers")
 local RemovedFix = require("internal.build.removed_fix")
+local RequireFix = require("internal.build.require_fix")
 local Scopes = require("lang.scopes")
 local SourceParse = require("internal.build.source_parse")
 local Types = require("lang.types")
@@ -829,6 +830,28 @@ function Driver.new(options: Driver.Options): Driver.Build
     return nil
   end
 
+  --- The fix of a name that no declaration gives and `module` has: the name the file requires it under, or the require
+  --- to add.
+  local function required_fix(result: Driver.Outcome, name: string, module: string, e: Scopes.Error): string, Check.Rewrite?
+    -- How many bindings of the file have the name `text`.
+    local function bound(text: string): integer
+      local n = 0
+      for _, var in ipairs(result.scoped.list) do
+        if var.name == text then n = n + 1 end
+      end
+      return n
+    end
+    local held = RequireFix.name_of(result.chunk, module, e.offset, e.code == "unknown_type")
+    if held ~= nil then
+      -- Where another binding has the name too, it may be the one in scope here.
+      local rewrite: Check.Rewrite? = if bound(held) == 1 then { before = "", after = "", text = held } else nil end
+      return "this file has `" .. module .. "` as `" .. held .. "`: write `" .. held .. "`", rewrite
+    end
+    -- A binding of the name further in would hide the new one, which the scopes refuse.
+    return "require its module above this use: `" .. RequireFix.line(name, module) .. "`",
+      if bound(name) == 0 then RequireFix.rewrite(result.chunk, result.source.text, name, module) else nil end
+  end
+
   --- Tells the program of the bindings of C that `chunk` requires, which is to be lowered.
   local function meet_bindings(chunk: Ast.Chunk)
     local outside = options.outside
@@ -1465,6 +1488,7 @@ function Driver.new(options: Driver.Options): Driver.Build
         local fix = e.fix
         local module: string? = nil
         local named: string? = nil
+        local rewrite: Check.Rewrite? = nil
         -- A module's name used as a value ([`Json.encode`]) or as a type alone (`local v: Json.Value`) is one a require binds.
         if (e.code == "unknown_variable" or e.code == "unknown_type") and e.msg:sub(-#" is not declared") == " is not declared" then
           local at = RemovedFix.token_at(result.chunk.tokens, e.offset)
@@ -1474,7 +1498,7 @@ function Driver.new(options: Driver.Options): Driver.Build
             module = undeclared_module(result, e.offset)
             if module ~= nil then
               named = text or ""
-              fix = "require its module above this use: `local " .. named .. " = require(\"" .. module .. "\")`"
+              fix, rewrite = required_fix(result, named, module, e)
             end
           end
           -- Where the docs name no module, a capitalized name is still the guess a caller may try: the check again
@@ -1484,7 +1508,8 @@ function Driver.new(options: Driver.Options): Driver.Build
             named = text
           end
         end
-        local problem = error_of(result, "scoped", tostring(e.code), e.msg, fix, e.y, e.x, e.offset, e.length, nil, e.other)
+        local problem = error_of(result, "scoped", tostring(e.code), e.msg, fix, e.y, e.x, e.offset, e.length, nil, e.other,
+          rewrite)
         problem.module = module
         problem.named = named
         table.insert(result.scope_errors, problem)
