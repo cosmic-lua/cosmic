@@ -6,7 +6,7 @@
 --- `build.db`. That covers what the build consumes (Teal and, in
 --- cosmic's own tree, the C core, build.zig, bin/zig and the patch
 --- records, whose notes and replace blocks alone are the tree's own:
---- [`internal.build.todo_scan.scan_record`]) and, through
+--- [`internal.build.todo_record`]) and, through
 --- `scanned`, everything else the walk passes: scripts and, in cosmic's
 --- own tree, `bin/`, `eval/`, `ci/` and `.github/` (workflows, actions
 --- and scripts). `scanned` fingerprints those files, which are read only

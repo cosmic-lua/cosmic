@@ -401,8 +401,16 @@ function identity.hash_over(db: Sqlite.Handle, where: string): string?, string
   return row:text(1), ""
 end
 
---- The files the seed compiles, as [`internal/build/seed.txt`] under `root` lists them, one to a line; none in a tree that has no
---- seed list (a project's), whose tool's compiler is the one it was given.
+--- Whether the seed's file `path` is of the standard library, an edit to which starts no boot. Each such file is in the
+--- writer's identity ([`identity.writer_modules`]), so the tool a rebuild makes from an edit to its code is unsettled, and
+--- writes itself once more with the edited file at work: that is the tool a boot makes.
+local function is_library(path: string): boolean
+  return path:sub(1, 7) == "cosmic/" or path:sub(1, 16) == "internal/cosmic/"
+end
+
+--- The files of the compiler the seed compiles, as [`internal/build/seed.txt`] under `root` lists them, one to a line, but
+--- those of the standard library ([`is_library`]); none in a tree that has no seed list (a project's), whose tool's compiler
+--- is the one it was given.
 local function seed_paths(root: string): {string}?, string
   local path = root .. "/internal/build/seed.txt"
   local present_status, missing = Fs.status(path)
@@ -413,7 +421,7 @@ local function seed_paths(root: string): {string}?, string
   if listed == nil then return nil, "seed list: " .. tostring(trouble) end
   local paths: mut {string} = {}
   for line in listed:gmatch("[^\n]+") do
-    paths[#paths + 1] = line
+    if not is_library(line) then paths[#paths + 1] = line end
   end
   return paths, ""
 end
@@ -453,9 +461,10 @@ end
 --- [`internal/build/artifact.tl`], which lays the artifact out: a rebuild lays it
 --- out with the running tool's own copy, so an edit to it boots too.
 ---
---- The seed ([`internal/build/seed.txt`] and each file it lists) is in it too: a boot compiles the compiler the tool carries from
+--- The seed ([`internal/build/seed.txt`] and each file of the compiler it lists) is in it too: a boot compiles the compiler the tool carries from
 --- those files alone (core/bridge.lua's `bootstrap`), and a rebuild by the running tool carries its own compiler on, so
---- an edit to one of them (lang/check/init.tl, say) is a tool that only a boot makes.
+--- an edit to one of them (lang/check/init.tl, say) is a tool that only a boot makes. Its files of the standard library
+--- are not ([`is_library`]); that the pinned release still compiles those is asked by `check-islands` (ci/islands.tl).
 ---
 --- Both fingerprints are written into `meta` for the projection to carry
 --- into the binary, which is how a binary knows what it was built from,
