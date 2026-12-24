@@ -632,7 +632,7 @@ local class Socket
     Poll.checked_ns(timeout_ns, "websocket", "receive's timeout_ns", 2)
     local ended = self.ended
     if ended ~= nil then return nil, ended end
-    local until_ns = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+    local until_ns = Clock.deadline(timeout_ns)
     if self.reading and not self.draining then
       error("websocket: another task is receiving from this socket", 2)
     end

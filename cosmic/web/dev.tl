@@ -379,8 +379,7 @@ local function look(self: Watch)
 end
 
 function Watch.next(self: Watch, timeout_ns?: integer): (Sse.Event | false) | (nil, Failure)
-  local deadline: integer? = nil
-  if timeout_ns ~= nil then deadline = Clock.monotonic_ns() + timeout_ns end
+  local deadline = Clock.deadline(timeout_ns)
   while true do
     local queued = self.queue[1]
     if queued ~= nil then

@@ -768,7 +768,7 @@ local function run_stream(c: Link, x: Exchange, head?: h2_server.Head, status?: 
       head = head, body = assert(x.body),
       gone = function(): boolean return x.reset or c.core.failed ~= nil end,
       wait_gone = function(timeout_ns?: integer): boolean
-        local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+        local deadline = Clock.deadline(timeout_ns)
         while not (x.reset or c.core.failed ~= nil) do
           local wait: integer? = nil
           if deadline ~= nil then

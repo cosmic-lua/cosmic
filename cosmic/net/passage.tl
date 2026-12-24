@@ -220,7 +220,7 @@ local class Listener is Net.Acceptor
     Poll.checked_ns(wait_ns, "net", "wait_ns", 2)
     local wait = wait_ns or self.limit
     give_way()
-    local deadline: integer? = if wait ~= nil then Clock.monotonic_ns() + wait else nil end
+    local deadline = Clock.deadline(wait)
     while self.open do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       -- Where the starter is gone, receiving says so.

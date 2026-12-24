@@ -2114,9 +2114,7 @@ local class Handle
       end
       return end_child(self)
     end
-    local deadline: integer?
-    if timeout_ns ~= nil then deadline = now() + timeout_ns end
-    deadline = sooner(deadline, self)
+    local deadline = sooner(Clock.deadline(timeout_ns), self)
     -- Services the child's pipes until it exits, `deadline` passes (nil)
     -- or the wait cannot go on: a signal the innermost open guard
     -- caught, a task cancelled, a child that cannot be asked about.
@@ -4654,9 +4652,8 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     if code == 0 then return nil, Failure.new(said) end
     return nil, Failure.system(code, nil, said)
   end
-  local deadline: integer?
   local timeout = opts.timeout_ns
-  if timeout ~= Child.FOREVER then deadline = now() + timeout end
+  local deadline = Clock.deadline(if timeout ~= Child.FOREVER then timeout else nil end)
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
     opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp = held.tmp end
@@ -5022,7 +5019,7 @@ end
 function Child.wait_any(handles: {Handle}, timeout_ns?: integer): (Handle) | (nil, Failure)
   if #handles == 0 then error("child: no handles to wait for", 2) end
   Poll.checked_ns(timeout_ns, "child", "timeout_ns", 2)
-  local deadline = if timeout_ns ~= nil then now() + timeout_ns else nil end
+  local deadline = Clock.deadline(timeout_ns)
   while true do
     for _, h in ipairs(handles) do
       if h._result then return h end

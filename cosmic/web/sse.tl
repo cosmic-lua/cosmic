@@ -448,7 +448,7 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
     prologue = prologue, read = Body.read, close = Body.close,
   }
   local max_age_ns = given.max_age_ns
-  if max_age_ns ~= nil then body.deadline = Clock.monotonic_ns() + max_age_ns end
+  body.deadline = Clock.deadline(max_age_ns)
   body.guard = Defer.new(function()
     if body.waiting then
       body.waiting = false
