@@ -387,10 +387,18 @@ if other ~= nil then say("other", other.ok, other.stdout, other.stderr) else say
       not assert(said.lines["other"]):find("other-bytes", 1, true), said.raw)
 end
 
---- Puts a copy of ps at `path`, signed anew: macOS 27 kills a copy that
---- has the system's own signature.
+--- Puts a copy of ps that runs at `path`. macOS 27 kills one that has the
+--- system's own signature, and macOS 15 one that is signed anew: so the copy
+--- is signed anew only where the plain one does not run.
 local function copy_ps(path: string)
-  assert(Fs.write(path, assert(Fs.read("/bin/ps")), tonumber("755", 8)))
+  local program = assert(Fs.read("/bin/ps"))
+  assert(Fs.write(path, program, tonumber("755", 8)))
+  local plain = assert(Child.run({ path, "-p", tostring(Proc.pid()) }, {
+    timeout_ns = Child.FOREVER, stdout = "null", stderr = "null" }))
+  if plain.ok then return end
+  -- A new file: the kernel remembers what it refused of the old one.
+  assert(Fs.remove(path))
+  assert(Fs.write(path, program, tonumber("755", 8)))
   local signed = assert(Child.run({ "/usr/bin/codesign", "--force", "--sign", "-", path }, {
     timeout_ns = Child.FOREVER, stdout = "null", stderr = "capture" }))
   assert(signed.ok, signed.stderr)
