@@ -1014,9 +1014,12 @@ static int surface_sort (lua_State *L) {
   if (runs_code) {
     luaL_checktype(L, 2, LUA_TFUNCTION);
   } else {
-    int first = lua_geti(L, 1, 1);
-    runs_code = first == LUA_TTABLE || first == LUA_TUSERDATA;
-    lua_pop(L, 1);
+    /* One element with an `__lt` runs code, wherever it stands. */
+    for (lua_Integer i = 1; i <= n && !runs_code; i++) {
+      int kind = lua_geti(L, 1, i);
+      runs_code = kind == LUA_TTABLE || kind == LUA_TUSERDATA;
+      lua_pop(L, 1);
+    }
   }
   if (runs_code && n <= STACK_SORT) {
     luaL_checkstack(L, STACK_SORT, NULL);

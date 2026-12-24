@@ -28,6 +28,18 @@ local function refused(data: string)
   assert(message == nil and tostring(why) ~= "", ("%q was read"):format(data))
 end
 
+--- Why a message is refused, the parser's words and those of the C around it, names the module once.
+local function test_a_refusal_says_why_after_the_modules_name()
+  for data, said in pairs({
+      [""] = "dns: the message is shorter than a header",
+      [header(0, 0) .. "x"] = "dns: bytes follow the last record",
+      [answering(1, "\x01\x02")] = "dns: the data of a record is not the length the record gives",
+  }) do
+    local message, why = Dns.decode(data)
+    assert(message == nil and why!.message == said, tostring(why))
+  end
+end
+
 local function unwritable(message: Dns.Message)
   local bytes, why = Dns.encode(message)
   assert(bytes == nil and tostring(why) ~= "")

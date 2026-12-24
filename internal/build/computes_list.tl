@@ -21,6 +21,7 @@ local raw <const>: {string: boolean} = {
   ["internal.cosmic.chunks"] = true,
   ["internal.cosmic.compress"] = true,
   ["internal.cosmic.csv"] = true,
+  ["internal.cosmic.dns"] = true,
   ["internal.cosmic.errnos"] = true,
   ["internal.cosmic.fields"] = true,
   ["internal.cosmic.hpack"] = true,

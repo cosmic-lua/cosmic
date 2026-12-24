@@ -212,8 +212,17 @@ local descendants: {string:{string}} = {
 local function patches_of(root: string, name: string): string?, string
   local lines: mut {string} = {}
   for _, file in ipairs(descendants[name] or {}) do
-    local data, _ = Fs.read(root .. "/" .. file)
-    if data ~= nil then
+    local path = root .. "/" .. file
+    local there, there_trouble = Fs.status(path)
+    if there == nil then
+      return nil, tostring(there_trouble)
+    end
+    -- A tree shaped like cosmic's own need not have it, but one that cannot be read is not left out of the list.
+    if there.exists then
+      local data, read_trouble = Fs.read(path)
+      if data == nil then
+        return nil, tostring(read_trouble)
+      end
       lines[#lines + 1] = file .. " " .. Hash.hex_sha256(data)
     end
   end
