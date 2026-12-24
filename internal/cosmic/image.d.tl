@@ -39,6 +39,10 @@ local record image
   -- than `max_pixels` pixels, for an animated WebP, and where memory runs
   -- out. Raises on any other format, and on a limit that is not positive.
   decode: function(format: string, bytes: string, max_pixels: integer): (string, integer, integer) | (nil, Failure)
+  -- `rgba` turned and mirrored from an EXIF orientation (1 to 8) to how it
+  -- is shown: from 5 on, `height` pixels wide. nil and a Failure where memory
+  -- runs out. Raises on another orientation, and as `filter`.
+  turn: function(rgba: string, width: integer, height: integer, orientation: integer): (string) | (nil, Failure)
   -- The rows of a PNG's data as they go to deflate, from `rgba`, four bytes
   -- a pixel: each row its filter's number and its filtered bytes. true
   -- where every pixel is opaque, whose rows hold no alpha. nil and a Failure

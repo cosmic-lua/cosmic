@@ -714,7 +714,7 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
   return true, ""
 end
 
---- Carries the text of a declaration of the new checker's under `module` in the `decls` of the projection being written.
+--- Carries the text of a declaration of the checker's under `module` in the `decls` of the projection being written.
 local function put_declaration(db: Sqlite.Handle, module: string, source: string): boolean, string
   local answered, answer_why = db:run("INSERT INTO out.decls (path, source) VALUES (?1, deflate(?2))", { text(module), text(source) })
   if not answered then return false, tostring(answer_why) end
@@ -1057,7 +1057,7 @@ local function project(handle: work.Handle,
   if not recorded then
     return false, record_trouble
   end
-  -- The declarations the new checker types a project against ([`internal.build.checker_declarations`]), which only cosmic's own tree
+  -- The declarations the checker types a project against ([`internal.build.checker_declarations`]), which only cosmic's own tree
   -- holds: a tool carries them, a project's projection does not.
   local declared, declared_trouble = CheckerDeclarations.staged(db, handle.root)
   if declared == nil and declared_trouble ~= "" then
@@ -1104,7 +1104,7 @@ local function project(handle: work.Handle,
       return false, tostring(failure)
     end
   end
-  -- The rule behind each code of the checker that compiled, after the rows extracted from the sources: the new checker's.
+  -- The rule behind each code of the checker that compiled, after the rows extracted from the sources: the checker's.
   local catalog = result.catalog
   if catalog ~= nil and not lean then
     local written, catalog_trouble = catalog(db, "out.")

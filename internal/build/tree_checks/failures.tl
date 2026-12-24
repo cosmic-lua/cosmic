@@ -32,76 +32,21 @@ function tree_failures.words(signature: string): boolean
   return false
 end
 
---- The functions that still answer words, by `<module> <symbol>`.
--- TODO: move each to `(T) | (nil, Failure)`, a family of one module at a time, and take it out of this list. One whose
--- nil says none, not a failure, answers `false` for it; one that only tells yes from no answers a boolean alone.
-local worded: {string} = {
-  "cosmic.acme Request",
-  "cosmic.agent Session.prompt",
-  "cosmic.agent Session.resume",
-  "cosmic.agent Session.settle",
-  "cosmic.agent Session.warm",
-  "cosmic.agent.attachment check",
-  "cosmic.agent.attachment fits_session",
-  "cosmic.agent.attachment from_file",
-  "cosmic.agent.attachment new",
-  "cosmic.agent.auth Send",
-  "cosmic.agent.auth Sign",
-  "cosmic.agent.auth from",
-  "cosmic.agent.openrouter OpenRouter.sign",
-  "cosmic.agent.openrouter sign",
-  "cosmic.agent.policy hold_git",
-  "cosmic.agent.policy of",
-  "cosmic.agent.policy put_aside",
-  "cosmic.agent.policy session",
-  "cosmic.agent.provider message",
-  "cosmic.agent.sessions add",
-  "cosmic.agent.sessions answer",
-  "cosmic.agent.sessions fork",
-  "cosmic.agent.sessions latest",
-  "cosmic.agent.sessions list",
-  "cosmic.agent.sessions load",
-  "cosmic.agent.sessions mark",
-  "cosmic.agent.sessions open",
-  "cosmic.agent.sessions output",
-  "cosmic.agent.sessions read",
-  "cosmic.agent.sessions request",
-  "cosmic.agent.sessions shown",
-  "cosmic.agent.sessions start",
-  "cosmic.agent.stream message",
-}
-
---- Each public function of `db` that answers a failure as words ([`tree_failures.words`]) and is not of `held` (by
---- default the list above), as `<file>:<line>: <module> <symbol> ...`, and each of `held` that no longer does.
-function tree_failures.worded(db: Build, held?: {string}): {string}
+--- Each public function of `db` that answers a failure as words ([`tree_failures.words`]), as
+--- `<file>:<line>: <module> <symbol> ...`.
+function tree_failures.worded(db: Build): {string}
   local rows, trouble = db:rows(
     "SELECT d.module, d.symbol, d.signature, d.file, d.line FROM docs d WHERE " .. symbols.shown_docs("d", true) ..
       " AND d.signature LIKE '%string%' ORDER BY d.file, d.line, d.id")
   if rows == nil then
     return { "reading the docs: " .. tostring(trouble) }
   end
-  local left: mut {string: boolean} = {}
-  for _, name in ipairs(held or worded) do
-    left[name] = true
-  end
   local out: mut {string} = {}
-  local seen: mut {string: boolean} = {}
   for _, row in ipairs(rows) do
-    local name = row:text(1) .. " " .. row:text(2)
     if tree_failures.words(row:text(3)) then
-      if left[name] == true then
-        seen[name] = true
-      else
-        out[#out + 1] = row:text(4) .. ":" .. tostring(row:integer(5)) .. ": " .. name .. " answers a failure as a " ..
-          "string, which holds no kind, errno or path: return `(T) | (nil, Failure)` (cosmic/failure.tl), " ..
-          "`(true) | (nil, Failure)` where it has no value to return"
-      end
-    end
-  end
-  for _, name in ipairs(held or worded) do
-    if seen[name] ~= true then
-      out[#out + 1] = name .. " is listed in internal/build/tree_checks/failures.tl as answering a failure as a " ..
-        "string, but no public function of that name does: take it out"
+      out[#out + 1] = row:text(4) .. ":" .. tostring(row:integer(5)) .. ": " .. row:text(1) .. " " .. row:text(2) ..
+        " answers a failure as a string, which holds no kind, errno or path: return `(T) | (nil, Failure)` " ..
+        "(cosmic/failure.tl), `(true) | (nil, Failure)` where it has no value to return"
     end
   end
   return out

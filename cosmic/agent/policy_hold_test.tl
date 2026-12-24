@@ -49,7 +49,7 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
     assert(sys.chmod(stuck .. "/p", 0x16d))
     assert(sys.close(first.lock))
     local refused, why = Policy.hold_git(stuck, locks)
-    assert(refused == nil and why:find("could not be renamed", 1, true) ~= nil, why)
+    assert(refused == nil and tostring(why):find("could not be renamed", 1, true) ~= nil, why)
     assert(sys.chmod(stuck .. "/p", 0x1ed))
     local again = assert(Policy.hold_git(stuck, locks))
     assert(#again.left == 1 and Fs.status(stuck .. "/p/.git.refused")!.is_dir, table.concat(again.left, "\n"))
@@ -62,7 +62,7 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
     if name:find("%.dirs$") ~= nil then assert(Fs.write(locks .. "/" .. name, "what\n")) end
   end
   local refused, why = Policy.hold_git(odd, locks)
-  assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, why)
+  assert(refused == nil and tostring(why):find("not a whole snapshot", 1, true) ~= nil, why)
   -- So does one of an older format, one cut short, or one whose fields are not the snapshot's.
   local head <const> = '{"format":"cosmic agent git snapshot 4","id":"6161","root":"2f","root_identity":"61","own":"61",'
   local v3 <const> = head .. '"names":{},'
@@ -80,12 +80,12 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
       if name:find("%.dirs$") ~= nil then assert(Fs.write(locks .. "/" .. name, text)) end
     end
     refused, why = Policy.hold_git(odd, locks)
-    assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, text .. ": " .. why)
+    assert(refused == nil and tostring(why):find("not a whole snapshot", 1, true) ~= nil, text .. ": " .. tostring(why))
   end
   -- It refuses a run in a directory below too, and one elsewhere is told of it.
   assert(Fs.mkdirs(odd .. "/sub"))
   refused, why = Policy.hold_git(odd .. "/sub", locks)
-  assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, why)
+  assert(refused == nil and tostring(why):find("not a whole snapshot", 1, true) ~= nil, why)
   local elsewhere = assert(Policy.hold_git(scratch(), locks))
   assert(#elsewhere.left == 1 and elsewhere.left[1]!:find("not a whole snapshot", 1, true) ~= nil,
     table.concat(elsewhere.left, "\n"))
@@ -150,7 +150,7 @@ local function test_a_run_takes_up_what_one_above_or_below_left()
   -- The run above is live: what its commands made is not the run below's to take for the person's.
   assert(Fs.mkdirs(dir .. "/live/.git/hooks"))
   local refused, why = Policy.hold_git(dir .. "/live", locks)
-  assert(refused == nil and why:find("rename it back", 1, true) ~= nil and there("live/.git.refused"), why)
+  assert(refused == nil and tostring(why):find("rename it back", 1, true) ~= nil and there("live/.git.refused"), why)
   local other = assert(Policy.hold_git(dir .. "/sub", locks))
   assert(#other.left == 0, table.concat(other.left, "\n"))
   assert(#Policy.release_git(other) == 0 and #Policy.release_git(above) == 0)
@@ -161,7 +161,7 @@ local function test_a_run_takes_up_what_one_above_or_below_left()
   assert(Fs.mkdirs(dir .. "/mid/.git/hooks"))
   assert(Fs.mkdirs(dir .. "/mid/by/.git/hooks"))
   refused, why = Policy.hold_git(dir .. "/mid/low", locks)
-  assert(refused == nil and why:find("rename it back", 1, true) ~= nil and there("mid/.git.refused"), why)
+  assert(refused == nil and tostring(why):find("rename it back", 1, true) ~= nil and there("mid/.git.refused"), why)
   assert(there("mid/by/.git"))
   -- A bare one too.
   kill(dir .. "/bare")
@@ -170,7 +170,7 @@ local function test_a_run_takes_up_what_one_above_or_below_left()
   end
   assert(Fs.write(dir .. "/bare/in/HEAD", "x"))
   refused, why = Policy.hold_git(dir .. "/bare/in/low", locks)
-  assert(refused == nil and why:find("rename it back", 1, true) ~= nil and there("bare/in/HEAD.refused"), why)
+  assert(refused == nil and tostring(why):find("rename it back", 1, true) ~= nil and there("bare/in/HEAD.refused"), why)
   assert(Fs.rename(dir .. "/bare/in/HEAD.refused", dir .. "/bare/in/HEAD"))
   local inner = assert(Policy.hold_git(dir .. "/bare/in/low", locks))
   assert(#inner.left == 0 and #Policy.release_git(inner) == 0 and there("bare/in/HEAD"))
@@ -272,7 +272,7 @@ local function test_a_run_above_leaves_the_empty_dot_git_of_one_below()
   end
   swap()
   local refused, why = Policy.hold_git(dir .. "/sub", locks)
-  assert(refused == nil and why:find("end that run first", 1, true) ~= nil, why)
+  assert(refused == nil and tostring(why):find("end that run first", 1, true) ~= nil, why)
   assert(#sweep() == 1 and assert(Fs.status(dir .. "/sub/.git.refused")).is_dir)
   assert(Fs.mkdirs(dir .. "/sub/.git/hooks"))
   local said = Policy.release_git(below)
@@ -285,7 +285,7 @@ local function test_nothing_is_put_aside_through_a_link()
   assert(Fs.mkdirs(away .. "/mine/.git"))
   assert(sys.symlink(away .. "/mine", dir .. "/x"))
   local to, why = Policy.put_aside(assert(Fs.absolute(dir)) .. "/x/.git")
-  assert(to == nil and why ~= "" and assert(Fs.status(away .. "/mine/.git")).is_dir, why)
+  assert(to == nil and tostring(why) ~= "" and assert(Fs.status(away .. "/mine/.git")).is_dir, why)
   -- A link longer than one with more before it may be.
   local long = ("d/"):rep(if Sandbox.on_macos() then 511 else 2045 end)
   assert(sys.symlink(long, dir .. "/long"))

@@ -39,7 +39,9 @@ end
 --- sits under it, so `cosmic cmd/notes/main.tl` from a project's root
 --- builds the project as `test` and `build` do and the file reaches
 --- the rest of it; the file's own directory otherwise, so a file
---- anywhere else runs on its own.
+--- anywhere else runs on its own. `/` holds every file and is no
+--- project's root, so a run from there (cron, a service) takes the
+--- file's own directory too.
 local function root_of(file: string): Root?, string
   local Fs = require("cosmic.fs")
   local resolved, trouble = Fs.absolute(file)
@@ -47,23 +49,23 @@ local function root_of(file: string): Root?, string
     return nil, tostring(trouble)
   end
   local here, _ = Fs.absolute(".")
-  if here ~= nil and Fs.within(resolved, here) then
+  if here ~= nil and here ~= "/" and Fs.within(resolved, here) then
     return { dir = here, chosen = "the working directory, which holds the file", file = resolved }, ""
   end
   return {
     dir = Fs.dirname(resolved),
-    chosen = "the file's own directory, since the working directory does not hold the file",
+    chosen = "the file's own directory, since the working directory " ..
+      (if here == "/" then "is `/`" else "does not hold the file" end),
     file = resolved,
   }, ""
 end
 
 --- Why a file run of the tree `tree_root` is refused before anything is staged: a tree of `/` would stage the whole
---- file system. Nil for any other tree. Names the rule that chose `/`, and the way out it leaves.
+--- file system. Nil for any other tree. Only a file in `/` itself has it.
 local function refused_root(file: string, tree_root: Root): string?
   if tree_root.dir ~= "/" then return nil end
-  local own = tree_root.chosen:find("^the file's own directory") ~= nil
   return file .. ": this run would build the tree of `/`, " .. tree_root.chosen .. ", and cosmic does not build `/`; " ..
-    "run the file from its project's root" .. (if own then ", or move it into a directory of its own" else "" end)
+    "move the file into a directory of its own"
 end
 
 --- The ending of a refusal of `word`, given where a file to run goes, that names the program it most likely meant: the
