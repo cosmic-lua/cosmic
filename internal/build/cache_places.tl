@@ -126,6 +126,7 @@ local shared: {Shared} = {
 --- The caches that `clean` leaves, each with why: no run makes again what they hold.
 local kept: {{ name: string, why: string }} = {
   { name = "agent", why = "it holds the agent's home; `cosmic agent policy clear-home` empties it" },
+  { name = "starts", why = "it holds the files of the sandboxes that run now" },
   { name = "evals", why = "it holds the results of evals, which nothing makes again" },
 }
 

@@ -953,6 +953,9 @@ struct spawn_options {
   int proc_only;
   unsigned long tmp_bytes;
   int tmp_exec;
+  /* The directory to make the root's empty directory in, or NULL for
+   * TMPDIR. */
+  const char *root_above;
   /* The user and group an unveiled child gives root up for. */
   int dropping;
   uid_t drop_uid;
@@ -1002,7 +1005,7 @@ static void refuse_shared_names (lua_State *L, const struct spawn_options *o) {
 /* Reads the sandbox's `unveil`, the table on top, into `o`. Raises for a
  * malformed one. */
 static void read_unveil (lua_State *L, struct spawn_options *o) {
-  static const char *const known[] = { "binds", "tmp", "tmp_exec" };
+  static const char *const known[] = { "binds", "tmp", "tmp_exec", "above" };
   refuse_unknown_keys(L, -1, known, sizeof known / sizeof known[0], "sandbox: unveil");
   o->unveiling = 1;
   lua_pushliteral(L, "binds");
@@ -1100,6 +1103,13 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   if (!lua_isnil(L, -1)) {
     if (!lua_isboolean(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's tmp_exec must be a boolean");
     o->tmp_exec = lua_toboolean(L, -1);
+  }
+  lua_pop(L, 1);
+  lua_pushliteral(L, "above");
+  lua_rawget(L, -2);
+  if (!lua_isnil(L, -1)) {
+    o->root_above = plain_field(L, -1, 1, "sandbox", "unveil's above");
+    if (o->root_above[0] != '/') luaL_argerror(L, 1, "sandbox: unveil's above must be absolute");
   }
   lua_pop(L, 1);
   refuse_shared_names(L, o);
@@ -1990,7 +2000,7 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
   if (!prepare_error && o->unveil_count > 0) prepare_error = host_links(o, r);
   if (!prepare_error && o->unveil_count > 0) prepare_error = settle_names(o, r);
   if (!prepare_error && o->unveiling && !o->proc_only) {
-    const char *base = getenv("TMPDIR");
+    const char *base = o->root_above != NULL ? o->root_above : getenv("TMPDIR");
     if (base == NULL || base[0] != '/') base = "/tmp";
     int length = snprintf(r->root_dir, sizeof r->root_dir, "%s/cosmic-root-XXXXXX", base);
     if (length < 0 || (size_t)length >= sizeof r->root_dir) prepare_error = ENAMETOOLONG;
