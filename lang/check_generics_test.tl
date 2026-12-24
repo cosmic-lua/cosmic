@@ -1209,3 +1209,21 @@ local function test_a_conflict_with_the_expected_type_names_it_as_the_source()
   assert(upper.msg:find("`T` of `g` is `integer | string` from the type the call is expected to have and `integer` " ..
       "from argument 3", 1, true) ~= nil, upper.msg)
 end
+
+--- A call that answers a view where a `mut` collection is wanted is refused for that, with the type its parameters take
+--- from what is wanted, and not for a parameter that nothing gives a type.
+local function test_a_view_where_a_mut_collection_is_wanted_is_told_as_one()
+  local cases: {{string}} = {
+    { "local function f<T>(v?: {T}): {T}\n  return v or {}\nend\n", "mut {string}", "{string}" },
+    { "local function f<T>(v?: {string: T}): {string: T}\n  return v or {}\nend\n", "mut {string: string}", "{string: string}" },
+  }
+  for _, case in ipairs(cases) do
+    local declared, wanted, view = case[1]!, case[2]!, case[3]!
+    local r = Programs.run(declared .. "local x: " .. wanted .. " = f()\nprint(x)\n")
+    assert(Programs.codes(r) == "view_as_mut", Programs.codes(r))
+    local msg = Array.at(r.errors, 1).msg
+    assert(msg:find("`f()` is `" .. view .. "`, where `" .. wanted .. "` is wanted", 1, true) ~= nil, msg)
+    local plain = Programs.run(declared .. "local x: " .. view .. " = f()\nprint(x)\n")
+    assert(Programs.codes(plain) == "", Programs.codes(plain))
+  end
+end
