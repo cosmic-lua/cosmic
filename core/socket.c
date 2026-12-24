@@ -1245,11 +1245,16 @@ COSMIC_SYSCALL(datagram, 1) {
   int failure = cosmic_address_of_datagram(L, 1, &target);
   if (failure != 0) return cosmic_fail(L, failure);
   bool shared = lua_toboolean(L, 2);
+  bool ipv6_only = lua_toboolean(L, 3);
   struct owned *owned = owner_push(L, 0);
   owned->fd = new_socket(target.address.ss_family, SOCK_DGRAM);
   if (owned->fd < 0) return cosmic_fail(L, errno);
   int on = 1;
   if (shared && setsockopt(owned->fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0) failure = errno;
+  if (ipv6_only && failure == 0 && target.address.ss_family == AF_INET6 &&
+      setsockopt(owned->fd, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on) != 0) {
+    failure = errno;
+  }
 #if defined(__APPLE__)
   /* Darwin lets a second socket bind an address and port only where both
    * set SO_REUSEPORT; Linux does under SO_REUSEADDR, and its SO_REUSEPORT
