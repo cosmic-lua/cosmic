@@ -262,14 +262,14 @@ end
 --- without a byte of it in the message.
 local function test_credentials_are_carried_and_a_refusal_shows_none()
   local secret = "s3cret+/=&%value"
-  local text = RelayConfig.encode({ grants = {}, own_addresses = {}, name_servers = { "[::1]:53" }, log = "null", trust = "PEM\n", credentials = {
+  local text = RelayConfig.encode({ grants = {}, own_addresses = {}, name_servers = { "[::1]:53" }, log = "null", trust = "PEM\n", cert = "CERT\n", cert_key = "KEY\n", credentials = {
     { name = "A B", host = "h.test", placeholder = "0123456789abcdef", value = secret } } })
   local back = assert(RelayConfig.decode(text))
   local one = assert(back.credentials)[1]!
   assert(one.name == "A B" and one.host == "h.test" and one.placeholder == "0123456789abcdef" and one.value == secret)
-  assert(back.trust == "PEM\n")
+  assert(back.trust == "PEM\n" and back.cert == "CERT\n" and back.cert_key == "KEY\n")
   for _, bad in ipairs({ "T h.test 0123 " .. secret, "T h.test:80 0123456789abcdef " .. secret, "T " .. secret }) do
-    local none, why = RelayConfig.decode("grants=&own_addresses=&log=null&name_servers=[::1]:53&trust=x&credentials=" .. Url.escape(bad))
+    local none, why = RelayConfig.decode("grants=&own_addresses=&log=null&name_servers=[::1]:53&trust=x&cert=x&cert_key=x&credentials=" .. Url.escape(bad))
     assert(none == nil and why:find("credentials[1]", 1, true) ~= nil and why:find("s3cret", 1, true) == nil, why)
   end
   local none, why = RelayConfig.decode("grants=&own_addresses=&log=null&name_servers=[::1]:53&credentials=" .. Url.escape("T h.test 0123456789abcdef " .. secret))

@@ -38,6 +38,11 @@ local Resolv = require("internal.cosmic.relay_resolv")
 local type rules = require("cosmic.sandbox")
 local rules_of = require("cosmic.sandbox")
 local Codec = require("cosmic.codec")
+local Der = require("internal.cosmic.der")
+local X509 = require("internal.cosmic.x509")
+local Fs = require("cosmic.fs")
+local Certificate = require("internal.cosmic.relay_certificate")
+local type Tls = require("cosmic.tls")
 local Trust = require("internal.cosmic.trust")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -47,7 +52,27 @@ local type raw_socket = require("internal.cosmic.socket")
 
 local raw = require("internal.cosmic.socket")
 
+--- What a start makes for a policy with `credential` grants: the
+--- certificate its relay ends the program's TLS with, and the file by which
+--- the program trusts it. Closing it removes the file, unless it is kept.
+local class Secured
+  --- The directory made for `file`.
+  dir: string
+  --- Every certificate the program is to trust, as PEM.
+  file: string
+  --- The relay's certificate and its key.
+  pair: Tls.Pair
+  --- Whether the child owns `dir` now, and removes it.
+  mut kept: boolean
+
+  function __close(self)
+    if not self.kept then local _, _ = Fs.remove_tree(self.dir) end
+  end
+end
+
 local record relay
+  type Secured = Secured
+
   --- The listening sockets of a relay on the host's loopback, as macOS's
   --- start makes them ([`relay.loopback_listeners`]).
   record Loopback
@@ -206,6 +231,89 @@ function relay.trust(): string?, string
   local chosen, untold = Trust.chosen(roots, nil, "credential", 1)
   if chosen == nil then return nil, untold end
   return Trust.pem(chosen, "credential")
+end
+
+--- The most bytes read of a file of certificates: a system's whole set is
+--- a quarter of a MiB, and a program reads thousands of them slowly.
+local MAX_CERTIFICATES <const> = 2 << 20
+
+--- Each certificate, as PEM, of the file at `path`; none where it is no
+--- file, and nothing else of it. A program held before may have written
+--- the file: a pipe or a device there is not read, and a block that is no
+--- certificate is left out, since one would make OpenSSL refuse them all.
+local function certificates_in(path: string): {string}
+  local found: mut {string} = {}
+  local real, _ = sys.realpath(path)
+  local above, name = (real or ""):match("^(.*/)([^/]+)$")
+  if above == nil or name == nil then return found end
+  local dir, _ = Fs.dir(above)
+  if dir == nil then return found end
+  local text, _ = dir:read(name, MAX_CERTIFICATES)
+  dir:close()
+  for body in (text or ""):gmatch("%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-([%w+/=%s]+)%-%-%-%-%-END CERTIFICATE%-%-%-%-%-") do
+    local der, _ = Codec.unbase64((body:gsub("%s", "")))
+    if der ~= nil then
+      local readable, _ = X509.check_certificate(der)
+      if readable then found[#found + 1] = Der.pem("CERTIFICATE", der) end
+    end
+  end
+  return found
+end
+
+--- A certificate for the hosts of `policy`'s `credential` grants, and the
+--- file that has a program trust it: beside it, each root this program
+--- carries, what `$SSL_CERT_FILE` names, and the certificates (nothing else)
+--- of the file that each other of [`Certificate.VARIABLES`] names, where the
+--- policy passes that on: the program's other hosts are trusted by them.
+--- Every user may read the file, as a root caller's program runs as one of
+--- its own; it holds no key. Nil and "" for a policy with no such grant,
+--- and nil and why where it cannot be made.
+function relay.secured(policy: rules.Policy): relay.Secured?, string
+  local hosts: mut {string} = {}
+  local listed: mut {string: boolean} = {}
+  for _, grant in ipairs(rules_of.credentials(policy)) do
+    if listed[grant.host] ~= true then
+      listed[grant.host] = true
+      hosts[#hosts + 1] = grant.host
+    end
+  end
+  if #hosts == 0 then return nil, "" end
+  local roots, why = Trust.pem(Trust.everything(), "credential")
+  if roots == nil then return nil, why end
+  local parts: mut {string} = { roots }
+  local held: mut {string: boolean} = {}
+  for _, name in ipairs(rules_of.env(policy)) do
+    for _, variable in ipairs(Certificate.VARIABLES) do
+      local named = if name == variable and name ~= "SSL_CERT_FILE" then sys.getenv(name) else nil end
+      if named ~= nil then
+        for _, one in ipairs(certificates_in(named)) do
+          if held[one] ~= true then
+            held[one] = true
+            parts[#parts + 1] = one
+          end
+        end
+      end
+    end
+  end
+  local made, unmade = Certificate.make(hosts)
+  if made == nil then return nil, unmade.message end
+  local dir, no_dir = Fs.mkdtemp("cosmic-trust-")
+  if dir == nil then return nil, "credential: " .. tostring(no_dir) end
+  local function refused(trouble: string): nil, string
+    local _, _ = Fs.remove_tree(dir)
+    return nil, "credential: " .. trouble
+  end
+  local real, unreal = sys.realpath(dir)
+  if real == nil then return refused(dir .. ": " .. unreal) end
+  local file = real .. "/certificates.pem"
+  local written, unwritten = Fs.write(file, table.concat(parts) .. made.authority)
+  if written == nil then return refused(tostring(unwritten)) end
+  for path, mode in pairs({ [file] = 0x1a4, [real] = 0x1ed }) do
+    local shared, unshared = sys.chmod(path, mode)
+    if not shared then return refused(path .. ": " .. unshared) end
+  end
+  local secured: Secured = { dir = real, file = file, pair = made.pair, kept = false }
+  return secured, ""
 end
 
 --- The addresses of `up`'s host, resolved now and once, as the system's

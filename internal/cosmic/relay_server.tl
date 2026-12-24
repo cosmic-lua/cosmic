@@ -139,6 +139,7 @@ local Tunnel = require("internal.cosmic.tunnel")
 local Config = require("internal.cosmic.relay_config")
 local type Credential = require("internal.cosmic.relay_credential")
 local Failure = require("cosmic.failure")
+local type Tls = require("cosmic.tls")
 local type RelayRoute = require("internal.cosmic.relay_route")
 local Wire = require("internal.cosmic.relay_wire")
 local Address = require("cosmic.relay.address")
@@ -228,13 +229,17 @@ local record Relay
     --- What is asked about a target no grant matches; nil to refuse it.
     ask?: Ask
     --- The secrets of the policy's `credential` grants: a request to port
-    --- 80 of the host of one is `exchange`'s, at its port 443. Nil for none.
+    --- 80 or 443 of the host of one is `exchange`'s, at its port 443,
+    --- whatever `grants` say. Nil for none.
     credentials?: {Config.Credential}
     --- The PEM such a host is verified against; needed with `credentials`.
     trust?: string
+    --- The certificate of the credentials' hosts, and its key, by which `exchange` ends the program's TLS to
+    --- them; needed with `credentials`.
+    pair?: Tls.Pair
     --- [`internal.cosmic.relay_credential`]'s, needed with `credentials`: given, so that a relay with none does
     --- not carry an HTTP client.
-    exchange?: function(client: Net.Conn, first: string, to: Credential.To): string
+    exchange?: function(client: Net.Conn, first: string, to: Credential.To, secure: boolean): string
     --- The resolver's options ([`Net.ResolveOptions`]): `servers` and
     --- `hosts_file`, which are the trusted caller's own; nil for the
     --- system's. Its `timeout_ns` is [`Timeouts.resolve`]'s.
@@ -395,7 +400,7 @@ end
 local record Running
   spec: Relay.Spec
   names: {NameGrant}
-  --- Where a request to port 80 of each host of a credential grant goes, by the host.
+  --- Where a request to each host of a credential grant goes, by the host.
   mut credentials: {string: Credential.To}
   --- The routed targets that match names.
   routed_names: {NameGrant}
@@ -907,7 +912,7 @@ local function credential_hosts(run: Running): {string: Credential.To}
     if to ~= nil then
       to.held[#to.held + 1] = one
     else
-      out[one.host] = { host = one.host, held = { one }, trust = assert(run.spec.trust),
+      out[one.host] = { host = one.host, held = { one }, trust = assert(run.spec.trust), pair = assert(run.spec.pair),
         head_ns = run.timeouts.head, idle_ns = run.timeouts.idle,
         dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
           local through = run.spec.upstream
@@ -992,16 +997,21 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     reject(refusal(admission_over, 503, "failure"))
     return
   end
-  -- A credential's host at http's port: the relay makes the request itself, over TLS, whatever `grants` say of it.
-  local to = if req.kind == "name" and req.port == 80 then run.credentials[req.host] else nil end
+  -- A credential's host at http's port or https's: the relay makes the request itself, whatever `grants` say of it.
+  local secure = req.port == 443
+  local to = if req.kind == "name" and (req.port == 80 or secure) then run.credentials[req.host] else nil end
   local exchange = run.spec.exchange
+  if to ~= nil and exchange ~= nil and plain and secure then
+    reject(refusal("a plain request to " .. shown .. ", a port that speaks TLS: ask for https://" .. req.host, 400, "failure"))
+    return
+  end
   if to ~= nil and exchange ~= nil then
     if not plain and not Front.accept(client, spoken, run.timeouts.head) then return end
     local line = "ended with the program"
     -- `stop`, and the program's going, end it.
     local _ = waited(run, function()
       -- A raise would end the relay, and with it the program. Its text may hold what was sent, so it is not told.
-      local fine, _ = pcall(function() line = exchange(client, req.leftover, to) end)
+      local fine, _ = pcall(function() line = exchange(client, req.leftover, to, secure) end)
       if not fine then line = "refused: a fault in the relay ended the request" end
     end, nil, client)
     run.log(("#%d %s %s: %s"):format(id, req.protocol, shown, line))
@@ -1192,8 +1202,8 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
   end
   local logger = Log.new("relay")
   local names, notes = name_grants(spec.grants)
-  if spec.credentials ~= nil and (spec.trust == nil or spec.exchange == nil) then
-    error("relay: spec.credentials needs spec.trust and spec.exchange", 2)
+  if spec.credentials ~= nil and (spec.trust == nil or spec.pair == nil or spec.exchange == nil) then
+    error("relay: spec.credentials needs spec.trust, spec.pair and spec.exchange", 2)
   end
   local routed = spec.routed or {}
   if #routed > 0 and spec.route == nil then error("relay: spec.routed needs spec.route", 2) end

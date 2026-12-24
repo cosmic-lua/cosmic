@@ -101,7 +101,7 @@ local function started(spec: Relay.Spec): Relay.Serving?, string
 end
 
 --- What makes a request that carries a secret ([`Relay.Spec`]'s `exchange`).
-local type Exchange = function(client: Net.Conn, first: string, to: Credential.To): string
+local type Exchange = function(client: Net.Conn, first: string, to: Credential.To, secure: boolean): string
 
 --- What serving a relay leaves: the status to end with, the relay once it
 --- is serving, and whether standard input ended.
@@ -184,9 +184,11 @@ local function serve(config: Config.Config, exchange: Exchange?): integer
         return Connection.new(socket, nil), ""
       end
     end
+    local cert, cert_key = config.cert, config.cert_key
     local running, start_why = started({
       http = http, socks = socks, mixed = mixed, token = config.token, grants = config.grants, connect = Relay.dial,
-      credentials = config.credentials, trust = config.trust, exchange = exchange,
+      credentials = config.credentials, trust = config.trust,
+      pair = if cert ~= nil and cert_key ~= nil then { cert = cert, key = cert_key } else nil end, exchange = exchange,
       routed = config.routed, route = route, ask = ask,
       own_addresses = config.own_addresses, upstream = config.upstream, log = log,
       resolve = { servers = name_servers },

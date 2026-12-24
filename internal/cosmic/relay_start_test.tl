@@ -3,7 +3,9 @@
 
 local RelayStart = require("internal.cosmic.relay_start")
 local Sandbox = require("cosmic.sandbox")
+local Certificate = require("internal.cosmic.relay_certificate")
 local sys = require("cosmic.sys")
+local Fs = require("cosmic.fs")
 local type Config = require("internal.cosmic.relay_config")
 
 local DIGEST <const> = string.rep("0", 64)
@@ -51,4 +53,28 @@ local function test_a_secret_that_holds_another_is_refused_for_one_host()
   local both, why = of("h.test")
   assert(both == nil and why:find("holds the other", 1, true) ~= nil and why:find(short, 1, true) == nil, why)
   assert(#assert(of("g.test")) == 2, "each host has one")
+end
+
+--- A program trusts what it was to trust before, by the certificates alone
+--- of each file, and the file goes with its owner.
+local function test_the_programs_certificates_hold_what_its_variables_named(tmp: string)
+  local kept = assert(Certificate.make({ "mine.test" })).authority
+  local mine = tmp .. "/mine.pem"
+  assert(Fs.write(mine, "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n" ..
+      "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n" .. kept))
+  assert(sys.setenv("REQUESTS_CA_BUNDLE", mine))
+  assert(sys.setenv("CURL_CA_BUNDLE", tmp .. "/none.pem"))
+  -- A device is not read: this one has no end.
+  assert(sys.setenv("NODE_EXTRA_CA_CERTS", "/dev/zero"))
+  local dir = ""
+  do
+    local secured <close> = assert(RelayStart.secured({ grants = { { credential = "T", host = "h.test" },
+      { env = "REQUESTS_CA_BUNDLE" }, { env = "CURL_CA_BUNDLE" }, { env = "NODE_EXTRA_CA_CERTS" } } }))
+    dir = secured.dir
+    local text = assert(Fs.read(secured.file))
+    assert(text:find(kept:gsub("%s+$", ""), 1, true) ~= nil and text:find("PRIVATE", 1, true) == nil and
+        text:find("\nAAAA\n", 1, true) == nil)
+  end
+  assert(dir ~= "" and Fs.stat(dir) == nil, "a start that ends with no child leaves its directory")
+  assert(RelayStart.secured({ grants = {} }) == nil, "a policy with no credential needs none")
 end

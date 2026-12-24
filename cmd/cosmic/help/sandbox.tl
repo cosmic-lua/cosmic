@@ -108,20 +108,32 @@
 ---
 --- `--credential NAME@HOST` lets the program use a secret that it never
 --- holds. NAME is a variable of this process's environment. The program's
---- own NAME is a placeholder. Give the program `http://HOST` as its base
---- URL. The relay sends each such request over TLS to HOST, and puts the
---- secret in the placeholder's place, in an `Authorization` or
---- `X-Api-Key` header. No other host gets the secret. Name a host that does
---- not show the credentials it is sent: the relay hides a whole secret in a
---- reply, not a part of one. `--connect` is not
---- needed, and `https://HOST` stays closed without it. The program must
---- use the proxy variables for `http://` URLs, as curl, git, npm, pip and
---- node do. pip needs `--trusted-host HOST` too. gh always uses
---- `https://`, so it cannot use this. A link in a reply's body stays
---- `https://`: `--connect HOST:443` opens it, without the secret.
+--- own NAME is a placeholder. The program sends its requests to
+--- `https://HOST` as it always does. The relay reads each one, sends it
+--- over TLS to HOST, and puts the secret in the placeholder's place, in an
+--- `Authorization` or `X-Api-Key` header. No other host gets the secret,
+--- and `--connect` is not needed. Name a host that does not show the
+--- credentials it is sent: the relay hides a whole secret in a reply, not
+--- a part of one.
+---
+--- All requests to HOST go this way, also where `--connect HOST:443` is
+--- given: they are HTTP/1.1, no download resumes, and there is no
+--- WebSocket.
 ---
 ---     cosmic sandbox --system --credential GH_TOKEN@api.github.com -- \
----       sh -c 'curl -H "Authorization: Bearer $GH_TOKEN" http://api.github.com/user'
+---       gh api user
+---
+--- To read the requests, the relay ends the program's TLS with a
+--- certificate made for this run and these hosts alone. The program trusts
+--- it by a file that the run names in `SSL_CERT_FILE`, `CURL_CA_BUNDLE`,
+--- `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE`. The
+--- file also holds the usual roots, and those of this process's
+--- `SSL_CERT_FILE`, and of each other of these that `--env` passes on. A
+--- value that `--set-env` gives one of them stays, and a program that reads
+--- it cannot reach HOST by `https://`. gh, curl, git, npm, pip and node read one of these. A
+--- Go program on macOS, gh among them, reads none, and fails with a
+--- certificate error. A program that cannot be told what to trust can send
+--- `http://HOST`: the relay sends that over TLS too.
 ---
 --- `--connect` also takes nodes of a tailnet: `tag:db:5432`,
 --- `user:will@example.com:*`. Tailscale on this machine says which nodes
@@ -246,7 +258,7 @@ local command: Flags.Command = {
     ["--promise"] = { value = "name", about = "a system call it may make: fork, jit, fattr, nest or setid" },
     ["--network"] = { about = "reach any host, through the relay, as --connect '*:*' does" },
     ["--connect"] = { value = "host:port", about = "a host it may reach, through a relay (Linux only)" },
-    ["--credential"] = { value = "name@host", about = "use this variable's secret at one host, over http://, unseen" },
+    ["--credential"] = { value = "name@host", about = "use this variable's secret at one host, unseen" },
     ["--tailnet-node"] = { value = "dir", about = "reach the --connect targets of a tailnet as a node of it, its keys here" },
     ["--loopback"] = { value = "addr", about = "an address of 127/8 it uses in its own network" },
     ["--env"] = { value = "name", about = "pass this variable through from the environment" },
