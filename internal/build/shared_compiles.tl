@@ -435,13 +435,19 @@ end
 
 --- Drops what the cache no longer keeps, at `now_ns`: rows of any
 --- table unused for thirty days, then, of all at once, the least
---- lately used past `bound_bytes`.
+--- lately used past `bound_bytes`. The rows' sizes are read only where the
+--- file's pages in use pass the bound, since a row takes at least its size of them:
+--- reading each walks past the row's blobs, some 0.4 s of a cache of 60 MB.
 local function evict(db: Sqlite.Handle, now_ns: integer, bound_bytes: integer): boolean, string
   for _, name in ipairs({ compiled, parsed, compressed }) do
     local aged, age_trouble = db:run("DELETE FROM " .. name .. " WHERE used_ns < ?1",
       { { integer = now_ns - kept_ns } })
     if not aged then return false, tostring(age_trouble) end
   end
+  local used, used_trouble = db:one("SELECT (p.page_count - f.freelist_count) * s.page_size " ..
+      "FROM pragma_page_count p, pragma_freelist_count f, pragma_page_size s")
+  if used == nil then return false, tostring(used_trouble) end
+  if used:integer(1) <= bound_bytes then return true, "" end
   local function sizes(name: string): string
     return "SELECT '" .. name .. "' AS tab, rowid AS id, size, used_ns FROM " .. name
   end
