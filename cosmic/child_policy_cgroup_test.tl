@@ -59,8 +59,17 @@ local function test_a_settle_ends_a_process_that_left_the_group()
   local ran = run("setsid sleep 60 >/dev/null 2>&1 & echo $!", policy({ memory_bytes = 80000000 }))
   assert(ran.ok and ran.remains == nil and #cgroups() == 0, tostring(ran.stdout) .. tostring(ran.remains))
   local pid = assert(math.tointeger(tonumber((assert(ran.stdout):gsub("%s+", "")))))
-  local comm, _ = Fs.read("/proc/" .. tostring(pid) .. "/comm")
-  assert(comm ~= "sleep\n", "the process that left the group lives")
+  -- One that has ended keeps its entry until its parent, which may be the system's init, reaps it, and is on its
+  -- way out for a moment after it left the cgroup.
+  local function lives(): boolean
+    local status, _ = Fs.read("/proc/" .. tostring(pid) .. "/status")
+    return status ~= nil and status:find("^Name:%s+sleep\n") ~= nil and status:find("\nState:%s+[ZX]") == nil
+  end
+  for _ = 1, 100 do
+    if not lives() then return end
+    Clock.sleep(Clock.ms(10))!
+  end
+  error("the process that left the group lives")
 end
 
 local function test_the_cgroup_holds_both_limits_once_the_start_returns()
