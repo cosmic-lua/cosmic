@@ -6,22 +6,22 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  const t=await L.open(d),{p}=t;await t.idle();
  await p.evaluate(ca=>{localStorage['tab-os.test-ca']=ca},fs.readFileSync(process.env.CA,'utf8'));await p.goto('about:blank');await p.goto(address());await t.idle();
  const said=()=>p.evaluate(()=>[...document.querySelectorAll('.window')].find(w=>/Join a tailnet/.test(w.querySelector('h2').textContent))?.innerText??'');
- const join=p.locator('.answers button').last(),no=p.locator('.answers button').first();
+ const join=p.locator('.answers button').last(),no=p.locator('.answers button').first(),press=b=>b.evaluate(b=>b.click()),shut=()=>press(p.locator('.window:not(:has(.term)) .close').first()); // tab.front(), of idle, puts the terminal in front.
  // Asked, not joined, and the key is nowhere.
  await join.waitFor();assert.equal(p.url(),base);assert.match(await said(),/that 127\.0\.0\.1:8080 controls/);
  assert(!/^Join/.test(await p.evaluate(()=>document.activeElement.textContent)));assert(await join.isDisabled());
- await p.screenshot({path:'/tmp/w/d/ask.png'});await no.click();await p.waitForTimeout(2500);
+ await p.screenshot({path:'/tmp/w/d/ask.png'});await press(no);await p.waitForTimeout(2500);
  const nowhere=async()=>p.evaluate(async key=>{const s=JSON.stringify([location.href,document.documentElement.outerHTML,{...localStorage},history.state,(await tab.cosmic('secret',{name:'desk'})).value]);return !s.includes(key)},AUTH);
  assert(await nowhere());assert.match(await t.who(),/^ \|/);
  // What is no such link.
  for(const [hash,why] of [['#auth-key=a b','its key is no key'],[`#auth-key=${AUTH}&login-server=http://evil.example`,'no https address'],[`#auth-key=${AUTH}&login-server=https://a.example/x`,'no https address'],[`#x&auth-key=${AUTH}&control-key=1`,'is no key']]){
-  await p.evaluate(h=>{location.hash=h},hash);await p.waitForTimeout(300);assert((await said()).includes(why),hash+': '+await said());assert.equal(p.url(),base);await p.keyboard.press('Meta+w');await p.waitForTimeout(100);}
+  await p.evaluate(h=>{location.hash=h},hash);await p.waitForTimeout(300);assert((await said()).includes(why),hash+': '+await said());assert.equal(p.url(),base);await shut();await p.waitForTimeout(100);}
  // Tailscale's own.
- await p.evaluate(k=>{location.hash='auth-key='+k},AUTH);await join.waitFor();assert.match(await said(),/does not say whose tailnet/);await no.click();
+ await p.evaluate(k=>{location.hash='auth-key='+k},AUTH);await join.waitFor();assert.match(await said(),/does not say whose tailnet/);await press(no);
  // A used-up or wrong key: told, and not shown.
- await p.evaluate(u=>{location.hash=u},new URL(address()).hash.replace(AUTH,'hskey-auth-wrongwrongwrong'));await p.waitForTimeout(1200);await join.click();await p.waitForFunction(()=>/did not join/.test(document.body.innerText),null,{timeout:30000});console.log((await said()).slice(-200));assert(!(await said()).includes('wrongwrong'));await p.keyboard.press('Meta+w');
+ await p.evaluate(u=>{location.hash=u},new URL(address()).hash.replace(AUTH,'hskey-auth-wrongwrongwrong'));await p.waitForTimeout(1300);await press(join);await p.waitForFunction(()=>/did not join/.test(document.body.innerText),null,{timeout:30000});console.log((await said()).slice(-200));assert(!(await said()).includes('wrongwrong'));await shut();
  // Joined.
- await p.evaluate(u=>{location.hash=u},new URL(address()).hash);await p.waitForTimeout(1200);await join.click();await p.waitForFunction(()=>/This tab is cosmic/.test(document.body.innerText),null,{timeout:40000});console.log(await t.who());assert(await nowhere());
+ await p.evaluate(u=>{location.hash=u},new URL(address()).hash);await p.waitForTimeout(1300);await press(join);await p.waitForFunction(()=>/This tab is cosmic/.test(document.body.innerText),null,{timeout:40000});console.log(await t.who());assert(await nowhere());
  await p.evaluate(u=>{location.hash=u},new URL(address()).hash);await p.waitForTimeout(500);assert.match(await said(),/already/);
  for(const w=p.locator('.window:not(:has(.term)) .close');await w.count();)await w.first().evaluate(b=>b.click());
  // No exit node: the browser refuses the site to the page. With one it is read, in a program and in a window.
