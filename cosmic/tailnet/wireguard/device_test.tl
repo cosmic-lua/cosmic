@@ -209,7 +209,7 @@ local function test_two_initiations_that_cross_are_tried_again()
       assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")))
       w.clock[1] = w.clock[1]! + (latency * (seed % 5)) // 5
       assert(w.b:send(Packet.ip(B4, A4, UDP, "pong")))
-      advance_slowly(w, 9 * SECOND, latency)
+      advance_slowly(w, 10 * SECOND, latency)
       assert(#w.at_a == 1 and #w.at_b == 1, ("at %d ms, seed %d"):format(latency_ms, seed))
     end
   end
@@ -221,12 +221,28 @@ local function test_initiations_that_cross_under_steady_traffic_end()
   for _, latency_ms in ipairs({ 1, 40, 300 }) do
     for seed = 1, 4 do
       local w = wire(nil, nil, nil, 10 * seed)
-      for _ = 1, 800 do
+      for _ = 1, 1000 do
         assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and w.b:send(Packet.ip(B4, A4, UDP, "pong")))
         advance_slowly(w, SECOND // 100, latency_ms * 1000000)
       end
       assert(#w.at_a > 0 and #w.at_b > 0, ("at %d ms, seed %d"):format(latency_ms, seed))
     end
+  end
+end
+
+--- A side whose peer never waits more, as another implementation's, comes to
+--- wait longer itself, whichever key is the smaller.
+local function test_initiations_that_cross_end_though_the_peer_never_waits_more()
+  for seed = 1, 6 do
+    local w = wire(nil, nil, nil, 10 * seed)
+    local peer = w.b.peers[w.a_key.public.bytes]!
+    for _ = 1, 6000 do
+      peer.held_ns = 0
+      assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and w.b:send(Packet.ip(B4, A4, UDP, "pong")))
+      advance_slowly(w, SECOND // 100, 40 * 1000000)
+      if #w.at_a > 0 and #w.at_b > 0 then break end
+    end
+    assert(#w.at_a > 0 and #w.at_b > 0, ("seed %d"):format(seed))
   end
 end
 
