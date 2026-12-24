@@ -129,7 +129,7 @@ function Findings.shown(sections: {string}, path: string): Findings.Shown
   local shown: mut {string} = {}
   local codes: mut {string: integer} = {}
   local files: mut {string: integer} = {}
-  -- Lines are counted where no finding was left out of a section: the files a run changed.
+  -- Lines are counted where no finding was left out of a section: the files a run changed, or the end of one long finding.
   local findings, lines = 0, 0
   for i, text in ipairs(sections) do
     local cut = cut_at(text, room[i]!)

@@ -2188,7 +2188,7 @@ local function find_unbuilt(ctx: Fix)
         unbuilt = apart
       else
         voice.say("note: the build left out files apart from the tool that it refused; this run names none of " ..
-            "them, so it goes on without them:\n" .. refusals.bounded(apart, ""))
+            "them, so it goes on without them (`cosmic check <file>` tells all of one):\n" .. refusals.bounded(apart, ""))
       end
     end
   end
@@ -2766,8 +2766,12 @@ local function report(ctx: Fix): integer
     end
   end
   ended()
+  -- How many files the refusals hold out is said however many of the refusals are not.
+  local closings: mut {string} = {}
   for _, line in ipairs(findings) do
-    fail(ErrorRender.annotated(line, read))
+    local parts = refusals.parted(line)
+    fail(ErrorRender.annotated(parts.roots, read))
+    if parts.closing ~= "" then closings[#closings + 1] = parts.closing end
   end
   ended()
   -- A file that does not parse is refused by its own check and by the
@@ -2785,9 +2789,11 @@ local function report(ctx: Fix): integer
     end
     local parts = refusals.parted(rest)
     if parts.roots ~= "" then fail(ErrorRender.annotated(parts.roots, read)) end
-    -- How many files the refusals hold out is said however many of the refusals are not.
-    ended()
-    if parts.closing ~= "" then add(voice.verb .. ": " .. parts.closing) end
+    if parts.closing ~= "" then closings[#closings + 1] = parts.closing end
+  end
+  ended()
+  for _, closing in ipairs(closings) do
+    add(voice.verb .. ": " .. closing)
   end
   ended()
   for _, line in ipairs(broken) do
