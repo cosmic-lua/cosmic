@@ -2363,19 +2363,16 @@ local u = 0
 return { State.ON, State.LOST, M.Code.OK, u }]])
 end
 
---- A `for x in list do` that the checker marked is a numeric loop, on the lines it has.
+--- A loop over `ipairs` is a numeric loop, on the lines it has.
 local function test_a_for_over_a_list_is_written_as_a_numeric_loop()
-  local source = "local xs: {string} = {\"a\", \"b\"}\nfor s in xs do\n  print(s)\nend\nlocal ys: {{integer}} = {{1}}\n" ..
-    "for row in ys do for v in row do print(v) end end\n"
+  local source = "local xs: {string} = {\"a\", \"b\"}\nfor _, s in ipairs(xs) do\n  print(s)\nend\nlocal ys: {{integer}} = {{1}}\n" ..
+    "for _, row in ipairs(ys) do for _, v in ipairs(row) do print(v) end end\n"
   local checked = Programs.run(source)
   assert(#checked.before == 0 and Programs.codes(checked) == "", Programs.codes(checked))
-  local lists = checked.result.lists
-  local written = Codegen.generate(checked.chunk, checked.scoped, { lists = lists }).text
-  assert(written:find("\ndo local __cosmic_list = xs for __cosmic_i = 1, 9223372036854775807 do " ..
-      "local s = __cosmic_list[__cosmic_i] if s == nil then break end\n   print(s)\nend end\n", 1, true) ~= nil, written)
+  local written = Codegen.generate(checked.chunk, checked.scoped).text
+  assert(written:find("\ndo local __cosmic_list = xs for _ = 1, 9223372036854775807 do " ..
+      "local s = __cosmic_list[_] if s == nil then break end\n   print(s)\nend end\n", 1, true) ~= nil, written)
   assert(written:find("__cosmic_list = ys .* __cosmic_list = row .* print%(v%) end end end end") ~= nil, written)
-  local plain = Codegen.generate(checked.chunk, checked.scoped).text
-  assert(plain:find("for s in xs do", 1, true) ~= nil, plain)
 end
 
 --- Each way a loop over `ipairs` can end, nest, shadow and hold its array, with no `ipairs` left in the Lua.

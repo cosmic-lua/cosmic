@@ -324,8 +324,6 @@ local record Ctx
   literals: mut {integer: Decl}
   --- The fields each table literal with a spread copies, by the id of its node.
   spreads: mut {integer: {string}}
-  --- The generic `for` statements that loop over the values of an array, by the id of the statement.
-  lists: mut {integer: boolean}
   --- The record each method call of one of its functions takes, by the id of the call ([`Check.Checked`]'s `receivers`).
   receivers: mut {integer: Decl}
   --- The tests of a record by its tag, by the id of the tested type's node ([`Check.Checked`]'s `tags`).

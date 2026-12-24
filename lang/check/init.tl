@@ -200,9 +200,6 @@ local record Check
     --- The names of the fields a table literal with a spread copies from its source, in the order the record declares
     --- them, by the id of the literal's node: what the code generator writes before the fields given after the spread.
     spreads: {integer: {string}}
-    --- The generic `for` statements that loop over the values of an array (`for x in list do`), by the id of the
-    --- statement: what the code generator writes as a loop over the indexes of the list.
-    lists: {integer: boolean}
     --- The record whose function each method call calls, by the id of the call (`v:m(...)` of `function R.m(self: R, ...)`, a
     --- record that is no generic one): what the code generator writes as the call `R.m(v, ...)`, since a record's value holds
     --- only its fields.
@@ -448,7 +445,7 @@ local function dispatch_call(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, ca
   ctx.callee_module = module
   -- What a type parameter wants of an argument is what the program gives it elsewhere.
   if cands == nil and ft.tag == "fn" and #ft.tparams == 0 then
-    for given in args do
+    for _, given in ipairs(args) do
       Naming.wants(ctx, module, given)
     end
   end
@@ -2388,6 +2385,32 @@ local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, 
   end
 end
 
+--- Reports the loop `s` over the array `list` itself, which is no iterator function: Lua would call it. With one name
+--- `cosmic fix` writes the loop over `ipairs`.
+local function for_list(ctx: Ctx, s: Ast.ForIn, list: Ast.Exp, t: Type)
+  local value = s.vars[1]
+  if value == nil then
+    return
+  end
+  local text = Context.full_text(ctx, list)
+  local names = if #s.vars == 1 then "_, " .. value.name else value.name .. ", " .. (s.vars[2] or value).name end
+  local rewrite: Codes.Rewrite? = nil
+  local commented = false
+  for i = value.first + 1, base_of(list).last do
+    commented = commented or ctx.tokens.comments[i] ~= nil
+  end
+  if #s.vars == 1 and not commented then
+    local from = Lexer.offset(ctx.tokens, value.first)
+    rewrite = { before = "", after = "", text = names .. " in ipairs(" .. text .. ")", place = {
+      y = Lexer.y(ctx.tokens, value.first), x = Lexer.x(ctx.tokens, value.first), offset = from,
+      length = Lexer.stop(ctx.tokens, base_of(list).last) - from,
+    } }
+  end
+  report(ctx, "list_loop", list, subject(ctx, list) .. " is " .. tq(ctx, t) .. ", and a `for` calls what follows `in`, " ..
+      "which is no function here", "write `for " .. names .. " in ipairs(" .. text_of(ctx, list) .. ") do`" ..
+      (if rewrite ~= nil then ", as `cosmic fix` does" else "" end), { show(ctx, t) }, nil, rewrite)
+end
+
 local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local store = ctx.store
   Calls.for_rows(ctx, s)
@@ -2461,17 +2484,10 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     end
   end
   if iterator ~= nil and iterator.tag == "array" and #s.iterators == 1 then
-    -- `for x in list do`: the values of an array, in order, as `for _, x in ipairs(list) do` does.
-    ctx.lists[s.id] = true
-    local surplus, value = s.vars[2], s.vars[1]
-    if surplus ~= nil and value ~= nil then
-      report(ctx, "iterator_variables", surplus, quoted(surplus.name) .. " is variable 2 of a `for` over a list, and a list " ..
-          "answers one value at a time (each value, in order), so it is always nil",
-        "write `for " .. surplus.name .. " in list do`, or `for " .. value.name .. ", " .. surplus.name ..
-          " in ipairs(list) do` where the index is needed")
-    end
+    for_list(ctx, s, s.iterators[1], iterator)
+    -- One name is taken as the value, and two as the index and the value.
     for i = 1, #s.vars do
-      types[i] = if i == 1 then iterator.element else ctx.invalid end
+      types[#types + 1] = if i == #s.vars then iterator.element elseif i == 1 then store.integer else ctx.invalid end
     end
   elseif iterator == nil or iterator.tag == "invalid" then
     for i = 1, #s.vars do
@@ -2533,7 +2549,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
         ", which is no iterator function",
-      "iterate a list with `for x in list do`, a map with `pairs(...)`, or pass an iterator function", { show(ctx, iterator) })
+      "iterate a list with `ipairs(...)`, a map with `pairs(...)`, or pass an iterator function", { show(ctx, iterator) })
     for i = 1, #s.vars do
       types[i] = ctx.invalid
     end
@@ -3029,7 +3045,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     load = LoadOrder.new(0, function(_decl: Decl, _name: string): boolean
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
-    literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
+    literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
@@ -3200,7 +3216,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     return a.param < b.param
   end)
   return {
-    errors = errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, lists = ctx.lists, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
+    errors = errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
     types = ctx.types, callees = ctx.callees, warnings = warnings,
   }
 end

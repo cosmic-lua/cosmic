@@ -512,16 +512,15 @@ into a wrong value.
 
 ## looping over a list
 
-`for x in list do` gives `x` each value of a list, in order. `list` is an array `{T}`, and `x` is a `T`, never nil. It
-is the loop `for _, x in ipairs(list) do`, written short: the loop reads the array part only, from index 1, and stops at
-the first nil. A list with a hole is cut at the hole, as `ipairs` cuts it. The loop takes one name. For the index,
-write `for i, x in ipairs(list) do`; for a map, `for k, v in pairs(m) do`. A second name over a list is refused
-(`iterator_variables`), and so is a map, a record or an optional list (`not_callable`): a map has no order to loop in,
-and an optional list may be nil.
+`for i, x in ipairs(list) do` gives `x` each value of a list `{T}`, in order, and `i` its index. `x` is a `T`, never nil.
+Name the index `_` where the body does not read it. The loop reads the array part only, from index 1, and stops at the
+first nil: a list with a hole is cut at the hole. For a map, write `for k, v in pairs(m) do`. A loop over the list
+itself, `for x in list do`, is refused (`list_loop`), as Lua raises there; `cosmic fix` writes the `ipairs`. A map, a
+record or an optional list after `in` is refused too (`not_callable`).
 
 ```teal
 local names: {string} = { "ada", "grace", "edsger" }
-for name in names do
+for _, name in ipairs(names) do
   print(name:upper())
 end
 ```
