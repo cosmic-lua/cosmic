@@ -69,6 +69,8 @@ local ReadMemo = require("internal.build.fix.read_memo")
 local ReadFan = require("internal.build.fix.read_fan")
 local MemoFan = require("internal.build.memo_fan")
 local FixRewrites = require("internal.build.fix.rewrites")
+local Put = require("internal.build.fix.put")
+local Rewrite = require("lang.rewrite")
 local Format = require("internal.build.fix.format")
 local link_files = require("internal.build.link_files")
 local link_resolve = require("internal.build.link_resolve")
@@ -153,13 +155,17 @@ local record fix
     landed?: function(): Landed?
   end
 
+  --- What the summary of a check says where `cosmic fix` rewrites one or more of the errors it found ([`lang.rewrite`]).
+  --- It gives no number: a rewrite may bare the next error, and the checker tells one error of an expression at a time.
+  MENDS: string
+
   --- What [`fix.read_teal`] found.
   record TealRead
     --- Why each file that could not be read, parsed or laid out was not.
     failures: {string}
     --- The files it wrote, or would write.
     changed: {string}
-    --- Each fix of a syntax error it wrote.
+    --- Each fix of a syntax error it wrote, or would write.
     rewrote: {string}
     --- The files not laid out, and what laying each out changes, as a unified diff ([`fix.layout_diff`]).
     unlaid: {string}
@@ -214,16 +220,13 @@ local record fix
 
   --- How laying out a Teal file ended ([`fix.lay_out_source`]): `laid` it was laid out already, `unlaid` it is not and a
   --- check wrote nothing, `written` it is now, `refused` the formatter or the parse of its layout refused it and nothing
-  --- was written, `linked` the file is a symlink, which is not written, `changed` it was edited while it was laid out and
-  --- is not written, `unwritable` the write failed.
+  --- was written, `unwritten` it could not be written ([`internal.build.fix.put`]).
   enum LaidState
     "laid"
     "unlaid"
     "written"
     "refused"
-    "linked"
-    "changed"
-    "unwritable"
+    "unwritten"
   end
 
   --- What laying out a Teal file left of it.
@@ -895,15 +898,11 @@ function fix.lay_out(files: {string}, checking: boolean, changed: mut {string}, 
     if out == nil then
       failures[#failures + 1] = file .. ": " .. flow_trouble
     elseif out ~= source then
-      local written, write_trouble = true, ""
-      if not checking then
-        local wrote_ok, wrote_why = Fs.write(file, out)
-        written, write_trouble = wrote_ok == true, if wrote_ok then "" else tostring(wrote_why) end
-      end
-      if written then
+      local why = if checking or source == nil then "" else Put.over(file, source, out) end
+      if why == "" then
         changed[#changed + 1] = file
       else
-        failures[#failures + 1] = file .. ": " .. write_trouble
+        failures[#failures + 1] = why
       end
     end
   end
@@ -1198,13 +1197,12 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
           if text == nil then
             out[#out + 1] = file .. ": link: " .. trouble
           else
-            local written, write_trouble = Fs.write(file, text)
-            if written then
+            local why = Put.over(file, source, text)
+            if why == "" then
               source = text
               rewritten[#rewritten + 1] = file
             else
-              local said_write = file .. ": " .. tostring(write_trouble)
-              out[#out + 1] = said_write
+              out[#out + 1] = why
             end
           end
         end
@@ -1487,6 +1485,10 @@ local record Fix
   mut changed?: {string}
   --- The changed files whose only change was a link written.
   mut link_only?: {string:boolean}
+  --- Of a run that writes nothing: whether `cosmic fix` would rewrite an error of the files named.
+  mut mendable?: boolean
+  --- The files checked alone that the checker refuses, as the run named them ([`check_alone`]).
+  mut apart_refused?: {string: boolean}
   mut failures?: {string}
   --- The Teal files that are not laid out, which a check fails on ([`lay_out_teal`]).
   mut unlaid?: {string}
@@ -1711,13 +1713,11 @@ local function lay_out_c(ctx: Fix)
     if out == nil then
       failures[#failures + 1] = file .. ": " .. layout_trouble
     elseif out ~= source then
-      changed[#changed + 1] = file
-      if ctx.checking ~= true then
-        local written, write_trouble = Fs.write(root .. "/" .. file, out)
-        if not written then
-          local said = tostring(write_trouble)
-          failures[#failures + 1] = said
-        end
+      local why = if ctx.checking == true or source == nil then "" else Put.over(root .. "/" .. file, source, out) end
+      if why == "" then
+        changed[#changed + 1] = file
+      else
+        failures[#failures + 1] = why
       end
     end
     if String.ends_with(file, ".c") then compiled[#compiled + 1] = file end
@@ -1788,6 +1788,8 @@ function fix.layout_diff(file: string, source: string, would: string): string
   return table.concat(shown, "\n")
 end
 
+fix.MENDS = "`cosmic fix <paths>` mends at least one error for you"
+
 --- What a check says of the layout of `file`, which is not laid out and has errors too, in place of [`fix.layout_diff`].
 function fix.unlaid_and_refused(file: string): string
   return "not laid out  " .. file .. "; `cosmic fix` lays it out"
@@ -1825,28 +1827,8 @@ function fix.lay_out_source(file: string, source: string, chunk: Ast.Chunk, chec
   if again == nil then
     return { state = "refused", text = source, chunk = chunk, why = file .. ": its layout does not parse: " .. again_refusal }
   end
-  -- A write replaces the path with a file of its own, which would turn a link into a copy and leave its target as it is.
-  local target, _ = Fs.readlink(file)
-  if target ~= nil then
-    return { state = "linked", text = source, chunk = chunk, why = "not written: " .. file .. " is a link; fix its target" }
-  end
-  -- Another editor's save since the file was read is not overwritten.
-  local now, _ = Fs.read(file)
-  if now ~= (held or source) then
-    return { state = "changed", text = source, chunk = chunk, why = "not written: " .. file .. " changed while being laid out" }
-  end
-  -- The file keeps its mode: a script that is executable stays so. [`Fs.write`] gives the mode less the umask, so it is
-  -- set again to what the file had.
-  local stat, _ = Fs.stat(file)
-  local wrote, wrote_why = Fs.write(file, text, if stat ~= nil then stat.mode & 0xfff else nil end)
-  local written, write_trouble = wrote, if wrote then "" else tostring(wrote_why) end
-  if written and stat ~= nil then
-    local chmod_ok, chmod_why = Fs.chmod(file, stat.mode & 0xfff)
-    written, write_trouble = chmod_ok, if chmod_ok then "" else tostring(chmod_why) end
-  end
-  if not written then
-    return { state = "unwritable", text = source, chunk = chunk, why = write_trouble }
-  end
+  local why = Put.over(file, held or source, text)
+  if why ~= "" then return { state = "unwritten", text = source, chunk = chunk, why = why } end
   return { state = "written", text = text, chunk = again, why = "" }
 end
 
@@ -1880,6 +1862,12 @@ local function mended_syntax(file: string, source: string): string?, {string}
     end
   end
   return SourceParse.repaired(given, parsed, true), told
+end
+
+--- Whether `source`, the Teal file `file`, does not parse and `cosmic fix` writes the fixes that make it parse.
+function fix.mends_syntax(file: string, source: string): boolean
+  local mended, _ = mended_syntax(file, source)
+  return mended ~= nil
 end
 
 function fix.read_teal(given: fix.TealGiven): fix.TealRead
@@ -1973,8 +1961,15 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
       -- run over the whole of cosmic's own tree leaves them to a run that names the files, as [`make_rewrites`] does.
       local mended: string? = nil
       local mends: {string} = {}
-      if #whole.errors > 0 and not checking and not picked.whole and not core_teal(file) then
+      if #whole.errors > 0 and not picked.whole and not core_teal(file) then
         mended, mends = mended_syntax(file, source)
+        if checking and mended ~= nil then
+          -- Told, and the file left as it is.
+          for _, line in ipairs(mends) do
+            rewrote[#rewrote + 1] = line
+          end
+          mended = nil
+        end
       end
       local told: mut {string} = {}
       for _, e in ipairs(whole.errors) do
@@ -2061,8 +2056,9 @@ local function lay_out_teal(ctx: Fix)
     end,
   })
   for _, line in ipairs(read.rewrote) do
-    voice.say("rewrote " .. line)
+    voice.say((if ctx.checking == true then "would rewrite " else "rewrote " end) .. line)
   end
+  if ctx.checking == true and #read.rewrote > 0 then ctx.mendable = true end
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do
     failures[#failures + 1] = line
@@ -2080,9 +2076,41 @@ local function lay_out_teal(ctx: Fix)
   ctx.ready = read.ready
 end
 
+--- `made`, the check of `source`, the file `file` checked alone, with the rewrites of its errors made: told and written, laid
+--- out, and the check of what is left answered. `cosmic check` only tells them, and answers `made`; so does a run that
+--- cannot write the file, and why.
+local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipeline.Alone,
+                             options: Pipeline.Options): Pipeline.Alone, string
+  if #(made.edits or {}) == 0 then return made, "" end
+  local fixed = Rewrite.fixed(source, function(now: string): Pipeline.Alone
+    return Pipeline.checked_alone(file, now, options, nil, nil, true)
+  end, function(result: Pipeline.Alone): {Rewrite.Edit}
+    return result.edits or {}
+  end, FixRewrites.ROUNDS)
+  local checking = ctx.checking == true
+  if checking then
+    ctx.mendable = true
+  else
+    local why = Put.over(file, source, Format.format(fixed.text, file).text or fixed.text)
+    if why ~= "" then return made, why end
+    local changed = copied(assert(ctx.changed))
+    local listed = false
+    for _, name in ipairs(changed) do
+      if name == file then listed = true end
+    end
+    if not listed then changed[#changed + 1] = file end
+    ctx.changed = changed
+  end
+  for _, line in ipairs(Rewrite.told(file, fixed.made)) do
+    voice.say((if checking then "would rewrite " else "rewrote " end) .. line)
+  end
+  return if checking then made else fixed.checked end, ""
+end
+
 --- The named files that are no input of the project ([`fix.Chosen`]'s `alone`), which the build never reads and so
 --- [`find_unbuilt`] cannot vouch for: each is checked on its own as `cosmic check --standalone` checks a file ([`Pipeline.lone`]),
---- and the checker's refusal fails the run like a finding of the tree. The log says each was checked alone.
+--- and the checker's refusal fails the run like a finding of the tree. The log says each was checked alone. The checker's
+--- rewrites are written into it as [`make_rewrites`] writes them into a file of the tree.
 local function check_alone(ctx: Fix)
   local named = assert(ctx.picked).alone
   if named == nil or #named == 0 then return end
@@ -2091,6 +2119,7 @@ local function check_alone(ctx: Fix)
   for _, line in ipairs(assert(ctx.failures)) do
     failures[#failures + 1] = line
   end
+  local apart: mut {string: boolean} = {}
   local options, options_trouble = Pipeline.alone()
   for _, file in ipairs(named) do
     -- A file that did not read or parse has failed already, in the same words.
@@ -2116,7 +2145,7 @@ local function check_alone(ctx: Fix)
     elseif options == nil then
       failures[#failures + 1] = file .. ": not an input of the tree at " .. root .. " and not checked: " .. options_trouble
     else
-      local made = Pipeline.checked_alone(file, source, options, nil, nil, true)
+      local made, unwritten = rewrite_alone(ctx, file, source, Pipeline.checked_alone(file, source, options, nil, nil, true), options)
       local why = "not an input of the tree at " .. root .. ", checked alone"
       if made.code == nil then
         -- One failure for the file, its problems on lines of their own as the build's refusal lists them.
@@ -2126,6 +2155,8 @@ local function check_alone(ctx: Fix)
             hint = "\n" .. voice.verb .. ": FAIL  a file checked alone sees only the cosmic modules and a sibling declaration file (`.d.tl`)"
           end
         end
+        if unwritten ~= "" then hint = hint .. "\n" .. voice.verb .. ": FAIL  " .. unwritten end
+        apart[file] = true
         failures[#failures + 1] = file .. ": " .. why .. ", and refused:\n" .. voice.verb .. ": FAIL  " ..
           table.concat(made.lines, "\n" .. voice.verb .. ": FAIL  ") .. hint
       else
@@ -2134,6 +2165,7 @@ local function check_alone(ctx: Fix)
     end
   end
   ctx.failures = failures
+  ctx.apart_refused = apart
 end
 
 --- A tree the build refuses fails the run, saying why: a PASS would read as a tree that builds, which `cosmic test` then
@@ -2201,12 +2233,18 @@ local function make_rewrites(ctx: Fix)
   for _, line in ipairs(made.told) do
     voice.say((if checking then "would rewrite " else "rewrote " end) .. line)
   end
+  if checking and #made.told > 0 then ctx.mendable = true end
   for _, line in ipairs(made.notes) do
     voice.say(line)
   end
   local failures = copied(assert(ctx.failures))
+  local told: mut {string: boolean} = {}
+  for _, line in ipairs(failures) do
+    told[line] = true
+  end
   for _, line in ipairs(made.failures) do
-    failures[#failures + 1] = line
+    -- A link that is not laid out was told when its layout was not written.
+    if told[line] ~= true then failures[#failures + 1] = line end
   end
   ctx.failures = failures
   if #made.written == 0 then return end
@@ -2249,10 +2287,9 @@ local function edit_marked(root: string, file: string, edit: function(text: stri
   end
   local edited = edit(text)
   if edited ~= text then
-    local wrote, write_trouble = Fs.write(path, edited)
-    if wrote ~= true then
-      local said = tostring(write_trouble)
-      failures[#failures + 1] = said
+    local why = Put.over(path, text, edited)
+    if why ~= "" then
+      failures[#failures + 1] = why
     else
       changed[#changed + 1] = file
     end
@@ -2704,8 +2741,11 @@ local function report(ctx: Fix): integer
     end
     voice.say("FAIL  " .. ErrorRender.annotated(line, read))
   end
-  -- The files the build refused, by the places its refusal names.
+  -- The files the build refused, by the places its refusal names, and those refused alone.
   local refused: mut {string:boolean} = {}
+  for file in pairs(ctx.apart_refused or {}) do
+    refused[(file:gsub("^%./", ""))] = true
+  end
   for line in ((unbuilt or "") .. "\n"):gmatch("(.-)\n") do
     local file = line:match("^%.?/?([^:]+%.tl):")
     if file ~= nil then refused[file] = true end
@@ -2771,6 +2811,7 @@ local function report(ctx: Fix): integer
     if #failures > 0 then
       said[#said + 1] = tostring(#failures) .. " of " .. plural.count(counted, "file") .. " refused"
     end
+    if ctx.mendable == true then said[#said + 1] = fix.MENDS end
     if #unlaid > 0 then
       said[#said + 1] = plural.count(#unlaid, "Teal file") .. (if #unlaid == 1 then " is" else " are" end) ..
         " not laid out (`cosmic fix <paths>` lays them out)"

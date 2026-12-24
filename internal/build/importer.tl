@@ -142,6 +142,8 @@ local record importer
     mut refused: boolean
     --- Whether a file checked alone was refused for a `require` of a module that is not there; a tree's compile says none.
     mut unfound?: boolean
+    --- Whether `cosmic fix` rewrites an error of a file checked alone ([`lang.rewrite`]); a tree's compile says none.
+    mut mendable?: boolean
     ---
     --- With `roots_only`, a module that requires a refused one is left unchecked: the caller builds the tree again once
     --- the refused ones are mended, and has no use before then for what else is wrong.
