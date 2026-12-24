@@ -128,7 +128,7 @@ end
 --- on a retained artifact descriptor, from inside a real Cosmic runtime.
 local function retained_prefix_probe(argv: {string}): integer
   local function phase(name: string)
-    local _, _ = Fs.put(Fs.stderr, "cosmic portable probe phase: " .. name .. "\n")
+    local _, _ = Fs.stderr:write("cosmic portable probe phase: " .. name .. "\n")
   end
   local expected_prefix = assert(argv[1])
   local expected_marker = assert(argv[2])
@@ -157,7 +157,7 @@ local function retained_prefix_probe(argv: {string}): integer
     assert(sys.getenv(name) == nil, name .. " escaped portable startup")
   end
   phase("private environment checked")
-  local _, _ = Fs.put(Fs.stdout, expected_marker .. " " .. expected_prefix .. "\n")
+  local _, _ = Fs.stdout:write(expected_marker .. " " .. expected_prefix .. "\n")
   return 0
 end
 
@@ -193,7 +193,7 @@ function probe.main(argv: {string}): integer
       names[#names + 1] = name
     end
     table.sort(names)
-    local _, _ = Fs.put(Fs.stderr, "usage: probe.tl SUBCOMMAND ARGS...\nsubcommands: " .. table.concat(names, ", ") .. "\n")
+    local _, _ = Fs.stderr:write("usage: probe.tl SUBCOMMAND ARGS...\nsubcommands: " .. table.concat(names, ", ") .. "\n")
     return 2
   end
   local rest: mut {string} = {}

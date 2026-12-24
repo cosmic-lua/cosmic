@@ -1,0 +1,6 @@
+version 3
+1|Dune|Frank Herbert|1965|412|1
+2|Emma|Jane Austen|1815|-|0
+3|Persuasion|Jane Austen|1817|249|0
+4|Ubik|Philip K. Dick|-|202|0
+version 3

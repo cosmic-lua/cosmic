@@ -1,0 +1,11 @@
+The cosmic program (Teal, checked) of notes.tl and main.tl in this directory, run as `cosmic main.tl`, is refused by `cosmic check .`. Repair both files so that they pass, keeping what each line is meant to do, the schema and the names of the functions of notes.tl. The program must then print (the last line ends with a space):
+```
+2 notes
+1 buy ink 3 1.5
+2 call ann none 1.5
+error: no note 9
+it's: buy ink
+phone: call ann
+none: 
+```
+It must pass `cosmic check .` with no use of the type `any`.

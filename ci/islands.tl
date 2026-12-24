@@ -31,6 +31,7 @@
 local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -139,42 +140,28 @@ function Islands.files(root: string): {string}?, string
   return listed, ""
 end
 
---- What the running driver answers to `cosmic check <words>` in `cwd`, or to `older`, the spelling of a release from
---- before that verb. The driver is the pinned release in CI, and the tree's own tool in the tests of a checkout.
--- TODO: ask `check` alone once ci/cosmic-driver.pin names a release that has it. bin/cosmic spells the same check
--- `--standalone --check`, and changes with it.
-local function asked(words: {string}, older: {string}, cwd: string, env: {string:string},
-                     timeout_ns: integer): (Child.Result) | (nil, Failure)
-  local function ask(line: {string}): (Child.Result) | (nil, Failure)
-    -- BuildPaths.driver refuses a line that runs a file alone; this one only checks it.
-    local driver = BuildPaths.driver({}, env)
-    local argv: mut {string} = {}
-    for _, word in ipairs(driver.argv) do
-      argv[#argv + 1] = word
-    end
-    for _, word in ipairs(line) do
-      argv[#argv + 1] = word
-    end
-    return Child.run(argv, { env = driver.env, fds = driver.fds, cwd = cwd, stdin = "null",
-      stdout = "capture", stderr = "capture", timeout_ns = timeout_ns })
+--- What the running driver answers to `cosmic check <words>` in `cwd`. The driver is the pinned release in CI, and the
+--- tree's own tool in the tests of a checkout.
+local function asked(words: {string}, cwd: string, env: {string:string}, timeout_ns: integer): (Child.Result) | (nil, Failure)
+  -- BuildPaths.driver refuses a line that runs a file alone; this one only checks it.
+  local driver = BuildPaths.driver({}, env)
+  local argv: mut {string} = {}
+  for _, word in ipairs(driver.argv) do
+    argv[#argv + 1] = word
   end
-  local line: mut {string} = { "check" }
+  argv[#argv + 1] = "check"
   for _, word in ipairs(words) do
-    line[#line + 1] = word
+    argv[#argv + 1] = word
   end
-  local answer, why = ask(line)
-  if answer == nil then return nil, why end
-  if answer.code == 2 and (answer.stderr or ""):find("no such verb or file: check", 1, true) ~= nil then
-    return ask(older)
-  end
-  return answer
+  return Child.run(argv, { env = driver.env, fds = driver.fds, cwd = cwd, stdin = "null",
+    stdout = "capture", stderr = "capture", timeout_ns = timeout_ns })
 end
 
 --- What is wrong with `path`, a script of the checkout `root`, as the running driver reads it in the new grammar: nil
 --- where its check of the file alone says no `file:line:column:` of a finding or a syntax error and exits 0, else what
 --- it said or why it did not run.
 function Islands.complaint(root: string, path: string, env: {string:string}): string?
-  local answer, why = asked({ "--standalone", path }, { "--standalone", "--check", path }, root, env, Clock.seconds(60))
+  local answer, why = asked({ "--standalone", path }, root, env, Clock.seconds(60))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
   if answer.timed_out then return "the driver's standalone check did not finish in 60 s" end
   local output = ((answer.stdout or "") .. (answer.stderr or "")):gsub("check: FAIL  ", "")
@@ -215,7 +202,7 @@ end
 --- checks it, or nil where it finds nothing. The driver's tests compile what they require, so a file nothing requires
 --- is reached only here.
 function Islands.project(project: string, env: {string:string}): string?
-  local answer, why = asked({}, { "fix", "--check" }, project, env, Clock.seconds(120))
+  local answer, why = asked({}, project, env, Clock.seconds(120))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
   if answer.timed_out then return "the driver's check of ci/ did not finish in 120 s" end
   if answer.code ~= 0 then
@@ -231,14 +218,14 @@ end
 function Islands.command(argv: {string}): integer
   local root = argv[1] or Env.all()["GITHUB_WORKSPACE"]
   if root == nil or root == "" then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: name the checkout: check-islands ROOT, or set GITHUB_WORKSPACE\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: name the checkout: check-islands ROOT, or set GITHUB_WORKSPACE\n")
     return 2
   end
   local code = Islands.verdict(root)
   if code ~= 0 then return code end
   local refusal = Islands.project(".", Env.all())
   if refusal ~= nil then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. refusal .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. refusal .. "\n")
     return 1
   end
   return 0
@@ -249,23 +236,23 @@ function Islands.verdict(root: string): integer
   local list = root .. "/ci/islands.txt"
   local text, trouble = Fs.read(list)
   if text == nil then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. list .. ": " .. tostring(trouble) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. list .. ": " .. tostring(trouble) .. "\n")
     return 2
   end
   local listed = Islands.paths(text)
   if #listed > 0 then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. list .. " lists " .. table.concat(listed, ", ") ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. list .. " lists " .. table.concat(listed, ", ") ..
         ", which the pinned release would read as Teal; the list is empty now\n")
     return 1
   end
   local files, why = Islands.files(root)
   if files == nil then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. why .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. why .. "\n")
     return 1
   end
   local pin, pin_trouble = Fs.read(root .. "/ci/cosmic-driver.pin")
   if pin == nil then
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. root .. "/ci/cosmic-driver.pin: " .. tostring(pin_trouble) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. root .. "/ci/cosmic-driver.pin: " .. tostring(pin_trouble) .. "\n")
     return 2
   end
   local report = Islands.check(root, files, Env.all())
@@ -276,12 +263,12 @@ function Islands.verdict(root: string): integer
     -- A host program of the driver (a test) runs another cosmic, which is no copy of the release.
     local self = if Launch.cosmic() == nil then (Proc.executable()) else nil end
     local stale = if self ~= nil then Islands.unpinned(self, pin) else "" end
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. String.counted(#complaints, "island") ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. String.counted(#complaints, "island") ..
         " not clean under the pinned cosmic-driver (ci/cosmic-driver.pin, release " .. pin:sub(1, 12) ..
         "):\n  " .. indented .. "\n" .. (if stale ~= "" then "check-islands: " .. stale .. "\n" else "" end))
     return 1
   end
-  local _, _ = Fs.put(Fs.stdout, "check-islands: " .. String.counted(checked, "file") ..
+  local _, _ = Descriptor.put(Descriptor.stdout, "check-islands: " .. String.counted(checked, "file") ..
       " type-check under the pinned cosmic-driver\n")
   return 0
 end

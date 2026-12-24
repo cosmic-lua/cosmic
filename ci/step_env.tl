@@ -1,7 +1,7 @@
 --- What the steps of the workflows share: reads of a step's environment,
 --- where its words go, and the shape of a driver command that runs one.
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Seams = require("ci.seams")
 
 local record StepEnv
@@ -73,7 +73,7 @@ end
 --- standard output where `env` names no file for it (a run by hand).
 function StepEnv.live(env: {string:string}): StepEnv.Step
   local function put(text: string)
-    local _, _ = Fs.put(Fs.stdout, text)
+    local _, _ = Descriptor.put(Descriptor.stdout, text)
   end
   return {
     output = function(line: string)
@@ -98,10 +98,12 @@ function StepEnv.run_command(name: string, argv: {string}, action: function(): s
     return action()
   end)
   if not called then
-    local _, _ = Fs.put(Fs.stderr, name .. ": " .. tostring(answer) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, name .. ": " .. tostring(answer) .. "\n")
     return 1
   end
-  if answer is string and answer ~= "" then assert(Fs.put(Fs.stdout, answer .. "\n")) end
+  if answer is string and answer ~= "" then
+    assert(Descriptor.put(Descriptor.stdout, answer .. "\n"))
+  end
   return 0
 end
 

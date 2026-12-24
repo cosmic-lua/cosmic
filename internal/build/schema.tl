@@ -445,14 +445,7 @@ end
 --- `qualifier` names. `cosmic test` keys each verdict on it, computed
 --- from the running binary's own rows ([`internal.build.test_key`]), so a test that
 --- read a zone or a root runs again on a binary that carries others.
---- `web` false leaves the web assets out, for a database from before
---- that table, which has none to read.
-function schema.tables_digest(qualifier: string, web?: boolean): string
-  local assets = ""
-  if web ~= false then
-    assets = " || char(10) || 'web_assets' || char(10) || coalesce((SELECT group_concat(name || ' ' || " ..
-      "version || ' ' || sha256, char(10) ORDER BY name) FROM " .. qualifier .. "web_assets), '')"
-  end
+function schema.tables_digest(qualifier: string): string
   return "SELECT lower(hex(sha256('zoneinfo' || char(10) || " ..
     "coalesce((SELECT group_concat(name || ' ' || lower(hex(sha256(data))), " ..
     "char(10) ORDER BY name) FROM " .. qualifier .. "zoneinfo), '') || char(10) || " ..
@@ -461,7 +454,8 @@ function schema.tables_digest(qualifier: string, web?: boolean): string
     "ORDER BY sha256, label, der) FROM " .. qualifier .. "ca_roots), '') || char(10) || " ..
     "'ca_revoked' || char(10) || coalesce((SELECT group_concat(kind || ' ' || lower(hex(name)) || " ..
     "' ' || lower(hex(value)), char(10) ORDER BY kind, name, value) FROM " .. qualifier ..
-    "ca_revoked), '')" .. assets .. ")))"
+    "ca_revoked), '') || char(10) || 'web_assets' || char(10) || coalesce((SELECT group_concat(name || ' ' || " ..
+    "version || ' ' || sha256, char(10) ORDER BY name) FROM " .. qualifier .. "web_assets), ''))))"
 end
 
 return schema

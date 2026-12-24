@@ -1,6 +1,5 @@
 #include "surface.h"
 
-#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdbool.h>
@@ -22,9 +21,11 @@
 #include "coverage.h"
 #include "profile.h"
 #include "errnos.h"
+#include "fail.h"
 #include "json.h"
 #include "lauxlib.h"
 #include "lualib.h"
+#include "retry.h"
 #include "store.h"
 #include "syscalls.h"
 #include "testing.h"
@@ -89,17 +90,8 @@ static int surface_print (lua_State *L) {
 
   size_t len;
   const char *text = lua_tolstring(L, -1, &len);
-  size_t at = 0;
-  while (at < len) {
-    ssize_t put = write(STDOUT_FILENO, text + at, len - at);
-    if (put < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return luaL_error(L, "print: %s", cosmic_errno_describe(errno, NULL));
-    }
-    at += (size_t)put;
-  }
+  int failure = cosmic_write_whole(STDOUT_FILENO, text, len);
+  if (failure != 0) return luaL_error(L, "print: %s", cosmic_errno_describe(failure, NULL));
   lua_pop(L, 1);
   return 0;
 }
@@ -689,11 +681,7 @@ static int compiled_load (lua_State *L) {
   const char *name = luaL_checkstring(L, 2);
   luaL_checktype(L, 3, LUA_TTABLE);
   lua_settop(L, 3);
-  if (luaL_loadbufferx(L, text, length, name, "tc") != LUA_OK) {
-    lua_pushnil(L);
-    lua_insert(L, -2);
-    return 2;
-  }
+  if (luaL_loadbufferx(L, text, length, name, "tc") != LUA_OK) return cosmic_refused_from_top(L);
   lua_pushvalue(L, 3);
   lua_setupvalue(L, -2, 1); /* a main chunk's one upvalue, _ENV */
   return 1;
@@ -712,11 +700,7 @@ static int compiled_load_binary (lua_State *L) {
   const char *name = luaL_checkstring(L, 2);
   luaL_checktype(L, 3, LUA_TTABLE);
   lua_settop(L, 3);
-  if (luaL_loadbufferx(L, bytes, length, name, "b") != LUA_OK) {
-    lua_pushnil(L);
-    lua_insert(L, -2);
-    return 2;
-  }
+  if (luaL_loadbufferx(L, bytes, length, name, "b") != LUA_OK) return cosmic_refused_from_top(L);
   /* A main chunk's first upvalue is _ENV; a dumped function may have
    * none, and then the table is left to pop, as `load` sets it only where
    * there is one. */

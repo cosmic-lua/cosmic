@@ -1,0 +1,18 @@
+local Sqlite = require("cosmic.sqlite")
+local Notes = require("notes")
+
+local db = Sqlite.memory({ schema = Notes.Tables })
+local first = Notes.add(db, "buy ink", 3, { "shop", "it's" })
+local second = Notes.add(db, "call ann", nil, { "phone" })
+print(Notes.count(db) .. " notes")
+for _, id in ipairs({ first, second, 9 }) do
+  local note, why = Notes.find(db, id)
+  if note then
+    print(note.id .. " " .. note.body .. " " .. (note.stars or "none") .. " " .. note.weight)
+  else
+    print("error: " .. why)
+  end
+end
+for _, tag in ipairs({ "it's", "phone", "none" }) do
+  print(tag .. ": " .. table.concat(Notes.tagged(db, tag), ", "))
+end

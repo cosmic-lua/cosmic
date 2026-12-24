@@ -42,7 +42,7 @@ return function(argv: {string}): integer
   said[#said + 1] = tostring(head.status) .. " [" .. head.body .. "] " .. (head.headers["content-length"] or "")
   local gone = assert(Http.request("DELETE", base .. "/items/a", { timeout_ns = Clock.seconds(60) }))
   said[#said + 1] = tostring(gone.status)
-  local _, _ = Fs.put(Fs.stdout, table.concat(said, "\n"))
+  local _, _ = Fs.stdout:write(table.concat(said, "\n"))
   return 0
 end
 ]]))
@@ -100,7 +100,7 @@ return function(argv: {string}): integer
     local got = assert(Http.get((argv[1] or "") .. "/" .. name, { timeout_ns = Clock.seconds(60) }))
     said[#said + 1] = tostring(got.status) .. " " .. got.body
   end
-  local _, _ = Fs.put(Fs.stdout, table.concat(said, "\n"))
+  local _, _ = Fs.stdout:write(table.concat(said, "\n"))
   return 0
 end
 ]]))
@@ -156,7 +156,7 @@ return function(argv: {string}): integer
     end,
   }
   if not ok then
-    local _, _ = Fs.put(Fs.stderr, tostring(why))
+    local _, _ = Fs.stderr:write(tostring(why))
     return 1
   end
   return 0

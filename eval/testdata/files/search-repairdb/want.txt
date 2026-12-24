@@ -1,0 +1,7 @@
+2 notes
+1 buy ink 3 1.5
+2 call ann none 1.5
+error: no note 9
+it's: buy ink
+phone: call ann
+none: 

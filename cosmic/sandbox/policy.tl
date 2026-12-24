@@ -155,6 +155,21 @@ local record rules
     --- the user namespace it runs in (at least 1): a child's, with
     --- `isolate` "proc" or "file", on a Linux kernel from 5.17.
     mut processes?: integer
+    --- The size in bytes of the sandbox's own /tmp, which `setup.tmp` makes
+    --- under `isolate` "file" (at least 1): 256 MiB when nil. The kernel
+    --- holds it in memory, in whole pages.
+    mut tmp_bytes?: integer
+    --- The most bytes of memory the whole sandbox may use, its processes, their
+    --- page cache and its own /tmp together (at least 1): past it, every
+    --- process of the sandbox is ended by SIGKILL. A child's, on Linux, held
+    --- by a cgroup, which this process must be allowed to make
+    --- ([`Child.Options.policy`] says where it is); a start that cannot fails.
+    --- While it starts, before the start returns, up to 256 MiB is allowed.
+    mut memory_bytes?: integer
+    --- The most CPU time the whole sandbox may use, as a percentage of one
+    --- processor's (from 1 to 1,000,000): 50 is half of one, 200 is two whole. Past
+    --- it the sandbox waits. Held as `memory_bytes` is.
+    mut cpu_percent?: integer
   end
 
   --- What a program is held to; every field is optional, and what a policy
@@ -333,6 +348,10 @@ local record rules
     --- The resource limits, by the names spawn and restriction take
     --- ([`rules.rlimits`]); a child's `nproc` among them.
     rlimits: {string:integer}
+    --- What a cgroup of the child's own holds all its processes to
+    --- together; nil for no cgroup.
+    memory_bytes?: integer
+    cpu_percent?: integer
   end
 
   --- A policy's answer to a question about itself ([`rules.check`], [`rules.allows`]): yes, or no and why not. An
@@ -657,8 +676,14 @@ local function invalid_limits(limits: rules.Limits): string
   for _, why in ipairs({
       below("open_files", limits.open_files, 1), below("cpu_seconds", limits.cpu_seconds, 1),
       below("processes", limits.processes, 1), below("file_bytes", limits.file_bytes, 0),
+      below("tmp_bytes", limits.tmp_bytes, 1), below("memory_bytes", limits.memory_bytes, 1),
+      below("cpu_percent", limits.cpu_percent, 1),
   }) do
     if why ~= "" then return why end
+  end
+  -- 10,000 processors: more than Linux has, and what the kernel takes.
+  if (limits.cpu_percent or 1) > 1000000 then
+    return "$.limits.cpu_percent: a limit is at most 1000000"
   end
   return ""
 end
@@ -1032,10 +1057,16 @@ local function merge_limits(into: rules.Limits, own: rules.Limits): string
   if why == "" then why = limit_conflict("file_bytes", into.file_bytes, own.file_bytes) end
   if why == "" then why = limit_conflict("cpu_seconds", into.cpu_seconds, own.cpu_seconds) end
   if why == "" then why = limit_conflict("processes", into.processes, own.processes) end
+  if why == "" then why = limit_conflict("tmp_bytes", into.tmp_bytes, own.tmp_bytes) end
+  if why == "" then why = limit_conflict("memory_bytes", into.memory_bytes, own.memory_bytes) end
+  if why == "" then why = limit_conflict("cpu_percent", into.cpu_percent, own.cpu_percent) end
   into.open_files = own.open_files or into.open_files
   into.file_bytes = own.file_bytes or into.file_bytes
   into.cpu_seconds = own.cpu_seconds or into.cpu_seconds
   into.processes = own.processes or into.processes
+  into.tmp_bytes = own.tmp_bytes or into.tmp_bytes
+  into.memory_bytes = own.memory_bytes or into.memory_bytes
+  into.cpu_percent = own.cpu_percent or into.cpu_percent
   return why
 end
 
@@ -1203,6 +1234,11 @@ end
 --- `open_files` says.
 local DEFAULT_OPEN_FILES <const> = 1024
 
+--- The size in bytes of the /tmp of a sandbox's own: the policy's, or 256 MiB.
+function rules.tmp_bytes(limits?: rules.Limits): integer
+  return (limits or {}).tmp_bytes or (256 * 1024 * 1024)
+end
+
 --- The members of `a` that `b` holds too, in `a`'s order.
 local function common<T is Key>(a: {T}, b: {T}): {T}
   local in_b: mut {T:boolean} = {}
@@ -1350,6 +1386,7 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
   end
   if why == "" then why = setup_conflict("mark", sa.mark, sb.mark) end
   if why ~= "" then return refuse(why) end
+  local tmp = sa.tmp == true and sb.tmp == true
   local la, lb = a.limits or {}, b.limits or {}
   local limits: rules.Limits = {
     -- A start holds a layer with no `open_files` to the default, so the
@@ -1357,6 +1394,9 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
     open_files = if la.open_files == nil and lb.open_files == nil then nil
       else lower(la.open_files or DEFAULT_OPEN_FILES, lb.open_files or DEFAULT_OPEN_FILES) end, file_bytes = lower(la.file_bytes, lb.file_bytes),
     cpu_seconds = lower(la.cpu_seconds, lb.cpu_seconds), processes = lower(la.processes, lb.processes),
+    memory_bytes = lower(la.memory_bytes, lb.memory_bytes), cpu_percent = lower(la.cpu_percent, lb.cpu_percent),
+    tmp_bytes = if not tmp or (la.tmp_bytes == nil and lb.tmp_bytes == nil) then nil
+      else math.min(rules.tmp_bytes(la), rules.tmp_bytes(lb)) end,
   }
   -- What is not a right joins as a merge joins it: the variables set, and
   -- one user, group, database and mark, refused where the two disagree.
@@ -1364,7 +1404,7 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
     grants = grants, isolate = sorted_set(a.isolate or {}, b.isolate or {}),
     limits = limits,
     setup = {
-      set_env = sa.set_env, set_env_digests = sa.set_env_digests, tmp = sa.tmp == true and sb.tmp == true,
+      set_env = sa.set_env, set_env_digests = sa.set_env_digests, tmp = tmp,
       whole = if sa.whole == true or sb.whole == true then true else nil end,
       user = sa.user or sb.user, group = sa.group or sb.group, database = sa.database or sb.database,
       mark = sa.mark or sb.mark,

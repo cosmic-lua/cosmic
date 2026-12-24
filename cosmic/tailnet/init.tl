@@ -39,7 +39,7 @@
 ---         return function() node:close() end
 ---       end,
 ---     }
----     assert(Web.serve(app, { listening = { assert(node:listen(80)) } }))
+---     assert(Web.serve(app, { server = { listening = { assert(node:listen(80)) } } }))
 ---
 --- [`Web.tailnet`] with `node` names who each request comes from by the
 --- node's own map ([`Node.whois`]): the connection's address on the
@@ -70,7 +70,7 @@
 ---         return function() node:close() end
 ---       end,
 ---     }
----     assert(Web.serve(app, { listening = { assert(node:listen_service("svc:wiki", 80)) } }))
+---     assert(Web.serve(app, { server = { listening = { assert(node:listen_service("svc:wiki", 80)) } } }))
 ---
 --- [`Node.listen_funnel`] takes connections of the public internet,
 --- through Tailscale Funnel.
@@ -491,7 +491,7 @@ end
 
 --- Writes `line` to standard error.
 local function to_stderr(line: string)
-  local _, _ = Fs.put(Fs.stderr, "tailnet: " .. line .. "\n")
+  local _, _ = Fs.stderr:write("tailnet: " .. line .. "\n")
 end
 
 --- The socket of a node that gives none: magicsock's.
@@ -1902,7 +1902,7 @@ local class Node is WebTailnet.Node
   end
 
   --- The certificate of one of the node's ts.net names, for
-  --- [`Net.ServeSpec.tls`] (or [`Web.serve`]'s `tls`) beside a
+  --- [`Net.ServeSpec.tls`] (or [`Web.serve`]'s `server.tls`) beside a
   --- listener of [`listen`] in `listening`, as tsnet's ListenTLS. The
   --- name is the map's, so the node is up before the server's first
   --- load: in the app's lifespan, which runs first.
@@ -1915,7 +1915,7 @@ local class Node is WebTailnet.Node
   ---         return function() node:close() end
   ---       end,
   ---     }
-  ---     assert(Web.serve(app, { listening = { assert(node:listen(443)) }, tls = node:certs({ ca_classical = true }) }))
+  ---     assert(Web.serve(app, { server = { listening = { assert(node:listen(443)) }, tls = node:certs({ ca_classical = true }) } }))
   ---
   --- Each load serves the one kept in `opts.dir` while it is valid, and
   --- otherwise has Let's Encrypt issue one by dns-01, whose TXT record
@@ -2357,10 +2357,10 @@ local class Node is WebTailnet.Node
   --- certificate ([`certs`]); it stands beside a listener of [`listen`]
   --- where the tailnet is to reach the site too:
   ---
-  ---     assert(Web.serve(app, {
+  ---     assert(Web.serve(app, { server = {
   ---       listening = { assert(node:listen(443)), assert(node:listen_funnel(443)) },
   ---       tls = node:certs({ ca_classical = true }),
-  ---     }))
+  ---     } }))
   ---
   --- The peer of a connection is the client's own address on the
   --- internet, as Tailscale's ingress server names it. It is no node, so

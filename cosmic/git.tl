@@ -30,6 +30,7 @@ local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
+local deltas = require("internal.cosmic.delta")
 local PackIndex = require("internal.cosmic.git_pack_index")
 local Heap = require("internal.cosmic.heap")
 local HeldTree = require("internal.cosmic.held_tree")
@@ -1494,66 +1495,11 @@ local function offset_varint(s: string, at: integer): integer, integer
   return value, at
 end
 
---- A delta's size varint: little-endian base 128.
-local function size_varint(s: string, at: integer): integer, integer
-  local value, shift = 0, 0
-  while true do
-    local c = s:byte(at)
-    if c == nil then return -1, at end
-    at = at + 1
-    value = value | ((c & 0x7F) << shift)
-    shift = shift + 7
-    if (c & 0x80) == 0 or shift > 56 then break end
-  end
-  return value, at
-end
-
 --- `base` with the delta `delta` applied.
 local function apply_delta(base: string, delta: string): (string) | (nil, Failure)
-  local src_size, at = size_varint(delta, 1)
-  local dst_size: integer
-  dst_size, at = size_varint(delta, at)
-  if src_size ~= #base then return refuse("delta base size mismatch") end
-  if dst_size < 0 or dst_size > MAX_OBJECT then return refuse("delta result too large") end
-  local out: mut {string} = {}
-  local made = 0
-  while at <= #delta do
-    local op = delta:byte(at)!
-    at = at + 1
-    if (op & 0x80) ~= 0 then
-      local offset, size = 0, 0
-      for bit = 0, 3 do
-        if (op & (1 << bit)) ~= 0 then
-          local c = delta:byte(at)
-          if c == nil then return refuse("delta copy runs past its end") end
-          offset = offset | (c << (8 * bit))
-          at = at + 1
-        end
-      end
-      for bit = 0, 2 do
-        if (op & (1 << (4 + bit))) ~= 0 then
-          local c = delta:byte(at)
-          if c == nil then return refuse("delta copy runs past its end") end
-          size = size | (c << (8 * bit))
-          at = at + 1
-        end
-      end
-      if size == 0 then size = 0x10000 end
-      if offset + size > #base then return refuse("delta copies past its base") end
-      out[#out + 1] = base:sub(offset + 1, offset + size)
-      made = made + size
-    elseif op ~= 0 then
-      if at + op - 1 > #delta then return refuse("delta insert runs past its end") end
-      out[#out + 1] = delta:sub(at, at + op - 1)
-      at = at + op
-      made = made + op
-    else
-      return refuse("delta holds a reserved opcode")
-    end
-    if made > dst_size then return refuse("delta result larger than it says") end
-  end
-  if made ~= dst_size then return refuse("delta result size mismatch") end
-  return table.concat(out)
+  local result, why = deltas.apply(base, delta, MAX_OBJECT)
+  if result == nil then return refuse(why) end
+  return result
 end
 
 ------------------------------------------------------------------
@@ -2158,6 +2104,7 @@ local function take_lock(c: Config, path: string, data: string): (string) | (nil
     end
     return nil, Failure.system(errno, lock)
   end
+  local file = Fs.from_fd(fd)
   local function share(): (true) | (nil, Failure)
     local st, _, st_errno = sys.fstat(fd)
     if st == nil then return nil, Failure.system(st_errno, lock) end
@@ -2167,10 +2114,10 @@ local function take_lock(c: Config, path: string, data: string): (string) | (nil
       local set, _, set_errno = sys.fchmod(fd, mode)
       if not set then return nil, Failure.system(set_errno, lock) end
     end
-    return Fs.put(fd, data)
+    return file:write(data)
   end
   local ok, trouble = share()
-  local closed, ctrouble = Fs.close(fd)
+  local closed, ctrouble = file:close()
   if not ok then
     local _, _ = Fs.remove(lock)
     return nil, trouble
@@ -2669,7 +2616,7 @@ local function remote_exchange(r: Remote, path: string, most: integer, body?: st
     if got > most then return refuse(target .. " sent more than " .. size_text(most)) end
     local fd = staged
     if fd ~= nil then
-      local wrote, wtrouble = Fs.put(fd, chunk)
+      local wrote, wtrouble = Fs.from_fd(fd):write(chunk)
       if not wrote then return nil, Failure.within(wtrouble, "git: a fetch's reply") end
     else
       parts[#parts + 1] = chunk
@@ -2865,8 +2812,9 @@ local function write_entry(d: Fs.Dir, name: string, mode: string, data: string):
     local fd, _, errno = sys.openat(d.fd, name, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
       if mode == "100755" then DIR_MODE else FILE_MODE end)
     if fd == nil then return nil, Failure.system(errno, d.path .. "/" .. name) end
-    local wrote, wtrouble = Fs.put(fd, data)
-    local closed, ctrouble = Fs.close(fd)
+    local file = Fs.from_fd(fd)
+    local wrote, wtrouble = file:write(data)
+    local closed, ctrouble = file:close()
     if wrote and closed then return true end
     local _, _ = d:remove(name)
     return nil, Failure.within(if not wrote then wtrouble else ctrouble! end, d.path .. "/" .. name)
@@ -4117,8 +4065,9 @@ local class Repository is Git.Repo
     -- Only stat data changes, which no extension kept holds.
     local kept = extension("TREE", index.cache_tree) .. extension("REUC", index.resolve_undo) ..
       extension("UNTR", index.untracked_cache)
-    local ok, _ = Fs.put(fd, index_bytes(entries, smudged, index.version, kept))
-    local closed, _ = Fs.close(fd)
+    local file = Fs.from_fd(fd)
+    local ok, _ = file:write(index_bytes(entries, smudged, index.version, kept))
+    local closed, _ = file:close()
     if ok and closed then
       local _, _ = commit_lock(lock)
     else
@@ -4593,8 +4542,9 @@ local class Repository is Git.Repo
       extension("UNTR", if same_paths then index.untracked_cache else nil end)
     local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
     if fd == nil then return nil, Failure.system(errno, lock) end
-    local ok, wtrouble = Fs.put(fd, index_bytes(entries, smudged, index.version, kept))
-    local closed, ctrouble = Fs.close(fd)
+    local file = Fs.from_fd(fd)
+    local ok, wtrouble = file:write(index_bytes(entries, smudged, index.version, kept))
+    local closed, ctrouble = file:close()
     if not ok then return nil, wtrouble end
     if not closed then return nil, ctrouble end
     return true

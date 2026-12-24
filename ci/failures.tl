@@ -9,6 +9,7 @@
 --- ([`Failures.begin`]), so that step says the end of what it said where the
 --- job was ended under it (its time limit, a cancel).
 local Context = require("ci.context")
+local Descriptor = require("ci.descriptor")
 local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")
 
@@ -120,7 +121,7 @@ function Failures.keep(phase: string, text: string, unbuilt?: boolean)
   for index, line in ipairs(lines) do
     said = said .. line .. "\n"
     if actions and index <= annotated then
-      local _, _ = seams.fs_put(Fs.stdout, "::error title=" .. property(phase) .. "::" .. escaped(line) .. "\n")
+      local _, _ = seams.fs_put(Descriptor.stdout, "::error title=" .. property(phase) .. "::" .. escaped(line) .. "\n")
     end
   end
   if actions then
@@ -236,7 +237,7 @@ function Failures.command(_words: {string}): integer
       end
     end
   end
-  local _, _ = seams.fs_put(Fs.stdout, said)
+  local _, _ = seams.fs_put(Descriptor.stdout, said)
   return 0
 end
 

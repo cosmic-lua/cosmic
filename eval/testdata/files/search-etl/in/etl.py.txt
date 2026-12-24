@@ -1,0 +1,29 @@
+import json, sqlite3
+
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE visit (id INTEGER PRIMARY KEY, user TEXT NOT NULL, at TEXT NOT NULL, ms INTEGER NOT NULL);
+CREATE TABLE tag (visit INTEGER NOT NULL REFERENCES visit (id), name TEXT NOT NULL);
+""")
+visits = json.load(open("visits.json"))
+with db:
+    for v in visits:
+        id = db.execute("INSERT INTO visit (user, at, ms) VALUES (?, ?, ?)", (v["user"], v["at"], v["ms"])).lastrowid
+        db.executemany("INSERT INTO tag VALUES (?, ?)", [(id, t) for t in v.get("tags", [])])
+
+for user, n, mean, best in db.execute("SELECT user, count(*), avg(ms), max(ms) FROM visit GROUP BY user ORDER BY user"):
+    print(f"{user}: {n} visits, mean {mean:.1f}, max {best}")
+
+def by_tags(names):
+    marks = ",".join("?" * len(names))
+    return db.execute(f"SELECT DISTINCT v.user, v.at FROM visit v JOIN tag t ON t.visit = v.id WHERE t.name IN ({marks}) ORDER BY v.at, v.user", names).fetchall()
+
+for names in (["a"], ["b", "c"], []):
+    print("+".join(names) or "none", "->", " ".join(f"{u}@{a}" for u, a in by_tags(names)) or "nothing")
+
+last = {}
+for user, at, ms, before in db.execute("SELECT user, at, ms, lag(ms) OVER (PARTITION BY user ORDER BY at) FROM visit ORDER BY user, at"):
+    if before is not None:
+        last.setdefault(user, []).append(ms - before)
+for user in sorted(last):
+    print(user, *("%+d" % d for d in last[user]))

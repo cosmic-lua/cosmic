@@ -56,6 +56,9 @@ local record Held
   --- which a program of a policy never is ([`mapped_user`]); nil for this
   --- process's own. The directory `tmp` makes is given to them.
   user?: MappedUser
+  --- The policy's limits where a cgroup of the child's own holds one
+  --- ([`cosmic.child.cgroup`]), which the start makes; nil for no cgroup.
+  cgroup_limits?: Rules.Limits
   --- `user`, where the child gives root up for it directly, in no
   --- namespace (spawn's `credentials`); nil where it is mapped into one.
   drop?: MappedUser
@@ -176,17 +179,16 @@ function Hold.unmet(merged: Rules.Policy): string
     return "limits.processes counts the processes of a user namespace of the sandbox's own, " ..
       "which isolate \"proc\" or \"file\" makes: add one"
   end
+  if (merged.limits or {}).tmp_bytes ~= nil and not (file and setup.tmp == true) then
+    return "limits.tmp_bytes is the size of a /tmp of the sandbox's own, which setup.tmp " ..
+      "makes under isolate \"file\": add both"
+  end
   for name, _ in pairs(setup.set_env_digests or {}) do
     return "set_env_digests \"" .. name .. "\" holds a digest, not the value to set; the " ..
       "policy cannot start a program"
   end
   return ""
 end
-
---- The size of the /tmp of a sandbox's own under `isolate` file, in bytes.
--- TODO: let a policy say how large its /tmp is (a field beside `limits`),
--- once the design names one: every `isolate` file sandbox has this size.
-local TMP_BYTES <const> = 256 * 1024 * 1024
 
 --- `path` as a root holding it names it: unchanged where absolute, else
 --- beneath `base`, which is absolute.
@@ -363,7 +365,7 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
   local held_binds = with_caps(merged, base, binds, placed)
   if proc then held_binds[#held_binds + 1] = { path = "/proc", idmap = false } end
   local tmp: integer?
-  if setup.tmp == true then tmp = TMP_BYTES end
+  if setup.tmp == true then tmp = require("cosmic.sandbox").tmp_bytes(merged.limits) end
   return { binds = held_binds, tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
 end
 

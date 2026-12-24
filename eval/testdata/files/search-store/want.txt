@@ -1,0 +1,7 @@
+cosmic.csv: yes
+cosmic.nothing: no
+cosmic.shape: yes
+direct: yes
+all: yes
+source: yes
+sq: cosmic.sqlite

@@ -1,0 +1,9 @@
+-- icon (name, bytes, note)
+INSERT INTO "icon" VALUES ('dot', X'00FF10', 7);
+INSERT INTO "icon" VALUES ('box', X'', NULL);
+INSERT INTO "icon" VALUES ('it''s', NULL, 'text');
+INSERT INTO "icon" VALUES ('pi', NULL, 3.25);
+-- order (id, who, total, from)
+INSERT INTO "order" VALUES (1, 'O''Hara', 12.5, 'web');
+INSERT INTO "order" VALUES (2, NULL, 3.0, NULL);
+same

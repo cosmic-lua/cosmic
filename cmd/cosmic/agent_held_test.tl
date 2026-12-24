@@ -506,6 +506,17 @@ local function test_a_held_session_reads_its_run_text(tmp: string)
     tostring(result.code) .. ": " .. result.err)
 end
 
+--- A link in the working directory that leads out of it, which a command may have left, gives the model no text.
+local function test_a_held_session_follows_no_planted_link_to_what_it_reads(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.mkdirs(base .. "/work"))
+  assert(Fs.write(base .. "/secret", "SECRET-MARK"))
+  assert(Fs.symlink("../secret", base .. "/work/run.txt"))
+  local text, bodies = asked(tmp, { "ask", "--run-text", "run.txt", "hi" })
+  assert(text.code == 2 and #bodies == 0 and text.err:find("--run-text run.txt: reached through the link", 1, true) ~= nil and
+      text.err:find("; name its real path", 1, true) ~= nil, tostring(text.code) .. ": " .. text.err)
+end
+
 --- A held session reads the images and clips its options name, wherever they are and whatever links lead there.
 local function test_a_held_session_reads_the_images_and_clips_it_is_given(tmp: string)
   local base = assert(Fs.absolute(searchable.open(tmp)))

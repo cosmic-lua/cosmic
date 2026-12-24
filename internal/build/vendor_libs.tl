@@ -61,6 +61,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
+local Log = require("cosmic.log")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -98,14 +99,14 @@ local record VendorLibs
   pin: function(root: string, manifest: string, cache: string, base?: string, download?: Download): string?, string
 end
 
-VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua", "miniz", "sha1dc",
+VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "lua", "miniz", "sha1dc",
   "wuffs", "zstd", "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
 
-VendorLibs.trees = { "aws-lc", "cares", "expat", "lua", "mimalloc", "miniz",
+VendorLibs.trees = { "aws-lc", "cares", "lua", "mimalloc", "miniz",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
 
 VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h",
-  "core/darwin-compat/", "core/expat_config.h", "core/simd_text.cpp", "core/simd_text.h" }
+  "core/darwin-compat/", "core/simd_text.cpp", "core/simd_text.h" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..
   "aarch64-linux-musl\tLinux\taarch64\n" ..
@@ -123,7 +124,7 @@ function VendorLibs.base(key: string): string
 end
 
 local function say(text: string)
-  local _, _ = Fs.put(Fs.stderr, "vendor libs: " .. text .. "\n")
+  Log.new("vendor libs"):complain(text)
 end
 
 --- The release target of this host, or nil.
@@ -421,7 +422,9 @@ function VendorLibs.main(argv: {string}): integer
   if verb == "ready" and #argv == 3 then
     local dir, why = VendorLibs.ready(argv[2]!, argv[3]!)
     if dir ~= nil then
-      local _, _ = Fs.put(Fs.stdout, dir .. "\n")
+      -- TODO: write to Fs.stdout once ci/cosmic-driver.pin names a release
+      -- whose Fs.File has write: this file runs on the pinned release.
+      local _, _ = Stream.to_fd(1):write(dir .. "\n")
     elseif why ~= "" then
       say(why .. "; compiling them")
     end
@@ -453,7 +456,7 @@ function VendorLibs.main(argv: {string}): integer
       say(why)
       return 1
     end
-    local _, _ = Fs.put(Fs.stdout, text)
+    local _, _ = Stream.to_fd(1):write(text)
     return 0
   end
   say("usage: internal/build/vendor_libs.tl ready <root> <manifest> | key <root> <manifest> | " ..

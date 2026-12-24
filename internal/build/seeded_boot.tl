@@ -51,6 +51,7 @@
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Log = require("cosmic.log")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 
@@ -84,7 +85,7 @@ SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "inter
 --- The patched trees build.zig installs under the build directory's
 --- `vendor/` (its `vendored` step), which the tree's own checks read.
 SeededBoot.vendored = { "lua", "sqlite", "miniz", "wuffs", "cares", "yyjson", "simdutf",
-  "sqlite-ext", "zstd", "expat", "sha1dc", "mimalloc", "aws-lc" }
+  "sqlite-ext", "zstd", "sha1dc", "mimalloc", "aws-lc" }
 
 --- The release targets as build.zig's `targetRecord` writes them, which
 --- the bridge reads ([`internal/build/boot.tl`]). internal/build/seeded_boot_test.tl holds
@@ -96,7 +97,7 @@ SeededBoot.records = "1\t1\trelease\tx86_64-linux-musl\tLinux\tx86_64\n" ..
 local repository <const> = "cosmic-lua/cosmic"
 
 local function say(text: string)
-  local _, _ = Fs.put(Fs.stderr, "seeded boot: " .. text .. "\n")
+  Log.new("seeded boot"):complain(text)
 end
 
 --- The target of this host among `records`, or nil.

@@ -1,0 +1,23 @@
+local Config = require("config")
+
+local good = [[{"name": "web", "level": "info", "extra": 1, "listeners": [{"host": "a", "port": 80}, {"host": "b", "port": 443}],
+  "limits": {"cpu": 1.5, "mem": 2}}]]
+local bad = [[{"name": 5, "level": "loud", "listeners": [{"host": "a"}], "limits": {"cpu": "big"}}]]
+
+local config, err = Config.read(good)
+print(config.name, config.level, #config.listeners, config.limits.cpu + config.limits.mem)
+for _, l in ipairs(config.listeners) do
+  print(l.host .. ":" .. l.port)
+end
+local slots = Config.slots([[ ["x", null, "z"] ]])
+for i = 1, 3 do
+  print(i, slots[i] or "empty")
+end
+config, err = Config.read(bad)
+print(err)
+local listeners = Config.read_listeners([[ [{"host": "c", "port": 1}] ]])
+print(#listeners, listeners[1].host)
+for _, fault in ipairs(Config.faults(bad)) do
+  print(fault)
+end
+print(#Config.faults(good))

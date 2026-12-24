@@ -1,0 +1,11 @@
+missing: cannot open
+plain: not a database
+made
+a: duplicate
+b: check failed
+c: null refused
+second: busy
+99: no row
+syntax: refused
+readonly: refused
+endless: stopped

@@ -1,0 +1,4 @@
+kind,payload
+mail,ann
+mail,bob
+scan,disk

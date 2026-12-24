@@ -53,6 +53,9 @@ local REFUSED <const>: {Refusal} = {
   { policy = "{ setup = { set_env = { MODE = \"x\" } } }", says = "set_env \"MODE\"" },
   { policy = "{ setup = { tmp = true } }", says = "tmp is" },
   { policy = "{ limits = { processes = 4 } }", says = "limits.processes" },
+  { policy = "{ limits = { tmp_bytes = 4096 } }", says = "limits.tmp_bytes" },
+  { policy = "{ limits = { memory_bytes = 4096 } }", says = "limits.memory_bytes" },
+  { policy = "{ limits = { cpu_percent = 50 } }", says = "limits.cpu_percent" },
   { policy = "{ setup = { user = 4294967000 } }", says = "user 4294967000" },
   { policy = "{ grants = { { profile = \"nonesuch\" } } }", says = "nonesuch" },
 }

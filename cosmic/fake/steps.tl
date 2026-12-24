@@ -47,7 +47,7 @@ local quiet = 0
 --- returns 1.
 function Steps.fail(what: string, why: string): integer
   if quiet == 0 then
-    local _, _ = Fs.put(2, "fake: " .. what .. ": " .. why .. "\n")
+    local _, _ = Fs.stderr:write("fake: " .. what .. ": " .. why .. "\n")
   end
   return 1
 end
@@ -64,7 +64,7 @@ end
 
 --- Writes `data` to descriptor `fd`, as it is.
 function Steps.put(fd: integer, data: string): integer?
-  local ok, trouble = Fs.put(fd, data)
+  local ok, trouble = Fs.from_fd(fd):write(data)
   if not ok then return Steps.fail("write", tostring(trouble)) end
   return nil
 end
@@ -82,9 +82,9 @@ function Steps.cat(path?: string): integer?
     return Steps.put(1, bytes)
   end
   while true do
-    local chunk, trouble = Fs.take(0, 65536)
+    local chunk, trouble = Fs.stdin:read(65536)
     if chunk == nil then return Steps.fail("stdin", tostring(trouble)) end
-    if chunk == "" then return nil end
+    if chunk == false then return nil end
     local stopped = Steps.put(1, chunk)
     if stopped ~= nil then return stopped end
   end
@@ -320,7 +320,7 @@ function Steps.signal(name: string, pid?: integer): integer?
   if not ok then return Steps.fail("signal", trouble) end
   if pid ~= nil then return nil end
   assert(Clock.sleep(Clock.seconds(2)))
-  local _, _ = Fs.put(2, "fake: signal: SIG" .. name .. " sent to itself did not end it in 2 s\n")
+  local _, _ = Fs.stderr:write("fake: signal: SIG" .. name .. " sent to itself did not end it in 2 s\n")
   sys.exit(4)
 end
 

@@ -1,0 +1,11 @@
+open ann: ok
+open bob: ok
+open ann again: refused, account ann exists
+ann to bob: ok
+bob to ann: refused, bob is short by 80
+ann to cat: refused, no account cat
+bob to ann small: ok
+1 ann bob 120 lunch
+2 bob ann 20 -
+ann 400
+bob 100

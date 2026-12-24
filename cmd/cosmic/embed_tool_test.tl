@@ -48,7 +48,7 @@ local Fs = require("cosmic.fs")
 local greet = require("greet")
 
 return function(argv: {string}): integer
-  local _, _ = Fs.put(Fs.stdout, greet.hello(argv[1] or "world") .. "\n")
+  local _, _ = Fs.stdout:write(greet.hello(argv[1] or "world") .. "\n")
   return #argv
 end
 ]]
@@ -426,7 +426,7 @@ local function test_the_carried_database_holds_the_documentation_of_the_public_m
     'local store = require("store")',
     "",
     "return function(argv: {string}): integer",
-    '  local _, _ = Fs.put(Fs.stdout, greet.hello(argv[1] or store.first()) .. run.on() .. tostring(open.is()) .. "\\n")',
+    '  local _, _ = Fs.stdout:write(greet.hello(argv[1] or store.first()) .. run.on() .. tostring(open.is()) .. "\\n")',
     "  return 0",
     "end",
     "",
@@ -1866,11 +1866,11 @@ local Till = require("till")
 return function(argv: {string}): integer
   local ran, why = Till.run(argv)
   if ran == nil then
-    local _, _ = Fs.put(Fs.stderr, "till: " .. tostring(why) .. "\n")
+    local _, _ = Fs.stderr:write("till: " .. tostring(why) .. "\n")
     return 2
   end
   if ran.help ~= "" then
-    local _, _ = Fs.put(Fs.stdout, ran.help .. "\n")
+    local _, _ = Fs.stdout:write(ran.help .. "\n")
   end
   return ran.code
 end

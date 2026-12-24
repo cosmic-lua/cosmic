@@ -26,6 +26,12 @@
 --- A task with `choices` is a template: each run draws its target (the directory it reads, say) from them by `--seed`
 --- (0 where not given), the task and the rep, so its reps meet different targets and a prompt cannot fit one
 --- answer's shape. Two rounds of one seed draw the same targets; a round goes on only with its seed.
+--- A task named `search-<x>` looks for what in cosmic makes a model fail. It is no code here but the directory
+--- eval/testdata/files/search-<x>: `prompt.txt`, `want.txt` (what main.tl, which the model writes, must print, once
+--- `cosmic check .` passes), and `in/`, the files the run starts from, each with `.txt`
+--- after its name so that no check of this tree reads it. `all` leaves these tasks out. Each run ends once it has spent
+--- [`Agent.SEARCH_RUN_USD`], and keeps every event as JSON in place of the agent's words. A round whose search tasks
+--- could spend more than [`Agent.SEARCH_ROUND_USD`] together, by their limits, is refused.
 --- `--drop NAME=Host.check,Host.edit` runs the tool NAME with those bullets left out of the run text
 --- (`agent ask --run-text`, given the tool's own text less them): a bullet starts with the text, and a prefix that
 --- starts none is refused before the first run. `--effort NAME=low` runs the agent of the tool NAME
@@ -68,6 +74,11 @@ local Sqlite = require("cosmic.sqlite")
 local record Agent
   --- The most tools a round runs at once where `--jobs` is not given.
   mut MAX_JOBS: integer
+  --- The limit of one run of a `search-` task, in dollars. The agent looks at it between requests, so a run can pass it
+  --- by its last one.
+  mut SEARCH_RUN_USD: number
+  --- The most that the limits of a round's `search-` runs may come to, in dollars, every tool and rep counted.
+  mut SEARCH_ROUND_USD: number
   --- One task: what the agent is asked, and how its work is graded.
   record Task
     name: string
@@ -114,6 +125,8 @@ local record Agent
     --- holds what the tool rebuilds itself from read-only to snippets in a checkout of cosmic
     --- (cosmic/agent/policy.tl), and no answer could pass.
     edits_sources?: boolean
+    --- The limit of a run of it, in dollars (`agent ask --budget`); nil for none.
+    usd?: number
   end
 
   --- A web API of a task: a program started for each run, which serves its data at 127.0.0.1 on a port the
@@ -1132,6 +1145,8 @@ local SPEC <const>: {string: Flags.Option} = {
 local EFFORTS <const>: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
 
 Agent.MAX_JOBS = 8
+Agent.SEARCH_RUN_USD = 0.05
+Agent.SEARCH_ROUND_USD = 2
 
 --- How many tools a round of `arms` runs at once where `--jobs` is not given: one process each, up to
 --- [`Agent.MAX_JOBS`]. A run waits on the network, so its core count is no limit.
@@ -1139,10 +1154,36 @@ function Agent.default_jobs(arms: integer): integer
   return math.max(1, math.min(arms, Agent.MAX_JOBS))
 end
 
---- The tasks `list` names, by commas; `all` is every one. Nil and why for a name no task has.
-local function tasks_of(list: string): ({Agent.Task}) | (nil, string)
+--- The search task `name`, which starts `search-`, from its directory under `testdata`; nil and why where it has none.
+local function search_task(name: string, testdata: string): (Agent.Task) | (nil, string)
+  if name:match("^[%w-]+$") == nil then return nil, "no task " .. name end
+  local prompt, why = Fs.read(testdata .. "/files/" .. name .. "/prompt.txt")
+  if prompt == nil then return nil, "no task " .. name .. ": " .. tostring(why) end
+  return {
+    name = name,
+    prompt = prompt,
+    fixture = "files/" .. name .. "/in",
+    setup = 'for f in *.txt; do mv "$f" "${f%.txt}"; done',
+    truth = 'cat "$files/want.txt"',
+    -- A refusal is printed, so the run's file tells why it failed.
+    check = '"$tool" check . > .check 2>&1 || cat .check; "$tool" main.tl 2>&1',
+    usd = Agent.SEARCH_RUN_USD,
+  }
+end
+
+--- The tasks `list` names, by commas; `all` is every one but the search tasks. Nil and why for a name no task has.
+local function tasks_of(list: string, testdata: string?): ({Agent.Task}) | (nil, string)
   local picked: mut {Agent.Task} = {}
   for name in list:gmatch("[^,]+") do
+    if name:sub(1, 7) == "search-" then
+      if testdata == nil then
+        return nil, "task " .. name .. " is in eval/testdata: give --testdata (eval/agent does)"
+      end
+      local found, why = search_task(name, testdata)
+      if found == nil then return nil, why end
+      picked[#picked + 1] = found
+      continue
+    end
     local before = #picked
     for _, t in ipairs(Agent.tasks) do
       if name == "all" or t.name == name then picked[#picked + 1] = t end
@@ -1233,8 +1274,16 @@ function Agent.parse(argv: {string}): Agent.Options?, string
     return nil, "--round takes letters, digits and _.-: " .. round
   end
   local testdata = got.values["--testdata"]
-  local tasks, tasks_why = tasks_of(got.values["--tasks"]!)
+  local tasks, tasks_why = tasks_of(got.values["--tasks"]!, testdata)
   if tasks == nil then return nil, tasks_why end
+  local most = 0.0
+  for _, t in ipairs(tasks) do
+    most = most + (t.usd or 0) * #tools * got.integers["--reps"]!
+  end
+  if most > Agent.SEARCH_ROUND_USD + 1e-9 then
+    return nil, ("the limits of the search runs come to $%.2f, over a round's $%.2f: ask for fewer tasks or --reps"):format(
+      most, Agent.SEARCH_ROUND_USD)
+  end
   for _, t in ipairs(tasks) do
     if t.fixture ~= nil and testdata == nil then
       return nil, "task " .. t.name .. " works in eval/testdata/" .. t.fixture .. ": give --testdata (eval/agent does)"
@@ -1277,7 +1326,7 @@ function Agent.bound(task: Agent.Task, seed: integer, rep: integer): Agent.Task
   local setup = task.setup
   return { name = task.name, prompt = fill(task.prompt), follow_up = task.follow_up, truth = fill(task.truth),
     check = fill(task.check), fixture = task.fixture, setup = if setup ~= nil then fill(setup) else nil end,
-    servers = task.servers, site = task.site, held = task.held, own = task.own, edits_sources = task.edits_sources }
+    servers = task.servers, site = task.site, held = task.held, own = task.own, edits_sources = task.edits_sources, usd = task.usd }
 end
 
 --- `text`'s lines, each without its trailing blanks, and with no blank lines at its end: what grading compares.
@@ -1568,6 +1617,13 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
           if task.edits_sources == true then
             argv[#argv + 1] = "--grant"
             argv[#argv + 1] = ".:rwxc"
+          end
+          local usd = task.usd
+          if usd ~= nil then
+            argv[#argv + 1] = "--budget"
+            argv[#argv + 1] = ("cost=%.2f"):format(usd)
+            -- What the model was shown and wrote, whole: these runs are read for what went wrong in them.
+            argv[#argv + 1] = "--json"
           end
           local given = tool.run_text
           if given ~= nil then
@@ -2463,11 +2519,11 @@ end
 function Agent.main(argv: {string}, given?: Agent.World): integer
   local options, why = Agent.parse(argv)
   if options == nil then
-    local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. why .. "\n")
+    local _, _ = Fs.stderr:write("eval/agent: " .. why .. "\n")
     return 2
   end
   local function complain(text: string): integer
-    local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. text .. "\n")
+    local _, _ = Fs.stderr:write("eval/agent: " .. text .. "\n")
     return 2
   end
   local out = options.out
@@ -2518,7 +2574,7 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
       local note = frozen.note
       if note ~= nil then
         log(note)
-        local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. note .. "\n")
+        local _, _ = Fs.stderr:write("eval/agent: " .. note .. "\n")
       end
     else
       running[#running + 1] = tool
@@ -2537,7 +2593,7 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
     earlier = Agent.by_sha(Agent.renamed(before, options.against_as), shas)
     local note = Agent.unmatched(options, earlier)
     if note ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "eval/agent: --against " .. against .. ": " .. note .. "\n")
+      local _, _ = Fs.stderr:write("eval/agent: --against " .. against .. ": " .. note .. "\n")
     end
   end
   if options.arms == nil then
@@ -2599,7 +2655,7 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
     local _, _ = db:close()
     -- A stop is noted in the database, where the call that started the arms reads it: an exit of 1 is a crash's.
     if stopped ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "eval/agent: stopped: " .. stopped .. "\n")
+      local _, _ = Fs.stderr:write("eval/agent: stopped: " .. stopped .. "\n")
     end
     return 0
   end
@@ -2616,11 +2672,11 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
   print(out .. "/report.md")
   log("report written: " .. tostring(#results) .. " runs")
   if stopped ~= nil then
-    local _, _ = Fs.put(Fs.stderr, "eval/agent: stopped: " .. stopped .. "\n")
+    local _, _ = Fs.stderr:write("eval/agent: stopped: " .. stopped .. "\n")
     return 3
   end
   if missing > 0 then
-    local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. tostring(missing) .. " of " .. tostring(expected) ..
+    local _, _ = Fs.stderr:write("eval/agent: " .. tostring(missing) .. " of " .. tostring(expected) ..
         " runs are not in the database: run the same command again to go on\n")
     return 3
   end

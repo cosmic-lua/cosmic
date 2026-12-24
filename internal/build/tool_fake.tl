@@ -57,7 +57,7 @@ local GIVEN <const> = Shape.record_of("Given"):strict()
 local signals: {string:integer} = { INT = sys.SIGINT, TERM = sys.SIGTERM, KILL = sys.SIGKILL }
 
 local function fail(why: string): integer
-  local _, _ = Fs.put(2, "tool fake: " .. why .. "\n")
+  local _, _ = Fs.stderr:write("tool fake: " .. why .. "\n")
   return 1
 end
 
@@ -83,7 +83,7 @@ local function main(argv: {string}): integer
   if given.append_args ~= nil then
     assert(Fs.append(given.append_args, args))
   end
-  if given.stdout ~= nil then assert(Fs.put(1, given.stdout)) end
+  if given.stdout ~= nil then assert(Fs.stdout:write(given.stdout)) end
   local guard: Signal.Guard? = nil
   if given.trap ~= nil then
     local held, why = Signal.guard()

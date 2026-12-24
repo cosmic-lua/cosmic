@@ -22,7 +22,9 @@
 #include "check.h"
 #include "crypto.h"
 #include "errnos.h"
+#include "fail.h"
 #include "guard.h"
+#include "retry.h"
 #include "trust.h"
 #include "lauxlib.h"
 #include "meta.h"
@@ -747,12 +749,9 @@ static int tls_client (lua_State *L) {
      * each connection of cosmic.http, and reading takes about 23 us a
      * root. */
     X509_STORE *store = cosmic_trust_chosen_store(roots, roots_size);
-    if (store == NULL) {
-      lua_pushnil(L);
-      lua_pushliteral(L, "tls: the roots: one is no certificate, or there "
-                         "was no memory to read them");
-      return 2;
-    }
+    if (store == NULL)
+      return cosmic_refused(L, "tls: the roots: one is no certificate, or there "
+                               "was no memory to read them");
     ERR_clear_error();
     SSL_CTX_set_cert_store(c->ctx, store);
     c->verify = true;
@@ -839,9 +838,7 @@ static int bio_write (BIO *bio, const char *data, int size) {
   const int flags = 0;
 #endif
   ssize_t sent;
-  do {
-    sent = send(s->fd, data, (size_t)size, flags);
-  } while (sent < 0 && errno == EINTR);
+  COSMIC_RETRY(sent, send(s->fd, data, (size_t)size, flags));
   if (sent >= 0) return (int)sent;
   if (errno == EAGAIN || errno == EWOULDBLOCK) {
     BIO_set_retry_write(bio);
@@ -861,9 +858,7 @@ static int bio_read (BIO *bio, char *data, int size) {
     return -1;
   }
   ssize_t got;
-  do {
-    got = recv(s->fd, data, (size_t)size, 0);
-  } while (got < 0 && errno == EINTR);
+  COSMIC_RETRY(got, recv(s->fd, data, (size_t)size, 0));
   if (got == 0 && size > 0) s->peer_gone = true;
   if (got >= 0) return (int)got;
   if (errno == EAGAIN || errno == EWOULDBLOCK) {

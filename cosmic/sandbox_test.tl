@@ -169,13 +169,16 @@ local function test_merge_agrees_on_one_limit_and_refuses_two()
     { limits = { open_files = 8, file_bytes = 100, processes = 2 } })
   assert(assert(out.limits).open_files == 8 and assert(out.limits).cpu_seconds == 3)
   assert(assert(out.limits).file_bytes == 100 and assert(out.limits).processes == 2)
-  for _, field in ipairs({ "open_files", "file_bytes", "cpu_seconds", "processes" }) do
+  for _, field in ipairs({ "open_files", "file_bytes", "cpu_seconds", "processes", "tmp_bytes", "memory_bytes", "cpu_percent" }) do
     local a: Sandbox.Limits = {}
     local b: Sandbox.Limits = {}
     if field == "open_files" then a.open_files, b.open_files = 1, 2 end
     if field == "file_bytes" then a.file_bytes, b.file_bytes = 1, 2 end
     if field == "cpu_seconds" then a.cpu_seconds, b.cpu_seconds = 1, 2 end
     if field == "processes" then a.processes, b.processes = 1, 2 end
+    if field == "tmp_bytes" then a.tmp_bytes, b.tmp_bytes = 1, 2 end
+    if field == "memory_bytes" then a.memory_bytes, b.memory_bytes = 1, 2 end
+    if field == "cpu_percent" then a.cpu_percent, b.cpu_percent = 1, 2 end
     local none, why = Sandbox.union({ limits = a }, { limits = b })
     assert(none == nil and tostring(why):find("limits." .. field, 1, true) ~= nil, why)
   end
@@ -919,6 +922,18 @@ local function test_intersect_meets_targets_as_the_relay_reads_them()
   assert(met("tag:db:*", "tag:db:5432") == "tag:db:5432")
   assert(met("user:Will@Example.com:*", "user:will@example.com:22") == "user:will@example.com:22")
   assert(met("a.example:1", "a.example:2") == "")
+end
+
+local function test_intersect_holds_a_layer_with_no_tmp_bytes_to_the_default()
+  local function met(a: Sandbox.Policy, b: Sandbox.Policy): integer?
+    return assert(assert(Sandbox.intersect(a, b)).limits).tmp_bytes
+  end
+  local own: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true } }
+  assert(met({ ...own, limits = { tmp_bytes = 1 << 40 } }, own) == 256 * 1024 * 1024)
+  assert(met({ ...own, limits = { tmp_bytes = 4096 } }, own) == 4096)
+  assert(met(own, own) == nil)
+  -- With no /tmp left to size, a size would refuse the start.
+  assert(met({ ...own, limits = { tmp_bytes = 4096 } }, {}) == nil)
 end
 
 local function test_intersect_holds_a_layer_with_no_open_files_to_the_default()

@@ -89,6 +89,7 @@ local type RelayConfig = require("internal.cosmic.relay_config")
 local Innermost = require("internal.cosmic.innermost_guard")
 local Waits = require("internal.cosmic.waits")
 local Signal = require("cosmic.signal")
+local type Cgroup = require("cosmic.child.cgroup")
 local type Rules = require("cosmic.sandbox")
 local type TsStatus = require("cosmic.tailscale.node")
 local type RawSocket = require("internal.cosmic.socket")
@@ -364,9 +365,9 @@ local record Options
   ---   link is in a granted directory, or is a grant's name), else by its
   ---   real path. Beside them the root has a /proc of its own
   ---   (see `proc`), the links /dev/fd and /dev/stdin, /dev/stdout and
-  ---   /dev/stderr into it, and, with `tmp`, a /tmp that is a tmpfs of 256
-  ---   MiB, noexec unless a grant of "/tmp" with no `from` has the letters
-  ---   `rwxc`, `TMPDIR` naming it (or a `set_env` TMPDIR beneath /tmp,
+  ---   /dev/stderr into it, and, with `tmp`, a /tmp that is a tmpfs of
+  ---   `limits.tmp_bytes` (256 MiB with none given), noexec unless a
+  ---   grant of "/tmp" with no `from` has the letters `rwxc`, `TMPDIR` naming it (or a `set_env` TMPDIR beneath /tmp,
   ---   which the program makes, or one in a directory granted `w` and
   ---   `c`), gone with the sandbox. Landlock
   ---   holds the same grants from inside, with the root's own /proc and
@@ -468,6 +469,18 @@ local record Options
   ---   process's own hard RLIMIT_NPROC fails too. Under `isolate`, with
   ---   none given, it is 4096, where the kernel counts so and this
   ---   process's hard limit allows.
+  --- - `limits.memory_bytes` and `limits.cpu_percent` hold every process of the
+  ---   child together, on Linux, by a cgroup of its own: the program is in it
+  ---   before it runs, and held to the limits before the start returns. All of
+  ---   it is ended by SIGKILL past the memory limit, with no swap to go to,
+  ---   and the settle ends whatever is left in it, a process that left the
+  ---   group too. The relay that serves `connect` is this process's own, and
+  ---   outside both limits. The cgroup is made beside this process's own,
+  ---   so this process must be in one beneath a cgroup it may write that no
+  ---   other program manages, as systemd's `Delegate=yes` with
+  ---   `DelegateSubgroup=` gives a service, and most containers do not. The
+  ---   start fails where it cannot be made, and where a grant to write
+  ---   reaches a mount of the cgroups, as /sys/fs/cgroup is.
   --- - On Linux the child's OOM score is raised above this process's where
   ---   its /proc lets it be, so where memory runs out the kernel prefers to end
   ---   a process of the sandbox, unless this one holds far more memory.
@@ -1398,6 +1411,36 @@ local function remove_tmp(self: Handle): string
   return ""
 end
 
+--- Ends the child with SIGKILL, and with it its group and its cgroup where
+--- it has them.
+local function kill_whole(self: Handle)
+  local _, _ = sys.kill(target(self), sys.SIGKILL)
+  local cgroup = self._cgroup
+  if cgroup ~= nil then require("cosmic.child.cgroup").kill(cgroup) end
+end
+
+--- Ends every process left in the child's cgroup and removes it: "" for
+--- none, and once it is gone, or why it is still there.
+local function end_cgroup(self: Handle): string
+  local path = self._cgroup
+  if path == nil then return "" end
+  local Cgroups = require("cosmic.child.cgroup")
+  Cgroups.kill(path)
+  local until_ns = now() + KILLED_NS
+  while true do
+    local why = Cgroups.remove(path)
+    if why == "" then
+      -- Only now: this waits, and another task that settles the handle
+      -- meanwhile must wait for the end as well.
+      self._cgroup = nil
+      return ""
+    end
+    if now() >= until_ns then return "child: the cgroup " .. path .. " was not removed: " .. why end
+    collect()
+    local _, _ = pump(watching({ self }), POLL_NS)
+  end
+end
+
 relay_lost = function(self: Handle)
   local relay = self._relay
   if relay == nil or self._relay_gone then return end
@@ -1472,7 +1515,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
       else
         -- Only a child that ignored TERM gets here; the group's
         -- stragglers, if the leader honored it, are ended below.
-        local _, _ = sys.kill(target(self), sys.SIGKILL)
+        kill_whole(self)
         killed, deadline = true, now() + KILLED_NS
       end
     end
@@ -1486,10 +1529,11 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
       cleared = group_gone(self, now() + self._grace)
     end
     if not cleared then
-      local _, _ = sys.kill(-self.pid, sys.SIGKILL)
+      kill_whole(self)
       cleared = group_gone(self, now() + STRAYS_NS)
     end
   end
+  local cgroup_trouble = end_cgroup(self)
   -- The program's way out is of no use once its group is gone.
   end_relay(self)
   local self__result = self._result
@@ -1525,6 +1569,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
   if not cleared then
     remains[#remains + 1] = "child: process group " .. tostring(self.pid) .. " still has members after SIGKILL"
   end
+  if cgroup_trouble ~= "" then remains[#remains + 1] = cgroup_trouble end
   local tmp_trouble = remove_tmp(self)
   if tmp_trouble ~= "" then remains[#remains + 1] = tmp_trouble end
   local r: Result = {
@@ -1701,6 +1746,26 @@ local function pipe_reader(self: Handle, index: integer): Stream.Reader
   return r
 end
 
+--- One write to a child's stdin at a time, kept by its Writer: a write
+--- whose task is killed, or that raises, with a part of it written ends the
+--- stream, as one that fails part way does.
+local class FeedTurn
+  into: Stream.FdWriter
+  mut busy: boolean
+  --- What `into` had written when the write in progress began, or once it
+  --- was written whole.
+  mut before: integer
+  --- The failure of a write that went in part: no later write goes after a part of one.
+  mut failed?: Failure
+
+  function __close(self)
+    self.busy = false
+    if self.failed == nil and self.into:written() > self.before then
+      self.failed = Failure.new("child: a write to stdin was ended part way")
+    end
+  end
+end
+
 --- The Writer of a child's stdin stream: [`Stream.to_fd`] over the pipe,
 --- whose waits for room pump the child's outputs meanwhile, so a child
 --- that waits for its output to be read does not stall the write.
@@ -1710,23 +1775,25 @@ local class FeedWriter is Stream.Writer
   --- from the one the handle holds once it has been closed.
   fd: integer
   mut closed: boolean
-  mut into?: Stream.FdWriter
-  --- The failure of a write that went in part: no later write goes after a part of one.
-  mut failed?: Failure
+  --- Made after the Writer, whose `closed` its wait for room reads.
+  mut turn?: FeedTurn
 
   function write(self, data: string): (true) | (nil, Failure)
+    local turn = assert(self.turn)
+    if turn.busy then error("child: stdin is already being written", 2) end
     if self.closed then return refuse(closed_writer) end
     -- Only a settled child's stdin is closed from under its writer.
     if self.child._feed_fd ~= self.fd then return refuse(EXITED) end
-    local failed = self.failed
+    local failed = turn.failed
     if failed ~= nil then return nil, failed end
-    local into = assert(self.into)
-    local before = into:written()
-    local ok, why = into:write(data)
+    turn.busy, turn.before = true, turn.into:written()
+    local _turn <close> = turn
+    local ok, why = turn.into:write(data)
     if not ok then
-      if into:written() > before then self.failed = why end
+      if turn.into:written() > turn.before then turn.failed = why end
       return nil, why
     end
+    turn.before = turn.into:written()
     return true
   end
 
@@ -1747,7 +1814,7 @@ local class FeedWriter is Stream.Writer
 end
 
 local function feed_writer(self: Handle, fd: integer): Stream.Writer
-  local w: FeedWriter = { child = self, fd = fd, closed = false, into = nil, failed = nil }
+  local w: FeedWriter = { child = self, fd = fd, closed = false, turn = nil }
   -- A closure, for [`Stream.FdOptions.wait`] is called with no Writer.
   local function room(_fd: integer, _events: integer, _left: integer?): (true) | (nil, Failure)
     local why = interrupted(self)
@@ -1767,7 +1834,8 @@ local function feed_writer(self: Handle, fd: integer): Stream.Writer
     if self._feed_fd ~= fd then return refuse(if w.closed then closed_writer else EXITED end) end
     return true
   end
-  w.into = Stream.to_fd(fd, { nonblocking = true, wait = room })
+  local into = Stream.to_fd(fd, { nonblocking = true, wait = room })
+  w.turn = { into = into, busy = false, before = 0, failed = nil }
   return w
 end
 
@@ -1796,7 +1864,7 @@ local function end_or_kill(self: Handle): (Result) | (nil, Failure)
     if r ~= nil then return r end
     return nil, why or Failure.new("child: the child could not be ended")
   end
-  local _, _ = sys.kill(target(self), sys.SIGKILL)
+  kill_whole(self)
   for _ = 1, 100 do
     local status, _ = exited(self)
     if status ~= nil then break end
@@ -1984,6 +2052,9 @@ local class Handle
   --- The temporary directory a policy's `tmp` made for the child, removed
   --- once the child is settled; nil for none.
   mut _tmp: string?
+  --- The directory of the cgroup the child was started in, ended and removed
+  --- once the child is; nil for none.
+  mut _cgroup: string?
   --- The network relay that serves a policy's `connect`, a child of its
   --- own, which a settle ends (the relay's standard input closes, and it
   --- is ended should it outlive that); nil for none, and once it is ended.
@@ -2150,7 +2221,7 @@ local function make_handle(pid: integer, process_group: boolean, limit: integer,
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
     _explicit_close = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
-    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _relay = nil, _handover = nil,
+    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _cgroup = nil, _relay = nil, _handover = nil,
     _seatbelt = nil, resolved = resolved,
   }
   -- Owned only once the handle is made, with its finalizer, so the finalizer covers the child from then.
@@ -3544,6 +3615,21 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- cannot map a child: the static checks above need no mapped user.
   if user == nil and user_trouble ~= "" then return unplanned(user_trouble) end
   if counted ~= nil then rlimits["nproc"] = counted else rlimits["nproc"] = nil end
+  local cgrouped = false
+  if merged.limits ~= nil and (merged.limits.memory_bytes ~= nil or merged.limits.cpu_percent ~= nil) then
+    cgrouped = true
+    local mountinfo, mounts_why = Fs.read("/proc/self/mountinfo")
+    if mountinfo == nil then
+      return unplanned("where the cgroups are mounted: " .. tostring(mounts_why))
+    end
+    local points = require("cosmic.child.cgroup").mounts(mountinfo)
+    for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
+      if grant.letters:find("[wc]") ~= nil then
+        local reached = require("cosmic.child.cgroup").reached(named(grant.from or grant.path, base or "."), points)
+        if reached ~= "" then return unplanned(reached) end
+      end
+    end
+  end
   local promises: mut {string} = {}
   for _, promise in ipairs(require("cosmic.sandbox").calls(merged)) do
     promises[#promises + 1] = promise
@@ -3606,6 +3692,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     keeps_tmpdir = tmpdir_kept(merged, false),
     layer = if boots then layer else nil end,
     sandbox = sandbox, cwd = if file then base else nil end, user = user, drop = drop, nests = nest,
+    cgroup_limits = if cgrouped then merged.limits else nil end,
     argv = run_argv, fds = if relaunch ~= nil then relaunch.fds else nil end,
     relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end, tailnet_status = resolved.status }
 end
@@ -4388,6 +4475,16 @@ local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {in
   return extra, ""
 end
 
+--- Removes what a start that failed had made for its child: the directory
+--- of `tmp`, and `cgroup`.
+local function unmake(held: Held?, cgroup: Cgroup.Made?)
+  if held ~= nil and held.tmp ~= "" then local _, _ = Fs.remove_tree(held.tmp) end
+  if cgroup ~= nil then
+    local _, _ = sys.close(cgroup.procs)
+    local _ = require("cosmic.child.cgroup").remove(cgroup.path)
+  end
+end
+
 local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: integer, relays?: boolean): (Handle) | (nil, Failure) -- checked: not_assigned
   -- Refuse an explicit terminal before inspecting any platform policy:
   -- it needs a relay even on a host that cannot apply that policy.
@@ -4440,6 +4537,8 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local prep: RelayPrep?
   local channel: {integer}?
   local early: RelayLaunch?
+  local cgroup: Cgroup.Made?
+  local cgroup_limits = if held ~= nil then held.cgroup_limits else nil end
   if held ~= nil then
     path, env, sandbox = held.path, held.env, held.sandbox
     local drop = held.drop
@@ -4455,17 +4554,20 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     if channel ~= nil then
       sandbox.relay = { fd = channel[1], ports = { require("internal.cosmic.relay_config").http_port, require("internal.cosmic.relay_config").socks_port } } -- checked: field_fixed, index_may_be_nil
     end
-    if held.wants_tmp then
-      local why = make_tmp(held)
-      if why ~= "" then
-        unwire(wiring, false)
-        if channel ~= nil then local _, _ = sys.close(channel[1]) end -- checked: index_may_be_nil
-        if early ~= nil then kill_relay(early.handle) end
-        return refuse("start: sandbox: " .. why)
-      end
-    end
+    local why = if held.wants_tmp then make_tmp(held) else "" end
     local layer = held.layer
-    if layer ~= nil then held.env["COSMIC_SANDBOX_LAYER"] = layer_text(layer) end
+    if why == "" and layer ~= nil then held.env["COSMIC_SANDBOX_LAYER"] = layer_text(layer) end
+    if why == "" and cgroup_limits ~= nil then
+      cgroup, why = require("cosmic.child.cgroup").make(cgroup_limits)
+      if cgroup ~= nil then sandbox = { ...sandbox, cgroup = cgroup.procs } end
+    end
+    if why ~= "" then
+      unwire(wiring, false)
+      if channel ~= nil then local _, _ = sys.close(channel[1]) end -- checked: index_may_be_nil
+      if early ~= nil then kill_relay(early.handle) end
+      unmake(held, nil)
+      return refuse("start: sandbox: " .. why)
+    end
   end
   -- Nothing but the spawn lies between the directory's making and its
   -- owner, the handle: a spawn that raises (an argument it refuses) must
@@ -4482,9 +4584,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]) end -- checked: index_may_be_nil
     if early ~= nil then kill_relay(early.handle) end
-    if held ~= nil and held.tmp ~= "" then
-      local _, _ = Fs.remove_tree(held.tmp)
-    end
+    unmake(held, cgroup)
     error(pid, 0)
   end
   unwire(wiring, pid ~= nil)
@@ -4494,9 +4594,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   end
   if not pid then
     if early ~= nil then kill_relay(early.handle) end
-    if held ~= nil and held.tmp ~= "" then
-      local _, _ = Fs.remove_tree(held.tmp)
-    end
+    unmake(held, cgroup)
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
     local reason, code = trouble, errno
@@ -4510,6 +4608,10 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
     opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp = held.tmp end
+  if cgroup ~= nil then
+    h._cgroup = cgroup.path
+    local _, _ = sys.close(cgroup.procs)
+  end
   if held ~= nil and held.seatbelt == true then h._seatbelt = held.sandbox.seatbelt end -- checked: field_fixed
   if #wiring.streams > 0 then h._streams = wiring.streams end -- checked: field_fixed
   local input_fd = wiring.input_fd
@@ -4537,6 +4639,15 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local watch, _ = raw.exit_watch(pid)
   if watch ~= nil then h._exit_fd = watch end
   if early ~= nil then h._relay = early.handle end
+  if cgroup ~= nil and cgroup_limits ~= nil then
+    local why = require("cosmic.child.cgroup").hold(cgroup.path, cgroup_limits)
+    if why ~= "" then
+      if early ~= nil then kill_relay(early.handle) end
+      kill_whole(h)
+      local _, _ = end_or_kill(h)
+      return refuse("start: sandbox: " .. why)
+    end
+  end
   if channel ~= nil then
     -- A channel is made with the relay it serves and the preparation it
     -- was started from.
@@ -4727,6 +4838,7 @@ function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Fai
     landlock = landlock, boot = boot, calls = calls, exec_refused = not runs,
     sockets = sockets, namespaces = namespaces, root = sandbox.unveil ~= nil, relay = held.relay or {},
     loopback = SandboxRules.loopback(merged), rlimits = rlimits,
+    memory_bytes = (held.cgroup_limits or {}).memory_bytes, cpu_percent = (held.cgroup_limits or {}).cpu_percent,
   }
 end
 

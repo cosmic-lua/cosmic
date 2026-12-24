@@ -1,0 +1,1 @@
+this is plain text, not a database, and it is long enough to be read as a header by any program that looks at one.
