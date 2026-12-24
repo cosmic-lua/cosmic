@@ -48,6 +48,8 @@ local record shared
     state?: string
     ephemeral?: boolean
     control_url?: string
+    --- The exit node it reaches the internet through; nil for none.
+    exit_node?: string
     --- Whether its hostname is kept as the default of later commands once
     --- it has joined: one given, at its default state.
     kept?: boolean
@@ -68,10 +70,15 @@ local record shared
     take: function(Held, timeout_ns?: integer): boolean
     --- Connects through the node, found again where its process ended.
     reach: function(Held, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    --- Whether the process it goes through has an exit node carry public
+    --- hosts now ([`Proxy.carries_out`]); nil where that does not answer.
+    carries: function(Held): boolean?
     --- Lets the node go, ending one started here.
     close: function(Held)
     --- Whether another process runs the node.
     mut borrowed: boolean
+    --- Whether a node it went through had an exit node carry public hosts.
+    mut carried: boolean
     --- Why the last [`take`] found none.
     mut why: string
   end
@@ -244,6 +251,7 @@ function shared.node(of: shared.Node, err: function(line: string)): Tailnet.Node
   local say = shared.sayer(err)
   return Tailnet.new{
     hostname = of.hostname, state = of.state, ephemeral = of.ephemeral, control_url = of.control_url,
+    exit_node = of.exit_node,
     on_login_url = function(url: string)
       -- Not opened in `browse`'s browser: its PAC file is not served
       -- until the node is up, which this sign-in is for.
@@ -441,8 +449,14 @@ local class Hold is shared.Held
       end
       local up, gone = shared.up(state, self.err)
       if up then
-        self.dial, self.borrowed = Proxy.through(shared.socket(state)), true
-        return true
+        local dial = Proxy.through(shared.socket(state))
+        local carries, silent = Proxy.carries_out(dial, Clock.seconds(3))
+        if carries ~= nil then
+          if carries then self.carried = true end
+          self.dial, self.borrowed = dial, true
+          return true
+        end
+        gone = silent
       end
       if gone.kind == "cancelled" or not Clock.sleep(Clock.ms(50)) then
         self.why = "cancelled"
@@ -460,7 +474,7 @@ local class Hold is shared.Held
       return false
     end
     if self.of.kept == true then shared.remember(self.of.hostname) end
-    local dial = Proxy.tailnet(node, suffix)
+    local dial = Proxy.tailnet(node, { suffix = suffix })
     self.dial, self.borrowed = dial, false
     if listener ~= nil then
       -- Once the node is up: until then a command that shares it waits.
@@ -503,6 +517,13 @@ local class Hold is shared.Held
     return assert(self.dial)(host, port, timeout_ns)
   end
 
+  function carries(self): boolean?
+    local dial = self.dial
+    if dial == nil or not self.borrowed then return false end
+    local carries, _ = Proxy.carries_out(dial, Clock.seconds(3))
+    return carries
+  end
+
   function close(self)
     local task = self.taking
     if task ~= nil then
@@ -525,9 +546,31 @@ end
 --- stands in for a test's node. Each of its calls runs in a task.
 function shared.hold(of: shared.Node, err: function(line: string),
                      make?: shared.Make): shared.Held
-  local hold: Hold = { of = of, err = err, make = make or standard_make, dial = nil, borrowed = false, node = nil,
+  local hold: Hold = { of = of, err = err, make = make or standard_make, dial = nil, borrowed = false, carried = false, node = nil,
     stop_sharing = nil, taking = nil, why = "" }
   return hold
+end
+
+--- Dials through `hold` for a program whose other connections go out by
+--- the machine's own network ([`Proxy.or_direct`]). Once a node has had an
+--- exit node carry its public hosts, one that has none leaves them
+--- unreached: the process that ran the first has ended, or was started
+--- again without.
+function shared.way(hold: shared.Held): Proxy.Dial
+  return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    local conn, why = hold:reach(host, port, timeout_ns)
+    if not Proxy.is_local(host) then
+      if conn ~= nil or not Proxy.is_outside(why) then
+        -- Another process may hold the node since it was found.
+        if not hold.carried and hold:carries() ~= false then hold.carried = true end
+      elseif hold.carried and hold:carries() ~= true then
+        return nil, Failure.new(host .. ": the proxy that reached the internet through an exit node has ended: " ..
+            "start it again")
+      end
+    end
+    if conn == nil then return nil, why end
+    return conn
+  end
 end
 
 --- Runs `argv`, `argv[1]` the program's path, with the proxy's variables
@@ -549,9 +592,9 @@ function shared.run(of: shared.Node, argv: {string}, err: function(line: string)
   Poll.within(function()
     local working = Poll.spawn(function()
       if hold:take() then
-        status = shared.launch(function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-          return hold:reach(host, port, timeout_ns)
-        end, argv, err, function(started: Child.Handle) child = started end)
+        status = shared.launch(shared.way(hold), argv, err, function(started: Child.Handle)
+          child = started
+        end)
       elseif guard:count() == 0 then
         shared.sayer(err)(hold.why)
       end

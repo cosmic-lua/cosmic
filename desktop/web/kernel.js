@@ -26,8 +26,8 @@ const joined = parts => {
 };
 
 export class Kernel {
-  /** `cosmic(what, more)` asks the tab's own program, and `loading` resolves to the module of the command line. */
-  constructor(cosmic, loading) { Object.assign(this, {cosmic, loading, suffix: '', conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
+  /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, suffix: '', conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -63,7 +63,7 @@ export class Kernel {
   save(put, gone, say, from) {
     this.saving = this.saving.then(async () => {
       let whole = true;
-      for (const [path, bytes] of put) await this.write(path, bytes, from).catch(error => { whole = false; say(`${path} was not kept: ${error.message}\n`); });
+      for (const [path, bytes] of put) await this.write(path, bytes, from).catch(error => { whole = false; from.lost = true; say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       if (whole) for (const path of gone) await this.remove(path, from).catch(() => {});
     });
@@ -87,7 +87,7 @@ export class Kernel {
       kill: (status = 130) => {
         if (over) return;
         over = true; this.live.delete(program);
-        worker.terminate();
+        worker.terminate(); this.command.stop(worker);
         for (const close of closers.values()) close();
         for (const {program: child} of children.values()) child.kill();
         finish(status);
@@ -101,7 +101,8 @@ export class Kernel {
       if (over) return;
       if (data.out) return out(data.out, data.fd);
       if (data.put) return this.save(data.put, data.gone, say, program);
-      if ('exit' in data) return program.kill(data.exit);
+      // A program whose file was refused did not do what it says it did.
+      if ('exit' in data) return void this.saving.then(() => program.kill(data.exit || (program.lost ? 5 : 0)));
       if (data.write) return writers.get(data.write)?.(data.bytes);
       if (data.close) { closers.get(data.close)?.(); closers.delete(data.close); writers.delete(data.close); return; }
       const id = data.open, to = message => { if (!over) worker.postMessage({stream: id, ...message}); };
@@ -125,10 +126,11 @@ export class Kernel {
       } else if (kind === 'page' && parent) { on(bytes => parent({bytes}), () => {}); to({opened: true}); }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
-    Promise.all([this.loading(), this.home(), this.cosmic('hello'), git ? this.cosmic('secret', {name: 'github'}) : {}]).then(([module, files, {openrouter}, {value: token}]) => {
+    Promise.all([this.home(), this.cosmic('hello'), git ? this.cosmic('secret', {name: 'github'}) : {}, this.command.ready()]).then(async ([files, {openrouter}, {value: token}]) => {
       if (over) return;
       const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...(token ? {GITHUB_TOKEN: KEPT_TOKEN} : {}), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
-      worker.postMessage({module, args: ['cosmic', ...words], env, files});
+      await this.command.start(worker, {args: ['cosmic', ...words], env, files});
+      if (over) return this.command.stop(worker);
       live = true;
       if (missed.length) worker.postMessage({changes: missed});
       for (const message of waiting) worker.postMessage(message);
@@ -143,15 +145,22 @@ export class Kernel {
     if (d !== undefined) return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
     return !host.includes('.') || /\.(ts\.net|local|internal|localhost)$/.test(host) || (this.suffix !== '' && host.endsWith('.' + this.suffix));
   }
-  /** Which way leads to `host`, a plain one: 'node', the tailnet, or 'browser', a public site. */
-  async route(host) { return this.own(host) || (await this.cosmic('lookup', {host})).address ? 'node' : 'browser'; }
-  /** Opens a program's connection. What a model's agent runs has the public web alone: a machine of the tailnet would
+  /** Which way leads to `host`, a plain one: 'node', the tailnet and what its exit node carries, or 'browser', a public
+   *  site. An `agent` has the browser's way alone, exit node or not; so has openrouter.ai, whose key the page puts in. */
+  async route(host, agent = false) {
+    if (host === 'openrouter.ai') return 'browser';
+    if (this.own(host)) return 'node';
+    const {address, out} = await this.cosmic('lookup', {host});
+    return address || (out && !agent) ? 'node' : 'browser';
+  }
+  /** Opens a program's connection. `git` reaches GitHub's API by the browser, exit node or not: only so the page puts the token in.
+   *  What a model's agent runs has the public web alone: a machine of the tailnet would
    *  take it for the person. */
   async connect(kind, rest, program, to, on) {
     const early = [];
     let write = bytes => early.push(bytes), close = () => { close = null; };
     on(bytes => write(bytes), () => close?.());
-    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = await this.route(host);
+    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = program.git && host === 'api.github.com' ? 'browser' : await this.route(host, program.agent);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
     if (close === null) return;
     if (program.agent && (kind === 'tcp' || way === 'node')) throw new Error('the agent does not reach the tailnet from this tab');
@@ -160,7 +169,7 @@ export class Kernel {
     for (const bytes of early.splice(0)) write(bytes);
   }
 
-  /** A connection to a machine of the tailnet, by the tab's node, which speaks TLS there where `tls` is set. */
+  /** A connection by the tab's node, to a machine of the tailnet or through its exit node, which speaks TLS there where `tls` is set. */
   tcp({host, port}, to, on, tls = false) {
     const early = [];
     let conn, closed = false, turn = Promise.resolve();

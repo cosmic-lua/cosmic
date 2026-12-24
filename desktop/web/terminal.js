@@ -5,7 +5,7 @@ const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, en
 const el = (name, className) => Object.assign(document.createElement(name), {className});
 
 /** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
-const masked = text => text.replace(/(--[\w-]*(?:key|token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)=)[^\s;&|]+/g, '$1…')
+const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)=)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
   .replace(/\b(tskey-|sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA)[\w-]{8,}/g, '$1…');
 
 export class Terminal {

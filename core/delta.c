@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "check.h"
 #include "delta_wuffs.h"
 #include "fail.h"
 #include "lauxlib.h"
@@ -42,7 +43,7 @@ static int delta_apply (lua_State *L) {
   if (!wuffs_base__status__is_ok(&status)) return refused(L, status);
   /* All of it before a step is read, as git does: `most` bounds what a
    * delta that lies can ask for, and the buffer goes when this returns. */
-  size_t size = (size_t)wuffs_delta__applier__result_size(&applier);
+  size_t size = cosmic_size(wuffs_delta__applier__result_size(&applier));
   luaL_Buffer out;
   uint8_t *to = (uint8_t *)luaL_buffinitsize(L, &out, size);
   status = apply(&applier, wuffs_base__make_slice_u8(to, size), base, delta);

@@ -364,9 +364,10 @@ static int canvas (lua_State *L) {
   struct frames *f = frames_push(L, IMAGE_WEBP);
   f->canvas.width = (uint32_t)width;
   f->canvas.height = (uint32_t)height;
-  f->canvas.pixels = cosmic_calloc(1, canvas_len(&f->canvas));
+  uint64_t len = (uint64_t)width * (uint64_t)height * 4;
+  if (len < SIZE_MAX) f->canvas.pixels = cosmic_calloc(1, (size_t)len);
   if (f->canvas.pixels == NULL) return frames_out_of_memory(L, f);
-  pixels_given(L, canvas_len(&f->canvas));
+  pixels_given(L, (size_t)len);
   return 1;
 }
 
@@ -531,8 +532,10 @@ static int filter (lua_State *L) {
   size_t step = opaque ? 3 : 4, row_len = (size_t)width * step;
   /* The rows before and after packing, then the five candidates. */
   unsigned char *work = cosmic_calloc(7, row_len);
-  size_t size = (size_t)height * (row_len + 1);
-  unsigned char *rows = work == NULL ? NULL : cosmic_malloc(size + 1);
+  /* A row of one pixel grows by a quarter, so the rows of an image that
+   * fits may not. */
+  uint64_t size = (uint64_t)height * (row_len + 1);
+  unsigned char *rows = work == NULL || size >= SIZE_MAX ? NULL : cosmic_malloc((size_t)size + 1);
   if (rows == NULL) {
     cosmic_free(work);
     return cosmic_failure(L, "image: out of memory");
@@ -561,7 +564,7 @@ static int filter (lua_State *L) {
   }
   rows[size] = '\0';
   cosmic_free(work);
-  push_block(L, rows, size);
+  push_block(L, rows, (size_t)size);
   lua_pushboolean(L, opaque);
   return 2;
 }

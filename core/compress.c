@@ -426,7 +426,7 @@ static const char *grow_work (struct stream *s) {
   if (need > s->memlimit) return "xz memory limit exceeded";
   cosmic_free(d->work);
   d->work_len = 0;
-  d->work = cosmic_malloc((size_t)need);
+  d->work = need > SIZE_MAX ? NULL : cosmic_malloc((size_t)need);
   if (d->work == NULL) return "out of memory";
   d->work_len = (size_t)need;
   return NULL;
@@ -1164,7 +1164,7 @@ static int stream_update (lua_State *L) {
   }
   const unsigned char *p = backlog ? s->in.p + s->in_pos : data;
   size_t n = backlog ? s->in.len - s->in_pos : len;
-  struct sink sink = {&out, (size_t)max};
+  struct sink sink = {&out, cosmic_size((uint64_t)max)};
   size_t used = 0;
   const char *err = NULL;
   if (decode(s, p, n, 0, &sink, &used, &err) != 0) {

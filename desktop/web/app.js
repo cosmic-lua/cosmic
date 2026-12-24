@@ -1,11 +1,13 @@
 // The desktop: its windows, the store and its lock. The tailnet and the files are cosmic's work, in worker.js; what the
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
+import {invitation, invitations} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
 import {SAMPLES} from './samples.js';
 import {Hints, MOTD} from './hints.js';
 import {SCENES} from './scenes.js';
+import {COSMIC, TAB, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 
@@ -33,7 +35,7 @@ function cosmic(what, more = {}) {
 }
 /** Ends the tab's own program, and what waits for it. */
 function halt() {
-  worker?.terminate(); worker = null; joining = up = false;
+  worker?.terminate(); TAB.stop(worker); worker = null; joining = up = false;
   for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
   asked.clear(); kernel.cut();
 }
@@ -66,13 +68,13 @@ const on = {
   async up() {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
-    const suffix = (s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.');
+    const suffix = wide((s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.'));
     if (suffix !== kernel.suffix) { kernel.suffix = suffix; tab.secret('suffix', suffix).catch(() => {}); }
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
     // They come back behind what is in use.
     const top = [...windows.values()].find(({node}) => node.classList.contains('front'));
-    if (later.length) { tab.secret('trying', 'yes').catch(() => {}); setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000); }
+    if (later.length) trying().catch(() => {});
     for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
     if (top) front(top);
   },
@@ -89,14 +91,22 @@ const on = {
 function who(text, is = false) { $('who').textContent = text; $('who').classList.toggle('up', is); }
 
 // --- the tailnet ------------------------------------------------------------------------------
-let joining = false, up = false, waiting = null, link = null;
-async function join(control, key, name, auth_key) {
+let joining = false, up = false, waiting = null, link = null, given = 0;
+/** Gives up a join, also one that no node knows of yet, while the control server's key is asked for. */
+function giveUp() {
+  given++;
+  if (waiting && !joining) { waiting.fail(new Error('given up')); waiting = null; who(''); }
+}
+/** What a tailnet's own names end in. One label alone would be a whole part of the public's names, such as com. */
+const wide = suffix => suffix.includes('.') ? suffix : '';
+async function join(control, key, name, auth_key, mine = given) {
   if (!key && control === TAILSCALE) key = TAILSCALE_KEY;
   if (!key) {
     const answer = await fetch(control + '/key?v=151', {referrerPolicy: 'no-referrer', credentials: 'omit'}).catch(() => null);
     key = (await answer?.json().catch(() => null))?.publicKey;
     if (!key) throw new Error('the control server did not tell this page its key: give it with --control-key');
   }
+  if (mine !== given) throw new Error('given up');
   joining = true;
   try { await cosmic('join', {control, control_key: key, name, auth_key}); } catch (error) { joining = false; throw error; }
 }
@@ -104,27 +114,43 @@ async function join(control, key, name, auth_key) {
 /** What the shell's commands ask of the tab. */
 const tab = {
   hello: () => cosmic('hello'), status: () => cosmic('status'),
-  async up({name, control, key, auth, login}) {
-    const was = await cosmic('hello');
+  async up({exit, ...how}) {
+    if (exit === '') { await cosmic('exit', {name: ''}); refresh('machines'); }
+    const me = await this.join(how);
+    if (!exit) return me;
+    await cosmic('exit', {name: exit}); refresh('machines');
+    return cosmic('status');
+  },
+  async join({name, control, key, auth, login}) {
+    const mine = given, was = await cosmic('hello');
     control = control?.replace(/\/+$/, '');
     if (was.control && control && control !== was.control) throw new Error(`this tab is a machine of ${was.control}: \`cosmic tailscale logout\` first`);
     if (name !== undefined && !/^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$/.test(name)) throw new Error("a machine's name has small letters, digits and -");
     // Another name for the machine is the same machine, which joins again under it.
-    if (up && name !== undefined && name !== was.name) await cosmic('down');
+    if (up && name !== undefined && name !== was.name) await cosmic('down', {again: true});
     if (up) return cosmic('status');
     const server = control ?? (was.control || TAILSCALE);
     if (!/^https?:\/\/[^\s/]+$/.test(server)) throw new Error('--login-server takes an address such as https://headscale.example.com');
     name ??= was.name || 'cosmic';
     if (waiting) throw new Error('another terminal waits for it');
-    const done = new Promise((done, fail) => { waiting = {done, fail, login}; });
+    let own;
+    const done = new Promise((done, fail) => { waiting = own = {done, fail, login}; });
     done.catch(() => {});
     if (joining) { if (link) login(link); } else {
       who('joining as ' + name);
-      try { await join(server, key ?? (server === was.control ? was.control_key : undefined), name, auth); } catch (error) { waiting = null; who(''); throw error; }
+      try { await join(server, key ?? (server === was.control ? was.control_key : undefined), name, auth, mine); } catch (error) { if (waiting === own) { waiting = null; who(''); } throw error; }
     }
     return done;
   },
-  down: () => cosmic('down'), logout: () => cosmic('leave').then(() => on.down({why: ''})),
+  down() { giveUp(); return cosmic('down'); },
+  async logout() {
+    giveUp();
+    await cosmic('leave'); on.down({why: ''});
+    // The next tailnet may be another's: it hears nothing of the sites of this one, and has its own names.
+    later.length = 0; kernel.suffix = ''; await cosmic('secret', {name: 'suffix', value: ''});
+    for (const w of [...windows.values()]) if (w.key.startsWith('site ') && !w.past.every(({url}) => url.startsWith('tab:'))) w.node.querySelector('.close').click();
+    await keepShape();
+  },
   ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
   locked: () => !!keep.lock,
   lock: () => change(async () => {
@@ -151,13 +177,7 @@ const tab = {
   install: () => install(), edit: path => edit(path), window: name => open(name),
 };
 
-// The command line, which programs in the terminal run: one module for all of them.
-let module;
-const loading = () => module ??= WebAssembly.compileStreaming(fetch(beside('cosmic.wasm')).then(answer => {
-  if (!answer.ok) throw new Error(`the command line did not load (${answer.status})`);
-  return answer;
-})).then(ready => { kernel.loaded = true; return ready; }).catch(error => { module = null; throw error; });
-const kernel = new Kernel(cosmic, loading);
+const kernel = new Kernel(cosmic, COSMIC);
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -247,7 +267,9 @@ function start(key) {
   mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
   return new Promise((done, fail) => {
     started = done; failed = fail;
-    mine.postMessage({start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined});
+    TAB.start(mine, {start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).then(() => {
+      if (mine !== worker) TAB.stop(mine);
+    }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
 }
 let changing = false;
@@ -274,11 +296,11 @@ async function move(from_key, key, lock) {
     await new Promise((done, fail) => {
       mover.onmessage = ({data}) => data.moved ? done() : fail(new Error(data.why));
       mover.onerror = event => fail(new Error(event.message || 'the worker did not start'));
-      mover.postMessage({move: {from, from_key, pool, key, lock: lock && JSON.stringify(lock)}});
+      TAB.start(mover, {move: {from, from_key, pool, key, lock: lock && JSON.stringify(lock)}}).catch(fail);
     });
     Object.assign(keep, {pool, lock});
   } catch (error) { why = error; }
-  mover.terminate();
+  mover.terminate(); TAB.stop(mover);
   // What is left of the other store goes with the next load.
   await clear(keep.pool).catch(error => note(error.message));
   await start(why ? from_key : key); await resume();
@@ -319,9 +341,10 @@ function splash(title, text, act, does, more = false) {
 async function desktop(key) {
   await start(key);
   // Known before the tailnet is: its names are never asked of the public.
-  kernel.suffix = (await tab.secret('suffix').catch(() => ({value: ''}))).value;
+  kernel.suffix = (await cosmic('hello')).control ? wide((await tab.secret('suffix').catch(() => ({value: ''}))).value) : '';
   $('gate').hidden = true;
-  loading().catch(() => {});
+  const all = rest();
+  all.catch(() => {});
   hints = new Hints(new Set((await tab.secret('seen').catch(() => ({value: ''}))).value.split(' ').filter(Boolean)), SCENE.next);
   // A scene brings its files once; the plain address does so on a first visit alone.
   const scene = 'at-' + NAME, first = SCENE.title ? !hints.seen.has(scene) : !hints.seen.size && !(await cosmic('files')).files.length;
@@ -333,8 +356,52 @@ async function desktop(key) {
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
+  invitations(() => invite().catch(error => note(error.message)));
   // After the command line has loaded, so that nothing is loaded twice.
-  loading().then(kept).catch(error => note(error.message));
+  all.then(kept).catch(error => note(error.message));
+}
+/** Whether a link's question waits for its answer, or for the tailnet. */
+let asking = false;
+/** Asks whether to join the tailnet that a link brought a key for: whoever made the link may be anyone. */
+async function invite() {
+  // Whoever opened this page may change its address: the question on the screen stays the one that is answered.
+  if (asking) { try { invitation(); } catch { /* It is dropped all the same. */ } return note('A second link was not used: one is being answered.'); }
+  const was = await cosmic('hello'), w = show('invitation', 'Join a tailnet?', 520, 360);
+  const say = (...words) => { w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))); };
+  let link;
+  try { link = invitation(); } catch (error) { return say(`The link that opened this page cannot be used: ${error.message}.`); }
+  if (!link) return;
+  if (joining && !was.control) return say('This tab is joining a tailnet already. The link that opened this page was not used.');
+  if (was.control) return say(`This tab is a machine of ${new URL(was.control).host} already. The link that opened this page was not used.`, 'To use it, type `cosmic tailscale logout`, then open the link again.');
+  const host = new URL(link.server ?? TAILSCALE).host;
+  say(`The link that opened this page wants to add this tab to the tailnet, a private network, that ${host} controls.`,
+    ...(link.server && link.server !== TAILSCALE ? [] : ['That is Tailscale itself. The link does not say whose tailnet it is.']),
+    'Its owner and its machines will see this tab as a machine named "cosmic", and the names you open there lead where its owner says. They do not see your files unless you serve them.',
+    'Join only if you know who gave you the link.');
+  const no = el('button', 'Do not join', {className: 'main', onclick: () => { w.node.querySelector('.close').click(); }});
+  // Not at once: a click that was on its way when the page came to the front is no answer.
+  const yes = el('button', `Join ${host}`, {disabled: true}), tools = el('div', null, {className: 'answers'});
+  const over = new AbortController(), {signal} = over;
+  let timer;
+  const settle = () => { clearTimeout(timer); yes.disabled = true; if (!document.hidden && document.hasFocus()) timer = setTimeout(() => { yes.disabled = false; }, 1000); };
+  addEventListener('focus', settle, {signal}); addEventListener('blur', settle, {signal}); document.addEventListener('visibilitychange', settle, {signal});
+  asking = true; settle();
+  yes.onclick = async () => {
+    const {key, server = TAILSCALE, control} = link; link = null;
+    const clean = error => String(error.message).replaceAll(key, 'the key');
+    over.abort(); clearTimeout(timer);
+    let gone = false;
+    const close = 'To close this window gives it up.';
+    say(`Joining ${host}… ${close}`);
+    w.gone = () => { gone = true; asking = false; tab.down().catch(() => {}); };
+    try {
+      const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
+      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); if (windows.get('invitation') === w) open('machines');
+    } catch (error) { say(`The tab did not join: ${clean(error)}`); }
+    if (!gone) { asking = false; w.gone = undefined; }
+  };
+  w.gone = () => { link = null; asking = false; over.abort(); clearTimeout(timer); };
+  tools.append(no, yes); w.body.append(tools); no.focus();
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
@@ -346,8 +413,11 @@ $('over').onclick = () => {
 let offer = null;
 addEventListener('beforeinstallprompt', event => { event.preventDefault(); offer = event; });
 addEventListener('appinstalled', () => { offer = null; });
-const alone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const alone = () => matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)').matches || navigator.standalone === true;
+/** Whether this is the app with a title bar that the browser can take away. */
+const barred = () => alone() && navigator.windowControlsOverlay?.visible === false;
 async function install() {
+  if (barred()) return 'This is the app already. If its title bar has a small arrow, that takes the bar away, and the sky goes up to the edge.';
   if (alone()) return 'This is the app already.';
   if (!offer) return 'Your browser does this from its own menu: "Install" in Chrome and Edge, "Add to Dock" or "Add to Home Screen" in Safari.';
   const asked = offer; offer = null;
@@ -401,21 +471,29 @@ function again(one) {
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else return null;
   return placedAs(windows.get(one.key), one);
 }
+/** Counts the starts that did not last. */
+let tries = 0;
+async function trying() {
+  clearTimeout(trying.timer);
+  trying.timer = setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000);
+  tries ||= 1 + Number((await tab.secret('trying')).value);
+  await tab.secret('trying', String(tries));
+}
 /** Opens the windows as they were, or a terminal alone. */
 async function back() {
   let was = {all: []}, top;
   try {
     was = JSON.parse((await tab.secret('desk')).value || '{"all": []}');
-    was.all = was.all.filter(one => typeof one.key === 'string' && one.at.length === 4);
-    // A page or a picture that stops the tab would do so at every start: where the last one did not end its first
+    was.all = was.all.filter(one => typeof one?.key === 'string' && Array.isArray(one.at) && one.at.length === 4);
+    // A page or a picture that stops the tab would do so at every start: where the last two did not end their first
     // seconds, only terminals and what was not saved come back.
-    if ((await tab.secret('trying')).value) was.all = was.all.filter(one => one.text || one.draft);
-    await tab.secret('trying', 'yes');
-    setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000);
+    if (Number((await tab.secret('trying')).value) >= 2) was.all = was.all.filter(one => one.text || one.draft);
+    await trying().catch(error => note(error.message));
   } catch (error) { note(error.message); was = {all: []}; }
-  const main = was.all.find(({key, text, past}) => key === 'terminal 1' && Array.isArray(text) && Array.isArray(past));
+  was.all = was.all.filter(one => !one.key.startsWith('terminal ') || (Array.isArray(one.past) && Array.isArray(one.text) && one.text.every(Array.isArray)));
+  const main = was.all.find(({key}) => key === 'terminal 1'), {control} = await cosmic('hello');
   if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
-  for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) later.push(one); else top = again(one) ?? top; } catch (error) { note(error.message); }
+  for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
   top ??= windows.get('terminal 1');
   front(top); (top.terminal ?? windows.get('terminal 1').terminal).input.focus();
 }
@@ -490,16 +568,29 @@ function machines() {
     try {
       const s = await cosmic('status');
       const rows = s.peers.map(p => [p.dns.split('.')[0] || p.name, `${p.address}  ${p.os}  ${p.user}`, !p.online,
+        ...(p.exit === 'used' ? [['Stop as exit', () => leaveBy()]] : p.exit === 'offered' && p.online ? [['Use as exit', () => leaveBy(p)]] : []),
         ...(p.online ? [['Open', () => browse((p.dns || p.name).replace(/\.$/, ''))]] : [])]);
       const services = s.services.map(one => [one.name, 'a site of the tailnet', false, ['Open', () => browse(`https://${one.dns}/`)]]);
+      if (s.exit && !s.peers.some(p => p.exit === 'used')) rows.unshift([s.exit, `the exit node, which carries nothing: ${s.exit_why}`, true, ['Stop as exit', () => leaveBy()]]);
       table(w.body, [...services, ...rows], 'No other machine is visible to this tab.');
     } catch {
+      const {exit} = await cosmic('hello');
+      if (exit) return table(w.body, [[exit, 'the exit node, which carries every site, but this tab is not on its tailnet now', true, ['Stop as exit', () => cosmic('exit', {name: ''}).then(w.draw).catch(error => note(error.message))]]], '');
       w.body.replaceChildren(el('p', 'This tab can be a machine on your Tailscale network: it then opens the sites of your other machines, and they can open the files here.', {className: 'empty'}),
         el('button', 'Join a tailnet', {className: 'main', onclick: () => type('cosmic tailscale up')}));
     }
   };
   w.draw();
   const timer = setInterval(w.draw, 5000); w.gone = () => clearInterval(timer);
+}
+/** Has a machine carry what goes to the internet, or none. */
+function leaveBy(machine) {
+  type(`cosmic tailscale up --exit-node=${machine ? exitWord(machine) : ''}`);
+}
+/** What a machine is called in a line that a shell reads: the control server wrote its name, which may be no name at all. */
+function exitWord({dns, address}) {
+  const name = dns.replace(/\.$/, '');
+  return /^[a-z\d-]+(\.[a-z\d-]+)*$/i.test(name) ? name : address.replace(/[^\da-f.:]/gi, '');
 }
 function files() {
   const w = show('files', 'Files', 420, 300);
@@ -533,7 +624,7 @@ async function view(path) {
     const to = event.target.closest('a')?.getAttribute('href');
     if (to == null) return;
     event.preventDefault();
-    if (/^https?:/.test(to)) browseOut(to); else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(to.replace(/#.*/, '')).replace(/^\.\//, '')).catch(error => w.title(error.message));
+    if (/^https?:/.test(to)) browseOut(to); else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1))).catch(error => w.title(error.message));
   };
   w.body.replaceChildren(page);
 }
@@ -542,7 +633,7 @@ async function browseOut(to) { if (await known(new URL(to).hostname).catch(() =>
 async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
-  const got = (await tab.files()).some(file => file.path === path) ? await tab.read(path) : new Uint8Array(), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
+  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array(), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
@@ -586,7 +677,7 @@ async function wall() {
   if (document.hidden || waiting || !all.length || !free(all[0]) || !hints.due()) return;
   const {openrouter} = await cosmic('hello'), files = await names();
   if (!free(all[0]) || !hints.due()) return;
-  const words = hints.message({router: openrouter, up, files, locked: !!keep.lock, offered: !!offer});
+  const words = hints.message({router: openrouter, up, files, locked: !!keep.lock, offered: !!offer, barred: barred()});
   if (!words) return;
   for (const w of all) if (free(w)) w.terminal.say(words, 'hint');
   await told();
@@ -648,7 +739,9 @@ async function read(url, {method, headers, body, from, page, at} = {}) {
 /** Reads what was typed: a name alone is a Service, whose site is https, or a machine, whose site is mostly http. */
 async function typed(text, init) {
   if (/^(\w+:\/\/|tab:)/.test(text)) return read(text, init);
-  const {services} = await cosmic('status'), host = text.trim().split(/[/:?#]/, 1)[0].toLowerCase();
+  const {services, exit} = await cosmic('status'), host = text.trim().split(/[/:?#]/, 1)[0].toLowerCase();
+  // A public site, which an exit node carries: https, and never less because that machine did not reach it.
+  if (exit && host.includes('.') && !(await cosmic('lookup', {host})).address) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
   const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
   try { return await read(first + text.trim(), init); } catch (error) {
     // Nothing listens there. What else fails, such as a certificate, is not a reason to go on without TLS.
@@ -656,7 +749,7 @@ async function typed(text, init) {
     try { return await read((first === 'https://' ? 'http://' : 'https://') + text.trim(), init); } catch (second) { throw /cannot dial/.test(second.message) ? error : second; }
   }
 }
-/** Whether the tailnet has a machine or a Service named `host`. */
+/** Whether `host` opens here: the tailnet has it, or an exit node carries it. */
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 const BODY_MOST = 4 << 20;
@@ -708,7 +801,7 @@ function browse(url, from) {
             if (!(data.body?.length <= BODY_MOST)) return w.title('The form is too big.');
             return go(to.href, {method: 'POST', headers: {'content-type': String(data.type)}, body: data.body, from: site});
           }
-          // A site that the tailnet does not have is the browser's to open, in a tab that knows nothing of this one.
+          // A site that the node does not reach is the browser's to open, in a tab that knows nothing of this one.
           if (to.origin !== site && !await known(to.hostname)) return void open_out(to.href);
           if (data.apart) { if ([...windows.values()].filter(one => one.key.startsWith('site ')).length < APART_MOST) browse(to.href, site ?? 'null'); } else go(to.href, {from: site ?? 'null'});
         } else if (data.at) {
@@ -761,8 +854,9 @@ function browse(url, from) {
 }
 
 async function land() {
-  sky($('sky'));
-  if (!await hold()) return splash('Open in another tab', ELSEWHERE, 'Load again', () => location.reload());
+  // Tried again, not loaded again: a link's key, which is held in this page alone, would be lost.
+  if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', begin);
+  early();
   // What a change of the lock, or an erasing, left when it was cut off.
   const [store] = await stores();
   keep.pool = store?.whole ? store.name : 'tab-os'; keep.lock = JSON.parse(store?.whole && store.lock || 'null');
@@ -779,7 +873,9 @@ async function land() {
   }
   await desktop();
 }
-land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), true));
+let landing = null;
+function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), true)).finally(() => { landing = null; }); }
+sky($('sky')); begin();
 
 dropping({
   ready: () => Boolean(hints) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
@@ -788,4 +884,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {cosmic, browse, open, kernel, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {exit_word: exitWord, cosmic, browse, open, kernel, front: () => shellWindow().terminal};

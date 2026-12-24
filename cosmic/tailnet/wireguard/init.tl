@@ -117,6 +117,10 @@ local record Options
   send: function(datagram: string, public: string?, endpoint: string?)
   --- Called with each IP packet a peer sent, and the peer's public key.
   deliver: function(packet: string, public: string)
+  --- Prefixes no peer is sent to at or may send from, but by a longer
+  --- prefix of its own: none by default. They keep parts of a wide
+  --- prefix, such as an exit node's `0.0.0.0/0`, from its peer.
+  closed?: {AllowedIps.Prefix}
   --- The tunnel's MTU, which padding stops at: 1280 by default, as a
   --- Tailscale interface's is.
   mtu?: integer
@@ -1477,7 +1481,7 @@ function Wireguard.new(opts: Options): Device
     public = public, mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), mtu = mtu,
     clock = clock, wall_clock = opts.wall_clock or Clock.now_ns, send_out = opts.send,
     deliver_out = opts.deliver, draw = Rand.new(seed), index_draw = index_draw, load_limit = opts.under_load or 128, peers = {},
-    allowed = AllowedIps.new(), wakes = {}, wakes_size = 0, wakes_limit = MIN_WAKES,
+    allowed = AllowedIps.new(opts.closed), wakes = {}, wakes_size = 0, wakes_limit = MIN_WAKES,
     sending = { head = "", rest = "", first = 1, last = 0 }, indices = {}, load_start = clock(), load_count = 0, load_until = 0, out = {}, spare = {},
     out_first = 1, out_last = 0,
     depth = 0, flushing = false, cookie_secret = nil, cookie_secret_set = nil, ticker = Tickers.new(),
