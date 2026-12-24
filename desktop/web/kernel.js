@@ -65,13 +65,15 @@ export class Kernel {
     });
   }
 
-  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream of a program that started it. */
-  start(words, {out, parent, agent = false}) {
+  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream of a program that started it.
+   *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
+   *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
+  start(words, {out, parent, serve, env: own = {}, agent = false, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
     const missed = [];
     const program = {
-      words, agent: agent || words.slice(0, 4).includes('agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
+      words, shell: !!serve, agent: agent || words.slice(0, 4).includes('agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => { if (live) worker.postMessage({input: bytes}); else waiting.push(bytes); },
       end: () => program.input(new Uint8Array()),
@@ -98,11 +100,12 @@ export class Kernel {
       const id = data.open, to = message => { if (!over) worker.postMessage({stream: id, ...message}); };
       const fail = why => to({why}), url = String(data.url), [kind] = url.split(':', 1), rest = url.slice(kind.length + 1);
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
+      if (serve?.(kind, rest, to, on)) return;
       if (kind === 'tcp' || kind === 'tls') this.connect(kind, rest, program, to, on).catch(error => fail(error.message));
       else if (kind === 'run') {
         const [number, list] = [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
         const child = {early: [], print: null};
-        child.program = this.start(JSON.parse(list), {parent: to, agent: program.agent, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
+        child.program = this.start(JSON.parse(list), {parent: to, agent: program.agent, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
         child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
         children.set(number, child);
         on(bytes => child.program.input(bytes), () => child.program.kill());
@@ -117,7 +120,7 @@ export class Kernel {
     };
     Promise.all([this.home(), this.cosmic('hello'), this.command.ready()]).then(async ([files, {openrouter}]) => {
       if (over) return;
-      const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {})};
+      const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
       await this.command.start(worker, {args: ['cosmic', ...words], env, files});
       if (over) return this.command.stop(worker);
       live = true;

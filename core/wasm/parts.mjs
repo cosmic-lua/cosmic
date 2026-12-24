@@ -71,9 +71,10 @@ async function run(module, words, first) {
   }};
   const at = {'/program.db': new Uint8Array(), '/data/.keep': new Uint8Array(), '/root/.keep': new Uint8Array(), '/home/tab/.keep': new Uint8Array()};
   for (const [name, text] of Object.entries(files)) at['/home/tab/' + name] = Buffer.from(text);
+  const quiet = (_url, stream) => { queueMicrotask(() => stream.opened()); return {write() {}, close() {}}; };
   const host = new Host({args: ['cosmic', '--database', '/program.db', ...words], files: at,
     env: {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', TAB_DATA: '/data', COSMIC_BUILD_CACHE: '0'},
-    schemes: {page: (_url, stream) => { queueMicrotask(() => stream.opened()); return {write() {}, close() {}}; }}});
+    schemes: Object.fromEntries(['page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn'].map(name => [name, quiet]))});
   host.nodes.get('/program.db').bytes = read;
   host.stdin.opened();
   if (words.length > 0) host.stdin.end();

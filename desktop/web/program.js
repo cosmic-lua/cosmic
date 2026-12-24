@@ -7,6 +7,8 @@ const send = message => self.postMessage(message);
 let next = 0, host, database;
 
 function remote(url, stream) {
+  // What the shell starts reads the files as the shell left them.
+  if (/exec:/.test(url)) changes();
   const id = ++next;
   streams.set(id, stream);
   send({open: id, url});
@@ -69,7 +71,7 @@ self.onmessage = async ({data}) => {
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files} = data, schemes = {};
-  for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page']) schemes[name] = remote;
+  for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn']) schemes[name] = remote;
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
   const at = {'/cosmic.db': database};
   for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }

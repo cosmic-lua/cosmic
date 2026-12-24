@@ -60,6 +60,8 @@ export class Program {
 }
 export const TAB = new Program('tabos'), COSMIC = new Program('cosmic');
 
+/** Begins to load what the first prompt waits for. Who waits for it is told what fails. */
+export function early() { for (const one of [compiled(), TAB.ready(), COSMIC.ready()]) one.catch(() => {}); }
 /** Loads what is not here yet, while nothing waits for it: what programs read first, then all the rest. */
 export async function rest() {
   const programs = [TAB, COSMIC], led = ({index}) => Math.ceil(index.first.length / index.per);
@@ -69,6 +71,9 @@ export async function rest() {
       for (const program of programs) await program.load(led(program));
       for (const program of programs) await program.load(program.count);
       return;
-    } catch { await wait(5000 * (TRIES - left + 1)); }
+    } catch (error) {
+      if (left === 1) throw error;
+      await wait(5000 * (TRIES - left + 1));
+    }
   }
 }

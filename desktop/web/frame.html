@@ -83,10 +83,6 @@
         const image = page.createElement('img');
         image.src = blob({bytes, type}); image.style.maxWidth = '100%';
         page.body.style.cssText = 'margin: 0; background: #0a0a0a;'; page.body.append(image);
-      } else if (type === 'text/markdown') {
-        // The desktop's own rendering, which holds no script.
-        page.head.append(Object.assign(page.createElement('style'), {textContent: 'body { max-width: 42em; margin: 0 auto; padding: 16px 24px 32px; font: 16px/1.5 system-ui, sans-serif; background: #0a0a0a; color: #e5e5e5; } a { color: #97c4ff; } pre, code { font: 14px/1.45 ui-monospace, monospace; background: #171717; border-radius: 4px; } pre { padding: 10px 14px; overflow-x: auto; } code { padding: 1px 4px; } pre code { padding: 0; } td, th { padding: 4px 12px 4px 0; text-align: left; }'}));
-        page.body.append(...new DOMParser().parseFromString(text(), 'text/html').body.childNodes);
       } else {
         const pre = page.createElement('pre');
         pre.style.whiteSpace = 'pre-wrap'; pre.textContent = text();

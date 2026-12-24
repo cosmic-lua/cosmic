@@ -6,7 +6,8 @@ import {SAMPLES} from './web/samples.js';
 export const files = {...SAMPLES, 'hello.tl': 'print("hello")\n'};
 /** The words of each run. */
 export const runs = [
-  ['--version'], ['sky.tl'], ['repl', '--prompt'], ['oops.tl'], ['hello.tl'], ['help'],
+  ['sh', '-i'], ['sh', '-c', 'ls -l; cat notes.tl | head -2; grep Orion stars.csv | wc'], ['--version'], ['sky.tl'],
+  ['repl', '--prompt'], ['oops.tl'], ['hello.tl'], ['help'],
   ['sql', 'SELECT name, magnitude FROM stars', 'stars.csv'], ['notes.tl', 'Look', 'up'], ['qr', 'https://use.cosmic.as'],
   ['time', 'add', 'now', '90d'], ['hash', 'stars.csv'], ['archive', 'create', 'sky.zip', 'stars.csv', 'sky.tl'],
   ['json', '$.a', 'none.json'], ['docs', 'Fs.read'], ['fix', 'sky.tl'], ['check', 'sky.tl'],
