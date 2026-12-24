@@ -23,11 +23,6 @@ local record TestHits
   --- `hits`, gathered while replaying verdicts and resolved against
   --- `hits_by_test` in one query per run credited, after the loop.
   type Credited = mut {integer: mut {string}}
-
-  --- What calls of [`TestHits.decode_hits`] have folded. The first key is a module's head in a row of hits (its path
-  --- and what its lines are numbered in), the second its lines as the row writes them. The value is what folding them
-  --- left in `stale` for the path, or "" where it left nothing.
-  type Folded = mut {string: mut {string: string}}
 end
 
 --- How many hexadecimal digits of a module's source hash a row of hits
@@ -65,15 +60,17 @@ local line_runs = raw_text.runs
 
 --- [`TestHits.row_line`] of lines already spelled.
 local function runs_line(named: string, path: string, runs: string): string
-  return path .. " " .. named .. "\t" .. runs .. "\n"
+  return shared_verdicts.packed_line(path .. " " .. named .. "\t" .. runs .. "\n")
 end
 
---- One module's line of a test's row of hits, as `hits_by_test` holds it:
+--- One module's line of a test's row of hits, as `hits_by_test` and the shared verdicts hold it:
 --- the path, a space, what its lines are
 --- numbered in (`named`: [`TestHits.identities`]' entry, "-" for a path that is
 --- no module, or [`code_identities`]' for a pure store's import), a
 --- tab, then the lines it hit, ascending, comma-separated, each run of adjacent lines as its first, a `+` and how
---- many follow it (`5+3` is lines 5 to 8), and a line alone as itself (the core's `runs`). A path
+--- many follow it (`5+3` is lines 5 to 8), and a line alone as itself (the core's `runs`), where each line or run's
+--- first is its distance from the last line before it ([`shared_verdicts.packed_line`]): `5+3,2` is lines 5 to 8 and
+--- 10. A path
 --- holds no tab or newline but may hold a space, so the text is read as the
 --- last word alone, and only as `identity_digits` hex digits or "-"
 --- ([`text_of`]). A line numbers what a text held: a
@@ -129,98 +126,68 @@ local function split_runs(runs: string): string, string
   return runs, ""
 end
 
---- The first line of a row whose modules' lines are written as distances, each from the one before it, as the
---- shared verdicts keep them ([`internal.build.shared_verdicts`]): a row this checkout took from there is kept as it
---- came, under this line, and is never written out in full. No module's line is read as it, since it holds no tab.
-local distances_mark <const> = "lines as distances\n"
-
---- [`TestHits.decode_hits`] of the lines of a row, without its first line where it has one: `distances` says whether a
---- module's lines are written as distances. Returns the lines but those of a path `unowned` names, as written.
-local function fold_row(encoded: string, distances: boolean, hits: Coverage.Tally, identities: {string:string},
-                        stale: mut {string:string}, unowned?: Coverage.Hits,
-                        lines_of?: function(string): {integer}?, string, codes?: {string:string},
-                        folded?: TestHits.Folded): string
-  local kept: mut {string} = {}
-  for head, lines in encoded:gmatch("([^\t\n]+)\t([^\n]*)\n") do
-    local path, named = text_of(head)
-    local known = identities[path]
-    local code = if codes ~= nil then codes[path] else nil end
-    local owned = unowned == nil or unowned[path] == nil
-    if owned then kept[#kept + 1] = head .. "\t" .. lines .. "\n" end
-    local met: mut {string:string}? = nil
-    if owned and folded ~= nil then
-      local of_head: mut {string:string} = folded[head] or {}
-      folded[head] = of_head
-      met = of_head
-      local left = of_head[lines]
-      if left ~= nil then
-        -- What it left in `stale` the first time, said again: another line of the path may have said otherwise since.
-        if left ~= "" then stale[path] = left end
-        owned = false
-      end
-    end
-    if owned then
-      local left = ""
-      local numbered = known ~= nil and code ~= nil and named == code
-      local placing: {integer}? = nil
-      local unplaced = "the module has no instructions to place them by"
-      if numbered and lines_of ~= nil then
-        local found, why = lines_of(path)
-        placing = found
-        if found == nil then unplaced = why end
-      end
-      -- What a line of this module's is, settled once for them all: a number is read millions of times a run.
-      local as_written = known == nil
-      local own_text = not numbered and named == known
-      local per_line = hits[path]
-      local last = 0
-      -- A line alone, or a run of them as [`row_line`] writes it; where lines are distances, a run's first is its
-      -- distance from the line before it, the last of the run before.
-      for first_digits, more_digits in lines:gmatch("(%d+)%+?(%d*)") do
-        local first = number_of(first_digits)
-        if distances then first = last + first end
-        local final = if more_digits == "" then first else first + number_of(more_digits) end
-        last = final
-        for line = first, final do
-          local at: integer? = nil
-          if as_written or (own_text and line <= lua_tail.ordinal_base) then
-            at = line
-          elseif numbered then
-            at = if placing ~= nil and line > lua_tail.ordinal_base then
-              placing[line - lua_tail.ordinal_base] else nil end
-            if at == nil then
-              if placing ~= nil and line > lua_tail.ordinal_base then
-                unplaced = "instruction " .. tostring(line - lua_tail.ordinal_base) .. " is past the module's " ..
-                  tostring(#placing)
-              elseif placing ~= nil then
-                unplaced = "line " .. tostring(line) .. " is not an instruction's number"
-              end
-              left = "were not placed at its lines: " .. unplaced
-              stale[path] = left
-            end
-          else
-            left = test_report.other_text
-            stale[path] = left
+--- One line of a row of hits ([`TestHits.row_line`]) folded into `hits`, as [`TestHits.decode_hits`] says. Returns the
+--- path it names and why its lines, or some of them, were dropped, "" where none was. A line that is none of a row's
+--- names no path and folds nothing.
+local function fold_line(line: string, hits: Coverage.Tally, identities: {string:string},
+                         lines_of?: function(string): {integer}?, string, codes?: {string:string}): string, string
+  local head, lines = line:match("^([^\t\n]+)\t([^\n]*)\n$")
+  if head == nil or lines == nil then return "", "" end
+  local path, named = text_of(head)
+  local known = identities[path]
+  local code = if codes ~= nil then codes[path] else nil end
+  local left = ""
+  local numbered = known ~= nil and code ~= nil and named == code
+  local placing: {integer}? = nil
+  local unplaced = "the module has no instructions to place them by"
+  if numbered and lines_of ~= nil then
+    local found, why = lines_of(path)
+    placing = found
+    if found == nil then unplaced = why end
+  end
+  -- What a line of this module's is, settled once for them all.
+  local as_written = known == nil
+  local own_text = not numbered and named == known
+  local per_line = hits[path]
+  local last = 0
+  for first_digits, more_digits in lines:gmatch("(%d+)%+?(%d*)") do
+    local first = last + number_of(first_digits)
+    last = if more_digits == "" then first else first + number_of(more_digits) end
+    for number = first, last do
+      local at: integer? = nil
+      if as_written or (own_text and number <= lua_tail.ordinal_base) then
+        at = number
+      elseif numbered then
+        at = if placing ~= nil and number > lua_tail.ordinal_base then
+          placing[number - lua_tail.ordinal_base] else nil end
+        if at == nil then
+          if placing ~= nil and number > lua_tail.ordinal_base then
+            unplaced = "instruction " .. tostring(number - lua_tail.ordinal_base) .. " is past the module's " ..
+              tostring(#placing)
+          elseif placing ~= nil then
+            unplaced = "line " .. tostring(number) .. " is not an instruction's number"
           end
-          if at ~= nil then
-            local into = per_line or {}
-            if per_line == nil then
-              hits[path] = into
-              per_line = into
-            end
-            into[at] = true
-          end
+          left = "were not placed at its lines: " .. unplaced
         end
+      else
+        left = test_report.other_text
       end
-      if met ~= nil then met[lines] = left end
+      if at ~= nil then
+        local into = per_line or {}
+        if per_line == nil then
+          hits[path] = into
+          per_line = into
+        end
+        into[at] = true
+      end
     end
   end
-  return table.concat(kept)
+  return path, left
 end
 
---- Folds every line `encoded` (a row [`TestHits.take`] wrote) names into
+--- Folds every line `row` (as [`TestHits.take`] wrote it, for this checkout or for the shared verdicts) names into
 --- `hits`, but for a module of `identities` whose line names another text,
---- or none (a row written before rows named their text): its lines would
+--- or none: its lines would
 --- land on the wrong ones of this run's text. A module's line that names the
 --- bytecode `codes` says it is ([`code_identities`]) holds
 --- instructions' ordinals (a pure store's import), whatever its text: the key
@@ -230,50 +197,30 @@ end
 --- whose lines are dropped goes in `stale`, with why
 --- ([`test_report.other_text`], or why an ordinal was not placed), which
 --- makes the run's figure partial. A path that is no module is folded as it
---- stands: the key holds its text. Returns the lines of `encoded` but those
---- of a path `unowned` names, as written. A row whose first line says its lines are distances
---- ([`TestHits.decode_kept`] returns one) is read so, and comes back under that line.
+--- stands: the key holds its text. Returns the lines of `row` but those
+--- of a path `unowned` names, as written.
 ---
---- `folded` holds the module's lines earlier calls folded. Pass one table only to calls that share every other
---- argument but `encoded`: a line met again is then not read a second time, since it would set the same entries of
---- `hits` and of `stale`. Most of a test's row is the lines every test hits of the modules every test loads, so the
---- rows of a suite repeat them.
----
---- `folded` is for rows of lines written in full: it is not asked about a row of distances, whose lines read
---- otherwise.
-function TestHits.decode_hits(encoded: string, hits: Coverage.Tally, identities: {string:string},
-                              stale: mut {string:string}, unowned?: Coverage.Hits,
-                              lines_of?: function(string): {integer}?, string, codes?: {string:string},
-                              folded?: TestHits.Folded): string
-  if encoded:sub(1, #distances_mark) == distances_mark then
-    return distances_mark .. fold_row(encoded:sub(#distances_mark + 1), true, hits, identities, stale, unowned,
-      lines_of, codes)
-  end
-  return fold_row(encoded, false, hits, identities, stale, unowned, lines_of, codes, folded)
-end
-
---- Folds a row as the shared verdicts keep it ([`shared_verdicts.Found`]'s `kept`: each module's lines as
---- distances) into `hits`, as [`TestHits.decode_hits`] does, in one pass over its lines: a line `met` holds costs a
---- lookup, and only one it does not is read. Pass one `met` only to calls that share every argument after it. A
---- run stands on thousands of rows that repeat most of their lines, and a row of a hundred lines names few that no
---- earlier row held. Returns the row for this checkout to keep: the lines as they came, but those of a path
---- `unowned` names, under the line that says they are distances, so nothing writes their numbers out.
-function TestHits.decode_kept(kept: string, met: mut {string: State.SharedLine}, hits: Coverage.Tally,
+--- `met` holds the lines earlier calls folded: one it holds costs a lookup, and only one it does not is read. Pass one
+--- table only to calls that share every argument after it. A run stands on thousands of rows that repeat most of
+--- their lines, those every test hits of the modules every test loads.
+function TestHits.decode_hits(row: string, met: mut {string: State.SharedLine}, hits: Coverage.Tally,
                               identities: {string:string}, stale: mut {string:string}, unowned?: Coverage.Hits,
                               lines_of?: function(string): {integer}?, string, codes?: {string:string}): string
-  local out: mut {string} = { distances_mark }
-  for line in kept:gmatch("[^\n]*\n") do
+  local out: mut {string} = {}
+  for line in row:gmatch("[^\n]*\n") do
     local known = met[line]
     if known == nil then
-      local left: mut {string:string} = {}
-      local as_kept = fold_row(line, true, hits, identities, left, unowned, lines_of, codes)
-      local path, why = next(left)
-      known = { text = as_kept, path = path, left = why }
+      local head = line:match("^([^\t\n]+)\t")
+      if head ~= nil and unowned ~= nil and unowned[(text_of(head))] ~= nil then
+        known = { text = "", path = "", left = "" }
+      else
+        local path, left = fold_line(line, hits, identities, lines_of, codes)
+        known = { text = line, path = path, left = left }
+      end
       met[line] = known
     end
     -- What it left in `stale` the first time, said again: another line of the path may have said otherwise since.
-    local path, why = known.path, known.left
-    if path ~= nil and why ~= nil then stale[path] = why end
+    if known.left ~= "" then stale[known.path] = known.left end
     out[#out + 1] = known.text
   end
   return table.concat(out)
@@ -285,21 +232,16 @@ end
 function TestHits.lines_in(row: string, path: string, identities: {string:string},
                            lines_of: function(string): {integer}?, string,
                            codes: {string:string}): {integer:boolean}?
-  local kept: mut {string} = {}
+  local hits: Coverage.Tally = {}
   local head = "\n" .. path .. " "
   local whole = "\n" .. row
   local at = whole:find(head, 1, true)
   while at ~= nil do
     local ends = whole:find("\n", at + 1, true) or #whole
-    kept[#kept + 1] = whole:sub(at + 1, ends)
+    local _, left = fold_line(whole:sub(at + 1, ends), hits, identities, lines_of, codes)
+    if left ~= "" then return nil end
     at = whole:find(head, ends, true)
   end
-  if #kept == 0 then return {} end
-  local hits: Coverage.Tally = {}
-  local stale: mut {string:string} = {}
-  local distances = row:sub(1, #distances_mark) == distances_mark
-  local _ = fold_row(table.concat(kept), distances, hits, identities, stale, nil, lines_of, codes)
-  if next(stale) ~= nil then return nil end
   return hits[path] or {}
 end
 
@@ -347,8 +289,6 @@ local function fold_credits(handle: Sqlite.Handle, credited: TestHits.Credited,
                             hits: Coverage.Tally, identities: {string:string},
                             stale: mut {string:string}, lines_of: function(string): {integer}?, string,
                             codes: {string:string}): string
-  local folded: TestHits.Folded = {}
-  -- The rows this checkout took from the shared verdicts, which repeat most of their lines as those of one run do.
   local met: mut {string: State.SharedLine} = {}
   for run_at_ns, tests in pairs(credited) do
     local placeholders: mut {string} = {}
@@ -364,13 +304,7 @@ local function fold_credits(handle: Sqlite.Handle, credited: TestHits.Credited,
       return tostring(trouble)
     end
     for _, row in ipairs(rows) do
-      local encoded = row:text(1)
-      if encoded:sub(1, #distances_mark) == distances_mark then
-        local _ = TestHits.decode_kept(encoded:sub(#distances_mark + 1), met, hits, identities, stale, nil,
-          lines_of, codes)
-      else
-        local _ = TestHits.decode_hits(encoded, hits, identities, stale, nil, lines_of, codes, folded)
-      end
+      local _ = TestHits.decode_hits(row:text(1), met, hits, identities, stale, nil, lines_of, codes)
     end
   end
   return ""
@@ -429,7 +363,7 @@ function TestHits.credit_hits(handle: Sqlite.Handle, credited: TestHits.Credited
   for path, why in memo:sub(#header + 1, separator):gmatch("([^\t\n]+)\t([^\n]*)\n") do
     stale[path] = why
   end
-  local _ = TestHits.decode_hits(memo:sub(separator + 2), hits, identities, stale, nil, nil, codes)
+  local _ = TestHits.decode_hits(memo:sub(separator + 2), {}, hits, identities, stale, nil, nil, codes)
   return key, ""
 end
 
@@ -479,7 +413,7 @@ local function fold(run: State.Taking, path: string, lines: worker.Lines,
       row = TestHits.row_line(named, path, placed)
     end
   end
-  return { row = row, packed = shared_verdicts.packed_line(row), whole = whole }
+  return { row = row, whole = whole }
 end
 
 --- Takes one half of a finished worker's hits, those its load made or those its test did (`reported`, as
@@ -489,7 +423,7 @@ end
 --- module the load and the test both hit has a line in each.
 ---
 --- The workers of a module report the same lines of most modules, which [`worker.decode`] returns as one table, so
---- each is folded, spelled and packed once a run ([`fold`]): the work of one test is its own few lines. Where the
+--- each is folded and spelled once a run ([`fold`]): the work of one test is its own few lines. Where the
 --- half is not `whole` the test's row lacks lines it reached, so the runner keeps no verdict of it.
 ---
 --- `lines_of` gives the source line of each instruction of a module, and `codes` the bytecode of each
@@ -502,7 +436,6 @@ function TestHits.take(run: State.Taking, reported: {string:worker.Lines},
   end
   table.sort(paths)
   local rows: mut {string} = {}
-  local packed: mut {string} = {}
   local whole = true
   for at, path in ipairs(paths) do
     local lines = assert(reported[path], "a path listed from the hits is in them")
@@ -511,10 +444,10 @@ function TestHits.take(run: State.Taking, reported: {string:worker.Lines},
       folded = fold(run, path, lines, lines_of, codes[path])
       run.folded[lines] = folded
     end
-    rows[at], packed[at] = folded.row, folded.packed
+    rows[at] = folded.row
     if not folded.whole then whole = false end
   end
-  return { rows = rows, packed = packed, whole = whole }
+  return { rows = rows, whole = whole }
 end
 
 --- The errors of a run whose workers reported hits of the modules `unplaced` names that [`TestHits.take`] could

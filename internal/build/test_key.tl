@@ -3455,7 +3455,7 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
     rec.owed.failed[#rec.owed.failed + 1] = key
   elseif key ~= nil and passed and checked and held and judged.report ~= nil then
     rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id,
-      packed = assert(rec.packed_by_test[id], "a reported test's hits are taken"), elapsed_ns = elapsed }
+      packed = assert(rec.by_test[id], "a reported test's hits are taken"), elapsed_ns = elapsed }
   end
   local rest_key = job.rest_key
   if rest_key ~= nil then
