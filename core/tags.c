@@ -25,17 +25,17 @@ static const uint32_t text_how[] = {
   0,
 };
 
-PARSER_CALL uint32_t next (wuffs_tags__scanner *scanner, wuffs_base__slice_u8 text, uint32_t mode,
-                           wuffs_base__slice_u8 tag) {
+PARSER_CALL uint32_t scan_next (wuffs_tags__scanner *scanner, wuffs_base__slice_u8 text, uint32_t mode,
+                                wuffs_base__slice_u8 tag) {
   return wuffs_tags__scanner__next(scanner, text, mode, tag);
 }
 
-PARSER_CALL uint32_t attribute (wuffs_tags__scanner *scanner, wuffs_base__slice_u8 text) {
+PARSER_CALL uint32_t scan_attribute (wuffs_tags__scanner *scanner, wuffs_base__slice_u8 text) {
   return wuffs_tags__scanner__attribute(scanner, text);
 }
 
-PARSER_CALL void decode (wuffs_tags__scanner *scanner, wuffs_base__slice_u8 to, wuffs_base__slice_u8 from,
-                         uint32_t how) {
+PARSER_CALL void scan_decode (wuffs_tags__scanner *scanner, wuffs_base__slice_u8 to, wuffs_base__slice_u8 from,
+                              uint32_t how) {
   wuffs_tags__scanner__decode(scanner, to, from, how);
 }
 
@@ -52,8 +52,8 @@ static void push_part (lua_State *L, wuffs_tags__scanner *scanner, const char *t
   /* A byte becomes 3 at most, and decode leaves the last 8 alone. */
   uint8_t small[256];
   if (left <= (sizeof small - 8) / 3) {
-    decode(scanner, wuffs_base__make_slice_u8(small, sizeof small),
-           wuffs_base__make_slice_u8(from, left), how);
+    scan_decode(scanner, wuffs_base__make_slice_u8(small, sizeof small),
+                wuffs_base__make_slice_u8(from, left), how);
     lua_pushlstring(L, (const char *)small, (size_t)wuffs_tags__scanner__written(scanner));
     return;
   }
@@ -62,7 +62,7 @@ static void push_part (lua_State *L, wuffs_tags__scanner *scanner, const char *t
   while (left > 0) {
     size_t room = left + 8;
     uint8_t *to = (uint8_t *)luaL_prepbuffsize(&out, room);
-    decode(scanner, wuffs_base__make_slice_u8(to, room), wuffs_base__make_slice_u8(from, left), how);
+    scan_decode(scanner, wuffs_base__make_slice_u8(to, room), wuffs_base__make_slice_u8(from, left), how);
     luaL_addsize(&out, (size_t)wuffs_tags__scanner__written(scanner));
     size_t read = (size_t)wuffs_tags__scanner__consumed(scanner);
     from += read;
@@ -94,8 +94,8 @@ static int tags_next (lua_State *L) {
   wuffs_base__status status = wuffs_tags__scanner__initialize(&scanner, sizeof scanner, WUFFS_VERSION, 0);
   if (!wuffs_base__status__is_ok(&status)) return luaL_error(L, "%s", wuffs_base__status__message(&status));
   size_t before = (lua_Unsigned)at > size ? size : (size_t)at - 1;
-  uint32_t kind = next(&scanner, wuffs_base__make_slice_u8((uint8_t *)text + before, size - before),
-                       (uint32_t)mode, wuffs_base__make_slice_u8((uint8_t *)tag, tag_size));
+  uint32_t kind = scan_next(&scanner, wuffs_base__make_slice_u8((uint8_t *)text + before, size - before),
+                            (uint32_t)mode, wuffs_base__make_slice_u8((uint8_t *)tag, tag_size));
   if (kind == WUFFS_TAGS__NOTHING) {
     lua_pushnil(L);
     return 1;
@@ -143,7 +143,7 @@ static int tags_next (lua_State *L) {
   if (is_start) lua_newtable(L);
   for (;;) {
     token = text + before;
-    kind = attribute(&scanner, wuffs_base__make_slice_u8((uint8_t *)token, size - before));
+    kind = scan_attribute(&scanner, wuffs_base__make_slice_u8((uint8_t *)token, size - before));
     before += (size_t)wuffs_tags__scanner__taken(&scanner);
     if (kind != WUFFS_TAGS__ATTRIBUTE) break;
     if (!is_start) continue; /* an end tag's are nothing */
