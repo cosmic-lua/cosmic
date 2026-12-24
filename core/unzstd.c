@@ -47,6 +47,7 @@
 
 #include <zstd.h>
 
+#include "retry.h"
 #include "unzstd.h"
 
 #define STATUS_DATA 1
@@ -54,14 +55,7 @@
 #define STATUS_IO 3
 
 static void say (const char *text) {
-  size_t left = strlen(text);
-  while (left > 0) {
-    ssize_t n = write(STDERR_FILENO, text, left);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return;
-    text += n;
-    left -= (size_t)n;
-  }
+  (void)cosmic_write_whole(STDERR_FILENO, text, strlen(text));
 }
 
 static _Noreturn void die (int status, const char *what, const char *detail) {
@@ -90,13 +84,8 @@ static uint64_t parse_number (const char *text, uint64_t limit, const char *name
 }
 
 static void write_all (const unsigned char *data, size_t size) {
-  while (size > 0) {
-    ssize_t n = write(STDOUT_FILENO, data, size);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) die(STATUS_IO, "cannot write the output", strerror(errno));
-    data += n;
-    size -= (size_t)n;
-  }
+  int failure = cosmic_write_whole(STDOUT_FILENO, data, size);
+  if (failure != 0) die(STATUS_IO, "cannot write the output", strerror(failure));
 }
 
 /* The `size` bytes of `fd` at `offset`, in memory of their own, or dies. */
@@ -105,8 +94,8 @@ static unsigned char *read_range (int fd, uint64_t offset, size_t size) {
   if (into == NULL) die(STATUS_IO, "no memory for the input", NULL);
   size_t have = 0;
   while (have < size) {
-    ssize_t n = pread(fd, into + have, size - have, (off_t)(offset + have));
-    if (n < 0 && errno == EINTR) continue;
+    ssize_t n;
+    COSMIC_RETRY(n, pread(fd, into + have, size - have, (off_t)(offset + have)));
     if (n < 0) die(STATUS_IO, "cannot read the input", strerror(errno));
     if (n == 0) die(STATUS_DATA, "the file ends inside the stored range", NULL);
     have += (size_t)n;

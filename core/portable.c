@@ -10,6 +10,8 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "retry.h"
+
 #ifndef COSMIC_PORTABLE_REQUIRED_TARGET_MASK
 #error "build.zig must define COSMIC_PORTABLE_REQUIRED_TARGET_MASK"
 #endif
@@ -31,8 +33,8 @@ bool cosmic_read_at (int fd, void *into, size_t length, uint64_t offset) {
   unsigned char *p = into;
   if (offset > (uint64_t)INT64_MAX) return false;
   while (length > 0) {
-    ssize_t got = pread(fd, p, length, (off_t)offset);
-    if (got < 0 && errno == EINTR) continue;
+    ssize_t got;
+    COSMIC_RETRY(got, pread(fd, p, length, (off_t)offset));
     if (got <= 0) return false;
     p += (size_t)got;
     length -= (size_t)got;

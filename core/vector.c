@@ -14,6 +14,7 @@
 #include "lauxlib.h"
 #include "process.h"
 #include "sqlite.h"
+#include "words.h"
 
 #if defined(__x86_64__)
 #include <cpuid.h>
@@ -2072,17 +2073,6 @@ static struct block_layout layout_of (enum storage storage, uint64_t dims, uint6
   return l;
 }
 
-static uint32_t read_u32 (const unsigned char *p) {
-  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static void write_u32 (unsigned char *p, uint32_t x) {
-  p[0] = (unsigned char)x;
-  p[1] = (unsigned char)(x >> 8);
-  p[2] = (unsigned char)(x >> 16);
-  p[3] = (unsigned char)(x >> 24);
-}
-
 /* Reads `len` bytes at `bytes`, which are 8-aligned, as a block. Returns
  * NULL with `*b` the corpus the block serializes, for the scorers, or why
  * they are not one. That corpus owns nothing, and nothing is written
@@ -2099,8 +2089,8 @@ static const char *block_view (const unsigned char *bytes, size_t len, struct co
   }
   memset(b, 0, sizeof *b);
   b->storage = (enum storage)bytes[4];
-  uint32_t dims = read_u32(bytes + 8);
-  uint32_t count = read_u32(bytes + 12);
+  uint32_t dims = cosmic_load_le32(bytes + 8);
+  uint32_t count = cosmic_load_le32(bytes + 12);
   if (dims < 1 || dims > MAX_DIMS) return "a vector block has 1 to 16000 dimensions";
   struct block_layout l = layout_of(b->storage, dims, count);
   if (l.total != len) return "a vector block's length does not match its header";
@@ -2307,8 +2297,8 @@ static void block_final (sqlite3_context *ctx) {
    * sections are, and a block is the same bytes whenever it is made. */
   memcpy(out, block_magic, sizeof block_magic);
   out[4] = (unsigned char)s->storage;
-  write_u32(out + 8, (uint32_t)s->dims);
-  write_u32(out + 12, (uint32_t)s->count);
+  cosmic_store_le32(out + 8, (uint32_t)s->dims);
+  cosmic_store_le32(out + 12, (uint32_t)s->count);
   memcpy(out + BLOCK_HEADER, s->ids, s->count * sizeof *s->ids);
   memcpy(out + l.inverse, s->inverse, s->count * sizeof *s->inverse);
   if (s->storage == INT8) memcpy(out + l.codes, s->codes, s->count * sizeof *s->codes);
