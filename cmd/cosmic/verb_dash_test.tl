@@ -48,6 +48,8 @@ local no_dash_word <const>: {string:string} = {
   ["todos index"] = "a SQLite database, written in place",
   ["cache trim compiles"] = "a SQLite database, changed in place",
   ["cache trim verdicts"] = "SQLite databases, changed in place",
+  ["git add"] = "paths of the repository, staged",
+  ["git diff"] = "paths of the repository, compared",
   ["archive create"] = "the archive's kind is read from its name, and its paths are packed as a tree",
 }
 

@@ -38,7 +38,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "clone, commit, push and open a pull request, with no git installed",
+  about = "clone, commit, push and open a pull request",
   usage = "<command> ...",
   examples = {
     { line = "clone https://github.com/owner/name", about = "copy a repository" },
