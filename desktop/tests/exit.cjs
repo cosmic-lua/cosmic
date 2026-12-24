@@ -23,7 +23,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  // Joined.
  await p.evaluate(u=>{location.hash=u},new URL(address()).hash);await p.waitForTimeout(1200);await join.click();await p.waitForFunction(()=>/This tab is cosmic/.test(document.body.innerText),null,{timeout:40000});console.log(await t.who());assert(await nowhere());
  await p.evaluate(u=>{location.hash=u},new URL(address()).hash);await p.waitForTimeout(500);assert.match(await said(),/already/);
- for(const w=p.locator('.window:not(:has(.term)) .close');await w.count();)await w.first().click();
+ for(const w=p.locator('.window:not(:has(.term)) .close');await w.count();)await w.first().evaluate(b=>b.click());
  // No exit node: the browser refuses the site to the page. With one it is read, in a program and in a window.
  const site='https://example.com/one';
  assert.match(await t.run('cosmic fetch '+site),/did not reach it/);

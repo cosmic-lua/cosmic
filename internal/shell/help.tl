@@ -1,0 +1,78 @@
+--- What `help` prints: the shell's commands in groups.
+
+local Applets = require("internal.shell.applets")
+local Array = require("cosmic.array")
+local Commands = require("internal.shell.command")
+local type Shells = require("internal.shell.shell")
+
+local record Help
+end
+
+local GROUPS <const>: {{string}} = {
+  { "Files", "ls", "cp", "mv", "rm", "mkdir", "rmdir", "touch", "ln", "chmod", "chown", "chgrp", "stat", "du", "tree", "find", "mktemp", "install", "truncate", "basename", "dirname", "realpath", "readlink", "file", "cmp", "diff", "patch", "dd", "split", "mkfifo", "unlink" },
+  { "Text", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "sed", "awk", "sort", "uniq", "cut", "tr", "wc", "tee", "paste", "join", "comm", "nl", "fold", "expand", "unexpand", "column", "tac", "rev", "shuf", "seq", "yes", "strings", "od", "hexdump", "xxd", "base64", "base32" },
+  { "Archives and digests", "tar", "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat", "xz", "unxz", "xzcat", "zip", "unzip", "cksum", "md5sum", "sha1sum", "sha256sum", "sha512sum", "sha3sum" },
+  { "Running", "xargs", "env", "timeout", "watch", "sleep", "usleep", "nohup", "sh", "expr", "printenv", "date", "cal", "wget" },
+  { "The machine", "uname", "hostname", "whoami", "id", "groups", "arch", "nproc", "uptime", "free", "ps", "tty", "sync", "clear", "reset", "help" },
+}
+
+--- `help`: every command, or how to use one.
+function Help.run(shell: Shells.Shell, command: Commands.Command): integer
+  local name = command.args[1]
+  local short = command.host:get("COSMIC_SHELL_HELP")
+  if name == nil and short ~= nil and short ~= "" then
+    command.out:write(short)
+    return 0
+  end
+  if name == nil or name == "all" then
+    local width = math.min(command:columns() or 80, 100)
+    local function list(title: string, names: {string})
+      if #names == 0 then return end
+      command.out:write(title .. "\n")
+      local line = " "
+      for _, one in ipairs(names) do
+        if #line + #one + 1 > width - 2 then
+          command.out:write(line .. "\n")
+          line = " "
+        end
+        line = line .. " " .. one
+      end
+      command.out:write(line .. "\n\n")
+    end
+    for _, group in ipairs(GROUPS) do
+      local names: mut {string} = {}
+      for _, one in ipairs(Commands.after(group, 1)) do
+        if Applets.table[one] ~= nil then names[#names + 1] = one end
+      end
+      list(Array.at(group, 1), names)
+    end
+    local own: mut {string} = {}
+    for one in pairs(shell.builtins) do
+      own[#own + 1] = one
+    end
+    table.sort(own)
+    list("The shell itself", own)
+    local page = command.host:get("COSMIC_SHELL_PAGE")
+    if page ~= nil and page ~= "" then
+      local names: mut {string} = {}
+      for one in page:gmatch("%S+") do
+        names[#names + 1] = one
+      end
+      list("This desktop", names)
+    end
+    command.out:write("`help COMMAND` says how to use one, `cosmic help` what cosmic does, and `cosmic docs` finds its library.\n")
+    return 0
+  end
+  local applet = Applets.find(name)
+  if applet ~= nil then
+    command.out:write("usage: " .. name .. " " .. applet.usage .. "\n" .. name .. ": " .. applet.about .. "\n")
+    return 0
+  end
+  if shell.builtins[name] ~= nil then
+    command.out:write(name .. " is a command of the shell itself: `cosmic help sh` describes the language\n")
+    return 0
+  end
+  command:stop("no command `" .. name .. "`; `help` alone lists them")
+end
+
+return Help

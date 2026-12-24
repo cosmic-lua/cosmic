@@ -8,6 +8,7 @@ import {SAMPLES} from './samples.js';
 import {Hints, MOTD} from './hints.js';
 import {SCENES} from './scenes.js';
 import {sky} from './stars.js';
+import {dropping, raster} from './drop.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -149,11 +150,11 @@ const tab = {
   busy, write: (path, bytes) => kernel.write(path, bytes), remove: path => kernel.remove(path),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
-    browse((await tab.files()).some(file => file.path === path) ? 'tab:/' + encodeURIComponent(path) : what);
+    if ((await tab.files()).some(file => file.path === path)) await view(path); else browse(what);
   },
   /** Whether messages may come to the terminals; `on` sets it. */
   async messages(on) { if (on !== undefined) { hints.seen[on ? 'delete' : 'add']('mute'); await told(); } return !hints.seen.has('mute'); },
-  edit: path => edit(path), window: name => open(name),
+  install: () => install(), edit: path => edit(path), window: name => open(name),
 };
 
 // The command line, which programs in the terminal run: one module for all of them.
@@ -256,7 +257,11 @@ function start(key) {
   }).finally(() => { started = () => {}; failed = null; });
 }
 let changing = false;
-function busy() { for (const {words} of kernel.live) throw new Error(`\`cosmic ${words[0] ?? ''}\` runs in another terminal: end it first`); }
+function busy() {
+  for (const {words, shell} of kernel.live) if (!shell) throw new Error(`\`cosmic ${words[0] ?? ''}\` runs in another terminal: end it first`);
+  // The terminal that asks is one that is not at its prompt.
+  if ([...windows.values()].filter(w => w.terminal && !w.terminal.idle).length > 1) throw new Error('something runs in another terminal: end it first');
+}
 /** Does `work`, a change of the lock, alone. */
 async function change(work) {
   if (changing) throw new Error('another terminal changes the lock');
@@ -335,6 +340,8 @@ async function desktop(key) {
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
+  // After the command line has loaded, so that nothing is loaded twice.
+  loading().then(kept).catch(error => note(error.message));
 }
 /** Asks whether to join the tailnet that a link brought a key for: whoever made the link may be anyone. */
 async function invite() {
@@ -370,6 +377,28 @@ $('over').onclick = () => {
   $('over').dataset.sure = 'yes'; $('over').textContent = 'Erase the keys and files?';
 };
 
+// --- as an app --------------------------------------------------------------------------------
+/** The browser's offer to install the page, where it makes one. */
+let offer = null;
+addEventListener('beforeinstallprompt', event => { event.preventDefault(); offer = event; });
+addEventListener('appinstalled', () => { offer = null; });
+const alone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+async function install() {
+  if (alone()) return 'This is the app already.';
+  if (!offer) return 'Your browser does this from its own menu: "Install" in Chrome and Edge, "Add to Dock" or "Add to Home Screen" in Safari.';
+  const asked = offer; offer = null;
+  await asked.prompt();
+  return (await asked.userChoice).outcome === 'accepted' ? 'It has a window of its own now, with the same files, and starts with no network.' : 'It stays in this tab.';
+}
+/** Keeps this version for a start with no network: see sw.js. Only a published page has versions, in folders. */
+async function kept() {
+  if (!navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url)) return;
+  const registered = await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), {updateViaCache: 'none'});
+  // Asked for on each start, so that one that is to end does so then.
+  registered.update().catch(() => {});
+  (await navigator.serviceWorker.ready).active.postMessage('keep');
+}
+
 // --- what a reload brings back -----------------------------------------------------------------
 /** The windows as they stand, from the back to the front, with what their terminals show. */
 function shape() {
@@ -402,6 +431,7 @@ function placedAs(w, {at, wide}) {
 function again(one) {
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
+  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].find(({node}) => node.classList.contains('front')); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top && top !== w) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else return null;
   return placedAs(windows.get(one.key), one);
@@ -464,7 +494,7 @@ addEventListener('keydown', event => {
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (!leaving && (kernel.live.size || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
+  if (!leaving && ([...kernel.live].some(program => !program.shell) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
 const apps = {machines, files, log, guide, terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
@@ -508,10 +538,38 @@ function files() {
     const files = await tab.files();
     table(w.body, files.map(f => [f.path, `${f.size.toLocaleString()} bytes`, false,
       ...(/^text|json|javascript/.test(f.type) ? [['Edit', () => edit(f.path)]] : []),
-      ['View', () => browse('tab:/' + encodeURIComponent(f.path))]]), 'No files yet. The Guide has programs that make some, or type: echo Hello > hello.txt');
+      ['View', () => view(f.path)]]), 'No files yet. The Guide has programs that make some, or type: echo Hello > hello.txt');
   };
   w.draw();
 }
+/** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
+ *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
+async function view(path) {
+  const {body, type: kind} = await cosmic('read', {path}), bytes = from64(body), type = raster(bytes) ?? (/^image\/svg/.test(kind) ? 'image/svg+xml' : null);
+  if (type) {
+    const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${body}`});
+    const good = await image.decode().then(() => true, () => false);
+    const desk = $('desk'), most = Math.min(1, desk.clientWidth * .55 / image.naturalWidth, desk.clientHeight * .6 / image.naturalHeight);
+    const w = show('picture ' + path, good ? `${path}  ${image.naturalWidth} × ${image.naturalHeight}` : path, Math.max(280, image.naturalWidth * most + 2), Math.max(160, image.naturalHeight * most + 39));
+    w.body.replaceChildren(good ? image : el('p', 'This picture is damaged, or too large to show.', {className: 'empty'}));
+    return;
+  }
+  const text = /^text|json|javascript|xml/.test(kind) || !bytes.subarray(0, 4096).includes(0);
+  if (/html/.test(kind) || !text) return browse('tab:/' + encodeURIComponent(path));
+  const w = show('text ' + path, path, 640, 520);
+  if (!/\.md$/i.test(path)) return w.body.replaceChildren(el('pre', decoder.decode(bytes), {className: 'text', tabIndex: 0}));
+  const page = el('div', null, {className: 'page'});
+  page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
+  page.onclick = event => {
+    const to = event.target.closest('a')?.getAttribute('href');
+    if (to == null) return;
+    event.preventDefault();
+    if (/^https?:/.test(to)) browseOut(to); else if (!/^(\w+:|#)/.test(to)) tab.open(decodeURIComponent(to.replace(/#.*/, ''))).catch(error => note(error.message));
+  };
+  w.body.replaceChildren(page);
+}
+/** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
+async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'null'); else open_out(to); }
 async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
@@ -529,21 +587,18 @@ function shellWindow(another = false, was) {
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
   const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480);
   const terminal = w.terminal = new Terminal(w.body, {close: () => w.node.querySelector('.close').click()}), shell = new Shell(terminal, kernel, tab);
-  terminal.words = async before => {
-    const names = (await tab.files().catch(() => [])).map(file => file.path);
-    return before === '' ? COMMANDS : before === 'cosmic' ? [...VERBS, ...names] : before === 'tailscale' ? ['up', 'down', 'status', 'ping', 'serve', 'logout'] : before === 'key' ? ['openrouter'] : names;
-  };
+  terminal.shell = shell;
   const name = w.name = terminals === 1 ? 'Terminal' : `Terminal ${terminals}`;
   terminal.named = running => w.title(running ? `${name}: ${running}` : name);
   terminal.ran = ran;
   if (w.key === 'terminal 1') {
     // The one that is always there: its shell may end, and another begins in it.
     w.node.querySelector('.close').remove(); w.main = true;
-    terminal.close = () => { shell.interrupt(); terminal.clear(); terminal.print(SCENE.motd, 'hello'); };
   }
-  w.gone = () => shell.interrupt();
   if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(SCENE.motd, 'hello');
-  terminal.start(shell); terminal.input.focus();
+  w.gone = () => shell.stop();
+  shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(SCENE.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
+  terminal.input.focus();
   return w;
 }
 let hints = new Hints(new Set());
@@ -551,7 +606,7 @@ const told = () => tab.secret('seen', [...hints.seen].join(' '));
 const names = async () => new Set((await tab.files()).map(file => file.path));
 async function ran(line, terminal) {
   const before = hints.seen.size, words = hints.after(line.trim(), {files: await names()});
-  if (words) terminal.print(words, 'hint');
+  if (words) terminal.say(words, 'hint');
   if (hints.seen.size > before) await told();
 }
 for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { hints.touched = Date.now(); }, true);
@@ -562,13 +617,11 @@ async function wall() {
   if (document.hidden || waiting || !all.length || !free(all[0]) || !hints.due()) return;
   const {openrouter} = await cosmic('hello'), files = await names();
   if (!free(all[0]) || !hints.due()) return;
-  const words = hints.message({router: openrouter, up, files, locked: !!keep.lock});
+  const words = hints.message({router: openrouter, up, files, locked: !!keep.lock, offered: !!offer});
   if (!words) return;
   for (const w of all) if (free(w)) w.terminal.say(words, 'hint');
   await told();
 }
-const COMMANDS = ['cosmic', 'guide', 'help', 'ls', 'cat', 'rm', 'mv', 'echo', 'clear', 'open', 'edit', 'machines', 'files', 'log', 'mesg', 'terminal', 'repl', 'exit'];
-const VERBS = ['agent', 'check', 'docs', 'erase', 'fetch', 'fix', 'help', 'key', 'lock', 'repl', 'sql', 'tailscale', 'unlock'];
 /** Types `line` in a terminal where nothing runs, and enters it. */
 function type(line) {
   const idle = [...windows.values()].filter(w => w.terminal?.idle).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
@@ -616,7 +669,7 @@ function log() {
  *  site whose page asks), `page` (it is to be shown). */
 async function read(url, {method, headers, body, from, page, at} = {}) {
   const to = new URL(url);
-  if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return /\.md$/.test(to.pathname) ? {status: 200, type: 'text/markdown', bytes: encoder.encode(await rendered(decoder.decode(from64(got.body)))), url} : {status: 200, type: got.type, bytes: from64(got.body), url}; }
+  if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
   const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, at, body: body == null ? undefined : to64(body)});
   // The node and the browser must read the address as the same site, or one could pass for another.
@@ -759,6 +812,12 @@ async function land() {
   await desktop();
 }
 land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), true));
+
+dropping({
+  ready: () => Boolean(hints) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
+  terminal: node => [...windows.values()].find(w => w.terminal && w.node.contains(node))?.terminal,
+  files: () => open('files'), refused: text => { note(text); open('log'); },
+});
 
 // A test drives the page through this, on the loopback alone.
 if (LOCAL) self.tab = {cosmic, browse, open, kernel, front: () => shellWindow().terminal};

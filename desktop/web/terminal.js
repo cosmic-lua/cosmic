@@ -1,10 +1,12 @@
 // A terminal window: what was printed, then the line being typed. Programs print to it and read the line.
-const PRINTED_MOST = 400_000, encoder = new TextEncoder();
+import {from64} from './kernel.js';
+import {raster} from './drop.js';
+const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
 const el = (name, className) => Object.assign(document.createElement(name), {className});
 
 export class Terminal {
   constructor(body, {close}) {
-    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, queue: [], colors: [], program: null, asking: null});
+    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false});
     this.input.setAttribute('autocorrect', 'off');
@@ -25,13 +27,61 @@ export class Terminal {
   /** Shows `bytes`, or text, in the color `kind` says. */
   print(data, kind = '') {
     const decoder = this.decoders[kind] ??= new TextDecoder();
-    const text = (typeof data === 'string' ? data : decoder.decode(data, {stream: true})).replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
+    const all = (this.held[kind] ?? '') + (typeof data === 'string' ? data : decoder.decode(data, {stream: true}));
+    // A picture's escape may come in parts: what has begun waits for its end.
+    const begun = /\x1b(_[^\x1b]*\x1b?|\]\d{0,3}(;[^\x07\n]{0,8})?)?$/.exec(all)?.index ?? all.length;
+    this.held[kind] = all.length - begun > 65536 ? '' : all.slice(begun);
+    for (const [i, part] of all.slice(0, begun).split(/\x1b_([^\x1b]*)\x1b\\/).entries()) if (i % 2) this.picture(part, kind); else this.plain(part, kind);
+    this.down();
+  }
+  plain(text, kind) {
+    // The shell marks its prompt: `A` before it with the status of the last line, `B` after it.
+    for (let mark; (mark = /\x1b\]133;([AB]);?(\d*)\x07|\x1b\[H\x1b\[2J/.exec(text));) {
+      this.show_text(text.slice(0, mark.index), kind);
+      text = text.slice(mark.index + mark[0].length);
+      if (!mark[1]) this.clear(); else if (mark[1] === 'A') this.rest(Number(mark[2])); else this.ready();
+    }
+    this.show_text(text, kind);
+  }
+  show_text(part, kind) {
+    const text = part.replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
     if (!text) return;
     // A line with no end is the prompt of what comes next.
     const cut = text.lastIndexOf('\n') + 1;
     if (cut) { this.put(this.tail + text.slice(0, cut), kind); this.tail = text.slice(cut); } else this.tail += text;
     this.prompt.textContent = this.tail.replace(/\x1b\[[\d;]*m/g, ''); this.prompt.className = kind;
-    this.down();
+  }
+  /** Takes one escape of the kitty graphics protocol: a PNG in base64, in parts, to be shown `c` columns wide or `r` rows
+   *  high. That is what `cosmic image` prints; nothing else of the protocol is known here. */
+  picture(part, kind) {
+    // The protocol's own limit is 4096. A search with two ways to read a long part would take the square of its length.
+    if (part[0] !== 'G' || part.length > 65536) return;
+    const cut = part.indexOf(';'), list = part.slice(1, cut < 0 ? undefined : cut), data = cut < 0 ? '' : part.slice(cut + 1);
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return;
+    const keys = Object.fromEntries(list.split(',').map(one => one.split('=')));
+    if (keys.a === 'T') this.drawing = keys.f === '100' && (keys.t ?? 'd') === 'd' ? {keys, data: [], size: 0} : null;
+    const {drawing} = this;
+    if (!drawing) return;
+    drawing.data.push(data); drawing.size += data.length;
+    if (drawing.size > PICTURE_MOST) { this.drawing = null; return; }
+    if (keys.m === '1') return;
+    this.drawing = null;
+    const text = drawing.data.join('');
+    let head;
+    try { head = from64(text.slice(0, 32)); } catch { return; }
+    if (raster(head) !== 'image/png' || head.length < 24) return;
+    const view = new DataView(head.buffer, head.byteOffset), width = view.getUint32(16), height = view.getUint32(20), {c, r} = drawing.keys;
+    if (width * height > PIXELS_MOST) return;
+    const image = Object.assign(el('img'), {width, height, alt: 'a picture', src: 'data:image/png;base64,' + text});
+    if (/^\d{1,4}$/.test(c)) image.style.width = c + 'ch'; else if (/^\d{1,4}$/.test(r)) { image.style.height = r * 1.4 + 'em'; image.style.width = 'auto'; }
+    if (this.tail) this.put(this.tail, kind);
+    this.tail = ''; this.prompt.textContent = '';
+    this.add(image, 100 + text.length / 100 + width * height / 1000);
+  }
+  /** Adds `node` to what was printed, and drops the oldest where that is too much: `cost` is in characters, or what a picture weighs as them. */
+  add(node, cost) {
+    node.cost = cost; this.out.append(node);
+    for (this.size += cost; this.size > PRINTED_MOST && this.out.childNodes.length > 1;) { this.size -= this.out.firstChild.cost ?? 0; this.out.firstChild.remove(); }
   }
   /** Puts `text` before the line being typed, in the colors its own escapes ask for. */
   put(text, kind) {
@@ -39,9 +89,8 @@ export class Terminal {
       if (i % 2) { this.colored(part); continue; }
       if (!part) continue;
       const node = el('span', [kind, ...this.colors].join(' ') + (/[█▀▄]{4}/.test(part) ? ' dense' : ''));
-      node.textContent = part; this.out.append(node);
+      node.textContent = part; this.add(node, part.length);
     }
-    for (this.size += text.length; this.size > PRINTED_MOST && this.out.childNodes.length > 1;) { this.size -= this.out.firstChild.textContent.length; this.out.firstChild.remove(); }
   }
   /** Prints what the tab has to say while a line is being typed. */
   say(text, kind) { const tail = this.idle ? this.tail : ''; if (this.idle) this.tail = ''; this.print(text, kind); if (tail) this.print(tail); }
@@ -65,20 +114,44 @@ export class Terminal {
     return {text, past: this.past.slice(-200).map(line => line.replace(/(--auth-key[= ]+)\S+/g, '$1…'))};
   }
   back({text, past}) {
-    for (const [name, part] of text) { this.out.append(Object.assign(el('span', String(name)), {textContent: part})); this.size += part.length; }
+    for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
     this.past = past.map(String); this.at = this.past.length; this.down();
   }
+  /** The shell is to prompt, after a line that ended with `status`. */
+  rest(status) {
+    this.colors = []; this.drawing = null; this.named?.('');
+    if (this.tail) this.show_text('\n', '');
+    const line = this.ran_line;
+    this.ran_line = null;
+    if (line != null && status === 0) this.ran?.(line, this)?.catch?.(() => {});
+  }
+  /** The shell waits for a line. */
+  ready() { this.idle = true; this.shell.prompted = true; this.next(); }
+  /** How wide a character is, in pixels. */
+  wide() { const probe = el('span', ''); probe.textContent = '0'.repeat(50); this.out.append(probe); const wide = probe.getBoundingClientRect().width / 50; probe.remove(); return wide || 8; }
   link(url) {
     if (!/^https?:\/\//.test(url)) return;
     this.put(this.tail, ''); this.tail = ''; this.prompt.textContent = '';
     this.out.append(Object.assign(el('a'), {href: url, textContent: url, target: '_blank', rel: 'noopener noreferrer'}));
     this.down();
   }
+  /** Puts the names of `files` in the line being typed, written as a shell reads them. */
+  name(files) {
+    const {input} = this, at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
+    const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/^-/, './-').replace(/[^\w.\/@%+=:,\u0080-\uffff-]|\s/g, '\\$&')).join(' ') + ' ';
+    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus();
+  }
+  /** How many columns and rows show: a letter of the font is 0.6 of its size wide. */
+  cells() {
+    const {clientWidth, clientHeight} = this.node, size = parseFloat(getComputedStyle(this.node).fontSize);
+    return {columns: Math.max(1, Math.floor((clientWidth - 32) / (size * .6))), rows: Math.max(1, Math.floor((clientHeight - 29) / (size * 1.4)))};
+  }
   down() { this.node.scrollTop = this.node.scrollHeight; }
   clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; }
 
   /** Reads one line, asked for by `question`; `hidden` shows none of it. */
   ask(question, hidden = false) {
+    this.held = {};
     this.print(question);
     return new Promise(done => { this.asking = {done, hidden}; this.input.type = hidden ? 'password' : 'text'; this.input.focus(); this.next(); });
   }
@@ -92,19 +165,8 @@ export class Terminal {
     if (this.asking) { const {done} = this.asking; this.asking = null; this.input.type = 'text'; return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
     this.at = this.past.length;
-    if (this.program) return this.program.input(encoder.encode(line + '\n'));
-    this.idle = false;
-    this.shell(line);
-  }
-  /** Runs `shell` for each line, with a prompt between them. */
-  async start(shell) {
-    const ready = () => { this.colors = []; this.named?.(''); if (this.tail) this.print('\n'); this.print('$ '); this.idle = true; this.next(); };
-    this.runs = shell;
-    this.shell = async line => {
-      try { if (await shell.run(line) === 0) { this.colors = []; if (this.tail) this.print('\n'); await this.ran?.(line, this).catch(() => {}); } } catch (error) { this.print(error.message + '\n', 'bad'); }
-      ready();
-    };
-    ready();
+    if (this.idle) { this.idle = false; this.ran_line = line; }
+    this.program?.input(encoder.encode(line + '\n'));
   }
   key(event) {
     const {input} = this, take = () => event.preventDefault();
@@ -117,7 +179,7 @@ export class Terminal {
       take();
       this.put(`${this.tail}${input.type === 'password' ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
       if (this.asking) { this.asking = null; input.type = 'text'; }
-      if (this.idle) this.print('$ '); else this.runs.interrupt();
+      this.idle = false; this.ran_line = null; this.shell.interrupt();
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); if (this.program) this.program.end(); else if (this.idle) { this.close(); if (this.idle && this.node.isConnected) this.print('$ '); } }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
@@ -128,13 +190,12 @@ export class Terminal {
   show(at) { this.input.value = this.past[at] ?? ''; this.input.setSelectionRange(this.input.value.length, this.input.value.length); }
   /** Finishes the word before the end of the line: a command, or a file. */
   async complete() {
-    const line = this.input.value, word = /[^\s|<>;&]*$/.exec(line)[0], first = /(^|[|;&]\s*)$/.test(line.slice(0, line.length - word.length));
-    const before = line.slice(0, line.length - word.length).trimEnd().split(/\s+/).at(-1);
-    const all = (await this.words(first ? '' : before)).filter(one => one.startsWith(word));
-    if (!all.length || this.input.value !== line) return;
+    const line = this.input.value, got = await this.shell.complete(line);
+    if (!got?.words.length || this.input.value !== line) return;
+    const {from, words: all} = got, word = line.slice(from);
     let same = all[0];
     for (const one of all) while (!one.startsWith(same)) same = same.slice(0, -1);
-    if (same.length > word.length) this.input.value = line.slice(0, line.length - word.length) + same + (all.length === 1 ? ' ' : '');
+    if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !same.endsWith('/') ? ' ' : '');
     else if (all.length > 1) { this.put(`${this.tail}${line}\n${all.join('  ')}\n`, ''); this.down(); }
   }
 }
