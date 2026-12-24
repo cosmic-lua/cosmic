@@ -8,7 +8,7 @@ The Linux lane runs the test suite on a checked core (ReleaseSafe, full
 undefined-behavior checking, Lua's own assertions), the static analyzer, and
 a walk of every allocation-failure path. None of them sees a read past a
 block or of a freed one. The core's C reads bytes from the network and from
-files, and so do c-ares, AWS-LC and SQLite.
+files, and so do AWS-LC and SQLite.
 
 Zig's compiler can put AddressSanitizer's checks in C, but zig ships no
 runtime for them.

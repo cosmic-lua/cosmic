@@ -80,14 +80,14 @@ pub fn flagged(b: *std.Build, mod: *std.Build.Module, more: []const []const u8) 
     mod.pic = null;
 }
 
-/// The archives this core links: those of every core, but for the DNS
-/// resolver, TLS and the Linux cores' allocator.
+/// The archives this core links: those of every core, but for TLS
+/// and the Linux cores' allocator.
 pub fn vendored(b: *std.Build, trees: []const u8) []const std.Build.LazyPath {
     const release = vendor_libs.release_configuration;
-    const all = vendor_libs.vendorLibraries(b, target, release, b.resolveTargetQuery(target.query), vendor_libs.sourcesOf(b, trees));
+    const all = vendor_libs.vendorLibraries(b, release, b.resolveTargetQuery(target.query), vendor_libs.sourcesOf(b, trees));
     var kept: std.ArrayList(std.Build.LazyPath) = .empty;
     for (all, vendor_libs.vendor_library_names) |library, name| {
-        if (leaves(&.{ "cares", "aws-lc-ssl", "aws-lc-asm", "mimalloc" }, name)) continue;
+        if (leaves(&.{ "aws-lc-ssl", "aws-lc-asm", "mimalloc" }, name)) continue;
         // WASI has no memory that two processes share, so no write-ahead log.
         flagged(b, library.root_module, if (std.mem.startsWith(u8, name, "sqlite"))
             &.{"-DSQLITE_OMIT_WAL=1"}

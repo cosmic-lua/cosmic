@@ -40,7 +40,7 @@ local function test_the_verb_prints_the_binary_s_own_rows(tmp: string)
   for _, component in ipairs(decoded.components) do
     names[component.name] = true
   end
-  assert(names["lua"] == true and names["cares"] == true and names["musl"] == true, "the document names the components")
+  assert(names["lua"] == true and names["zstd"] == true and names["musl"] == true, "the document names the components")
   local printed = invoke.run({ "bom", "cyclonedx" }, { cwd = tmp })
   assert(printed.code == 0 and printed.stdout == assert(Fs.read(path)), printed.stderr)
   local named = invoke.run({ "bom", "list" }, { cwd = tmp })
