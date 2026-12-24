@@ -135,30 +135,12 @@ end
 -- the row and nothing per cell. It holds each cell as two slots, the
 -- cell's kind then its value (`false` for NULL, which a table cannot
 -- hold as nil). A text row is one whose every cell is text. Only the
--- accessors below look inside. A stored row has the accessors of
--- [`Sqlite.Row`] but is not declared to implement it: the release that
--- compiles this module takes no interface beside an array part, so
--- [`row_mt`] is typed as a [`Sqlite.Row`]'s metatable. Nothing checks that
--- [`Stored`] has each of a row's methods.
--- TODO: once ci/cosmic-driver.pin names a release whose grammar takes an array part beside an interface
--- (`record Stored is {any}, Row`), list [`Sqlite.Row`] on [`Stored`] and type [`row_mt`] by it.
-local record Stored is {any}
-  count: function(Stored): integer
-  kind: function(Stored, integer): Kind
-  null: function(Stored, integer): boolean
-  integer: function(Stored, integer): integer
-  number: function(Stored, integer): number
-  text: function(Stored, integer): string
-  blob: function(Stored, integer): string
-  bytes: function(Stored, integer): string
-  as_text: function(Stored, integer): string?
-  texts: function(Stored): {string}
-  as_texts: function(Stored): {string}
-  value: function(Stored, integer): raw_sqlite.Value
+-- accessors below look inside.
+local record Stored is {any}, Row
 end
 
 --- The metatable of every row the core makes.
-local row_mt <const>: metatable<Row> = { __index = Stored }
+local row_mt <const>: metatable<Stored> = { __index = Stored }
 
 --- What a cell of kind `kind` is called in a failure.
 local function described(kind: Kind): string

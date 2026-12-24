@@ -498,9 +498,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 end
 
---- `cosmic fetch <url> [options]`: returns the exit code.
---- @param argv the command line, `fetch` at slot 1
---- @param io where the body and complaints go; the process's own when nil
+--- `cosmic fetch <url> [options]`: returns the exit code. `argv` is the
+--- command line, `fetch` at slot 1. `io` is where the body and complaints
+--- go; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("fetch", Verb, argv, function(read: verb_spec.Read): integer

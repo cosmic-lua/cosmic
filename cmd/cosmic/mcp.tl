@@ -259,9 +259,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return if tool_error then bare.failed else bare.ok end
 end
 
---- `cosmic mcp <action> ...`: returns the exit code, as [`run_read`] says.
---- @param argv the command line, `mcp` at slot 1
---- @param io where text is written and the environment read; the process's own when nil
+--- `cosmic mcp <action> ...`: returns the exit code, as [`run_read`] says. `argv` is
+--- the command line, `mcp` at slot 1. `io` is where text is written and the environment
+--- read; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("mcp", Verb, argv, function(read: verb_spec.Read): integer

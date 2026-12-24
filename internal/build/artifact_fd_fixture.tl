@@ -18,27 +18,20 @@ local record artifact_fd_fixture
 end
 
 --- The program a relaunch starts again.
---- @param relaunch the relaunch
---- @return its program
 function artifact_fd_fixture.program_of(relaunch: Proc.Relaunch): string
   local program = assert(relaunch.argv[1], "a relaunch names its program")
   return program
 end
 
 --- The descriptor a relaunch hands its child in `slot`.
---- @param relaunch the relaunch
---- @param slot the descriptor's number in the child
---- @return the descriptor here
 function artifact_fd_fixture.fd_of(relaunch: Proc.Relaunch, slot: integer): integer
   local fd = assert(relaunch.fds[slot], "a relaunch hands a descriptor in slot " .. tostring(slot))
   return fd
 end
 
 --- The slot a relaunch's environment names in `name`
---- (COSMIC_PORTABLE_ARTIFACT_FD, COSMIC_PORTABLE_CORE_FD).
---- @param relaunch the relaunch
---- @param name the variable
---- @return the descriptor's number in the child
+--- (COSMIC_PORTABLE_ARTIFACT_FD, COSMIC_PORTABLE_CORE_FD). Returns the
+--- descriptor's number in the child.
 function artifact_fd_fixture.slot_of(relaunch: Proc.Relaunch, name: string): integer
   local slot = assert(math.tointeger(tonumber(relaunch.env[name])), "a relaunch names a slot in " .. name)
   return slot
@@ -133,9 +126,9 @@ end
 --- file it opened is judged. The link flips, in another process,
 --- between a plain file and /proc/self/fd/<the artifact>, while the
 --- child calls through it; both ends are met, and the artifact -- a copy
---- the test made -- keeps its bytes and mode.
---- @param tmp the test's temporary directory
---- @param policy the policy the calling child runs under, nil for none
+--- the test made -- keeps its bytes and mode. `tmp` is the test's
+--- temporary directory. `policy` is the policy the calling child runs
+--- under, nil for none.
 function artifact_fd_fixture.swapped_link_changes_nothing(tmp: string, policy?: Sandbox.Policy)
   local relaunch = Test.relaunch()
   local slot = artifact_fd_fixture.slot_of(relaunch, "COSMIC_PORTABLE_ARTIFACT_FD")

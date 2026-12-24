@@ -512,10 +512,8 @@ end
 
 --- A [`Web.app`] that is in development mode when the environment says
 --- so, else the plain app: see the module. Raises as [`Web.app`] does,
---- and for an `opts` value out of range.
---- @param spec Types.AppSpec What the app is made of
---- @param opts Options | nil Whether development mode is on, and where `static` is
---- @return Types.App The app
+--- and for an `opts` value out of range. `opts` is whether development mode is on,
+--- and where `static` is.
 function Dev.app(spec: Types.AppSpec, opts?: Dev.Options): Types.App
   checked_options(opts, 3)
   if not is_enabled(opts) then return App.new(spec) end
@@ -547,9 +545,6 @@ end
 --- development mode, the program's own files otherwise. From disk, a
 --- program's own `cmd/<name>/static/` is laid over `static/` where
 --- `opts.static` is left out, as [`Assets.default`] lays it.
---- @param prefix string | nil Where the files are mounted
---- @param opts Options | nil Whether development mode is on, and where `static` is
---- @return Types.Route The route
 function Dev.static(prefix?: string, opts?: Dev.Options): Types.Route
   checked_options(opts, 3)
   local mount = prefix or "/static"
@@ -586,11 +581,9 @@ end
 --- standard streams and gets `COSMIC_WEB_DEV=1` and `COSMIC_WEB_BOOT=<n>`
 --- (1 for the first start) beside the supervisor's environment. A
 --- program that exits (a compile error exits at once) is left be until
---- the next change, not started again in a loop.
---- @param opts SuperviseOptions | nil What to run and watch
---- @return true | nil True when stopped; nil where the watched directories
----   cannot be read or the signals cannot be held
---- @return Failure Why not
+--- the next change, not started again in a loop. Returns true when
+--- stopped, or nil and why where the watched directories cannot be read
+--- or the signals cannot be held.
 function Dev.supervise(opts?: Dev.SuperviseOptions): (true) | (nil, Failure)
   local given: Dev.SuperviseOptions = opts or {}
   counted(given.interval_ns, "dev.supervise: interval_ns", 1)

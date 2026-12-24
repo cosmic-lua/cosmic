@@ -325,9 +325,8 @@ end
 --- `cosmic rand <subcommand> ...`: prints what it draws, and returns the
 --- exit code: 0 ok, 2 a command line it refuses, 5 a file it cannot read, a
 --- request it cannot meet, a standard output that took no write, or an entropy
---- source that failed.
---- @param argv the command line, `rand` at slot 1
---- @param io where text is read and written and bytes drawn; the process's own when nil
+--- source that failed. `argv` is the command line, `rand` at slot 1. `io` is where text
+--- is read and written and bytes drawn; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("rand", Verb, argv, function(read: verb_spec.Read): integer

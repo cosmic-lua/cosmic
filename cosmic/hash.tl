@@ -129,10 +129,8 @@ end
 --- The 20 raw bytes of the SHA-1 of some bytes, with the collision
 --- detection git uses (sha1dc): returns nil and a Failure when the bytes
 --- hold a block of a known SHA-1 near-collision attack (SHAttered and
---- its kind), which a plain SHA-1 would name the same as other bytes.
---- @param data string The bytes to hash
---- @param more string? Bytes hashed after `data`, as if joined to it: a header and its data are hashed with no copy of
----   the two
+--- its kind), which a plain SHA-1 would name the same as other bytes. `more`: bytes hashed after `data`, as if joined
+--- to it: a header and its data are hashed with no copy of the two.
 function Hash.sha1dc(data: string, more?: string): (string) | (nil, Failure)
   local digest, collision = raw.sha1dc(data, more)
   if collision then

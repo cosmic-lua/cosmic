@@ -460,9 +460,8 @@ end
 
 --- `cosmic time [subcommand] ...`: prints what it is asked and returns the
 --- exit code: 0 done, 1 an `add` with no result, 2 a command line or an input it
---- cannot read, 5 a failed write.
---- @param argv the command line, `time` at slot 1
---- @param io where the text is written and the clock read; the process's own when nil
+--- cannot read, 5 a failed write. `argv` is the command line, `time` at slot 1. `io`
+--- is where the text is written and the clock read; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("time", Verb, argv, function(read: verb_spec.Read): integer

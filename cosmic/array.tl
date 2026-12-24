@@ -18,9 +18,6 @@ end
 --- `#xs`, which is a bug in the caller (its bound was wrong), not a
 --- condition for it to handle: a function that must handle a missing index
 --- returns `xs[i]` itself, a `T?`, or its own `nil, why`.
---- @param xs {T} The array to read
---- @param i integer The position, 1 to `#xs`
---- @return T The element
 function Array.at<T>(xs: {T}, i: integer): T
   local element = xs[i]
   if element == nil then

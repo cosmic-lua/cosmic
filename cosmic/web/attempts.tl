@@ -354,9 +354,8 @@ end
 --- description for choosing the key. Make one per thing limited (login,
 --- one-time codes), when the app is built, and share it between requests.
 --- Raises, naming the option, for a limit, window or `max_keys` that is
---- not an integer of at least 1.
---- @param opts Attempts.Options How many failures, and for how long
---- @return Attempts.Limiter The limiter
+--- not an integer of at least 1. `opts` is how many failures, and for how
+--- long.
 function Attempts.limiter(opts: Attempts.Options): Attempts.Limiter
   local made: Tracked = {
     limit = positive(opts.limit, "limit"),
@@ -378,8 +377,6 @@ end
 --- raise `max_keys` past what one can send in a window. Raises, naming
 --- the option, for a window or `max_keys` that is not an integer of at
 --- least 1.
---- @param opts Attempts.TallyOptions The window, and how many keys
---- @return Attempts.Tally The tally
 function Attempts.tally(opts: Attempts.TallyOptions): Attempts.Tally
   local made: Counted = {
     window_ns = positive(opts.window_ns, "window_ns"),
@@ -397,8 +394,6 @@ end
 --- honors the app's `trusted_proxy`.
 ---
 ---     local wait_ns = login:wait_ns(Attempts.client_key(req))
---- @param req Types.Request The request
---- @return string The key
 function Attempts.client_key(req: Types.Request): string
   local client = req.client
   if client == nil then return "-" end
@@ -414,9 +409,7 @@ function Attempts.client_key(req: Types.Request): string
 end
 
 --- A `Retry-After` value for a wait of `wait_ns`: whole seconds, rounded
---- up, at least 1.
---- @param wait_ns integer The wait, in nanoseconds
---- @return string The header's value
+--- up, at least 1. Returns the header's value.
 function Attempts.retry_after(wait_ns: integer): string
   return tostring(math.max(1, Clock.ceil(wait_ns, Clock.seconds(1))))
 end
@@ -425,10 +418,8 @@ end
 --- `wait_ns`, as [`Attempts.Limiter.wait_ns`] returns it. A page that
 --- shows a form again instead sets the status and header on its own reply:
 --- `Web.html(page, { status = 429, headers = { ["Retry-After"] =
---- Attempts.retry_after(wait_ns) } })`.
---- @param wait_ns integer How long until another attempt is allowed
---- @param detail string | nil What to tell the client
---- @return Types.Response The reply
+--- Attempts.retry_after(wait_ns) } })`. `wait_ns` is how long until
+--- another attempt is allowed. `detail` is what to tell the client.
 function Attempts.too_many(wait_ns: integer, detail?: string): Types.Response
   local res = Response.problem(429, detail or "Too many failed attempts; try again later.")
   Response.set_header(res, "Retry-After", Attempts.retry_after(wait_ns))

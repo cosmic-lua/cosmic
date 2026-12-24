@@ -42,8 +42,6 @@ end
 
 --- A logger whose complaints carry `name`, as a program's own name.
 --- Raises when the name is empty: a complaint must say whose it is.
---- @param name string The program's name
---- @return Logger The logger
 function Log.new(name: string): Log.Logger
   if name == "" then
     error("log: the logger's name is empty", 2)

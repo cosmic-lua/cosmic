@@ -26,12 +26,10 @@ end
 --- should not happen since `m` holds only source that compiled earlier in
 --- the run, returns the parse failure rather than a made-up count.
 ---
---- The lines are those of the new checker's syntax tree over the text it read ([`internal.build.coverage.syntax_lines`]).
---- @param db Sqlite.Handle The working database ([`work.open`]'s `.db`)
---- @param m Module The module to compute lines for
---- @param hits Coverage.Hits Every line hit, by module import path
---- @return LineHits | nil Every executable line, hit (true) or not (false)
---- @return string Error message on a parse failure
+--- The lines are those of the new checker's syntax tree over the text it read
+--- ([`internal.build.coverage.syntax_lines`]). `db` is the working database ([`work.open`]'s `.db`). `hits` is every
+--- line hit, by module import path. Returns every executable line, hit (true) or not (false), or nil and what is
+--- wrong where the source does not parse.
 function coverage.lines_of(db: Sqlite.Handle, m: Module, hits: Coverage.Hits): coverage.LineHits?, string
   local executable, trouble = syntax_lines.executable_cached(db, m.source_hash, m.source, m.file)
   if executable == nil then

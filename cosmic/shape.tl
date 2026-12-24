@@ -252,11 +252,7 @@ local record Shape
   --- when it does not. The result's type is the spec's, which follows from
   --- how the spec was built. A spec whose value may
   --- be nil ([`optional`], `any`) does not compile here, since nil says the
-  --- value did not fit: call its `check`.
-  --- @param value any The decoded value
-  --- @param spec Spec<T> The shape it must have
-  --- @return T The value, typed
-  --- @return Failure What did not fit
+  --- value did not fit: call its `check`. `spec` is the shape it must have.
   into: function<T is Some>(value: any, spec: Spec<T>): (T) | (nil, Failure)
 
   --- The JSON `text` holds, checked against `spec` as `into` does. nil and
@@ -272,11 +268,6 @@ local record Shape
   ---     local server, err = decode_into(text, SERVER.spec)
   ---     -- server.port == 8080; with "port": "x", err.message is
   ---     -- '$.port: want integer, got string'
-  --- @param text string The JSON text
-  --- @param spec Spec<T> The shape it must have
-  --- @param opts Json.DecodeOptions What [`Json.decode`] takes
-  --- @return T The value, typed
-  --- @return Failure What was wrong with the text
   decode_into: function<T is Some>(text: string, spec: Spec<T>, opts?: Json.DecodeOptions): (T) | (nil, Failure)
 
   --- A list whose every element has shape `of`: a table whose every key
@@ -285,35 +276,27 @@ local record Shape
   --- elements has holes, which an array cannot hold, so `list(optional(x))` does not compile
   --- (`array_of_optional`) and fails at run time where an element is missing. [`sparse_list`] types it as `{integer: A}`.
   --- The result is marked a JSON array, so an empty one still encodes as `[]`.
-  --- @param of Spec<A> Each element's shape
-  --- @return Spec<{A}> The list's shape
   list: function<A>(of: Spec<A>): Spec<{A}>
 
   --- A list whose elements may be missing or [`Json.null`], returned as a map from each index that is there:
   --- `[1, null, 3]` against `sparse_list(Shape.optional(Shape.integer))` is `{[1] = 1, [3] = 3}`. The result is marked
   --- a JSON array of that length ([`Json.with_holes`]). `{integer: A}` is a map, so a read of an index is optional.
-  --- @param of Spec<A?> The shape of each element, an optional one
-  --- @return Spec<{integer: A}> The list's shape
   sparse_list: function<A>(of: Spec<A?>): Spec<{integer: A}>
 
   --- A table whose every key is a string and every value has shape `of`,
   --- the empty table included. The values are checked in no fixed order, and
-  --- the failure is that of the first key in byte order.
-  --- @param of Spec<A> Each value's shape
-  --- @return Spec<{string: A}> The map's shape
+  --- the failure is that of the first key in byte order. Returns the map's
+  --- shape.
   map: function<A>(of: Spec<A>): Spec<{string: A}>
 
   --- The shape `of`, which a missing value, or [`Json.null`], also
-  --- satisfies; either reads back as nil.
-  --- @param of Spec<A> The shape a present value must have
-  --- @return Spec<A?> The optional shape
+  --- satisfies; either reads back as nil. `of` is the shape a present
+  --- value must have.
   optional: function<A>(of: Spec<A>): Spec<A?>
 
   --- Exactly one of `values`, compared with `==`: the members of an
   --- enumeration, such as `Shape.one_of("debug", "info", "warn")`.
   --- Raises when given none.
-  --- @param ... string The values admitted
-  --- @return Spec<string> The enumeration's shape
   one_of: function(...: string): Spec<string>
 
   --- The check of the Teal record `name`, written by the build off the record's own declaration and returned with the
@@ -352,10 +335,6 @@ local record Shape
   --- not complete (through another name, with a computed name, in a chunk loaded
   --- by hand, or in a script run with `--standalone`, which has no build) raises
   --- here. Such a script runs as `cosmic script.tl`, which builds the tree around it.
-  --- @param name string The record, as a string literal
-  --- @param make function(mode: Mode): Spec<T> What the build wrote
-  --- @param node Node What the build read off the record
-  --- @return Typed<T> The spec and the record it checks
   record_of: function<T is Some>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
 
   --- What the generated code calls.

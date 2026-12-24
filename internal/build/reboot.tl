@@ -113,8 +113,7 @@ end
 --- because it is stale never changes what it can do. Every boot was of
 --- every core before there was a choice. A command that needs the cores a
 --- host-only tool lacks boots every one ([`reboot.every_core_into`]).
---- @param zig the program that runs zig: a tree's [`bin/zig`]
---- @param host_only whether the tool carries the host's core alone
+--- `zig` is the program that runs zig: a tree's [`bin/zig`].
 function reboot.boot_command(zig: string, host_only: boolean): {string}
   if host_only then
     return { zig, "build", "boot" }
@@ -390,7 +389,7 @@ end
 --- [`code_moved`] hashes) and is not as HEAD has it: nil where there is none, or no git
 --- checkout to tell by. That code is what a boot would check the tree with, so a refusal of it is taken for a fault of the
 --- change, which a boot of a minute or more would only say again. A merge not committed yet counts as a change too.
---- @param files paths from the root of the tree `handle` holds, staged and parsed
+--- `files`: paths from the root of the tree `handle` holds, staged and parsed.
 function reboot.edited_reader(handle: work.Handle, files: {string}): string?
   local CodeWalk = require("internal.build.code_walk")
   local requires = require("internal.build.code_hash").staged(handle.db).requires
@@ -419,10 +418,6 @@ end
 --- binary's database, else, for a binary from before the table that has
 --- none, those of the vendored trees under `root` (a project's tree has
 --- no vendor/, and then the tool carries none).
---- @param db Sqlite.Handle The running binary's database
---- @param root string The tree's root
---- @return {work.WebAsset} | nil The files
---- @return string Why not
 function reboot.web_assets(db: Sqlite.Handle, root: string): {work.WebAsset}?, string
   local web, trouble = work.web_assets_of(db)
   if web == nil then
@@ -789,10 +784,8 @@ end
 --- successor earlier: it returns the environment entries the successor
 --- is given, or nil and why the process is not to be replaced, which
 --- fails the check. A process that dies during the rebuild leaves
---- nothing behind.
---- @param argv the command line, re-entered after a rebuild
---- @param seen how a test has the check see the running tool ([`reboot.Seen`])
---- @param before_enter asked just before the exec
+--- nothing behind. `argv` is the command line, re-entered after a rebuild. `seen` is how a test has the check see
+--- the running tool ([`reboot.Seen`]).
 function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
                         before_enter?: function(): {string:string}?, string): integer?
   local directory, _ = build_paths.optional(root)
@@ -1163,8 +1156,8 @@ end
 --- the rebuild lock: where one does, it closes `handle`, says so once,
 --- and returns -1 (`read_on`), or -2 (`read_on_fresh`) for a tool as new
 --- as the tree but unsettled, the verb going on with its own code.
---- `seen` is [`reboot.Seen`].
---- @param argv the command line, re-entered after a rebuild
+--- `seen` is [`reboot.Seen`]. `argv` is the command line, re-entered after a
+--- rebuild.
 function reboot.guard(handle: work.Handle, root: string,
                       argv: {string}, reads?: boolean, seen?: reboot.Seen): integer?
   local state, state_trouble = state_of(handle, seen)
@@ -1292,7 +1285,7 @@ end
 --- is then held to it, and nil where no rebuild can put it right now: another run holds the checkout's rebuild lock or its
 --- working database, or the tool rebuilds nothing. A tool that is not known to be the checkout's leaves it unchecked
 --- ([`reboot.unchecked`]). It stages the checkout where a file moved, and rebuilds nothing: [`reboot.recheck`] does.
---- @param seen how a test has the check see the running tool ([`reboot.Seen`])
+--- `seen` is how a test has the check see the running tool ([`reboot.Seen`]).
 function reboot.outdated(home: string, seen?: reboot.Seen): string?
   local directory, _ = build_paths.optional(home)
   if directory == nil then return nil end
@@ -1416,12 +1409,12 @@ end
 --- all, whose own tests run this command and whose lock the boot would
 --- wait on for good. In each of those it returns nil, for the caller
 --- to say what it lacks. Otherwise it returns only when the boot failed
---- or its tool could not be entered, saying why.
---- @param argv the command line, re-entered after the boot
---- @param seen how a test has it see the running tool ([`reboot.Seen`]):
----   the path it runs as and the checkout it records
---- @param environment what says whether it boots and what entered it, and
----   what the boot and the tool it enters run in, this process's by default
+--- or its tool could not be entered, saying why. `argv` is the command
+--- line, re-entered after the boot. `seen` is how a test has it see the
+--- running tool ([`reboot.Seen`]): the path it runs as and the checkout it
+--- records. `environment` is what says whether it boots and what entered
+--- it, and what the boot and the tool it enters run in, this process's by
+--- default.
 function reboot.every_core_into(argv: {string}, seen?: reboot.Seen,
                                 environment?: mut {string:string}): string?
   local home, _ = checkout_of(seen)
@@ -1512,9 +1505,9 @@ end
 ---
 --- Returns as [`reboot.guard`] does for the tree at `root`, the working
 --- directory by default: nil to go on, when the tool is fresh or is held
---- to no tree, or an exit code to return at once, having said why.
---- @param argv the command line, re-entered after a rebuild
---- @param seen how a test has the check see the running tool ([`reboot.Seen`])
+--- to no tree, or an exit code to return at once, having said why. `argv` is
+--- the command line, re-entered after a rebuild. `seen` is how a test has the
+--- check see the running tool ([`reboot.Seen`]).
 function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
                            seen?: reboot.Seen): integer?
   local at = root
@@ -1658,9 +1651,9 @@ end
 --- and `fix`. Where `root` is not cosmic's own, it holds the tool to the
 --- checkout it was built from, as [`reboot.stale_exit`] does; where it
 --- is, or `root` cannot be held to the tool, it returns nil at once, the
---- verb's own guard or its own reading of the tree saying the rest.
---- @param argv the command line, re-entered after a rebuild
---- @param seen how a test has the check see the running tool ([`reboot.Seen`])
+--- verb's own guard or its own reading of the tree saying the rest. `argv` is
+--- the command line, re-entered after a rebuild. `seen` is how a test has the
+--- check see the running tool ([`reboot.Seen`]).
 function reboot.checkout_exit(argv: {string}, root: string, seen?: reboot.Seen): integer?
   local standing, _ = reboot.standing(root, seen)
   if standing == nil or standing.own then
