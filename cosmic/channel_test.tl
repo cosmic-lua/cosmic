@@ -72,7 +72,7 @@ end
 
 local function test_options_are_checked_and_default_to_a_large_blocking_queue()
   Poll.run(function()
-    Test.raises(function() Channel.new({ capacity = 0 }) end, "capacity") -- checked: cannot_infer
+    Test.raises(function() local _: Channel.Queue<integer> = Channel.new({ capacity = 0 }) end, "capacity")
     local queue: Channel.Queue<integer> = Channel.new()
     for i = 1, 256 do
       assert(queue:try_send(i))
@@ -85,7 +85,8 @@ local function test_options_are_checked_and_default_to_a_large_blocking_queue()
     Test.raises(function() local _, _ = flags:send(false) end, "send of false")
     Test.raises(function() local _, _ = flags:try_send(false) end, "send of false")
   end)
-  Test.raises(function() Channel.new() end, "Channel.new outside Poll.run: make the queue in") -- checked: cannot_infer
+  Test.raises(function() local _: Channel.Queue<integer> = Channel.new() end,
+    "Channel.new outside Poll.run: make the queue in")
 end
 
 local function test_block_makes_try_send_fail_and_send_time_out_when_full()

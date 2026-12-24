@@ -188,7 +188,7 @@ end
 
 function Flow.root(key: string): integer
   local dot = key:find(".", 1, true)
-  return math.tointeger(tonumber(dot ~= nil and key:sub(1, dot - 1) or key)) or 0 -- checked: and_ternary
+  return math.tointeger(tonumber(if dot ~= nil then key:sub(1, dot - 1) else key end)) or 0
 end
 
 local function made(live: boolean, facts: Flow.Facts, paths: integer, lens: {string: Flow.Fact},
@@ -637,7 +637,7 @@ end
 
 --- The earlier of two places.
 local function earlier(a: Scopes.Place, b: Scopes.Place): Scopes.Place
-  return b.offset < a.offset and b or a -- checked: and_ternary
+  return if b.offset < a.offset then b else a end
 end
 
 --- The fact [`Flow.join`] keeps of `fa` and `fb`, a key's facts on its two edges, or nil.
@@ -737,7 +737,7 @@ function Flow.join(a: Flow.State, b: Flow.State, unite: function(Type, Type): Ty
   local function note(key: string, place: Scopes.Place)
     if lookup(facts, key) == nil and lens[key] == nil then
       local held = gone[key]
-      gone[key] = held ~= nil and earlier(held, place) or place -- checked: and_ternary, view_written
+      gone[key] = if held ~= nil then earlier(held, place) else place end -- checked: view_written
     end
   end
   local noted = 0
