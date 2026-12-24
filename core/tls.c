@@ -971,13 +971,15 @@ static void push_unverified (lua_State *L, struct session *s) {
   luaL_pushresult(&b);
 }
 
-/* What a call that did not finish returns in its third value. */
+/* What a call that did not finish returns in its third value; the fourth
+ * is the errno its socket failed with, 0 for another cause. */
 enum { stop_failed = 0, stop_read = 1, stop_write = 2, stop_ended = 3 };
 
 /* `first` (nil or false), why, and what stopped the call, of the
  * session's answer `ret`: stop_read or stop_write where it waits for
  * the socket, why "", stop_ended at the peer's end, why "", or
- * stop_failed and why. `lost`, where it is not NULL, is whether the
+ * stop_failed and why; and the errno the socket failed with, 0 where that
+ * is not why. `lost`, where it is not NULL, is whether the
  * socket ended or failed with the TLS over it in order: an alert that
  * could not be sent leaves the reason it was sent for. */
 static int unfinished (lua_State *L, struct session *s, int ret, bool effect,
@@ -1049,7 +1051,8 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect,
   }
   ERR_clear_error();
   lua_pushinteger(L, stop);
-  return 3;
+  lua_pushinteger(L, failure);
+  return 4;
 }
 
 /* session(config, fd, server_name?): a session of `config` over the
@@ -1254,7 +1257,8 @@ static int session_read (lua_State *L) {
     lua_pushnil(L);
     lua_pushliteral(L, "tls: the peer's socket ended with no close_notify");
     lua_pushinteger(L, stop_failed);
-    return 3;
+    lua_pushinteger(L, 0);
+    return 4;
   }
   if (got <= 0) return unfinished(L, s, got, false, NULL);
   if (max > read_most) max = read_most;

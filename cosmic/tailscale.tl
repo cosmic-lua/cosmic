@@ -1045,14 +1045,6 @@ local function ports_of(config: {string: Json.Value}): {integer: boolean}
   return ports
 end
 
---- `why`, a read's failure, as this module says it: its text after
---- "tailscale: ", and a timeout still a timeout.
-local function read_failure(why: Failure): Failure
-  local message = "tailscale: " .. tostring(why)
-  if why.kind == "timeout" then return Failure.timeout(message) end
-  return Failure.new(message)
-end
-
 --- The body of a file the daemon sends, read as it arrives over the
 --- connection [`Client.open_file`] holds. A class, so a `<close>` local
 --- holds one.
@@ -1072,7 +1064,7 @@ local class FileReader is Stream.Reader
       error("tailscale: read's max_bytes must be positive", 2)
     end
     local got, why = self.reply:read(max_bytes or 65536)
-    if got == nil then return nil, read_failure(why) end
+    if got == nil then return nil, Failure.within(why, "tailscale") end
     return got
   end
 
@@ -1103,7 +1095,7 @@ local class Events
     if self.closed then return nil, Failure.new("tailscale: the events are closed") end
     while true do
       local line, why = self.lines:next()
-      if line == nil then return nil, read_failure(why) end
+      if line == nil then return nil, Failure.within(why, "tailscale") end
       if line == false then return false end
       if line:find("%S") ~= nil then
         local notify, bad = notify_of(line)

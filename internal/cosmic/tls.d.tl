@@ -65,27 +65,28 @@ local record tls
   -- or WRITE, why "", where it waits for the socket to be ready so
   -- (over memory, READ: for more fed),
   -- before the same call is made again; ENDED, why "", where the peer
-  -- ended the session; FAILED and why otherwise. Every method but
+  -- ended the session; FAILED and why otherwise. Fourth comes the errno its
+  -- socket failed with, 0 where that is not why it stopped. Every method but
   -- `free` raises once the session is freed.
   record Session
     userdata
 
     -- True once the handshake is done. One that is not says last whether
     -- the socket ended or failed, rather than the TLS over it.
-    handshake: function(Session): (true) | (false, string, integer, boolean)
+    handshake: function(Session): (true) | (false, string, integer, integer, boolean)
     -- At most max bytes, and at most 64 KiB, of what the peer sent:
     -- one record or more, never waiting to join another to the first.
     -- Raises on a max below 1. ENDED only at the peer's close_notify:
     -- its socket ending with none is FAILED, as what it sent may have
     -- been cut short there.
-    read: function(Session, max: integer): (string) | (nil, string, integer)
+    read: function(Session, max: integer): (string) | (nil, string, integer, integer)
     -- How many bytes of data from `from`, at most `most`, were taken;
     -- called again with the same bytes and `most` after a wait. Raises
     -- on a `from` past the end, or a `most` below 1. An empty `data`,
     -- from 1, sends one empty application record: 0.
-    write: function(Session, data: string, from: integer, most?: integer): (integer) | (nil, string, integer)
+    write: function(Session, data: string, from: integer, most?: integer): (integer) | (nil, string, integer, integer)
     -- True once the alert that ends the session is sent.
-    close_notify: function(Session): (true) | (false, string, integer)
+    close_notify: function(Session): (true) | (false, string, integer, integer)
     -- A session over memory's: hands it bytes the peer sent. Raises on
     -- a socket's session, and after feed_end.
     feed: function(Session, data: string)
