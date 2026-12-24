@@ -931,7 +931,7 @@ function Hold.relaunch_from(start: Proc.Relaunch, user: MappedUser?, database?: 
   local core_fd = math.tointeger(tonumber(launched.env["COSMIC_PORTABLE_CORE_FD"]))
   local fds: mut {integer:integer} = {}
   for number, given in pairs(launched.fds) do
-    fds[number] = number == core_fd and fd or given -- checked: and_ternary
+    fds[number] = if number == core_fd then fd else given end
   end
   local argv: mut {string} = { copy }
   table.move(launched.argv, 2, #launched.argv, #argv + 1, argv)

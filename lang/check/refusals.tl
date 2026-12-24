@@ -714,7 +714,7 @@ end
 function Refusals.unchecked(ctx: Ctx, code: Code, node: Ast.Node, what: string)
   local row = Codes.row(code)
   report(ctx, code, node, what .. ", which the checker types in a later piece: its result is `invalid`, and reported " ..
-      "here so that no `invalid` is silent", row ~= nil and row.fix or "none yet") -- checked: and_ternary
+      "here so that no `invalid` is silent", if row ~= nil then row.fix else "none yet" end)
 end
 
 return Refusals

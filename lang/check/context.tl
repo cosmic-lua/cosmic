@@ -671,7 +671,7 @@ function Context.path_key(ctx: Ctx, e: Ast.Exp): string?
   local at = peel(e)
   if (at.kind == "Name") then
     local id = at.binding
-    return id ~= nil and id_key(ctx, id) or nil -- checked: and_ternary
+    return if id ~= nil then id_key(ctx, id) else nil end
   elseif (at.kind == "Field") then
     local base = Context.path_key(ctx, at.object)
     return if base ~= nil then base .. "." .. at.name else nil end
@@ -688,7 +688,7 @@ function Context.dropped_by(ctx: Ctx, node: Ast.Node): Scopes.Place?
   local at = peel(node)
   if (at.kind == "Name") or (at.kind == "Field") then
     local key = path_key(ctx, at)
-    return key ~= nil and ctx.flow.gone[key] or nil -- checked: and_ternary
+    return if key ~= nil then ctx.flow.gone[key] else nil end
   end
   return nil
 end

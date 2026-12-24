@@ -142,7 +142,7 @@ function Places.place_of(ctx: Ctx, f: Flow.State, e: Ast.Node): Place?
       return nil
     end
     local list = member_types(ctx, owner, at.name)
-    local m = list ~= nil and list[1] or nil -- checked: and_ternary
+    local m = if list ~= nil then list[1] else nil end
     if list == nil or m == nil or #list ~= 1 or m.method or m.mut then
       return nil
     end

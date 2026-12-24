@@ -334,7 +334,7 @@ local function edges(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.State, Flow.Sta
     return Narrowing.truthy_edges(ctx, f, at)
   elseif (at.kind == "Call") or (at.kind == "MethodCall") then
     local g = ctx.guards[at.id]
-    local p = g ~= nil and place_of(ctx, f, g.arg) or nil -- checked: and_ternary
+    local p = if g ~= nil then place_of(ctx, f, g.arg) else nil end
     if g ~= nil and p ~= nil then
       return Narrowing.is_edges(ctx, f, p, g.to)
     end
@@ -412,13 +412,13 @@ local function after_call(ctx: Ctx, node: Ast.Node, callee: Ast.Exp?, alts: {Alt
     return
   end
   local alt = alts[1]
-  local narrows = #alts == 1 and alt.narrows or nil -- checked: and_ternary, nil_not_allowed
+  local narrows = if #alts == 1 then alt.narrows else nil end -- checked: nil_not_allowed
   if narrows == nil then
     return
   end
   local target: Ast.Exp? = args[narrows.param]
   if receiver ~= nil then
-    target = narrows.param == 1 and receiver or args[narrows.param - 1] -- checked: and_ternary
+    target = if narrows.param == 1 then receiver else args[narrows.param - 1] end
   end
   if target == nil then
     return
@@ -606,7 +606,7 @@ local function read_name(ctx: Ctx, e: Ast.Name, expected: Type?): Type
   end
   if Flow.has_facts(ctx.flow) then
     local key = path_key(ctx, e)
-    local fact = key ~= nil and Flow.fact(ctx.flow, key) or nil -- checked: and_ternary
+    local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
     if fact ~= nil then
       Narrowing.note_narrowed(ctx, e, fact.declared, fact.type)
       return fact.type
@@ -642,7 +642,7 @@ local function leaf(ctx: Ctx, e: Ast.Exp, expected: Type?): Type
     return Operators.if_expression(ctx, e, expected)
   elseif (e.kind == "Vararg") then
     local rest = vararg_rest(ctx, e)
-    return rest.tag == "invalid" and rest or store:optional(rest) -- checked: and_ternary
+    return if rest.tag == "invalid" then rest else store:optional(rest) end
   end
   return ctx.invalid
 end
@@ -661,7 +661,7 @@ local function apply(ctx: Ctx, n: Ast.Exp, t: Type, expected: Type?, wants_lists
     Writes.note_move(ctx, n, base, n.name)
     if ctx.flow.paths > 0 and read.tag ~= "invalid" then
       local key = path_key(ctx, n)
-      local fact = key ~= nil and Flow.fact(ctx.flow, key) or nil -- checked: and_ternary
+      local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
       if fact ~= nil then
         Narrowing.note_narrowed(ctx, n, fact.declared, fact.type)
         return fact.type, nil
@@ -1477,8 +1477,8 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       ctx.vars[b.id] = ctx.invalid
     end
     declare_local(ctx, b.id, false)
-    local given = want ~= nil and t ~= nil and counted and not (held ~= nil and held.closure_assigned) and -- checked: and_ternary
-      value_narrowing(ctx, t, want) or nil
+    local given = if want ~= nil and t ~= nil and counted and not (held ~= nil and held.closure_assigned) then
+      value_narrowing(ctx, t, want) else nil end
     if given ~= nil and want ~= nil then
       ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, b.id), given, want)
     end
@@ -2133,7 +2133,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
       end
     end
     if #types > 0 then
-      wants[i] = #types == 1 and types[1] or ctx.store:union(types) -- checked: and_ternary
+      wants[i] = if #types == 1 then types[1] else ctx.store:union(types) end
     end
   end
   for _, alt in ipairs(candidates) do
@@ -2474,7 +2474,7 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   if step_node ~= nil then
     step = numeric_bound(ctx, step_node, "step")
   end
-  ctx.vars[s.var.id] = (from == 1 and step == 1) and ctx.store.integer or ctx.store.number -- checked: and_ternary
+  ctx.vars[s.var.id] = if from == 1 and step == 1 then ctx.store.integer else ctx.store.number end
   if Writes.counts_up(s) then
     ctx.positive[s.var.id] = true
   end
@@ -2784,7 +2784,7 @@ local function declaration_bodies(ctx: Ctx, node: Ast.Node, decl: Decl?)
   if (node.kind == "Record") or (node.kind == "Interface") or (node.kind == "Class") then
     members = node.members
   end
-  local body = decl ~= nil and decl.body or nil -- checked: and_ternary
+  local body = if decl ~= nil then decl.body else nil end
   local binder = decl ~= nil and body ~= nil and #body.tparams > 0
   if binder and decl ~= nil and body ~= nil then
     local names: mut {string} = {}
@@ -2855,7 +2855,7 @@ local function function_statement(ctx: Ctx, s: Ast.Function)
     return
   end
   local owner = name_value(ctx, head)
-  local waiting = (owner.tag == "named") and ctx.pending[owner.decl] or nil -- checked: and_ternary
+  local waiting = if owner.tag == "named" then ctx.pending[owner.decl] else nil end
   if #s.path == 2 and head.binding ~= nil and head.binding == ctx.module_table then
     ctx.initialized[s.path[2].text] = true
   end

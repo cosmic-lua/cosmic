@@ -230,7 +230,7 @@ function Narrowing.index_read(ctx: Ctx, node: Ast.Index, object: Type): Type
     local names = key_names(node.key, k)
     if names == nil then
       local index = members_index(ctx, t.decl, t.value)
-      local array_part = index ~= nil and index.array or nil -- checked: and_ternary
+      local array_part = if index ~= nil then index.array else nil end
       if array_part ~= nil and below(ctx, k, store.integer) then
         return store:optional(put_in(ctx, t, array_part))
       end
@@ -391,7 +391,7 @@ function Narrowing.compare_edges(ctx: Ctx, f: Flow.State, node: Ast.Binary): Flo
   local l, r = peel(node.left), peel(node.right)
   local yes, no = f, f
   if (r.kind == "Nil") or (l.kind == "Nil") then
-    local p = place_of(ctx, f, (r.kind == "Nil") and l or r) -- checked: and_ternary
+    local p = place_of(ctx, f, if r.kind == "Nil" then l else r end)
     if p ~= nil then
       local cur = current(f, p)
       yes, no = Narrowing.when_true(f, p, Tests.nil_of(ctx, cur)), Narrowing.narrowed_flow(f, p, Tests.not_nil_of(ctx, cur))
