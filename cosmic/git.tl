@@ -6549,10 +6549,14 @@ local class Repository is Git.Repo
         dir = Fs.dirname(dir)
       end
     end
+    -- Those of them that keep a tracked file.
+    local staying_dirs: mut {string:boolean} = {}
     for path in pairs(old) do
+      local stays = going[path] == nil
       local dir = Fs.dirname(path)
       while dir ~= "." and dir ~= "" and dir ~= "/" do
         tracked_dirs[dir] = true
+        if stays then staying_dirs[dir] = true end
         dir = Fs.dirname(dir)
       end
     end
@@ -6679,16 +6683,9 @@ local class Repository is Git.Repo
           -- system, and a directory of tracked files that all go.
           if old[prefix] ~= nil or (fold and going_folded[prefix:lower()] == true) then break end
           if seen.is_dir and tracked_dirs[prefix] == true and untracked_dirs[prefix] == nil then
-            local stays = false
-            for p in pairs(old) do
-              if p:sub(1, #prefix + 1) == prefix .. "/" and going[p] == nil then
-                stays = true
-                break
-              end
-            end
             -- An ignored file left there would stop the directory's
             -- removal, and so the write, after the first change.
-            if not stays then
+            if staying_dirs[prefix] == nil then
               local left, ltrouble = self:left_in(prefix, going_keys, going_dirs, fold)
               if left == nil then return nil, ltrouble end
               if left ~= false then
@@ -7180,12 +7177,18 @@ local class Repository is Git.Repo
         end
         return counts, n
       end
-      local fresh_lines: mut {{string:integer}} = {}
+      -- The files of `fresh` that hold each line, each followed by how often: a pair costs the lines both hold.
+      local holders: mut {string:mut {integer}} = {}
       local fresh_counts: mut {integer} = {}
       for i, path in ipairs(fresh) do
         local counts, n = lines_of(side[path]!.oid)
         if counts == nil then return nil, n end
-        fresh_lines[i] = counts
+        for line, k in pairs(counts) do
+          local held: mut {integer} = holders[line] or {}
+          held[#held + 1] = i
+          held[#held + 1] = k
+          holders[line] = held
+        end
         fresh_counts[i] = n
       end
       -- Every pair at least half alike, as git scores them (the lines
@@ -7195,17 +7198,20 @@ local class Repository is Git.Repo
         if base[path]!.mode ~= "120000" and base[path]!.oid ~= EMPTY_BLOB then
           local counts, n = lines_of(base[path]!.oid)
           if counts == nil then return nil, n end
-          for i = 1, #fresh do
-            local m = fresh_counts[i]!
-            if n > 0 and m > 0 then
-              local shared = 0
-              for line, k in pairs(counts) do
-                shared = shared + math.min(k, fresh_lines[i]![line] or 0)
+          local shared: mut {integer:integer} = {}
+          for line, k in pairs(counts) do
+            local held = holders[line]
+            if held ~= nil then
+              for at = 1, #held, 2 do
+                local i = held[at]!
+                shared[i] = (shared[i] or 0) + math.min(k, held[at + 1]!)
               end
-              local score = shared / math.max(n, m)
-              if score >= 0.5 then
-                pairs_found[#pairs_found + 1] = { from = path, to = fresh[i]!, score = score }
-              end
+            end
+          end
+          for i, both in pairs(shared) do
+            local score = both / math.max(n, fresh_counts[i]!)
+            if score >= 0.5 then
+              pairs_found[#pairs_found + 1] = { from = path, to = fresh[i]!, score = score }
             end
           end
         end
