@@ -61,10 +61,6 @@ local declaration_value = Names.declaration_value
 --- The value `require("name")` returns: the declaration the module returns.
 function Names.module_value(ctx: Ctx, node: Ast.Node, name: string): Type
   local program = ctx.program
-  if program.external[name] == true then
-    unchecked(ctx, "unchecked_binding", node, "the module " .. quoted(name) .. " is a binding of C that has no declarations")
-    return ctx.invalid
-  end
   local info = program.modules[name]
   if info == nil and program.provider ~= nil and program:provider(name) then
     info = program.modules[name]

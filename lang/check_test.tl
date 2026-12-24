@@ -781,11 +781,6 @@ local CASES <const>: {Case} = {
     msg = "`x` is assigned twice by one statement, and Lua leaves the order of the two open",
     fix = "assign `x` once, or in two statements in the order you mean",
   },
-  {
-    code = "unchecked_binding", source = "local sys = require(\"cosmic.sys\")\n", at = { line = 1, column = 13 },
-    msg = "the module `cosmic.sys` is a binding of C that has no declarations",
-    fix = "call the library function that wraps the binding (`cosmic docs <name>` names it) in place of the raw binding; the bindings of C are typed once the checker reads them from declaration files",
-  },
 }
 
 local function test_each_case_has_its_error_with_place_message_and_fix()

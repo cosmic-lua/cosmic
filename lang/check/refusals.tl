@@ -722,11 +722,10 @@ function Refusals.expect_argument(ctx: Ctx, node: Ast.Node, got: Type, want: Typ
   return expect(ctx, node, got, want, where, named)
 end
 
---- Reports a form a later piece of the checker types, whose result is `invalid`.
+--- Reports a value the checker has no type for, whose result is `invalid`.
 function Refusals.unchecked(ctx: Ctx, code: Code, node: Ast.Node, what: string)
   local row = Codes.row(code)
-  report(ctx, code, node, what .. ", which the checker types in a later piece: its result is `invalid`, and reported " ..
-      "here so that no `invalid` is silent", if row ~= nil then row.fix else "none yet" end)
+  report(ctx, code, node, what .. ", so no use of its type is checked", if row ~= nil then row.fix else "none yet" end)
 end
 
 return Refusals

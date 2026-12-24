@@ -9,9 +9,8 @@
 --- names ([`lang.declarations`]'s [`module_of`]: [`lang/ast.tl`] is [`lang.ast`], `a/init.tl` is `a`), and
 --- a `require` of another file given is resolved from it. A `.d.tl` file given is a declaration file:
 --- its `global` declarations are the globals of every file, which is how the standard library reaches
---- the checker, and it has no Lua. A `cosmic.*` module no file given is the module of is a binding the
---- checker cannot declare: it is typed `invalid` and reported (`unchecked_binding`), as the tree
---- check does. Any other `require` of a module not given is `require_unknown`.
+--- the checker, and it has no Lua. A `cosmic.*` module no file given is the module of is the one the caller's
+--- `standalone` has. Any other `require` of a module not given is `require_unknown`.
 ---
 --- A SYNTAX ERROR (the lexer's or the parser's, among them each form the grammar cuts) stops the run
 --- before anything is scoped, lowered or written, in every file. Any other error, the scope builder's, the
@@ -43,7 +42,6 @@ local FactWraps = require("lang.fact_wraps")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
 local type Types = require("lang.types")
-local LibraryNames = require("internal.cosmic.library_names")
 
 local record compile_grammar
   --- A file to compile.
@@ -67,8 +65,8 @@ local record compile_grammar
     offset: integer
   end
 
-  --- What a compile checks against when it is given no declaration file: the globals of the standard library and the provider
-  --- of the `cosmic.*` modules, as [`internal.build.pipeline`] makes them for a standalone run.
+  --- What the binary carries for a compile: `standard` is the source of the `cosmic.*` modules, and the rest is what the
+  --- files are checked against where none is a declaration file, as [`internal.build.pipeline`] makes them for a standalone run.
   record Standalone
     globals: {Driver.Source}
     adjust: function(globals: mut {string: Scopes.Global})
@@ -129,8 +127,9 @@ local record compile_grammar
 
   --- Compiles `sources` together. The result holds one entry for each, in order. After a syntax error in
   --- any file no file has Lua and the other stages did not run. With `facts` the Lua checks the conclusions of the
-  --- checker about the places a test narrowed. With `standalone` and no declaration file among `sources`, they are checked
-  --- against its globals and `cosmic.*` modules, and a warning is reported with the errors, as a standalone run refuses it.
+  --- checker about the places a test narrowed. With `standalone` a `cosmic.*` module that no source is comes from it. Where no
+  --- source is a declaration file either, its globals are those of every file, and a warning is reported with the errors, as a
+  --- standalone run refuses it. A name a module of `standalone` reads that the declaration files given lack is `invalid` there.
   --- The checker keeps no type of a node, so an `if` expression is written by its syntax alone ([`Truthy.never_false`]): this
   --- is the seed's compile too ([`internal.build.seed`]), whose Lua the boot holds to the pinned seed's.
   compile: function(sources: {Source}, facts?: boolean, standalone?: Standalone): {Compiled}
@@ -319,7 +318,6 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
   local given: mut {Driver.Source} = {}
   local names: mut {string} = {}
   local by_module: mut {string: Driver.Source} = {}
-  local provided: mut {string: boolean} = {}
   -- A declaration beside a source of its module is refused by the caller that reads the command line ([`cmd/cosmic/compile.tl`]); one
   -- given here is a mistake of the caller, which would otherwise have the later file silently stand for both.
   local entries: mut {{string}} = {}
@@ -330,7 +328,6 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
   assert(paired == "", paired)
   for index, source in ipairs(sources) do
     local module = Declarations.module_of(source.relative)
-    provided[module] = true
     local made: Driver.Source
     if source.declaration then
       made = Driver.declarations(module, source.relative, source.text, {})
@@ -342,28 +339,24 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
     names[index] = module
     by_module[module] = made
   end
-  -- With no declaration file given, a standalone run's globals and `cosmic.*` modules stand for them: the binary's own, so
+  -- With no declaration file given, a standalone run's globals stand for them: the binary's own, so
   -- nothing is typed `invalid` for lack of them.
   local alone = if #globals == 0 then standalone else nil end
   local build: Driver.Build
   if alone ~= nil then
     build = Driver.new({
-      globals = alone.globals, adjust = alone.adjust, external = {}, types = false, library = alone.library, project = true,
+      globals = alone.globals, adjust = alone.adjust, types = false, library = alone.library, project = true,
     })
   else
     build = Driver.new({
-      globals = globals, adjust = nil, external = {}, types = false,
-      -- A `cosmic.*` module that none of the files is the module of is a binding the checker cannot declare.
-      outside = function(name: string): boolean
-        return LibraryNames.has(name) and provided[name] ~= true
-      end,
+      globals = globals, adjust = nil, types = false,
     })
   end
   build:provide(function(module: string): Driver.Source?
     return by_module[module]
   end)
-  if alone ~= nil then
-    build:provide(alone.standard)
+  if standalone ~= nil then
+    build:provide(standalone.standard)
   end
 
   local results: mut {Driver.Outcome} = {}
