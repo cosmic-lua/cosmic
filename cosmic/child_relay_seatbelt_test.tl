@@ -20,7 +20,6 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local RelayStart = require("internal.cosmic.relay_start")
 local Sandbox = require("cosmic.sandbox")
-local Store = require("cosmic.store")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
@@ -207,12 +206,7 @@ end
 
 --- The program's database, sealed in `tmp`: this program's core runs it.
 local function sealed_client(tmp: string): string
-  local chunk = assert(load(CLIENT, "=relay_seatbelt_client"))
-  local requires = { "cosmic.clock", "cosmic.codec", "cosmic.net" }
-  local path = tmp .. "/client.db"
-  assert(Store.seal(Store.closure(requires), path, { unchecked_bytecode = true, extra = { name = "relay_seatbelt_client",
-    bytecode = string.dump(chunk), source = CLIENT, requires = requires } })) -- checked: not_assignable
-  return path
+  return fixture.seal_client(tmp, "relay_seatbelt_client", CLIENT, { "cosmic.clock", "cosmic.codec", "cosmic.net" })
 end
 
 --- How many connections an echo server has taken.

@@ -1037,7 +1037,7 @@ local function reads_compiler(rec: Recording, m: Module): boolean
 end
 
 --- Whether a worker of `m`'s tests is given the digest of the core's inputs
---- and the compiler's seed files (`image_hash`), which its closure store
+--- and the compiler's own seed files (`image_hash`), which its closure store
 --- holds exactly where its closure holds a reader of it
 --- ([`internal.build.key_parts`]'s `meta_readers`): else it finds no such row, in the
 --- store or in its sealed database. Unlike the compiler's identity, the
@@ -1988,8 +1988,8 @@ end
 local library_asked <const>: {string} = { "cosmic.errors", "cosmic.removed" }
 
 --- The module [`cosmic.child`] runs as a program of its own, by its name alone, for a child that is held to its
---- connections.
-local library_relay <const> = "internal.cosmic.relay_main"
+--- connections: the relay of a policy with a `credential` grant, which requires the relay of any other.
+local library_relay <const> = "internal.cosmic.relay_credential_main"
 
 --- The modules of the program that the sealed database of `m`'s worker holds beside its closure's and what every worker
 --- loads, sorted: each that the tree lacks and the closure requires, directly or not, with what the library reaches by
@@ -3454,7 +3454,7 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
     rec.owed.failed[#rec.owed.failed + 1] = key
   elseif key ~= nil and passed and checked and held and judged.report ~= nil then
     rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id,
-      packed = assert(rec.packed_by_test[id], "a reported test's hits are taken"), elapsed_ns = elapsed }
+      packed = assert(rec.by_test[id], "a reported test's hits are taken"), elapsed_ns = elapsed }
   end
   local rest_key = job.rest_key
   if rest_key ~= nil then

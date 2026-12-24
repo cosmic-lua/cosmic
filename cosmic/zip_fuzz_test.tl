@@ -6,6 +6,7 @@
 local Array = require("cosmic.array")
 local Compress = require("cosmic.compress")
 local Fuzz = require("cosmic.fuzz")
+local Number = require("cosmic.number")
 local Stream = require("cosmic.stream")
 local Zip = require("cosmic.zip")
 local Crc32Fixture = require("internal.build.crc32_fixture")
@@ -198,9 +199,9 @@ local function hostile(src: Fuzz.Source, v: integer, fmt: string, marks: {intege
   local k = src:int(1, 7)
   local w: integer
   if k == 1 then
-    w = v + 1
+    w = Number.wrapping_add(v, 1)
   elseif k == 2 then
-    w = v - 1
+    w = Number.wrapping_sub(v, 1)
   elseif k == 3 then
     w = 0
   elseif k == 4 then

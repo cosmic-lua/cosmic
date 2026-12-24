@@ -46,6 +46,8 @@ local record Archive
   enum Format
     "tar.gz"
     "tar.zst"
+    "tar.xz"
+    "tar.bz2"
     "tar"
     "zip"
   end
@@ -382,7 +384,8 @@ end
 
 --- The format [`Archive.create`] would write at `path`, from the
 --- suffix the name ends in, whatever its case: `.tar.gz` or `.tgz`,
---- `.tar.zst` or `.tzst`, `.tar`, `.zip`. Any other name is nil and a
+--- `.tar.zst` or `.tzst`, `.tar.xz` or `.txz`, `.tar.bz2`, `.tbz2` or
+--- `.tbz`, `.tar`, `.zip`. Any other name is nil and a
 --- Failure, naming the suffixes it knows. Nothing is read or created, so a caller can refuse a
 --- name before doing work for it.
 function Archive.format_of(path: string): (Archive.Format) | (nil, Failure)
@@ -391,20 +394,20 @@ function Archive.format_of(path: string): (Archive.Format) | (nil, Failure)
   if lower:match("%.tar%.gz$") or lower:match("%.tgz$") then return "tar.gz" end
   if lower:match("%.tar%.zst$") or lower:match("%.tzst$") then return "tar.zst" end
   if lower:match("%.tar$") then return "tar" end
-  if lower:match("%.tar%.xz$") or lower:match("%.txz$") or lower:match("%.tar%.bz2$") or lower:match("%.tbz2?$") then
-    return refuse(path .. ": cosmic reads xz and bzip2 and does not write them; end the name in .tar.zst or .tar.gz")
-  end
-  return refuse(path .. ": cannot tell the format from the name; end it in .tar.gz, .tgz, .tar.zst, .tzst, .tar or .zip")
+  if lower:match("%.tar%.xz$") or lower:match("%.txz$") then return "tar.xz" end
+  if lower:match("%.tar%.bz2$") or lower:match("%.tbz2?$") then return "tar.bz2" end
+  return refuse(path .. ": cannot tell the format from the name; end it in .tar.gz, .tgz, .tar.zst, .tzst, .tar.xz, .txz, .tar.bz2, .tbz2, .tar or .zip")
 end
 
 --- The compression of each compressed tar format [`Archive.create`] writes.
-local compression_of: {Archive.Format:Compress.EncodeFormat} = {
-  ["tar.gz"] = "gzip", ["tar.zst"] = "zstd",
+local compression_of: {Archive.Format:Compress.Format} = {
+  ["tar.gz"] = "gzip", ["tar.zst"] = "zstd", ["tar.xz"] = "xz", ["tar.bz2"] = "bz2",
 }
 
 --- A writer of a new archive at `path`, of the format its name ends
 --- in, whatever its case: `.tar.gz` or `.tgz` (a tar compressed with
---- gzip), `.tar.zst` or `.tzst` (with zstd, at its default level), `.tar` or
+--- gzip), `.tar.zst` or `.tzst` (with zstd), `.tar.xz` or `.txz` (with xz),
+--- `.tar.bz2`, `.tbz2` or `.tbz` (with bzip2), each at its default level, `.tar` or
 --- `.zip`. The inverse of [`Archive.open`], which
 --- reads any of them back. The bytes go to a temporary neighbor, as
 --- [`Stream.create`] writes, so `path` holds nothing until `close`

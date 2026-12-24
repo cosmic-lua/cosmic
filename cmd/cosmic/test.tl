@@ -14,6 +14,7 @@ local plural = require("internal.build.plural")
 local test = require("internal.build.test")
 local TestSelection = require("internal.build.test_selection")
 local test_against = require("internal.build.test_against")
+local test_checked = require("internal.build.test_checked")
 local test_key = require("internal.build.test_key")
 local test_report = require("internal.build.test_report")
 local test_sandbox = require("internal.build.test_sandbox")
@@ -266,6 +267,10 @@ local function options_of(read: verb_spec.Read): Read
     log:complain("test: --old and --new are the edit of a --mutate run: name its file with --mutate")
     return { code = 2 }
   end
+  if mutated ~= nil and parsed.set["--checked"] == true then
+    log:complain("test: --mutate rebuilds the tool for each edit, which the checked tool does not: leave out --checked")
+    return { code = 2 }
+  end
   if mutated ~= nil then return { code = mutation_run(argv, root, mutated, parsed) } end
   local fuzz_deep = false
   local floors: test_report.Floors? = nil
@@ -345,6 +350,19 @@ local function options_of(read: verb_spec.Read): Read
       end
     end
   end
+  if parsed.set["--bench"] ~= true and not fuzz_deep then
+    for _, flag in ipairs({ "--rounds", "--target-ms", "--json", "--against" }) do
+      -- `all` holds what the line gave; `values` holds --target-ms's default too.
+      if parsed.all[flag] ~= nil or parsed.set[flag] == true then
+        log:complain("test: " .. flag .. " is an option of a bench run, which --bench asks for")
+        return { code = 2 }
+      end
+    end
+  end
+  -- The checked tool runs the line itself; one that is it already has nothing to build.
+  if parsed.set["--checked"] == true and testing.configuration ~= "sanitized" then
+    return { code = test_checked.all(root, argv) }
+  end
   -- The names or the JSON are for a program to read, so stdout holds nothing else.
   if list or parsed.set["--json"] == true then logger.said_to = Fs.stderr end
   local forced = parsed.set["--all"] == true or Env.read("COSMIC_TEST_ALL") == "1"
@@ -411,14 +429,6 @@ local function options_of(read: verb_spec.Read): Read
   elseif fuzz_deep then
     -- A deep fuzz run checks what it selects whatever verdict stands: its verdicts are of other inputs.
     forced = true
-  else
-    for _, flag in ipairs({ "--rounds", "--target-ms", "--json", "--against" }) do
-      -- `all` holds what the line gave; `values` holds --target-ms's default too.
-      if parsed.all[flag] ~= nil or parsed.set[flag] == true then
-        log:complain("test: " .. flag .. " is an option of a bench run, which --bench asks for")
-        return { code = 2 }
-      end
-    end
   end
   return { code = 0, options = {
     argv = argv, root = root, limits = limits, limit_words = limit_words(parsed), sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,

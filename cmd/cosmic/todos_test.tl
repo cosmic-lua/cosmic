@@ -2,6 +2,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local TodoRecord = require("internal.build.todo_record")
 local todo_scan = require("internal.build.todo_scan")
 local todos = require("internal.build.todos")
 local invoke = require("cmd.cosmic.invoke")
@@ -456,7 +457,7 @@ local record_text = text({
 })
 
 local function test_a_patch_record_s_todos_are_its_note_s_and_replace_block_s()
-  local found = assert(todo_scan.scan_record(record_text))
+  local found = assert(TodoRecord.scan(record_text))
   assert(#found == 2, "found " .. tostring(#found))
   assert(support.nth(found, 1).line == 2 and support.nth(found, 1).last == 2, support.nth(found, 1).line)
   assert(support.nth(found, 1).text == "drop this once upstream takes it", support.nth(found, 1).text)
@@ -466,7 +467,7 @@ local function test_a_patch_record_s_todos_are_its_note_s_and_replace_block_s()
 
   -- A fence of its own; a note opening with the TODO; a TODO only
   -- the find block holds, and one in prose, are none.
-  found = assert(todo_scan.scan_record(text({
+  found = assert(TodoRecord.scan(text({
     "fence: ===",
     "file: src/a.h",
     "note: TODO: the whole note",
@@ -478,19 +479,19 @@ local function test_a_patch_record_s_todos_are_its_note_s_and_replace_block_s()
   })))
   assert(#found == 1 and found[1].line == 3 and found[1].text == "the whole note",
     found[1] and support.nth(found, 1).text)
-  found = assert(todo_scan.scan_record(text({ "file: a", "note: a TODO: mid-sentence",
+  found = assert(TodoRecord.scan(text({ "file: a", "note: a TODO: mid-sentence",
     "--- find", "x", "--- replace", "y", "--- end" })))
   assert(#found == 0, "found " .. tostring(#found))
   -- Text that is no record is none, nor is a record Patch.parse refuses.
-  assert(todo_scan.scan_record(text({ "-- TODO: not a record" })) == nil)
-  assert(todo_scan.scan_record((record_text:gsub("\n", "\r\n"))) == nil)
+  assert(TodoRecord.scan(text({ "-- TODO: not a record" })) == nil)
+  assert(TodoRecord.scan((record_text:gsub("\n", "\r\n"))) == nil)
 end
 
 --- A note's TODO may open any of its lines' sentences and runs to the
 --- note's end, and a replace block's TODO is upstream's while each of its
 --- lines is one of the find block's.
 local function test_a_record_s_note_spans_lines_and_upstream_lines_stay_upstream_s()
-  local found = assert(todo_scan.scan_record(text({
+  local found = assert(TodoRecord.scan(text({
     "file: a.tl",
     "note: why it is so, as upstream says",
     "  TODO: drop once",
@@ -518,7 +519,7 @@ local function test_a_record_s_note_spans_lines_and_upstream_lines_stay_upstream
 
   -- A fence line with a `\r` is no fence, so a TODO after it is in the
   -- replace block still, as Patch.parse reads it.
-  found = assert(todo_scan.scan_record(text({ "file: a", "note: n",
+  found = assert(TodoRecord.scan(text({ "file: a", "note: n",
     "--- find", "x", "--- replace", "--- end\r", "-- TODO: ours", "--- end" })))
   assert(#found == 1 and found[1].line == 7, "found " .. tostring(#found))
 end

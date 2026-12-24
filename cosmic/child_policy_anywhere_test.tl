@@ -160,7 +160,7 @@ local function test_a_policy_with_connect_may_not_name_a_proxy_variable(tmp: str
         { ...base, setup = { ...(base.setup or {}), set_env = { [name] = "http://elsewhere:1" } } } end
       local why = refused({ probe, "print", "hi" }, policy)
       assert(why:find("^child: start: sandbox: " .. name .. " is set by the relay"), name .. ": " .. why)
-      assert(why:find('connect "example.com:443"', 1, true) and why:find(how, 1, true), why)
+      assert(why:find("the policy's connect and credential grants", 1, true) and why:find(how, 1, true), why)
     end
   end
   local free, why = Child.run({ probe, "env-of", "HTTPS_PROXY" }, { timeout_ns = Child.FOREVER, policy = { grants = itself(probe),

@@ -1879,6 +1879,17 @@ local function bench_diff_equal_41_keys(b: Bench.B)
   end
 end
 
+local function selecting(b: Bench.B, text: string)
+  local value, query = records(), assert(Json.query(text))
+  b.reset()
+  for _ = 1, b.n do
+    assert(#assert(Json.select(value, query)) == 1000)
+  end
+end
+
+local function bench_select_each_id_below(b: Bench.B) selecting(b, "$..id") end
+local function bench_select_each_name(b: Bench.B) selecting(b, "$[*].name") end
+
 local function bench_decode_only_2_fields(b: Bench.B)
   local text = tweet_record_text()
   local opts: Json.DecodeOptions = { only = { { "user", "name" }, { "k7", "a" } } }

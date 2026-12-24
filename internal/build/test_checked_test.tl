@@ -53,3 +53,23 @@ local function test_run_builds_and_answers_as_the_checked_tool(tmp: string)
     end
   end
 end
+
+--- `--checked` hands the rest of the line to the checked tool as it is written. A project, and a run that may build no
+--- core, are refused, and nothing is built.
+local function test_checked_runs_the_rest_of_the_line_on_the_checked_tool(tmp: string)
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
+  local root = tmp .. "/tree"
+  assert(Fs.mkdirs(root .. "/bin"))
+  assert(Fake.place(probe, root .. "/bin/zig", assert(Json.encode_any({ write_args = root .. "/zig", code = 0 }))))
+  local tool = build_paths.under(build_paths.resolve(root).sanitized).tool
+  assert(Fs.mkdirs(Fs.dirname(tool)))
+  assert(Fake.place(probe, tool, assert(Json.encode_any({ write_args = root .. "/tool", code = 1 }))))
+  local argv = { "test", "--jobs", "2", "--checked", "a_test.tl" }
+  assert(test_checked.all(root, argv, {}) == 2, "a project was given a checked core")
+  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.write(root .. "/core/bridge.lua", ""))
+  assert(test_checked.all(root, argv, { COSMIC_AUTO_BOOT = "0" }) == 3)
+  assert(not assert(Fs.status(root .. "/zig")).exists, "a refused run built a core")
+  assert(test_checked.all(root, argv, {}) == 1)
+  assert(assert(Fs.read(root .. "/tool")) == "test --jobs 2 a_test.tl\n")
+end

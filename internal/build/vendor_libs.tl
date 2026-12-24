@@ -34,7 +34,7 @@
 --- `pin` writes bin/vendor-libs.pin from the release of this tree's key:
 --- its `vendor-libs.pin`, once every bundle that names is fetched and
 --- held to its sha256. Run it where a pin bump moves ci/cosmic-driver.pin
---- (doc/contributing.md); where no release holds the key yet, it says so
+--- (doc/landing.md); where no release holds the key yet, it says so
 --- and writes nothing.
 ---
 --- A bundle stands for the tree's own compile where every input of the

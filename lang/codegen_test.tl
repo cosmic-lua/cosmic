@@ -187,23 +187,23 @@ end
 
 local function test_a_statement_that_begins_with_a_parenthesis_ends_the_one_before_with_a_semicolon()
   emits(program(
-    "local f = print",
-    "local g = f",
-    "(g or f)(1)"), [[
-local f = print
-local g = f;
-(g or f)(1)]])
+    "local a: any = {}",
+    "local g = a is string",
+    "(a).x = g"), [[
+local a = {}
+local g = type(a) == "string";
+(a).x = g]])
 end
 
 local function test_a_repeat_until_condition_ends_in_an_expression_that_a_parenthesis_would_continue()
   emits(program(
     "local a: any = {}",
     "repeat",
-    "until a",
+    "until a is string",
     "(a).x = a"), [[
 local a = {}
 repeat
-until a;
+until type(a) == "string";
 (a).x = a]])
 end
 
