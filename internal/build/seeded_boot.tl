@@ -84,7 +84,7 @@ SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "inter
 
 --- The patched trees build.zig installs under the build directory's
 --- `vendor/` (its `vendored` step), which the tree's own checks read.
-SeededBoot.vendored = { "lua", "sqlite", "wuffs", "cares", "simdutf",
+SeededBoot.vendored = { "lua", "sqlite", "wuffs", "simdutf",
   "sqlite-ext", "zstd", "sha1dc", "mimalloc", "aws-lc" }
 
 --- The release targets and wasm as build.zig's `targetRecord` writes them, which

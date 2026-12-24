@@ -100,13 +100,13 @@ local record VendorLibs
 end
 
 VendorLibs.libraries = { "sqlite", "sqlite-ext", "simdutf", "lua", "sha1dc",
-  "wuffs", "zstd", "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
+  "wuffs", "zstd", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
 
-VendorLibs.trees = { "aws-lc", "cares", "lua", "mimalloc",
+VendorLibs.trees = { "aws-lc", "lua", "mimalloc",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "zstd" }
 
-VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h",
-  "core/darwin-compat/", "core/shortest.c", "core/shortest.h", "core/simd_text.cpp", "core/simd_text.h" }
+VendorLibs.core = { "core/bytes.h", "core/chars.h",
+  "core/shortest.c", "core/shortest.h", "core/simd_text.cpp", "core/simd_text.h" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..
   "aarch64-linux-musl\tLinux\taarch64\n" ..

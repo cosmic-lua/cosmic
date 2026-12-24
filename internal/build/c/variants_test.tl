@@ -110,7 +110,7 @@ end
 --- The core's own C is analyzed, and no test, header or vendored file.
 local function test_the_analyzed_files_are_the_cores_own()
   assert(c.analyzed("core/vfs.c") and c.analyzed("core/exec_mdwe.c"))
-  for _, path in ipairs({ "core/strnlen_test.c", "core/vfs.h", "core/darwin-compat/x.c", "vendor/lua/src/lapi.c",
+  for _, path in ipairs({ "core/strnlen_test.c", "core/vfs.h", "core/checked-libc/x.c", "vendor/lua/src/lapi.c",
       "test/portable/startup_hook.c" }) do
     assert(not c.analyzed(path), path)
   end
