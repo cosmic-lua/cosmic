@@ -32,7 +32,7 @@ local GIVEN <const> = Shape.record_of("Given"):strict()
 local function main(argv: {string}): integer
   local given, trouble = Shape.decode_into(Fake.given() or "{}", GIVEN.spec)
   if given == nil then
-    local _, _ = Fs.put(2, "grade fake: " .. tostring(trouble) .. "\n")
+    local _, _ = Fs.stderr:write("grade fake: " .. tostring(trouble) .. "\n")
     return 2
   end
   if argv[1] == "check" and given.fix_refuses_journal == true then
@@ -47,7 +47,7 @@ local function main(argv: {string}): integer
     local value = Env.get(name)
     out[#out + 1] = if value ~= nil then name .. "=" .. value else name .. " unset" end
   end
-  if #out > 0 then assert(Fs.put(1, table.concat(out, "\n") .. "\n")) end
+  if #out > 0 then assert(Fs.stdout:write(table.concat(out, "\n") .. "\n")) end
   out = {}
   if not assert(Fs.status("kv_api_test.tl")).exists then return 0 end
   local names = assert(Fs.list("."))
@@ -64,7 +64,7 @@ local function main(argv: {string}): integer
   for _, line in ipairs(given.lines or {}) do
     out[#out + 1] = line
   end
-  if #out > 0 then assert(Fs.put(1, table.concat(out, "\n") .. "\n")) end
+  if #out > 0 then assert(Fs.stdout:write(table.concat(out, "\n") .. "\n")) end
   return given.code or 0
 end
 

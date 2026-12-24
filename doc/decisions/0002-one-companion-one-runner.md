@@ -78,14 +78,12 @@ body and what it keeps of the call.
    not excuse, so in the tree `--against` takes a commit or a checkout
    instead: each side runs in its own checkout with its own tool
    ([`internal/build/test_against.tl`]).
-7. **One results store.** A bench run keeps its timings in `results.db`
-   in the build directory ([`internal.build.results`]), keyed by the binary's
-   sha256: `rounds`, `arms` and `bench_runs`, a row for each timed batch,
-   and `--against` keeps both sides, so a run keeps a history of each
-   bench. It is not `build.db`: that is a cache, which a change of its
-   schema makes again from nothing, and history must outlive it. The
-   agent evals keep their rounds in tables of the same shape
-   (eval/runs.tl), with what only an eval has in tables of its own.
+7. **A run keeps no history of its times.** A bench run prints its
+   timings, and `--against` times both sides each time, so its band
+   holds what changed on the machine meanwhile. A store of earlier
+   rounds (`results.db`) and a compare with one of them stood here until
+   2026-12-24; they were dropped to keep the runner small. The agent
+   evals keep a database of their own (eval/runs.tl).
 
 The layout a module follows, then: `<module>.tl`; `<module>_test.tl` for
 its `test_*`, `bench_*` and `fuzz_*`; `<module>_<topic>_test.tl` where one
@@ -130,6 +128,5 @@ say); `<module>_example.tl` for what the docs show.
 [`Fuzz.run`]: ../../cosmic/fuzz.tl
 [`Fuzz.target`]: ../../cosmic/fuzz.tl
 [`Fuzz.targets`]: ../../cosmic/fuzz.tl
-[`internal.build.results`]: ../../internal/build/results.tl
 [`internal/build/test_against.tl`]: ../../internal/build/test_against.tl
 [`Test.policy`]: ../../cosmic/test.tl

@@ -1,5 +1,5 @@
 --- The check that a train's ref holds no cache ([`RefCaches.check`]).
-local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local GithubApi = require("ci.github_api")
 local StepEnv = require("ci.step_env")
@@ -50,22 +50,22 @@ function RefCaches.check(env: {string:string}, step: StepEnv.Step, client?: Gith
   local ref, repository = env["GITHUB_REF"] or "", env["GITHUB_REPOSITORY"] or ""
   if ref == "refs/heads/main" or not ref:match("^refs/heads/[%w._/-]+$") or
       not repository:match("^[%w._-]+/[%w._-]+$") then
-    local _, _ = Fs.put(Fs.stderr, "ref-caches: GITHUB_REF and GITHUB_REPOSITORY must name a branch other than main " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "ref-caches: GITHUB_REF and GITHUB_REPOSITORY must name a branch other than main " ..
         "and a repository\n")
     return 2
   end
   if client == nil then
-    local _, _ = Fs.put(Fs.stderr, "ref-caches: " .. (absent or "no client") .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "ref-caches: " .. (absent or "no client") .. "\n")
     return 1
   end
   local count = caches_of(client, step, repository, ref)
   if count == nil then
-    local _, _ = Fs.put(Fs.stderr, "ref-caches: GitHub did not say which caches " .. ref ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "ref-caches: GitHub did not say which caches " .. ref ..
         " holds; this run stands on none it cannot vouch for\n")
     return 1
   end
   if count > 0 then
-    local _, _ = Fs.put(Fs.stderr, "ref-caches: " .. ref .. " holds " .. String.counted(count, "cache") ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "ref-caches: " .. ref .. " holds " .. String.counted(count, "cache") ..
         ", which no train's run saves: code a run of this ref ran saved it, so this run takes none of its caches; " ..
         "push the train again under a name no run has had\n")
     return 1

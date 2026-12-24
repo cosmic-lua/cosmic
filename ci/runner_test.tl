@@ -15,7 +15,7 @@ local function said_by(work: function()): {string}
   local seams = Seams.calls()
   local put = seams.fs_put
   seams.fs_put = function(fd: integer, bytes: string): boolean, string
-    if fd ~= Fs.stderr then return put(fd, bytes) end
+    if fd ~= Descriptor.stderr then return put(fd, bytes) end
     messages[#messages + 1] = bytes
     return true, ""
   end
@@ -52,7 +52,7 @@ local function test_runner_owns_input_and_retained_output(tmp: string)
   assert(outcome.code == 0 and assert(Fs.read(tmp .. "/out")) == "input bytes")
   assert(assert(Fs.read(tmp .. "/err")) == "error-bytes")
   local reopened = assert(Descriptor.open_write(tmp .. "/out"))
-  local closed, _ = Fs.close(reopened)
+  local closed, _ = Descriptor.close(reopened)
   assert(closed, "retained output descriptor remained open")
   local unopenable: Runner.Request = {
     argv = { "/bin/sh", "-c", "exit 0" }, cwd = tmp, output = tmp .. "/missing/out",
@@ -124,7 +124,7 @@ local function test_execute_passes_more_descriptors(tmp: string)
     argv = { "/bin/sh", "-c", "cat <&8" }, cwd = tmp,
     output = tmp .. "/out", fds = { [8] = fd },
   })
-  assert(Fs.close(fd))
+  assert(Descriptor.close(fd))
   assert(outcome.code == 0 and assert(Fs.read(tmp .. "/out")) == "on eight",
     "the child did not read the descriptor it was given")
 end

@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "delta_wuffs.h"
+#include "fail.h"
 #include "lauxlib.h"
 
 /* The string argument `arg`, as Wuffs takes it. Nothing writes through
@@ -21,9 +22,7 @@ static wuffs_base__slice_u8 check_bytes (lua_State *L, int arg) {
 
 /* nil and why `status` is an error. */
 static int refused (lua_State *L, wuffs_base__status status) {
-  lua_pushnil(L);
-  lua_pushstring(L, wuffs_base__status__message(&status));
-  return 2;
+  return cosmic_refused(L, wuffs_base__status__message(&status));
 }
 
 static int delta_apply (lua_State *L) {

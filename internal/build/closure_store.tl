@@ -314,7 +314,7 @@ end
 --- of the Lua whose `string.dump` strips a chunk (`runtime_basis`). What one code found is taken by no other. Nil where the program holds no
 --- bytecode of one.
 local function memo_code(pure?: boolean): string?
-  local parts: mut {string} = { if pure == true then "basis-memo-6-pure" else "basis-memo-6" end }
+  local parts: mut {string} = { if pure == true then "basis-memo-7-pure" else "basis-memo-7" end }
   for _, name in ipairs({ "internal.build.closure_store", "internal.build.lua_tail", "internal.cosmic.library_names" }) do
     local code, _ = Store.bytecode(name)
     if code == nil then return nil end
@@ -387,6 +387,29 @@ local function remembered(whole: string, code: string): Kept?
     value, reading.at = string.unpack("<I4", data, reading.at)
     return value
   end
+  local function next_strings(): mut {string}
+    local out: mut {string} = {}
+    for i = 1, next_count() do
+      out[i] = next_string()
+    end
+    return out
+  end
+  local function next_map(): mut {string:string}
+    local out: mut {string:string} = {}
+    for _ = 1, next_count() do
+      local path = next_string()
+      out[path] = next_string()
+    end
+    return out
+  end
+  local function next_lists(): mut {string:{string}}
+    local out: mut {string:{string}} = {}
+    for _ = 1, next_count() do
+      local path = next_string()
+      out[path] = next_strings()
+    end
+    return out
+  end
   -- The reading raises on a truncated file; `pcall`'s own results are all
   -- that is taken of it, and what is kept leaves by `reading`.
   local _, _ = pcall(function()
@@ -394,8 +417,9 @@ local function remembered(whole: string, code: string): Kept?
     local token, digest = next_string(), next_string()
     if Hash.hex_sha256(data:sub(reading.at)) ~= digest then return end
     local out: closure_store.Basis = {
-      modules = {}, shared = next_string(), image = next_string(), kinds = {}, pairable = {}, decls = {}, decl_requires = {},
-      pure = {}, stripped = {}, bytecode = {}, pure_decls = {}, texts = {}, text_edges = {}, type_requires = {}, sources = {}, edges = {},
+      shared = next_string(), image = next_string(), pairable = next_strings(), texts = next_map(), sources = next_map(),
+      decls = next_map(), pure_decls = next_map(), decl_requires = next_lists(), text_edges = next_lists(),
+      type_requires = next_lists(), edges = next_lists(), modules = {}, kinds = {}, pure = {}, stripped = {}, bytecode = {},
     }
     for _ = 1, next_count() do
       local path = next_string()
@@ -404,49 +428,6 @@ local function remembered(whole: string, code: string): Kept?
       out.pure[path] = next_string()
       out.stripped[path] = next_string()
       out.bytecode[path] = next_string()
-      out.texts[path] = next_string()
-    end
-    for _ = 1, next_count() do
-      local path = next_string()
-      local required: mut {string} = {}
-      for i = 1, next_count() do
-        required[i] = next_string()
-      end
-      out.text_edges[path] = required
-    end
-    for _ = 1, next_count() do
-      local path = next_string()
-      local required: mut {string} = {}
-      for i = 1, next_count() do
-        required[i] = next_string()
-      end
-      out.type_requires[path] = required
-    end
-    for _ = 1, next_count() do
-      local name = next_string()
-      out.pairable[#out.pairable + 1] = name
-    end
-    for _ = 1, next_count() do
-      local path = next_string()
-      out.decls[path] = next_string()
-      local required: mut {string} = {}
-      for i = 1, next_count() do
-        required[i] = next_string()
-      end
-      out.decl_requires[path] = required
-      out.pure_decls[path] = next_string()
-    end
-    for _ = 1, next_count() do
-      local path = next_string()
-      out.sources[path] = next_string()
-    end
-    for _ = 1, next_count() do
-      local path = next_string()
-      local required: mut {string} = {}
-      for i = 1, next_count() do
-        required[i] = next_string()
-      end
-      out.edges[path] = required
     end
     if reading.at ~= #data + 1 then return end
     reading.kept = { basis = out, token = token }
@@ -461,14 +442,38 @@ local function remember(whole: string, code: string, token: string, basis: closu
   local parts: mut {string} = {}
   local function put_string(value: string) table.insert(parts, string.pack("<s4", value)) end
   local function put_count(value: integer) table.insert(parts, string.pack("<I4", value)) end
+  local function put_strings(values: {string})
+    put_count(#values)
+    for _, value in ipairs(values) do
+      put_string(value)
+    end
+  end
+  local function put_size<T>(map: {string:T})
+    local size = 0
+    for _ in pairs(map) do
+      size = size + 1
+    end
+    put_count(size)
+  end
+  -- Each map in the order `pairs` has it: a reader takes its rows by name.
   put_string(basis.shared)
   put_string(basis.image)
-  -- In the order `pairs` has them: a reader takes them by name.
-  local modules = 0
-  for _ in pairs(basis.modules) do
-    modules = modules + 1
+  put_strings(basis.pairable)
+  for _, map in ipairs({ basis.texts, basis.sources, basis.decls, basis.pure_decls }) do
+    put_size(map)
+    for path, value in pairs(map) do
+      put_string(path)
+      put_string(value)
+    end
   end
-  put_count(modules)
+  for _, map in ipairs({ basis.decl_requires, basis.text_edges, basis.type_requires, basis.edges }) do
+    put_size(map)
+    for path, required in pairs(map) do
+      put_string(path)
+      put_strings(required)
+    end
+  end
+  put_size(basis.modules)
   for path, line in pairs(basis.modules) do
     put_string(path)
     put_string(line)
@@ -476,71 +481,6 @@ local function remember(whole: string, code: string, token: string, basis: closu
     put_string(basis.pure[path] or "")
     put_string(basis.stripped[path] or "")
     put_string(basis.bytecode[path] or "")
-    put_string(basis.texts[path] or "")
-  end
-  local edged = 0
-  for _ in pairs(basis.text_edges) do
-    edged = edged + 1
-  end
-  put_count(edged)
-  for path, required in pairs(basis.text_edges) do
-    put_string(path)
-    put_count(#required)
-    for _, name in ipairs(required) do
-      put_string(name)
-    end
-  end
-  local typed = 0
-  for _ in pairs(basis.type_requires) do
-    typed = typed + 1
-  end
-  put_count(typed)
-  for path, required in pairs(basis.type_requires) do
-    put_string(path)
-    put_count(#required)
-    for _, name in ipairs(required) do
-      put_string(name)
-    end
-  end
-  put_count(#basis.pairable)
-  for _, path in ipairs(basis.pairable) do
-    put_string(path)
-  end
-  local declared = 0
-  for _ in pairs(basis.decls) do
-    declared = declared + 1
-  end
-  put_count(declared)
-  for path, line in pairs(basis.decls) do
-    put_string(path)
-    put_string(line)
-    local required = basis.decl_requires[path] or {}
-    put_count(#required)
-    for _, name in ipairs(required) do
-      put_string(name)
-    end
-    put_string(basis.pure_decls[path] or "")
-  end
-  local sourced = 0
-  for _ in pairs(basis.sources) do
-    sourced = sourced + 1
-  end
-  put_count(sourced)
-  for path, digest in pairs(basis.sources) do
-    put_string(path)
-    put_string(digest)
-  end
-  local listed = 0
-  for _ in pairs(basis.edges) do
-    listed = listed + 1
-  end
-  put_count(listed)
-  for path, required in pairs(basis.edges) do
-    put_string(path)
-    put_count(#required)
-    for _, name in ipairs(required) do
-      put_string(name)
-    end
   end
   local aside = memo_path(whole) .. "." .. tostring(Proc.pid()) .. ".building"
   local body = table.concat(parts)

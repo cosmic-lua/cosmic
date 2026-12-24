@@ -134,7 +134,7 @@ local out = {
   "exe " .. ran({ "/proc/self/exe" }),
   "sibling " .. ran({ %q, "exists", "/" }),
 }
-local _, _ = require("cosmic.fs").put(1, table.concat(out, "\n"))
+local _, _ = require("cosmic.fs").stdout:write(table.concat(out, "\n"))
 ]=], table.concat(grants, ", "), program, tmp .. "/links/program", sibling)
   local started = Test.cosmic({ "-e", chunk }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })
   local result = assert(Child.run(started.argv, started.options))

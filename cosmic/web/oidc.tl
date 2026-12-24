@@ -322,12 +322,6 @@ local function read_provider(doc: {string: Json.Value}, issuer: string): Oidc.Pr
   }, ""
 end
 
---- `url` with the query `pairs` added.
-local function with_query(url: string, pairs_: {Url.Pair}): string
-  local joint = if url:find("?", 1, true) then "&" else "?" end
-  return url .. joint .. Url.encode_query(pairs_)
-end
-
 --- The identity a session keeps, or nil where it keeps none or one
 --- that is not whole.
 local function kept_identity(value: Json.Value?): Oidc.Identity?
@@ -608,7 +602,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     for _, name in ipairs(extra) do
       params[#params + 1] = { name = name, value = assert((opts.params or {})[name]) }
     end
-    return Response.redirect_external(with_query(p.authorization_endpoint, params), { status = 302 })
+    return Response.redirect_external(Url.with_query(p.authorization_endpoint, Url.encode_query(params)), { status = 302 })
   end
 
   --- Trades `code`, of the login under way `entry`, for tokens at `p`:
@@ -742,7 +736,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
         { name = "post_logout_redirect_uri", value = provider_logout },
       }
       if hint ~= nil then params[#params + 1] = { name = "id_token_hint", value = hint } end
-      return Response.redirect_external(with_query(ending, params))
+      return Response.redirect_external(Url.with_query(ending, Url.encode_query(params)))
     end
     return Response.redirect(after_logout)
   end
