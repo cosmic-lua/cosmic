@@ -40,6 +40,9 @@ local record Seed
     --- The Lua of the module `name`, nil and "" where the tree has no source for it (a binding of C, a declaration
     --- file), nil and why where it has one the compiler refuses.
     module: function(name: string): Module?, string
+    --- The files below the root that decided the modules asked for so far: those read, and those looked for and not
+    --- there. The bridge (core/bridge.lua) keys the Lua it keeps by them.
+    reads: function(): {string}
   end
 
   --- Compiles `sources` together as `cosmic compile` does ([`CompileGrammar.compile`]).
@@ -94,6 +97,7 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
   --- Why the tree has no one module for a name: a declaration file and a source of it (the complaint of [`Driver.pairing`]),
   --- or a declaration file that names no kind ([`Driver.naming`]).
   local paired: mut {string: string} = {}
+  local looked_for: mut {string} = { PRELUDE, STDLIB }
   build:provide(function(name: string): Driver.Source?
     local held = sources[name]
     if held ~= nil then
@@ -113,6 +117,7 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     -- A module is a declaration or a source, never both: one that has both is refused when it is asked for, as a build
     -- refuses it ([`internal.build.driver.declared`]); so is a declaration that says nothing of what it is ([`internal.build.driver.naming`]).
     for _, file in ipairs(Driver.candidates(name)) do
+      looked_for[#looked_for + 1] = file
       if first == nil then
         local read, _ = Fs.read(root .. "/" .. file)
         if read ~= nil then
@@ -192,7 +197,7 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     end
     return { file = file, code = emitted.code }, ""
   end
-  return { module = module }
+  return { module = module, reads = function(): {string} return looked_for end }
 end
 
 return Seed
