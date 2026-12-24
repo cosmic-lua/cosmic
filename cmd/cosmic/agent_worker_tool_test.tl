@@ -1232,6 +1232,26 @@ local function test_a_snippet_check_lays_a_file_out_and_holds_it_to_its_trees_co
   worker_close(w)
 end
 
+--- A snippet that mends a module and requires it is refused for the module as it was: the refusal says so, and what to do.
+local function test_a_snippet_that_mends_a_module_and_requires_it_is_told_to_mend_it_first()
+  local w = set_of_worker()
+  local dir = Fs.mkdtemp("agent-worker-")!
+  local bad = "local record Lib\n  n: integer\nend\n\nLib.n = \"one\"\n\nreturn Lib\n"
+  Fs.write(dir .. "/lib.tl", bad)!
+  local mend = "Host.edit(\"lib.tl\", { { old = \"\\\"one\\\"\", new = \"1\" } })\n"
+  local use = "local Lib = require(\"lib\")\nreturn { n = Lib.n }\n"
+  local both = shown(run(w, mend .. use, nil, dir))
+  assert(both:find("lib.tl is checked as it was before this snippet", 1, true) ~= nil and
+      Fs.read(dir .. "/lib.tl")! == bad, both)
+  local alone = shown(run(w, use, nil, dir))
+  assert(alone:find("(not_assignable)", 1, true) ~= nil and alone:find("before this snippet", 1, true) == nil, alone)
+  local mended = run(w, mend .. "return { done = true }\n", nil, dir)
+  assert(mended["ok"] == true, shown(mended))
+  local used = run(w, use, nil, dir)
+  assert(used["ok"] == true, shown(used))
+  worker_close(w)
+end
+
 --- A --modules tree the worker cannot read says so in a refusal, with its reason, rather than only that it holds no
 --- module of the name; the --grant that reopens it is named for a tree outside the working directory only, which the
 --- sandbox always grants.

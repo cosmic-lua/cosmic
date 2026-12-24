@@ -588,6 +588,22 @@ local function shadowed(loading: Loading, code: string): {string}
   return told
 end
 
+--- A line for each file of a module that `made` refuses `code` for and that `code` names, as one that mends the file does:
+--- the module is read before the snippet runs, so the mend has not been made.
+local function read_before(made: Pipeline.Alone, code: string): {string}
+  local told: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for _, one in ipairs(made.told) do
+    local file = one.file
+    if file ~= SNIPPET and seen[file] ~= true and code:find(file:match("[^/]*$") or file, 1, true) ~= nil then
+      seen[file] = true
+      told[#told + 1] = file .. " is checked as it was before this snippet, which did not run: where the snippet changes the " ..
+        "file, make the change in a snippet that does not require the module, and require it in the next"
+    end
+  end
+  return told
+end
+
 --- Makes `loading`'s checker anew where a module of its trees it read has changed on disk, or where `code` requires
 --- one it has not read: a module the checker found missing before may be there now.
 local function refresh(loading: Loading, code: string)
@@ -764,6 +780,9 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
       lines[#lines + 1] = said
     end
     for _, said in ipairs(shadowed(loading, code)) do
+      lines[#lines + 1] = said
+    end
+    for _, said in ipairs(read_before(made, code)) do
       lines[#lines + 1] = said
     end
     local refusal: mut {string: Json.Value} = { id = id, refused = Json.array(lines) }
