@@ -2165,6 +2165,7 @@ static int statement_rows_result (lua_State *L) {
 static int sqlite_disown (lua_State *L) {
   (void)L;
   disowned_times++;
+  cosmic_unix_disown();
   return 0;
 }
 
