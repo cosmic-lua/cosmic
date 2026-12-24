@@ -17,9 +17,10 @@ local invoke = require("cmd.cosmic.invoke")
 local layout = require("internal.cosmic.artifact_layout")
 local pack = require("cmd.cosmic.pack")
 
---- The worker reads its own prefix and database; the host program it writes runs.
+--- The worker reads its own prefix and database; the host program it writes runs,
+--- and a portable one, whose launcher is a shell script (`system`).
 Test.policy{
-  profiles = { "cosmic" },
+  profiles = { "cosmic", "system" },
   grants = { { path = "internal/build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" },
     { path = "vendor/cacert/certdata.txt", letters = "r" } },
 }
@@ -216,19 +217,16 @@ local function test_a_damaged_file_is_not_copied(tmp: string)
   end
 end
 
---- `--rebase` copies the running cosmic's launcher, which only the digest
---- of that whole file covers: a cosmic with a damaged one refuses, where it
---- would write the damage under a digest that names it. The one here is a
---- host program, which starts with no shell.
+--- `--rebase` copies the running cosmic's launcher, which no digest but the
+--- whole file's covers: a cosmic with a damaged one still starts, and
+--- refuses, where it would write the damage under a digest that names it.
 local function test_a_damaged_cosmic_does_not_rebase(tmp: string)
   local prefix = assert(artifact.trusted_prefix())
-  local core = assert(artifact.trusted_core())
-  local here = assert(artifact.system_of(prefix, core.target_id, core.configuration_id))
-  local portable = assert(artifact.program(prefix, assert(Store.own_database())))
-  local tool = assert(pack.repack(portable, {}, { "launcher" }, here)).bytes
-  -- In the launcher's comments, so it runs as before.
-  local at = assert(tool:find("trust boundary", 1, true))
-  assert(Fs.write(tmp .. "/cosmic", tool:sub(1, at - 1) .. "T" .. tool:sub(at + 1), 0x1ed))
+  local tool = assert(artifact.program(prefix, assert(Store.own_database())))
+  -- A message this start does not print.
+  local at = assert(tool:find("fewer than two private descriptors", 1, true))
+  assert(at < layout.shell_length, "the launcher does not hold it")
+  assert(Fs.write(tmp .. "/cosmic", tool:sub(1, at - 1) .. "F" .. tool:sub(at + 1), 0x1ed))
   assert(Fs.write(tmp .. "/p", portable_program()))
   local r = assert(Child.run({ tmp .. "/cosmic", "pack", tmp .. "/p", "-o", tmp .. "/copy", "--rebase" },
     { cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) }))
