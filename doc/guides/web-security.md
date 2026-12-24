@@ -374,26 +374,6 @@ local function test_a_host_the_app_does_not_name_is_400()
 end
 ```
 
-## passwords
-
-Keep what [`Password.hash`] returns, never the password.
-[`Password.verify`] is true for the password it was made from, and fails
-with kind "mismatch" for another. Both take some
-tenths of a second of CPU time on purpose, a millisecond at a time, so the
-other visitors do not wait. For a name with no account, pass nil as the kept
-text: that is a mismatch too, after the same work, so its time does not tell
-which names exist. Hashes take turns, and one that would wait behind 32 others
-fails at once with kind "timeout": send a 503 for it.
-
-```teal
-local Password = require("cosmic.password")
-
-local kept = assert(Password.hash("correct horse"))
-assert(Password.verify("correct horse", kept))
-local ok, why = Password.verify("correct horse", nil)
-assert(ok == nil and why.kind == "mismatch")
-```
-
 ## safe defaults
 
 Most of the safety is that the unsafe thing is not the easy one:
@@ -420,6 +400,26 @@ cosmic test --quiet
 
 ```output
 test: 6 tests passed
+```
+
+## passwords
+
+Keep what [`Password.hash`] returns, never the password.
+[`Password.verify`] is true for the password it was made from, and fails
+with kind "mismatch" for another. Both take some
+tenths of a second of CPU time on purpose, a millisecond at a time, so the
+other visitors do not wait. For a name with no account, pass nil as the kept
+text: that is a mismatch too, after the same work, so its time does not tell
+which names exist. Hashes take turns, and one that would wait behind 32 others
+fails at once with kind "timeout": send a 503 for it.
+
+```teal
+local Password = require("cosmic.password")
+
+local kept = assert(Password.hash("correct horse"))
+assert(Password.verify("correct horse", kept))
+local ok, why = Password.verify("correct horse", nil)
+assert(ok == nil and why.kind == "mismatch")
 ```
 
 [`Attempts.client_key`]: ../../cosmic/web/attempts.tl
