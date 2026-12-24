@@ -1,9 +1,12 @@
 // What core/wasm/parts.mjs runs to learn which pages of cosmic's database come first: what a visitor meets, in that
-// order. The page waits for what the first of them reads, so that one is to be small.
+// order. The page waits for what the first two read, so those are to be small: a shell, and
+// what it runs by itself, so that a network that goes away later ends no shell.
 import {SAMPLES} from './web/samples.js';
 
 /** The files of the terminal's directory. */
 export const files = {...SAMPLES, 'hello.tl': 'print("hello")\n'};
+/** How many runs the page waits for. */
+export const starts = 2;
 /** The words of each run. */
 export const runs = [
   ['sh', '-i'], ['sh', '-c', 'ls -l; cat notes.tl | head -2; grep Orion stars.csv | wc'], ['--version'], ['sky.tl'],
