@@ -162,17 +162,17 @@ local function test_limits()
   assert(#written((long:gsub("<a href=b>c</a>", "<img src=b alt=c>"))) < 10200000)
 end
 
---- A relative link past the limit on URLs is its words alone, though none was written: each of these is too long.
+--- A page resolves 20 MB of its base: a relative link past that is its words alone, and those before it are all written.
 local function test_the_urls_a_page_resolves_are_bounded()
-  local function last_link(links: integer): string?
-    local out: mut {string} = {}
-    for i = 1, links do
-      out[i] = ("<a href=/%d>c</a> "):format(i)
-    end
-    return written(table.concat(out) .. "<p><a href=/c>d</a>", "http://e.com/?" .. ("x"):rep(100000)):match("[^\n]*$")
+  local out: mut {string} = {}
+  for i = 1, 201 do
+    out[i] = ("<a href=/%d>c</a>"):format(i)
   end
-  assert(last_link(100) == "d", last_link(100))
-  assert(last_link(90) == "[d](http://e.com/c)", last_link(90))
+  local base = "http://e.com/?" .. ("x"):rep(99986)
+  local text = written(table.concat(out, " "), base)
+  local _, links = text:gsub("%]%(", "")
+  assert(links == 200, links)
+  assert(text:find("[c](http://e.com/200) c", 1, true) ~= nil, text:sub(-60))
 end
 
 local PIECES: {string} = { "a", "b c", " ", "\n", "1. ", "12) z", "- a", "+", "*", "**", "* x", "_", "__a__", "#", "## ", "`",

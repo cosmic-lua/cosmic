@@ -28,8 +28,8 @@
 ---   could not read it back.
 ---
 --- Each line of a list or a quote repeats what opens it, so a page made for it can be some 100 times as long in Markdown.
---- The URLs, which a long `<base>` repeats, are at most 10 MB, with those of the base each time a relative one is
---- resolved. A link past that is its words alone.
+--- The URLs, which a long `<base>` repeats, are at most 10 MB, and at most 20 MB of the base are read to resolve them. A
+--- link past either is its words alone.
 ---
 --- The dialect is CommonMark with the tables and `~~` of GFM, which [`cosmic.markdown`] reads too.
 --- @public
@@ -54,16 +54,22 @@ local type Node = HtmlTree.Node
 local MAX_DEPTH <const> = 10
 --- The longest URL written; a longer one is left out, and a link's words stay.
 local MAX_URL <const> = 2000
---- The most bytes of URLs written, and of the base each time one is resolved against it. A `<base>`, or a link a browser
---- makes again in each paragraph, is written many times for a few bytes of the page.
+--- The most bytes of URLs written. A `<base>`, or a link a browser makes again in each paragraph, is written many times
+--- for a few bytes of the page.
 local MAX_URLS <const> = 10000000
+--- The most bytes of the base read, over all relative URLs resolved against it.
+local MAX_RESOLVED <const> = 20000000
+--- The longest `href`, `src` or `class` read; a longer one is as none. A look into a table compares the whole of a long
+--- string, so one a browser makes again in each paragraph costs its length each time.
+local MAX_ATTRIBUTE <const> = 2 * MAX_URL
 --- The most empty cells written, over all tables: `colspan` makes many of a few bytes.
 local MAX_PADDING <const> = 20000
 
 --- What a page as a whole may still have written, and what is known of its attributes. A browser makes a `<b>` or an `<a>`
---- that is left open again in each paragraph, with the same attributes, so each long value is read once.
+--- that is left open again in each paragraph, with the same attributes, so what each says is kept.
 local record Limits
   mut urls: integer
+  mut resolved: integer
   mut padding: integer
   --- What [`target`] says of each `href` and `src`, or false for nil.
   targets: mut {string: string | false}
@@ -354,7 +360,7 @@ end
 --- `url`, of the page at `base`, as it is written between a link's parentheses; nil where it is not one to follow, or
 --- `limits` leave no room to resolve it.
 local function target(url: string?, base: string?, limits: Limits): string?
-  if url == nil or #url > 2 * MAX_URL then return nil end
+  if url == nil or #url > MAX_ATTRIBUTE then return nil end
   -- As a browser reads it: line breaks go wherever they are, and spaces and control characters at the ends.
   local whole = url:gsub("[\t\n\r]", ""):gsub("^[%z\1-\32]+", "")
   local stop = #whole
@@ -362,8 +368,8 @@ local function target(url: string?, base: string?, limits: Limits): string?
   whole = whole:sub(1, stop)
   if whole == "" or whole:sub(1, 1) == "#" then return nil end
   if base ~= nil and whole:find("^%a[%w+.-]*:") == nil then
-    if #base > limits.urls then return nil end
-    limits.urls = limits.urls - #base
+    if #base > limits.resolved then return nil end
+    limits.resolved = limits.resolved - #base
     whole = Url.resolve(base, whole)
   end
   local scheme = whole:match("^(%a[%w+.-]*):")
@@ -389,8 +395,9 @@ local function target(url: string?, base: string?, limits: Limits): string?
 end
 
 --- What `known` holds of `value`, an attribute's; or else what `read` says of it, which it then holds.
+--- Nil for a value over `MAX_ATTRIBUTE`.
 local function once(known: mut {string: string | false}, value: string?, read: function(string): string?): string?
-  if value == nil then return nil end
+  if value == nil or #value > MAX_ATTRIBUTE then return nil end
   local held = known[value]
   if held ~= nil then return if held ~= false then held else nil end end
   local found = read(value)
@@ -999,7 +1006,7 @@ end
 --- `node` itself is never left out, as with [`HtmlTree.text`].
 function HtmlMarkdown.write(node: HtmlTree.Element | HtmlTree.Document, opts?: HtmlMarkdown.Options): string
   local base = if opts ~= nil then opts.base else nil end
-  local limits: Limits = { urls = MAX_URLS, padding = MAX_PADDING, targets = {}, languages = {} }
+  local limits: Limits = { urls = MAX_URLS, resolved = MAX_RESOLVED, padding = MAX_PADDING, targets = {}, languages = {} }
   for _, own in ipairs(HtmlTree.elements(node, "base")) do
     -- The first with a URL is the one that counts.
     if own.namespace == "html" and own.attributes["href"] ~= nil then
