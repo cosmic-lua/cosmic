@@ -1,0 +1,3 @@
+CREATE TABLE book (title TEXT, author TEXT, year TEXT, pages INTEGER);
+INSERT INTO book VALUES ('Dune', 'Frank Herbert', '1965', 412), ('Emma', 'Jane Austen', '1815', NULL),
+  ('Persuasion', 'Jane Austen', '1817', 249), ('Ubik', 'Philip K. Dick', 'unknown', 202);

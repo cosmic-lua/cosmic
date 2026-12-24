@@ -136,6 +136,9 @@ local function unsupported(policy: rules.Policy): string
   if limits ~= nil and limits.processes ~= nil then
     return "limits.processes needs a user namespace of its own"
   end
+  if limits ~= nil and limits.tmp_bytes ~= nil then
+    return "limits.tmp_bytes needs a /tmp of the sandbox's own"
+  end
   for name in pairs(setup.set_env_digests or {}) do
     local set_env = setup.set_env
     if set_env == nil or set_env[name] == nil then

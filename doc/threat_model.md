@@ -126,8 +126,8 @@ parts of a policy that a running process can take on. `cosmic run` and
 ### known limits on macOS
 
 - **metadata shows**, always. so do the names in `/`.
-- **no namespaces.** `isolate`, `loopback`, `nest` and
-  `limits.processes` are refused. so is a root caller.
+- **no namespaces.** `isolate`, `loopback`, `nest`, `limits.processes`
+  and `limits.tmp_bytes` are refused. so is a root caller.
 - **a process may outlive the sandbox.** one that leaves its group is
   not ended with the program. Seatbelt still holds it.
 - **no named shared memory**, whatever is granted. a program shares

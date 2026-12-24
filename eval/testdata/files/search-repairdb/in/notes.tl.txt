@@ -1,0 +1,48 @@
+local Sqlite = require("cosmic.sqlite")
+
+local schema Tables [[
+  CREATE TABLE note (id INTEGER PRIMARY KEY, body TEXT NOT NULL, stars INTEGER, weight REAL NOT NULL DEFAULT 1.5);
+  CREATE TABLE tag (note INTEGER NOT NULL REFERENCES note (id), name TEXT NOT NULL);
+]]
+
+local record Notes
+  type Tables = Tables
+  record Note
+    id: integer
+    body: string
+    stars: integer
+    weight: number
+  end
+end
+
+function Notes.add(db: Tables, body: string, stars: integer?, tags: {string}): integer
+  db:transact(function()
+    db:run("INSERT INTO note (body, stars) VALUES (?, ?)", body, stars)
+    for _, name in ipairs(tags) do
+      db:run("INSERT INTO tag (note, name) VALUES (last_insert_rowid(), ?)", { name })
+    end
+  end)
+  return db:last_insert_rowid()
+end
+
+function Notes.find(db: Tables, id: integer): Notes.Note
+  local row = db:one("SELECT id, body, stars, weigth FROM note WHERE id = ?1", { id })
+  if not row then
+    return nil, "no note " .. id
+  end
+  return { id = row[1], body = row[2], stars = row[3], weight = row[4] }
+end
+
+function Notes.tagged(db: Tables, name: string): {string}
+  local bodies = {}
+  for row in db:rows("SELECT body FROM note JOIN tag ON tag.note = note.id WHERE tag.name = '" .. name .. "' ORDER BY id") do
+    bodies[#bodies + 1] = row:text(1)
+  end
+  return bodies
+end
+
+function Notes.count(db: Tables): integer
+  return db:one("SELECT count(*) FROM note"):integer(1)
+end
+
+return Notes

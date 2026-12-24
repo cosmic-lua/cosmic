@@ -1,0 +1,58 @@
+import sqlite3
+
+class Refused(Exception):
+    pass
+
+class Ledger:
+    def __init__(self, path):
+        self.db = sqlite3.connect(path)
+        self.db.executescript("""
+          CREATE TABLE account (name TEXT PRIMARY KEY, cents INTEGER NOT NULL);
+          CREATE TABLE move (id INTEGER PRIMARY KEY, src TEXT, dst TEXT, cents INTEGER NOT NULL, note TEXT);
+        """)
+
+    def open_account(self, name, cents=0):
+        try:
+            with self.db:
+                self.db.execute("INSERT INTO account VALUES (?, ?)", (name, cents))
+        except sqlite3.IntegrityError:
+            raise Refused(f"account {name} exists")
+
+    def balance(self, name):
+        row = self.db.execute("SELECT cents FROM account WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            raise Refused(f"no account {name}")
+        return row[0]
+
+    def transfer(self, src, dst, cents, note=None):
+        with self.db:
+            self.db.execute("UPDATE account SET cents = cents - ? WHERE name = ?", (cents, src))
+            self.db.execute("UPDATE account SET cents = cents + ? WHERE name = ?", (cents, dst))
+            self.db.execute("INSERT INTO move (src, dst, cents, note) VALUES (?, ?, ?, ?)", (src, dst, cents, note))
+            self.balance(dst)
+            if self.balance(src) < 0:
+                raise Refused(f"{src} is short by {-self.balance(src)}")
+
+    def moves(self):
+        return self.db.execute("SELECT id, src, dst, cents, note FROM move ORDER BY id").fetchall()
+
+ledger = Ledger(":memory:")
+
+def attempt(what, fn):
+    try:
+        fn()
+        print(f"{what}: ok")
+    except Refused as why:
+        print(f"{what}: refused, {why}")
+
+attempt("open ann", lambda: ledger.open_account("ann", 500))
+attempt("open bob", lambda: ledger.open_account("bob"))
+attempt("open ann again", lambda: ledger.open_account("ann", 9))
+attempt("ann to bob", lambda: ledger.transfer("ann", "bob", 120, "lunch"))
+attempt("bob to ann", lambda: ledger.transfer("bob", "ann", 200))
+attempt("ann to cat", lambda: ledger.transfer("ann", "cat", 10))
+attempt("bob to ann small", lambda: ledger.transfer("bob", "ann", 20))
+for id, src, dst, cents, note in ledger.moves():
+    print(id, src, dst, cents, note if note is not None else "-")
+for name in ("ann", "bob"):
+    print(name, ledger.balance(name))

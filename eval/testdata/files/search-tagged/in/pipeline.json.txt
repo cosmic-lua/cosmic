@@ -1,0 +1,7 @@
+{"name": "nightly", "steps": [
+ {"fetch": "https://example.com/a.csv", "retries": 3},
+ {"run": ["sort", "-u", "a.csv"], "env": {"LC_ALL": "C", "TMP": "/tmp"}},
+ {"wait": 2.5},
+ {"run": ["wc", "-l"]},
+ {"fetch": "https://example.com/b.csv", "retries": null}
+], "on": {"day": "mon", "hour": 4}}
