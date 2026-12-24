@@ -112,6 +112,13 @@ local function read_stamp(text: string, records: string): Stamp?, string
   } }, ""
 end
 
+--- What [`stage`] answers where it stops for `trouble`: the working database closed, and the trouble said.
+local function given_up(handle: work.Handle, trouble: string): Staged?, boolean
+  local _, _ = work.close(handle)
+  log:complain("boot: " .. trouble)
+  return nil, false
+end
+
 --- Stages the tree into the build directory's working database, parses
 --- and compiles it, and writes the projection and the carried database
 --- beside the tool. Everything the Teal half of a boot does before the
@@ -131,48 +138,34 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
   end
   local standing, standing_trouble = tree.booted(root)
   if standing == nil then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. standing_trouble)
-    return nil, false
+    return given_up(handle, standing_trouble)
   end
   local staged, stage_trouble = work.stage(handle, standing)
   if staged == nil then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. stage_trouble)
-    return nil, false
+    return given_up(handle, stage_trouble)
   end
   local fingerprint, print_trouble = identity.record_fingerprint(handle.db, handle.root)
   if fingerprint == nil then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. print_trouble)
-    return nil, false
+    return given_up(handle, print_trouble)
   end
   -- Read from the tree itself, as zig reads vendor/cacert: the zones
   -- are data, which no patch record edits.
   local zones, zones_trouble = work.read_zoneinfo(root .. "/vendor/tzdata/zoneinfo")
   if zones == nil then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. zones_trouble)
-    return nil, false
+    return given_up(handle, zones_trouble)
   end
   local zoned, zoned_trouble = work.put_zoneinfo(handle, zones)
   if not zoned then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. zoned_trouble)
-    return nil, false
+    return given_up(handle, zoned_trouble)
   end
   -- Likewise the files cosmic.web serves under /_web/, hashed here.
   local web, web_trouble = work.read_web_assets(root .. "/vendor")
   if web == nil then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. web_trouble)
-    return nil, false
+    return given_up(handle, web_trouble)
   end
   local web_put, web_put_trouble = work.put_web_assets(handle, web)
   if not web_put then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. web_put_trouble)
-    return nil, false
+    return given_up(handle, web_put_trouble)
   end
 
   -- Keyed by the tree's own code, which is this boot's: the bridge runs the tree's build code
@@ -234,18 +227,14 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
   local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled,
     result.cached, if written then "PASS" else "FAIL" end)
   if not written then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. write_trouble)
-    return nil, false
+    return given_up(handle, write_trouble)
   end
 
   -- The tool carries the projection without the tree's own tests and
   -- examples, which `cosmic test` reads from the projection itself.
   local carried, carry_trouble = writer.carried(database_path, output.carried, stamps.fill)
   if not carried then
-    local _, _ = work.close(handle)
-    log:complain("boot: " .. carry_trouble)
-    return nil, false
+    return given_up(handle, carry_trouble)
   end
   local closed, close_trouble = work.close(handle)
   if not closed then

@@ -437,6 +437,22 @@ function schema.hold(db: Sqlite.Handle): (Build) | (nil, Failure)
   return Sqlite.hold(db, Build)
 end
 
+--- What `fill` answers of a new database in memory that holds the schema, closed after it: whether it did its work,
+--- and why not.
+function schema.in_memory(fill: function(Build): boolean, string): boolean, string
+  local opened, open_trouble = Sqlite.memory()
+  if opened == nil then return false, tostring(open_trouble) end
+  local db, hold_trouble = schema.hold(opened)
+  if db == nil then
+    local _, _ = opened:close()
+    return false, tostring(hold_trouble)
+  end
+  local ok, trouble = fill(db)
+  local _, _ = db:close()
+  if not ok then return false, trouble end
+  return true, ""
+end
+
 --- The query that gives one digest of the data tables a binary carries
 --- that `cosmic pack --refresh` replaces without moving its runtime identity
 --- (core/store.c, `runtime`): every zone by name and bytes, every CA

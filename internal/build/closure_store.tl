@@ -1301,17 +1301,7 @@ function closure_store.write(whole: string, out: string, names: {string},
     if not moved then return false, tostring(move_why) end
     return true, ""
   end
-  local opened, open_trouble = Sqlite.memory()
-  if opened == nil then return false, tostring(open_trouble) end
-  local db, hold_trouble = schema.hold(opened)
-  if db == nil then
-    local _, _ = opened:close()
-    return false, tostring(hold_trouble)
-  end
-  local ok, trouble = fill(db)
-  local _, _ = db:close()
-  if not ok then return false, trouble end
-  return true, ""
+  return schema.in_memory(fill)
 end
 
 return closure_store

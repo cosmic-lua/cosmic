@@ -1719,13 +1719,9 @@ local function sandbox_here(): test_sandbox_probe.Answer
   return answer
 end
 
---- Reporting receives copies, never the mutable state that judges a run.
+--- A report that sorts its list receives a copy, never the mutable state that judges a run.
 local function say_skips(rec: Recording)
-  local skips: mut {string} = {}
-  for i, skip in ipairs(rec.skips) do
-    skips[i] = skip
-  end
-  for _, line in ipairs(test_report.skips(skips)) do
+  for _, line in ipairs(test_report.skips(rec.skips)) do
     log:say(line)
   end
   local unchecked: mut {string} = {}
@@ -1735,11 +1731,7 @@ local function say_skips(rec: Recording)
   for _, line in ipairs(test_report.unchecked(unchecked)) do
     log:say(line)
   end
-  local deliberate: mut {string} = {}
-  for i, reason in ipairs(rec.deliberate) do
-    deliberate[i] = reason
-  end
-  for _, line in ipairs(test_report.deliberate(deliberate)) do
+  for _, line in ipairs(test_report.deliberate(rec.deliberate)) do
     log:say(line)
   end
   local stopped: mut {string} = {}
@@ -1749,11 +1741,7 @@ local function say_skips(rec: Recording)
   for _, line in ipairs(test_report.stopped(stopped)) do
     log:say(line)
   end
-  local nas: mut {string} = {}
-  for i, na in ipairs(rec.nas) do
-    nas[i] = na
-  end
-  for _, line in ipairs(test_report.nas(nas)) do
+  for _, line in ipairs(test_report.nas(rec.nas)) do
     log:say(line)
   end
 end
@@ -1971,6 +1959,13 @@ local function prune_scratch()
   end
 end
 
+--- The exit code of a run that stops for `trouble`: the working database closed, and the trouble said.
+local function given_up(handle: work.Handle, trouble: string): integer
+  local _, _ = work.close(handle)
+  log:complain("test: " .. trouble)
+  return 5
+end
+
 --- The checkout taken: its rebuild lock held, its working database
 --- opened and staged, and a stale tool rebuilt. The exit code to stop
 --- with, or nil to go on.
@@ -2008,9 +2003,7 @@ local function hold_checkout(ctx: Run): integer?
   ctx.handle = handle
   local staged, stage_trouble = work.stage(handle, standing)
   if staged == nil then
-    local _, _ = work.close(handle)
-    log:complain("test: " .. stage_trouble)
-    return 5
+    return given_up(handle, stage_trouble)
   end
   ctx.staged = staged
 
@@ -2043,16 +2036,12 @@ local function read_identities(ctx: Run): integer?
   ctx.tool, ctx.compiled_by = names.tool, names.compiled_by
   local runtime, runtime_trouble = test_key.runtime_of()
   if runtime == nil then
-    local _, _ = work.close(handle)
-    log:complain("test: " .. runtime_trouble)
-    return 5
+    return given_up(handle, runtime_trouble)
   end
   ctx.identity, ctx.runtime = runtime.identity, runtime.runtime
   local harness, harness_trouble = test_key.binary_harness()
   if harness == nil then
-    local _, _ = work.close(handle)
-    log:complain("test: the running binary's test harness: " .. harness_trouble)
-    return 5
+    return given_up(handle, "the running binary's test harness: " .. harness_trouble)
   end
   ctx.harness = harness
   -- A checked run's modules carry checks, which no tool may be made of
@@ -2076,9 +2065,7 @@ local function choose_sandbox(ctx: Run): integer?
   if ctx.held == true or leg ~= "" then
     local read, promises_trouble = host_names.read_promises(Env.read("COSMIC_TEST_PROMISES") or "")
     if read == nil then
-      local _, _ = work.close(handle)
-      log:complain("test: COSMIC_TEST_PROMISES: " .. promises_trouble)
-      return 5
+      return given_up(handle, "COSMIC_TEST_PROMISES: " .. promises_trouble)
     end
     if #read.unknown > 0 then
       log:say("test: COSMIC_TEST_PROMISES: left out " .. table.concat(read.unknown, ", ") ..
@@ -2104,12 +2091,10 @@ local function choose_sandbox(ctx: Run): integer?
   -- run them unsandboxed and pass having confined nothing.
   local holder = Env.read(confine.held_variable)
   if sandbox_mode ~= "off" and holder ~= nil and holder ~= "" then
-    local _, _ = work.close(handle)
-    log:complain("test: this run was started in " .. holder .. "'s worker, which a " ..
+    return given_up(handle, "this run was started in " .. holder .. "'s worker, which a " ..
         "Landlock ruleset holds, under which the kernel refuses every mount, and so every " ..
         "worker's sandbox: declare the grant { calls = \"nest\" } in its Test.policy, or start the run with " ..
         test_sandbox.switch .. "=0")
-    return 5
   end
   if sandbox_mode ~= "off" then
     local answer = sandbox_here()
@@ -2119,9 +2104,7 @@ local function choose_sandbox(ctx: Run): integer?
     if answer.broken then
       -- Neither a limit of the host nor a sandbox: a run that went on
       -- unsandboxed would pass having confined nothing.
-      local _, _ = work.close(handle)
-      log:complain("test: the probe of whether workers can be sandboxed failed: " .. why)
-      return 5
+      return given_up(handle, "the probe of whether workers can be sandboxed failed: " .. why)
     end
     if sandboxed then
       ctx.runtime = test_key.sandboxed_runtime(assert(ctx.runtime), assert(ctx.harness).modules)
@@ -2134,9 +2117,7 @@ local function choose_sandbox(ctx: Run): integer?
       local held = if sandbox_mode == "on" then test_sandbox.switch .. "=1" elseif
         Env.read("COSMIC_CI_REQUIRE_SANDBOX") == "1" then "COSMIC_CI_REQUIRE_SANDBOX=1" else nil end
       if held ~= nil then
-        local _, _ = work.close(handle)
-        log:complain("test: " .. held .. ", but no worker can be sandboxed here: " .. why)
-        return 5
+        return given_up(handle, held .. ", but no worker can be sandboxed here: " .. why)
       end
       -- The head line below holds `why`; the summary points back to it.
       sandbox_summary = "; unsandboxed, as no worker can be sandboxed here (see the head line)"
@@ -2238,9 +2219,7 @@ local function build_tree(ctx: Run): integer?
     -- The stage's rows are committed here, as a build's write commits them.
     local committed, commit_trouble = work.commit(handle)
     if not committed then
-      local _, _ = work.close(handle)
-      log:complain("test: " .. commit_trouble)
-      return 5
+      return given_up(handle, commit_trouble)
     end
   else
     local outcome = importer.telling()
@@ -2260,9 +2239,7 @@ local function build_tree(ctx: Run): integer?
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, compiled.compiled,
       compiled.cached, if written then "PASS" else "FAIL" end)
     if not written then
-      local _, _ = work.close(handle)
-      log:complain("test: " .. write_trouble)
-      return 5
+      return given_up(handle, write_trouble)
     end
     -- Keyed over the plan this build made, as a lookup's build keys its own ([`internal.build.rebuild`]).
     local signed = writer.signed()
@@ -2445,9 +2422,7 @@ local function open_records(ctx: Run): integer?
   -- Every verdict and every coverage row of this run lands together.
   local begun, begin_trouble = work.begin(handle)
   if not begun then
-    local _, _ = work.close(handle)
-    log:complain("test: " .. begin_trouble)
-    return 5
+    return given_up(handle, begin_trouble)
   end
   local records_path = handle.dir .. "/build.db"
   local records = handle.db
@@ -2455,25 +2430,19 @@ local function open_records(ctx: Run): integer?
   local previous, previous_trouble = previous_runs(records)
   if previous == nil then
     local _, _ = work.rollback(handle)
-    local _, _ = work.close(handle)
-    log:complain("test: " .. records_path .. ": " .. previous_trouble)
-    return 5
+    return given_up(handle, records_path .. ": " .. previous_trouble)
   end
   ctx.previous = previous
   local verdicts, verdicts_trouble = test_key.known_verdicts(records)
   if verdicts == nil then
     local _, _ = work.rollback(handle)
-    local _, _ = work.close(handle)
-    log:complain("test: " .. records_path .. ": " .. verdicts_trouble)
-    return 5
+    return given_up(handle, records_path .. ": " .. verdicts_trouble)
   end
   ctx.verdicts = verdicts
   local epoch, epoch_trouble = test_key.epoch_of()
   if epoch == nil then
     local _, _ = work.rollback(handle)
-    local _, _ = work.close(handle)
-    log:complain("test: " .. epoch_trouble)
-    return 5
+    return given_up(handle, epoch_trouble)
   end
   ctx.epoch = epoch
   ctx.credited = {}
@@ -2592,9 +2561,7 @@ local function gather_key_inputs(ctx: Run): integer?
   })
   if trouble ~= nil then
     local _, _ = work.rollback(handle)
-    local _, _ = work.close(handle)
-    log:complain("test: " .. trouble)
-    return 5
+    return given_up(handle, trouble)
   end
   local unchecked = assert(ctx.result).unchecked
   if unchecked ~= nil then
