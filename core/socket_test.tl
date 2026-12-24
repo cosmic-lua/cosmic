@@ -237,7 +237,7 @@ local function test_a_full_unix_backlog_refuses_a_connection_at_once(tmp: string
     if client == nil then break end
     held[#held + 1] = client
   end
-  local want = assert(sys.uname()).sysname == "Darwin" and raw.ECONNREFUSED or raw.EAGAIN -- checked: and_ternary
+  local want = if assert(sys.uname()).sysname == "Darwin" then raw.ECONNREFUSED else raw.EAGAIN end
   local started, start_why, start_errno = raw.start(unix(path))
   assert(started == nil and start_errno == want, start_why)
   for _, conn in ipairs(held) do assert(conn:close()) end

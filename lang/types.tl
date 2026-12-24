@@ -861,7 +861,7 @@ local function parameter_name(names: Names, level: integer, index: integer): str
   local name = "P" .. tostring(index) .. (if level == 0 then "" else "_" .. tostring(level) end)
   if index < #NAME_LETTERS then
     local letter = NAME_LETTERS:sub(index + 1, index + 1)
-    name = level == 0 and letter or (letter .. "_" .. tostring(level)) -- checked: and_ternary
+    name = if level == 0 then letter else (letter .. "_" .. tostring(level)) end
   end
   local taken: {string: boolean} = names.taken or declared_names(names.root)
   names.taken = taken
@@ -1323,7 +1323,7 @@ show = function(t: Type, names: Names, parenthesized: boolean): string
     return if parenthesized then "(" .. text .. ")" else text end
   elseif (t.tag == "var") then
     local binder = names.binders[#names.binders - t.depth]
-    local name = binder ~= nil and binder[t.index + 1] or nil -- checked: and_ternary
+    local name = if binder ~= nil then binder[t.index + 1] else nil end
     return name or ("?" .. tostring(t.depth) .. "." .. tostring(t.index))
   elseif (t.tag == "fn") then
     local text = show_fn(t, names)
@@ -1428,7 +1428,7 @@ local function measure(t: Type)
     changes = changes or t.mut
   elseif (t.tag == "fn") then
     -- The function's own variables are bound by it.
-    open = #t.tparams > 0 and math.max(0, open - 1) or open -- checked: and_ternary
+    open = if #t.tparams > 0 then math.max(0, open - 1) else open end
   end
   -- A view does not reach through a named type or a function.
   t.open = open
@@ -1545,7 +1545,7 @@ local function union_of(store: Store, members: {Type}): Type
     end
   end
   if #kept == 0 then
-    return g.nilable and store.atoms["nil"] or store.never -- checked: and_ternary
+    return if g.nilable then store.atoms["nil"] or store.never else store.never end
   end
   if #kept == 1 and not g.nilable then
     return kept[1]
@@ -2268,7 +2268,7 @@ end
 
 local function integer(r: Reader): integer
   local word = atom(r)
-  local n = word:match("^%d+$") ~= nil and #word < 10 and math.tointeger(tonumber(word)) or nil -- checked: and_ternary
+  local n = if word:match("^%d+$") ~= nil and #word < 10 then math.tointeger(tonumber(word)) else nil end
   if n == nil then
     fail(r, "a number was expected, not " .. word)
   end
@@ -2293,7 +2293,7 @@ local function string_of(r: Reader): string
       return table.concat(out)
     end
     local digits = text:match("^%d%d%d", stop + 1)
-    local byte = digits ~= nil and math.tointeger(tonumber(digits)) or nil -- checked: and_ternary
+    local byte = if digits ~= nil then math.tointeger(tonumber(digits)) else nil end
     if byte == nil or byte > 255 then
       fail(r, "a string has a bad escape")
     end

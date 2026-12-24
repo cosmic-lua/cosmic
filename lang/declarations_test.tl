@@ -1130,7 +1130,7 @@ local function test_a_global_record_named_for_a_primitive_is_a_value_and_the_typ
   local library = Programs.lower(program, "std", "global record string\n  upper: function(string): string\nend\n", "decl")
   assert(Programs.codes(library.lowered) == "", Programs.codes(library.lowered))
   local entry = program.globals["string"]
-  local decl = entry ~= nil and entry.decl or nil -- checked: and_ternary
+  local decl = if entry ~= nil then entry.decl else nil end
   assert(decl ~= nil and decl.name == "std.string")
   local user = Programs.lower(program, "user", "local s: string\n")
   assert(#user.lowered.errors == 0)

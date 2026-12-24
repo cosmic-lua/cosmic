@@ -14,11 +14,15 @@ from the shell, and then shows a sandboxed tool and a server behind OAuth.
 
 ## a server
 
-A server is a spec given to [`McpServer.new`]. A tool is its listing and a
-handler. The server checks the arguments against the tool's `inputSchema`
-before the handler runs, so the handler can trust them. A tool with an
-`outputSchema` returns [`Mcp.structured`], and the server checks that
-too. A resource template names a family of resources, and `read` reads one
+A server is a spec given to [`McpServer.new`]. [`McpServer.tool`] makes a tool
+from a record of its arguments. The record gives the tool's `inputSchema`, with
+each field's doc comment as its description, and the handler gets the record.
+So write that comment for the client's model: do not put a private note there.
+The server checks the arguments against the schema before the handler runs.
+`limits` adds what a type cannot say, such as `minLength`.
+[`McpServer.structured_tool`] takes a record of the result too, which gives the
+tool's `outputSchema`. A tool whose arguments are known only as the program
+runs is a [`McpServer.ToolSpec`], with a schema written by hand. A resource template names a family of resources, and `read` reads one
 of them by its URI. A prompt fills in messages from its arguments, and
 `complete` suggests values for an argument while a person types it.
 
@@ -27,13 +31,27 @@ of them by its URI. A prompt fills in messages from its arguments, and
 --- completes its argument.
 
 local Failure = require("cosmic.failure")
-local Json = require("cosmic.json")
 local Mcp = require("cosmic.mcp")
 local McpServer = require("cosmic.mcp.server")
+local Shape = require("cosmic.shape")
 
 local record Notes
   --- A server that keeps its notes in memory, for as long as it runs.
   new: function(): McpServer.Instance
+end
+
+local record AddNote
+  --- the note's words
+  text: string
+end
+
+local record Added
+  --- the note's number, from 1
+  id: integer
+end
+
+--- `count` takes no argument.
+local record Count
 end
 
 local STYLES <const>: {string} = { "brief", "bullets", "detailed" }
@@ -44,26 +62,22 @@ function Notes.new(): McpServer.Instance
     info = { name = "notes", version = "1.0.0" },
     instructions = "Keeps short notes. Add one with add_note.",
     tools = {
-      {
-        tool = {
-          name = "add_note",
-          description = "Adds a note and returns its number.",
-          inputSchema = Mcp.object_schema({ text = { type = "string", minLength = 1 } }, { "text" }),
-          outputSchema = Mcp.object_schema({ id = { type = "integer" } }, { "id" }),
-        },
-        call = function(args: {string: Json.Value}, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
-          -- The schema holds: text is a string by now.
-          local text = tostring(args["text"])
-          notes[#notes + 1] = text
-          return Mcp.structured({ id = #notes })
+      McpServer.structured_tool(Shape.record_of("AddNote"), Shape.record_of("Added"), {
+        name = "add_note",
+        description = "Adds a note and returns its number.",
+        limits = { text = { minLength = 1 } },
+        call = function(args: AddNote, _: McpServer.Call): (Added) | (nil, Failure)
+          notes[#notes + 1] = args.text
+          return { id = #notes }
         end,
-      },
-      {
-        tool = { name = "count", description = "How many notes there are.", inputSchema = Mcp.object_schema({}) },
-        call = function(_: {string: Json.Value}, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+      }),
+      McpServer.tool(Shape.record_of("Count"), {
+        name = "count",
+        description = "How many notes there are.",
+        call = function(_: Count, _call: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
           return Mcp.result({ tostring(#notes) })
         end,
-      },
+      }),
     },
     templates = { { uriTemplate = "note://{id}", name = "note", mimeType = "text/plain" } },
     read = function(uri: string, _: McpServer.Call): ({Mcp.ResourceContents} | false) | (nil, Failure)
@@ -181,8 +195,8 @@ figures of a test run that passes.
 
 [`cosmic agent`](agent.md#mcp-servers) calls the servers that
 `~/.config/cosmic/mcp.json` lists, or the file that its `--mcp` option
-names. A server is a program by its absolute path, outside the directory
-the agent works in, or a `url`:
+names. A server is a program by its absolute path, outside every directory
+that the agent's tools may write, or a `url`:
 
 ```text
 {"servers": {
@@ -191,9 +205,10 @@ the agent works in, or a `url`:
 }}
 ```
 
-The program runs in a sandbox that reaches only itself, the system's
-files and what a `policy` beside its `command` grants. A `url` server is
-asked with no credential: the file takes no token and no OAuth sign-in.
+The program starts in `/`, and runs in a sandbox that reaches only
+itself, the system's files and what a `policy` beside its `command`
+grants. A `url` server is asked with no credential: the file takes no
+token and no OAuth sign-in.
 `cosmic docs cosmic.agent.mcp` has the whole form, and
 `cosmic agent prompt` shows the servers as the model reads them.
 
@@ -378,7 +393,6 @@ none of them. Elicitation is there: a handler asks the person for input with
 [`cosmic.mcp.client`]: ../../cosmic/mcp/client.tl
 [`cosmic.mcp.server`]: ../../cosmic/mcp/server.tl
 [`Failure`]: ../../cosmic/failure.tl
-[`Mcp.structured`]: ../../cosmic/mcp/init.tl
 [`McpClient.spawn`]: ../../cosmic/mcp/client.tl
 [`McpServer.bearer`]: ../../cosmic/mcp/server.tl
 [`McpServer.command`]: ../../cosmic/mcp/server.tl
@@ -387,3 +401,6 @@ none of them. Elicitation is there: a handler asks the person for input with
 [`McpServer.Instance.main`]: ../../cosmic/mcp/server.tl
 [`McpServer.jwt`]: ../../cosmic/mcp/server.tl
 [`McpServer.new`]: ../../cosmic/mcp/server.tl
+[`McpServer.structured_tool`]: ../../cosmic/mcp/server.tl
+[`McpServer.tool`]: ../../cosmic/mcp/server.tl
+[`McpServer.ToolSpec`]: ../../cosmic/mcp/server.tl
