@@ -9,7 +9,7 @@ is worked on, in a branch; `cosmic` itself is to serve it.
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
 - `../cmd/tabos/` is the tab's own node, its store and the sites of the tailnet.
 - `web/agent.js` is what `cosmic agent` may see and do at the desktop, and what it must ask for. `../cmd/tabos/desktop.tl`
-  offers that as an MCP server. What a page load knows of the files that agents made ends with it.
+  offers that as an MCP server, whose description tells a new session where it runs, the windows and the files' names. What a page load knows of the files that agents made ends with it.
 - `serve.mjs` serves `web/` at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - `web/sw.js` keeps a whole version for a start with no network. To end it in every browser that has it, publish
   `web/sw-off.js` in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.

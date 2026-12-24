@@ -187,7 +187,7 @@ const tab = {
   /** Whether messages may come to the terminals; `on` sets it. */
   async messages(on) { if (on !== undefined) { hints.seen[on ? 'delete' : 'add']('mute'); await told(); } return !hints.seen.has('mute'); },
   install: () => install(), edit: path => edit(path), window: name => open(name),
-  agent: () => { const agent = new Agent(++agent_count, desk, asker); agents.set(agent.id, agent); return agent; },
+  agent: terminal => { const agent = new Agent(++agent_count, desk, asker, terminal); agents.set(agent.id, agent); return agent; },
 };
 /** What the shell of `agent`'s terminal may ask of the tab: no more than the agent itself. */
 function lent(agent) {
@@ -555,6 +555,7 @@ const desk = {
   },
   files: async () => (await cosmic('files')).files.map(file => file.path),
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
+  state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,
   began() { working(); },
   /** Tells the person what an agent did. */
@@ -735,7 +736,8 @@ function shellWindow(another = false, was, agent = null) {
   const last = [...windows.values()].filter(w => w.terminal && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
   const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480);
-  const terminal = w.terminal = new Terminal(w.body, {close: () => w.node.querySelector('.close').click()}), shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
+  const terminal = w.terminal = new Terminal(w.body, {close: () => w.node.querySelector('.close').click()}); terminal.window = w.id;
+  const shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
   marked(w, agent); w.says = async () => ({text: terminal.text()});
   terminal.shell = shell;
   const name = w.name = terminals === 1 ? 'Terminal' : `Terminal ${terminals}`;

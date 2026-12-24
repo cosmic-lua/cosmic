@@ -51,6 +51,8 @@ end
 local record Read
   --- the window's number
   window: integer
+  --- all of the terminal that your session was started in, for which the person is asked; its last lines without it
+  all?: boolean
 end
 
 local record Text
@@ -157,9 +159,9 @@ local function said(kind: string, body: string): (string) | (nil, Failure)
   return HtmlMarkdown.write(tree)
 end
 
---- What the window numbered `window` shows, as the page tells it to `ask`.
-local function shown(ask: Ask, window: integer): (Text) | (nil, Failure)
-  local got, why = ask("read", { window = window })
+--- What the window that `args` names shows, as the page tells it to `ask`.
+local function shown(ask: Ask, args: Read): (Text) | (nil, Failure)
+  local got, why = ask("read", { window = args.window, all = args.all == true })
   if got == nil then return nil, why end
   local title, text, body = got["title"], got["text"], got["body"]
   if not (title is string) then return nil, Failure.new("the page gave no title") end
@@ -188,9 +190,9 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
       }),
       McpServer.structured_tool(Shape.record_of("Read"), Shape.record_of("Text"), {
         name = "read",
-        description = "What a window shows, as text. The person is asked first, but for a file, a drawing and a terminal of yours.",
+        description = "What a window shows, as text. The person is asked first, but for a file, a drawing, a terminal of yours and the end of the one that your session was started in.",
         call = function(args: Read, _: McpServer.Call): (Text) | (nil, Failure)
-          return shown(ask, args.window)
+          return shown(ask, args)
         end,
       }),
       McpServer.structured_tool(nothing, Shape.record_of("Machines"), {
