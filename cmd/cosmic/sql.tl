@@ -1211,7 +1211,8 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   return verb_spec.run("sql", Verb, argv, function(read: verb_spec.Read): integer
     return run_read(read, root, to, stdin or bare.stdin)
   end,
-    function(text: string) local _, _ = to.out(text) end, to.err)
+    function(text: string) local _, _ = to.out(text) end,
+    function(line: string) to.err(TerminalText.lines(line)) end)
 end
 
 --- The `sql` verb as [`cmd/cosmic/verb_list.tl`] lists it. Never stale-checked,

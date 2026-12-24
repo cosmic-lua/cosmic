@@ -36,7 +36,7 @@ local function test_every_listed_module_has_its_spec()
       if spec.parsed == nil or spec.program_slot ~= nil then
         assert(spec.run ~= nil, name .. ": no run, and dispatch may not hand it the line read")
       else
-        assert(spec.run == nil, name .. ": dispatch always hands it the line read, so nothing calls its run")
+        assert(spec.run == nil, name .. ": dispatch runs it by the line read alone, so nothing calls its run")
       end
       assert(type(bare) == "boolean", name .. ": say whether it is bare")
     end
