@@ -356,15 +356,16 @@ local function repo_path(repo: Github.Repository): string
   return "/repos/" .. repo.owner .. "/" .. repo.name
 end
 
---- A refusal of `label` (`GET /repos/o/n`) for `response`'s status,
---- its code that status, so a caller can tell a 404 from a 403.
-local function refusal(label: string, response: Http.Reply): Failure
+--- The Failure for a request `label` (`GET /repos/o/n`) that GitHub answered
+--- with `response`: what GitHub said, its `code` the status, so a caller can
+--- tell a 404 from a 403.
+function Github.refusal(label: string, response: Http.Reply): Failure
   return Failure.coded("github: " .. label .. ": " .. said(response), response.status)
 end
 
---- [`refusal`] as a call's answer.
+--- [`Github.refusal`] as a call's answer.
 local function refused(label: string, response: Http.Reply): (nil, Failure)
-  return nil, refusal(label, response)
+  return nil, Github.refusal(label, response)
 end
 
 --- The version of the REST API each request asks for.
@@ -386,7 +387,7 @@ local function send_bytes(method: string, url: string, label: string, token: str
     module = "github", method = method, url = url, label = label, token = token,
     accept = "application/vnd.github+json", headers = { ["X-GitHub-Api-Version"] = VERSION },
     body = text, content_type = content_type, timeout_ns = opts.timeout_ns, request = opts.request,
-    classical = opts.classical ~= false, max_bytes = opts.max_bytes or API_MOST, want = want, refused = refusal,
+    classical = opts.classical ~= false, max_bytes = opts.max_bytes or API_MOST, want = want, refused = Github.refusal,
   })
 end
 
@@ -578,7 +579,7 @@ function Github.pull_state(token: string, repo: Github.Repository, number: integ
 end
 
 --- What GitHub answered for a GET of `path` of `repo` (relative to it:
---- `git/matching-refs/tags`, `commits?sha=main`), with `token`: any
+--- `git/matching-refs/tags`, `commits?sha=main`, `""` for `repo` itself), with `token`: any
 --- JSON value. A status but 200 fails, the failure's `code` the status,
 --- and so does a reply past `max_bytes` (8 MiB): a large blob needs more.
 function Github.get(token: string, repo: Github.Repository, path: string,
@@ -586,7 +587,7 @@ function Github.get(token: string, repo: Github.Repository, path: string,
   if path:sub(1, 1) == "/" or dotted(path) then
     return refuse("a path under the repository, not " .. path)
   end
-  return call_value("GET", repo_path(repo) .. "/" .. path, token, nil, 200, on_host(given, repo))
+  return call_value("GET", repo_path(repo) .. (if path == "" then "" else "/" .. path end), token, nil, 200, on_host(given, repo))
 end
 
 --- The asset GitHub sent, or nil and the field it lacks.
