@@ -1,0 +1,10 @@
+file: release/c/wuffs-v0.4.c
+note: Between two calls the xz decoder holds back the last bytes of a block that has a BCJ filter, since the filter may need the ones after them. The next call writes them out, and then hands LZMA2 the rest of the buffer, cut at `wi`: but `wi` still stood before those bytes, so LZMA2 took them for its own output, which its dictionary holds already, and every distance was off by them. A filtered stream read in more than one call then failed with "bad distance", or gave wrong bytes where it carries no check. This moves `wi` past them before the cut. Seen with 0.4.0-alpha.13; not reported upstream. cosmic/compress_test.tl decodes a stream of each filter in pieces.
+--- find
+              if (a_dst) {
+                memcpy(&o_0_a_dst, a_dst, sizeof(*a_dst));
+--- replace
+              if (a_dst) {
+                a_dst->meta.wi = ((size_t)(iop_a_dst - a_dst->data.ptr));
+                memcpy(&o_0_a_dst, a_dst, sizeof(*a_dst));
+--- end

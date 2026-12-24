@@ -54,7 +54,7 @@ local function response(query: string, reply: Reply, question_end: integer): str
   local records = reply.records
   local chain = reply.chain
   local parts: mut {string} = {
-    string.pack(">I2I2I2I2I2I2", id, 0x8180 | reply.rcode, 1, #records + (chain and 2 or 0), 0, 0),
+    string.pack(">I2I2I2I2I2I2", id, 0x8180 | reply.rcode, 1, #records + ((chain and 2) or 0), 0, 0),
     query:sub(13, question_end),
   }
   local offset = question_end

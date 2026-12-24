@@ -1,0 +1,10 @@
+file: release/c/wuffs-v0.4.c
+note: What a BCJ filter leaves unread at the end of a block is plain data, written with the block, yet its count stayed. The next block of the stream then began with that many stale bytes of the hold (03). A block now begins with none held, as it does with the filter's own state cleared. Seen with 0.4.0-alpha.13; not reported upstream.
+--- find
+    self->private_impl.f_bcj_x86_prev_mask = 0u;
+    self->private_impl.choosy_apply_non_final_filters = (
+--- replace
+    self->private_impl.f_bcj_x86_prev_mask = 0u;
+    self->private_impl.f_bcj_undo_index = 0u;
+    self->private_impl.choosy_apply_non_final_filters = (
+--- end

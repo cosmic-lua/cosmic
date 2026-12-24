@@ -92,6 +92,7 @@
 --- more than 131072, or `instructions * (depth + 1)` more than 32768, `depth`
 --- being how deep its repeats of what can match empty are nested.
 --- Offsets are 1-based bytes, as `string.sub` takes them.
+--- @computes
 
 local Failure = require("cosmic.failure")
 

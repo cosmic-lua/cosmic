@@ -315,6 +315,11 @@ local CASES <const>: {Case} = {
     fix = "use the `if` expression: `if c then 1 else 2 end`",
   },
   {
+    code = "mixed_operators", source = "local n = 6\nlocal x = n & 2 == 2\n", at = { line = 2, column = 11 },
+    msg = "`&` and `==` stand together with no parentheses: `n & 2` is read first",
+    fix = "write `(n & 2)`, as `cosmic fix` does, or put the parentheses where you mean them",
+  },
+  {
     code = "concat_type", source = "local n = 1\nlocal s = \"a\" .. n\n", at = { line = 2, column = 18 },
     msg = "`n` is `integer`, and `..` takes strings", fix = "write `tostring(n)` or `string.format(\"%d\", n)`",
   },
@@ -971,6 +976,21 @@ local function test_a_call_that_answers_several_values_as_the_last_argument_says
   assert(not has(plain.fix, "values 2.."), plain.fix)
 end
 
+--- The orders that stand with no parentheses: comparisons under `and` and `or`, arithmetic and `..` in a comparison, the
+--- arithmetic a school teaches, a chain that groups either way, and a sign or `not` where it binds first.
+local function test_the_usual_orders_of_operators_need_no_parentheses()
+  local head = "local a, b, c = 6, 3, 2\nlocal p, q, r = true, false, true\nlocal s = \"x\"\n"
+  for _, written in ipairs({
+      "p and q and r", "p or q or r", "a < b and b < c", "a == b or b ~= c", "p and not q", "not p or q",
+      "a + 1 < b - 1", "a * b >= c % b", "a ^ 2 > b", "s .. s == s", "a + b * c - a // b", "a - b - c + a",
+      "a * b * c", "2 * a ^ 2 + b ^ 2", "a | b | c", "a & b & c", "a ~ b ~ c", "s .. s .. s", "2 ^ -a", "-a * b",
+      "~a & b", "#s + a", "a * -b", "(p and q) or r", "(a & b) == c", "not not p", "not p is boolean", "p is boolean and q",
+  }) do
+    local r = Programs.run(head .. "print(" .. written .. ")\n")
+    assert(Programs.codes(r):find("mixed_operators", 1, true) == nil, written)
+  end
+end
+
 local function test_every_code_has_a_row_with_a_rule_a_reason_and_a_fix_and_the_catalog_names_each_once()
   local owned: mut {string: boolean} = {}
   for _, row in ipairs(Check.catalog) do
@@ -1034,16 +1054,16 @@ local c: Color = if p.x > 1 then "red" else "green" end
 local a: integer = 1
 local b: number = 2.5
 local sum = a + b
-local whole: integer = a * 2 // 3 % 5
+local whole: integer = ((a * 2) // 3) % 5
 local ratio: number = a / 2
 local power: number = a ^ 2
-local bits: integer = (a & 3) | (a << 1) ~ a
+local bits: integer = (a & 3) | ((a << 1) ~ a)
 local text: string = "n=" .. tostring(a) .. "!"
 local less: boolean = a < b
 local same: boolean = "a" < text
 local neg: integer = -a
 local length: integer = #text
-local ok: boolean = not less and same or a == 1
+local ok: boolean = (not less and same) or a == 1
 ]],
   ["optionals, defaults and honest or"] = [[
 local function find(): string?
@@ -1767,7 +1787,7 @@ local function test_an_or_or_and_whose_left_operand_is_never_adds_no_type_and_no
   assert(codes_of(source) == "", codes_of(source))
   local typed = "local sn0: string? = nil\nif sn0 ~= nil then\n  local s: string = sn0 or \"a\"\n  print(s)\nend\n"
   assert(codes_of(typed) == "", codes_of(typed))
-  local conj = "local sn0: string? = nil\nif sn0 ~= nil then\n  local a = sn0 and 1\n  local b = sn0 and 1 or 2\n  print(a, b)\nend\n"
+  local conj = "local sn0: string? = nil\nif sn0 ~= nil then\n  local a = sn0 and 1\n  local b = (sn0 and 1) or 2\n  print(a, b)\nend\n"
   assert(codes_of(conj) == "", codes_of(conj))
   -- a never left does not excuse a right operand that is wrong for its position
   local wrong = "local sn0: string? = nil\nif sn0 ~= nil then\n  local n: integer = sn0 or \"a\"\n  print(n)\nend\n"
@@ -1860,7 +1880,7 @@ local function test_a_module_that_returns_a_function_gives_its_importers_the_typ
   expect_codes("local g = require(\"typed\")\nlocal n: integer = g(\"a\")\n", "", modules)
   -- a module whose value has no written type is reported where it is returned and where it is required
   expect_codes("local t = require(\"plain\")\n", "unchecked_binding", modules)
-  assert(Programs.codes(Programs.run(modules.plain)) == "export_not_declared") -- checked: map_field
+  assert(Programs.codes(Programs.run(modules["plain"]!)) == "export_not_declared")
 end
 
 local function test_a_returned_local_declared_with_a_type_of_an_imported_module_is_an_export()
@@ -1870,7 +1890,7 @@ local function test_a_returned_local_declared_with_a_type_of_an_imported_module_
   }
   local r = Programs.run("local U = require(\"mu\")\nlocal v: integer = U.n\n", modules)
   assert(#r.before == 0 and Programs.codes(r) == "", Programs.codes(r) .. (r.errors[1] ~= nil and r.errors[1].msg or "")) -- checked: and_ternary
-  assert(r.program.modules.mu.export ~= nil) -- checked: map_field
+  assert(r.program.modules["mu"]!.export ~= nil)
 end
 
 local function test_a_loop_over_a_call_that_gives_no_iterator_is_reported()
@@ -2091,7 +2111,7 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   assert(guarded("i >= 1 and i <= #xs", "    local ys: mut {integer} = {}\n    ys[i] = v") == "array_hole")
   assert(guarded("i >= 1 and i <= #xs", "    local j = i + 1\n    xs[j] = v") == "array_hole")
   -- an `or` does not hold both bounds, nor does a negation, nor the `else` of the test
-  assert(guarded("i >= 1 and i <= #xs or c", "    xs[i] = v") == "array_hole")
+  assert(guarded("(i >= 1 and i <= #xs) or c", "    xs[i] = v") == "array_hole")
   assert(guarded("not (i < 1) and i <= #xs", "    xs[i] = v") == "array_hole")
   expect_codes(head .. "local function put(i: integer)\n  if i >= 1 and i <= #xs then\n  else\n    xs[i] = v\n  end\nend\n", "array_hole")
   -- a nil, or a value that may be nil, takes an element out of the middle
@@ -2280,7 +2300,7 @@ local function test_table_unpack_gives_the_element_type_only_where_its_range_is_
   gives("local function f(): {integer}, integer, integer\n  return xs, 0, 9\nend\ntakes(table.unpack(f()))\n", "nil_not_allowed")
   gives("local function f(): {integer}\n  return xs\nend\ntakes(table.unpack(f()))\n", "")
   gives("local function f(...: integer)\n  takes(table.unpack(xs, ...))\nend\nf(0)\n", "nil_not_allowed")
-  -- a sum that wraps to a range short enough for Lua to take
+  -- a sum past the largest integer
   gives("takes(table.unpack(xs, math.max(k, 1) + 9223372036854775807))\n", "nil_not_allowed")
   gives("for i = 1, #xs do\n  takes(table.unpack(xs, i + 1, #xs))\n  takes(table.unpack(xs, i + 1, #xs - 9223372036854775807))\nend\n",
     "nil_not_allowed")
@@ -2613,6 +2633,12 @@ local function counted(loop: string): string
   return codes_of(LOOPED .. loop)
 end
 
+--- A range at the ends of the integers is told of by no finding, for the arithmetic on it does not fit.
+local function test_a_range_of_a_huge_bound_is_not_compared_with_a_string()
+  expect_codes("local s = \"abc\"\nprint(s:sub(-0x8000000000000000) == \"x\")\n", "")
+  expect_codes("local s = \"abc\"\nprint(s:sub(9223372036854775807, 9223372036854775807) == \"xy\")\n", "")
+end
+
 local function test_the_hint_of_an_index_read_names_the_loop_and_the_checked_read_and_steers_from_a_default()
   local function fix_of(source: string, code: string): string
     local r = Programs.run(source)
@@ -2834,11 +2860,11 @@ local function test_a_read_at_the_index_of_a_counted_loop_stays_optional_where_t
     assert(got == want, got .. " in\n" .. loop)
   end
   -- the loop does not count the keys of the array read
-  stays("for i = 1, #xs, 2 do\n  total = xs[i]\nend\n")
   stays("for i = 0, #xs do\n  total = xs[i]\nend\n")
   stays("for i = 1, #ys do\n  total = xs[i]\nend\n")
   stays("for i = 1, 3 do\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  total = xs[i + 1]\nend\n")
+  stays("for i = 2, #xs do\n  total = xs[i + 9223372036854775807]\nend\n")
   stays("for i = 1, #xs do\n  total = xs[#xs]\nend\n")
   stays("for i = 1, #xs do\n  for j = 1, #ys do\n    total = xs[j]\n  end\nend\n")
   stays("for i = 1, #h.items do\n  total = h.items[i]\nend\n")
@@ -2889,6 +2915,27 @@ local function test_a_read_beside_the_index_of_a_counted_loop_is_not_optional_wh
       "    s = s + (v[i - 1] + v[i] + v[i + 1]) / 3\n  end\n  return s\nend\n", "")
 end
 
+local function test_a_loop_that_counts_down_or_by_more_than_one_holds_the_keys_between_its_bounds()
+  for _, loop in ipairs({ "for i = #xs, 1, -1 do\n  total = xs[i]", "for i = #xs, 2, -1 do\n  total = xs[i] + xs[i - 1]",
+      "for i = #xs - 1, 1, -2 do\n  total = xs[i] + xs[i + 1]", "for i = math.min(total, #xs), 1, -1 do\n  total = xs[i]",
+      "for i = #xs, 1, -1 do\n  xs[i] = 0", "for i = 1, #xs - 1, 2 do\n  total = xs[i] + xs[i + 1]",
+      "for i = 2, #xs, 3 do\n  total = xs[i - 1]" }) do
+    local got = counted(loop .. "\nend\n")
+    assert(got == "", got .. " in\n" .. loop)
+  end
+  for _, loop in ipairs({ "for i = #xs, 0, -1 do\n  total = xs[i]", "for i = #xs, 1, -1 do\n  total = xs[i - 1]",
+      "for i = #xs, 1, -1 do\n  total = xs[i + 1]", "for i = #xs + 1, 1, -1 do\n  total = xs[i]",
+      "for i = #ys, 1, -1 do\n  total = xs[i]",
+      -- it counts up from the length, or down to it, or by a step of no known sign
+      "for i = #xs, 1 do\n  total = xs[i]", "for i = #xs, 9, 1 do\n  total = xs[i]", "for i = 1, #xs, -1 do\n  total = xs[i]",
+      "for i = 1, #xs, total do\n  total = xs[i]", "for i = #xs, 1, -total do\n  total = xs[i]",
+      -- the body shortens the array, whose later passes are at lower keys all the same
+      "for i = #xs, 1, -1 do\n  table.remove(xs)\n  total = xs[i]", "for i = #xs, 1, -1 do\n  xs[#xs] = nil\n  total = xs[i]" }) do
+    local got = counted(loop .. "\nend\n")
+    assert(got == "index_may_be_nil", got .. " in\n" .. loop)
+  end
+end
+
 local function test_a_read_beside_the_index_of_a_counted_loop_stays_optional_where_the_bounds_do_not_hold_it()
   local function stays(loop: string, also?: string)
     local got = counted("local k: integer = 1\n" .. loop)
@@ -2911,13 +2958,9 @@ local function test_a_read_beside_the_index_of_a_counted_loop_stays_optional_whe
   stays("for i = 2, #xs do\n  total = xs[i - k]\nend\n")
   assert(counted("for i = 1, #xs - 1 do\n  total = xs[i + 1.0]\nend\n") == "index_may_be_nil float_key")
   stays("for i = 1, #xs - 1 do\n  total = xs[i * 1]\nend\n")
-  -- a loop from 0, by a step other than 1, or down
+  -- a loop from 0
   stays("for i = 0, #xs do\n  total = xs[i]\nend\n")
   stays("for i = 0, #xs - 1 do\n  total = xs[i + 1]\nend\n")
-  stays("for i = 1, #xs - 1, 2 do\n  total = xs[i + 1]\nend\n")
-  stays("for i = 2, #xs - 1, 2 do\n  total = xs[i]\nend\n")
-  stays("for i = #xs, 1, -1 do\n  total = xs[i]\nend\n")
-  stays("for i = #xs - 1, 1, -1 do\n  total = xs[i + 1]\nend\n")
   -- another array than the one the loop counts, and a field
   stays("for i = 2, #xs - 1 do\n  total = ys[i + 1]\nend\n")
   stays("for i = 2, #ys - 1 do\n  total = xs[i - 1]\nend\n")
@@ -2990,7 +3033,7 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   stays("i >= 1 and i <= #xs", "    return xs[i + 1]")
   stays("i >= 1 and i <= #xs", "    return xs[i - 1]")
   -- an `or` does not hold both bounds, nor does a negation, nor the `else` of the test, nor the code after it
-  stays("i >= 1 and i <= #xs or c", "    return xs[i]")
+  stays("(i >= 1 and i <= #xs) or c", "    return xs[i]")
   stays("not (i < 1) and i <= #xs", "    return xs[i]")
   expect_codes(head .. "local function at(i: integer): integer\n  if i >= 1 and i <= #xs then\n    return 1\n  else\n" ..
       "    return xs[i]\n  end\nend\n", "index_may_be_nil")
@@ -3590,7 +3633,7 @@ local function test_a_json_value_refusal_names_what_to_take_instead()
   local source = "local function decode(t: string): (true, integer) | (false, string) return true, 1 end\n" ..
     "local Json = { decode = decode }\nlocal text = \"{}\"\nlocal v = Json.decode(text) + 1\nprint(v)\n"
   local fix = error_of(source, "alternatives_as_value").fix
-  assert(has(fix, "`Json.decode_object(text)!`") and has(fix, "`Json.read_object(path)!`") and
+  assert(has(fix, "`Json.decode_object(text)!`") and has(fix, "`JsonFile.read_object(path)!`") and
       has(fix, "`Json.string_of(v)`") and has(fix, "`Shape.decode_into(text, spec)`"), fix)
   -- another call is told none of it
   assert(not has(error_of("local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nlocal x = f() + 1\n",
@@ -3668,4 +3711,101 @@ local function test_a_union_of_enums_and_strings_is_text_to_every_string_operato
   local maybe = "local enum A\n  \"a\"\nend\nlocal enum B\n  \"b\"\nend\nlocal function f(x: (A | B)?, n: A | integer)\n"
   assert(codes_of(maybe .. "  print(#x)\nend\n") == "nil_not_allowed", codes_of(maybe .. "  print(#x)\nend\n"))
   assert(codes_of(maybe .. "  print(n < \"a\")\nend\n") == "operand_type", codes_of(maybe .. "  print(n < \"a\")\nend\n"))
+end
+
+--- A marker lets a refused expression stand, so the program goes on with its value: it has the type it answers, and a
+--- wrong use of it is told after it. With no marker the refusal is all that is told: one mistake is one error.
+local function test_a_marked_expression_keeps_its_type_for_what_uses_it()
+  local head = "local function g(c: boolean): (string) | (nil, string)\n  if c then return \"a\" end\n  return nil, \"b\"\nend\n" ..
+    "local function f(c: boolean, m: {string: string}, n: integer, s: string, o: string?, b: boolean?, v: any)\n"
+  local as_integer = "local y: integer = x\n  print(y)"
+  local as_string = "local y: string = x\n  print(y)"
+  for _, case in ipairs({
+      { code = "and_ternary", value = "c and s or o", wrong = "print(#x)", after = "nil_not_allowed" },
+      { code = "and_ternary", value = "c and n or s", wrong = as_integer, after = "not_assignable" },
+      { code = "and_ternary", value = "c and nil or nil", wrong = as_integer, after = "nil_not_allowed" },
+      { code = "condition_type", value = "b and s or n", wrong = as_string, after = "not_assignable" },
+      { code = "any_use", value = "v and s or \"d\"", wrong = as_integer, after = "not_assignable" },
+      { code = "or_mix", value = "c or s", wrong = as_string, after = "not_assignable" },
+      { code = "or_mix", value = "o or n", wrong = as_string, after = "not_assignable" },
+      { code = "or_mix", value = "c and (n > 1) and s", wrong = as_integer, after = "not_assignable" },
+      { code = "concat_type", value = "s .. n", wrong = as_integer, after = "not_assignable" },
+      { code = "operand_type", value = "n | s", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "~s", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "n + s", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "n // s", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "-s", wrong = as_string, after = "not_assignable" },
+      { code = "arms_differ", value = "{ n, s }", wrong = as_string, after = "not_assignable" },
+      { code = "arms_differ", value = "{ [n] = n, [s] = s }", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "#n", wrong = as_string, after = "not_assignable" },
+      { code = "cast_refused", value = "n as string", wrong = as_integer, after = "not_assignable" },
+      { code = "map_field", value = "m.a", wrong = "print(#x)", after = "nil_not_allowed" },
+      { code = "alternatives_as_value", value = "pcall(g, c)", wrong = as_integer, after = "not_assignable" },
+      { code = "array_of_optional", value = "{ s, o }", wrong = "local y: {integer} = x\n  print(y)", after = "not_assignable" },
+      { code = "arms_differ", value = "if c then n else s end", wrong = as_integer, after = "not_assignable" },
+  }) do
+    local marked = head .. "  local x = " .. case.value .. " -- checked: " .. case.code .. "\n"
+    expect_codes(marked .. "  print(x)\nend\n", case.code)
+    expect_codes(marked .. "  " .. case.wrong .. "\nend\n", case.code .. " " .. case.after)
+    expect_codes(head .. "  local x = " .. case.value .. "\n  " .. case.wrong .. "\nend\n", case.code)
+  end
+end
+
+--- A refused `and` or `or` is not told again as the condition it is, marked or not.
+local function test_a_refused_and_or_or_is_told_once()
+  local head = "local function f(b: boolean?, c: boolean, d: boolean, n: integer, s: string, o: string?)\n  "
+  for _, case in ipairs({
+      { code = "or_mix", text = "if c and n then print(s) end" },
+      { code = "or_mix", text = "if not (c or n) then print(s) end" },
+      { code = "or_mix", text = "if o or n then print(s) end" },
+      { code = "or_mix", text = "assert(c and s)" },
+      { code = "condition_type", text = "if b and n > 1 then print(s) end" },
+      { code = "condition_type", text = "if (b and n > 1) or c then print(s) end" },
+      { code = "condition_type", text = "if b and c and d then print(s) end" },
+      { code = "and_ternary", text = "local x: string = c and s or \"\" print(x)" },
+      { code = "and_ternary", text = "local x = c and n or 0 print(x + 1)" },
+  }) do
+    expect_codes(head .. case.text .. "\nend\n", case.code)
+    expect_codes(head .. case.text .. " -- checked: " .. case.code .. "\nend\n", case.code)
+  end
+end
+
+--- The arms of a ternary that a marker holds are given the type the whole is wanted as, as those of an `if` expression are.
+local function test_a_marked_ternary_answers_what_it_is_wanted_as()
+  local head = "local enum E \"x\" \"y\" end\nlocal record K\n  k: E\nend\nlocal function want(_: E) end\n" ..
+    "local function f(c: boolean, v: any)\n  "
+  for _, case in ipairs({
+      { code = "and_ternary", text = "local e: E = c and \"x\" or \"y\"" },
+      { code = "and_ternary", text = "want(c and \"x\" or \"y\")", after = "" },
+      { code = "and_ternary", text = "local e: {E} = c and { \"x\" } or {}" },
+      { code = "and_ternary", text = "local e: K = c and { k = \"x\" } or { k = \"y\" }" },
+      { code = "any_use", text = "local e: E = v and \"x\" or \"y\"" },
+  }) do
+    local use = if case.after == "" then "" else "\n  print(e)" end
+    expect_codes(head .. case.text .. " -- checked: " .. case.code .. use .. "\nend\n", case.code)
+  end
+  expect_codes(head .. "local e: E = c and \"x\" or \"z\" -- checked: and_ternary\n  print(e)\nend\n", "and_ternary enum_member")
+end
+
+--- The marker stands on the line of the refusal, wherever what holds the refused value begins.
+local function test_a_refusal_marked_inside_parentheses_keeps_its_type()
+  local head = "local function f(c: boolean, n: integer, s: string)\n  local x = (\n    c or s -- checked: or_mix\n  ) and n\n"
+  expect_codes(head .. "  print(x)\nend\n", "or_mix")
+  expect_codes(head .. "  local y: string = x\n  print(y)\nend\n", "or_mix not_assignable")
+end
+
+--- A write to a field of a map is refused as the read is, and where a marker holds it its value is held to the map's.
+local function test_a_field_written_to_a_map_is_held_to_the_maps_value()
+  local map = "local m: mut {string: integer} = {}\n"
+  expect_codes(map .. "m.a = 1 -- checked: map_field\n", "map_field")
+  expect_codes(map .. "m.a = \"x\" -- checked: map_field\n", "map_field not_assignable")
+  expect_codes(map .. "m.a = \"x\"\n", "map_field")
+  local view = "local function f(m: {string: integer})\n  m.a = 1"
+  expect_codes(view .. " -- checked: map_field\nend\n", "map_field view_written")
+  expect_codes(view .. "\nend\n", "map_field")
+end
+
+--- An array of nothing but nil has no type of an element to go on with, marked or not.
+local function test_a_literal_of_nil_alone_has_no_type()
+  expect_codes("local a = { nil } -- checked: array_of_optional\nfor _, x in ipairs(a) do\n  print(x)\nend\n", "array_of_optional")
 end

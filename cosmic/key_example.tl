@@ -13,7 +13,7 @@ end
 --- A new key of each algorithm signs, and its public key checks the
 --- signature. An RSA key's JWK is the modulus `n` and the exponent `e`.
 function Example.generate()
-  local algs: {Key.Alg} = { "ed25519", "p256", "rsa" }
+  local algs: {Key.Algorithm} = { "ed25519", "p256", "rsa" }
   for _, alg in ipairs(algs) do
     local key = Key.generate(alg)
     local signature = key:sign("message")

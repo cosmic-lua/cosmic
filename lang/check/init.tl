@@ -92,7 +92,7 @@ local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local type Ctx = Context.Ctx
 local type Tie = Context.Tie
-local type Fill = Context.Fill
+local type Range = Context.Range
 local type Grow = Context.Grow
 local type Loop = Context.Loop
 local type Lost = Context.Lost
@@ -485,7 +485,7 @@ local function apply_call(ctx: Ctx, node: Ast.Call, ft: Type, expected: Type?): 
       -- A weak table: an empty literal with `{ __mode = ... }`, which only tells the collector what it may drop. It is
       -- the map that its place declares.
       local wanted = if expected ~= nil then ctx.store:non_nil(expected) else nil end
-      if wanted ~= nil and ((wanted.tag == "map") and wanted.mut or wanted == ctx.invalid) then
+      if wanted ~= nil and (((wanted.tag == "map") and wanted.mut) or wanted == ctx.invalid) then
         -- An invalid type was refused where it is written.
         if (ft.tag == "fn") and ctx.typed then
           ctx.callees[base_of(node).id] = ft
@@ -710,7 +710,7 @@ local function apply(ctx: Ctx, n: Ast.Exp, t: Type, expected: Type?, wants_lists
   elseif (n.kind == "Cast") then
     report(ctx, "cast_refused", n, "`as` is not in the language: " .. subject(ctx, n) .. " changes a type by no check",
       "validate the value with a [`cosmic.shape`] validator, test it with `is` or a guard, or delete the cast")
-    return ctx.invalid, nil
+    return Context.kept(ctx, n, ctx.lowered.types[n.type.id] or ctx.invalid), nil
   end
   return ctx.invalid, nil
 end
@@ -753,6 +753,13 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
     ctx.spine[#ctx.spine + 1] = node
     node = nxt
   end
+  -- The `and` of a ternary that a marker holds is given what the whole is wanted as: its middle is an answer of it.
+  local outer = ctx.spine[base + 1]
+  local ternary: Ast.Exp? = nil
+  if expected ~= nil and outer ~= nil and outer.kind == "Binary" and outer.op == "or" and Context.on_held_line(ctx, outer) then
+    local left = peel(outer.left)
+    if left.kind == "Binary" and left.op == "and" then ternary = outer.left end
+  end
   local t: Type = ctx.invalid
   local at = ctx.spine[#ctx.spine]
   local held = if ctx.unfilled_n > 0 and at ~= nil and #ctx.spine > base and (at.kind == "Index" or at.kind == "Field") and
@@ -766,7 +773,7 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
   if held ~= nil then
     t = held
   else
-    t = leaf(ctx, node, #ctx.spine == base and expected or nil) -- checked: and_ternary
+    t = leaf(ctx, node, if #ctx.spine == base or node == ternary then expected else nil end)
   end
   local types = ctx.types
   local typed = ctx.typed
@@ -777,7 +784,7 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
   for i = #ctx.spine, base + 1, -1 do
     local n = ctx.spine[i]
     ctx.spine[#ctx.spine] = nil
-    t, alts = apply(ctx, n, t, i == base + 1 and expected or nil, wants_lists and i == base + 1) -- checked: and_ternary, nil_not_allowed
+    t, alts = apply(ctx, n, t, if i == base + 1 or n == ternary then expected else nil end, wants_lists and i == base + 1) -- checked: nil_not_allowed
     if typed then
       types[base_of(n).id] = t -- checked: nil_not_allowed
     end
@@ -1487,7 +1494,17 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
     end
     local read = member_read(ctx, target, base, target.name)
     ctx.cands, ctx.cand_node = nil, nil
-    if read.tag ~= "invalid" then
+    if (base.tag == "map") then
+      -- `m.name = v`, told as a field of a map ([`Fields.member_read`]): it would be the value of the key.
+      local value = if below(ctx, store:atom("string"), base.key) then Context.kept(ctx, target, base.value) else ctx.invalid end
+      if value.tag == "invalid" then return nil, false end
+      if not base.mut then
+        report(ctx, "view_written", target, subject(ctx, target.object) .. " is a view " .. tq(ctx, base) .. ", so " ..
+            subject(ctx, target) .. " cannot be assigned", Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)),
+          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
+      end
+      return value, true
+    elseif read.tag ~= "invalid" then
       if (base.tag == "union") then
         union_field_fixed(ctx, target, base)
       else
@@ -1855,11 +1872,12 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       ctx.flow = Flow.assign(ctx.flow, id, if told then Lexer.place(tokens, at) else nil end)
       local v = ctx.scoped.vars[id]
       local declared = ctx.vars[id]
-      local t = vals ~= nil and value_at(ctx, vals, i) or nil -- checked: and_ternary
-      local given = t ~= nil and declared ~= nil and v ~= nil and PLACE_KINDS[v.kind] and not v.closure_assigned and -- checked: or_mix
-        value_narrowing(ctx, t, declared) or nil
-      if given ~= nil and declared ~= nil then
-        ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, id), given, declared)
+      local t = if vals ~= nil then value_at(ctx, vals, i) else nil end
+      if t ~= nil and declared ~= nil and v ~= nil and PLACE_KINDS[v.kind] == true and not v.closure_assigned then
+        local given = value_narrowing(ctx, t, declared)
+        if given ~= nil then
+          ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, id), given, declared)
+        end
       end
     end
   end
@@ -2148,8 +2166,8 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
 end
 
 --- Opens a loop: where its `break`s and `continue`s are met.
-local function open_loop(ctx: Ctx, fill?: Fill, grow?: Grow, span?: Span, lost?: Lost): Loop
-  local loop: Loop = { fill = fill, grow = grow, span = span, lost = lost } -- checked: literal_missing
+local function open_loop(ctx: Ctx, grow?: Grow, span?: Span, lost?: Lost): Loop
+  local loop: Loop = { grow = grow, span = span, lost = lost } -- checked: literal_missing
   ctx.loops[#ctx.loops + 1] = loop
   return loop
 end
@@ -2257,7 +2275,7 @@ end
 --- What stopped each range test the condition of `arm` is written as ([`Writes.range_tests`]) and `ranges` does not
 --- hold from proving the keys of its array: the earliest code of the condition or the block that may change it
 --- ([`breaker_of`]).
-local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Fill}, walked: boolean): {Lost}
+local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Range}, walked: boolean): {Lost}
   local out: mut {Lost} = {}
   for _, test in ipairs(Writes.range_tests(arm.cond)) do
     local object = peel(test.object)
@@ -2297,10 +2315,8 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   -- The calls of the limit and the body, whose arguments say whether they run code of the program
   -- ([`Writes.keeps_length`]).
   local waiting: mut {Ast.Node} = {}
-  local fill = Writes.fill_of(s, waiting)
   local span = Writes.span_of(s, waiting)
-  local array = if fill ~= nil then fill.object elseif span ~= nil then span.object else nil end
-  local pending = if array ~= nil then Writes.may_reach(ctx, waiting, array, s.var.id, s.first, s.last) else waiting end
+  local pending = if span ~= nil then Writes.may_reach(ctx, waiting, span.object, s.var.id, s.first, s.last) else waiting end
   local grow: Grow? = nil
   if Writes.counts_from_one(s) then
     grow = Writes.grow_in(ctx, s, s.var, s.body)
@@ -2309,13 +2325,13 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   local walked = false
   local function walk(head: Flow.State): Flow.State, Flow.State
     ctx.flow = head
-    local loop = open_loop(ctx, fill, grow, span, lost)
+    local loop = open_loop(ctx, grow, span, lost)
     declare_local(ctx, s.var.id, false)
     ctx.walk.block(ctx, s.body)
     local back, breaks = close_loop(ctx, loop, ctx.flow)
     return back, merge_maybe(ctx, head, breaks)
   end
-  if #pending > 0 and (fill ~= nil or span ~= nil) then
+  if #pending > 0 and span ~= nil then
     -- The loop holds its keys if no call in it that may reach the array ([`Writes.may_reach`]) runs code of the program. A quiet run of the loop with the keys held
     -- types the arguments of each call: where each is inert, nothing ran to shorten the array before it, so the reads
     -- before it were elements, and by induction over the passes every read is. The run that reports starts from the
@@ -2333,10 +2349,10 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
       inert = all_inert(ctx, pending)
     end
     if not inert then
-      fill, span = nil, nil
+      span = nil
     end
   end
-  if fill == nil and span == nil then
+  if span == nil then
     lost = lost_of(ctx, s, walked)
   end
   ctx.flow = run_loop(ctx, entry, walk)
@@ -2539,7 +2555,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     -- The iterator runs before each pass and when the loop ends, and may shorten an array.
     local ran = Flow.forget_lengths(head)
     ctx.flow = ran
-    local loop = open_loop(ctx, nil, grow)
+    local loop = open_loop(ctx, grow)
     for _, v in ipairs(s.vars) do
       declare_local(ctx, v.id, false)
     end
@@ -2691,7 +2707,7 @@ local function if_statement(ctx: Ctx, s: Ast.If)
     local yes, no = edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
     local waiting: mut {Ast.Node} = {}
-    local ranges: mut {Fill} = {}
+    local ranges: mut {Range} = {}
     -- Each array has code of its own that may reach it: what ends the range of one leaves the others.
     local reaching: mut {{Ast.Node}} = {}
     local unsettled = false
@@ -2729,7 +2745,7 @@ local function if_statement(ctx: Ctx, s: Ast.If)
       ctx.proving = ctx.proving - 1
       ctx.flow = yes
       walked = true
-      local kept: mut {Fill} = {}
+      local kept: mut {Range} = {}
       local kept_reaching: mut {{Ast.Node}} = {}
       for k, nodes in ipairs(reaching) do
         if all_inert(ctx, nodes) then
@@ -3014,7 +3030,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
-    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
+    ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
@@ -3094,8 +3110,8 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   for _, top in ipairs(input.chunk.body.stats) do
     if (top.kind == "Function") and #top.path == 2 then
       local binding = assert(top.path[1]).binding
-      local entry = binding ~= nil and lowered.entries[binding] or nil -- checked: and_ternary
-      local decl = entry ~= nil and entry.decl or nil
+      local entry = if binding ~= nil then lowered.entries[binding] else nil end
+      local decl = if entry ~= nil then entry.decl else nil end
       if decl ~= nil then
         local names = ctx.pending[decl] or {}
         if names[assert(top.path[2]).text] ~= true then

@@ -2,7 +2,7 @@
 --- writing `Set-Cookie` lines that a browser keeps.
 ---
 ---     local seen = Cookies.parse(req:header("cookie"))
----     local line = assert(Cookies.format("theme", "dark", { max_age = 86400 }))
+---     local line = assert(Cookies.format("theme", "dark", { max_age_seconds = 86400 }))
 ---     -- theme=dark; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax
 ---
 --- [`Cookies.format`] refuses, rather than lets a browser drop silently, a
@@ -42,7 +42,7 @@ local record Cookies
     --- Its lifetime in seconds; zero or less deletes it. Nil makes a
     --- session cookie, which browsers may keep across restarts, so it is no
     --- reliable expiry.
-    mut max_age?: integer
+    mut max_age_seconds?: integer
     --- An absolute expiry in nanoseconds since the epoch, written as
     --- `Expires` beside `Max-Age` for a client that ignores the latter
     --- (never by default).
@@ -70,7 +70,7 @@ local record Cookies
     --- `Domain`, lowercase and without a leading dot.
     mut domain?: string
     --- `Max-Age` in seconds.
-    mut max_age?: integer
+    mut max_age_seconds?: integer
     --- `Expires` in nanoseconds since the epoch; nil when absent or not a
     --- date.
     mut expires_ns?: integer
@@ -201,10 +201,12 @@ function Cookies.format(name: string, value: string, attrs?: Cookies.Attributes)
     return nil, Failure.new("cookies: " .. name .. " needs Secure (a __Secure- cookie)")
   end
   local parts: mut {string} = { name .. "=" .. value, "Path=" .. path }
-  local max_age = a.max_age
-  if max_age ~= nil then
-    if math.type(max_age) ~= "integer" then error("cookies: max_age must be an integer", 2) end
-    parts[#parts + 1] = "Max-Age=" .. tostring(max_age)
+  local max_age_seconds = a.max_age_seconds
+  if max_age_seconds ~= nil then
+    if math.type(max_age_seconds) ~= "integer" then
+      error("cookies: max_age_seconds must be an integer", 2)
+    end
+    parts[#parts + 1] = "Max-Age=" .. tostring(max_age_seconds)
   end
   local expires_ns = a.expires_ns
   if expires_ns ~= nil then
@@ -236,7 +238,7 @@ function Cookies.expire(name: string, attrs?: Cookies.Attributes): (string) | (n
   local given: Cookies.Attributes = attrs or {}
   local a: Cookies.Attributes = { path = given.path, domain = given.domain, http_only = given.http_only,
     secure = given.secure, same_site = given.same_site, partitioned = given.partitioned,
-    max_age = 0, expires_ns = 0 }
+    max_age_seconds = 0, expires_ns = 0 }
   return Cookies.format(name, "", a)
 end
 
@@ -290,7 +292,7 @@ function Cookies.parse_set_cookie(line: string): (Cookies.Parsed) | (nil, Failur
       if domain ~= "" then parsed.domain = domain end
     elseif key == "max-age" then
       if attr:match("^%-?%d+$") ~= nil then
-        parsed.max_age = math.tointeger(tonumber(attr))
+        parsed.max_age_seconds = math.tointeger(tonumber(attr))
       end
     elseif key == "expires" then
       local ns, _ = Time.parse_http(attr)

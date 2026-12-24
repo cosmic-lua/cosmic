@@ -387,12 +387,13 @@ function Htmx.apply(res: Types.Response, reply: Htmx.Reply): (Types.Response) | 
       local path, why = url_of("location path", location.path)
       if path == nil then return nil, why end
       local object: mut {string: any} = { path = path, values = location.values, headers = location.headers } -- checked: any_use
-      for _, pair in ipairs({ { "target", location.target }, { "swap", location.swap }, -- checked: array_of_optional*2
-          { "select", location.select }, { "source", location.source }, { "event", location.event } }) do -- checked: array_of_optional*3
-        if pair[2] ~= nil then
-          local ok, trouble = text_of("location " .. pair[1], pair[2])
+      for _, field in ipairs({ { name = "target", value = location.target }, { name = "swap", value = location.swap },
+          { name = "select", value = location.select }, { name = "source", value = location.source },
+          { name = "event", value = location.event } }) do
+        if field.value ~= nil then
+          local ok, trouble = text_of("location " .. field.name, field.value)
           if ok == nil then return nil, trouble end
-          object[pair[1]] = ok -- checked: any_use
+          object[field.name] = ok -- checked: any_use
         end
       end
       local text, json_why = header_json("location", object)

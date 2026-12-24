@@ -8,9 +8,9 @@ local Proc = require("cosmic.proc")
 local Example = {} -- checked: literal_needs_type
 
 --- Standard input is a descriptor like any other: [`Fs.take`] reads it,
---- and [`Proc.is_tty`] says whether a person is typing into it.
+--- and [`Proc.tty`] says whether a person is typing into it.
 function Example.stdin()
-  if Proc.is_tty(Fs.stdin) then
+  if Proc.tty(Fs.stdin) then
     print("standard input is a terminal")
   else
     print("standard input is a pipe, a file or nothing")
@@ -155,7 +155,7 @@ function Example.data_dir()
   local cache = assert(Fs.program_cache_dir("ledger", { environment = { HOME = home } }))
   print(data:sub(#home + 1), cache:sub(#home + 1))
   assert(data == home .. "/.local/share/ledger" and cache == home .. "/.cache/ledger")
-  assert(assert(Fs.stat(data)).mode & 0x3f == 0)
+  assert((assert(Fs.stat(data)).mode & 0x3f) == 0)
   assert(Fs.remove_tree(home))
 end
 

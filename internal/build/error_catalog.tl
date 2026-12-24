@@ -11,7 +11,7 @@
 --- ([`cosmic.errors`]) matches that column alone, and a code's words are no message of a running program.
 ---
 --- [`internal.build.writer`] writes these rows into the projection after the extracted ones ([`internal.build.importer`]'s
---- [`Result.catalog`]), for every compile: its keys hold the code that reads, so the rows belong to that compile.
+--- [`Result.catalog`]), for every compile: its keys hold the code that compiles, so the rows belong to that compile.
 local BuildCodes = require("internal.build.build_codes")
 local Codes = require("lang.check_codes")
 local Codegen = require("lang.codegen")

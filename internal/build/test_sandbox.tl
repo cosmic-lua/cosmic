@@ -619,7 +619,7 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
     end
     -- A file no one may run is no file to grant `x` on: the start refuses
     -- a grant its user could not use by the file's mode.
-    if run == true and (there.kind == "dir" or there.mode & 0x49 ~= 0) then
+    if run == true and (there.kind == "dir" or (there.mode & 0x49) ~= 0) then
       runs[path] = true
     end
   end

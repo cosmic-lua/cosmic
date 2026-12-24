@@ -366,7 +366,7 @@ function shared.launch(dial: Proxy.Dial, argv: {string}, err: function(line: str
   local token = Codec.hex(bytes)
   local stop = accepting(own, function(conn: Net.Conn)
     Proxy.serve(conn, {
-      dial = Proxy.or_direct(dial), password = token, timeouts = { idle = shared.idle_ns },
+      dial = Proxy.or_direct(dial), password = token, timeouts = { idle_ns = shared.idle_ns },
       log = shared.sayer(err),
     })
   end)
@@ -465,7 +465,7 @@ local class Hold is shared.Held
     if listener ~= nil then
       -- Once the node is up: until then a command that shares it waits.
       self.stop_sharing = accepting(listener, function(conn: Net.Conn)
-        Proxy.serve(conn, { dial = dial, timeouts = { idle = shared.idle_ns } })
+        Proxy.serve(conn, { dial = dial, timeouts = { idle_ns = shared.idle_ns } })
       end)
     end
     return true
@@ -616,7 +616,7 @@ function shared.forward(of: shared.Node, routes: {shared.Route}, err: function(l
       for i, listener in ipairs(listeners) do
         local route = routes[i]!
         local stop = accepting(listener, function(conn: Net.Conn)
-          Proxy.forward(conn, route.host, route.port, { dial = dial, log = say, timeouts = { idle = shared.idle_ns } })
+          Proxy.forward(conn, route.host, route.port, { dial = dial, log = say, timeouts = { idle_ns = shared.idle_ns } })
         end)
         stops[#stops + 1] = stop
         local at = assert(listener.address.port)

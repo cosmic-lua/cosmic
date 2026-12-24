@@ -233,7 +233,7 @@ local function holds_key_twice(compact: string?): boolean?
       objects[#objects] = nil
       expecting = false
     elseif c == "," then
-      expecting = #open > 0 and objects[#open] -- checked: or_mix
+      expecting = #open > 0 and objects[#open] == true
     end
     i = i + 1
   end
@@ -527,7 +527,7 @@ local COLLIDING <const>: {string} = (function(): {string}
   local n = 0
   while #keys < 20 do
     local key = "h" .. tostring(n)
-    if fnv(key) & 127 == 0 then keys[#keys + 1] = key end
+    if (fnv(key) & 127) == 0 then keys[#keys + 1] = key end
     n = n + 1
   end
   return keys
@@ -626,7 +626,7 @@ local function spell(src: Fuzz.Source, key: string, json5: boolean, large: boole
       -- Mostly a lone escape, so two spellings of one key read as one are often two different escapes.
       body[#body + 1] = if src:int(0, 3) ~= 0 then Fuzz.pick(src, LONE_ESCAPES) else Fuzz.pick(src, forms) end
     else
-      body[#body + 1] = varied and src:int(0, 2) == 0 and Fuzz.pick(src, forms) or forms[1] -- checked: and_ternary
+      body[#body + 1] = if varied and src:int(0, 2) == 0 then Fuzz.pick(src, forms) else forms[1]! end
     end
   end
   return quote .. table.concat(body) .. quote
@@ -1057,9 +1057,9 @@ end
 local function recipe_options(r: Recipe): Json.EncodeOptions
   local bits = next_byte(r)
   local layouts: {Json.TextLayout} = { "compact", "expanded", "fractured", "fractured" }
-  local opts: Json.EncodeOptions = { layout = layouts[(bits & 1) + (bits >> 6 & 2) + 1], width = ((bits >> 3) & 7) * 10 + 1 }
-  if bits & 2 ~= 0 then opts.max_depth = next_byte(r) % 8 + 1 end
-  opts.ascii = bits & 4 ~= 0
+  local opts: Json.EncodeOptions = { layout = layouts[(bits & 1) + ((bits >> 6) & 2) + 1], width = ((bits >> 3) & 7) * 10 + 1 }
+  if (bits & 2) ~= 0 then opts.max_depth = next_byte(r) % 8 + 1 end
+  opts.ascii = (bits & 4) ~= 0
   return opts
 end
 
@@ -1129,7 +1129,7 @@ local function scalars(input: string): string
   for at = 1, #input - 2, 3 do
     -- `at + 2 <= #input` by the loop's bound.
     local b1, b2, b3 = String.byte_at(input, at), String.byte_at(input, at + 1), String.byte_at(input, at + 2)
-    local code = (b1 << 16 | b2 << 8 | b3) % 0x110000
+    local code = ((b1 << 16) | (b2 << 8) | b3) % 0x110000
     -- Two draws in three are kept small, so that the short widths and
     -- ASCII are drawn as often as the astral planes.
     if b1 % 3 == 1 then code = code % 0x800 elseif b1 % 3 == 2 then code = code % 0x10000 end
@@ -1364,7 +1364,7 @@ local function put_strings(r: Recipe, put: function(string))
       put(next_bytes(r, next_byte(r) % 10))
     else
       for i = 1, 60 + next_byte(r) % 20 do
-        put("k" .. tostring(i * 7919 % 1000))
+        put("k" .. tostring((i * 7919) % 1000))
       end
     end
   end
@@ -1405,7 +1405,7 @@ local function same_layout<K is Key, V>(t: {K: V}): boolean, string
   -- An object of more keys than the core sorts on the stack.
   if count > 64 and got == "object" then Fuzz.label("many string keys") end
   for _, gaps in ipairs({ false, true }) do
-    local m = Json.members(t, gaps)
+    local m = Json.members(t, { gaps = gaps })
     local layout, keys, extent = reference_classify(t, true, gaps)
     if m.layout ~= layout or m.extent ~= extent or #m.keys ~= #keys then
       return false, ("members(gaps=%s) %s %d keys extent %d, the reference %s %d keys extent %d"):format(

@@ -45,8 +45,8 @@ local CASES <const>: {Case} = {
       Plist.integer(-1),
       Plist.integer(-255),
       Plist.integer(math.mininteger),
-      Plist.integer(math.mininteger, true),
-      Plist.integer(-1, true),
+      Plist.unsigned(math.mininteger),
+      Plist.unsigned(-1),
     }),
     binary = "62706c6973743030ae0102030405060708090a0b0c0d0e1000100110ff11010011ffff120001000012ffffffff130000" ..
       "000100000000137fffffffffffffff13ffffffffffffffff13ffffffffffffff01138000000000000000140000000000" ..
@@ -1387,17 +1387,11 @@ local function test_an_xml_refusal_names_where_it_is()
   assert(tostring(long_why) == "plist: not a real (at ..." .. ("\u{E9}"):rep(48) .. ")", long_why)
 end
 
-local function test_entities_are_held_to_what_xml_allows()
-  assert(read('<!DOCTYPE plist [<!ENTITY e "entity">]><plist><string>&e;</string></plist>').text == "entity")
-  local bomb: mut {string} = { '<!DOCTYPE plist [<!ENTITY a0 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">' }
-  for i = 1, 12 do
-    local declaration = ('<!ENTITY a%d "%s">'):format(i, ("&a%d;"):format(i - 1):rep(16))
-    bomb[#bomb + 1] = declaration
+local function test_what_a_document_type_declares_is_refused()
+  for _, text in ipairs({ '<!DOCTYPE plist [<!ENTITY e "entity">]><plist><string>&e;</string></plist>',
+      '<!DOCTYPE plist SYSTEM "p.dtd"><plist><string>&e;</string></plist>' }) do
+    refused(text, "xml: ")
   end
-  bomb[#bomb + 1] = "]><plist><string>&a12;</string></plist>"
-  refused(table.concat(bomb), "xml: ")
-  refused('<!DOCTYPE plist [<!ENTITY x SYSTEM "file:///etc/passwd">]><plist><dict><key a="&x;">k</key><true/></dict></plist>',
-    "xml: ")
 end
 
 local function test_nesting_is_held_to_max_depth()
@@ -1653,8 +1647,8 @@ local function test_binary_integers_are_read_at_each_width()
   refused(bplist({ "\x1F" .. ("\0"):rep(64) }), "integer wider than 16 bytes")
   -- What was read wide is written at the width `plistlib` gives it.
   assert(written(Plist.integer(5)) == bplist({ "\x10\x05" }))
-  assert(written(Plist.integer(-1, true)) == bplist({ "\x14" .. ("\0"):rep(8) .. ("\xFF"):rep(8) }))
-  assert(same(Plist.integer(5, true), Plist.integer(5)))
+  assert(written(Plist.unsigned(-1)) == bplist({ "\x14" .. ("\0"):rep(8) .. ("\xFF"):rep(8) }))
+  assert(same(Plist.unsigned(5), Plist.integer(5)))
 end
 
 local function test_binary_reals_and_dates_are_numbers()

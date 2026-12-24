@@ -210,7 +210,7 @@ local function test_a_zone_is_read_only()
   assert(not utc_ok and Time.UTC.name == "UTC")
   assert(not getmetatable(ny), "the metatable is hidden")
   -- rawset can shadow the field, but what is written is the zone's own.
-  rawset(ny as {string:string}, "name", "X][!evil=1") -- checked: cast_refused
+  rawset(ny as mut {string:string}, "name", "X][!evil=1") -- checked: cast_refused
   assert(Time.format_rfc3339(0, ny, { zone_name = true }) ==
       "1969-12-31T19:00:00-05:00[America/New_York]")
   rawset(ny as {string:any}, "name", nil) -- checked: array_of_optional, cast_refused
@@ -700,14 +700,14 @@ local function test_between_holds_across_folds_and_skipped_days()
   local options: Time.AddOptions = { overflow = "clamp", disambiguation = "compatible" }
   for _, case in ipairs(cases) do
     local z, from, to = zone(case.zone), at(case.from), at(case.to)
-    for _, pair in ipairs({ { from, to }, { to, from } } as {{integer}}) do -- checked: cast_refused
-      local d = Time.between(pair[1], pair[2], z)
-      local dir = if pair[2] > pair[1] then 1 else -1 end
+    for _, pair in ipairs({ { from = from, to = to }, { from = to, to = from } }) do
+      local d = Time.between(pair.from, pair.to, z)
+      local dir = if pair.to > pair.from then 1 else -1 end
       local text = Time.format_duration(d)
       assert((d.years or 0) * dir >= 0 and (d.months or 0) * dir >= 0 and (d.days or 0) * dir >= 0 and
           (d.ns or 0) * dir >= 0,
         case.zone .. " " .. text)
-      assert(assert(Time.add_calendar(pair[1], d, z, options)) == pair[2], case.zone .. " " .. text)
+      assert(assert(Time.add_calendar(pair.from, d, z, options)) == pair.to, case.zone .. " " .. text)
     end
   end
   local ny = zone("America/New_York")

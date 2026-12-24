@@ -1062,7 +1062,8 @@ local class Node is WebTailnet.Node
   function take_control_time(self, map: ControlMap.NetMap)
     if map.control_time == "" then return end
     local at, _ = Time.parse_rfc3339(map.control_time)
-    if at == nil then return end
+    -- A time before 1970 or past 2116 is no clock's, and its skew would not add up to an integer.
+    if at == nil or at < 0 or at > math.maxinteger // 2 then return end
     local skew = at - Clock.now_ns()
     -- A skew that moved arms the expiry watch again, at the new moment.
     if math.abs(skew - self.skew_ns) > Clock.seconds(1) then self.expiry_text = "" end
@@ -1102,9 +1103,9 @@ local class Node is WebTailnet.Node
       return
     end
     self.expiry_task = self:spawn(function()
-      local left_ns = at - self:control_now()
-      if left_ns > 0 then
-        local slept, _ = Clock.sleep(left_ns)
+      local now = self:control_now()
+      if at > now then
+        local slept, _ = Clock.sleep(at - now)
         if slept == nil then return end
       end
       if self.expiry_armed ~= armed then return end
@@ -1369,7 +1370,7 @@ local class Node is WebTailnet.Node
     end
     -- SYN without ACK. The rest rides on a connection, which may be one
     -- the node itself made from this port.
-    if header.packet:byte(header.first + 13)! & 0x12 ~= 0x02 then return false end
+    if (header.packet:byte(header.first + 13)! & 0x12) ~= 0x02 then return false end
     return string.unpack(">I2", header.packet, header.first + 2) == peerapi.port and
       self:own_address(#header.destination) == header.destination
   end

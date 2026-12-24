@@ -149,7 +149,7 @@ local record McpServer
     --- What the handler gave `keep` in the round before this one, once
     --- the server has checked that it sealed it, for this method, name
     --- and arguments, for this caller ([`HttpSpec.principal`]), and
-    --- within [`Spec.state_ttl_ms`]; nil in the first round. The client
+    --- within [`Spec.state_ttl_ns`]; nil in the first round. The client
     --- sees none of it. A client may send it back more than once within
     --- that time: a handler whose step must happen once records it.
     state?: string
@@ -259,8 +259,8 @@ local record McpServer
     --- The most items of a list in one page (100).
     page_size?: integer
     --- How long a client may keep a list or a read before asking
-    --- again, in milliseconds (0: ask each time).
-    ttl_ms?: integer
+    --- again, in nanoseconds, sent as whole milliseconds (0: ask each time).
+    ttl_ns?: integer
     --- Who may keep a list or `server/discover` ("private"); a read is
     --- always "private", as what a resource holds may be one caller's.
     cache_scope?: CacheScope
@@ -273,8 +273,9 @@ local record McpServer
     --- balancer) share one; nil makes one at random, so the client's
     --- retry must reach this process.
     state_key?: string
-    --- How long sealed state stays good, in milliseconds (10 minutes).
-    state_ttl_ms?: integer
+    --- How long sealed state stays good, in nanoseconds, at least a
+    --- millisecond (10 minutes).
+    state_ttl_ns?: integer
   end
 
   --- What [`McpServer.Instance.handler`] serves over HTTP.
@@ -355,7 +356,7 @@ local record McpServer
     --- The authorization server's signing keys ([`Jose.keys`] of its JWKS).
     keys: {Jose.Jwk}
     --- How far the issuer's clock may be from this one, in seconds (60).
-    leeway?: integer
+    leeway_seconds?: integer
     --- The header's `typ` a token must have ("at+jwt", as RFC 9068
     --- says): so an ID token the issuer signed is not taken for one.
     typ?: string
@@ -606,8 +607,8 @@ local function state_of(spec: McpServer.Spec): State
   end
   local page_size = spec.page_size or 100
   if page_size < 1 then refuse("page_size must be at least 1") end
-  local ttl_ms = spec.ttl_ms or 0
-  if ttl_ms < 0 then refuse("ttl_ms must not be negative") end
+  local ttl_ns = spec.ttl_ns or 0
+  if ttl_ns < 0 then refuse("ttl_ns must not be negative") end
   local state_key = spec.state_key
   if state_key == nil then
     local made, why = Rand.entropy(Cipher.key_length)
@@ -617,14 +618,14 @@ local function state_of(spec: McpServer.Spec): State
   if #state_key ~= Cipher.key_length then
     refuse("state_key must be " .. String.counted(Cipher.key_length, "byte"))
   end
-  local state_ttl_ms = spec.state_ttl_ms or 600000
-  if state_ttl_ms < 1 then refuse("state_ttl_ms must be at least 1") end
+  local state_ttl_ns = spec.state_ttl_ns or Clock.minutes(10)
+  if state_ttl_ns < Clock.ms(1) then refuse("state_ttl_ns must be at least a millisecond") end
   return {
     spec = spec, tools = spec.tools or {}, by_tool = by_tool, mirrors = mirrors, inputs = inputs, outputs = outputs,
     resources = spec.resources or {}, by_uri = by_uri, templates = spec.templates or {}, offered = offered,
-    prompts = spec.prompts or {}, by_prompt = by_prompt, page_size = page_size, ttl_ms = ttl_ms,
+    prompts = spec.prompts or {}, by_prompt = by_prompt, page_size = page_size, ttl_ms = ttl_ns // Clock.ms(1),
     cache_scope = spec.cache_scope or "private", hub = { listeners = {} },
-    state_key = state_key, state_ttl_ns = Clock.ms(state_ttl_ms),
+    state_key = state_key, state_ttl_ns = state_ttl_ns,
   }
 end
 
@@ -1013,7 +1014,7 @@ local function call_tool(self: State, params: any, call: McpServer.Call, inputs:
   end
   local held, unheld = assert(self.inputs[p.name]):check(arguments)
   if not held then
-    return result(self, McpJson.tool_result(Mcp.result({ "the arguments do not hold to the tool's inputSchema: " .. tostring(unheld) }, true)))
+    return result(self, McpJson.tool_result(Mcp.result({ "the arguments do not hold to the tool's inputSchema: " .. tostring(unheld) }, { failed = true })))
   end
   local answered: Mcp.ToolResult? = nil
   local failure: Failure? = nil
@@ -1032,7 +1033,7 @@ local function call_tool(self: State, params: any, call: McpServer.Call, inputs:
   if lacks ~= nil then return nil, lacks end
   local done = answered
   if done == nil then
-    done = Mcp.result({ if failure ~= nil then tostring(failure) else "the tool failed" end }, true)
+    done = Mcp.result({ if failure ~= nil then tostring(failure) else "the tool failed" end }, { failed = true })
   end
   local output = self.outputs[p.name]
   if output ~= nil and done.isError ~= true then
@@ -1695,7 +1696,7 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
         local ok, _ = wake:wait()
         if not ok then return end
       end
-      local line, trouble = lines:read()
+      local line, trouble = lines:next()
       if line == nil or line == false then
         ended, read_trouble = true, if line == nil then tostring(trouble) else "" end
         wake:notify_all()
@@ -1972,7 +1973,7 @@ local function streamed(self: State, message: wire.Message, req: HttpServer.Requ
   local expires = if grant ~= nil then grant.expires else nil end
   local body: EventReader = { notifier = notifier, flight = flight, queue = {}, head = 1, tail = 1, finished = false,
     latest = nil, answer = nil, task = nil, skip = nil,
-    ends_ns = if expires ~= nil then expires * 1000000000 else nil end }
+    ends_ns = if expires ~= nil then Clock.seconds(math.max(0, math.min(expires, math.maxinteger // 1000000000))) else nil end }
   flight.emit = function(text: string, lossy: boolean)
     if body.finished then return end
     if lossy then
@@ -2020,7 +2021,7 @@ end
 local function protected(oauth: McpServer.OAuth, path: string): Protected
   local parts, why = Url.parse(oauth.resource)
   if parts == nil then error("mcp: handler: oauth.resource: " .. tostring(why), 4) end
-  if not Url.secure(parts, true) then
+  if not Url.secure(parts, { browser = true }) then
     error("mcp: handler: oauth.resource must be https (http only for loopback)", 4)
   end
   if parts.query ~= nil or parts.fragment ~= nil or parts.userinfo ~= nil then
@@ -2245,7 +2246,7 @@ local function listening(parsed: Flags.Parsed, at: string): (Listening) | (nil, 
     end
     authorize = McpServer.bearer(token)
   elseif anyone then
-    if not Net.is_loopback(address) then
+    if not Net.loopback(address) then
       return nil, Failure.new("--anyone serves every caller, so only on a loopback host, not " .. at)
     end
     authorize = McpServer.anyone
@@ -2360,9 +2361,9 @@ local class Running is McpServer.Instance
       resources = changes.resources or spec.resources, templates = changes.templates or spec.templates,
       read = spec.read, prompts = changes.prompts or spec.prompts, offers = spec.offers, complete = spec.complete,
       page_size = spec.page_size,
-      ttl_ms = spec.ttl_ms,
+      ttl_ns = spec.ttl_ns,
       cache_scope = spec.cache_scope, on_error = spec.on_error, state_key = old.state_key,
-      state_ttl_ms = spec.state_ttl_ms,
+      state_ttl_ns = spec.state_ttl_ns,
     }
     local fresh = state_of(next_spec)
     old.spec, old.tools, old.by_tool, old.mirrors = fresh.spec, fresh.tools, fresh.by_tool, fresh.mirrors
@@ -2493,7 +2494,7 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
     refuse("command: " .. name .. ": cwd must name its directory with no NUL byte and no .. step")
   end
   local timeout_ns = spec.timeout_ns or Clock.seconds(60)
-  local limit = spec.output_limit or 1024 * 1024
+  local limit = spec.output_limit or (1024 * 1024)
   local most = spec.concurrency or 4
   if timeout_ns < 1 or limit < 1 or most < 1 then
     refuse("command: " .. name .. ": a limit must be at least 1")
@@ -2505,7 +2506,7 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
       local input, bad = Json.encode(arguments)
       if input == nil then return nil, bad end
       if running.count >= most then
-        return Mcp.result({ "the tool is running " .. String.counted(most, "call") .. " already: try again" }, true)
+        return Mcp.result({ "the tool is running " .. String.counted(most, "call") .. " already: try again" }, { failed = true })
       end
       running.count = running.count + 1
       local _slot <close>: Slot = { running = running }
@@ -2516,15 +2517,17 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
       if ran == nil then
         error("command: " .. name .. ": the program did not start, or did not run to its end: " .. tostring(trouble), 0)
       end
-      if ran.timed_out then return Mcp.result({ "the tool ran past its time" }, true) end
+      if ran.timed_out then
+        return Mcp.result({ "the tool ran past its time" }, { failed = true })
+      end
       if ran.truncated then
-        return Mcp.result({ "the tool printed more than " .. String.counted(limit, "byte") }, true)
+        return Mcp.result({ "the tool printed more than " .. String.counted(limit, "byte") }, { failed = true })
       end
       local out, err = ran.stdout or "", ran.stderr or ""
       -- Only the stream the client is sent must be text.
       if ran.ok then
         if utf8.len(out) == nil then
-          return Mcp.result({ "the tool printed bytes that are not UTF-8 text" }, true)
+          return Mcp.result({ "the tool printed bytes that are not UTF-8 text" }, { failed = true })
         end
         return Mcp.result({ out })
       end
@@ -2532,9 +2535,9 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
         (if ran.code ~= nil then "the tool exited " .. tostring(ran.code) else
           "the tool was ended by signal " .. tostring(ran.signal) end) end
       if utf8.len(said) == nil then
-        return Mcp.result({ "the tool failed and printed bytes that are not UTF-8 text" }, true)
+        return Mcp.result({ "the tool failed and printed bytes that are not UTF-8 text" }, { failed = true })
       end
-      return Mcp.result({ capped(said) }, true)
+      return Mcp.result({ capped(said) }, { failed = true })
     end,
   }
 end
@@ -2569,7 +2572,7 @@ function McpServer.jwt(spec: McpServer.JwtSpec): function(token: string, resourc
   local typ = spec.typ or "at+jwt"
   return function(token: string, resource: string): (McpServer.Grant) | (nil, Failure)
     local claims, why = Jose.verify_jwt(token, spec.keys, { issuer = spec.issuer, audience = resource,
-      leeway = spec.leeway, require_exp = true, typ = typ })
+      leeway_seconds = spec.leeway_seconds, require_exp = true, typ = typ })
     if claims == nil then return nil, why end
     return { issuer = claims.iss, subject = claims.sub, scopes = scopes_of(claims.claims), expires = claims.exp }
   end

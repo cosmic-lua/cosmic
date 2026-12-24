@@ -2,6 +2,7 @@ local Clock = require("cosmic.clock")
 local Fixture = require("internal.build.relay_wire_fixture")
 local Test = require("cosmic.test")
 local Wire = require("internal.cosmic.relay_wire")
+local Untyped = require("internal.build.untyped_fixture")
 
 local function connect_head(input: string): Wire.Connect
   return Wire.connect_reader():feed(input)
@@ -918,7 +919,7 @@ local function test_the_watch_passes_what_is_no_hello()
   end
   local numbers: mut {string} = {}
   for i = 1, 3000 do
-    numbers[i] = string.pack("<i4", i * 7 % 30)
+    numbers[i] = string.pack("<i4", (i * 7) % 30)
   end
   for _, input in ipairs({
       -- Another message type, a session id past the message, and a message too short for its suites.
@@ -1086,19 +1087,19 @@ local function string_work(work: function()): integer
   local record Patched
     host: mut {string: any}
     name: string
-    original: any
+    original: function(...: any): any...
   end
   local saved: mut {Patched} = {}
   --- Replaces `host[name]` with a wrapper that adds `cost(result, args)`.
   local function patch(host: mut {string: any}, name: string, cost: function({any}, {any}): integer)
     local original = host[name] as function(...: any): any... -- checked: cast_refused
     saved[#saved + 1] = { host = host, name = name, original = original }
-    host[name] = function(...: any): any... -- checked: any_use
+    Untyped.put(host, name, function(...: any): any...
       local args = table.pack(...)
       local results = table.pack(original(...))
       total = total + cost(results, args)
       return table.unpack(results, 1, results.n)
-    end
+    end)
   end
   local function length(result: {any}): integer
     return #tostring(result[1])
@@ -1112,20 +1113,20 @@ local function string_work(work: function()): integer
     local from = math.tointeger(args[3]) or 1
     return math.max(1, #subject - from + 1)
   end
-  local lib = string as any as {string: any} -- checked: cast_refused*2
+  local lib = string as any as mut {string: any} -- checked: cast_refused*2
   patch(lib, "sub", length)
   patch(lib, "reverse", length)
   patch(lib, "gsub", length)
   patch(lib, "byte", function(): integer return 1 end)
   patch(lib, "find", scan)
   patch(lib, "match", scan)
-  patch(table as any as {string: any}, "concat", length) -- checked: cast_refused*2
+  patch(table as any as mut {string: any}, "concat", length) -- checked: cast_refused*2
   local ok, trouble = pcall(function(): boolean
     work()
     return true
   end)
   for _, entry in ipairs(saved) do
-    entry.host[entry.name] = entry.original
+    Untyped.put(entry.host, entry.name, entry.original)
   end
   assert(ok, trouble)
   return total
@@ -1180,7 +1181,7 @@ local function test_string_work_counts_a_reader_that_reads_its_buffer_again()
     end
   end)
   assert(once < 3 * #input, once)
-  assert(again > #input * #input / 4, again)
+  assert(again > (#input * #input) / 4, again)
 end
 
 local function test_a_hello_fed_a_byte_at_a_time_costs_its_length()
@@ -1367,4 +1368,114 @@ local function test_a_mongodb_message_that_begins_like_a_hello_is_none()
       end
     end
   end
+end
+
+--- What a watch after a hello for svc.test makes of `after`, fed whole, a
+--- few bytes at a time and one at a time, which must agree.
+local function after_the_first(after: string, first?: string): string?
+  local seen = client_hello(first or Fixture.records(Fixture.hello({ name = "svc.test" })))
+  local answer = Wire.hello_watch(seen):feed(after)
+  for _, step in ipairs({ 1, 7 }) do
+    local watch = Wire.hello_watch(seen)
+    local why: string? = nil
+    for at = 1, #after, step do
+      why = why or watch:feed(after:sub(at, at + step - 1))
+    end
+    assert(why == answer, ("%d at a time: %s, not %s"):format(step, tostring(why), tostring(answer)))
+  end
+  return answer
+end
+
+--- A server that answers with a HelloRetryRequest serves the name in the
+--- second hello, so that one must name what the first did, wherever it is.
+local function test_a_second_hello_must_name_what_the_first_did()
+  local ccs, data = "\20\3\3\0\1\1", "\23\3\3\0\5early"
+  local function hello(opts: Fixture.HelloOptions, sizes?: {integer}): string
+    return Fixture.records(Fixture.hello(opts), sizes, 0x0303)
+  end
+  local same = hello({ name = "SVC.test", session = 32 })
+  local other = hello({ name = "evil.test", session = 32 })
+  for _, before in ipairs({ "", ccs, data .. data .. ccs, "\21\3\3\0\2\1\90" }) do
+    assert(after_the_first(before .. same) == nil, ("%q"):format(before))
+    assert(after_the_first(before .. same .. ccs .. data) == nil, ("%q"):format(before))
+    local why = assert(after_the_first(before .. other), ("%q"):format(before))
+    assert(why == "it names evil.test, and the first named svc.test", why)
+    -- One that passes does not hide the next.
+    assert(after_the_first(before .. same .. other) == why)
+  end
+  -- Split over records, with the name last, first and behind other extensions.
+  local filler = Fixture.extension(21, ("\0"):rep(300))
+  for _, sizes in ipairs({ { 1 }, { 5, 40 }, { 60, 1, 1, 1 } }) do
+    assert(after_the_first(hello({ name = "svc.test", extra = { filler } }, sizes)) == nil)
+    assert(after_the_first(hello({ name = "evil.test", extra = { filler } }, sizes)) ~= nil)
+    assert(after_the_first(hello({ name = "evil.test" }, sizes)) ~= nil)
+    assert(after_the_first(hello({ name = "svc.test" }, sizes)) == nil)
+  end
+end
+
+--- What the first hello could not be, a second one cannot either, and
+--- neither can one that only some servers read.
+local function test_a_second_hello_that_is_not_well_formed_is_refused()
+  local evil = Fixture.server_name("evil.test")
+  local good = Fixture.server_name("svc.test")
+  local function lengthened(message: string, more: string): string
+    return "\1" .. Fixture.be(#message - 4 + #more, 3) .. message:sub(5) .. more
+  end
+  local named = Fixture.hello({ name = "svc.test" })
+  local cases: {string: string} = {
+    ["no name"] = Fixture.hello({ extra = { Fixture.extension(43, "\2\3\4") } }),
+    ["no extensions"] = Fixture.hello({}),
+    ["encrypted"] = Fixture.hello({ name = "svc.test", extra = { Fixture.extension(0xfe0d, "x") } }),
+    ["two names"] = Fixture.hello({ server_name = good, extra = { Fixture.extension(0, evil) } }),
+    ["bytes after"] = lengthened(named, "x"),
+    ["no name, bytes after"] = lengthened(Fixture.hello({ extra = { Fixture.extension(43, "\2\3\4") } }), "x"),
+    ["a long session id"] = Fixture.hello({ name = "svc.test", session = 33 }),
+    ["too long"] = Fixture.hello({ name = "svc.test", size = 16385 }),
+    ["behind a HelloRequest"] = "\0\0\0\0" .. Fixture.hello({ name = "evil.test" }),
+    ["after one that passes, in its record"] = named .. Fixture.hello({ name = "evil.test" }),
+  }
+  for what, message in pairs(cases) do
+    assert(after_the_first(Fixture.records(message, { 9000, 9000 })) ~= nil, what)
+  end
+  assert(after_the_first("\x80\x2e\1\3\3") ~= nil, "an SSLv2-format record")
+  assert(after_the_first(Fixture.records("\0\0\0\0" .. named)) == nil)
+  assert(after_the_first(Fixture.records(Fixture.hello({ name = "svc.test", size = 16384 }), { 9000 })) == nil)
+end
+
+--- At a change_cipher_spec one server drops the part of a hello it has and
+--- others go on with it, so none may go on past it, first or second.
+local function test_a_hello_may_not_go_on_past_a_change_cipher_spec()
+  local ccs = "\20\3\3\0\1\1"
+  local whole = Fixture.hello({ name = "svc.test" })
+  for _, size in ipairs({ 1, 3, 4, 20, 39, 45, #whole - 1 }) do
+    local begun = Fixture.records(whole:sub(1, size))
+    for _, rest in ipairs({ Fixture.records(whole:sub(size + 1)), Fixture.records(Fixture.hello({ name = "evil.test" })) }) do
+      assert(after_the_first(begun .. ccs .. rest) == "a change_cipher_spec record inside a ClientHello", tostring(size))
+      assert(Wire.hello_watch():feed(begun .. ccs .. rest) ~= nil, tostring(size))
+    end
+  end
+  -- What the watch takes for no hello, a server may still wait for the rest of.
+  local broken = Fixture.records("\1\0\0\60\3\3" .. ("r"):rep(32) .. "\255")
+  for _, few in ipairs({ "\2", "\2\0", "\0\0\0" }) do
+    assert(after_the_first(broken .. Fixture.records(few) .. ccs) ~= nil, ("%q"):format(few))
+    assert(Wire.hello_watch():feed(broken .. Fixture.records(few) .. ccs) ~= nil, ("%q"):format(few))
+  end
+  assert(after_the_first(ccs .. Fixture.records(whole) .. ccs) == nil)
+end
+
+--- Where the first hello named no server, a second may name none.
+local function test_a_second_hello_after_a_nameless_one_names_none()
+  local nameless = Fixture.records(Fixture.hello({ extra = { Fixture.extension(43, "\2\3\4") } }))
+  assert(after_the_first(nameless, nameless) == nil)
+  local why = after_the_first(Fixture.records(Fixture.hello({ name = "evil.test" })), nameless)
+  assert(why == "it names evil.test, and the first named none", tostring(why))
+end
+
+--- The other records of a TLS client pass: a key exchange, and encrypted
+--- ones, whose bytes begin anyhow, also as a hello does.
+local function test_what_a_tls_client_sends_after_its_hello_passes()
+  local exchange = Fixture.records("\16\0\0\33\32" .. ("k"):rep(32), nil, 0x0303)
+  local finished = "\22\3\3\0\40\1\0\0\36\3\3" .. ("\200"):rep(34)
+  local bulk = "\23\3\3\64\0" .. Fixture.records(Fixture.hello({ name = "evil.test", size = 16375 }))
+  assert(after_the_first(exchange .. "\20\3\3\0\1\1" .. finished .. bulk .. bulk .. "\21\3\3\0\2\1\0") == nil)
 end

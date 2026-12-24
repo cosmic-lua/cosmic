@@ -690,7 +690,7 @@ local ACCEPTED <const> = "zstd, gzip, deflate"
 local function zlib_header(head: string): boolean
   local cmf, flg = head:byte(1, 2)
   if cmf == nil or flg == nil then return false end -- a lone byte: raw refuses it at finish
-  return cmf & 0x0f == 8 and (cmf * 256 + flg) % 31 == 0
+  return (cmf & 0x0f) == 8 and (cmf * 256 + flg) % 31 == 0
 end
 
 --- Moves `reader` forward `n` bytes by reading and discarding them:
@@ -1199,7 +1199,7 @@ local function sendable(url: string): string?, string
   -- Nearly every URL: nothing in it to escape or refuse.
   if not url:find('[\0-\32\127-\255"<>\\^`{|}%%]') then return url, "" end
   local _, scheme_end = url:find("^[A-Za-z][A-Za-z0-9+.-]*:/*")
-  local rest = url:find("[/?#]", (scheme_end or 0) + 1) or #url + 1
+  local rest = url:find("[/?#]", (scheme_end or 0) + 1) or (#url + 1)
   local at = url:sub(1, rest - 1):find("[\0-\32\127]")
   if at ~= nil then
     local byte = url:byte(at)
@@ -1236,7 +1236,7 @@ local function retry_after(text: string): integer?
   local Time = require("cosmic.time")
   local at, _ = Time.parse_http(value)
   if at == nil then return nil end
-  return math.max(at - Clock.now_ns(), 0)
+  return math.max(math.max(at, 0) - Clock.now_ns(), 0)
 end
 
 --- How long to wait before retry number `retry` (1 for the first) of a

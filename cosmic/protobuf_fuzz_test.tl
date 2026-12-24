@@ -168,7 +168,7 @@ local function read_all(message: Protobuf.Message, walk: Walk): string
     local trouble = shape_trouble("repeated_int", ints == nil, ints_why)
     local sints, sints_why = message:repeated_sint(number)
     if trouble == "" then trouble = shape_trouble("repeated_sint", sints == nil, sints_why) end
-    if (ints == nil) ~= (sints == nil) or ints ~= nil and sints ~= nil and #ints ~= #sints then
+    if (ints == nil) ~= (sints == nil) or (ints ~= nil and sints ~= nil and #ints ~= #sints) then
       return ("repeated_int(%d) and repeated_sint(%d) read other varints"):format(number, number)
     end
     if ints ~= nil and len ~= nil and #ints > 1 then Fuzz.label("read a packed field") end
@@ -182,7 +182,7 @@ local function read_all(message: Protobuf.Message, walk: Walk): string
     local floats, floats_why = message:repeated_float(number)
     if trouble == "" then trouble = shape_trouble("repeated_float", floats == nil, floats_why) end
     if (fours == nil) ~= (floats == nil) or (fours == nil) ~= (signed == nil) or
-        fours ~= nil and floats ~= nil and #fours ~= #floats then
+        (fours ~= nil and floats ~= nil and #fours ~= #floats) then
       return ("the reads of 4 bytes of field %d disagree"):format(number)
     end
     local eights, eights_why = message:repeated_fixed64(number)
@@ -191,7 +191,7 @@ local function read_all(message: Protobuf.Message, walk: Walk): string
     if trouble == "" then
       trouble = shape_trouble("repeated_double", doubles == nil, doubles_why)
     end
-    if (eights == nil) ~= (doubles == nil) or eights ~= nil and doubles ~= nil and #eights ~= #doubles then
+    if (eights == nil) ~= (doubles == nil) or (eights ~= nil and doubles ~= nil and #eights ~= #doubles) then
       return ("the reads of 8 bytes of field %d disagree"):format(number)
     end
     if trouble ~= "" then return ("field %d: %s"):format(number, trouble) end

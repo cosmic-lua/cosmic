@@ -1,6 +1,7 @@
 --- What every OAuth 2.0 client of cosmic does the same way: random
---- state, PKCE (RFC 7636), the POST of a form to a token endpoint, and
---- the read of its reply (RFC 6749 section 5). The grant itself (an
+--- state, PKCE (RFC 7636), the GET of a metadata document, the POST of
+--- a form to a token endpoint, and the read of its reply (RFC 6749
+--- section 5). The grant itself (an
 --- authorization code, a device code, a refresh token, a JWT) stays
 --- with the client that asks for it: [`cosmic.mcp.oauth`],
 --- [`Web.oidc`], [`cosmic.github_device`] and
@@ -24,6 +25,7 @@
 --- @public
 
 local Codec = require("cosmic.codec")
+local clip <const> = require("internal.cosmic.clip").quoted
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
@@ -45,6 +47,22 @@ local record Oauth
   --- What sends a request: [`Http.request`] is one. A test hands its own.
   type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
 
+  --- How [`Oauth.document`] asks.
+  record GetOptions
+    --- How long the request may take.
+    timeout_ns: integer
+    --- Sends the request: [`Http.request`] when nil.
+    request?: Request
+  end
+
+  --- What [`Oauth.document`] found.
+  record Document
+    --- The status of the reply.
+    status: integer
+    --- The JSON object it holds: nil for a status that is not 200.
+    object?: {string: Json.Value}
+  end
+
   --- How [`Oauth.post`] sends the form.
   record PostOptions
     --- How long the request may take.
@@ -55,6 +73,10 @@ local record Oauth
     --- The client's secret, sent with `client_id` as HTTP Basic
     --- credentials (RFC 6749 section 2.3.1). Nil for a public client.
     client_secret?: string
+    --- Sends `client_id` and `client_secret` in the form instead
+    --- (`client_secret_post`), for a server that takes no Basic ones.
+    --- False by default.
+    secret_in_form?: boolean
     --- The most bytes of the reply taken (64 KiB).
     max_bytes?: integer
     --- Sends the request: [`Http.request`] when nil.
@@ -73,13 +95,14 @@ local record Oauth
     --- type is refused.
     token_type?: string
     --- Seconds the access token lasts, from the reply: nil where it
-    --- does not say, or says a number that is not a whole one above 0.
-    expires_in?: integer
+    --- does not say, or says a number that is not a whole one above 0,
+    --- and 2^32 (136 years) where it says more.
+    expires_in_seconds?: integer
     --- The refresh token, where the reply gave one.
     refresh_token?: string
     --- Seconds the refresh token lasts, where the reply says
     --- (`refresh_token_expires_in`, as GitHub sends).
-    refresh_expires_in?: integer
+    refresh_expires_in_seconds?: integer
     --- The scopes granted, where the reply names them.
     scopes?: {string}
     --- The ID token of an OpenID Connect reply.
@@ -87,25 +110,14 @@ local record Oauth
   end
 end
 
---- The most bytes of a token endpoint's reply [`Oauth.post`] takes by default.
+--- The most bytes of a document [`Oauth.document`] takes, and of a token
+--- endpoint's reply [`Oauth.post`] takes by default.
 local MAX_BYTES <const> = 64 * 1024
+--- The longest life of a token, in seconds: a time now and this one, in
+--- nanoseconds, add up to an integer.
+local LONGEST_LIFE <const> = 1 << 32
 
 local refuse <const> = Failure.refuser("oauth")
-
---- `text`, a value a server sent, as words in a message: quoted, and at most `n` bytes, cut where a
---- character starts.
----
----     assert(Oauth.clip("abc", 2) == '"ab"...')
-function Oauth.clip(text: string, n: integer): string
-  if #text <= n then return Json.quote(text) end
-  local at = n
-  while at > 0 do
-    local b = assert(text:byte(at + 1))
-    if b < 0x80 or b >= 0xC0 then break end
-    at = at - 1
-  end
-  return Json.quote(text:sub(1, at)) .. "..."
-end
 
 --- `count` random bytes as base64url: a `state`, a `nonce`, a verifier.
 function Oauth.random(count: integer): (string) | (nil, Failure)
@@ -130,7 +142,22 @@ end
 --- message: the code `error`, then `description` in brackets, each
 --- quoted and cut short, as a server wrote them.
 function Oauth.refusal(error_code: string, description?: string): string
-  return Oauth.clip(error_code, 100) .. (if description ~= nil then " (" .. Oauth.clip(description, 200) .. ")" else "" end)
+  return clip(error_code, 100) .. (if description ~= nil then " (" .. clip(description, 200) .. ")" else "" end)
+end
+
+--- The JSON document at `url`, such as an authorization server's
+--- metadata (RFC 8414) or its keys: at most 64 KiB, and no redirect is
+--- followed. Nil and why where there is no reply, or one of status 200
+--- holds no JSON object; what another status means is the caller's to say.
+function Oauth.document(url: string, opts: Oauth.GetOptions): (Oauth.Document) | (nil, Failure)
+  local send: Oauth.Request = opts.request or Http.request
+  local got, why = send("GET", url, { timeout_ns = opts.timeout_ns, follow = false, max_bytes = MAX_BYTES,
+    headers = { Accept = "application/json" } })
+  if got == nil then return nil, why end
+  if got.status ~= 200 then return { status = got.status } end
+  local object, bad = Json.decode_object(got.body)
+  if object == nil then return nil, bad end
+  return { status = 200, object = object }
 end
 
 --- Posts `form` to the token endpoint `url`, form-encoded, with the
@@ -148,11 +175,14 @@ function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Ht
   local id, secret = opts.client_id, opts.client_secret
   if secret ~= nil then
     if id == nil then error("oauth: client_secret needs a client_id", 2) end
+  end
+  if secret ~= nil and id ~= nil and opts.secret_in_form ~= true then
     -- RFC 6749 section 2.3.1: each half form-encoded before it is joined.
     local function enc(s: string): string return (Url.escape(s):gsub("%%20", "+")) end
     headers["Authorization"] = "Basic " .. Codec.base64(enc(id) .. ":" .. enc(secret))
   elseif id ~= nil then
     pairs_[#pairs_ + 1] = { name = "client_id", value = id }
+    if secret ~= nil then pairs_[#pairs_ + 1] = { name = "client_secret", value = secret } end
   end
   local send: Oauth.Request = opts.request or Http.request
   local got, why = send("POST", url, { timeout_ns = opts.timeout_ns, follow = false,
@@ -196,7 +226,7 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
   end
   local function positive(name: string): integer?
     local n = Json.integer_of(object[name])
-    if n ~= nil and n > 0 then return n end
+    if n ~= nil and n > 0 then return math.min(n, LONGEST_LIFE) end
     return nil
   end
   local scopes: {string}? = nil
@@ -208,8 +238,8 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
     end
     scopes = list
   end
-  return { access_token = access, token_type = kind, expires_in = positive("expires_in"),
-    refresh_token = Json.string_of(object["refresh_token"]), refresh_expires_in = positive("refresh_token_expires_in"),
+  return { access_token = access, token_type = kind, expires_in_seconds = positive("expires_in"),
+    refresh_token = Json.string_of(object["refresh_token"]), refresh_expires_in_seconds = positive("refresh_token_expires_in"),
     scopes = scopes, id_token = Json.string_of(object["id_token"]) }
 end
 

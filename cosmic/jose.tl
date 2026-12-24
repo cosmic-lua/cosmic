@@ -37,7 +37,7 @@ local Key = require("cosmic.key")
 
 local record Jose
   --- A signature algorithm, as RFC 7518 and RFC 8037 name it.
-  enum Alg
+  enum Algorithm
     --- ECDSA over P-256 with SHA-256.
     "ES256"
     --- RSASSA-PKCS1-v1_5 with SHA-256.
@@ -51,7 +51,7 @@ local record Jose
   --- A public key that checks signatures, from a JSON Web Key.
   record Jwk
     --- The algorithm the key signs with.
-    alg: Alg
+    alg: Algorithm
     --- The key's id, when its JWK names one.
     kid?: string
     --- The key's `use`, when its JWK names one: "sig" for a signing key.
@@ -82,7 +82,7 @@ local record Jose
   --- What [`Jose.verify`] takes.
   record VerifyOptions
     --- The algorithms to take: all four by default.
-    algs?: {Alg}
+    algs?: {Algorithm}
   end
 
   --- The claims of a token [`Jose.verify_jwt`] has checked.
@@ -110,11 +110,11 @@ local record Jose
     --- An audience `aud` must hold.
     audience: string
     --- The algorithms to take: all four by default.
-    algs?: {Alg}
+    algs?: {Algorithm}
     --- The time in seconds since the epoch: the clock's by default.
     now?: integer
     --- How far the issuer's clock may be from this one, in seconds (60).
-    leeway?: integer
+    leeway_seconds?: integer
     --- Whether the token must hold `exp` (true).
     require_exp?: boolean
     --- The header's `typ` the token must have, compared without regard
@@ -125,12 +125,12 @@ local record Jose
 end
 
 --- The algorithm of [`cosmic.key`] of a key of the JOSE algorithm `alg`.
-local function key_alg(alg: Jose.Alg): Key.Alg
+local function key_alg(alg: Jose.Algorithm): Key.Algorithm
   return if alg == "ES256" then "p256" elseif alg == "RS256" or alg == "PS256" then "rsa" else "ed25519" end
 end
 
 --- The algorithms taken where the caller names none.
-local ALL: {Jose.Alg} = { "ES256", "RS256", "PS256", "EdDSA" }
+local ALL: {Jose.Algorithm} = { "ES256", "RS256", "PS256", "EdDSA" }
 
 --- The longest token taken, in bytes: far past any ID token, and short
 --- enough that a token sent to waste time is refused before it is read.
@@ -162,7 +162,7 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
   local kty = text(jwk, "kty")
   if kty == nil then return nil, "jose: the key has no kty" end
   if jwk["d"] ~= nil then return nil, "jose: the key is a private key" end
-  local alg: Jose.Alg
+  local alg: Jose.Algorithm
   local public: string
   if kty == "EC" then
     if text(jwk, "crv") ~= "P-256" then return nil, "jose: an EC key must be on P-256" end
@@ -183,9 +183,9 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
       return nil, "jose: the RSA key's n or e has a leading zero"
     end
     if #n < 256 or #n > 512 then return nil, "jose: an RSA key is from 2048 to 4096 bits" end
-    if (n:byte(#n) or 0) & 1 == 0 then return nil, "jose: the RSA key's modulus is even" end
+    if ((n:byte(#n) or 0) & 1) == 0 then return nil, "jose: the RSA key's modulus is even" end
     local last = e:byte(#e) or 0
-    if #e > 8 or (#e == 1 and last < 3) or last & 1 == 0 then
+    if #e > 8 or (#e == 1 and last < 3) or (last & 1) == 0 then
       return nil, "jose: the RSA key's exponent is out of range"
     end
     alg, public = "RS256", Der.sequence(Der.unsigned(n), Der.unsigned(e))
@@ -365,7 +365,7 @@ local function date(claims: {string: Json.Value}, name: string): (integer | bool
   local value = claims[name]
   if value == nil then return nil end
   if value is number then
-    if math.type(value) ~= "integer" and not (value >= -2 ^ 63 and value < 2 ^ 63) then
+    if math.type(value) ~= "integer" and not (value >= -(2 ^ 63) and value < 2 ^ 63) then
       return false
     end
     return math.floor(value)
@@ -418,19 +418,19 @@ local function verify_jwt_text(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOp
   if not for_us then return nil, "jose: the token is not for the audience " .. opts.audience end
   local sub = claims["sub"]
   if not sub is string or sub == "" then return nil, "jose: the token names no sub" end
-  local now = opts.now or Clock.now_ns() // 1000000000
-  local leeway = opts.leeway or 60
+  local now = opts.now or (Clock.now_ns() // 1000000000)
+  local leeway = opts.leeway_seconds or 60
   local exp, nbf, iat = date(claims, "exp"), date(claims, "nbf"), date(claims, "iat")
   if exp == false or nbf == false or iat == false then
     return nil, "jose: a date claim of the token is no number"
   end
   if exp is integer then
-    if now >= exp + leeway then return nil, "jose: the token has expired" end
+    if now - leeway >= exp then return nil, "jose: the token has expired" end
   elseif opts.require_exp ~= false then
     return nil, "jose: the token has no exp"
   end
-  if nbf is integer and now < nbf - leeway then return nil, "jose: the token is not valid yet" end
-  if iat is integer and now < iat - leeway then
+  if nbf is integer and now + leeway < nbf then return nil, "jose: the token is not valid yet" end
+  if iat is integer and now + leeway < iat then
     return nil, "jose: the token is issued in the future"
   end
   return {
@@ -447,7 +447,7 @@ end
 --- The claims of the JWT `token`, when one of `keys` signed it as
 --- [`Jose.verify`] checks, `iss` is `opts.issuer`, `aud` holds
 --- `opts.audience`, and the time is within its `nbf` and `exp` and not
---- before its `iat`, give or take `opts.leeway`. Nil and why otherwise,
+--- before its `iat`, give or take `opts.leeway_seconds`. Nil and why otherwise,
 --- including for a header whose `typ` is not `opts.typ`, a payload that
 --- is no JSON object, a `sub` that is absent, empty or no string, a
 --- date claim that is no number, and no `exp` unless `opts.require_exp`
@@ -463,7 +463,7 @@ function Jose.verify_jwt(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOptions)
 end
 
 --- The JOSE algorithm of a key of [`cosmic.key`]'s algorithm `alg`.
-local function jose_alg(alg: Key.Alg): Jose.Alg
+local function jose_alg(alg: Key.Algorithm): Jose.Algorithm
   if alg == "x25519" then error("jose: an X25519 key signs nothing", 3) end
   if alg == "ml-kem-768" then error("jose: an ML-KEM key signs nothing", 3) end
   if alg ~= "p256" and alg ~= "rsa" and alg ~= "ed25519" then

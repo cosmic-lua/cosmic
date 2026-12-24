@@ -709,6 +709,46 @@ entrypoint before `setpriv`. Or run the session with `--sandbox off`,
 which makes the container the only boundary: the agent's commands can
 then read and change all of `/work`, the key too.
 
+In Docker, `serve`, `ask` and `chat` need the two options below. The
+first unmasks `/proc`, which also lets the container's root write
+`/proc/sys`. The second lets a user namespace be made and given a root,
+which Docker's own profile refuses:
+
+```text
+docker run --security-opt systempaths=unconfined \
+  --security-opt seccomp=unconfined ... \
+  sh -c 'mkdir -p /home/agent &&
+    chown -R 1000:1000 /repo /home/agent && cd /repo &&
+    exec env HOME=/home/agent setpriv --reuid=1000 --regid=1000 \
+      --clear-groups cosmic agent ask "what is here?"'
+```
+
+- `cosmic` must be where that user may run it, so not beneath `/root`.
+- On a bind mount, `chown` changes the host's files. Then leave `/repo`
+  out of it, and use the ids of the checkout's owner, where that is not
+  root, in the `chown` of `/home/agent` and in `setpriv`.
+- `seccomp=unconfined` drops all of Docker's profile. Its default with
+  only `unshare`, `mount`, `umount2`, `mount_setattr`, `open_tree`,
+  `move_mount` and `pivot_root` added is enough, and better:
+  [`.github/scripts/seccomp-profile.sh`] writes it.
+- A host with AppArmor (Ubuntu, Debian) also needs
+  `--security-opt apparmor=PROFILE`: Docker's profile with `mount`,
+  `umount`, `pivot_root` and `userns` allowed, as
+  [`.github/scripts/leg-container.sh`] loads. Where the host's
+  `kernel.apparmor_restrict_unprivileged_userns` is 1, set it to 0,
+  which lifts that restriction for every program on the host.
+
+Start the agent as an ordinary user there, not as root. As root, its
+commands still run as another user, who can use what only root may (the
+checkout, to write it; the agent's home) only through an idmapped
+mount. An overlay, as the container's own file system usually is,
+refuses that mount, and so the start fails. A start as root needs
+`--cap-add SYS_ADMIN`, and both the checkout and root's home on volumes:
+`-v repo:/repo -v home:/root`. The container's root is then close to
+the host's root, so do this only on a machine you can lose.
+
+[`.github/scripts/leg-container.sh`]: ../../.github/scripts/leg-container.sh
+[`.github/scripts/seccomp-profile.sh`]: ../../.github/scripts/seccomp-profile.sh
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl

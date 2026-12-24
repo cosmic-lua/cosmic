@@ -26,7 +26,7 @@ quantum-accessible memory, so it is not known to beat a classical
 search in practice. both stay out of reach.
 
 [`cosmic/crypto_doc_test.tl`] holds this page to the code: each value of
-[`Key.Alg`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and [`Jose.Alg`]
+[`Key.Algorithm`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and [`Jose.Algorithm`]
 has a list entry here that names it in backticks.
 
 ## tls
@@ -155,7 +155,9 @@ where cosmic itself uses them:
   prebuilt library bundles ([`bin/vendor-libs.pin`]) are pinned by
   SHA-256, and a download whose digest differs is refused. each
   vendored source's `PIN` holds the SHA-256 or SHA3-256 of the archive
-  it came from. quantum-safe.
+  it came from. quantum-safe. some also name the upstream's OpenPGP
+  signature (RSA or EdDSA, not quantum-safe), which [`bin/vendor`] checks
+  with `gpgv` beside the digest.
 
 ## authenticated encryption
 
@@ -228,6 +230,7 @@ simulations and tests.
 [`Acme.ClientOptions`]: ../cosmic/acme.tl
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap
 [`bin/vendor-libs.pin`]: ../bin/vendor-libs.pin
+[`bin/vendor`]: ../bin/vendor
 [`Cipher.Algorithm`]: ../cosmic/cipher.tl
 [`Cipher.box_key`]: ../cosmic/cipher.tl
 [`Control.CAPABILITY_VERSION`]: ../cosmic/tailnet/control.tl
@@ -258,8 +261,8 @@ simulations and tests.
 [`Hash.hkdf`]: ../cosmic/hash.tl
 [`Hash.siphash`]: ../cosmic/hash.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
-[`Jose.Alg`]: ../cosmic/jose.tl
-[`Key.Alg`]: ../cosmic/key.tl
+[`Jose.Algorithm`]: ../cosmic/jose.tl
+[`Key.Algorithm`]: ../cosmic/key.tl
 [`Rand.entropy`]: ../cosmic/rand.tl
 [`Rand.new`]: ../cosmic/rand.tl
 [`Tls.CertsOptions`]: ../cosmic/tls.tl

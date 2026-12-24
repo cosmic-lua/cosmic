@@ -103,6 +103,7 @@ const core_sources = [_][]const u8{
     "bigint.c",
     "boot.c",
     "cache_owner.c",
+    "chunks.c",
     "cipher.c",
     "coverage.c",
     "compress.c",
@@ -112,7 +113,9 @@ const core_sources = [_][]const u8{
     "errnos.c",
     "executable.c",
     "hash.c",
+    "hpack.c",
     "html.c",
+    "image.c",
     "json.c",
     "lexer.c",
     "xml.c",
@@ -446,14 +449,12 @@ pub fn build(b: *std.Build) void {
         .{ "lua", vendor_sources.lua },
         .{ "sqlite", vendor_sources.sqlite },
         .{ "miniz", vendor_sources.miniz },
-        .{ "bzip2", vendor_sources.bzip2 },
-        .{ "xz", vendor_sources.xz },
+        .{ "wuffs", vendor_sources.wuffs },
         .{ "cares", vendor_sources.cares },
         .{ "yyjson", vendor_sources.yyjson },
         .{ "sqlite-ext", vendor_sources.sqlite_ext },
         .{ "zstd", vendor_sources.zstd },
         .{ "expat", vendor_sources.expat },
-        .{ "nanopb", vendor_sources.nanopb },
         .{ "simdutf", vendor_sources.simdutf },
         .{ "sha1dc", vendor_sources.sha1dc },
         .{ "mimalloc", vendor_sources.mimalloc },
@@ -652,6 +653,8 @@ pub fn build(b: *std.Build) void {
     // What installs the host's release core, set below: hostTarget admits
     // only a host among `targets`.
     var host_core: *std.Build.Step = undefined;
+    // The Teal half of a boot, on the host's release core.
+    var host_stage: *std.Build.Step = undefined;
     for (targets) |t| {
         // The zstd decode stub of this target ([`unzstdStub`]), built
         // apart from the core and installed beside it. Only the host's is
@@ -705,6 +708,7 @@ pub fn build(b: *std.Build) void {
             const all = boot_cores == .all;
             const bridge = bootBridge(b, exe, target_records, seed, t.name, "--stage", all);
             bridge.step.dependOn(vendored);
+            host_stage = &bridge.step;
             // The assembly reads every raw core and the carried database
             // beside them, and writes the tool last: a boot interrupted
             // or failing before then leaves the previous tool, and the
@@ -787,14 +791,16 @@ pub fn build(b: *std.Build) void {
         "sanitized/targets.tsv",
     );
     // Its tool carries the release cores the boot's does (`-Dboot-cores`),
-    // so a host-only one waits for the host's alone.
-    // One run, not a stage and an assembly as the release boot is: from a
-    // cold cache the split took 208 s, and this 203 s.
+    // so a host-only one waits for the host's alone, and the very database
+    // the release core's stage wrote: what the stage writes does not turn on
+    // the core that runs it, so the checked core only assembles its tool.
+    // Staged again by the checked core, it was the same bytes 30 s later.
     const checked_boot = b.addRunArtifact(checked);
     checked_boot.addArg("--boot");
     checked_boot.addDirectoryArg2(b.path("."), .{});
     checked_boot.addDirectoryArg2(seed, .{});
     if (boot_cores == .host) checked_boot.addArg("--host-only");
+    checked_boot.addArg("--assemble");
     checked_boot.addArg(checked_target.name);
     checked_boot.addFileArg2(target_records, .{});
     checked_boot.addDirectoryArg2(
@@ -808,7 +814,7 @@ pub fn build(b: *std.Build) void {
         .{ .make_absolute = true },
     );
     checked_boot.step.dependOn(if (boot_cores == .all) cores else host_core);
-    checked_boot.step.dependOn(vendored);
+    checked_boot.step.dependOn(host_stage);
     checked_boot.has_side_effects = true;
     sanitized.dependOn(&checked_install.step);
     sanitized.dependOn(&checked_records_install.step);
@@ -1289,16 +1295,14 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up.
-fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [14]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [12]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         trees.lua.path(b, "src"),
         trees.sqlite,
         trees.miniz,
-        trees.nanopb,
         trees.yyjson.path(b, "src"),
         trees.expat.path(b, "lib"),
-        trees.bzip2,
-        trees.xz.path(b, "src/liblzma/api"),
+        trees.wuffs.path(b, "release/c"),
         trees.zstd.path(b, "lib"),
         trees.sha1dc,
         trees.mimalloc.path(b, "include"),

@@ -38,16 +38,21 @@ local raw_cipher = require("internal.cosmic.cipher")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Csv = require("cosmic.csv")
+local CsvFile = require("cosmic.csv.file")
 local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
+--- The raw joiner of chunks, whose buffer a parser hides.
+local raw_chunks = require("internal.cosmic.chunks")
 local Slots = require("cosmic.template.slots")
 local raw_html = require("internal.cosmic.html")
+local Hpack = require("cosmic.http.hpack")
 local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
 local raw_x509 = require("internal.cosmic.x509")
+local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -110,7 +115,7 @@ local function test_the_store_finalizes_its_statement_whenever_an_allocation_fai
     assert(Store.bytecode("cosmic.fs"))
   end)
   ended = ended + AllocationFixture.under_every_failure(function()
-    Store.meta("compiler")
+    Store.meta("runtime_basis")
   end)
   assert(ended > 0, "copying a module's bytes out allocates")
   collectgarbage("collect")
@@ -297,7 +302,7 @@ end
 local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
-  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl = 60,
+  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl_seconds = 60,
     txt = { "found" } }
   local before = AllocationFixture.next_descriptor(tmp)
   local bytes, blocks = testing.c_heap()
@@ -602,7 +607,7 @@ end
 --- deflater, whenever an allocation fails: a refusal raises or returns
 --- nil and a message, and leaves no block behind.
 local function test_compress_leaves_nothing_whenever_an_allocation_fails()
-  local function packed(format: Compress.Format): string
+  local function packed(format: Compress.EncodeFormat): string
     local encoder = assert(Compress.encoder(format))
     return assert(encoder:update(hello)) .. assert(encoder:finish())
   end
@@ -643,26 +648,12 @@ local function test_compress_leaves_nothing_whenever_an_allocation_fails()
     assert(#out > 0)
   end)
   assert_c_heap(bytes, blocks, "zstd encoding under refusal")
-  -- Preset 0, whose dictionary is the smallest: every refusal is walked,
-  -- and each walk allocates what the preset asks for.
-  ended = ended + AllocationFixture.under_every_failure(function()
-    local encoder = assert(Compress.encoder("xz", { level = 0 }))
-    local out = assert(encoder:update(string.rep(hello, 64))) .. assert(encoder:finish())
-    assert(#out > 0)
-  end)
-  assert_c_heap(bytes, blocks, "xz encoding under refusal")
-  ended = ended + AllocationFixture.under_every_failure(function()
-    local encoder = assert(Compress.encoder("bz2", { level = 1 }))
-    local out = assert(encoder:update(string.rep(hello, 64))) .. assert(encoder:finish())
-    assert(#out > 0)
-  end)
-  assert_c_heap(bytes, blocks, "bzip2 encoding under refusal")
   assert(ended > 0, "decoding allocates")
 end
 
 --- A one-byte update allocates nothing in proportion to the codec's
 --- output slice: after fifty updates to warm the stream and the coverage
---- hook, 1950 more of every bzip2, xz and zstd codec, in both directions,
+--- hook, 1950 more of each bzip2, xz and zstd decoder and of the zstd encoder
 --- run on 50 granted allocations (they need fewer than 5; a slice boxed
 --- per update needs thousands). Counting allocations, not time, keeps
 --- this from flaking.
@@ -674,63 +665,66 @@ local function test_one_byte_updates_do_not_allocate_a_slice_each()
     noise[i] = string.char((x >> 16) % 256)
   end
   local plain = table.concat(noise)
-  local record Pair
+  local record Case
     name: string
-    encoder: function(): (Compress.Stream) | (nil, Failure)
-    decoder: function(): (Compress.Stream) | (nil, Failure)
+    input: string
+    make: function(): (Compress.Stream) | (nil, Failure)
   end
-  local codecs: {Pair} = {
-    { name = "zstd", encoder = function(): (Compress.Stream) | (nil, Failure)
-      return Compress.encoder("zstd")
-    end,
-      decoder = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("zstd") end },
-    { name = "xz", encoder = function(): (Compress.Stream) | (nil, Failure)
-      return Compress.encoder("xz")
-    end,
-      decoder = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("xz") end },
-    { name = "bz2", encoder = function(): (Compress.Stream) | (nil, Failure)
-      return Compress.encoder("bz2")
-    end,
-      decoder = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("bz2") end },
+  local cases: {Case} = {
+    { name = "zstd encoder", input = plain,
+      make = function(): (Compress.Stream) | (nil, Failure) return Compress.encoder("zstd") end },
+    { name = "zstd decoder", input = assert(Compress.encode("zstd", plain)),
+      make = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("zstd") end },
+    -- Many small streams, one after another: each starts the decoder anew.
+    { name = "xz decoder", input = hello_xz:rep(40),
+      make = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("xz") end },
+    { name = "bz2 decoder", input = hello_bz2:rep(40),
+      make = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("bz2") end },
   }
   local count = 2000
   local warm = 50
   local granted = 50
-  for _, codec in ipairs(codecs) do
-    local packer = assert(codec.encoder())
-    local packed = assert(packer:update(plain)) .. assert(packer:finish())
-    -- The one-byte inputs, and the streams, are made before refusal starts.
-    local bytes: mut {string} = {}
-    local packed_bytes: mut {string} = {}
+  for _, case in ipairs(cases) do
+    -- The one-byte inputs, and the stream, are made before refusal starts.
+    local pieces: mut {string} = {}
     for i = 1, count do
-      bytes[i] = plain:sub(i, i)
-      packed_bytes[i] = packed:sub(i, i)
+      pieces[#pieces + 1] = case.input:sub(i, i)
     end
-    local encoder = assert(codec.encoder())
-    local decoder = assert(codec.decoder())
-    local function run(stream: Compress.Stream, pieces: {string}, first: integer): integer
+    local stream = assert(case.make())
+    local function run(first: integer): integer
       for i = first, count do
         local out, _ = stream:update(assert(pieces[i]))
         if out == nil then return i end
       end
       return count + 1
     end
-    for _, side in ipairs({ "encoder", "decoder" }) do
-      local stream = encoder
-      local pieces: {string} = bytes
-      if side == "decoder" then
-        stream = decoder
-        pieces = packed_bytes
-      end
-      for i = 1, warm do assert(stream:update(assert(pieces[i]))) end
-      testing.fail_allocations(granted)
-      local done, reached = pcall(run, stream, pieces, warm + 1)
-      local refused = testing.allow_allocations()
-      assert(done and refused == 0 and reached == count + 1,
-        codec.name .. " " .. side .. " allocated past " .. tostring(granted) ..
-          " in " .. tostring(reached) .. " updates")
-    end
+    for i = 1, warm do assert(stream:update(assert(pieces[i]))) end
+    testing.fail_allocations(granted)
+    local done, reached = pcall(run, warm + 1)
+    local refused = testing.allow_allocations()
+    assert(done and refused == 0 and reached == count + 1,
+      case.name .. " allocated past " .. tostring(granted) .. " in " .. tostring(reached) .. " updates")
   end
+end
+
+--- A decoded image is a block of the C heap that Lua is given as a string:
+--- a refusal at any step, that one's too, leaves none of it, and neither
+--- does an image that is refused half way.
+local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
+  local png = assert(Codec.unbase64(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn4HhfwMAD3oDfgvLLrEAAAAASUVORK5CYII="))
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local image = assert(Image.decode(png))
+    assert(image.rgba == "\255\0\0\255\0\0\255\128")
+    local again = assert(Image.encode(image))
+    assert(assert(Image.info(again)).width == 2)
+    local cut, why = Image.decode(png:sub(1, 45))
+    assert(cut == nil and (tostring(why) == "image: truncated PNG" or tostring(why) == "image: out of memory"))
+  end)
+  assert(ended > 0, "an image allocates")
+  assert_c_heap(bytes, blocks, "an image under refusal")
 end
 
 --- `deflate` and `inflate` in a query, and the store's source lookup
@@ -794,9 +788,9 @@ local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local db = assert(Sqlite.memory())
-    assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
+    assert(assert(CsvFile.load(db, "t", { path = path, raw = true })).count == 2)
     assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
-    assert(assert(Csv.load(db, "u", { text = text, raw = true })).count == 2)
+    assert(assert(CsvFile.load(db, "u", { text = text, raw = true })).count == 2)
     assert(db:close())
     assert(Csv.encode(assert(Csv.decode(text))) == text and #assert(Csv.table(text)).rows == 2)
   end)
@@ -811,10 +805,10 @@ local function test_a_load_that_raises_leaves_no_text_and_no_savepoint(tmp: stri
   assert(Fs.write(path, text))
   local db = assert(Sqlite.memory())
   local count = 0
-  local sources: {Csv.Source} = { { text = text }, { path = path } }
+  local sources: {CsvFile.Source} = { { text = text }, { path = path } }
   for _, source in ipairs(sources) do
     -- Made here, since a refusal outside pcall would end the test.
-    local function loads() local _, _ = Csv.load(db, "t", source) end
+    local function loads() local _, _ = CsvFile.load(db, "t", source) end
     for _, once in ipairs({ true, false }) do
       local after, refused = 0, 0
       repeat
@@ -1051,7 +1045,7 @@ local function test_hash_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "HMAC hashing under refusal")
 end
 
---- nanopb reads from the bytes it is given and allocates nothing. A message is one userdata that holds its
+--- A read of the bytes allocates nothing. A message is one userdata that holds its
 --- fields, and each value a binding returns is a string or a table of Lua's own, so a refusal of any raises and leaves no C memory.
 local function test_protobuf_leaves_nothing_whenever_an_allocation_fails()
   local inner = assert(Protobuf.writer():string(1, "a"):int(2, 7):encode())
@@ -1271,6 +1265,27 @@ local function test_html_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "escaping under refusal")
 end
 
+--- The Huffman code of header text is written into Lua's own buffer; a refusal as it grows raises, and leaves nothing.
+local function test_the_header_code_leaves_nothing_whenever_an_allocation_fails()
+  local text = ("a header's value "):rep(400)
+  local coded = Hpack.huffman_encode(text)
+  local ended = AllocationFixture.under_every_failure(function()
+    assert(Hpack.huffman_encode(text) == coded and Hpack.huffman_decode(coded) == text)
+    assert(Hpack.huffman_decode(coded .. "\xff\xff\xff\xff") == nil)
+  end)
+  assert(ended > 0, "a text past the inline buffer allocates")
+end
+
+--- The plain chunks of a body are joined in Lua's own buffer; a refusal as it is made raises, and leaves nothing.
+local function test_the_chunk_joiner_leaves_nothing_whenever_an_allocation_fails()
+  local body = "7d0\r\n" .. ("x"):rep(2000) .. "\r\n"
+  local ended = AllocationFixture.under_every_failure(function()
+    local joined, after = raw_chunks.join(body .. body, 1, 8000)
+    assert(joined ~= nil and #joined == 4000 and after == 2 * #body + 1)
+  end)
+  assert(ended > 0, "data past the inline buffer allocates")
+end
+
 --- `decode` holds a yyjson document and `encode` its output on the C
 --- heap; a refusal anywhere, Lua's or theirs, raises or returns nil and
 --- a message, and leaves neither behind.
@@ -1319,13 +1334,13 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "JSON under refusal")
 end
 
---- A parser holds expat's state, and the character data it has not yet
---- put in an event, on the C heap, and appends each event under
---- `lua_pcall`; a refusal anywhere, Lua's, expat's or the text buffer's,
---- raises or returns nil and a message, and leaves nothing behind.
+--- A parser holds the text it has not read, the elements that are open and
+--- the character data that is not in an event yet on the C heap, and reads
+--- under `lua_pcall`; a refusal anywhere, Lua's or the C heap's, raises or
+--- returns nil and a message, and leaves nothing behind.
 local function test_xml_leaves_nothing_whenever_an_allocation_fails()
-  local text = '<!DOCTYPE r [<!ENTITY e "entity">]><r xmlns:x="urn:x" x:k="v">' ..
-    string.rep("text &e; ", 40) .. '<!-- c --><?pi data?><x:i a="1"/></r>'
+  local text = '<?xml version="1.0" encoding="ISO-8859-1"?><r xmlns:x="urn:x" x:k="v&amp;">' ..
+    string.rep("text &lt; ", 40) .. '<!-- c --><?pi data?><x:i a="1"/></r>'
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
@@ -1680,7 +1695,7 @@ local function test_sqlite_existing_only_open_releases_every_refused_allocation(
   local statements = testing.open_statements()
   local bytes, blocks = testing.c_heap()
   for _, present in ipairs({ true, false }) do
-    local target = present and path or tmp .. "/missing.db" -- checked: and_ternary
+    local target = if present then path else tmp .. "/missing.db" end
     local ended = AllocationFixture.under_every_failure(function()
       local db, why = Sqlite.open(target, { writable = true, create = false })
       if present then
@@ -1714,7 +1729,7 @@ local function test_full_fsync_preserves_its_descriptor_under_allocation_failure
   assert(sys.close(fd))
   AllocationFixture.under_every_failure(function()
     local ok, why, errno = sys.full_fsync(fd)
-    assert(ok == false and why ~= "" and errno == (darwin and sys.EBADF or sys.ENOSYS)) -- checked: and_ternary
+    assert(ok == false and why ~= "" and errno == if darwin then sys.EBADF else sys.ENOSYS end)
   end)
 end
 

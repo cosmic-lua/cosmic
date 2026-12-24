@@ -238,7 +238,7 @@ end
 function TableLiterals.valid_key(k: Type): boolean
   local tag = k.tag
   return tag == "integer" or tag == "string" or tag == "boolean" or k.tag == "invalid" or
-    ((k.tag == "named") and k.decl.kind ~= "enum" or is_enum(k))
+    (((k.tag == "named") and k.decl.kind ~= "enum") or is_enum(k))
 end
 
 --- The fix for an array literal whose elements `all` have no common type. An array of the first element's type
@@ -306,6 +306,24 @@ function TableLiterals.widened(ctx: Ctx, t: Type, from?: Type): Type
   return if changed then ctx.store:union(out) else t end
 end
 
+--- What the literal `e`, refused because its `values` or `keys` have no common type, is where a marker holds that: the array,
+--- or with `keys` the map, of any of them.
+local function kept_table(ctx: Ctx, e: Ast.Table, values: {Type}, keys: {Type}?): Type
+  local store = ctx.store
+  local function any_of(types: {Type}): Type
+    local each: mut {Type} = {}
+    for _, t in ipairs(types) do
+      if t.tag == "invalid" then return t end
+      each[#each + 1] = TableLiterals.widened(ctx, t)
+    end
+    return join(ctx, each) or store:union(each)
+  end
+  local value = store:non_nil(any_of(values))
+  local key = if keys ~= nil then store:non_nil(any_of(keys)) else store.integer end
+  if value.tag == "invalid" or key.tag == "invalid" then return ctx.invalid end
+  return Context.kept(ctx, e, if keys ~= nil then store:map(key, value, true) else store:array(value, true) end)
+end
+
 --- The type of `e` as [`TableLiterals.literal_inferred`] says, its items not marked.
 local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   local store = ctx.store
@@ -359,7 +377,7 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
     if element == nil then
       report(ctx, "arms_differ", e, "the elements of this literal have no common type: " .. listed(type_names(ctx, all)),
         TableLiterals.differ_fix(ctx, all))
-      return ctx.invalid
+      return kept_table(ctx, e, all, nil)
     end
     if nilable(element) then
       local present = true
@@ -369,7 +387,8 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
       report(ctx, "array_of_optional", e, "an element of this literal may be nil, and an array is dense",
         (if last ~= nil and present then Refusals.range_fix(ctx, last) else nil end) or
           "use a map `{integer: T}` for sparse data, or keep the missing element out", { show(ctx, element) })
-      return ctx.invalid
+      element = Context.kept(ctx, e, store:non_nil(element))
+      if element.tag == "invalid" or element.tag == "never" then return ctx.invalid end
     end
     return store:array(TableLiterals.widened(ctx, element), true)
   end
@@ -404,7 +423,7 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
     report(ctx, "arms_differ", e, "the " .. (if key == nil then "keys" else "values" end) .. " of this literal have no common type",
       "declare a record for the fields (`record R ... end`) and write the literal against it, or make the " ..
         (if key == nil then "keys" else "values" end) .. " one type")
-    return ctx.invalid
+    return kept_table(ctx, e, values, keys)
   end
   if key.tag == "number" then
     report(ctx, "float_key", e, "a key of this literal is a `number`, and a map is keyed by `integer`",
@@ -419,7 +438,8 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   if nilable(value) then
     report(ctx, "array_of_optional", e, "a value of this literal may be nil, and `m[k] = nil` deletes the key",
       "keep the missing value out of the literal", { show(ctx, value) })
-    return ctx.invalid
+    value = Context.kept(ctx, e, store:non_nil(value))
+    if value.tag == "invalid" or value.tag == "never" then return ctx.invalid end
   end
   return store:map(key, value, true)
 end
@@ -696,9 +716,10 @@ end
 --- The field of `n` called `name`, not a method.
 function TableLiterals.plain_field(ctx: Ctx, n: Named, name: string): Member?
   local index = members_index(ctx, n.decl, n.value)
-  local list = index ~= nil and index.by_name[name] or nil -- checked: and_ternary
-  if list ~= nil and not list[1].method then
-    return list[1]
+  local list = if index ~= nil then index.by_name[name] else nil end
+  local first = if list ~= nil then list[1] else nil end
+  if first ~= nil and not first.method then
+    return first
   end
   return nil
 end
@@ -798,7 +819,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     if (item.kind == "Spread") then
       -- Its source is checked where the literal is, against the record.
     elseif name ~= nil and not ((item.kind == "Positional")) then
-      local value = (item.kind == "Named") and item.value or (item.kind == "Keyed") and item.value or nil -- checked: and_ternary, or_mix
+      local value = if item.kind == "Named" then item.value elseif item.kind == "Keyed" then item.value else nil end
       local field = TableLiterals.plain_field(ctx, n, name)
       if field == nil then
         local close = nearest(name, names_of(ctx, n))
@@ -972,14 +993,14 @@ function TableLiterals.literal_member(ctx: Ctx, e: Ast.Table, u: Union, written:
   -- declared, and leaves the literal ambiguous here.
   for _, item in ipairs(e.items) do
     local name = TableLiterals.item_name(item)
-    local value = (item.kind == "Named") and peel(item.value) or (item.kind == "Keyed") and peel(item.value) or nil -- checked: and_ternary, or_mix
+    local value = if item.kind == "Named" then peel(item.value) elseif item.kind == "Keyed" then peel(item.value) else nil end
     if name ~= nil and value ~= nil and (value.kind == "String") then
       local tagged: mut {Type} = {}
       local everywhere = true
       for _, m in ipairs(candidates) do
-        local field = (m.tag == "named") and TableLiterals.plain_field(ctx, m, name) or nil -- checked: and_ternary
-        local t = field ~= nil and field.type or nil
-        local body = t ~= nil and (t.tag == "named") and t.decl.kind == "enum" and t.decl.body or nil
+        local field = if m.tag == "named" then TableLiterals.plain_field(ctx, m, name) else nil end
+        local t = if field ~= nil then field.type else nil end
+        local body = if t ~= nil and t.tag == "named" and t.decl.kind == "enum" then t.decl.body else nil end
         if body == nil then
           everywhere = false
         else

@@ -628,7 +628,7 @@ local function test_definition_of_a_binary_module_s_field_is_the_file_extracted_
     local from = 0
     for number = 0, 100000 do
       local stop = carried:find("\n", from + 1, true)
-      local row = carried:sub(from + 1, (stop or #carried + 1) - 1)
+      local row = carried:sub(from + 1, (stop or (#carried + 1)) - 1)
       if row:find(needle, 1, true) then return number end
       if stop == nil then break end
       from = stop
@@ -648,7 +648,7 @@ local function test_definition_of_a_binary_module_s_field_is_the_file_extracted_
   assert_located_at(defined(ran, 2), file, read_line, 12, 16)
   assert_located_at(defined(ran, 3), file, staged_line, 12, 18)
   assert_located(defined(ran, 4), root, "main.tl", 0, 6, 8)
-  assert(assert(Fs.read(file)) == carried and assert(Fs.stat(file)).mode & 0x1ff == 0x124, "the file holds the text, read-only")
+  assert(assert(Fs.read(file)) == carried and (assert(Fs.stat(file)).mode & 0x1ff) == 0x124, "the file holds the text, read-only")
 end
 
 --- A symbol of a binary module generated from a header ([`cosmic.sys`]) is in the header the tool carries, written
@@ -664,7 +664,7 @@ local function test_definition_of_a_generated_binary_module_s_function_is_the_he
   local directory = build_paths.under((assert(build_paths.directory(root)))).cosmic_source
   local file = directory .. "/" .. Hash.hex_sha256(header) .. "/core/syscalls.h"
   assert_located_at(defined(ran, 2), file, 5, 15, 21)
-  assert(assert(Fs.read(file)) == header and assert(Fs.stat(file)).mode & 0x1ff == 0x124, "the file holds the header, read-only")
+  assert(assert(Fs.read(file)) == header and (assert(Fs.stat(file)).mode & 0x1ff) == 0x124, "the file holds the header, read-only")
   assert(db:close())
 end
 

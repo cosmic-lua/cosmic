@@ -44,7 +44,7 @@ function assertions.install()
   state.installed = true
   local counting: {string: function(...: any): any...} = { assert = raw.assert, must = raw.must }
   for name, f in pairs(counting) do
-    rawset(_G as {string:any}, name, f) -- checked: cast_refused, unchecked_binding
+    rawset(_G as mut {string:function(...: any): any...}, name, f) -- checked: cast_refused, unchecked_binding
   end
 end
 

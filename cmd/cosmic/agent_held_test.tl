@@ -400,7 +400,7 @@ local function with_rpc(tmp: string, address: Net.Address,
   local stdin, lines = assert(child.stdin_stream), Stream.lines(assert(child.stdout_stream))
   go(stdin, function(text: string)
     while true do
-      local line, why = lines:read()
+      local line, why = lines:next()
       assert(line is string, tostring(why))
       if line:find(text, 1, true) ~= nil then return end
     end

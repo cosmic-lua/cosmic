@@ -7,8 +7,6 @@ local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")
 local Sqlite = require("cosmic.sqlite")
-local Store = require("cosmic.store")
-local GrammarMode = require("internal.build.grammar_mode")
 local host_names = require("internal.build.host_names")
 local importer = require("internal.build.importer")
 local refusals = require("internal.build.refusals")
@@ -406,7 +404,7 @@ function tree_build.projection(root: string, standing: tree_standing.Standing,
     local _, _ = work.close(handle)
     return nil, stage_trouble
   end
-  local tool = GrammarMode.tool(Store.meta("compiler") or "")
+  local tool = require("internal.build.code_identity").coded()
   local path = build_paths.resolve(root).projection
   -- Nothing a build reads has moved since the last build that refused nothing: its projection is the one a build would
   -- write again ([`internal.build.run_stamp`]).

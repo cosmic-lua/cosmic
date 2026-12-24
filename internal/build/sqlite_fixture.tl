@@ -34,7 +34,7 @@ end
 
 --- The next row of `q`, which must have one.
 function sqlite_fixture.next_row(q: Sqlite.Query): Sqlite.Row
-  local row, why = q:read()
+  local row, why = q:next()
   assert(row ~= nil, why)
   assert(row ~= false, "the query ended")
   return row

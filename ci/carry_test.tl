@@ -22,7 +22,7 @@ end
 local function found(runs: {string}, body?: string): string
   local fake = GithubApiFake.new(function(_method: string, path: string): GithubApi.Reply?
     if path == LISTING then
-      return GithubApiFake.reply(body or '{"workflow_runs":[' .. table.concat(runs, ",") .. "]}")
+      return GithubApiFake.reply(body or ('{"workflow_runs":[' .. table.concat(runs, ",") .. "]}"))
     end
     return nil
   end)

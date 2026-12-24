@@ -15,7 +15,7 @@ local KeyFixture = require("internal.build.key_fixture")
 local record Sign
 end
 
-local function secret_key(alg: Key.Alg, bytes: string): Key.Secret
+local function secret_key(alg: Key.Algorithm, bytes: string): Key.Secret
   return assert(Key.secret(alg, bytes))
 end
 

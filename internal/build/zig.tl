@@ -1145,8 +1145,8 @@ end
 
 --- Whether `given`, the words after bin/zig, is a build of a step that
 --- boots, writing the working database in the build directory beside a
---- tool: `boot`, and `sanitized`, which boots the checked core into the
---- build directory's `sanitized`.
+--- tool: `boot`, and `sanitized`, which stages the tree there too and
+--- puts the checked core's tool in the build directory's `sanitized`.
 function Zig.boots(given: {string}): boolean
   if given[1] ~= "build" then
     return false
@@ -1547,7 +1547,7 @@ function Zig.enter(argv: {string}, script: string): integer
           build_argv[#build_argv + 1] = a
         end
         -- On a terminal zig shows its steps itself.
-        return Zig.run(build_argv, zig_env, not Proc.is_tty(2))
+        return Zig.run(build_argv, zig_env, not sys.isatty(2))
       end)
       -- Nor is a refusal of a tree that has moved since one of the tree as it stands.
       if built.moved and Zig.boots(given) then local _, _ = Fs.remove(output .. refused_name) end

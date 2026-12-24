@@ -406,7 +406,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   -- whatever its address: a stack's connections come over a tunnel.
   local everywhere: mut {Net.Address} = { table.unpack(listeners) }
   local function machine_only(address: Net.Address): boolean
-    return address.kind ~= "unix" and Net.is_loopback(address)
+    return address.kind ~= "unix" and Net.loopback(address)
   end
   for _, address in ipairs(clear or {}) do
     everywhere[#everywhere + 1] = address
@@ -437,7 +437,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     sink:line("debug is on and the app listens beyond the loopback: a fault shows its stack to whoever asks")
   end
   app.stopped = false
-  app.stream_limit = app.spec.max_streams or ((opts.limits or {}).connections or 256) // 2
+  app.stream_limit = app.spec.max_streams or (((opts.limits or {}).connections or 256) // 2)
   app.client_stream_limit = per_client_limit(app)
   local served: Served = { failure = nil, shutdown = nil }
   local lifespan = app.spec.lifespan

@@ -1543,8 +1543,8 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
   elseif compress ~= nil then
     compress_from = compress.min_bytes or 1024
   end
-  local held: wire.Limits = { head_bytes = limits.head_bytes or 64 * KIB, body_bytes = limits.body_bytes or 1024 * KIB,
-    line_bytes = limits.line_bytes or 8 * KIB, max_headers = limits.max_headers or 100 }
+  local held: wire.Limits = { head_bytes = limits.head_bytes or (64 * KIB), body_bytes = limits.body_bytes or (1024 * KIB),
+    line_bytes = limits.line_bytes or (8 * KIB), max_headers = limits.max_headers or 100 }
   local s: Serving = {
     spec = spec,
     ends = ends,
@@ -1973,7 +1973,7 @@ function Server.none_match(header: string?, etag: string): boolean
         if found.opaque == own.opaque then return true end
       else
         -- What is no entity tag runs to the next comma.
-        after = value:find(",", after, true) or #value + 1
+        after = value:find(",", after, true) or (#value + 1)
       end
       at = after
     end

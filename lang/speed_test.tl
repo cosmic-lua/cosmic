@@ -47,7 +47,7 @@ local function test_a_count_is_the_same_each_time()
   -- Work that makes nothing is given nothing, but for a frame of a call that Lua may have let go of.
   assert(bytes < 1024, bytes)
   local _, given = Steps.count(copies(100))
-  assert(given >= 14 * 100 * 101 // 2, given)
+  assert(given >= (14 * 100 * 101) // 2, given)
 end
 
 local function test_the_work_of_a_coroutine_is_counted()

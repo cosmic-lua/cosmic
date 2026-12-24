@@ -89,7 +89,7 @@ function Request.trusts_host(hosts: {string}, value?: string): boolean
   for _, host in ipairs(hosts) do
     -- "loopback" is a rule, never the name itself: a Host of `loopback` could resolve anywhere.
     if host == "loopback" then
-      if Url.loopback(named.host, true) then return true end
+      if Url.loopback(named.host, { browser = true }) then return true end
     elseif host == named.host then
       return true
     end
@@ -292,7 +292,7 @@ local function forwarded_client(proxies: Types.Proxies, value: string?): string?
   local from = 1
   while true do
     local comma = value:find(",", from, true)
-    entries[#entries + 1] = String.trim(value:sub(from, (comma or #value + 1) - 1))
+    entries[#entries + 1] = String.trim(value:sub(from, (comma or (#value + 1)) - 1))
     if comma == nil then break end
     from = comma + 1
   end

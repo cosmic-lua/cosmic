@@ -53,6 +53,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local Compiled = require("internal.cosmic.compiled")
+local CodeText = require("internal.build.code_text")
 local type Driver = require("internal.build.driver")
 local type Checker = require("internal.build.pipeline")
 local Globals = require("internal.cosmic.globals")
@@ -203,7 +204,8 @@ local HELD_MOST <const> = 64
 
 --- What the checker makes of `source`, the file `file`, alone ([`Pipeline.checked_alone`]) as [`standalone.code`] asks:
 --- with the tool's own modules where `own`, and an unused name refused where `strict`; `own` and not `strict`, a chunk
---- of `-e`, also lets a `c and x or y` (and_ternary) pass. nil and why where the options of a file alone cannot be had.
+--- of `-e`, also lets a `c and x or y` (and_ternary) and operators that mix (mixed_operators) pass. nil and why where
+--- the options of a file alone cannot be had.
 local function checked(file: string, source: string, own: boolean, strict: boolean): Checker.Alone?, string
   local Pipeline = require("internal.build.pipeline")
   local key = file .. "\0" .. tostring(own) .. tostring(strict)
@@ -226,7 +228,7 @@ local function checked(file: string, source: string, own: boolean, strict: boole
   -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `cosmic check`, `cosmic fix`
   -- and a tree's tests still refuse it.
   options.lax = not strict
-  -- A chunk of `-e` is a throwaway no tree keeps: a `c and x or y` in it is let pass too.
+  -- A chunk of `-e` is a throwaway no tree keeps: a `c and x or y` or a mix of operators in it is let pass too.
   options.throwaway = own and not strict
   -- A file's entry point is held to a declaration, as `cosmic fix` holds it in a tree; a chunk's exit code is not.
   local entry = not own
@@ -303,44 +305,17 @@ function standalone.requires(file: string, source: string): {string}?, string
   return require("internal.build.pipeline").requires(file, source)
 end
 
---- The modules `source` requires, in the order they stand, as its tokens alone say ([`lang.lexer`], which loads
---- nothing of the checker): each `require "name"` and `require("name")`. nil where `require` stands in any other
---- form (a name that is no literal, `pcall(require, name)`) or the source does not lex, since only the checker can
---- tell what such a file requires. A field or method of that name (`x.require`) is no require.
-function standalone.literal_requires(source: string): {string}?
-  local Lexer = require("lang.lexer")
-  local lexed = Lexer.lex(source, "")
-  if #lexed.errors > 0 then
-    return nil
-  end
-  local tokens = lexed.tokens
-  local kinds, texts, values = tokens.kind, tokens.text, tokens.value
-  local found: mut {string} = {}
-  for i = 1, #kinds do
-    local before = kinds[i - 1]
-    if kinds[i] == "identifier" and texts[i] == "require" and before ~= "." and before ~= ":" then
-      local at = if kinds[i + 1] == "(" then i + 2 else i + 1 end
-      local name = values[at]
-      if kinds[at] ~= "string" or name == nil or (at == i + 2 and kinds[at + 1] ~= ")") then
-        return nil
-      end
-      found[#found + 1] = name
-    end
-  end
-  return found
-end
-
 --- Whether `cosmic <file>` runs `file` as `--standalone` does, by its path and `source` alone: where it is no
 --- program's main (`cmd/<name>/main.tl`, whose run serves its `static/` and documents its program from the build)
 --- and no test (`_test.tl`, whose tests the tree's compile gives it), and requires by a literal name only
---- `cosmic.*` modules ([`standalone.literal_requires`]), which the binary carries. Such a file
+--- `cosmic.*` modules ([`internal.build.code_text`]'s `requires`), which the binary carries. Such a file
 --- compiles alone as it would in its tree, and a standalone run of it builds nothing. Whether the tree is
 --- cosmic's own, whose `cosmic.*` modules are its sources and not the binary's, the caller says.
 function standalone.runs_alone(file: string, source: string): boolean
   if file:match("_test%.tl$") ~= nil or ("/" .. file):match("/cmd/[^/]+/main%.tl$") ~= nil then
     return false
   end
-  local required = standalone.literal_requires(source)
+  local required = CodeText.requires(source, file)
   if required == nil then
     return false
   end
@@ -504,7 +479,7 @@ function standalone.set_arg(argv: {string}, file: string): {integer: string}
   end
   arguments[0] = file
   -- Its top level finds them in `arg`, as `lua file a b` gives them.
-  rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
+  rawset(_G as mut {string:mut {integer:string}}, "arg", arguments) -- checked: cast_refused, unchecked_binding
   return arguments
 end
 

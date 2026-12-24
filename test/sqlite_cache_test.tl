@@ -119,7 +119,7 @@ local function test_a_query_gives_its_statement_back()
   assert(db:exec("DROP TABLE t"))
   local gone, why = db:query(sql)
   assert(gone ~= nil, "the kept statement is taken without a prepare: " .. tostring(why))
-  local row, failure = gone:read()
+  local row, failure = gone:next()
   assert(row == nil and tostring(failure):find("no such table", 1, true) ~= nil, tostring(failure))
   local _, _ = gone:close()
   assert(db:close())
@@ -135,7 +135,7 @@ local function test_a_query_open_across_a_lower_limit_is_not_kept()
   local _, _ = before:close()
   local again, why = db:query(sql)
   if again ~= nil then
-    local _, failure = again:read()
+    local _, failure = again:next()
     why = failure
     local _, _ = again:close()
   end
@@ -163,7 +163,7 @@ local function test_rows_keep_each_kind()
   local row = assert(rows[1])
   assert(row:count() == 7)
   assert(row:integer(1) == 1 and row:number(2) == 2.5 and row:text(3) == "x" and row:blob(4) == "\0\255")
-  assert(row:is_null(5) and row:kind(6) == "blob" and row:blob(6) == "" and row:text(7) == "")
+  assert(row:null(5) and row:kind(6) == "blob" and row:blob(6) == "" and row:text(7) == "")
   assert(db:close())
 end
 

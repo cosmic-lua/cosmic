@@ -41,7 +41,7 @@ return function(): integer
 end
 ]]))
   local env = Test.environment()
-  env.COSMIC_COVERAGE_STARTUP = if startup then "1" else nil end -- checked: map_field
+  if startup then env["COSMIC_COVERAGE_STARTUP"] = "1" else env["COSMIC_COVERAGE_STARTUP"] = nil end
   local started = Test.cosmic({ "windows.tl" },
     { env = env, cwd = dir, stdout = "capture", stderr = "capture",
       timeout_ns = Clock.seconds(30) })

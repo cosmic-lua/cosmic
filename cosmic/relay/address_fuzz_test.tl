@@ -124,7 +124,7 @@ local function fuzz_no_text_raises_the_parser_or_the_check(): Fuzz.Target
         return true, ""
       end
       Fuzz.label(if #bytes == 4 then "ipv4" else "ipv6" end)
-      if #bytes ~= 4 and #bytes ~= 16 then return false, "bytes of length " .. #bytes end
+      if #bytes ~= 4 and #bytes ~= 16 then return false, "bytes of length " .. tostring(#bytes) end
       for _, b in ipairs(bytes) do
         if math.type(b) ~= "integer" or b < 0 or b > 255 then return false, "byte out of range" end
       end

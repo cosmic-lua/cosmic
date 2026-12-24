@@ -1142,7 +1142,7 @@ local function test_a_download_interleaved_publishers_own_their_staged_files(tmp
           script = { reply("200 OK", "", body) },
           digests = { ["sha256"] = if mismatch then string.rep("0", 64) else Hash.hex_sha256(body) end },
         })
-        assert((ok == true) == not mismatch, tostring(why))
+        assert((ok == true) == (not mismatch), tostring(why))
         results[#results + 1] = ok == true
       end)
       local inner = Poll.spawn(function()

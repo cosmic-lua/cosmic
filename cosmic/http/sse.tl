@@ -7,6 +7,7 @@
 ---     assert(Sse.read(function(): (string | false) | (nil, Failure) return response:read() end,
 ---       function(data: string): (boolean) | (nil, Failure) print(data); return true end))
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 
@@ -29,7 +30,7 @@ local record Sse
     --- The `retry:` field, the client's reconnection delay in
     --- milliseconds; nil or 0 for none. Anything else but a positive
     --- integer raises.
-    retry?: integer
+    retry_ms?: integer
     --- A comment (`: text` lines), which a client ignores: a heartbeat.
     comment?: string
   end
@@ -37,9 +38,9 @@ local record Sse
   --- What [`Sse.read`] takes.
   record ReadOptions
     --- The most bytes of an event not yet whole to hold, its line ends
-    --- and field names counted: 4 MiB when nil. A chunk is read whole,
-    --- so what is held may pass it by one chunk's size before the read
-    --- fails.
+    --- and field names counted: 4 MiB when nil. What one read
+    --- gives is taken whole, so what is held may pass it by that much
+    --- before the read fails, once each event that ended is handed on.
     max_bytes?: integer
     --- Hand on an event the stream ends inside, with no blank line
     --- after it, which the format drops: some streams end so. `act`
@@ -151,10 +152,10 @@ function Sse.format(ev: Sse.Event): string
   if id ~= nil then
     out[#out + 1] = "id: " .. field_text("id", id, "[\r\n%z]") .. "\n"
   end
-  local retry = ev.retry
+  local retry = ev.retry_ms
   if retry ~= nil and retry ~= 0 then
     if retry < 0 then
-      error("sse: retry must be a positive integer of milliseconds", 2)
+      error("sse: retry_ms must be a positive integer of milliseconds", 2)
     end
     out[#out + 1] = ("retry: %d\n"):format(retry)
   end
@@ -172,7 +173,7 @@ end
 
 --- A splitter of an event stream as it comes, and what it holds of an
 --- event not yet whole. `feed` gives the data of each event a chunk
---- completes, or nil where more than its limit of an event not yet whole
+--- completes, and whether more than its limit of an event not yet whole
 --- is held; `finish`, those the stream's end completes (a CR held at the
 --- end of the last chunk, in case a LF came next, ends a line). Each chunk
 --- is looked at once, and what is held joined only when an event ends,
@@ -180,7 +181,7 @@ end
 --- However the stream is cut, the events are those [`Sse.events`] reads
 --- of it whole.
 local record Split
-  feed: function(chunk: string): {string}?
+  feed: function(chunk: string): {string}, boolean
   finish: function(): {string}
   held: function(): string
 end
@@ -196,14 +197,14 @@ local function splitting(most: integer): Split
   local cr = false
   -- The bytes the stream starts with, held until they can be told from a byte order mark; nil once they are.
   local head: string? = ""
-  local function feed(given: string): {string}?
+  local function feed(given: string): {string}, boolean
     local chunk = given
     local h = head
     if h ~= nil then
       local start = h .. given
       if #start < #BOM and BOM:sub(1, #start) == start then
         head = start
-        return {}
+        return {}, false
       end
       head = nil
       chunk = if start:sub(1, #BOM) == BOM then start:sub(#BOM + 1) else start end
@@ -212,14 +213,13 @@ local function splitting(most: integer): Split
     cr = c:sub(-1) == "\r"
     if cr then c = c:sub(1, -2) end
     c = unified(c)
-    if c == "" then return {} end
+    if c == "" then return {}, false end
     local ends = (last_byte == "\n" and c:byte(1) == 10) or c:find("\n\n", 1, true) ~= nil
     if not ends then
       parts[#parts + 1] = c
       size = size + #c
       last_byte = c:sub(-1)
-      if size > most then return nil end
-      return {}
+      return {}, size > most
     end
     local text = c
     if size > 0 then
@@ -238,14 +238,14 @@ local function splitting(most: integer): Split
     parts = { rest }
     size = #rest
     last_byte = if rest ~= "" then rest:sub(-1) else "\n" end
-    if size > most then return nil end
-    return events_of(text:sub(1, last))
+    return events_of(text:sub(1, last)), size > most
   end
   local function ended(): {string}
     if not cr then return {} end
     cr = false
     -- The held CR ends a line. The stream is over, so nothing is held to refuse.
-    return feed("\n") or {}
+    local datas, _ = feed("\n")
+    return datas
   end
   local function held(): string
     return table.concat(parts)
@@ -279,13 +279,13 @@ function Sse.read(read: function(): (string | false) | (nil, Failure),
     local chunk, why = read()
     if chunk == nil then return nil, why end
     if chunk == false then break end
-    local datas = split.feed(chunk)
-    if datas == nil then
-      return nil, Failure.new("sse: an event is longer than max_bytes, " .. tostring(most))
-    end
+    local datas, over = split.feed(chunk)
     local more, bad = each(datas)
     if more == nil then return nil, bad end
     if not more then return true end
+    if over then
+      return nil, Failure.new("sse: an event is longer than max_bytes, " .. tostring(most))
+    end
   end
   local more, bad = each(split.finish())
   if more == nil then return nil, bad end

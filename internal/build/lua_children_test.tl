@@ -125,11 +125,10 @@ end
 --- holds still reads.
 local function test_the_compilers_identity_is_not_in_what_a_child_runs()
   skip_unless_sandboxed()
-  for _, row in ipairs({ "compiler", "compiled_by" }) do
-    local ok, out, err = run({ "-e", "print(require('cosmic.store').meta('" .. row .. "'))" })
-    assert(ok and out == "nil\n", row .. ": " .. out .. err)
-  end
-  local ok, out, err = run({ "-e", "print(require('cosmic.store').meta('main'))" })
+  local row = "compiled_by"
+  local ok, out, err = run({ "-e", "print(require('cosmic.store').meta('" .. row .. "'))" })
+  assert(ok and out == "nil\n", out .. err)
+  ok, out, err = run({ "-e", "print(require('cosmic.store').meta('main'))" })
   assert(ok and out == "cmd.cosmic.main\n", out .. err)
 end
 

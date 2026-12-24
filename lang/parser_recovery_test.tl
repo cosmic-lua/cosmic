@@ -33,7 +33,7 @@ end
 local function clean(source: string, dialect?: Ast.Dialect): string
   local parsed = parse(source, dialect)
   local first = parsed.errors[1]
-  assert(#parsed.errors == 0, codes(parsed) .. ": " .. (first and first.msg or "") .. " in " .. source)
+  assert(#parsed.errors == 0, codes(parsed) .. ": " .. ((first and first.msg) or "") .. " in " .. source)
   return tree(parsed)
 end
 

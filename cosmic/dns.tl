@@ -25,6 +25,7 @@
 ---
 --- [`Dns.encode`] writes every name in full, with no compression, so a message it writes may be longer than the
 --- one that was read.
+--- @computes
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
@@ -143,7 +144,7 @@ local record Dns
     --- false.
     cache_flush: boolean
     --- The seconds the record may be kept, from 0 to 4294967295.
-    ttl: integer
+    ttl_seconds: integer
     --- The data of the record as it is on the wire. [`Dns.decode`] sets it on every record; there, a name
     --- inside it may be a pointer into the message it came from. [`Dns.encode`] writes it for a record that has
     --- no field of its type, and refuses one over 65535 bytes.
@@ -309,7 +310,7 @@ function Dns.labels(name: string): ({string}) | (nil, Failure)
   local size = 1
   local pos = 1
   while true do
-    local at = name:find("[.\\]", pos) or #name + 1
+    local at = name:find("[.\\]", pos) or (#name + 1)
     if at > pos then
       local plain = name:sub(pos, at - 1)
       pieces[#pieces + 1] = plain
@@ -477,7 +478,7 @@ local function read_name(cursor: Cursor): (string) | (nil, Failure)
     if length >= 0xc0 then
       local low = data:byte(pos + 1)
       if low == nil then return nil, Failure.new("dns: the message ends inside a name") end
-      local target = ((length & 0x3f) << 8 | low) + 1
+      local target = (((length & 0x3f) << 8) | low) + 1
       if target >= began then
         return nil, Failure.new("dns: a compression pointer does not lead back")
       end
@@ -795,7 +796,7 @@ local function read_records(cursor: Cursor, count: integer): ({Dns.Record}) | (n
     end
     cursor.pos = start
     local typed: Typed = {}
-    if class & 0x7fff == Dns.IN then
+    if (class & 0x7fff) == Dns.IN then
       local read, read_why = read_typed(cursor, rtype, length)
       if read == nil then return nil, read_why end
       typed = read
@@ -806,8 +807,8 @@ local function read_records(cursor: Cursor, count: integer): ({Dns.Record}) | (n
       name = name,
       type = rtype,
       class = class & 0x7fff,
-      cache_flush = class & 0x8000 ~= 0,
-      ttl = ttl,
+      cache_flush = (class & 0x8000) ~= 0,
+      ttl_seconds = ttl,
       rdata = data:sub(start, start + length - 1),
       address = typed.address,
       target = typed.target,
@@ -849,7 +850,7 @@ function Dns.decode(data: string): (Dns.Message) | (nil, Failure)
       name = name,
       type = string.unpack(">I2", data, fixed),
       class = class & 0x7fff,
-      unicast_response = class & 0x8000 ~= 0,
+      unicast_response = (class & 0x8000) ~= 0,
     }
     questions[#questions + 1] = question
     cursor.pos = fixed + 4
@@ -865,14 +866,14 @@ function Dns.decode(data: string): (Dns.Message) | (nil, Failure)
   end
   return {
     id = string.unpack(">I2", data, 1),
-    response = flags & 0x8000 ~= 0,
-    opcode = flags >> 11 & 0xf,
-    authoritative = flags & 0x0400 ~= 0,
-    truncated = flags & 0x0200 ~= 0,
-    recursion_desired = flags & 0x0100 ~= 0,
-    recursion_available = flags & 0x0080 ~= 0,
-    authentic_data = flags & 0x0020 ~= 0,
-    checking_disabled = flags & 0x0010 ~= 0,
+    response = (flags & 0x8000) ~= 0,
+    opcode = (flags >> 11) & 0xf,
+    authoritative = (flags & 0x0400) ~= 0,
+    truncated = (flags & 0x0200) ~= 0,
+    recursion_desired = (flags & 0x0100) ~= 0,
+    recursion_available = (flags & 0x0080) ~= 0,
+    authentic_data = (flags & 0x0020) ~= 0,
+    checking_disabled = (flags & 0x0010) ~= 0,
     rcode = flags & 0xf,
     questions = questions,
     answers = answers,
@@ -883,7 +884,7 @@ end
 
 --- Whether `value` is a number of `bits` bits.
 local function fits(value: integer, bits: integer): boolean
-  return value >= 0 and value >> bits == 0
+  return value >= 0 and (value >> bits) == 0
 end
 
 --- `mask` where `set`, else no bit.
@@ -893,7 +894,7 @@ end
 
 --- `value` as two bytes, the high one first.
 local function b16(value: integer): string
-  return string.char(value >> 8 & 0xff, value & 0xff)
+  return string.char((value >> 8) & 0xff, value & 0xff)
 end
 
 --- `value` as four bytes, the high one first.
@@ -1067,7 +1068,7 @@ local function wire_record(record: Dns.Record): (string) | (nil, Failure)
   if name == nil then return nil, why end
   if not fits(record.type, 16) then return nil, Failure.new("dns: the type is not 0 to 65535") end
   if not fits(record.class, 15) then return nil, Failure.new("dns: the class is not 0 to 32767") end
-  if not fits(record.ttl, 32) then
+  if not fits(record.ttl_seconds, 32) then
     return nil, Failure.new("dns: the ttl is not 0 to 4294967295")
   end
   local rdata, rdata_why = rdata_of(record)
@@ -1076,7 +1077,7 @@ local function wire_record(record: Dns.Record): (string) | (nil, Failure)
     return nil, Failure.new(("dns: the data is %s, and a record holds 65535"):format(String.counted(#rdata, "byte")))
   end
   return name .. b16(record.type) .. b16(record.class | bit(record.cache_flush, 0x8000)) ..
-    b32(record.ttl) .. b16(#rdata) .. rdata
+    b32(record.ttl_seconds) .. b16(#rdata) .. rdata
 end
 
 --- A section of a message under the name a refusal gives it.
@@ -1101,7 +1102,7 @@ function Dns.encode(message: Dns.Message): (string) | (nil, Failure)
     { what = "authority", records = message.authorities },
     { what = "additional", records = message.additionals },
   }
-  local flags = bit(message.response, 0x8000) | message.opcode << 11 | bit(message.authoritative, 0x0400) |
+  local flags = bit(message.response, 0x8000) | (message.opcode << 11) | bit(message.authoritative, 0x0400) |
     bit(message.truncated, 0x0200) | bit(message.recursion_desired, 0x0100) |
     bit(message.recursion_available, 0x0080) | bit(message.authentic_data, 0x0020) |
     bit(message.checking_disabled, 0x0010) | message.rcode

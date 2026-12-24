@@ -152,13 +152,13 @@ local function text_of(chunk: Ast.Chunk, first: integer, last: integer): string
   return table.concat(parts, " ")
 end
 
---- The integer `e` writes, a literal or a negated one, or nil.
+--- The integer `e` writes, a literal or a negated one, or nil, as for the negation of the least integer.
 local function integer_of(e: Ast.Exp?): integer?
   if e == nil then return nil end
   if e.kind == "Integer" then return e.value end
   if e.kind == "Unary" and e.op == "-" then
     local operand = e.operand
-    if operand.kind == "Integer" then return -operand.value end
+    if operand.kind == "Integer" and operand.value ~= math.mininteger then return -operand.value end
   end
   return nil
 end

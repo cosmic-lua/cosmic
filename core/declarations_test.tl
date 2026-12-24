@@ -58,6 +58,7 @@ local type _tar = require("cosmic.tar")
 local type _vector = require("cosmic.vector")
 local type _xml = require("cosmic.xml")
 local type _zip = require("cosmic.zip")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- Every declaration of the core's raw modules, the headers the process
 --- and socket tables' are derived from, and core/store.c, whose `raw_modules` names
@@ -595,7 +596,7 @@ local function test_every_declaration_is_what_the_core_registers()
     local raw = raw_module(name)
     local maker = makers[name]
     local made: Made = maker ~= nil and maker(members(raw)) or -- checked: and_ternary
-      { instances = {}, release = nothing } -- checked: literal_needs_type
+      { instances = {}, release = nothing }
     local source = declaration_of(name)
     for _, problem in ipairs(disagreements(name, source, raw, made.instances)) do
       problems[#problems + 1] = problem
@@ -815,14 +816,14 @@ local function test_a_missing_method_or_metamethod_is_named()
 end
 
 local function test_a_metatable_that_is_its_own_index_is_split_by_name()
-  local mt: {string: any} = { __name = "thing", __close = nothing, poke = nothing } -- checked: any_use*3
-  mt.__index = mt -- checked: map_field
+  local mt: mut {string: any} = { __name = "thing", __close = nothing, poke = nothing } -- checked: any_use*3
+  Untyped.put(mt, "__index", mt)
   local stand_in: any = {} -- checked: literal_needs_type
   local problems = disagreements("m", declaration, { open = nothing, version = "1" },
     { Thing = setmetatable(stand_in, mt as metatable<any>) }) -- cast: a stand-in userdata -- checked: cast_refused, setmetatable_call
   assert(#problems == 0, table.concat(problems, "\n"))
   mt.poke = nil -- checked: map_field
-  mt.prod = nothing -- checked: map_field
+  Untyped.put(mt, "prod", nothing)
   problems = disagreements("m", declaration, { open = nothing, version = "1" },
     { Thing = setmetatable(stand_in, mt as metatable<any>) }) -- cast: a stand-in userdata -- checked: cast_refused, setmetatable_call
   assert(#problems == 2, table.concat(problems, "\n"))

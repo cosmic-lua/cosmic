@@ -92,7 +92,7 @@ local function hms(seconds: integer): string
   local a = math.abs(seconds)
   local text = ("%s%d"):format(if seconds < 0 then "-" else "" end, a // 3600)
   if a % 3600 ~= 0 then
-    text = text .. (":%02d"):format(a % 3600 // 60)
+    text = text .. (":%02d"):format((a % 3600) // 60)
     if a % 60 ~= 0 then text = text .. (":%02d"):format(a % 60) end
   end
   return text

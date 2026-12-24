@@ -14,6 +14,7 @@
 ---     local Ip = require("internal.cosmic.ip")
 ---     assert(Ip.loopback4("127.0.0.1") and not Ip.loopback4("127.0.0.01"))
 ---     assert(#Ip.address("::ffff:192.0.2.7") == 16)
+--- @computes
 
 local record Ip
   --- An IP prefix: an address's bytes (4 or 16, a byte string as
@@ -44,7 +45,7 @@ local function parse4(text: string): {integer}?
   if a == nil then return nil end
   local out: mut {integer} = {}
   for _, part in ipairs({ a, b, c, d }) do -- checked: array_of_optional
-    if #part > 3 or (#part > 1 and part:sub(1, 1) == "0") then return nil end -- untyped: call
+    if #part > 3 or (#part > 1 and part:sub(1, 1) == "0") then return nil end
     local n = math.tointeger(tonumber(part))
     if n == nil or n > 255 then return nil end
     out[#out + 1] = n
@@ -171,7 +172,7 @@ function Ip.ipv6_text(bytes: {integer}): string
     if high == nil or low == nil then
       error("ip: ipv6_text takes the sixteen bytes of an address, not " .. tostring(#bytes), 2)
     end
-    all[#all + 1] = high << 8 | low
+    all[#all + 1] = (high << 8) | low
   end
   local best_at, best_len, at = 0, 1, 1
   while at <= 8 do

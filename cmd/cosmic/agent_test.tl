@@ -590,7 +590,7 @@ end
 local function test_the_command_line_is_refused_where_it_should_be()
   home = scratch()
   local none = cli({}, KEYED, {})
-  assert(none.code == Flags.REFUSED and none.err:find("name ask, chat", 1, true) ~= nil, none.err)
+  assert(none.code == Flags.REFUSED and none.err:find("needs a command: ask, chat", 1, true) ~= nil, none.err)
   assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope; usage: cosmic agent ask [prompt...] | <chat|", 1,
     true) ~= nil)
   assert(cli({ "sessions", "--jsn" }, KEYED, {}).err:find("sessions: no such option: --jsn", 1, true) ~= nil)
@@ -632,5 +632,5 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(chat.err:find("; usage: cosmic agent chat [options]", 1, true) ~= nil, chat.err)
   -- The sessions database is the data directory's, its owner's alone.
   assert(cli({ "sessions" }, KEYED, {}).code == 0)
-  assert(assert(Fs.stat(home .. "/.local/share/cosmic/agent/sessions.db")).mode & 0x1ff == 0x180)
+  assert((assert(Fs.stat(home .. "/.local/share/cosmic/agent/sessions.db")).mode & 0x1ff) == 0x180)
 end

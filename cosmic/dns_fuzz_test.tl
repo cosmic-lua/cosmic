@@ -55,7 +55,7 @@ end
 local function gen_record(src: Fuzz.Source): Dns.Record
   local kind = src:int(0, 12)
   local base: Dns.Record = { name = gen_name(src), type = 65280 + kind, class = Dns.IN, cache_flush = src:int(0, 1) == 1,
-    ttl = src:int(0, 4294967295) }
+    ttl_seconds = src:int(0, 4294967295) }
   if kind == 1 then
     return { ...base, type = Dns.A, address = ("%d.%d.0.255"):format(src:int(0, 255), src:int(0, 255)) }
   elseif kind == 2 then

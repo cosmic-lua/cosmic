@@ -106,7 +106,7 @@ local function test_the_runtime_setup_packs_a_closure_the_same_each_time(tmp: st
   for _, relative in ipairs(closure) do
     assert(assert(Fs.read(out .. "/" .. relative)) == assert(Fs.read(root .. "/" .. relative)), relative)
   end
-  assert(assert(Fs.stat(out .. "/internal/build/a.tl")).mode & 0x1ff == 0x1ed, "a mode was not kept")
+  assert((assert(Fs.stat(out .. "/internal/build/a.tl")).mode & 0x1ff) == 0x1ed, "a mode was not kept")
 end
 
 --- A file the closure is told another stands for is listed and not read, so

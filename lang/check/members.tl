@@ -37,7 +37,7 @@ local takes_receiver = Lookup.takes_receiver
 --- field. A record's value keeps the fields it declares, since a module record declares its functions and constants
 --- as fields.
 function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
-  local cache = value and ctx.value_members or ctx.members -- checked: and_ternary
+  local cache = if value then ctx.value_members else ctx.members end
   local held = cache[decl]
   if held ~= nil then
     return held

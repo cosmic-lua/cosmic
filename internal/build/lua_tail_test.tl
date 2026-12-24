@@ -11,7 +11,7 @@ local function test_a_test_module_hands_its_tests_back_on_the_table_require_give
     { "test_a", "test_b" })
   assert(code:sub(-#"\nreturn { test_a = test_a, test_b = test_b }\n") == "\nreturn { test_a = test_a, test_b = test_b }\n", code)
   local loaded = assert(load(code, "=tail", "t"))() as {string: function(): integer} -- checked: cast_refused
-  assert(loaded.test_a() == 1 and loaded.test_b() == 2)
+  assert(loaded["test_a"]!() == 1 and loaded["test_b"]!() == 2)
 end
 
 local function test_a_module_with_no_tests_is_left_as_it_is()

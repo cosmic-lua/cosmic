@@ -547,14 +547,13 @@ local function recover(root: string, record: string): boolean, string
   return true, ""
 end
 
---- `env` without the marks a reboot entered this process with ([`internal.build.reboot`]'s `marker`), without the
---- portable startup test's handshake, and without COSMIC_TEST_BAIL: a child that inherits the marks takes itself for a
---- rebuilt tool and refuses as still stale to rebuild for its mutant; one that inherits the handshake waits for a signal
---- no one sends; and one that stops at its first failure does not tell each test that fails. No child goes on to the
---- checked core ([`test_checked`]).
+--- `env` without the mark of a reboot, which holds in a child where a tool from before it named its process
+--- ([`internal.build.reboot`]) set it, without the portable startup test's handshake, and without COSMIC_TEST_BAIL: a child
+--- that inherits the mark refuses as still stale to rebuild for its mutant; one that inherits the handshake waits for a
+--- signal no one sends; and one that stops at its first failure does not tell each test that fails. No child goes on to
+--- the checked core ([`test_checked`]).
 local DROPPED <const>: {string: boolean} = {
-  COSMIC_TEST_BAIL = true,
-  COSMIC_REBOOTED = true, COSMIC_REBOOTED_TOOL = true,
+  COSMIC_TEST_BAIL = true, COSMIC_REBOOTED = true,
   COSMIC_PORTABLE_STARTUP_TEST_READY = true, COSMIC_PORTABLE_STARTUP_TEST_GO = true,
 }
 
