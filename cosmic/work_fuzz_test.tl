@@ -105,11 +105,16 @@ local function repeated(unit: string, bytes: integer): string
   return table.concat(out)
 end
 
---- The time `reader` takes for `text`, in nanoseconds. A refusal is an answer too.
+--- The time `reader` takes for `text`, in nanoseconds. A refusal is an answer too, but the raise of a spent budget goes on
+--- to the property: it is raised once, and what runs after it has no bound.
 local function cost(reader: Reader, text: string): integer
   local began = Clock.cpu_ns()
-  local _, _ = pcall(reader.read, text)
-  return Clock.cpu_ns() - began
+  local read, why = pcall(reader.read, text)
+  local took = Clock.cpu_ns() - began
+  if not read and tostring(why):find("instruction budget exceeded", 1, true) ~= nil then
+    error(why, 0)
+  end
+  return took
 end
 
 --- How many times the work may grow where the input grows 4 times.
@@ -119,6 +124,8 @@ local LEAST_NS <const> = 400000
 --- Past this the next size is not read: load does not make a step of this length 8 times too long twice, and a square
 --- would take seconds there.
 local LONG_NS <const> = 100000000
+--- The sizes an input may start at, in bytes. A quick scan in C shows its square only among the larger ones.
+local SIZES <const> = { "2048", "2048", "8192", "32768" }
 --- How many steps in turn must fail where they are short.
 local STEPS <const> = 3
 
@@ -163,7 +170,7 @@ local function in_proportion(name: string, readers: {Reader}): Fuzz.Target
         else { drawn(src, reader, 0, 2), drawn(src, reader, 0, 2), drawn(src, reader, 0, 2) } end
       local first = drawn(src, reader, 1, 3)
       local second = if src:int(0, 2) == 0 then drawn(src, reader, 1, 3) else "" end
-      return Fuzz.pack({ tostring(at), if src:int(0, 3) == 0 then "8192" else "2048" end, Array.at(frame, 1), first,
+      return Fuzz.pack({ tostring(at), Fuzz.pick(src, SIZES), Array.at(frame, 1), first,
         Array.at(frame, 2), second, Array.at(frame, 3) })
     end,
     check = function(input: string): boolean, string
