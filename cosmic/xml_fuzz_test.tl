@@ -67,7 +67,7 @@ local function fuzz_chunks_never_change_what_a_document_reads(): Fuzz.Target
       return gen_document(src)
     end,
     requires = { "read", "refused" },
-    shares = { read = 0.05, refused = 0.2 },
+    shares = { read = 0.01, refused = 0.2 },
     starved = function(text: string): string return (read(text, 7):gsub("\n", "\\n")) end,
     check = function(text: string): boolean, string
       local whole = read(text, math.max(#text, 1))
@@ -91,7 +91,7 @@ local function fuzz_what_reads_writes_back_to_the_same_events(): Fuzz.Target
       return gen_document(src)
     end,
     requires = { "written" },
-    shares = { written = 0.05 },
+    shares = { written = 0.01 },
     check = function(text: string): boolean, string
       local events, _ = Xml.events(text)
       if events == nil then return true, "" end

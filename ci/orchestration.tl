@@ -219,11 +219,9 @@ function Orchestration.slowdown(env: {string:string}): {string:string}
 end
 
 --- The environment every operation runs in: the driver's own, with
---- FUZZ_ITERS=0, so a suite checks each fuzz property's corpus of kept
---- failures but draws no inputs of its own. Drawing is fuzz.yml's, each
---- night with a seed of its own: a check that gates a change gives the
---- same verdict on every run, and one that searches runs where a find blocks
---- nobody's merge. [`suite_run`] then removes what names the run from a
+--- FUZZ_ITERS=0, so an operation checks each fuzz property's corpus of kept
+--- failures but draws no inputs of its own. The gating suites on the release
+--- core draw a few ([`suite_env`]). [`suite_run`] then removes what names the run from a
 --- gating suite's copy ([`forget_run`]).
 local function environment(extra?: {string:string}): {string:string}
   local all = Maps.with(Maps.with(Env.all(), { FUZZ_ITERS = "0" }), extra or {})
@@ -334,12 +332,22 @@ function Orchestration.suite_cores(work: string): string
   return work .. "/suite-cores"
 end
 
+--- How many inputs a gating suite draws for each fuzz property ([`cosmic.fuzz`]'s FUZZ_ITERS).
+local gating_iters <const> = "300"
+
 --- What the gating suite `name` ("local" or "portable") adds to the environment of its run under `work`, given `env`,
 --- the driver's: the same cores cache for both ([`suite_cores`]), and the portable suite's verdict cache, the native
 --- suite's file ([`suite_verdicts`]), so that where `env` names one the two hand their workers the same variables.
+--- Both draw `gating_iters` inputs for each fuzz property, those of one seed, so that a check that gates a change gives
+--- the same verdict on every run. The search for a rare fault, with a seed of its own, is fuzz.yml's each week, where a
+--- find blocks nobody's merge. The checked core's suite and the type-checked runs, which are slower, draw none.
 function Orchestration.suite_env(name: string, work: string, env: {string:string}): {string:string}
   assert(name == "local" or name == "portable", "suite_env: no gating suite " .. name)
-  local out: mut {string:string} = { COSMIC_PORTABLE_CACHE = Orchestration.suite_cores(work) }
+  local out: mut {string:string} = {
+    COSMIC_PORTABLE_CACHE = Orchestration.suite_cores(work),
+    FUZZ_ITERS = gating_iters,
+    FUZZ_SEED = "1",
+  }
   if name == "portable" then
     out["COSMIC_VERDICT_CACHE"] = Orchestration.suite_verdicts(env, "portable")
   end
@@ -1734,7 +1742,8 @@ local function phase_named_suite(p: PlatformContext): integer
   mkdir(p.local_diagnostics)
   local timeout = if modules == nil then given_timeout_ns else named_timeout_ns end
   local values = if core then { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_TIMEOUT = checked_suite_test_timeout_s }
-    elseif types then Maps.with(Orchestration.suite_env("local", p.work, Env.all()), { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s })
+    elseif types then Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
+      { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s, FUZZ_ITERS = "0" })
     else Orchestration.suite_env("local", p.work, Env.all()) end
   local env = Orchestration.suite_run(values).env
   return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",
@@ -1801,7 +1810,7 @@ local function phase_changed_types(p: PlatformContext): integer
   local files = changed_modules(p, what)
   if #files == 0 then return 0 end
   local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
-    { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s }))
+    { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s, FUZZ_ITERS = "0" }))
   local status = changed_run(p, what, "bin/cosmic", { "--check-types" }, files, run.env)
   return if status == 0 then carried_checks(what, changed_stem(p, what) .. ".out") else status end
 end

@@ -1,7 +1,7 @@
 --- Seeded, shrinking property fuzzing for the parsers that face untrusted
 --- bytes. A property names a generator, which builds one input from a
 --- [`Source`]'s draws, and a check that must hold for every input. `run`
---- draws `FUZZ_ITERS` inputs (64 by default) from `FUZZ_SEED` (1 by
+--- draws `FUZZ_ITERS` inputs (64 by default; a `cost` divides a larger count) from `FUZZ_SEED` (1 by
 --- default), so the same seed reaches the same input at the same
 --- iteration on every host. A check that returns false or raises fails
 --- the run; so does one that spends more VM instructions than its budget,
@@ -221,6 +221,11 @@ local record Fuzz
     starved?: function(input: string): string
     --- Iterations, in place of `FUZZ_ITERS`.
     iters?: integer
+    --- How many ordinary inputs one of this property's costs, 1 by default:
+    --- `FUZZ_ITERS` is divided by it, though not to fewer than the default 64.
+    --- For a property whose 300 inputs, which CI's gating suites ask for, take
+    --- some seconds. It lowers no count that `FUZZ_SECONDS` ends first.
+    cost?: integer
     --- The most iterations `FUZZ_ITERS` may ask for, for a property whose
     --- every input costs a process or a file the size of a core: a deep
     --- run raises every other property's count, and this one's only to
@@ -712,6 +717,11 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
   -- Fewer inputs than the default, as reproducing one failure asks for,
   -- may reach no label at all by chance: `requires` holds of a whole run.
   local whole = p.iters ~= nil or iters >= DEFAULT_ITERS
+  local cost = p.cost or 1
+  if cost < 1 then error(("fuzz %s: a cost of %d, under 1"):format(p.name, cost), 0) end
+  if p.iters == nil and iters > DEFAULT_ITERS then
+    iters = math.max(DEFAULT_ITERS, iters // cost)
+  end
   local max_iters = p.max_iters
   if p.iters == nil and max_iters ~= nil and iters > max_iters then
     iters = max_iters
@@ -775,7 +785,9 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
       ("seed=%d iteration=%d"):format(seed, i) end
     local reproduce = ("FUZZ_CASE=%s:%d (this input alone)"):format(slug(p.name), case)
     if case_name == nil then
-      reproduce = reproduce .. (", or FUZZ_SEED=%d FUZZ_ITERS=%d"):format(seed, i)
+      -- The count that draws as far as this input, whatever the property's cost.
+      local reaching = if i > DEFAULT_ITERS then i * cost else i end
+      reproduce = reproduce .. (", or FUZZ_SEED=%d FUZZ_ITERS=%d"):format(seed, reaching)
     end
     counting.reached = mine
     local ok, input = pcall(p.gen, recording(Rand.new(case), draws))
@@ -854,7 +866,7 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
     assert(held or failure())
   end
   -- An input checked is a call to `assert` made; a run that drew none and
-  -- replayed none (FUZZ_ITERS=0, as CI's gating runs set) says so.
+  -- replayed none (FUZZ_ITERS=0, as CI's checked suite sets) says so.
   if iters == 0 and replayed == 0 then
     Test.passed_unchecked("fuzz properties drew no input (FUZZ_ITERS=0, no corpus)")
   end

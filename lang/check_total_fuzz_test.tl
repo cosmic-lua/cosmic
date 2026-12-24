@@ -5,7 +5,6 @@
 --- is checked first, even at `FUZZ_ITERS=0`.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl). A few draws run by default so that the test fits a few
 --- seconds; the nightly fuzz workflow draws from a seed of its own.
-local Env = require("cosmic.env")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
@@ -76,15 +75,10 @@ local function check(source: string): boolean, string
   return true, ""
 end
 
---- How many programs to draw: `FUZZ_ITERS` where it is set, else 48, which a test of a few seconds under coverage allows.
-local function iterations(): integer
-  return math.tointeger(tonumber(Env.get("FUZZ_ITERS") or "")) or 48
-end
-
 local function fuzz_the_checker_never_raises_and_places_its_errors(): Fuzz.Target
   return Fuzz.target({
     name = "checker total",
-    iters = iterations(),
+    cost = 4,
     corpus = "testdata/fuzz/checker-total",
     gen = drawn.any,
     check = check,
