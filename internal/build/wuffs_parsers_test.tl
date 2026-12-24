@@ -18,8 +18,8 @@ local function test_each_header_is_made_from_its_source()
     local source, header = assert(Fs.read(WuffsParsers.source_path(name))), assert(Fs.read(WuffsParsers.header_path(name)))
     -- Up to the compiler's first line, from where CI compares.
     local opening = WuffsParsers.opening(name, source, version) .. "#ifndef WUFFS_INCLUDE_GUARD__"
-    assert(header:sub(1, #opening) == opening, WuffsParsers.header_path(name) ..
-        " is not made from " .. WuffsParsers.source_path(name) .. ": run bin/wuffs-parsers")
+    assert(header:sub(1, #opening) == opening and header:match("\n#pragma clang attribute pop\n$") ~= nil,
+      WuffsParsers.header_path(name) .. " is not made from " .. WuffsParsers.source_path(name) .. ": run bin/wuffs-parsers")
   end
 end
 
