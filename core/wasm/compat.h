@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/random.h>
@@ -74,6 +75,10 @@ static inline gid_t getegid (void) { return 0; }
 #define lchown(path, uid, gid) ((void)(path), (void)(uid), (void)(gid), cosmic_wasm_absent())
 #define SYS_renameat2 0
 #define RENAME_NOREPLACE 1
+/* A TLS session over a socket (core/tls.c) makes these calls. With libc's own,
+ * every host of the module would have to import WASI's socket calls. */
+#define send(fd, data, size, flags) ((void)(fd), (void)(data), (void)(size), (void)(flags), cosmic_wasm_absent())
+#define recv(fd, data, size, flags) ((void)(fd), (void)(data), (void)(size), (void)(flags), cosmic_wasm_absent())
 #define mkfifo(path, mode) ((void)(path), (void)(mode), cosmic_wasm_absent())
 #define sigemptyset(set) ((void)(set), 0)
 #define sigaddset(set, number) ((void)(set), (void)(number), 0)
