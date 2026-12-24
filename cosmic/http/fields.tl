@@ -129,6 +129,34 @@ function Fields.trim(text: string, from?: integer, to?: integer): string
   return text:sub(first, last)
 end
 
+--- The comma-separated members of a header's value, trimmed, the
+--- empty ones dropped.
+---
+---     assert(#Fields.members("gzip, , br") == 2)
+function Fields.members(value: string): {string}
+  if not value:find(",", 1, true) then
+    local bare = Fields.trim(value)
+    return if bare == "" then {} else { bare } end
+  end
+  local out: mut {string} = {}
+  for member in value:gmatch("[^,]+") do
+    local bare = Fields.trim(member)
+    if bare ~= "" then out[#out + 1] = bare end
+  end
+  return out
+end
+
+--- Whether the comma-separated `value` lists `token` (lowercase), in any
+--- case; false for a header not sent (nil).
+---
+---     assert(Fields.lists("Keep-Alive, Upgrade", "upgrade"))
+function Fields.lists(value: string?, token: string): boolean
+  for _, member in ipairs(Fields.members(value or "")) do
+    if member:lower() == token then return true end
+  end
+  return false
+end
+
 local SEMICOLON <const> = 59
 local QUOTE <const> = 34
 --- A parameter's name and the `=` after it, with the OWS around it.

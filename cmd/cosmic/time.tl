@@ -391,7 +391,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if fallback == nil then return bare.refused end
   local first = read_time(first_word, fallback)
   if first == nil then return bare.refused end
-  local calendar = parsed.values["--zone"] ~= nil and fallback or first.zone or fallback -- checked: and_ternary
+  local calendar = if parsed.values["--zone"] ~= nil then fallback else first.zone end or fallback
 
   if sub == "add" then
     local duration, why = Time.parse_duration(second_word)
@@ -427,7 +427,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if #modes > 1 then
     return refuse("name one of " .. table.concat(modes, " and ") .. ", not both")
   end
-  local unit = #modes == 1 and modes[1]:sub(3) or "duration" -- checked: and_ternary
+  local unit = if #modes == 1 then modes[1]:sub(3) else "duration" end
   local value: integer | string
   if unit == "days" then
     value = local_day(second.ns, calendar) - local_day(first.ns, calendar)

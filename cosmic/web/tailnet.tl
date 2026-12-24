@@ -101,6 +101,14 @@
 --- where those are not sent: the identity goes with every request from
 --- the visitor's machine, so another site must not open an event stream
 --- as the visitor. A link from another site still opens the page.
+--- A browser sends the `Sec-Fetch-` headers only over https and to a
+--- loopback address. Over plain http, then, a frame, an image or another
+--- plain GET of another site cannot be told from a link, and runs: a safe
+--- request must change nothing, as anywhere on the web. So that no other
+--- site can show the app in a frame, the app's reply to an identity
+--- gets `X-Frame-Options: SAMEORIGIN` where it has no such header. Where
+--- [`cosmic.web.headers`]'s middleware is around this one, its
+--- `frame_options` decides instead.
 --- A connection a sandboxed child takes from [`cosmic.net.passage`]
 --- whose starter served it with `whois` says who the peer is itself:
 --- that whois counts, and no daemon or node is asked. It counts for as
@@ -123,6 +131,7 @@ local Clock = require("cosmic.clock")
 local Csrf = require("cosmic.web.csrf")
 local Origin = require("cosmic.web.origin")
 local Fs = require("cosmic.fs")
+local Headers = require("cosmic.web.headers")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local type TsStatus = require("cosmic.tailscale.node")
@@ -574,6 +583,13 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
     if who == false or who.own then return nil end
     return of_whois(who)
   end
+  -- `reply`, which only a page of this origin may show in a frame, unless it says who may.
+  local function unframed(reply: Types.Response): Types.Response
+    if Response.header(reply, "X-Frame-Options") ~= nil then return reply end
+    local out = Response.copy(reply)
+    Response.set_header(out, "X-Frame-Options", "SAMEORIGIN")
+    return out
+  end
   return function(plain: Types.Handler): Types.Handler
     -- Through Serve the app sees http where the browser used https, so a
     -- browser's own Origin is taken by its host, whatever the scheme; the
@@ -594,7 +610,8 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
     -- so: a `Sec-Fetch-Site` of another site (`same-site` too, as the nodes
     -- of a tailnet share one) that is not a `navigate` of a `document`. A
     -- browser that sends none sends `Origin` on a GET only from script, so
-    -- one of another host says the same.
+    -- one of another host says the same. Its frames and images say nothing
+    -- (`unframed`).
     local function cross_site(req: Types.Request): boolean
       local site = req.headers["sec-fetch-site"]
       if site == nil then return req.headers["origin"] ~= nil and not same_host(req) end
@@ -663,7 +680,10 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
           return Response.problem(403, "a page of another site cannot act as this tailnet visitor")
         end
         req:set(IDENTITY, identity)
-        return inner(req)
+        -- The headers middleware gives a request a nonce, if an empty one, on the way in: one around this adds its own.
+        local decided = req:get(Headers.NONCE) ~= nil
+        local reply = inner(req)
+        return if decided then reply else unframed(reply) end
       elseif required then
         return Response.problem(403, "this is served to the tailnet alone")
       end
