@@ -509,7 +509,11 @@ main's run starts, not once it ends. (Main's runs go one at a time, so one may
 first wait for the run before it.) Their names end in the commit, and main's
 suites, which would add some 3 tests and 80 compiles, then save none of their
 own. Where no train tested the commit, or `carry` fails, which fails no run,
-main's suites run what does not stand, and save it. A pull request or a
+main's suites run what does not stand, and save it. Where the train built the C
+core on a vendor part main has no zig outputs of, its `product` uploads zig's
+outputs too, and `carry-core` saves them under main's own hashes as `train-…`,
+which pull requests and trains restore until main's linux-x86_64 suite has built and
+saved its own, on nothing; main restores none of them. A pull request or a
 train stands on what main's last push saved, and a
 train's checked shares on what the last daily run saved. A row stands
 only for a test whose key is the same, so a cache decides how many tests

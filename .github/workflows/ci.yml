@@ -208,6 +208,77 @@
         },
       ],
     },
+    # Where the train built a C core of a vendor part main has no zig build
+    # outputs of, the ones its `product` left, saved under a name of their own
+    # (`train-`). Main's suite builds them again, on nothing, and saves its own some
+    # 10 min later; a pull request made on the commit meanwhile restores these
+    # (leg-setup). Main restores none: they hold what the train's build stood on,
+    # another vendor part's outputs, which its own entries never do. The name is
+    # of main's own checkout. No job waits for this one.
+    "carry-core": {
+      needs: ["jobs"],
+      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.jobs.outputs.train != ''",
+      name: "carry-core",
+      "continue-on-error": true,
+      defaults: {run: {shell: "sh"}},
+      "runs-on": "ubuntu-24.04",
+      # actions: to download the train's artifact.
+      permissions: {contents: "read", actions: "read"},
+      "timeout-minutes": 10,
+      steps: [
+        {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
+        {
+          name: "name main's zig build cache",
+          id: "names",
+          uses: "./.github/actions/cache-names",
+          with: {leg: "linux-x86_64"},
+        },
+        # Main's run before this one may have saved its own of this vendor part
+        # since the train started: a run restores those first, so none would
+        # read the train's. The key names no entry; the prefix is what the legs
+        # restore by.
+        {
+          name: "look for main's own zig build outputs of this vendor part",
+          id: "own",
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/zig-build",
+            key: "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-${{ github.run_id }}-${{ github.run_attempt }}",
+            "restore-keys": "${{ steps.names.outputs.vendor }}\n",
+            "lookup-only": true,
+          },
+        },
+        # A pattern, since a train that built none left no artifact, which
+        # fails no download.
+        {
+          name: "download the train's zig build outputs",
+          if: "steps.own.outputs.cache-matched-key == ''",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {
+            pattern: "core-linux-x86_64",
+            path: "${{ runner.temp }}/carry-core",
+            "merge-multiple": true,
+            "run-id": "${{ needs.jobs.outputs.train }}",
+            "github-token": "${{ github.token }}",
+          },
+        },
+        {
+          name: "lay the train's zig build outputs out where the legs restore them",
+          id: "lay",
+          if: "steps.own.outputs.cache-matched-key == ''",
+          run: "if [ -e \"$RUNNER_TEMP/carry-core/zig-build.tar.zst\" ]; then tar -C \"$RUNNER_TEMP\" --zstd -xf \"$RUNNER_TEMP/carry-core/zig-build.tar.zst\" zig-build && echo laid=true >> \"$GITHUB_OUTPUT\"; else echo 'the train built no core main lacks'; fi",
+        },
+        {
+          name: "save the train's zig build outputs",
+          if: "env.COSMIC_CI_SAVES == 'true' && steps.lay.outputs.laid == 'true'",
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/zig-build",
+            key: "train-${{ steps.names.outputs.vendor }}${{ steps.names.outputs.core }}-${{ github.sha }}",
+          },
+        },
+      ],
+    },
     # A platform leg, whole (part `all`) or one part of it. A pull request
     # runs linux-x86_64's native suite in two halves (its longest job when
     # it was one: 8.3 min for 11.2) and, at once, `check` (the format
@@ -749,6 +820,36 @@
           with: {
             path: "${{ runner.temp }}/zig-core",
             key: "${{ steps.setup.outputs.core-key }}",
+          },
+        },
+        # A train's `product`, which builds every core, for main's push to save
+        # (`carry-core` above): where main had no entry of this vendor part, nor a
+        # train before it one of this core. A posix archive keeps the times zig's
+        # manifests record whole. It costs the train nothing where it fails.
+        {
+          name: "pack the zig build outputs main takes from this train",
+          id: "core-pack",
+          if: "github.event_name == 'push' && github.ref != 'refs/heads/main' && matrix.part == 'product' && steps.assemble.outcome == 'success' && steps.setup.outputs.build-matched-key == '' && !startsWith(steps.setup.outputs.other-matched-key, format('train-{0}{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))",
+          "continue-on-error": true,
+          "timeout-minutes": 5,
+          shell: "sh",
+          run: "tar -C \"$RUNNER_TEMP\" --format=posix --zstd -cf \"$RUNNER_TEMP/zig-build.tar.zst\" zig-build",
+        },
+        {
+          name: "upload the zig build outputs main takes from this train",
+          if: "steps.core-pack.outcome == 'success'",
+          "continue-on-error": true,
+          "timeout-minutes": 5,
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "core-${{ matrix.leg }}",
+            path: "${{ runner.temp }}/zig-build.tar.zst",
+            "if-no-files-found": "error",
+            # zstd's already.
+            "compression-level": 0,
+            # A job run again uploads again.
+            overwrite: true,
+            "retention-days": 1,
           },
         },
         {
