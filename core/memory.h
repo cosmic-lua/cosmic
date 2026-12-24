@@ -12,9 +12,9 @@
  * Only memory this C both allocates and frees goes through here. A
  * block a library frees, or one allocated by a library and freed here,
  * stays libc's: the two heaps are not interchangeable in the checked
- * core, whose blocks carry a header libc knows nothing of. AWS-LC's and
- * c-ares's blocks are made and freed by the library alone, so the checked
- * core has each library allocate here too (core/testing_checked.c).
+ * core, whose blocks carry a header libc knows nothing of. AWS-LC's
+ * blocks are made and freed by the library alone, so the checked core has
+ * it allocate here too (core/testing_checked.c).
  *
  * That covers core/syscalls.c's `execve` and core/spawn.c's `spawn`
  * argument and environment arrays (which `spawn` must allocate before

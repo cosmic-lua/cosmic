@@ -190,9 +190,9 @@ local function test_read_pin_takes_the_first_word_and_the_first_line()
 end
 
 local function test_is_direct_rewrite_needs_a_slash_in_the_first_argument()
-  assert(Vendor.is_direct_rewrite({ "vendor/cares", "/tmp/cares.tar.gz" }))
-  assert(not Vendor.is_direct_rewrite({ "cares" }))
-  assert(not Vendor.is_direct_rewrite({ "cares", "zstd" }))
+  assert(Vendor.is_direct_rewrite({ "vendor/zstd", "/tmp/zstd.tar.gz" }))
+  assert(not Vendor.is_direct_rewrite({ "zstd" }))
+  assert(not Vendor.is_direct_rewrite({ "zstd", "lua" }))
   assert(not Vendor.is_direct_rewrite({}))
 end
 
@@ -283,7 +283,7 @@ local function test_help_is_answered_before_anything_is_fetched()
   -- No script path: without help first, this is exit 2 for a
   -- repository it cannot find.
   assert(Vendor.run({ "--help" }, "internal/build/vendor.tl") == 0)
-  assert(Vendor.run({ "cares", "-h" }, "internal/build/vendor.tl") == 0)
+  assert(Vendor.run({ "zstd", "-h" }, "internal/build/vendor.tl") == 0)
 end
 
 --- A feed state's signer chain is the x5u its signature names, under

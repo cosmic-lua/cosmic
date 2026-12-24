@@ -119,114 +119,18 @@ pub const lua_checks = [_][]const u8{ "-DLUAI_ASSERT", "-DLUA_USE_APICHECK" };
 // the cost of every relative path bin/zig and build.zig take.
 pub const debug_dir = "-fdebug-compilation-dir=.";
 
-/// c-ares's sources that hold code on at least one target here. Its own
-/// thread support (CARES_THREADS) is never built -- the core drives one
-/// poll loop itself -- so the event-thread backends under event/ (epoll,
-/// kqueue, poll, select, the wake pipe) compile to nothing and are left
-/// out, as are the Windows-only (windows_port.c, ares_sysconfig_win.c,
-/// ares_getenv.c) and Android-only (ares_android.c) files.
-/// ares_sysconfig_mac.c holds code on macOS only. See ares_config.h and
-/// the SystemConfiguration shim in core/darwin-compat/.
-const cares_sources = [_][]const u8{
-    "ares_addrinfo2hostent.c",
-    "ares_addrinfo_localhost.c",
-    "ares_cancel.c",
-    "ares_close_sockets.c",
-    "ares_conn.c",
-    "ares_cookie.c",
-    "ares_data.c",
-    "ares_destroy.c",
-    "ares_free_hostent.c",
-    "ares_free_string.c",
-    "ares_freeaddrinfo.c",
-    "ares_getaddrinfo.c",
-    "ares_gethostbyaddr.c",
-    "ares_gethostbyname.c",
-    "ares_getnameinfo.c",
-    "ares_hosts_file.c",
-    "ares_init.c",
-    "ares_library_init.c",
-    "ares_metrics.c",
-    "ares_options.c",
-    "ares_parse_into_addrinfo.c",
-    "ares_process.c",
-    "ares_qcache.c",
-    "ares_query.c",
-    "ares_search.c",
-    "ares_send.c",
-    "ares_set_socket_functions.c",
-    "ares_socket.c",
-    "ares_sortaddrinfo.c",
-    "ares_strerror.c",
-    "ares_sysconfig.c",
-    "ares_sysconfig_files.c",
-    "ares_sysconfig_mac.c",
-    "ares_timeout.c",
-    "ares_update_servers.c",
-    "ares_version.c",
-    "dsa/ares_array.c",
-    "dsa/ares_htable.c",
-    "dsa/ares_htable_asvp.c",
-    "dsa/ares_htable_dict.c",
-    "dsa/ares_htable_strvp.c",
-    "dsa/ares_htable_szvp.c",
-    "dsa/ares_htable_vpstr.c",
-    "dsa/ares_htable_vpvp.c",
-    "dsa/ares_llist.c",
-    "dsa/ares_slist.c",
-    "event/ares_event_configchg.c",
-    "event/ares_event_thread.c",
-    "inet_net_pton.c",
-    "inet_ntop.c",
-    "legacy/ares_create_query.c",
-    "legacy/ares_expand_name.c",
-    "legacy/ares_expand_string.c",
-    "legacy/ares_fds.c",
-    "legacy/ares_getsock.c",
-    "legacy/ares_parse_a_reply.c",
-    "legacy/ares_parse_aaaa_reply.c",
-    "legacy/ares_parse_caa_reply.c",
-    "legacy/ares_parse_mx_reply.c",
-    "legacy/ares_parse_naptr_reply.c",
-    "legacy/ares_parse_ns_reply.c",
-    "legacy/ares_parse_ptr_reply.c",
-    "legacy/ares_parse_soa_reply.c",
-    "legacy/ares_parse_srv_reply.c",
-    "legacy/ares_parse_txt_reply.c",
-    "legacy/ares_parse_uri_reply.c",
-    "record/ares_dns_mapping.c",
-    "record/ares_dns_multistring.c",
-    "record/ares_dns_name.c",
-    "record/ares_dns_parse.c",
-    "record/ares_dns_record.c",
-    "record/ares_dns_write.c",
-    "str/ares_buf.c",
-    "str/ares_str.c",
-    "str/ares_strsplit.c",
-    "util/ares_iface_ips.c",
-    "util/ares_math.c",
-    "util/ares_rand.c",
-    "util/ares_threads.c",
-    "util/ares_timeval.c",
-    "util/ares_uri.c",
-};
-
 /// The configuration headers the vendored libraries read from core/, each
 /// copied into a directory of its own in the zig cache, named by its
 /// contents. A module's include directory is part of every compile's flags,
 /// so a directory holding more than a module needs moves that module's
 /// compiles when it changes.
 pub const ConfigHeaders = struct {
-    ares: std.Build.LazyPath,
-    darwin_compat: std.Build.LazyPath,
     /// The checked core's libc headers on Linux (see [`harden`]).
     checked_libc: std.Build.LazyPath,
 };
 
 fn configHeaders(b: *std.Build) ConfigHeaders {
     return .{
-        .ares = configFile(b, "core/ares_config.h"),
-        .darwin_compat = darwinCompat(b).path(b, "darwin-compat"),
         .checked_libc = checkedLibc(b).path(b, "checked-libc"),
     };
 }
@@ -263,12 +167,6 @@ fn checkedLibc(b: *std.Build) std.Build.LazyPath {
     return copies.getDirectory();
 }
 
-fn darwinCompat(b: *std.Build) std.Build.LazyPath {
-    const copies = b.addWriteFiles();
-    _ = copies.addCopyDirectory(b.path("core/darwin-compat"), "darwin-compat", .{});
-    return copies.getDirectory();
-}
-
 /// The patched vendored trees every core is built from, and the headers of
 /// core/ the libraries read.
 pub const Sources = struct {
@@ -278,7 +176,6 @@ pub const Sources = struct {
     sqlite_ext: std.Build.LazyPath,
     wuffs: std.Build.LazyPath,
     zstd: std.Build.LazyPath,
-    cares: std.Build.LazyPath,
     simdutf: std.Build.LazyPath,
     /// SHA-1 with collision detection, for cosmic.hash's sha1dc.
     sha1dc: std.Build.LazyPath,
@@ -301,7 +198,6 @@ pub fn sourcesOf(b: *std.Build, trees: []const u8) Sources {
         .sqlite_ext = patched(b, trees, "sqlite-ext"),
         .wuffs = patched(b, trees, "wuffs"),
         .zstd = patched(b, trees, "zstd"),
-        .cares = patched(b, trees, "cares"),
         .simdutf = patched(b, trees, "simdutf"),
         .sha1dc = patched(b, trees, "sha1dc"),
         .mimalloc = patched(b, trees, "mimalloc"),
@@ -372,23 +268,19 @@ fn vendorPart(
 /// instrumented, and never carry debug information even where the core's
 /// own C does (a first link), so no core's build compiles them again.
 /// Each is a library of its own ([`vendorPart`]), with the include
-/// directories it reads: an edit to core/ares_config.h compiles
-/// c-ares again.
+/// directories it reads.
 pub fn vendorLibraries(
     b: *std.Build,
-    target_record: Target,
     configuration: Configuration,
     target: std.Build.ResolvedTarget,
     sources: Sources,
 ) []const *std.Build.Step.Compile {
     var libraries: std.ArrayList(*std.Build.Step.Compile) = .empty;
-    const config = sources.config;
     const lua = sources.lua;
     const sqlite = sources.sqlite;
     const sqlite_ext = sources.sqlite_ext;
     const wuffs = sources.wuffs;
     const zstd = sources.zstd;
-    const cares = sources.cares;
     const simdutf = sources.simdutf;
     const sha1dc = sources.sha1dc;
 
@@ -520,15 +412,6 @@ pub fn vendorLibraries(
     // on either OS, and dynamic loading from Lua is never wanted -- the
     // module store is the only door. Same flag on both, so `nm`/`strings`
     // finds no dlopen symbol reachable from Lua in either core.
-    //
-    // The one dlopen the macOS core itself does is c-ares's, in
-    // ares_sysconfig_mac.c: Apple's DNS configuration only comes out
-    // whole through a handful of configd-internal symbols that
-    // `libresolv` and `scutil` use and that c-ares reaches by dlopening
-    // libSystem, since there is no header or static import for them.
-    // That is a deliberate, narrow carve-out to this rule -- one
-    // library, one target, one already-loaded system library -- not a
-    // door into the module store.
     //
     // LUA_COMPAT_GLOBAL off: assigning to an undeclared global (no
     // `global` statement) is a compile error rather than silently
@@ -664,33 +547,6 @@ pub fn vendorLibraries(
             "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_TRACE=0",
             "-DXXH_NAMESPACE=ZSTD_",
         },
-    });
-
-    // c-ares: DNS resolution for [`cosmic.http`], on every target --
-    // including macOS, where the rule against dynamic loading (see
-    // `lua_base`) gets its one deliberate carve-out.
-    // Apple's DNS configuration is only fully readable through configd,
-    // whose relevant symbols c-ares dlopens from libSystem itself
-    // (ares_sysconfig_mac.c) rather than linking against; there is no
-    // static alternative, so this is that one door left open, and only
-    // on macOS. c-ares's own thread support (CARES_THREADS) is off: the
-    // core drives one poll loop itself, matching [`cosmic.child`].
-    const cares_flags = [_][]const u8{
-        "-std=c11",          debug_dir,
-        "-DHAVE_CONFIG_H",   "-D_GNU_SOURCE",
-        "-D_DEFAULT_SOURCE",
-    };
-    const cares_part = vendorPart(b, &libraries, configuration, target, "cares", &.{
-        cares.path(b, "include"),
-        cares.path(b, "src/lib"),
-        cares.path(b, "src/lib/include"),
-        config.ares,
-    });
-    if (target_record.query.os_tag == .macos) cares_part.addIncludePath(config.darwin_compat);
-    cares_part.addCSourceFiles(.{
-        .root = cares.path(b, "src/lib"),
-        .files = &cares_sources,
-        .flags = &cares_flags,
     });
 
     // AWS-LC: libssl, then the libcrypto it calls, so a link that reads
@@ -845,7 +701,7 @@ pub fn vendorLibraries(
 pub fn releaseLibraries(b: *std.Build, trees: []const u8, id: u32) []const std.Build.LazyPath {
     for (targets) |target| {
         if (target.id != id) continue;
-        return emitted(b, vendorLibraries(b, target, release_configuration, b.resolveTargetQuery(target.query), sourcesOf(b, trees)));
+        return emitted(b, vendorLibraries(b, release_configuration, b.resolveTargetQuery(target.query), sourcesOf(b, trees)));
     }
     @panic("vendor_libs.zig: no target has the id asked for");
 }
@@ -863,7 +719,7 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
     "sqlite", "sqlite-ext", "simdutf",    "lua",           "sha1dc",     "wuffs",
-    "zstd",   "cares",      "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc",
+    "zstd",   "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",    "mimalloc",
 };
 
 /// Hardens every C and C++ file a release core's module compiles, the
