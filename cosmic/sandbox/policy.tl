@@ -137,7 +137,8 @@ local record rules
   --- A named set of grants a program is given, as a [`rules.Grant`]: `{ profile = "system" }`.
   record Profile
     --- Its name: "system" (what a dynamically linked program needs to start), "programs" (the host's programs,
-    --- run) or "proc" (the host's /proc, read). [`Sandbox.union`] puts its grants in its place.
+    --- run; a shell needs `{ calls = "fork" }` beside it to start them) or "proc" (the host's
+    --- /proc, read). [`Sandbox.union`] puts its grants in its place.
     profile: string
   end
 

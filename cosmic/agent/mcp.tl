@@ -12,8 +12,13 @@
 ---       "mine":  {"command": ["/home/me/bin/my-server"], "sandbox": "off"}
 ---     }}
 ---
---- A program is named by its absolute path, and one in the session's working directory, which the tools write, is
---- not run. A server with a `command` runs under a sandbox by default: the "system" profile, a /tmp of its own and its own
+--- A program is named by its absolute path, and one that lies in a directory the tools may write (the session's
+--- working directory, the sandbox's home, a grant with w or c), or is reached through a link there, is not run. Each
+--- starts in `/`, not in the working directory: a path among its arguments or its policy's grants is absolute too. What
+--- its arguments name is not judged, so name no code in a directory the tools write. Under `--sandbox off` the tools
+--- may write anywhere the user may, and the working directory alone is looked at.
+---
+--- A server with a `command` runs under a sandbox by default: the "system" profile, a /tmp of its own and its own
 --- program, merged with the `policy` given ([`PolicyJson.decode`]'s fields: grants, connect, env, ...).
 --- So it reaches no file of the user's, no host and no key of the environment but those its policy names. One that
 --- calls a service with a key needs no key of its own: with `{"credential": "GH_TOKEN", "host": "api.github.com"}` among
@@ -37,6 +42,7 @@ local type Mcp = require("cosmic.mcp")
 local McpClient = require("cosmic.mcp.client")
 local Poll = require("cosmic.poll")
 local PolicyJson = require("cosmic.policy")
+local PlantedLink = require("internal.cosmic.planted_link")
 local Sandbox = require("cosmic.sandbox")
 local String = require("cosmic.string")
 
@@ -61,8 +67,9 @@ local record AgentMcp
     servers: {string: Server}
     --- The names, in order.
     names: {string}
-    --- Where a server's program starts: the session's working directory.
-    cwd: string
+    --- The real paths of the directories the session's tools may write, its working directory first: no server's
+    --- program is run from one.
+    written: {string}
     --- On macOS, the run's mark ([`Sandbox.mark`]), given to each server started under a policy, so that the run's
     --- end finds a process one left behind. Nil where there is none.
     mark?: string
@@ -144,7 +151,7 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     argv[#argv + 1] = word
   end
   local program = assert(argv[1])
-  if program:sub(1, 1) ~= "/" then
+  if program:sub(1, 1) ~= "/" or (program .. "/"):find("/../", 1, true) ~= nil then
     return nil, Failure.new(about .. ".command: the program is named by its absolute path (`command -v " .. program ..
         "` prints it), so that no directory a tool writes chooses what runs")
   end
@@ -165,6 +172,16 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     if text == nil then return nil, Failure.within(encode_why, about .. ".policy") end
     local decoded, why = PolicyJson.decode(text)
     if decoded == nil then return nil, Failure.new(about .. ".policy: " .. tostring(why)) end
+    -- The server starts in /, so a relative path, meant from the working directory, would name another place.
+    for _, g in ipairs(decoded.grants or {}) do
+      local named: {string} = if g is Sandbox.Path then { g.path, g.from or "/" } elseif g is Sandbox.Cap then { g.at_most }
+        else {} end
+      for _, path in ipairs(named) do
+        if path:sub(1, 1) ~= "/" then
+          return nil, Failure.new(about .. ".policy: the path " .. Json.quote(path) .. " is relative: write it whole, from /")
+        end
+      end
+    end
     given = decoded
   end
   local merged, merge_why = Sandbox.union(default_policy(), given)
@@ -222,17 +239,48 @@ function AgentMcp.unmarked(servers: {AgentMcp.Server}): {string}
   return names
 end
 
---- A set of `servers`, none started, whose programs start in `cwd`, each held to its policy and found by `mark`, where
---- the run has one.
-function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string, mark?: string): AgentMcp.Set
+--- The real path of `path`, or `path` as it is named where it is not there.
+local function real_or_named(path: string): string
+  local real, _ = Fs.absolute(path)
+  return real or path
+end
+
+--- A set of `servers`, none started, for a session in `cwd` whose tools run under the policy `tools` (nil for none),
+--- each server held to its own policy and found by `mark`, where the run has one.
+function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string, tools?: Sandbox.Policy, mark?: string): AgentMcp.Set
   local by_name: mut {string: AgentMcp.Server} = {}
   local names: mut {string} = {}
   for _, server in ipairs(servers) do
     by_name[server.name] = server
     names[#names + 1] = server.name
   end
-  return { servers = by_name, names = names, cwd = cwd, mark = mark, sessions = {}, handles = {}, busy = {}, drained = {},
+  -- A run whose tools only read the working directory may follow one whose tools wrote it.
+  local written: mut {string} = { real_or_named(cwd) }
+  local none: {Sandbox.Path} = {}
+  for _, g in ipairs(if tools ~= nil then Sandbox.paths(tools) else none end) do
+    if g.letters:find("[wc]") ~= nil then
+      written[#written + 1] = real_or_named(g.from or g.path)
+    end
+  end
+  return { servers = by_name, names = names, written = written, mark = mark, sessions = {}, handles = {}, busy = {}, drained = {},
     tails = {} }
+end
+
+--- Why `program`, an absolute path, is not run: it lies in one of `written`, or a link there leads to it. Nil where
+--- neither is so.
+local function tools_wrote(program: string, written: {string}): string?
+  local roots: mut {PlantedLink.Root} = {}
+  for _, dir in ipairs(written) do
+    roots[#roots + 1] = { real = dir, writes = true }
+  end
+  local walked = PlantedLink.walk(program, roots)
+  if walked.refused ~= "" then return "is " .. walked.refused end
+  for _, dir in ipairs(written) do
+    if Fs.within(walked.real or program, dir) then
+      return "lies in " .. dir .. ", which the tools may write"
+    end
+  end
+  return nil
 end
 
 --- The session to the server `name` of `set`, started where none is.
@@ -251,11 +299,11 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
     return session
   end
   local argv = assert(server.command)
-  local program, _ = Fs.absolute(assert(argv[1]))
-  local cwd, _ = Fs.absolute(set.cwd)
-  if program ~= nil and cwd ~= nil and Fs.within(program, cwd) then
-    return nil, Failure.new("the MCP server " .. name .. "'s program " .. program .. " lies in the working directory, " ..
-        "which the tools write: it is not run")
+  local program = assert(argv[1])
+  local planted = tools_wrote(program, set.written)
+  if planted ~= nil then
+    return nil, Failure.new("the MCP server " .. name .. "'s program " .. program .. " " .. planted ..
+        ": it is not run; name one in a directory the tools do not write")
   end
   local policy, mark = server.policy, set.mark
   if policy ~= nil and mark ~= nil then
@@ -267,7 +315,8 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
   end
   -- Its standard error is read while a call to it is out ([`draining`]), and the child queues it while its stdout is
   -- read; between calls the pipe holds what the server writes, and a server that fills it waits.
-  local handle, why = Child.start(argv, { cwd = set.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
+  -- It starts in /, which the tools do not write, and not where the agent works.
+  local handle, why = Child.start(argv, { cwd = "/", stdin = "stream", stdout = "stream", stderr = "stream",
     policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true })
   if handle == nil then
     return nil, Failure.within(why, "starting the MCP server " .. name)

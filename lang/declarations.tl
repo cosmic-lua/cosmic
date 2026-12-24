@@ -1077,7 +1077,7 @@ local function follow(ctx: Ctx, t: Ast.TypeName, base: Entry, rest: {string}): E
     local what = table.concat(rest, ".")
     local owner = dotted(base)
     local owner_decl = base.decl
-    local body = owner_decl ~= nil and owner_decl.body or nil -- checked: and_ternary
+    local body = if owner_decl ~= nil then owner_decl.body else nil end
     local field = false
     if body ~= nil and #rest == 1 then
       for _, f in ipairs(body.fields) do
@@ -1327,7 +1327,7 @@ local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
   if head == nil then
     return store.invalid
   end
-  local primitive = #path == 1 and PRIMITIVES[head] or nil -- checked: and_ternary
+  local primitive = if #path == 1 then PRIMITIVES[head] else nil end
   -- A declaration in scope takes the name of a bound.
   if primitive ~= nil and Scopes.bounds[head] == true and ctx.scoped.resolved[t.id] ~= nil then
     primitive = nil
@@ -1353,7 +1353,7 @@ local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
     return store.invalid
   end
   local vid = ctx.scoped.resolved[t.id]
-  local v = vid ~= nil and ctx.scoped.vars[vid] or nil -- checked: and_ternary
+  local v = if vid ~= nil then ctx.scoped.vars[vid] else nil end
   if v ~= nil and v.kind == "typeparam" then
     if #path > 1 or #t.args > 0 then
       report_at(ctx, "type_arguments", t, "the type parameter " .. quoted(head) .. " takes no type arguments and has no members",
@@ -1997,12 +1997,12 @@ local function find_export(ctx: Ctx): Entry?
       local annotation = stat.types[1]
       if annotation ~= nil and (annotation.kind == "TypeName") then
         local vid = ctx.scoped.resolved[annotation.id]
-        local v = vid ~= nil and ctx.scoped.vars[vid] or nil -- checked: and_ternary
-        local base = v ~= nil and ctx.by_binding[v.id] or nil -- checked: and_ternary
+        local v = if vid ~= nil then ctx.scoped.vars[vid] else nil end
+        local base = if v ~= nil then ctx.by_binding[v.id] else nil end
         if base == nil and v ~= nil and v.module ~= "" and ctx.program.external[v.module] ~= true then
           -- A type of an imported module: `local x: Mod.Type = ... return x`.
           local imported = known_module(ctx, v.module)
-          base = imported ~= nil and imported.export or nil -- checked: and_ternary
+          base = if imported ~= nil then imported.export else nil end
         end
         if base ~= nil then
           local names: mut {string} = {}
@@ -2043,7 +2043,7 @@ local function find_value(ctx: Ctx): Type?
       return ctx.types[stat.fn.id]
     elseif (stat.kind == "Local") and #stat.bindings == 1 and assert(stat.bindings[1]).id == value.binding then
       local annotation = stat.types[1]
-      return annotation ~= nil and ctx.types[annotation.id] or nil -- checked: and_ternary
+      return if annotation ~= nil then ctx.types[annotation.id] else nil end
     end
   end
   return nil
@@ -2072,7 +2072,7 @@ local function lower_fn(ctx: Ctx, fn: Ast.Fn, tparams: {Types.TParam}, typeparam
     else
       params[#params + 1] = { type = lowered, omittable = p.optional }
       local binding = p.name
-      names[#names + 1] = binding ~= nil and binding.name or "" -- checked: and_ternary
+      names[#names + 1] = if binding ~= nil then binding.name else "" end
     end
   end
   local alts: {Types.Alt}?
@@ -2111,7 +2111,7 @@ local function claim(ctx: Ctx, build: Build, node: Ast.Node, binding: Ast.Bindin
   report_at(ctx, "repeated_field", binding, quoted(name) .. " is declared twice in " .. quoted(build.decl.name) .. what,
     "rename or remove one of them" .. (if ctx.decl_file then ", or write both as fixed function-typed fields" else
       ": the fields and methods of a record or class share one namespace" end), nil,
-    first ~= nil and place_of(ctx, first) or nil) -- checked: and_ternary
+    if first ~= nil then place_of(ctx, first) else nil end)
   return false
 end
 
@@ -2232,7 +2232,7 @@ local function lower_method(ctx: Ctx, build: Build, m: Ast.Method)
   local rest: Type?
   for i, p in ipairs(m.params) do
     local binding = p.name
-    local pname = binding ~= nil and binding.name or "" -- checked: and_ternary
+    local pname = if binding ~= nil then binding.name else "" end
     if i == 1 then
       -- Under a generic method's own binder, the class's parameters are one binder further out.
       params[1] = { type = Relation.shifted(store, build.self_type, if #m.typeparams > 0 then 1 else 0 end) }
@@ -2486,7 +2486,7 @@ local function lower_supers(ctx: Ctx, build: Build, supers: {Ast.TypeName})
             quoted(build.decl.name) .. " from what " .. quoted(through.name) .. " lists")
       end
     elseif t.tag ~= "invalid" then
-      local what = (t.tag == "named") and KIND_WORDS[t.decl.kind] or "type" -- checked: and_ternary
+      local what = if t.tag == "named" then KIND_WORDS[t.decl.kind] or "type" else "type" end
       report_at(ctx, "super_not_interface", s, quoted(build.decl.name) .. " lists " .. quoted(show(ctx, t)) ..
           ", which is " .. (if what == "interface" then "an " else "a " end) .. what .. ", and only an interface can follow `is`",
         "list an interface here" .. (if (t.tag == "named") then ", or declare " .. quoted(t.decl.name) .. " as an interface" else "" end),
@@ -2626,7 +2626,7 @@ end
 --- the nodes to walk next: the declarations nested in it and the bodies of its methods.
 local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
   local entry = ctx.entry_of[base_of(node).id]
-  local decl = entry ~= nil and entry.decl or nil -- checked: and_ternary
+  local decl = if entry ~= nil then entry.decl else nil end
   if decl == nil then
     return {}
   end
@@ -2753,7 +2753,7 @@ end
 --- Lowers an enum.
 local function enter_enum(ctx: Ctx, node: Ast.Enum)
   local entry = ctx.entry_of[node.id]
-  local decl = entry ~= nil and entry.decl or nil -- checked: and_ternary
+  local decl = if entry ~= nil then entry.decl else nil end
   if decl == nil then
     return
   end
@@ -2873,8 +2873,8 @@ local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
   assert(listing, "`listed` returned a listing, since it did not raise")
   local node = build.node
   local binding = name_of(node)
-  local first = binding ~= nil and base_of(binding).first or base_of(node).first -- checked: and_ternary
-  local last = binding ~= nil and base_of(binding).last or first -- checked: and_ternary
+  local first = if binding ~= nil then base_of(binding).first else base_of(node).first end
+  local last = if binding ~= nil then base_of(binding).last else first end
   if not listing.complete then
     report(ctx, "listing_too_large", first, last, quoted(decl.name) .. " lists more interfaces, through the ones it lists, " ..
         "than the checker follows, or one that would nest more than " .. tostring(MAX_DEPTH) .. " types deep",
@@ -2900,7 +2900,7 @@ local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
           local expected: Type = instance
           local found = supplies(body, f.name)
           local at = build.first_of[f.name]
-          local where = at ~= nil and at or node -- checked: and_ternary
+          local where = if at ~= nil then at else node end
           local satisfied = false
           for _, s in ipairs(found) do
             local same = s.type == expected or tainted(ctx, s.type) or tainted(ctx, expected)
@@ -3496,7 +3496,7 @@ local function check_use(ctx: Ctx, use: Use): boolean
     return false
   end
   local params: {Types.DeclParam} = {}
-  local decl_body = decl ~= nil and decl.body or nil -- checked: and_ternary
+  local decl_body = if decl ~= nil then decl.body else nil end
   if alias ~= nil then
     params = alias.tparams
   elseif decl_body ~= nil then
@@ -3705,7 +3705,7 @@ local function enter(ctx: Ctx, node: Ast.Node): {Ast.Node}?, boolean
     return {}, false
   elseif (node.kind == "Alias") then
     local entry = ctx.entry_of[node.id]
-    local alias = entry ~= nil and entry.alias or nil -- checked: and_ternary
+    local alias = if entry ~= nil then entry.alias else nil end
     if alias ~= nil then
       ensure_alias(ctx, alias)
     end

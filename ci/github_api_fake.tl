@@ -2,6 +2,7 @@
 --- test, or a table of bodies by path, gives each response, and every
 --- request is kept to read back. Test support.
 local GithubApi = require("ci.github_api")
+local Json = require("cosmic.json")
 
 local record GithubApiFake
   record Fake
@@ -24,6 +25,12 @@ function GithubApiFake.reply(body: string, status?: integer): GithubApi.Reply
   return { status = status or 200, headers = {}, body = body }
 end
 
+--- An uploaded asset `name`, as GitHub's reply to the upload gives it.
+function GithubApiFake.asset(name: string): string
+  return assert(Json.encode({ id = 1, name = name, url = origin .. "/assets/1", browser_download_url = "",
+    size = 1, state = "uploaded", content_type = "" }))
+end
+
 --- A fake that takes its responses from `answer`. A path is given to it,
 --- and kept, below `under`, "" where nil: with `repos/o/r` it starts with
 --- "/", with `repos/o/r/` it does not. A request outside `under` is kept
@@ -42,7 +49,7 @@ function GithubApiFake.new(answer: GithubApiFake.Answer, under?: string): Github
       assert(inside, "a request outside " .. root .. ": " .. request.url)
       return answer(request.method, path, body) or GithubApiFake.reply('{"message":"Not Found"}', 404), ""
     end,
-    fetch = function(_url: string, _path: string): boolean, string return false, "no download" end,
+    token = "",
   } }
 end
 
