@@ -1472,7 +1472,7 @@ local record Fix
   mut changed?: {string}
   --- The changed files whose only change was a link written.
   mut link_only?: {string:boolean}
-  --- Of a run that writes nothing: how many rewrites of errors `cosmic fix` would make in the files named, each told.
+  --- Of a run that writes nothing: how many rewrites of errors `cosmic fix` would make in the files named.
   mut mendable?: integer
   --- The files checked alone that the checker refuses, as the run named them ([`check_alone`]).
   mut apart_refused?: {string: boolean}
@@ -1968,7 +1968,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
       if #whole.errors > 0 and not picked.whole and not core_teal(file) then
         mended, mends = mended_syntax(file, source)
         if checking and mended ~= nil then
-          -- Told, and the file left as it is.
+          -- Counted, and the file left as it is.
           for _, line in ipairs(mends) do
             rewrote[#rewrote + 1] = line
           end
@@ -2045,6 +2045,18 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
   }
 end
 
+--- Tells the rewrites of errors, a line for each of `lines`, that a run made. `cosmic check` makes none and only counts them
+--- for its last line: told before the errors, they read as errors.
+local function tell_rewrites(ctx: Fix, lines: {string})
+  if ctx.checking == true then
+    ctx.mendable = (ctx.mendable or 0) + #lines
+    return
+  end
+  for _, line in ipairs(lines) do
+    voice.say("rewrote " .. line)
+  end
+end
+
 --- Lays out each Teal file ([`internal.build.fix.format`]), keeping what the parse of its text gives the later phases. A plain run
 --- writes the layout of a file that is not laid out and lists it as changed. `cosmic check` writes nothing and fails on the
 --- files that are not laid out, naming them ([`internal.build.fix.laid`] holds what a file laid out costs a later run). A file the
@@ -2059,10 +2071,7 @@ local function lay_out_teal(ctx: Fix)
       return landed_of(ctx)
     end,
   })
-  for _, line in ipairs(read.rewrote) do
-    voice.say((if ctx.checking == true then "would rewrite " else "rewrote " end) .. line)
-  end
-  if ctx.checking == true then ctx.mendable = (ctx.mendable or 0) + #read.rewrote end
+  tell_rewrites(ctx, read.rewrote)
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do
     failures[#failures + 1] = line
@@ -2081,7 +2090,7 @@ local function lay_out_teal(ctx: Fix)
 end
 
 --- `made`, the check of `source`, the file `file` checked alone, with the rewrites of its errors made: told and written, laid
---- out, and the check of what is left answered. `cosmic check` only tells them, and answers `made`; so does a run that
+--- out, and the check of what is left answered. `cosmic check` only counts them, and answers `made`; so does a run that
 --- cannot write the file, and why.
 local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipeline.Alone,
                              options: Pipeline.Options): Pipeline.Alone, string
@@ -2092,9 +2101,7 @@ local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipel
     return result.edits or {}
   end, FixRewrites.ROUNDS)
   local checking = ctx.checking == true
-  if checking then
-    ctx.mendable = (ctx.mendable or 0) + #fixed.made
-  else
+  if not checking then
     local why = Put.over(file, source, Format.format(fixed.text, file).text or fixed.text)
     if why ~= "" then return made, why end
     local changed = copied(assert(ctx.changed))
@@ -2105,9 +2112,7 @@ local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipel
     if not listed then changed[#changed + 1] = file end
     ctx.changed = changed
   end
-  for _, line in ipairs(Rewrite.told(file, fixed.made)) do
-    voice.say((if checking then "would rewrite " else "rewrote " end) .. line)
-  end
+  tell_rewrites(ctx, Rewrite.told(file, fixed.made))
   return if checking then made else fixed.checked end, ""
 end
 
@@ -2235,10 +2240,7 @@ local function make_rewrites(ctx: Fix)
   local made = FixRewrites.make(root, assert(ctx.standing).own, names, checking, function(text: string, file: string): string?
     return Format.format(text, file).text
   end)
-  for _, line in ipairs(made.told) do
-    voice.say((if checking then "would rewrite " else "rewrote " end) .. line)
-  end
-  if checking then ctx.mendable = (ctx.mendable or 0) + #made.told end
+  tell_rewrites(ctx, made.told)
   for _, line in ipairs(made.notes) do
     voice.say(line)
   end
@@ -2853,8 +2855,7 @@ local function report(ctx: Fix): integer
     end
     local mendable = ctx.mendable or 0
     if mendable > 0 then
-      said[#said + 1] = "`cosmic fix <paths>` makes the " .. (if mendable == 1 then "rewrite" else plural.count(mendable, "rewrite") end) ..
-        " told above"
+      said[#said + 1] = "`cosmic fix <paths>` mends errors here, with " .. plural.count(mendable, "edit")
     end
     if #unlaid > 0 then
       said[#said + 1] = plural.count(#unlaid, "Teal file") .. (if #unlaid == 1 then " is" else " are" end) ..
