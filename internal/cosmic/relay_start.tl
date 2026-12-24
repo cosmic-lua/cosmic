@@ -159,11 +159,8 @@ local SECRET_LEAST <const>, SECRET_MOST <const> = 16, 8192
 
 --- The secrets of `merged`'s `credential` grants, read from this process's
 --- environment, each variable's with one new placeholder of the same
---- length. Nil and why where a variable is not set, holds what no header
+--- length: one for each grant, in its order. Nil and why where a variable is not set, holds what no header
 --- carries, or is given to the program by another field too.
---- @param merged rules.Policy The merged policy
---- @return {Config.Credential}|nil One for each grant, in its order
---- @return string Why the start cannot go on, "" otherwise
 function relay.credentials(merged: rules.Policy): {Config.Credential}?, string
   local out: mut {Config.Credential} = {}
   local placeholders: mut {string: string} = {}
@@ -209,8 +206,6 @@ end
 --- The PEM of the certificates this process trusts: the roots
 --- [`cosmic.http`] takes with no `roots` named, and those `$SSL_CERT_FILE`
 --- names. Nil and why where they cannot be read.
---- @return string|nil The PEM
---- @return string Why there is none, "" otherwise
 function relay.trust(): string?, string
   local roots, why = Trust.default_roots("credential")
   if roots == nil then return nil, why end

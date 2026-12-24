@@ -210,8 +210,9 @@ local function serve(config: Config.Config, exchange: Exchange?): integer
 end
 
 --- Reads the config and serves the relay. The sealed database's main.
+--- `exchange` makes a request that carries a secret; it is nil for a
+--- relay that has none.
 --- @param _args {string} The command line, which carries nothing
---- @param exchange function|nil What makes a request that carries a secret; nil for a relay that has none
 --- @return integer The exit status
 local function main(_args: {string}, exchange?: Exchange): integer
   -- The core has opened the database this runs on, which its starter now

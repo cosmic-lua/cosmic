@@ -199,12 +199,7 @@ function child_policy_database_fixture.seal(tmp: string, path: string): {string}
 end
 
 --- A program of a test's own, sealed as `client.db` in `tmp` with the modules it requires, for this program's core to
---- run. Its text is Lua, which the test worker's hooks for declared types leave as it is.
---- @param tmp the test's directory
---- @param name the program's module name
---- @param source its Lua, which returns the program's main
---- @param requires the modules of the binary it requires
---- @return the database's path
+--- run; its path. `source` is Lua and returns the program's main, which the test worker's hooks for declared types leave as it is.
 function child_policy_database_fixture.seal_client(tmp: string, name: string, source: string, requires: {string}): string
   local path = tmp .. "/client.db"
   assert(Store.seal(Store.closure(requires), path, { unchecked_bytecode = true, extra = { name = name,
