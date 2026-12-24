@@ -1,0 +1,9 @@
+version v2022-01-17
+url https://github.com/yaml/yaml-test-suite/archive/refs/tags/v2022-01-17.tar.gz
+sha256 a7c9713f1a145537f5d688f90850063bec48011720010150cb0ee5ed39a5b796
+strip yaml-test-suite-2022-01-17/
+keep License
+keep src/*.yaml
+kind test
+license MIT
+notice License

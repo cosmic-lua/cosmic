@@ -1744,10 +1744,15 @@ local record Sqlite
   CONSTRAINT_FOREIGNKEY: integer
   --- An `extended_code`: a `NOT NULL` column was given NULL.
   CONSTRAINT_NOTNULL: integer
-  --- An `extended_code`: a row has the primary key already.
+  --- An `extended_code`: a row has the primary key already. A
+  --- duplicate row fails with this code or with
+  --- [`Sqlite.CONSTRAINT_UNIQUE`], so a program that asks for a
+  --- duplicate asks for both.
   CONSTRAINT_PRIMARYKEY: integer
   --- An `extended_code`: a row has the values of a `UNIQUE`
-  --- column or index already.
+  --- column or index already. A duplicate row fails with this code or
+  --- with [`Sqlite.CONSTRAINT_PRIMARYKEY`], so a program that asks for a
+  --- duplicate asks for both.
   CONSTRAINT_UNIQUE: integer
 
   --- One parameter value, as a statement's `values` list holds it. An
