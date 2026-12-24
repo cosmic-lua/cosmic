@@ -1112,6 +1112,10 @@ function Pipeline.edits(result: Driver.Outcome): {Rewrite.Edit}
     end
   end
   local out: mut {Rewrite.Edit} = {}
+  for _, p in ipairs(result.scope_errors) do
+    local r = p.rewrite
+    if r ~= nil then out[#out + 1] = Rewrite.edit(p.code, p.y, p.x, p.offset, p.length, r) end
+  end
   for _, p in ipairs(result.bodies) do
     local r = p.rewrite
     local codes = held[p.y]

@@ -92,6 +92,20 @@ local function test_each_syntax_error_of_a_file_is_told_once(tmp: string)
   end
 end
 
+--- A module's name that nothing declares gets its `require`; one the file requires under another name is written so.
+local function test_a_missing_require_is_added_and_a_modules_other_name_is_written(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/adds.tl", "--- Prints a number.\n\nprint(Json.encode(1))\n"))
+  assert(Fs.write(root .. "/other.tl", "local J = require(\"cosmic.json\")\n\nprint(J.encode(1), Json.encode(2))\n"))
+  local out = fix(root, { "adds.tl", "other.tl" })
+  assert(out:find("fix: rewrote other.tl:3:20: unknown_variable: `Json` -> `J`", 1, true), out)
+  assert(out:find("unknown_variable: `local Json = require(\"cosmic.json\")` written", 1, true), out)
+  local adds, other = assert(Fs.read(root .. "/adds.tl")), assert(Fs.read(root .. "/other.tl"))
+  assert(adds == "--- Prints a number.\n\nlocal Json = require(\"cosmic.json\")\n\nprint(Json.encode(1))\n", adds)
+  assert(other == "local J = require(\"cosmic.json\")\n\nprint(J.encode(1), J.encode(2))\n", other)
+end
+
 --- The run tells each rewrite and writes it; a finding a marker holds is left. `cosmic check` writes nothing.
 local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   local root = tmp .. "/project"
