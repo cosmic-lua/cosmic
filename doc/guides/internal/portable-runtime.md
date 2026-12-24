@@ -4,7 +4,7 @@
 
 Cosmic ships one file that starts on every supported host. An ordinary release
 artifact contains a POSIX shell launcher, three release cores stored zstd
-compressed, the decoder stub that restores each, a manifest, a SQLite database,
+compressed, the decoder stub that restores each, a core for wasm, a manifest, a SQLite database,
 a digest and a fixed trailer. A checked artifact adds one configuration-2 core for its
 build host, stored raw. This guide follows those bytes from
 the build graph to a running program. [The design](../../design.md) defines the
@@ -28,13 +28,16 @@ artifact. SQLite reads only the validated database range.
 the same C sources for `x86_64-linux-musl`, `aarch64-linux-musl`, and
 `aarch64-macos`, and a small static decoder stub for each of them
 (`core/<target>/cosmic-unzstd`, from [`core/unzstd.c`]) at the architecture's
-baseline CPU. It also writes `targets.tsv` in the build directory. Each record gives a stable
+baseline CPU. It builds the core for wasm too ([`internal/build/wasm.zig`]), which
+no launcher starts and so has no stub: `cosmic build --arch wasi-wasm32` writes
+a program from it. It also writes `targets.tsv` in the build directory, and
+`cores.tsv`, the same records and the one for wasm. Each record gives a stable
 numeric identity, configuration, target name, and `uname` pair.
 
 The generated records are the authority shared by Zig, the artifact writer,
 the launcher, and tests. A release build requires all three release records.
 The `sanitized` step adds one configuration-2 core for the build host. That
-checked core is a test artifact, not a fourth shipped target.
+checked core is a test artifact, not a shipped target.
 
 The `boot` step runs the new host core in bridge mode. It loads the bridge,
 [`core/bridge.lua`], and the vendored Teal compiler from the staged tree, then calls
@@ -87,7 +90,7 @@ from one runtime context from standing in another.
 
 ## write the portable layout
 
-[`internal.build.artifact`](../../../internal/build/artifact.tl) parses `targets.tsv`, reads each raw
+[`internal.build.artifact`](../../../internal/build/artifact.tl) parses `cores.tsv`, reads each raw
 core, and renders launcher arms with
 [`internal.build.launcher`](../../../internal/build/launcher.tl). A release writes each core as one
 zstd frame ([`Compress.encode`]) beside the decoder stub built for its target. It
@@ -116,7 +119,7 @@ The regions appear in this order; their sizes are not to scale:
 Manifest and trailer offsets are relative to the whole file. Integer range
 checks happen before addition. Stored ranges cannot overlap. Identities (target,
 configuration and kind) must be unique, and a compressed core needs a stub of
-its target. Artifacts of versions 1 and 2, written by releases before this
+its target, but for the one for wasm. Artifacts of versions 1 and 2, written by releases before this
 format, are refused by name: `artifact format version 2; this release reads version 3`.
 The database must begin with the SQLite header.
 [`core/portable.c`](../../../core/portable.c) checks these rules again before the
@@ -617,6 +620,7 @@ manifest: names the running core
 [`core/unzstd.c`]: ../../../core/unzstd.c
 [`embed.tree`]: ../../../internal/build/embed.tl
 [`internal.build.artifact.trusted_prefix`]: ../../../internal/build/artifact.tl
+[`internal/build/wasm.zig`]: ../../../internal/build/wasm.zig
 [`Proc.executable()`]: ../../../cosmic/proc.tl
 [`Proc.relaunch`]: ../../../cosmic/proc.tl
 [`reboot.every_core_into`]: ../../../internal/build/reboot.tl

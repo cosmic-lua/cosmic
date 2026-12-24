@@ -1,12 +1,12 @@
 //! The C build: the core executable for each target, from the patched
 //! vendor trees bin/zig writes first (internal/build/patch.tl).
 //!
-//!     bin/zig build cores     the core for all three targets
+//!     bin/zig build cores     the core for all three systems and for wasm
 //!     bin/zig build boot      the host's release core, then the boot bridge
 //!     bin/zig build boot -Dboot-cores=all
 //!                             every release core, then the boot bridge
 //!
-//!     bin/zig build wasm      the core for wasm32-wasi, core/wasm32-wasi/cosmic-core.wasm
+//!     bin/zig build wasm      the core for wasm32-wasi alone, core/wasm32-wasi/cosmic-core
 //!
 //! Everything lands in the install prefix bin/zig hands it: the build
 //! directory internal/build/paths.tl names. Run it through [`bin/zig`], which pins the
@@ -526,6 +526,11 @@ pub fn build(b: *std.Build) void {
     }
     const generated = b.addWriteFiles();
     const target_records = generated.add("targets.tsv", records);
+    // Every core an artifact carries: those, and the one for wasm, which no
+    // launcher starts.
+    const core_records_text = b.fmt("{s}{s}", .{ records, targetRecord(b, wasm.target, release_configuration, wasm.target.name) });
+    const core_records = generated.add("cores.tsv", core_records_text);
+    cores.dependOn(&b.addInstallFile(core_records, "cores.tsv").step);
     const install_target_records = b.addInstallFile(target_records, "targets.tsv");
     cores.dependOn(&install_target_records.step);
 
@@ -658,12 +663,14 @@ pub fn build(b: *std.Build) void {
     });
     const sources: Sources = .{ .own = own, .vendored = vendor_sources };
 
-    // The core for wasm, apart from `cores`: no portable program carries it.
+    // Apart from the loop over `targets` below: it has no launcher, decode
+    // stub or fixtures.
     const wasm_core = b.addInstallFile(
         wasmCore(b, sources, trees).getEmittedBin(),
-        b.fmt("core/{s}/cosmic-core.wasm", .{wasm.target.name}),
+        b.fmt("core/{s}/cosmic-core", .{wasm.target.name}),
     );
     b.step("wasm", "build the core for wasm32-wasi").dependOn(&wasm_core.step);
+    cores.dependOn(&wasm_core.step);
 
     const host_name = hostName(b);
     // Every target's release vendor libraries, as a prerelease publishes them
@@ -732,7 +739,7 @@ pub fn build(b: *std.Build) void {
             // `zig build`, so they cannot race; the second depends on the
             // first and so runs after it.
             const all = boot_cores == .all;
-            const bridge = bootBridge(b, exe, target_records, seed, t.name, "--stage", all);
+            const bridge = bootBridge(b, exe, core_records, seed, t.name, "--stage", all);
             bridge.step.dependOn(vendored);
             host_stage = &bridge.step;
             // The assembly reads every raw core and the carried database
@@ -742,17 +749,17 @@ pub fn build(b: *std.Build) void {
             // alone, which is all it waits for: it puts a placeholder
             // where each other core goes ([`internal/build/boot.tl`]), and the
             // other cores are not built.
-            const assembly = bootBridge(b, exe, target_records, seed, t.name, "--assemble", all);
+            const assembly = bootBridge(b, exe, core_records, seed, t.name, "--assemble", all);
             assembly.step.dependOn(&bridge.step);
             assembly.step.dependOn(if (all) cores else &out.step);
             boot.dependOn(&assembly.step);
         }
     }
 
-    // A fourth core, checked for undefined behavior: same sources, built
+    // One more core, checked for undefined behavior: same sources, built
     // for the host's shipped target only, and installed beside the release
     // cores. Its portable artifact still carries an entry for each of the
-    // three required release targets, plus this host's configuration-2 entry
+    // three required release targets and wasm, plus this host's configuration-2 entry
     // selected by its private launcher.
     //
     // It is built for the shipped triple, static musl on Linux and
@@ -814,7 +821,7 @@ pub fn build(b: *std.Build) void {
     const checked_name = b.fmt("sanitized-{s}", .{checked_target.name});
     const checked_records = generated.add("sanitized-targets.tsv", b.fmt(
         "{s}{s}",
-        .{ records, targetRecord(b, checked_target, sanitized_configuration, checked_name) },
+        .{ core_records_text, targetRecord(b, checked_target, sanitized_configuration, checked_name) },
     ));
     const checked_records_install = b.addInstallFile(
         checked_records,
@@ -832,7 +839,7 @@ pub fn build(b: *std.Build) void {
     if (boot_cores == .host) checked_boot.addArg("--host-only");
     checked_boot.addArg("--assemble");
     checked_boot.addArg(checked_target.name);
-    checked_boot.addFileArg2(target_records, .{});
+    checked_boot.addFileArg2(core_records, .{});
     checked_boot.addDirectoryArg2(
         .{ .relative = .{ .base = .install_prefix, .sub_path = "" } },
         .{ .make_absolute = true },
@@ -986,7 +993,7 @@ fn seedCompiler(b: *std.Build) std.Build.LazyPath {
 /// A run of the host core's `--boot` bridge in `mode`, `--stage` or
 /// `--assemble` ([`internal/build/boot.tl`]), over the release targets alone, the
 /// cores of all of them where `all`, else the host's.
-fn bootBridge(b: *std.Build, exe: *std.Build.Step.Compile, target_records: std.Build.LazyPath, seed: std.Build.LazyPath, host: []const u8, mode: []const u8, all: bool) *std.Build.Step.Run {
+fn bootBridge(b: *std.Build, exe: *std.Build.Step.Compile, core_records: std.Build.LazyPath, seed: std.Build.LazyPath, host: []const u8, mode: []const u8, all: bool) *std.Build.Step.Run {
     const run = b.addRunArtifact(exe);
     run.addArg("--boot");
     run.addDirectoryArg2(b.path("."), .{});
@@ -996,7 +1003,7 @@ fn bootBridge(b: *std.Build, exe: *std.Build.Step.Compile, target_records: std.B
     if (!all) run.addArg("--host-only");
     run.addArg(mode);
     run.addArg(host);
-    run.addFileArg2(target_records, .{});
+    run.addFileArg2(core_records, .{});
     run.addDirectoryArg2(
         .{ .relative = .{ .base = .install_prefix, .sub_path = "" } },
         .{ .make_absolute = true },
@@ -1613,7 +1620,7 @@ fn wasmCore(b: *std.Build, sources: Sources, trees: []const u8) *std.Build.Step.
     for (core_sources) |name| {
         if (wasm.keeps(name)) paths.append(b.allocator, b.fmt("core/{s}", .{name})) catch @panic("OOM");
     }
-    paths.appendSlice(b.allocator, &.{ "core/testing.c", "core/coverage_map_empty.c", "core/wasm/entry.c", "core/wasm/system.c" }) catch @panic("OOM");
+    paths.appendSlice(b.allocator, &.{ "core/testing.c", "core/coverage_map_empty.c", "core/wasm/entry.c", "core/wasm/memory.c", "core/wasm/system.c" }) catch @panic("OOM");
     sources.own.add(mod, paths.items, &own_c);
     mod.addAssemblyFile(b.path("core/wasm/longjmp.s"));
     identify(b, mod, wasm.target, configuration);

@@ -285,6 +285,14 @@ static bool decode_host (int fd, struct cosmic_portable *out,
   return true;
 }
 
+/* Whether a launcher starts the core of `entry`: it is one of a target the
+ * release mask names, and not the core for wasm. */
+static bool launched (const struct cosmic_portable_entry *entry) {
+  return entry->target_id < 64 &&
+         (COSMIC_PORTABLE_REQUIRED_TARGET_MASK &
+          (UINT64_C(1) << entry->target_id)) != 0;
+}
+
 static bool decode_portable (int fd, struct cosmic_portable *out,
                              const char **error) {
   struct cosmic_portable decoded;
@@ -309,8 +317,9 @@ static bool decode_portable (int fd, struct cosmic_portable *out,
           other->offset < entry->offset + entry->stored_length)
         return reject(out, error, "manifest core ranges overlap");
     }
+    /* A core the launcher starts, which decodes it with its stub. */
     if (entry->kind == COSMIC_PORTABLE_KIND_CORE &&
-        entry->codec != COSMIC_PORTABLE_CODEC_RAW) {
+        entry->codec != COSMIC_PORTABLE_CODEC_RAW && launched(entry)) {
       bool stubbed = false;
       for (uint32_t j = 0; j < decoded.entry_count; j++) {
         const struct cosmic_portable_entry *other = &decoded.entries[j];
@@ -395,9 +404,7 @@ bool cosmic_portable_decode (int fd, uint32_t target_id,
     if (entry->kind != COSMIC_PORTABLE_KIND_CORE) continue;
     if (entry->configuration_id ==
             COSMIC_PORTABLE_RELEASE_CONFIGURATION_ID &&
-        entry->target_id < 64 &&
-        (COSMIC_PORTABLE_REQUIRED_TARGET_MASK &
-         (UINT64_C(1) << entry->target_id)) != 0)
+        launched(entry))
       required_seen |= UINT64_C(1) << entry->target_id;
     if (entry->target_id == target_id &&
         entry->configuration_id == configuration_id)

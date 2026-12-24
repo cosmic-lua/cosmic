@@ -24,11 +24,12 @@ local String = require("cosmic.string")
 
 --- Every tree build.zig compiles C from: the core's own, the vendored
 --- libraries' and the patches it applies to them, and build.zig and
---- internal/build/vendor_libs.zig, which name them and pass the compiler's definitions.
+--- internal/build/vendor_libs.zig and wasm.zig, which name them and pass the compiler's definitions.
 Test.policy{
   grants = {
     { path = "build.zig", letters = "r" },
     { path = "internal/build/vendor_libs.zig", letters = "r" },
+    { path = "internal/build/wasm.zig", letters = "r" },
     { path = "core/", letters = "r" },
     { path = "patch/", letters = "r" },
     { path = "vendor/aws-lc/", letters = "r" },
@@ -161,6 +162,7 @@ local function sites(): {string:{string}}
   end
   scan("build.zig")
   scan("internal/build/vendor_libs.zig")
+  scan("internal/build/wasm.zig")
   return found
 end
 

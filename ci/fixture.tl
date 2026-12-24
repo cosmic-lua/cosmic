@@ -36,6 +36,8 @@ local record Fixture
     configuration: integer
     kind: string
     name: string
+    --- Whether a launcher starts its core: every one but the core for wasm.
+    launched: boolean
   end
 
   record Capture
@@ -569,6 +571,7 @@ function Fixture.targets(path: string): {Fixture.Target}
       configuration = configuration,
       kind = kind,
       name = name,
+      launched = uname_os ~= "wasi",
     }
   end
   assert(#targets > 0, "generated targets are empty")

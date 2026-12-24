@@ -1504,11 +1504,7 @@ local function boot(p: PlatformContext, checked_core: boolean): integer
   -- Left where a signal or a failure ends the build, whose cache ci/run-local then starts again.
   if seed then assert(Fs.write(unfinished, "")) end
   local words: mut {string} = { root .. "/bin/zig", "build", "cores", "boot" }
-  if checked_core then
-    words[#words + 1] = "sanitized"
-    -- The core for wasm has no suite of its own to build it before: one leg shows that it compiles.
-    if p.target == "x86_64-linux-musl" then words[#words + 1] = "wasm" end
-  end
+  if checked_core then words[#words + 1] = "sanitized" end
   words[#words + 1] = "-Dboot-cores=all"
   local s = checked(c, "core build and boot", words, 0,
     nil, environment({ COSMIC_BOOT_WHOLE = "1" }))
