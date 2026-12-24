@@ -175,7 +175,7 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
     "internal.build.test_report", "internal.build.schema", "internal.build.importer", "internal.build.syntax_analyzer", "cosmic.removed",
     "cosmic.sqlite", "cosmic.sys", "internal.build.test", "internal.build.test_state" }
   -- Each module's bytecode names what it requires, as a require by
-  -- value leaves the name among its constants ([`test_key.value_imports`]).
+  -- value leaves the name among its constants ([`test_key.type_only_imports`]).
   local named_in: mut {string:string} = {}
   for _, row in ipairs(imports) do
     named_in[support.nth(row, 1)] = (named_in[support.nth(row, 1)] or "") .. " " .. support.nth(row, 2)

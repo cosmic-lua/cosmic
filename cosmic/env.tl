@@ -76,8 +76,6 @@ local record Env
     "COSMIC_TEST_HARNESS_SALT"
     --- The module a held run was handed.
     "COSMIC_TEST_HELD"
-    --- For a test of the runner alone: stands in for an edit to a checked run's hooks.
-    "COSMIC_TEST_HOOKS_SALT"
     --- How the run that started this one keyed the program it runs, so this run need not read it again.
     "COSMIC_TEST_LAUNCHER"
     --- The CI leg's name.

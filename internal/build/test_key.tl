@@ -470,14 +470,6 @@ local function closure_of(roots: {string}, own: {string},
   return names
 end
 
---- A row of `imports`: `path` requires `requires`. `erased` where Teal
---- erased the require, so the edge is by type alone.
-local record Edge
-  path: string
-  requires: string
-  erased: boolean
-end
-
 --- The bytecode of each module and main of `db` that has any, as it was
 --- dumped, by path.
 local function module_code(db: Sqlite.Handle): {string:string}?, string
@@ -495,63 +487,21 @@ end
 --- bytecode is `bytes`: the name is nowhere in it. `bytes` is nil for an
 --- importer that is no module or main, or has no bytecode, and none of
 --- its requires is erased. Every reader of an edge asks here
---- ([`import_edges`], [`test_key.harness`]), so they cannot drift apart.
+--- ([`test_key.type_only_imports`], [`test_key.harness`]), so they cannot drift apart.
 local function erased(bytes: string?, wanted: string): boolean
   return bytes ~= nil and bytes:find(wanted, 1, true) == nil
 end
 
---- The `imports` rows of `db`, in the table's order, each with whether
---- Teal erased its require: the importer is a module or main whose
---- bytecode (`code`, [`module_code`]) holds no occurrence of the required
---- name. [`value_edges`] keeps the rows not erased and
---- [`test_key.type_only_imports`] the erased ones, so the two cannot
---- drift apart.
-local function import_edges(db: Sqlite.Handle, code: {string:string}): {Edge}?, string
-  local rows, rows_trouble = db:rows("SELECT path, requires FROM imports")
-  if rows == nil then return nil, tostring(rows_trouble) end
-  local edges: mut {Edge} = {}
-  for index, row in ipairs(rows) do
-    local bytes = code[row:text(1)]
-    edges[index] = { path = row:text(1), requires = row:text(2),
-      erased = erased(bytes, row:text(2)) }
-  end
-  return edges, ""
-end
-
---- The `imports` rows of `db` a module makes by value, by importer, given
---- its modules' bytecode (`code`, [`module_code`]): an edge is kept unless
---- the importer's bytecode lacks the name it requires as a string
---- constant. Teal erases a `local type` require,
+--- The `imports` rows of `db` a module makes by type alone, as sets by
+--- importer: an edge is one unless the importer's bytecode holds the name
+--- it requires as a string constant. Teal erases a `local type` require,
 --- and what the imported type does at run time -- an `is` against a
 --- record's `where`, an enum's test -- is compiled into the importer's
 --- bytecode, which the harness's digests hold. Any other spelling of a
 --- require (`require"x"`, one split across lines, one inside a
 --- function) leaves the name in the bytecode, and so does a name that
 --- is only a string there: the test errs toward following an edge.
-local function value_edges(db: Sqlite.Handle, code: {string:string}): {string:{string}}?, string
-  local edges, trouble = import_edges(db, code)
-  if edges == nil then return nil, trouble end
-  local out: mut {string:mut {string}} = {}
-  for _, edge in ipairs(edges) do
-    if not edge.erased then
-      local list = out[edge.path] or {}
-      out[edge.path] = list
-      table.insert(list, edge.requires)
-    end
-  end
-  return out, ""
-end
-
---- [`value_edges`] of `db`, over its own modules' bytecode.
-function test_key.value_imports(db: Sqlite.Handle): {string:{string}}?, string
-  local code, trouble = module_code(db)
-  if code == nil then return nil, trouble end
-  return value_edges(db, code)
-end
-
---- The `imports` rows of `db` a module makes by type alone, as sets by
---- importer: the complement of [`test_key.value_imports`], and no other
---- rows. A test's closure leaves these edges out
+--- A test's closure leaves these edges out
 --- ([`internal.build.test_inputs`]'s `closure`): an importer that requires a
 --- module only to name its types runs without loading it, so an edit to
 --- it that leaves the importer's bytecode as it was moves no key, and a
@@ -559,14 +509,15 @@ end
 function test_key.type_only_imports(db: Sqlite.Handle): {string:{string:boolean}}?, string
   local code, code_trouble = module_code(db)
   if code == nil then return nil, code_trouble end
-  local edges, trouble = import_edges(db, code)
-  if edges == nil then return nil, trouble end
+  local rows, trouble = db:rows("SELECT path, requires FROM imports")
+  if rows == nil then return nil, tostring(trouble) end
   local out: mut {string:mut {string:boolean}} = {}
-  for _, edge in ipairs(edges) do
-    if edge.erased then
-      local set = out[edge.path] or {}
-      out[edge.path] = set
-      set[edge.requires] = true
+  for _, row in ipairs(rows) do
+    local path, requires = row:text(1), row:text(2)
+    if erased(code[path], requires) then
+      local set = out[path] or {}
+      out[path] = set
+      set[requires] = true
     end
   end
   return out, ""
@@ -642,8 +593,8 @@ local function projection_edges(path: string): Edges?, string
 end
 
 --- The names `key_roots` and `key_own` hold ([`closure_of`]), over the
---- requires each module makes by value (`by_value`, which returns them as
---- [`test_key.value_imports`] does).
+--- requires each module makes by value (`by_value`: every one but those of
+--- [`test_key.type_only_imports`]).
 local function key_code(by_value: function(string): {string}): {string}
   return closure_of(key_roots, key_own, by_value)
 end
@@ -3306,16 +3257,8 @@ function test_key.begin(rec: Recording, from: Begin)
   rec.carried = from.harness.carried
   if rec.checks then
     -- The hooks and the judge of a checked run are the code of internal.build.test_worker, which the harness's digest
-    -- holds already; its own digest stands in the checked part too, which a project's run varies
-    -- (COSMIC_TEST_HOOKS_SALT) without a binary of its own.
-    local hooks = assert(from.harness.modules["internal.build.test_worker"], "the harness names no digest of internal.build.test_worker")
-    -- A run in a tree of a project stands in for an edit to the hooks, as COSMIC_TEST_COMPILER_SALT does for a
-    -- compiler (internal/build/sandboxed_verdicts_test.tl).
-    local hooks_salt = Env.read("COSMIC_TEST_HOOKS_SALT")
-    if not from.own_tree and hooks_salt ~= nil and hooks_salt ~= "" then
-      hooks = hex_sha256(hooks .. "\0" .. hooks_salt)
-    end
-    rec.checks_part = GrammarMode.checks_format .. "\0" .. hooks
+    -- holds.
+    rec.checks_part = GrammarMode.checks_format
   end
   local store_salt = Env.read("COSMIC_TEST_STORE_SALT")
   if not from.own_tree and store_salt ~= nil and store_salt ~= "" then
