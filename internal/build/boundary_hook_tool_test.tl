@@ -1,5 +1,5 @@
 --- `cosmic test --check-types` end to end for the declared parameters and return values of a function: a project's source
---- is read, checked and written by the new checker, each function with typed parameters begins with a check of them and
+--- is read, checked and written by the checker, each function with typed parameters begins with a check of them and
 --- each `return` of a declared list checks its values ([`lang.boundary_checks`]), and the tool's worker runs the tests with the hook that records a value of another kind
 --- ([`internal.build.test_worker`]'s `install_checks`). A violation is reported at the line of the caller in the summary and in the working
 --- database's `type_violations`, as kind "parameter" (a value returned, at the `return`, as kind "return", and a field
@@ -170,7 +170,7 @@ local function project(tmp: string): string
 end
 
 --- Runs `cosmic test` with `words` in `root`, unsandboxed (a sandbox nested in this test's own may be refused where the
---- host nests only two deep), compiling with the new checker, and returns what it said.
+--- host nests only two deep), compiling with the checker, and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
   local ran = nested_test_fixture.run_in(root, tmp, words)
   return ran.result, ran.text

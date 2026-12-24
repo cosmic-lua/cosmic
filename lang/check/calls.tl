@@ -16,6 +16,7 @@ local ValueLists = require("lang.check.values")
 local TableLiterals = require("lang.check.table_literals")
 local Tests = require("lang.check.tests")
 local Functions = require("lang.check.functions")
+local Returned = require("lang.check.returned")
 local Places = require("lang.check.places")
 local GenericCalls = require("lang.check.generic_calls")
 local Operands = require("lang.check.operands")
@@ -50,7 +51,7 @@ local function_body = Functions.function_body
 local function_type = Functions.function_type
 local holds_boolean = Refusals.holds_boolean
 local members_index = Lookup.members_index
-local names_invalid = Refusals.names_invalid
+local names_invalid = Context.names_invalid
 local overload_line = GenericCalls.overload_line
 local put_in = Lookup.put_in
 local refused = Refusals.refused
@@ -382,8 +383,9 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
       end
     end
     if missing ~= nil and later_omittable and missing.type.tag == "union" and missing.type.nilable then
-      declare = "declare parameter " .. tostring(n + 1) .. " `name?: " .. show(ctx, ctx.store:non_nil(missing.type)) ..
-        "`: `name: " .. show(ctx, missing.type) .. "` takes nil but must be passed"
+      declare = "write the `?` of parameter " .. tostring(n + 1) .. " after its name (`?: " ..
+        show(ctx, ctx.store:non_nil(missing.type)) .. "`), not after its type (`: " .. show(ctx, missing.type) ..
+        "`), which takes nil but must be passed"
     end
     report(ctx, "arity", node, callee .. " takes " .. (if required < np then tostring(required) .. " to " .. plural(np, "argument") else
       plural(required, "argument") end) .. ", but " .. tostring(n) .. " " .. (if n == 1 then "is" else "are" end) .. " given",
@@ -729,7 +731,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
       end
     else
       local named: string? = nil
-      local original = declared ~= nil and parameter_at(declared, off, i) or nil -- checked: and_ternary
+      local original = if declared ~= nil then parameter_at(declared, off, i) else nil end
       if original ~= nil and declared ~= nil and names_invalid(want) then
         named = Calls.shown(ctx, declared, original)
       end
@@ -764,6 +766,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
       end
     end
   end
+  if Returned.unlisted(ctx, node, f) then return unknown_lists(ctx) end
   return opened or f.rets
 end
 
@@ -785,8 +788,8 @@ function Calls.hooks(ctx: Ctx): Generics.Hooks
     end,
     array_part = function(n: Named): Type?
       local index = members_index(ctx, n.decl, false)
-      local part = index ~= nil and index.array or nil -- checked: and_ternary
-      return part ~= nil and put_in(ctx, n, part) or nil -- checked: and_ternary
+      local part = if index ~= nil then index.array else nil end
+      return if part ~= nil then put_in(ctx, n, part) else nil end
     end,
     array_part_mut = function(n: Named): boolean
       local index = members_index(ctx, n.decl, false)
@@ -907,7 +910,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         local sub = Generics.new(store, given_fn, Calls.hooks(ctx))
         for k, p in ipairs(given_fn.params) do
           local passed = seen.params[k]
-          if passed ~= nil and not Calls.mentions_invalid(passed.type) then
+          if passed ~= nil and not names_invalid(passed.type) then
             Generics.match(sub, p.type, passed.type, "into", k)
           end
         end
@@ -1208,14 +1211,6 @@ function Calls.holes(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, solved: In
       "a type parameter in each (`{T} | {U}`) says no more of an argument than that it is one of them",
     "give the parameter one shape, or one type parameter for the whole union (`x: T`)",
     { Types.display(c, ctx.binders, ctx.fn_names) })
-end
-
-function Calls.mentions_invalid(t: Type): boolean
-  if t.tag == "invalid" then return true end
-  for _, part in ipairs(Types.parts(t)) do
-    if Calls.mentions_invalid(part) then return true end
-  end
-  return false
 end
 
 --- The first value the function `c` returns, which is the value of a call of it: that of its one list, or of the one list
@@ -1557,7 +1552,7 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
             local wanted = ""
             if want ~= nil then
               local original = parameter_at(declared, off, i)
-              wanted = quoted(Calls.shown(ctx, declared, original ~= nil and original or want)) -- checked: and_ternary
+              wanted = quoted(Calls.shown(ctx, declared, if original ~= nil then original else want end))
             end
             if t ~= nil and (want == nil or not accepts(ctx, t, want)) then
               failure = "argument " .. tostring(i) .. " is " .. tq(ctx, t) .. (if want ~= nil then ", where " .. wanted ..
@@ -1795,7 +1790,7 @@ function Calls.library_value(ctx: Ctx, e: Ast.Node): string?
       if object.text == "table" and name == "unpack" then
         return UNPACK
       end
-      return object.text == "string" and name or nil -- checked: and_ternary
+      return if object.text == "string" then name else nil end
     end
     local held = ctx.vars[object_binding]
     local tables = ctx.program.globals["table"]
@@ -2041,8 +2036,8 @@ function Calls.library_call(ctx: Ctx, callee_node: Ast.Node, node: Ast.Node, arg
   end
   local off = if method then 1 else 0 end
   local literals: mut {integer: string} = {}
-  local receiver = recv_node ~= nil and peel(recv_node) or nil -- checked: and_ternary
-  local held = receiver ~= nil and Calls.literal_text(ctx, receiver) or nil -- checked: and_ternary
+  local receiver = if recv_node ~= nil then peel(recv_node) else nil end
+  local held = if receiver ~= nil then Calls.literal_text(ctx, receiver) else nil end
   if method and held ~= nil then
     literals[1] = held
   end
@@ -2056,7 +2051,7 @@ function Calls.library_call(ctx: Ctx, callee_node: Ast.Node, node: Ast.Node, arg
   local fourth = args[4 - off]
   if fourth ~= nil then
     local written = peel(fourth)
-    plain = (written.kind == "Boolean") and tostring(written.value) or "other" -- checked: and_ternary
+    plain = if written.kind == "Boolean" then tostring(written.value) else "other" end
   end
   return { fn = fn, literals = literals, plain = plain }
 end
@@ -2065,7 +2060,7 @@ end
 function Calls.literal_arguments(ctx: Ctx, call: Literals.Call, node: Ast.Node, args: {Ast.Exp}, recv_node: Ast.Node?)
   local off = if recv_node ~= nil then 1 else 0 end
   for _, found in ipairs(Literals.check(call)) do
-    local place = recv_node ~= nil and found.place == 1 and recv_node or args[found.place - off] or node -- checked: and_ternary
+    local place = if recv_node ~= nil and found.place == 1 then recv_node else args[found.place - off] or node end
     report(ctx, found.code, place, found.msg, found.fix)
   end
 end
@@ -2439,8 +2434,8 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
   end
   if library ~= nil then
     Calls.literal_arguments(ctx, library, node, args, recv_node)
-    local pattern = library.fn == "gsub" and library.literals[2] or nil -- checked: and_ternary
-    key = pattern ~= nil and Literals.key(pattern) or nil -- checked: and_ternary
+    local pattern = if library.fn == "gsub" then library.literals[2] else nil end
+    key = if pattern ~= nil then Literals.key(pattern) else nil end
     if #list == 1 and (first.tag == "fn") then
       refined = Calls.refine(ctx, library, first)
     else
@@ -2464,7 +2459,7 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
         return Calls.generic(ctx, node, callee, first, args, recv, recv_node, expected)
       end
       local strict = refined ~= nil and library ~= nil and library.fn == "format"
-      ctx.plain_calls[node.id] = true
+      ctx.plain_calls[node.id] = Context.untrusted(ctx)
       return apply_function(ctx, node, callee, refined or first, args, recv, recv_node, nil, nil, strict)
     end
     report(ctx, "not_callable", callee_node, quoted(callee) .. " is " .. tq(ctx, first) .. ", which is not a function",

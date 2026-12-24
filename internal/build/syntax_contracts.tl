@@ -51,7 +51,7 @@
 --
 -- TODO: judge the calls the checker could not type (a call has no callee in [`Checked.callees`] where its callee is `invalid`: a
 -- value an error already reported, a call through one; a `-- untyped: call` marker holds each at its line, and the
--- build's compile with the new checker ([`internal.build.pipeline`]) refuses a module with a call that has none), once the
+-- build's compile with the checker ([`internal.build.pipeline`]) refuses a module with a call that has none), once the
 -- `-- checked:` markers that leave them untyped are gone. Each of these calls follows from a marked `checked` finding, so
 -- the marker is bookkeeping of that one and no gap of its own: each later pull request that removes a `checked` finding
 -- removes the `untyped` marker on its line with it. The build's
@@ -1106,7 +1106,7 @@ local function is_quiet(run: Run, call: Ast.Node): boolean
   return entry ~= nil and entry.methods[name] == true
 end
 
---- The record each table of C bindings is, by declaration, to its module's name: the tables the new checker types from the
+--- The record each table of C bindings is, by declaration, to its module's name: the tables the checker types from the
 --- declarations of the modules the build derives from their headers ([`internal.build.gen_syscalls`]'s `targets`, which a project's
 --- binary carries) and from those the sources of the build declare a binding (`run.declared`,
 --- [`SyntaxContracts.declared_in`]).

@@ -504,7 +504,7 @@ local function read_pack(format: string): Literals.PackRead
               at(at_i) .. "), and Lua raises \"invalid next option for option 'X'\"",
             "follow `X` with an option of a size, such as `Xi4`")
         end
-        align = after ~= nil and after.size or 0 -- checked: and_ternary
+        align = if after ~= nil then after.size else 0 end
       end
       if s.bad == nil and align > 1 and not o.fixed_string then
         if align > s.max_align then
@@ -542,7 +542,7 @@ local function check(call: Literals.Call): {Literals.Finding}
       found[#found + 1] = finding("pattern_malformed", 2, "pattern", fn, trouble)
     elseif fn == "gsub" then
       local replacement = call.literals[3]
-      local bad = replacement ~= nil and read_replacement(replacement, #read.captures) or nil -- checked: and_ternary
+      local bad = if replacement ~= nil then read_replacement(replacement, #read.captures) else nil end
       if bad ~= nil then
         found[#found + 1] = finding("pattern_malformed", 3, "replacement", fn, bad)
       end

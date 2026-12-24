@@ -1,4 +1,4 @@
---- The programs the fork accepts and the new checker refuses, as questions of expressions: the pinned holes of
+--- The programs the fork accepts and the checker refuses, as questions of expressions: the pinned holes of
 --- internal/build/teal_test.tl, translated into the grammar. The comment of each test names the test of that file that
 --- pins the hole, and each program is refused with the code of the rule that closes it. A hole that is a relation
 --- question is [`lang.relation_refused_test`]'s, one of flow (a narrowing the fork loses at a join, a function that
@@ -177,7 +177,7 @@ end
 --- among its top-level declarations of a repeated name.)
 local function test_a_value_of_a_type_declared_in_a_body_reaches_nothing_outside_it()
   local body = "  local record R\n    x: integer\n  end\n  local r: R = { x = 1 }\n"
-  refused("local function make()\n" .. body .. "  return r\nend\nlocal _ = make()\n", "return_unexpected value_count")
+  refused("local function make()\n" .. body .. "  return r\nend\nlocal _ = make()\n", "return_unexpected")
   refused("local record Outer\n  inner: any\nend\nlocal function make(): Outer\n" .. body ..
       "  return { inner = r }\nend\nlocal _ = make()\n", "any_use")
   -- A body's type of the name of one outside is a shadowing, which the scopes refuse before the checker is asked.

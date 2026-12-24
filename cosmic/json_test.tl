@@ -719,6 +719,27 @@ local function test_strings_escape_at_every_offset()
   end
 end
 
+--- The writer copies eight and sixteen bytes a step, and a short string in one: a string of each length to 40 with
+--- one ASCII byte of any value in it, at a place that moves with the byte, is written as its bytes one by one are.
+local function test_a_byte_of_each_value_in_a_string_of_each_length()
+  local names: {string:string} = { ["\""] = "\\\"", ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n",
+    ["\r"] = "\\r", ["\t"] = "\\t" }
+  for length = 1, 40 do
+    for byte = 0, 127 do
+      local c = string.char(byte)
+      local want = names[c] or (if byte < 32 then ("\\u%04x"):format(byte) else c end)
+      local at = byte % length
+      local before, after = ("x"):rep(at), ("~"):rep(length - at - 1)
+      local text = '"' .. before .. want .. after .. '"'
+      assert(Json.encode(before .. c .. after) == text, text)
+      assert(encoded({ [before .. c .. after] = c }) == "{" .. text .. ':"' .. want .. '"}', text)
+    end
+    -- Escapes alone make a text six times as long as what it writes.
+    assert(Json.encode(("\1"):rep(length * 50)) == '"' .. ("\\u0001"):rep(length * 50) .. '"')
+    assert(Json.encode(("\u{1f600}"):rep(length * 50), { ascii = true }) == '"' .. ("\\ud83d\\ude00"):rep(length * 50) .. '"')
+  end
+end
+
 local function test_ascii_round_trips_through_decode()
   local value = { name = "Zo\xc3\xab \xe2\x82\xac \xf0\x9f\x98\x80", ["k\xc3\xa9y"] = { "\xc2\x80", "\xef\xbf\xbf" } } -- checked: literal_shape
   local text = encoded(value, { ascii = true })
@@ -741,13 +762,13 @@ local function test_sorted_is_byte_order()
   assert(encoded({ ["b"] = 1, ["a"] = 2, ["ab"] = 3, ["B"] = 4, ["\xc3\xa9"] = 5 }) ==
       '{"B":4,"a":2,"ab":3,"b":1,"\xc3\xa9":5}', "keys in byte order")
   -- An object of a few members and one of many are written by two paths, in the same order.
-  for _, size in ipairs({ 28, 29 }) do
+  for _, size in ipairs({ 1, 3, 28, 29, 60, 61, 173, 1000 }) do
     local object: mut {string: integer} = {}
     local names: mut {string} = {}
     for i = 1, size do
       -- Some names share their first eight bytes, or hold NUL bytes,
       -- which a compare by those bytes alone cannot order.
-      local name = if i % 4 == 0 then "a_shared_head_" .. tostring(size - i)
+      local name = if i % 4 == 0 then "a_shared_head_" .. ("="):rep(i % 7) .. tostring(size - i)
         elseif i % 4 == 1 then "a" .. string.rep("\0", i % 5) .. tostring(i)
         else string.rep("k", i % 3) .. tostring(size - i) end
       object[name] = i
@@ -880,7 +901,8 @@ local function test_an_encode_failure_says_where()
     "a key that is not a word is quoted")
   assert(encode_failure({ ['q"\1'] = print }) == 'json: cannot encode a function at pointer "/q\\"\\u0001"',
     "its quotes escaped and its unprintable bytes shown as ?")
-  assert(encode_failure({ x = { 1, nil, 3 } }) == -- checked: array_of_optional
+  local holed: {integer: integer} = { [1] = 1, [3] = 3 }
+  assert(encode_failure({ x = holed }) ==
       "json: cannot encode an array with a hole (index 2 is nil) at pointer \"/x\"", "a table's own failure names the table")
   assert(encode_failure({ x = { ["\xff"] = 1 } }) == "json: cannot encode a key that is not UTF-8 at pointer \"/x\"",
     "a bad key is the object's")

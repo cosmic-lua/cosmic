@@ -230,7 +230,7 @@ function Narrowing.index_read(ctx: Ctx, node: Ast.Index, object: Type): Type
     local names = key_names(node.key, k)
     if names == nil then
       local index = members_index(ctx, t.decl, t.value)
-      local array_part = index ~= nil and index.array or nil -- checked: and_ternary
+      local array_part = if index ~= nil then index.array else nil end
       if array_part ~= nil and below(ctx, k, store.integer) then
         return store:optional(put_in(ctx, t, array_part))
       end
@@ -391,7 +391,7 @@ function Narrowing.compare_edges(ctx: Ctx, f: Flow.State, node: Ast.Binary): Flo
   local l, r = peel(node.left), peel(node.right)
   local yes, no = f, f
   if (r.kind == "Nil") or (l.kind == "Nil") then
-    local p = place_of(ctx, f, (r.kind == "Nil") and l or r) -- checked: and_ternary
+    local p = place_of(ctx, f, if r.kind == "Nil" then l else r end)
     if p ~= nil then
       local cur = current(f, p)
       yes, no = Narrowing.when_true(f, p, Tests.nil_of(ctx, cur)), Narrowing.narrowed_flow(f, p, Tests.not_nil_of(ctx, cur))
@@ -478,8 +478,9 @@ end
 
 --- `f` where the call of `tie` returned one of the lists numbered in `kept`, of those numbered in `open` that it might have:
 --- the locals other than the tested `at` are what those lists give them, and the lists left out are noted, for the test of
---- another local after this one. A test no list can pass says nothing here.
-local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer, open: {integer}, kept: {integer}): Flow.State
+--- another local after this one, with the `line` of this one. A test no list can pass says nothing here.
+local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer, open: {integer}, kept: {integer},
+                          line: integer): Flow.State
   if #kept == 0 or #kept == #open then
     return f
   end
@@ -502,6 +503,8 @@ local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer
   end
   for _, n in ipairs(open) do
     if stays[n] ~= true then
+      local before = tie.ruled_out[n]
+      tie.ruled_out[n] = if before == nil or before == line then line else 0 end
       out = Flow.narrow(out, left_out(ctx, tie, n), ctx.store.boolean, ctx.store.integer)
     end
   end
@@ -551,7 +554,33 @@ function Narrowing.tie_edges(ctx: Ctx, f: Flow.State, e: Ast.Node, asked: Asked,
       end
     end
   end
-  return kept_lists(ctx, yes, tie, id, open, passed), kept_lists(ctx, no, tie, id, open, failed)
+  local line = Lexer.place(ctx.tokens, at.first).y
+  return kept_lists(ctx, yes, tie, id, open, passed, line), kept_lists(ctx, no, tie, id, open, failed, line)
+end
+
+--- The line of the test that showed the local `e` is not nil in the state `f`, by the lists it left the call that gave `e`
+--- its value: the last to leave out a list that gives `e` nil, where none is left. Nil where no one line did.
+function Narrowing.settled_at(ctx: Ctx, f: Flow.State, e: Ast.Node): integer?
+  local at = peel(e)
+  local id = if at.kind == "Name" then at.binding else nil end
+  local ties = if id ~= nil then ctx.ties[id] else nil end
+  if id == nil or ties == nil then return nil end
+  for _, tie in ipairs(ties) do
+    if Flow.fact(f, tie_key(ctx, tie, id)) == nil then continue end
+    local position = 0
+    for i, other in ipairs(tie.ids) do
+      if other == id then position = i end
+    end
+    local last = 0
+    for n, list in ipairs(tie.lists) do
+      if Operands.present(ctx, Writes.column(ctx, { list }, position)) then continue end
+      local line = if Flow.fact(f, left_out(ctx, tie, n)) ~= nil then tie.ruled_out[n] or 0 else 0 end
+      if line == 0 then return nil end
+      last = math.max(last, line)
+    end
+    return if last > 0 then last else nil end
+  end
+  return nil
 end
 
 --- The edges of a name or a field used as a condition: an optional is not nil when true, and nil when false unless

@@ -46,7 +46,9 @@ from the error.
 3. Read every line of the refusal. Each gives a place, a rule and a fix,
    and has a code in brackets, such as `(nil_not_allowed)`. `cosmic docs
    nil_not_allowed` explains that code.
-4. Fix the cause, and run it again.
+4. Fix the cause, and run it again. `cosmic check count.tl` says how
+   many of the errors `cosmic fix count.tl` mends, and `cosmic help fix`
+   which: a missing `mut`, `tostring` or `ipairs`, for example.
 
 ```teal file=notes.txt
 one two

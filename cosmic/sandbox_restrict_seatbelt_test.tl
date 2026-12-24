@@ -387,6 +387,15 @@ if other ~= nil then say("other", other.ok, other.stdout, other.stderr) else say
       not assert(said.lines["other"]):find("other-bytes", 1, true), said.raw)
 end
 
+--- Puts a copy of ps at `path`, signed anew: macOS 27 kills a copy that
+--- has the system's own signature.
+local function copy_ps(path: string)
+  assert(Fs.write(path, assert(Fs.read("/bin/ps")), tonumber("755", 8)))
+  local signed = assert(Child.run({ "/usr/bin/codesign", "--force", "--sign", "-", path }, {
+    timeout_ns = Child.FOREVER, stdout = "null", stderr = "capture" }))
+  assert(signed.ok, signed.stderr)
+end
+
 --- A restricted process cannot list, or read the command line of, any
 --- process but its own: a copy of ps (a setuid one does not run under a
 --- profile) reads its own line through kern.proc and finds nothing for
@@ -406,7 +415,7 @@ say("all", ps({ %q, "-A", "-o", "pid=" }))
 say("own", ps({ "/bin/sh", "-c", "exec " .. %q .. " -p $$ -o comm=" }))
 ]], tmp .. "/ps", tostring(Proc.pid()), tmp, tmp .. "/ps", tostring(Proc.pid()), tmp .. "/ps", tmp .. "/ps")
   SeatbeltFixture.macos_only_chunk(PRELUDE .. chunk, "a process")
-  assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
+  copy_ps(tmp .. "/ps")
   local said = in_child(chunk)
   local pid = tostring(Proc.pid())
   assert(said.lines["before"] == "0  " .. pid .. " " or said.lines["before"] == "0 " .. pid .. " ", said.raw)
@@ -444,7 +453,7 @@ say("own", finds(ps({ "/bin/sh", "-c", "COSMIC_TEST_KEY=" .. key .. " exec " .. 
 ]], key, tmp .. "/ps", tostring(pid), tmp)
   end
   SeatbeltFixture.macos_only_chunk(PRELUDE .. chunk(Proc.pid()), "a process")
-  assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
+  copy_ps(tmp .. "/ps")
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
   local sleeper <close> = assert(Child.start({ probe, "sleep-forever" }, { timeout_ns = Child.FOREVER,
     env = { COSMIC_TEST_KEY = key } }))

@@ -61,7 +61,8 @@ function Operators.optional_fix(ctx: Ctx, node: Ast.Binary): string?
 end
 
 --- How to put right a test of two types that share no value: of a value that is never nil against `nil`, drop the test; of
---- a number against text, convert one side; else compare values of one type.
+--- a value that may be nil where it is made, and that an earlier test showed is not, name that test; of a number against
+--- text, convert one side; else compare values of one type.
 function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: Type): string
   local shown, other = left, right
   local subject_node = node.left
@@ -75,8 +76,14 @@ function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: T
         written.kind == "Float" or written.kind == "Unary" or written.kind == "Binary") then
       return "remove the test: " .. quoted(text_of(ctx, empty)) .. " is nil here"
     end
+    local place = Places.place_of(ctx, ctx.flow, subject_node)
+    if place ~= nil and nilable(place.declared) then
+      local line = Narrowing.settled_at(ctx, ctx.flow, subject_node)
+      return "remove the test: " .. (if line ~= nil then "the test on line " .. tostring(line) else "the code above it" end) ..
+        " already shows that " .. quoted(text_of(ctx, subject_node)) .. " is not nil here"
+    end
     return quoted(text_of(ctx, subject_node)) .. " is never nil: remove the test, or give it a type that admits nil (`" ..
-      show(ctx, shown) .. "?`) where it is made"
+      show(ctx, ctx.store:optional(shown)) .. "`) where it is made"
   end
   local texty, numbery = all_text(left) or all_text(right), below(ctx, left, ctx.store.number) or
     below(ctx, right, ctx.store.number)

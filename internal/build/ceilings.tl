@@ -60,8 +60,8 @@ local record Ceilings
     --- Where the errors are (`bodies`).
     what: string
     count: integer
-    --- How many the markers of the line hold, nil in a file that no marker holds (a project's).
-    marked?: integer
+    --- How many the markers of the line hold.
+    marked: integer
   end
 
   --- A line of a refusal: one of the errors, or how many there are.
@@ -81,8 +81,8 @@ local record Ceilings
 
   --- What [`Ceilings.marked`] found of one file.
   record Judged
-    --- The refusals, listed: each finding that has no marker, with its place, message and fix, then a line that says how many
-    --- there are at the line and what the marker holds.
+    --- The refusals, listed: each finding that has no marker, with its place, message and fix, then, unless
+    --- `markerless`, a line that says how many there are at the line and what the marker holds.
     lines: {Line}
     --- The findings no marker holds, by line and code.
     unmarked: {Spot}
@@ -93,7 +93,7 @@ local record Ceilings
   --- The errors of the file `file` whose text is `text`, held by its markers of `stage`: the errors of a code on a line that
   --- the markers of that line do not hold, listed. `codes` are the codes of the stage, and a marker of another code or
   --- another stage is none of its business. `what` says where the errors are (`bodies`). With `markerless` (a project's, which
-  --- no marker holds) the lines do not point to a marker.
+  --- no marker holds) no line counts them: the errors themselves say it all.
   marked: function(stage: Stage, file: string, text: string, errors: {Finding}, codes: {string}, what: string,
                    markerless?: boolean): Judged
 
@@ -105,13 +105,9 @@ end
 Ceilings.untyped_code = "call"
 
 function Ceilings.counted(count: Ceilings.Count, at?: string): string
-  local marked = count.marked
-  local tail = "; follow the fix above"
-  if marked ~= nil then
-    tail = ", marked " .. tostring(marked) .. tail .. " rather than add a marker"
-  end
   return count.file .. ": " .. String.counted(count.count, "error") .. " of " .. count.code .. " in its " .. count.what ..
-    " " .. (at or ("on line " .. tostring(count.line))) .. tail
+    " " .. (at or ("on line " .. tostring(count.line))) .. ", marked " .. tostring(count.marked) ..
+    "; follow the fix above rather than add a marker"
 end
 
 function Ceilings.stale_said(spot: Ceilings.Spot): string
@@ -181,9 +177,10 @@ function Ceilings.marked(stage: Ceilings.Stage, file: string, text: string, erro
             out[#out + 1] = { error = i, text = file .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg ..
                 " (" .. code .. "): " .. e.fix }
           end
-          local count: Ceilings.Count = { file = file, line = line, code = code, what = what, count = #list,
-            marked = if markerless == true then nil else allowed end }
-          out[#out + 1] = { count = count, text = Ceilings.counted(count) }
+          if markerless ~= true then
+            local count: Ceilings.Count = { file = file, line = line, code = code, what = what, count = #list, marked = allowed }
+            out[#out + 1] = { count = count, text = Ceilings.counted(count) }
+          end
           unmarked[#unmarked + 1] = { file = file, line = line, stage = tostring(stage), code = code, count = #list - allowed }
         end
       end
