@@ -1,0 +1,153 @@
+## 1. From a file to a picture
+
+A CSV file, a database and a drawing, in 40 lines. Nothing was installed: SQLite, SVG and the rest are part of cosmic.
+
+Draw the sky:
+
+```sh
+cosmic sky.tl && open sky.svg
+```
+
+Read the program. Change a color, save it, and draw again:
+
+```sh
+edit sky.tl
+```
+
+## 2. Mistakes show before anything runs
+
+This program has two. It would print a line before it reaches them, and you will not see that line: cosmic checks the whole program first, and says how to mend it.
+
+Run it, and read the answer:
+
+```sh
+cosmic oops.tl
+```
+
+Mend it, save it, and run it again:
+
+```sh
+edit oops.tl
+```
+
+## 3. Ask a file a question
+
+CSV, JSON and SQLite files all answer SQL.
+
+Find the five brightest stars:
+
+```sh
+cosmic sql "SELECT name, constellation FROM stars ORDER BY magnitude LIMIT 5" stars.csv
+```
+
+Keep a note in a database, and read it back:
+
+```sh
+cosmic notes.tl Look up tonight; cosmic sql "SELECT * FROM note" notes.db
+```
+
+## 4. Small tools, one command
+
+What you would otherwise install, or look for on the web.
+
+Fetch JSON, and pick one value:
+
+```sh
+cosmic fetch https://api.github.com/repos/cosmic-lua/cosmic > repo.json; cosmic json $.description repo.json
+```
+
+Draw a QR code:
+
+```sh
+cosmic qr https://use.cosmic.as
+```
+
+Find the date in 90 days:
+
+```sh
+cosmic time add now 90d
+```
+
+Make a zip file:
+
+```sh
+cosmic archive create sky.zip stars.csv sky.tl && cosmic archive list sky.zip
+```
+
+Get the digest of a file:
+
+```sh
+cosmic hash stars.csv
+```
+
+See them all:
+
+```sh
+cosmic help
+```
+
+## 5. It explains itself
+
+Every function has its page and an example that the tests run. When you write what cosmic does not have, it names what to use.
+
+Look a function up:
+
+```sh
+cosmic docs Svg.circle
+```
+
+Search for what you want to do:
+
+```sh
+cosmic docs "read a csv file"
+```
+
+Write it the way other Lua does:
+
+```sh
+cosmic -e 'print(os.time())'
+```
+
+Try things a line at a time. Begin with `Json.encode({ star = "Vega" })`:
+
+```sh
+cosmic repl
+```
+
+## 6. One file is all of it
+
+The language, the library, the tools and these pages are one file. It runs on Linux and macOS, and in this tab.
+
+See what is inside:
+
+```sh
+cosmic bom
+```
+
+Copy the lines that get it for your computer:
+
+```text
+base=https://github.com/cosmic-lua/cosmic/releases/latest/download; curl -fsSLO "$base/cosmic" -O "$base/SHA256SUMS" && grep "  cosmic$" SHA256SUMS | shasum -a 256 -c && chmod +x cosmic
+```
+
+## 7. Make this tab yours
+
+None of the above needs these.
+
+Join your tailnet, and open its sites here:
+
+```sh
+cosmic tailscale up
+```
+
+Set a key, then ask a model with cosmic as its tool: `cosmic agent ask`:
+
+```sh
+cosmic key openrouter
+```
+
+Encrypt what this tab keeps, with a passkey:
+
+```sh
+cosmic lock
+```

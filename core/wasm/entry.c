@@ -60,7 +60,8 @@ static sqlite3 *open_carried (const struct cosmic_wasm_carried *program) {
 static sqlite3 *open_file (const char *path) {
   sqlite3 *db = NULL;
   sqlite3_str *text = sqlite3_str_new(NULL);
-  sqlite3_str_appendall(text, "file:");
+  /* An absolute path follows an empty host, so that `//` begins none. */
+  sqlite3_str_appendall(text, path[0] == '/' ? "file://" : "file:");
   for (; *path != '\0'; path++) {
     if (strchr("%?#", *path) == NULL) sqlite3_str_appendchar(text, 1, *path);
     else sqlite3_str_appendf(text, "%%%02X", (unsigned char)*path);
@@ -159,16 +160,18 @@ int main (int argc, char **argv) {
     argc -= 2;
     argv += 2;
   }
-  /* A host has no working directory to hand over but by name. */
-  const char *here = getenv("PWD");
-  if (here != NULL && chdir(here) != 0) return complain("cannot work in the directory PWD names", here);
   sqlite3_initialize();
   running.L = cosmic_surface_open(argc > 0 ? argv[0] : "cosmic");
   running.db = running.L == NULL ? NULL : path == NULL ? open_carried(&program) : open_file(path);
   if (running.db == NULL || sqlite3_exec(running.db, "SELECT 1 FROM sqlite_schema", NULL, NULL, NULL) != SQLITE_OK) {
+    bool closed = running.db == NULL;
     sqlite3_close_v2(running.db);
-    return complain(running.L == NULL ? "no memory for a Lua state" : "it is not a cosmic database", path);
+    if (running.L == NULL) return complain("no memory for a Lua state", NULL);
+    return complain(closed && path != NULL ? "cannot read it" : "it is not a cosmic database", path);
   }
+  /* A host has no working directory to hand over but by name. */
+  const char *here = getenv("PWD");
+  if (here != NULL && chdir(here) != 0) return complain("cannot work in the directory PWD names", here);
   cosmic_store_install(running.L, running.db, NULL);
   if (!hosted) return finish(cosmic_run_main(running.L, argc, argv));
   if (!cosmic_prepare_main(running.L, argc, argv)) return finish(cosmic_main_status());

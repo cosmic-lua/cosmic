@@ -28,6 +28,12 @@ assert(Server.serve{
       return { status = 200, headers = { ["Content-Type"] = "application/octet-stream" }, body = assert(Stream.read_all(req.body)) }
     elseif req.path == "/big" then
       return { status = 200, headers = { ["Content-Type"] = "application/octet-stream" }, body = ("0123456789abcdef"):rep(20 * 65536) }
+    elseif req.path == "/events" then
+      return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = "id: 7\nevent: tick\ndata: one\ndata: two\n\ndata: three\n\n" }
+    elseif req.path == "/away" then
+      return { status = 302, headers = { ["Location"] = "http://evil/sent" }, body = "" }
+    elseif req.path == "/set" then
+      return { status = 200, headers = { ["Content-Type"] = "text/html", ["X-Mine"] = "yes", ["Set-Cookie"] = { "seen=1; Path=/", "hid=2; Path=/; HttpOnly; Max-Age=900", "strict=3; Path=/; SameSite=Strict", "deep=4; Path=/deep", "sec=5; Path=/; Secure" } }, body = "<title>set</title><a id=l href='/sent'>sent</a> <a id=o href='http://evil/sent'>out</a>" }
     elseif req.path == "/cookies" then
       return { status = 200, headers = { ["Set-Cookie"] = { "mine=1; Path=/", "wide=1; Domain=home.test", "__Host-door=x; Path=/; Secure", "also=2; Path=/; Expires=Fri, 01 Jan 2027 00:00:00 GMT" },
         ["Clear-Site-Data"] = '"cookies"' }, body = "set" }

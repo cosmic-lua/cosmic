@@ -45,6 +45,9 @@ export class Verbs {
     this.terminal.named?.(['cosmic', ...words].join(' '));
     const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {out: (bytes, fd) => fd === 2 ? io.err(bytes, 'soft') : io.out(bytes)});
     this.stop = () => program.kill();
+    // The first command may come before cosmic has.
+    const late = setTimeout(() => io.err('Loading cosmic, once…\n', 'soft'), 1000);
+    Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => clearTimeout(late));
     if (io.input) { if (io.input.length) program.input(io.input); program.end(); } else this.terminal.attach(program);
     const status = await program.done;
     this.terminal.attach(null); this.terminal.named?.(''); this.stop = null;

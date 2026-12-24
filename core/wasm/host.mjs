@@ -108,6 +108,8 @@ class MemoryBytes {
 }
 const memoryFiles = {create: () => new MemoryBytes(), move() {}, remove() {}, list: () => []};
 
+// How long a program waits for one part.
+const PART_MOST_MS = 60000;
 /** The bytes of a file that comes in parts, which a program only reads: `index` says how they lie, and `parts` holds
  *  those that have come, each a Blob. A read of one that has not come loads it while the program waits, so this works
  *  in a worker alone. */
@@ -120,29 +122,33 @@ export class PartedBytes {
   /** Takes the part `number`, which has come. */
   take(number, blob) { this.parts[number] ??= blob; }
   part(number) {
-    let part = this.parts[number];
+    const part = this.parts[number];
     if (part instanceof Uint8Array) return part;
     const url = `${this.url}/${number}.wasm`, length = Math.min(this.per, this.places.length - number * this.per) * this.page;
     try {
-      if (part) part = new Uint8Array(new FileReaderSync().readAsArrayBuffer(part));
-      else part = this.load(url);
-      if (part.length !== length) throw new Error(`it has ${part.length} bytes, not ${length}`);
+      return this.parts[number] = part ? new Uint8Array(new FileReaderSync().readAsArrayBuffer(part)) : this.load(url, length);
     } catch (error) {
       this.say(`a part of cosmic did not load (${url}): ${error.message}\n`);
-      refuse(E.IO);
+      // Not E.IO, which SQLite takes for a damaged file.
+      refuse(E.AGAIN);
     }
-    return this.parts[number] = part;
   }
-  /** The part at `url`, asked for three times at most. */
-  load(url) {
-    for (let left = 2; ; left--) try {
+  /** The part at `url`, of `length` bytes. A second try goes past the browser's cache, which may hold what came broken. */
+  load(url, length, again = false) {
+    try {
       const request = new XMLHttpRequest();
       request.open('GET', url, false);
       request.responseType = 'arraybuffer';
+      request.timeout = PART_MOST_MS;
+      if (again) request.setRequestHeader('Cache-Control', 'no-cache');
       request.send();
       if (request.status !== 200) throw new Error(`the answer is ${request.status}`);
+      if (request.response.byteLength !== length) throw new Error(`it has ${request.response.byteLength} bytes, not ${length}`);
       return new Uint8Array(request.response);
-    } catch (error) { if (left === 0) throw error; }
+    } catch (error) {
+      if (again) throw error;
+      return this.load(url, length, true);
+    }
   }
   read(into, at) {
     const end = Math.min(at + into.length, this.size);
@@ -913,12 +919,14 @@ export class Host {
       path_unlink_file: (fd, name, length) => {
         const path = this.path(fd, name, length), node = this.found(path);
         if (node.kind === 'dir') refuse(E.ISDIR);
+        if (node.bytes instanceof PartedBytes) refuse(E.ROFS);
         this.drop(path, node);
       },
       path_rename: (fd, name, length, other, to, size) => {
         const from = this.path(fd, name, length), into = this.path(other, to, size), node = this.found(from), old = this.nodes.get(into);
         if (from === into) return;
         this.place(into);
+        if (node.bytes instanceof PartedBytes || old?.bytes instanceof PartedBytes) refuse(E.ROFS);
         if (into.startsWith(from + '/') || this.mounts.some(mount => mount.path === from || mount.path === into)) refuse(E.INVAL);
         if (this.store(into).store !== this.store(from).store) refuse(E.XDEV);
         if (old && (old.kind === 'dir') !== (node.kind === 'dir')) refuse(old.kind === 'dir' ? E.ISDIR : E.NOTDIR);

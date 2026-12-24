@@ -9,9 +9,15 @@ async function got(name, more) {
   return answer;
 }
 
+/** Does `work`, and once more past the browser's cache where it fails, since the cache may hold what came broken. */
+const twice = work => work({}).catch(() => work({cache: 'reload'}));
+
 let core;
 /** The core, compiled once: each program is an instance of it. */
-export const compiled = () => core ??= WebAssembly.compileStreaming(got('core.wasm')).catch(error => { core = null; throw error; });
+export const compiled = () => core ??= twice(async more => {
+  const answer = await got('core.wasm', more);
+  return WebAssembly.compileStreaming(answer).catch(() => { throw new Error('core.wasm did not load whole'); });
+}).catch(error => { core = null; throw error; });
 
 export class Program {
   /** The database in the folder `name`. */
@@ -19,7 +25,7 @@ export class Program {
   /** Resolves once a program can start: `index` is known, and the parts that every start reads have come. */
   ready() {
     return this.starting ??= (async () => {
-      this.index = {...await (await got(`${this.name}/index.json`)).json(), url: beside(this.name)};
+      this.index = {...await twice(async more => (await got(`${this.name}/index.json`, more)).json()), url: beside(this.name)};
       this.count = Math.ceil(this.index.size / this.index.page / this.index.per);
       await this.load(this.index.start, true);
     })().catch(error => { this.starting = null; throw error; });
@@ -32,8 +38,12 @@ export class Program {
       while (next < to) {
         const number = next++;
         if (this.parts[number]) continue;
-        const blob = await (await got(`${this.name}/${number}.wasm`, {priority: waited ? 'high' : 'low'})).blob();
-        if (blob.size !== Math.min(size, this.index.size - number * size)) throw new Error(`${this.name}/${number}.wasm did not load whole`);
+        const name = `${this.name}/${number}.wasm`;
+        const blob = await twice(async more => {
+          const blob = await (await got(name, {priority: waited ? 'high' : 'low', ...more})).blob();
+          if (blob.size !== Math.min(size, this.index.size - number * size)) throw new Error(`${name} did not load whole`);
+          return blob;
+        });
         this.parts[number] = blob;
         for (const worker of this.workers) worker.postMessage({part: number, blob});
       }

@@ -44,7 +44,7 @@ export class Terminal {
     for (this.size += text.length; this.size > PRINTED_MOST && this.out.childNodes.length > 1;) { this.size -= this.out.firstChild.textContent.length; this.out.firstChild.remove(); }
   }
   /** Prints what the tab has to say while a line is being typed. */
-  say(text) { const tail = this.idle ? this.tail : ''; if (this.idle) this.tail = ''; this.print(text); if (tail) this.print(tail); }
+  say(text, kind) { const tail = this.idle ? this.tail : ''; if (this.idle) this.tail = ''; this.print(text, kind); if (tail) this.print(tail); }
   /** Takes the numbers of one escape: bold, dim, and the sixteen colors. */
   colored(codes) {
     const colors = new Set(this.colors), color = number => { for (const name of colors) if (/^c\d$/.test(name)) colors.delete(name); if (number != null) colors.add('c' + number); };
@@ -57,6 +57,16 @@ export class Terminal {
       else if (code === 38 || code === 48) i += all[i + 1] === 5 ? 2 : 4;
     }
     this.colors = [...colors];
+  }
+  /** What it shows, for `back`, but for a key that a line held: the last of the text with its colors, and of the lines typed. */
+  kept(most = 40_000) {
+    const text = [];
+    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const part = node.textContent.slice(-left).replace(/(--auth-key[= ]+)\S+/g, '$1…'); left -= part.length; text.unshift([node.className, part]); }
+    return {text, past: this.past.slice(-200).map(line => line.replace(/(--auth-key[= ]+)\S+/g, '$1…'))};
+  }
+  back({text, past}) {
+    for (const [name, part] of text) { this.out.append(Object.assign(el('span', String(name)), {textContent: part})); this.size += part.length; }
+    this.past = past.map(String); this.at = this.past.length; this.down();
   }
   link(url) {
     if (!/^https?:\/\//.test(url)) return;
@@ -90,7 +100,10 @@ export class Terminal {
   async start(shell) {
     const ready = () => { this.colors = []; this.named?.(''); if (this.tail) this.print('\n'); this.print('$ '); this.idle = true; this.next(); };
     this.runs = shell;
-    this.shell = async line => { try { await shell.run(line); } catch (error) { this.print(error.message + '\n', 'bad'); } ready(); };
+    this.shell = async line => {
+      try { if (await shell.run(line) === 0) { this.colors = []; if (this.tail) this.print('\n'); await this.ran?.(line, this).catch(() => {}); } } catch (error) { this.print(error.message + '\n', 'bad'); }
+      ready();
+    };
     ready();
   }
   key(event) {
@@ -105,7 +118,7 @@ export class Terminal {
       this.put(`${this.tail}${input.type === 'password' ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
       if (this.asking) { this.asking = null; input.type = 'text'; }
       if (this.idle) this.print('$ '); else this.runs.interrupt();
-    } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); if (this.program) this.program.end(); else if (this.idle) this.close(); }
+    } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); if (this.program) this.program.end(); else if (this.idle) { this.close(); if (this.idle && this.node.isConnected) this.print('$ '); } }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
     else if (event.key === 'ArrowUp') { take(); if (this.at > 0) this.show(--this.at); }

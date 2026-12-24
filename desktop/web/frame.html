@@ -7,7 +7,7 @@
 // of its own, which is no one's, and reaches nothing but the port its window gave it.
 (() => {
   if (self.origin !== 'null' || self === top) return;
-  let port, count = 0, site = '';
+  let port, count = 0, site = '', keep;
   const asked = new Map(), streams = new Map();
   const ask = (url, init = {}) => new Promise((done, fail) => {
     asked.set(++count, [done, fail]);
@@ -82,7 +82,11 @@
       if (/^image\//.test(type)) {
         const image = page.createElement('img');
         image.src = blob({bytes, type}); image.style.maxWidth = '100%';
-        page.body.append(image);
+        page.body.style.cssText = 'margin: 0; background: #0a0a0a;'; page.body.append(image);
+      } else if (type === 'text/markdown') {
+        // The desktop's own rendering, which holds no script.
+        page.head.append(Object.assign(page.createElement('style'), {textContent: 'body { max-width: 42em; margin: 0 auto; padding: 16px 24px 32px; font: 16px/1.5 system-ui, sans-serif; background: #0a0a0a; color: #e5e5e5; } a { color: #97c4ff; } pre, code { font: 14px/1.45 ui-monospace, monospace; background: #171717; border-radius: 4px; } pre { padding: 10px 14px; overflow-x: auto; } code { padding: 1px 4px; } pre code { padding: 0; } td, th { padding: 4px 12px 4px 0; text-align: left; }'}));
+        page.body.append(...new DOMParser().parseFromString(text(), 'text/html').body.childNodes);
       } else {
         const pre = page.createElement('pre');
         pre.style.whiteSpace = 'pre-wrap'; pre.textContent = text();
@@ -131,9 +135,9 @@
       go(to, {apart: event.metaKey || event.ctrlKey || /^_blank$/i.test(link.target)});
     });
     addEventListener('submit', event => {
-      if (event.defaultPrevented) return;
-      event.preventDefault();
       const form = event.target, by = event.submitter;
+      if (event.defaultPrevented || (by?.getAttribute('formmethod') ?? form.getAttribute('method') ?? '').toLowerCase() === 'dialog') return;
+      event.preventDefault();
       const to = new URL(real(by?.getAttribute('formaction') ?? form.getAttribute('action') ?? ''));
       const fields = new FormData(form, by);
       if ((by?.getAttribute('formmethod') ?? form.getAttribute('method') ?? '').toLowerCase() === 'post') {
@@ -200,6 +204,9 @@
         clearTimeout(late);
         if (turn !== this.#turn) return;
         if (!got) { this.#state(4); this.#say('error'); this.#say('loadend'); return; }
+        // htmx sets `location` for these, which this frame cannot follow.
+        const away = got.headers['hx-redirect'] ?? (got.headers['hx-refresh'] === 'true' ? '' : null);
+        if (away !== null) { go(away); return; }
         this.#got = got; this.status = got.status; this.responseURL = got.url;
         this.#state(2);
         const text = () => new TextDecoder().decode(got.bytes), kind = this.responseType;
@@ -261,10 +268,14 @@
         ownKeys: () => [...held.keys()], getOwnPropertyDescriptor: (_, key) => held.has(key) ? {value: held.get(key), enumerable: true, configurable: true, writable: true} : undefined,
       })});
     }
-    const jar = new Map(cookies.split('; ').filter(Boolean).map(one => [one.split('=', 1)[0], one]));
+    let jar, written = 0;
+    // An answer to what was asked for before the last cookie was written does not know it.
+    keep = (text, id = Infinity) => { if (id > written) jar = new Map(text.split('; ').filter(Boolean).map(one => [one.split('=', 1)[0], one])); };
+    keep(cookies);
     Object.defineProperty(document, 'cookie', {configurable: true, get: () => [...jar.values()].join('; '), set: line => {
       const [pair, ...rest] = String(line).split(';'), name = pair.split('=', 1)[0].trim();
       if (/max-age=\s*(0|-)/i.test(rest.join(';')) || /=\s*$/.test(pair) && /expires/i.test(rest.join())) jar.delete(name); else jar.set(name, pair.trim());
+      written = count;
       port.postMessage({cookie: String(line)});
     }});
   }
@@ -277,6 +288,7 @@
       if (data.stream) return streams.get(data.stream)?.(data);
       const [done, fail] = asked.get(data.id) ?? [];
       asked.delete(data.id);
+      if (data.cookies !== undefined) keep?.(data.cookies, data.id);
       if (data.error) fail?.(new TypeError(data.error)); else done?.(data);
     };
     port.postMessage({ready: true});

@@ -47,7 +47,9 @@ const begun = new Promise(done => { begin = done; });
 self.onmessage = ({data}) => {
   if (data.start || data.move) return begin(data);
   if (data.blob) return database?.take(data.part, data.blob);
-  const line = encoder.encode(JSON.stringify(data) + '\n');
+  let line;
+  // What cannot be written is one request that fails, and no end of the tab.
+  try { line = encoder.encode(JSON.stringify(data) + '\n'); } catch (error) { return say({id: data?.id, error: String(error?.message ?? error)}); }
   if (stream) stream.push(line); else waiting.push(line);
 };
 
