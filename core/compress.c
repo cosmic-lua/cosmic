@@ -1116,9 +1116,9 @@ static const char *own_chunk (struct stream *s, const void *data, size_t len,
 }
 
 static void push_u32le (luaL_Buffer *out, uint32_t v) {
-  unsigned char b[4] = {(unsigned char)(v), (unsigned char)(v >> 8),
-    (unsigned char)(v >> 16), (unsigned char)(v >> 24)};
-  luaL_addlstring(out, (const char *)b, 4);
+  uint8_t b[4];
+  cosmic_store_le32(b, v);
+  luaL_addlstring(out, (const char *)b, sizeof b);
 }
 
 /* ---- methods ---- */
