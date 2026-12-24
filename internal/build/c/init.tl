@@ -213,7 +213,8 @@ local analyze_defines <const>: {string} = {
 c.wasm = { name = "wasm32-wasi", target = "wasm32-wasi", defines = {
   "-DCOSMIC_TARGET_ID=32", "-DCOSMIC_TARGET_NAME=\"wasm32-wasi\"",
   "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"release\"",
-  "-D_WASI_EMULATED_SIGNAL", "-D_WASI_EMULATED_PROCESS_CLOCKS", "-D_WASI_EMULATED_MMAN", "-D_WASI_EMULATED_GETPID" },
+  "-D_WASI_EMULATED_SIGNAL", "-D_WASI_EMULATED_PROCESS_CLOCKS", "-D_WASI_EMULATED_MMAN", "-D_WASI_EMULATED_GETPID",
+  "-Dmalloc=cosmic_wasm_malloc", "-Dcalloc=cosmic_wasm_calloc", "-Drealloc=cosmic_wasm_realloc" },
   tells = {}, analyzed = {} }
 
 --- Whether `file`, relative to the root, is one of the wasm core's own.

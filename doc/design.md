@@ -172,7 +172,7 @@ kernel                               Linux; macOS
     cosmic.* stdlib in teal          typed wrappers, honest returns
     docs                             rows in the same database
     Mozilla's CA roots               DER rows, once for every core
-    three raw cores                  manifest ranges before the database
+    three system cores, one for wasm  manifest ranges before the database
 ```
 
 ### toolchain
@@ -186,9 +186,11 @@ the boot bridge. [`internal/build/vendor_libs.zig`]
 holds the vendored libraries' source lists, flags and targets, apart,
 since a prebuilt bundle's key hashes it and not `build.zig`.
 
-`bin/zig build wasm` builds a fourth core, for WebAssembly: wasm32-wasi with
-wasm exceptions, `core/wasm32-wasi/cosmic-core.wasm` in the build directory.
-No portable program carries it. It leaves out the C that needs a
+A fourth core is for WebAssembly: wasm32-wasi with wasm exceptions. Every
+portable program carries it, compressed, beside the other three, but no
+launcher starts it: `cosmic build --arch wasi-wasm32` and `cosmic pack`
+write a wasm module of it with the program's database in its memory
+([`internal/build/wasm_program.tl`]). It leaves out the C that needs a
 process, a socket, a terminal or the kernel's sandbox, and
 [`core/wasm/system.c`] raises for a call of it. [`internal/build/wasm.zig`]
 says what it leaves out and which flags it needs.
@@ -215,7 +217,7 @@ that is what makes a build byte-identical across build paths, on ELF
 and Mach-O alike. debug info carries the absolute path, and a
 content-derived Mach-O UUID follows it.
 
-every lane builds a fourth core for its own host, in ReleaseSafe with
+every lane builds one more core for its own host, in ReleaseSafe with
 `sanitize_c = .full`. that is undefined-behavior checking with a
 message and a trace rather than a bare trap. this checked core is
 built for the host's shipped target, not the host's own libc: static
@@ -834,7 +836,7 @@ under the prefix except `COSMIC_PORTABLE_CACHE`, for both portable and
 native startup. `COSMIC_PORTABLE_CACHE` alone is public configuration.
 
 ordinary artifacts have exactly three release cores (and their three
-stubs), and select configuration 1. the checked artifact retains
+stubs) and the core for wasm (which has no stub), and select configuration 1. the checked artifact retains
 those required release entries. it adds one raw configuration-2 core
 for the real build host, 38 to 50 MB with its debug information,
 which compression would only slow. its private launcher selects only
@@ -2316,6 +2318,7 @@ with the status `proposed`.
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
+[`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
