@@ -182,6 +182,15 @@ local function test_a_transaction_keeps_all_its_steps_or_none(tmp: string)
   local begun, held = keep("b", "")
   assert(not begun and held:find("^begin: .* %(SQLite 5%)$") ~= nil, held)
   assert(holder:exec("COMMIT"))
+  -- A step that raises undoes the ones before it, and the next transaction can begin.
+  local ran, raised = pcall(function()
+    local _, _ = shared_sqlite.transact(db, function(): boolean, string
+      assert(db:run("INSERT INTO kept (key) VALUES ('c')"))
+      error("broke off", 0)
+    end)
+  end)
+  assert(not ran and tostring(raised):find("broke off", 1, true) ~= nil, tostring(raised))
+  assert(count() == 1 and keep("d", "") and count() == 2)
   assert(holder:close())
   assert(db:close())
 end
