@@ -1,5 +1,5 @@
 /*
- * Cosmic portable artifact format, version 2.
+ * Cosmic portable artifact format, version 3.
  *
  * All integers are unsigned and big endian.  The file is:
  *
@@ -8,6 +8,7 @@
  *   zero-filled gaps
  *   one 4 KiB manifest block
  *   SQLite database
+ *   SHA-256 of every byte above[32]
  *   48-byte trailer
  *
  * The manifest header is 32 bytes:
@@ -41,6 +42,12 @@
  *   manifest_offset:u64, manifest_length:u64,
  *   database_offset:u64, database_length:u64
  *
+ * Nothing at startup reads the digest ahead of the trailer: a start checks the
+ * core it runs, and hashing the whole file would cost more than the start.
+ * The verbs that copy a program or list what it holds check it (cosmic pack,
+ * cosmic bom FILE), so damage to a database or another system's core is found
+ * there.
+ *
  * A host program is the same pieces with no launcher and one raw core, the
  * running host's, at the very start of the file so that the kernel executes
  * it directly:
@@ -48,6 +55,7 @@
  *   exact raw core, zero-filled to a 16 KiB boundary
  *   one 4 KiB manifest block with one entry, at offset 0
  *   SQLite database
+ *   SHA-256 of every byte above[32]
  *   48-byte trailer whose magic is COSMIC_HOST_TRAILER_MAGIC
  *
  * It runs only where its core does.  It may keep one more range, a whole
@@ -59,6 +67,7 @@
  *   one 4 KiB manifest block with two entries: the core at offset 0, then
  *   the kept prefix (COSMIC_PORTABLE_KIND_KEPT, raw) right after it
  *   SQLite database
+ *   SHA-256 of every byte above[32]
  *   48-byte trailer whose magic is COSMIC_HOST_TRAILER_MAGIC
  *
  * Startup never reads the kept prefix: it is bytes to copy, which the
@@ -79,7 +88,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#define COSMIC_PORTABLE_VERSION 2u
+#define COSMIC_PORTABLE_VERSION 3u
 #define COSMIC_PORTABLE_SHELL_LENGTH UINT64_C(16384)
 #define COSMIC_PORTABLE_CORE_ALIGNMENT UINT64_C(16384)
 #define COSMIC_PORTABLE_MANIFEST_LENGTH UINT64_C(4096)
