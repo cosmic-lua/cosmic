@@ -767,15 +767,15 @@ descriptor's offset, which is 0 until then. the launcher checks the
 stub's length and digest, and runs it as `stub <descriptor> <offset>
 <stored length> <length>`. the stub reads its range with `pread`. it
 accepts exactly one frame that names its content size and a checksum,
-with a window of at most 8 MiB. it writes no more than the length it
-is given. the launcher reads its exit status and removes it. it checks
-the output's length and digest as it does a raw core's. the stub is
-private, mode 0500, in the validated leaf. a `noexec` cache fails
-there, with a diagnostic that names it. a program `cosmic build`
-writes shares the prefix, and so the compressed cores. the runtime's
-own readers never decode. `trusted_prefix` hashes each stored range
-against its stored digest. `trusted_core` (for `cosmic build --host` and
-[`Store.host_program`])
+with a window of at most 8 MiB. it writes the core only once the whole
+frame has been decoded and its checksum holds. the launcher reads its
+exit status and removes it. it checks the output's length and digest
+as it does a raw core's. the stub is private, mode 0500, in the
+validated leaf. a `noexec` cache fails there, with a diagnostic that
+names it. a program `cosmic build` writes shares the prefix, and so
+the compressed cores. the runtime's own readers never decode.
+`trusted_prefix` hashes each stored range against its stored digest.
+`trusted_core` (for `cosmic build --host` and [`Store.host_program`])
 reads the running cached core and hashes it again. `trusted_database`
 (for [`Store.own_database`]) reads the database range of the retained
 artifact, so a portable program can make a host program of itself; it
