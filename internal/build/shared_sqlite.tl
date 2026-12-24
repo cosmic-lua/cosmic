@@ -62,6 +62,22 @@ function shared_sqlite.unsettled(what: string, why: Failure): string
   return what .. ": " .. why.message .. (if code ~= nil then " (SQLite " .. tostring(code) .. ")" else "" end)
 end
 
+--- Runs `steps` in one transaction of `db`, which takes the write lock as it begins, and undoes them all where one
+--- fails. True and "", or false and why: what `steps` says, or [`shared_sqlite.unsettled`]'s words of a transaction
+--- that did not begin or commit.
+function shared_sqlite.transact(db: Sqlite.Handle, steps: function(): (boolean, string)): boolean, string
+  local doing, said = "begin", ""
+  local done, why = db:transact(function(): (true) | (nil, Failure)
+    doing = "commit"
+    local ok, trouble = steps()
+    if ok then return true end
+    said = trouble
+    return nil, Failure.new(trouble)
+  end)
+  if done then return true, "" end
+  return false, if said ~= "" then said else shared_sqlite.unsettled(doing, why) end
+end
+
 --- Puts `db` in write-ahead mode, so a run's reads never wait on
 --- another's write. The switch is one statement that reads the file's
 --- header, then writes it. When another connection holds the write lock

@@ -255,9 +255,7 @@ local function prepare(db: Sqlite.Handle): boolean, string
     if named == nil then return false, named_trouble end
     if named then return true, "" end
   end
-  local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, shared_sqlite.unsettled("begin", begin_trouble) end
-  local function steps(): boolean, string
+  return shared_sqlite.transact(db, function(): boolean, string
     for _, statement in ipairs(schema) do
       local ok, statement_trouble = db:exec(statement)
       if not ok then return false, shared_sqlite.unsettled("make the tables", statement_trouble) end
@@ -269,15 +267,7 @@ local function prepare(db: Sqlite.Handle): boolean, string
     local done, done_why = db:exec("ALTER TABLE " .. declared .. " ADD COLUMN parts TEXT NOT NULL DEFAULT ''")
     if not done then return false, shared_sqlite.unsettled("add the parts column", done_why) end
     return true, ""
-  end
-  local ok, step_trouble = steps()
-  if not ok then
-    local _, _ = db:exec("ROLLBACK")
-    return false, step_trouble
-  end
-  local done, done_why = db:exec("COMMIT")
-  if not done then return false, shared_sqlite.unsettled("commit", done_why) end
-  return true, ""
+  end)
 end
 
 --- Opens the cache at `path`, making it and its directory when missing,
@@ -497,15 +487,10 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
                                 owed: shared_verdicts.Owed, now_ns: integer): boolean, string
   local db = cache.db
   local parts = owed.parts or ""
-  local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, shared_sqlite.unsettled("begin", begin_trouble) end
-  local function steps(): boolean, string
-    local tables: {string} = { declared }
+  return shared_sqlite.transact(db, function(): boolean, string
     for _, key in ipairs(owed.failed) do
-      for _, name in ipairs(tables) do
-        local ok, trouble = db:run("DELETE FROM " .. name .. " WHERE key = ?1", { text(key) })
-        if not ok then return false, shared_sqlite.unsettled("forget a failure", trouble) end
-      end
+      local ok, trouble = db:run("DELETE FROM " .. declared .. " WHERE key = ?1", { text(key) })
+      if not ok then return false, shared_sqlite.unsettled("forget a failure", trouble) end
     end
     for _, kept in ipairs(owed.kept) do
       local deflated, deflate_trouble = deflate(table.concat(kept.packed))
@@ -518,15 +503,15 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
       if not ok then return false, shared_sqlite.unsettled("keep a verdict", trouble) end
     end
     for _, key in ipairs(owed.used) do
-      for _, name in ipairs(tables) do
-        local ok, trouble = db:run("UPDATE " .. name .. " SET used_ns = ?1, " ..
-            "parts = CASE WHEN parts = '' THEN ?3 ELSE parts END WHERE key = ?2",
-          { { integer = now_ns }, text(key), text(parts) })
-        if not ok then return false, shared_sqlite.unsettled("date a verdict", trouble) end
-      end
-      local ok, trouble = db:run("UPDATE " .. observed .. " SET used_ns = ?1 WHERE verdict = ?2",
+      local ok, trouble = db:run("UPDATE " .. declared .. " SET used_ns = ?1, " ..
+          "parts = CASE WHEN parts = '' THEN ?3 ELSE parts END WHERE key = ?2",
+        { { integer = now_ns }, text(key), text(parts) })
+      if not ok then return false, shared_sqlite.unsettled("date a verdict", trouble) end
+      local dated, date_trouble = db:run("UPDATE " .. observed .. " SET used_ns = ?1 WHERE verdict = ?2",
         { { integer = now_ns }, text(key) })
-      if not ok then return false, shared_sqlite.unsettled("date a verdict's reads", trouble) end
+      if not dated then
+        return false, shared_sqlite.unsettled("date a verdict's reads", date_trouble)
+      end
     end
     for _, rest_key in ipairs(owed.unread or {}) do
       local ok, trouble = db:run("DELETE FROM " .. observed .. " WHERE rest_key = ?1", { text(rest_key) })
@@ -572,15 +557,7 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
       if not bounded then return false, shared_sqlite.unsettled("bound " .. name, bound_trouble) end
     end
     return true, ""
-  end
-  local ok, trouble = steps()
-  if not ok then
-    local _, _ = db:exec("ROLLBACK")
-    return false, trouble
-  end
-  local done, done_why = db:exec("COMMIT")
-  if not done then return false, shared_sqlite.unsettled("commit", done_why) end
-  return true, ""
+  end)
 end
 
 return shared_verdicts
