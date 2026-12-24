@@ -223,6 +223,74 @@ local class Client
   --- The cleanup the lifespan returned, nil once run or when it returned none.
   mut shutdown?: Types.Shutdown
 
+  --- One request, through the app's handler. `path` may hold a query.
+  --- A reply the server would refuse raises, with the server's reason.
+  function request(self, method: string, path: string, opts?: Types.TestOptions): Types.TestResponse
+    opts = opts or {}
+    local res = self:send(method, path, opts)
+    local hops = 0
+    while true do
+      local target = res.redirect_location
+      if opts.follow_redirects ~= true or target == nil or hops >= 10 then break end
+      hops = hops + 1
+      if target:sub(1, 1) ~= "/" then
+        local parts, why = Url.parse(target)
+        if parts == nil then
+          error("web: test client: the redirect to " .. target .. ": " .. tostring(why), 2)
+        end
+        local query = parts.query
+        target = parts.path .. (if query ~= nil then "?" .. query else "" end)
+      end
+      local switch = res.status ~= 307 and res.status ~= 308 and method ~= "HEAD"
+      if switch then
+        method = "GET"
+        opts = { headers = opts.headers, cookies = opts.cookies, follow_redirects = true,
+          stream = opts.stream }
+      else
+        opts = { headers = opts.headers, form = opts.form, json = opts.json, body = opts.body,
+          content_type = opts.content_type, cookies = opts.cookies, follow_redirects = true,
+          stream = opts.stream }
+      end
+      res = self:send(method, target, opts)
+    end
+    return res
+  end
+
+  --- A GET.
+  function get(self, path: string, opts?: Types.TestOptions): Types.TestResponse
+    return self:request("GET", path, opts)
+  end
+
+  --- A HEAD: the reply has the head a GET's would and no body.
+  function head(self, path: string, opts?: Types.TestOptions): Types.TestResponse
+    return self:request("HEAD", path, opts)
+  end
+
+  --- A POST.
+  function post(self, path: string, opts?: Types.TestOptions): Types.TestResponse
+    return self:request("POST", path, opts)
+  end
+
+  --- A PUT.
+  function put(self, path: string, opts?: Types.TestOptions): Types.TestResponse
+    return self:request("PUT", path, opts)
+  end
+
+  --- A PATCH.
+  function patch(self, path: string, opts?: Types.TestOptions): Types.TestResponse
+    return self:request("PATCH", path, opts)
+  end
+
+  --- A DELETE.
+  function delete(self, path: string, opts?: Types.TestOptions): Types.TestResponse
+    return self:request("DELETE", path, opts)
+  end
+
+  --- An OPTIONS.
+  function options(self, path: string, opts?: Types.TestOptions): Types.TestResponse
+    return self:request("OPTIONS", path, opts)
+  end
+
   --- Internal: starts the app's lifespan, once.
   function start(self)
     if self.started then return end
@@ -377,74 +445,6 @@ local class Client
       self:remember(line, prepared.path)
     end
     return result
-  end
-
-  --- One request, through the app's handler. `path` may hold a query.
-  --- A reply the server would refuse raises, with the server's reason.
-  function request(self, method: string, path: string, opts?: Types.TestOptions): Types.TestResponse
-    opts = opts or {}
-    local res = self:send(method, path, opts)
-    local hops = 0
-    while true do
-      local target = res.redirect_location
-      if opts.follow_redirects ~= true or target == nil or hops >= 10 then break end
-      hops = hops + 1
-      if target:sub(1, 1) ~= "/" then
-        local parts, why = Url.parse(target)
-        if parts == nil then
-          error("web: test client: the redirect to " .. target .. ": " .. tostring(why), 2)
-        end
-        local query = parts.query
-        target = parts.path .. (if query ~= nil then "?" .. query else "" end)
-      end
-      local switch = res.status ~= 307 and res.status ~= 308 and method ~= "HEAD"
-      if switch then
-        method = "GET"
-        opts = { headers = opts.headers, cookies = opts.cookies, follow_redirects = true,
-          stream = opts.stream }
-      else
-        opts = { headers = opts.headers, form = opts.form, json = opts.json, body = opts.body,
-          content_type = opts.content_type, cookies = opts.cookies, follow_redirects = true,
-          stream = opts.stream }
-      end
-      res = self:send(method, target, opts)
-    end
-    return res
-  end
-
-  --- A GET.
-  function get(self, path: string, opts?: Types.TestOptions): Types.TestResponse
-    return self:request("GET", path, opts)
-  end
-
-  --- A HEAD: the reply has the head a GET's would and no body.
-  function head(self, path: string, opts?: Types.TestOptions): Types.TestResponse
-    return self:request("HEAD", path, opts)
-  end
-
-  --- A POST.
-  function post(self, path: string, opts?: Types.TestOptions): Types.TestResponse
-    return self:request("POST", path, opts)
-  end
-
-  --- A PUT.
-  function put(self, path: string, opts?: Types.TestOptions): Types.TestResponse
-    return self:request("PUT", path, opts)
-  end
-
-  --- A PATCH.
-  function patch(self, path: string, opts?: Types.TestOptions): Types.TestResponse
-    return self:request("PATCH", path, opts)
-  end
-
-  --- A DELETE.
-  function delete(self, path: string, opts?: Types.TestOptions): Types.TestResponse
-    return self:request("DELETE", path, opts)
-  end
-
-  --- An OPTIONS.
-  function options(self, path: string, opts?: Types.TestOptions): Types.TestResponse
-    return self:request("OPTIONS", path, opts)
   end
 
   --- Runs the app's cleanup, once: a second close does nothing.
