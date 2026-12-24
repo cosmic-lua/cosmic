@@ -125,9 +125,10 @@ local class Desk
   --- What carries a connection now: the tailnet, the tunnel, or both.
   function ways(self): (Tunnels.Ways) | (nil, Failure)
     local node, why = self:online()
-    if node ~= nil then return Tunnels.ways(self.tunnel, node) end
-    if not self.tunnel:wanted() then return nil, why end
-    return Tunnels.ways(self.tunnel, nil, if self:way_out() ~= "" then why else nil end)
+    if node == nil and not self.tunnel:wanted() then return nil, why end
+    local on = words((self.keys:read("tab.control"))) ~= "" and words((self.keys:read("tab.down"))) == ""
+    return Tunnels.ways(self.tunnel, { node = node, tailnet = if node ~= nil then node:suffix() else words((self.keys:read("secret.suffix"))) end,
+      away = if node == nil and on then why else nil end, exits = self:way_out() ~= "" })
   end
 
   --- Joins the tailnet as `ask` says, or as it was joined before.
@@ -230,6 +231,12 @@ local class Desk
     self.sites = Sites.open(self.keys, self.sites.ca)
     if ok == nil then return nil, why end
     return {}
+  end
+
+  --- Drops the cookies of every site: the next network may be another's, with the same names and addresses.
+  function forget_cookies(self)
+    local _, _ = self.keys:write("cookies", "{}")
+    self.sites = Sites.open(self.keys, self.sites.ca)
   end
 
   function status(self): (Ask) | (nil, Failure)
@@ -545,11 +552,20 @@ local class Desk
       local address = if ways ~= nil then ways:lookup(host) or "" else "" end
       if address ~= "" then return { address = address, out = self:way_out() ~= "" } end
       -- What a tunnel for everything takes is no host of its own: an agent may go to it, by the browser.
-      if self.tunnel:carries_all() then return { address = "", out = true } end
-      return { address = self.tunnel:lookup(host), out = self:way_out() ~= "" or self.tunnel:claims(host) }
+      local own = self.tunnel:claims(host)
+      if own or self.tunnel:carries_all() then return { address = "", out = true, own = own } end
+      -- The names that an agent asks for do not go into the tunnel, whose DNS would hear and answer them.
+      return { address = if ask["agent"] == true then "" else self.tunnel:lookup(host) end, out = self:way_out() ~= "" }
     elseif what == "wireguard up" then
-      return self.tunnel:up(ask)
+      local up, why = self.tunnel:up(ask)
+      if up == nil then return nil, why end
+      if up["other"] == true then self:forget_cookies() end
+      return up
+    elseif what == "wireguard cancel" then
+      self.tunnel:cancel()
+      return {}
     elseif what == "wireguard down" then
+      if ask["forget"] == true then self:forget_cookies() end
       return self.tunnel:down(ask["forget"] == true)
     elseif what == "wireguard status" then
       return self.tunnel:status()
@@ -603,15 +619,18 @@ return function(_argv: {string}): integer
     return 1
   end
   Poll.run(function()
-    local tell: (function(line: string))? = nil
+    local tell: (function(name: string, more: mut {string: Json.Value}))? = nil
     local tunnel = Tunnels.open(keys, function(line: string)
       local say = tell
-      if say ~= nil then say(line) end
+      if say ~= nil then say("log", { text = line }) end
+    end, function()
+      local say = tell
+      if say ~= nil then say("tunnel", {}) end
     end, if browser then function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
       return Pipes.taken_web_socket(url, protocols, Clock.seconds(15))
     end else nil end)
     local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0 }
-    tell = function(line: string) desk:event("log", { text = line }) end
+    tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then
       Poll.spawn(function() tunnel:resume() end)

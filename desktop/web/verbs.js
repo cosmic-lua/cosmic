@@ -64,7 +64,8 @@ export class Verbs {
       if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key, --exit-node');
       const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
         login: url => { io.out('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); io.out('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
-      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
+      const {all} = await tab.wireguard('status');
+      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] && all ? `The WireGuard tunnel carries every site, so ${me.exit} carries none until \`cosmic wireguard down\`.\n` : got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
     } else if (verb === 'down') { await tab.down(); io.out('The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n'); }
     else if (verb === 'logout') { await tab.logout(); io.out("The machine's key is erased here. Remove the machine from the tailnet's own list too.\n"); }
     else if (verb === 'status') {
@@ -100,13 +101,12 @@ export class Verbs {
         if (ask.config === undefined) throw new Error(`no such file: ${file}`);
       }
       if (got.relay) ask.token = (await this.held(this.terminal.ask("The relay's token: ", true))).trim();
-      const {wanted} = await tab.wireguard('status');
-      const s = await this.held(tab.wireguard('up', ask), () => wanted || tab.wireguard('down').catch(() => {})).catch(error => {
+      const s = await this.held(tab.wireguard('up', ask), () => tab.wireguard('cancel').catch(() => {})).catch(error => {
         // A browser tells a page nothing of why.
         throw new Error(/relay at/.test(error.message) ? `${error.message}\nThe relay's own lines say why. It has to run with --origin=${location.origin}, the token you gave, and the config's Endpoint.` : error.message);
       });
       tell(s);
-      if (s.all) io.out("Its AllowedIPs take every address, so every site is now reached through it, and nothing goes another way while it is down. An agent's programs still use this browser. `cosmic wireguard down` ends that.\n");
+      if (s.all) io.out("Its AllowedIPs take every address, so every site is now reached through it, and nothing goes another way while it is down. What goes to the companies of agents' models, what an agent's programs fetch, and `git` with a GitHub token still go by this browser. `cosmic wireguard down` ends that.\n");
       if (file) io.out(`The config is kept with this tab's keys, where no program reads it. ${file} still holds your private key, and every program and agent here can read that: rm ${file}\n`);
     } else if (verb === 'down') {
       const [got, left] = options(rest, {forget: false});

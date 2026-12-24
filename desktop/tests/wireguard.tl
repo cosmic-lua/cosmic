@@ -17,7 +17,7 @@ local function config(allowed: string): string
   return "[Interface]\nPrivateKey = " .. text_of(a.secret) .. "\nAddress = 10.77.0.2/32\nDNS = 10.77.0.1, home.test\n\n[Peer]\nPublicKey = " ..
     text_of(b.public.bytes) .. "\nEndpoint = 127.0.0.1:51899\nAllowedIPs = " .. allowed .. "\nPersistentKeepalive = 25\n"
 end
-for name, allowed in pairs({ home = "10.77.0.0/24", full = "0.0.0.0/0, ::/0" }) do
+for name, allowed in pairs({ home = "10.77.0.0/24", full = "0.0.0.0/1, 128.0.0.0/1, ::/0" }) do
   assert(Fs.write(dir .. "/" .. name .. ".conf", config(allowed)))
 end
 

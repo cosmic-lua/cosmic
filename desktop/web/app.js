@@ -73,13 +73,10 @@ const on = {
     if (suffix !== kernel.suffix) { kernel.suffix = suffix; tab.secret('suffix', suffix).catch(() => {}); }
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
-    // They come back behind what is in use.
-    const top = [...windows.values()].find(({node}) => node.classList.contains('front')), at = document.activeElement;
-    if (later.length) trying().catch(() => {});
-    for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
-    if (top) front(top);
-    if (PHONE.matches && at !== document.activeElement && top?.node.contains(at)) at.focus({preventScroll: true});
+    reopen();
   },
+  /** The WireGuard tunnel is up. Where the tab is on a tailnet too, the windows wait for that. */
+  async tunnel() { if (!(await cosmic('hello')).control) reopen(); },
   down({why}) {
     joining = up = false; link = null; who(''); refresh('machines');
     if (waiting) { waiting.fail(new Error(why || 'given up')); waiting = null; } else if (why) note(why);
@@ -148,12 +145,15 @@ const tab = {
   async logout() {
     giveUp();
     await cosmic('leave'); on.down({why: ''});
-    // The next tailnet may be another's: it hears nothing of the sites of this one, and has its own names.
-    later.length = 0; kernel.suffix = ''; await cosmic('secret', {name: 'suffix', value: ''});
-    for (const w of [...windows.values()]) if (w.key.startsWith('site ') && !w.past.every(({url}) => url.startsWith('tab:'))) w.node.querySelector('.close').click();
-    await keepShape();
+    // The next tailnet has its own names.
+    kernel.suffix = ''; await cosmic('secret', {name: 'suffix', value: ''});
+    await leaveSites();
   },
-  wireguard: (what, more) => cosmic('wireguard ' + what, more),
+  async wireguard(what, more) {
+    const got = await cosmic('wireguard ' + what, more);
+    if (got.other || (what === 'down' && more?.forget)) await leaveSites();
+    return got;
+  },
   ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
   locked: () => !!keep.lock,
   lock: () => change(async () => {
@@ -482,6 +482,20 @@ function again(one) {
   return placedAs(windows.get(one.key), one);
 }
 /** Counts the starts that did not last. */
+/** Opens the windows that waited for a network, behind what is in use. */
+function reopen() {
+  const top = [...windows.values()].find(({node}) => node.classList.contains('front')), at = document.activeElement;
+  if (later.length) trying().catch(() => {});
+  for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
+  if (top) front(top);
+  if (PHONE.matches && at !== document.activeElement && top?.node.contains(at)) at.focus({preventScroll: true});
+}
+/** Closes the windows of sites: the next network may be another's, and hears nothing of the sites of this one. */
+function leaveSites() {
+  later.length = 0;
+  for (const w of [...windows.values()]) if (w.key.startsWith('site ') && !w.past.every(({url}) => url.startsWith('tab:'))) w.node.querySelector('.close').click();
+  return keepShape();
+}
 let tries = 0;
 async function trying() {
   clearTimeout(trying.timer);
@@ -501,7 +515,7 @@ async function back() {
     await trying().catch(error => note(error.message));
   } catch (error) { note(error.message); was = {all: []}; }
   was.all = was.all.filter(one => !one.key.startsWith('terminal ') || (Array.isArray(one.past) && Array.isArray(one.text) && one.text.every(Array.isArray)));
-  const main = was.all.find(({key}) => key === 'terminal 1'), {control} = await cosmic('hello');
+  const main = was.all.find(({key}) => key === 'terminal 1'), control = (await cosmic('hello')).control || (await cosmic('wireguard status')).wanted;
   if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
   for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
   top ??= windows.get('terminal 1');
@@ -760,7 +774,8 @@ async function typed(text, init) {
   // With a tunnel and no tailnet, there are no machines to know.
   const {services, exit} = await cosmic('status').catch(error => { if (tunnel.wanted) return {services: []}; throw error; });
   // A public site, which an exit node or the tunnel carries: https, and never less because it was not reached there.
-  if ((exit || tunnel.all) && host.includes('.') && !(await cosmic('lookup', {host})).address) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
+  const {address, own} = (exit || tunnel.all) && host.includes('.') && !kernel.own(plain(host)) ? await cosmic('lookup', {host}) : {own: true};
+  if (!address && !own) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
   const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
   try { return await read(first + text.trim(), init); } catch (error) {
     // Nothing listens there. What else fails, such as a certificate, is not a reason to go on without TLS.

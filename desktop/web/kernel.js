@@ -162,8 +162,8 @@ export class Kernel {
   async route(host, agent = false) {
     if (Object.values(MODELS).some(model => new URL(model.origin).hostname === host)) return 'browser';
     if (this.own(host)) return 'node';
-    const {address, out} = await this.cosmic('lookup', {host});
-    return address || (out && !agent) ? 'node' : 'browser';
+    const {address, out, own} = await this.cosmic('lookup', {host, agent});
+    return own || address || (out && !agent) ? 'node' : 'browser';
   }
   /** Opens a program's connection. With a token kept, `git` reaches GitHub's API by the browser, exit node or not: only so the page puts it in.
    *  What a model's agent runs has the public web alone: a machine of the tailnet would

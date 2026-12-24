@@ -18,7 +18,9 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.match(await t.run('cosmic wireguard up home.conf'),/needs a relay/);assert.match(await t.run('cosmic wireguard up home.conf --relay=ws://evil.example/'),/--relay takes/);
  assert.match(await t.run('cosmic wireguard up nothere.conf '+URL_),/no such file/);
  // A wrong token: told, and nothing is up or wanted.
- assert.match(await up('home.conf '+URL_,'wrong-token-0123456789abcdef01234567'),/relay/);assert.match(await t.run('cosmic wireguard status'),/tunnel is down/);
+ assert.match(await up('home.conf '+URL_,'wrong-token-0123456789abcdef01234567'),/relay/);assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);
+ await t.type('log');await p.waitForFunction(()=>/took no WebSocket|the connection failed/.test([...document.querySelectorAll('.window pre.out')].at(-1)?.innerText??''));
+ const quiet=async()=>assert(!(await p.evaluate(()=>document.documentElement.outerHTML)).match(/token\.|relay-token|wrong-token/));await quiet();
  // Up: by address, by the config's own name, and in a window. What else there is goes the browser's way.
  assert.match(await up('home.conf '+URL_),/tunnel is up\.[^]*10\.77\.0\.2[^]*rm home\.conf/);
  assert.match(await t.run('cosmic fetch http://10.77.0.1/one'),/hello from the far side, at \/one/);
@@ -28,6 +30,12 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  await p.evaluate(()=>{tab.browse('nas.home.test/three')});await until(()=>p.frames().some(f=>f.parentFrame()));await p.waitForTimeout(2500);
  assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/far side, at \/three/);await p.screenshot({path:d+'/site.png'});
  assert.match(await t.run('cosmic wireguard status'),/last handshake/);
+ // An up that fails changes nothing: the tunnel stays, and what is kept of it.
+ assert.match(await up(URL_,'wrong-token-0123456789abcdef01234567'),/took no WebSocket/);assert.match(await t.run('cosmic fetch http://10.77.0.1/kept'),/at \/kept/);
+ // One that Ctrl-C gave up does not end, or replace, the next: port 1098 takes a connection and says nothing.
+ const mute=require('net').createServer(()=>{}).listen(1098,'127.0.0.1');
+ await t.type('cosmic wireguard up full.conf --relay=ws://127.0.0.1:1098/');await p.waitForFunction(()=>/relay's token/.test(document.querySelector('.term').innerText.slice(-200)));await p.keyboard.type(token);await p.keyboard.press('Enter');await p.waitForTimeout(1000);await p.keyboard.press('Control+c');await t.idle();
+ assert.match(await up('home.conf '+URL_),/tunnel is up/);await p.waitForTimeout(16000);mute.close();assert.match(await t.run('cosmic wireguard status'),/tunnel is up/);assert.match(await t.run('cosmic fetch http://10.77.0.1/still'),/at \/still/);
  // No program reads the config or the token.
  const token_=token,key=/PrivateKey = (\S+)/.exec(fs.readFileSync(d+'/home.conf','utf8'))[1];await t.run('rm home.conf');
  assert(!JSON.stringify(await p.evaluate(async()=>[await tab.cosmic('wireguard status'),await tab.cosmic('files'),document.documentElement.outerHTML,{...localStorage}])).match(new RegExp([token_,key.replace(/[+/=]/g,'\\$&')].join('|'))));
@@ -40,10 +48,15 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  // Everything through it: a public name too, though not an agent's. While the relay is away, nothing goes another way.
  assert.match(await up('full.conf '+URL_),/every site is now reached/);assert.match(await t.run('cosmic fetch http://public.example.com/seven'),/at \/seven/);
  assert.equal(await ways(['public.example.com',false],['public.example.com',true],['elsewhere.example.com',false]),'node,browser,node');
+ await p.evaluate(()=>{tab.browse('nas.home.test/typed')});await p.waitForTimeout(2500);assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/at \/typed/);
  r.kill();await p.waitForTimeout(500);await p.reload();await t.idle();
+ assert.equal(await ways(['nas.home.test',true]),'node'); // For an agent that is a refusal, and no question to the public DNS.
  assert.equal(await ways(['public.example.com',false],['public.example.com',true]),'node,browser');assert.match(await t.run('cosmic fetch http://public.example.com/eight',90000),/tunnel|not up|relay/);
  assert.match(await t.run('cosmic wireguard status'),/not up/);
- assert.match(await t.run('cosmic wireguard down --forget'),/erased/);assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);assert.equal(await ways(['public.example.com',false]),'browser');
+ assert.match(await up('',null),/took no WebSocket/);await t.type('log');await p.waitForTimeout(500);await quiet();
+ // The relay comes back, and with no word the tunnel and the window of its site do.
+ r=relay(origin,'127.0.0.1:51899');await until(async()=>/at \/back/.test(await t.run('cosmic fetch http://public.example.com/back')),70000);await until(()=>p.frames().some(f=>f.parentFrame()));
+ assert.match(await t.run('cosmic wireguard down --forget'),/erased/);assert(!p.frames().some(f=>f.parentFrame()));r.kill();await p.waitForTimeout(500);assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);assert.equal(await ways(['public.example.com',false]),'browser');
  // A page that the relay does not name.
  r=relay('https://other.example','127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);assert.match(await up('full.conf '+URL_),/--origin=/);assert.match(r.said,/origin/);
  console.log(r.said.slice(-300));assert(!(r.said+far.said).includes(token));console.log('PASS');

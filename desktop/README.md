@@ -22,6 +22,9 @@ still hold it, so make a key that serves once and ends soon. `tests/exit.cjs` te
 `cosmic wireguard up home.conf --relay=wss://relay.example.com/` brings up a tunnel to a plain WireGuard peer, with a
 tailnet or without one. A browser sends no UDP, so `cosmic wireguard relay` has to run on a machine that reaches the
 peer (`--origin` names this page). The relay sees only what WireGuard encrypted. A host goes to the tailnet, then to the
-tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. While a tunnel for every address is not up,
-nothing goes another way; only `cosmic wireguard down` ends that. The config and the token lie with the node's keys,
-where no program reads them. `tests/wireguard.cjs` tests it.
+tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. The names and addresses of a tailnet that
+the tab is on go to it alone, and those of the config's `DNS` domains to the tunnel alone. A tunnel that takes most
+addresses is one for everything: while it is not up, nothing goes another way, until `cosmic wireguard down`. Not so are
+the hosts of agents' models, what an agent's programs fetch, which never reach the tunnel, and `git` with a GitHub
+token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
+`tests/wireguard.cjs` tests it.

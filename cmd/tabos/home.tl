@@ -86,7 +86,8 @@ end
 function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   local keys, why = Sqlite.open(dir .. "/keys.db", { writable = true })
   if keys == nil then return nil, why end
-  local ok, why2 = keys:exec("CREATE TABLE IF NOT EXISTS keep (name TEXT PRIMARY KEY, value BLOB NOT NULL)")
+  -- What is forgotten is overwritten, and not only unlinked.
+  local ok, why2 = keys:exec("PRAGMA secure_delete = ON; CREATE TABLE IF NOT EXISTS keep (name TEXT PRIMARY KEY, value BLOB NOT NULL)")
   if ok == nil then return nil, why2 end
   local files, why3 = Sqlite.open(dir .. "/home.db", { writable = true })
   if files == nil then return nil, why3 end
