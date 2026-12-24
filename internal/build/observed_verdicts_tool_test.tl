@@ -136,6 +136,26 @@ local function test_a_pass_stands_only_with_the_lines_its_test_hit(tmp: string)
   assert(third:find("1 ran, 0 stood", 1, true), third)
 end
 
+--- What a run tells `cosmic test --mutate` of a test that starts the program ([`internal.build.test_reached`]): the lines
+--- it hit of a module the program carries and the test read nothing of, and that they are not known once it read every
+--- module, though the shared verdicts still hold what it read before.
+local function test_a_module_a_test_did_not_read_is_told_as_not_reached(tmp: string)
+  local flag, reached = assert(Fs.absolute(tmp)) .. "/flag", assert(Fs.absolute(tmp)) .. "/reached"
+  local project = project_in(tmp, (flagged_source(flag):gsub("  assert%(not assert%(Fs%.status%b()%)%.exists, \"flagged\"%)",
+    "  if assert(Fs.status(\"" .. flag .. "\")).exists then\n    assert(Fs.read(assert(require(\"cosmic.proc\").executable())))\n  end")))
+  assert(Fs.mkdirs(project.root .. "/internal/build"))
+  assert(Fs.write(project.root .. "/internal/build/flow.tl", "local record flow\nend\n\nreturn flow\n"))
+  project.env["COSMIC_TEST_REACHED_FILE"] = "internal/build/flow.tl"
+  project.env["COSMIC_TEST_REACHED"] = reached
+  local first = project:run("first")
+  assert(first:find("1 ran, 0 stood", 1, true), first)
+  assert(assert(Fs.read(reached)) == "reads_test.tl:test_starts_the_program\t\nend\n", assert(Fs.read(reached)))
+  project.env["COSMIC_TEST_ALL"] = "1"
+  assert(Fs.write(flag, ""))
+  local _ = project:run("second")
+  assert(assert(Fs.read(reached)) == "reads_test.tl:test_starts_the_program\t*\nend\n", assert(Fs.read(reached)))
+end
+
 local function test_a_test_runs_where_told_to_or_where_a_module_it_read_moved(tmp: string)
   local project = project_in(tmp, reads_source)
   local first = project:run("first")

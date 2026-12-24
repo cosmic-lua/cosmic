@@ -1527,12 +1527,16 @@ function test_key.may_turn_on(rec: Recording, m: Module, id: string, path: strin
   if parts == nil or parts.rows[path] == nil then return true end
   local rest_key = rest_key_of(rec, m, id, parts)
   if rest_key == nil then return true end
-  -- As this run left it: what a test that ran just now read is there, and no longer what one that failed did.
-  local row, _ = rec.records:one("SELECT names, digest FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+  -- This run forgot the reads of a test that read every module, or failed; the shared verdicts still hold its older ones.
+  for _, forgotten in ipairs(rec.owed.unread or {}) do
+    if forgotten == rest_key then return true end
+  end
   local names, digest = "", ""
+  local row, trouble = rec.records:one("SELECT names, digest FROM observed_passes WHERE rest_key = ?1", { text(rest_key) })
   if row ~= nil then
     names, digest = row:text(1), row:text(2)
   else
+    if trouble ~= nil then return true end
     local _, read = observed_shared(rec, parts, rest_key)
     if read == nil then return true end
     names, digest = read.names, read.digest
