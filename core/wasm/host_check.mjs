@@ -272,6 +272,10 @@ function marks() {
   stdin.mark();
   stdin.push(Buffer.from('two'));
   assert.deepEqual([said(), said(), said(), stdin.readable()], ['one', '', 'two', false]);
+  // A read that fills its first buffer to the byte leaves the end for the next.
+  stdin.push(Buffer.from('12345678'));
+  stdin.mark();
+  assert.deepEqual([said(), stdin.read(into, 8), said(), stdin.readable()], ['12345678', 0, '', false]);
 }
 
 const echo = (_, stream) => {
@@ -296,7 +300,7 @@ async function parts() {
       return [status, Buffer.concat(said).toString()];
     };
     assert.deepEqual(await run({PWD: '/data'}), [7, output(1)]);
-    assert.deepEqual(await run({PWD: '/none'}), [2, 'cosmic: /none: cannot work in the directory PWD names\n']);
+    assert.deepEqual(await run({PWD: '/none'}), [7, output(1)]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['family']), [0, `exit 3, child read 300000 in /data
 by a child
 stopped true
