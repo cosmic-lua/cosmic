@@ -7,7 +7,8 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local WuffsParsers = require("internal.build.wuffs_parsers")
 
-Test.policy{ grants = { { path = "core/", letters = "r" }, { path = "vendor/wuffs/PIN", letters = "r" } } }
+Test.policy{ grants = { { path = "bin/wuffs-parsers", letters = "r" }, { path = "internal/build/", letters = "r" },
+  { path = "core/", letters = "r" }, { path = "vendor/wuffs/PIN", letters = "r" } } }
 
 local function test_each_header_is_made_from_its_source()
   local version = WuffsParsers.version((assert(Fs.read(WuffsParsers.PIN))))
@@ -18,7 +19,24 @@ local function test_each_header_is_made_from_its_source()
     -- Up to the compiler's first line, from where CI compares.
     local opening = WuffsParsers.opening(name, source, version) .. "#ifndef WUFFS_INCLUDE_GUARD__"
     assert(header:sub(1, #opening) == opening, WuffsParsers.header_path(name) ..
-        " is not made from " .. WuffsParsers.source_path(name) .. ": run bin/cosmic internal/build/write_wuffs_parsers.tl")
+        " is not made from " .. WuffsParsers.source_path(name) .. ": run bin/wuffs-parsers")
+  end
+end
+
+--- The script copies every module of the tree that the writer requires, itself or through another: the release that runs it
+--- finds no other.
+local function test_the_script_copies_what_the_writer_requires()
+  local script = assert(Fs.read("bin/wuffs-parsers"))
+  local copied: mut {string: boolean} = {}
+  for name in assert(script:match("\nfor file in ([^;]+); do\n")):gmatch("%S+") do
+    copied[name] = true
+  end
+  assert(copied["write_wuffs_parsers"] == true and copied["wuffs_parsers"] == true, script)
+  for name in pairs(copied) do
+    local source = assert(Fs.read("internal/build/" .. name .. ".tl"))
+    for required in source:gmatch("require%(\"internal%.build%.([%w_.]+)\"%)") do
+      assert(copied[(required:gsub("%.", "/"))] == true, "bin/wuffs-parsers does not copy internal.build." .. required)
+    end
   end
 end
 
