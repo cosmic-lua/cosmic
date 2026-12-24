@@ -20,7 +20,8 @@ ssize_t cosmic_read_small (const char *path, int flags, char *text,
 
 #if defined(__linux__)
 /* Reads the file at `path` whole into a block of the core's C heap, which
- * the caller frees, and its length into `used`: 0, or the errno that
+ * the caller frees, ended with a NUL, and its length without that NUL into
+ * `used`: 0, or the errno that
  * refused it, ENOMEM for a block refused. Linux only: only /proc's files
  * are read whole, which have no size to ask for first. */
 int cosmic_read_whole (const char *path, char **text, size_t *used);

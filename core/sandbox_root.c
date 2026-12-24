@@ -1337,7 +1337,7 @@ static _Noreturn int idmap_holder (void *argument) {
   const struct idmap_holder *holder = argument;
   char byte = syscall(SYS_unshare, CLONE_NEWUSER) == 0 ? 1 : 0;
   if (write(holder->told, &byte, 1) != 1) _exit(127);
-  while (byte == 1 && read(holder->hold, &byte, 1) < 0 && errno == EINTR) {}
+  if (byte == 1) (void)cosmic_read_full(holder->hold, &byte, 1);
   _exit(0);
 }
 
@@ -1570,14 +1570,8 @@ static _Noreturn void start_unveiled (const struct spawn_plan *plan, const int *
   if (start.exe >= 0) close(start.exe);
   if (!failure) {
     int answer = 0;
-    size_t received = 0;
-    while (received < sizeof answer) {
-      ssize_t got = read(ready[0], (char *)&answer + received, sizeof answer - received);
-      if (got < 0 && errno == EINTR) continue;
-      if (got <= 0) break;
-      received += (size_t)got;
-    }
-    failure = received == sizeof answer ? answer : ECHILD;
+    ssize_t received = cosmic_read_full(ready[0], &answer, sizeof answer);
+    failure = received == (ssize_t)sizeof answer ? answer : ECHILD;
   }
   if (ready[0] >= 0) close(ready[0]);
   if (!failure) {

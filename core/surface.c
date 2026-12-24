@@ -25,6 +25,7 @@
 #include "json.h"
 #include "lauxlib.h"
 #include "lualib.h"
+#include "retry.h"
 #include "store.h"
 #include "syscalls.h"
 #include "testing.h"
@@ -89,17 +90,8 @@ static int surface_print (lua_State *L) {
 
   size_t len;
   const char *text = lua_tolstring(L, -1, &len);
-  size_t at = 0;
-  while (at < len) {
-    ssize_t put = write(STDOUT_FILENO, text + at, len - at);
-    if (put < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return luaL_error(L, "print: %s", cosmic_errno_describe(errno, NULL));
-    }
-    at += (size_t)put;
-  }
+  int failure = cosmic_write_whole(STDOUT_FILENO, text, len);
+  if (failure != 0) return luaL_error(L, "print: %s", cosmic_errno_describe(failure, NULL));
   lua_pop(L, 1);
   return 0;
 }

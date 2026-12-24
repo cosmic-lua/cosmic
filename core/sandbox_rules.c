@@ -438,8 +438,8 @@ static _Noreturn void watch_parent_end (pid_t parent, pid_t program, bool group,
   if (failure) _exit(1);
   for (;;) {
     struct kevent seen[2];
-    int count = kevent(queue, NULL, 0, seen, 2, NULL);
-    if (count < 0 && errno == EINTR) continue;
+    int count;
+    COSMIC_RETRY(count, kevent(queue, NULL, 0, seen, 2, NULL));
     if (count < 0) _exit(1);
     bool parent_ended = false;
     for (int i = 0; i < count; i++) {
@@ -485,17 +485,9 @@ static int watch_parent (pid_t parent, bool group, int below) {
   int failure = between < 0 ? errno : 0;
   close(ready[1]);
   if (between > 0) {
-    int waited;
-    while (waitpid(between, &waited, 0) < 0 && errno == EINTR) {}
+    cosmic_reap(between);
     int answer = 0;
-    size_t received = 0;
-    while (received < sizeof answer) {
-      ssize_t got = read(ready[0], (char *)&answer + received, sizeof answer - received);
-      if (got > 0) { received += (size_t)got; continue; }
-      if (got < 0 && errno == EINTR) continue;
-      break;
-    }
-    if (received != sizeof answer) failure = EIO;
+    if (cosmic_read_full(ready[0], &answer, sizeof answer) != (ssize_t)sizeof answer) failure = EIO;
     else if (answer != 0) failure = answer;
     else if (getppid() != parent) failure = ESRCH;
   }
@@ -1006,27 +998,10 @@ static bool within_path (const char *path, const char *outer) {
 static int mounts_read (struct mount_line **lines, char **text) {
   *lines = NULL;
   *text = NULL;
-  FILE *file = fopen("/proc/self/mountinfo", "re");
-  if (file == NULL) return -1;
-  size_t used = 0, room = 16384;
-  char *buffer = cosmic_malloc(room);
-  while (buffer != NULL) {
-    size_t got = fread(buffer + used, 1, room - used - 1, file);
-    used += got;
-    if (used + 1 < room) break;
-    room *= 2;
-    char *grown = cosmic_realloc(buffer, room);
-    if (grown == NULL) cosmic_free(buffer);
-    buffer = grown;
-  }
-  bool unread = buffer != NULL && ferror(file);
-  fclose(file);
-  if (buffer == NULL) return -2;
-  if (unread) {
-    cosmic_free(buffer);
-    return -1;
-  }
-  buffer[used] = '\0';
+  char *buffer;
+  size_t used;
+  int failure = cosmic_read_whole("/proc/self/mountinfo", &buffer, &used);
+  if (failure != 0) return failure == ENOMEM ? -2 : -1;
   int count = 0;
   for (size_t k = 0; k < used; k++) count += buffer[k] == '\n';
   struct mount_line *out = cosmic_malloc((size_t)(count > 0 ? count : 1) * sizeof *out);

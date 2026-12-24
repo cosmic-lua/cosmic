@@ -57,6 +57,7 @@
 #include "guard.h"
 #include "memory.h"
 #include "portable.h"
+#include "retry.h"
 #include "store.h"
 #include "lauxlib.h"
 #include "process.h"
@@ -1400,9 +1401,7 @@ static bool peer_gone (int fd) {
   if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0 || type != SOCK_STREAM) return true;
   struct pollfd watched = { fd, POLLIN | PEER_ENDED, 0 };
   int found;
-  do {
-    found = poll(&watched, 1, 0);
-  } while (found < 0 && errno == EINTR);
+  COSMIC_RETRY(found, poll(&watched, 1, 0));
   if (found < 0 || (watched.revents & (POLLNVAL | PEER_ENDED)) != 0) return true;
   if ((watched.revents & POLLIN) == 0) return false;
   /* An end or a reset that came after the poll, or a failure Darwin
@@ -1410,9 +1409,7 @@ static bool peer_gone (int fd) {
    * bytes, and a peek takes nothing. */
   char byte;
   ssize_t peeked;
-  do {
-    peeked = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-  } while (peeked < 0 && errno == EINTR);
+  COSMIC_RETRY(peeked, recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT));
   if (peeked > 0) return false;
   return peeked == 0 || (errno != EAGAIN && errno != EWOULDBLOCK);
 }
@@ -1541,9 +1538,7 @@ COSMIC_SYSCALL(sendto, 3) {
   if (failure == 0) failure = datagram_type(fd);
   if (failure != 0) return cosmic_fail_effect(L, failure);
   ssize_t sent;
-  do {
-    sent = sendto(fd, data, size, 0, (const struct sockaddr *)&target.address, target.length);
-  } while (sent < 0 && errno == EINTR);
+  COSMIC_RETRY(sent, sendto(fd, data, size, 0, (const struct sockaddr *)&target.address, target.length));
   if (sent < 0) return cosmic_fail_effect(L, errno);
   if ((size_t)sent != size) return cosmic_fail_effect(L, EIO);
   return cosmic_ok(L);
@@ -1616,9 +1611,7 @@ COSMIC_SYSCALL(recvfrom, 3) {
   message.msg_control = control.bytes;
   message.msg_controllen = sizeof control.bytes;
   ssize_t received;
-  do {
-    received = recvmsg(fd, &message, 0);
-  } while (received < 0 && errno == EINTR);
+  COSMIC_RETRY(received, recvmsg(fd, &message, 0));
   if (received < 0) return cosmic_fail(L, errno);
   if ((message.msg_flags & MSG_TRUNC) != 0 || received > maximum) return cosmic_fail(L, EMSGSIZE);
   int hops = hops_received(&message, (const unsigned char *)control.bytes, sizeof control.bytes);
@@ -1852,9 +1845,7 @@ static lua_Integer interface_named (const char *name) {
   } reply;
   ssize_t got = -1;
   if (send(fd, &request, request.header.nlmsg_len, 0) == (ssize_t)request.header.nlmsg_len) {
-    do {
-      got = recv(fd, &reply, sizeof reply, MSG_DONTWAIT);
-    } while (got < 0 && errno == EINTR);
+    COSMIC_RETRY(got, recv(fd, &reply, sizeof reply, MSG_DONTWAIT));
   }
   close(fd);
   if (got < (ssize_t)NLMSG_LENGTH(sizeof(struct ifinfomsg)) || reply.header.nlmsg_type != RTM_NEWLINK)
@@ -1929,9 +1920,7 @@ COSMIC_SYSCALL(send, 4) {
   const int flags = MSG_DONTWAIT;
 #endif
   ssize_t sent;
-  do {
-    sent = send(fd, data, size, flags);
-  } while (sent < 0 && errno == EINTR);
+  COSMIC_RETRY(sent, send(fd, data, size, flags));
   if (sent < 0) return cosmic_fail(L, errno);
   lua_pushinteger(L, (lua_Integer)sent);
   return 1;
@@ -2002,9 +1991,7 @@ COSMIC_SYSCALL(recv, 2) {
   char data[65536];
   size_t want = (size_t)maximum < sizeof data ? (size_t)maximum : sizeof data;
   ssize_t received;
-  do {
-    received = recv(fd, data, want, MSG_DONTWAIT);
-  } while (received < 0 && errno == EINTR);
+  COSMIC_RETRY(received, recv(fd, data, want, MSG_DONTWAIT));
   if (received < 0) return cosmic_fail(L, errno);
   lua_pushlstring(L, data, (size_t)received);
   return 1;
@@ -2071,9 +2058,7 @@ int cosmic_send_rights (int channel, const int *fds, size_t count, void *room) {
   const int flags = 0;
 #endif
   ssize_t sent;
-  do {
-    sent = sendmsg(channel, &message, flags);
-  } while (sent < 0 && errno == EINTR);
+  COSMIC_RETRY(sent, sendmsg(channel, &message, flags));
   if (sent < 0) return errno;
   return sent == 1 ? 0 : EPROTO;
 }
@@ -2156,9 +2141,7 @@ COSMIC_SYSCALL(recvfds, 2) {
   const int flags = 0;
 #endif
   ssize_t got;
-  do {
-    got = recvmsg(fd, &message, flags);
-  } while (got < 0 && errno == EINTR);
+  COSMIC_RETRY(got, recvmsg(fd, &message, flags));
   if (got < 0) return cosmic_fail(L, errno);
   bool malformed = message.msg_controllen > capacity;
   if (malformed) message.msg_controllen = capacity;
