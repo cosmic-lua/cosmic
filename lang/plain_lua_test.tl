@@ -205,6 +205,7 @@ print(x)]==], gives = "2", refused = "shadows" },
   { lua = [==[local ok, e = pcall(error, { code = 2 })
 print(ok, e.code)]==], gives = "false\t2", refused = "any_use" },
   { lua = [==[print(0x1p4)]==], gives = "16.0", refused = "hex_float" },
+  { lua = [==[print(0xffffffffffffffffff)]==], gives = "-1", refused = "hex_wraps" },
   { lua = [==[local t = { a = 1 }
 print(t.b)]==], gives = "nil", refused = "field_unknown" },
 }

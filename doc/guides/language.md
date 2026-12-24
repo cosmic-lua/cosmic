@@ -549,6 +549,7 @@ print(math.floor(total))
 An integer has 64 bits. `+`, `-`, `*`, `//` and `math.abs` raise an error when the result needs more, where Lua gives a
 wrong number in silence. A `for` loop may run to `math.maxinteger`. A hash or another algorithm that is defined to keep
 the low 64 bits says so, with [`Number.wrapping_add`], [`Number.wrapping_sub`] or [`Number.wrapping_mul`] of [`cosmic.number`].
+A hexadecimal literal of more than 64 bits, which Lua cuts in silence, is `hex_wraps`.
 Compare before you compute where an input picks the number: `offset > size - length` instead of
 `offset + length > size`.
 

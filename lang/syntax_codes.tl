@@ -17,6 +17,8 @@ local record SyntaxCodes
     "digit_separator"
     -- a hexadecimal float: the token is the number
     "hex_float"
+    -- a hexadecimal integer of more than 64 bits: the token is the number Lua makes of it
+    "hex_wraps"
     -- a numeral Lua reads as one token and cannot convert
     "malformed_number"
     -- a short string with no closing quote before the end of its line
@@ -35,7 +37,7 @@ local record SyntaxCodes
   --- them too, then its own.
   enum ParserCode
     "label_or_goto" "long_comment" "unterminated_long_comment"
-    "digit_separator" "hex_float" "malformed_number" "unterminated_string"
+    "digit_separator" "hex_float" "hex_wraps" "malformed_number" "unterminated_string"
     "unterminated_long_string" "bad_escape" "stray_byte" "invalid_utf8"
     -- a long string ended by a closing bracket within the text it was to hold
     "long_string_ended"
@@ -192,6 +194,12 @@ SyntaxCodes.lexer = {
     code = "hex_float", rule = LEFT_OUT,
     why = "a hexadecimal float is a number whose value a reader cannot see, and the language has no use for it",
     fix = "write the value in decimal: `<value>`",
+  },
+  {
+    code = "hex_wraps", rule = LEXICAL,
+    why = "an integer has 64 bits, and Lua drops the higher digits of a hexadecimal numeral in silence, so the value is not the " ..
+      "one written",
+    fix = "write at most 16 hexadecimal digits after `0x`, or the text of the digits as a string",
   },
   {
     code = "malformed_number", rule = LEXICAL,

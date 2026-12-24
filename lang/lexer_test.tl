@@ -379,6 +379,18 @@ local function test_a_hexadecimal_float_is_refused_and_the_number_kept()
   assert(only_error("0x1P-1").fix == "write the value in decimal: `0.5`")
 end
 
+local function test_a_hexadecimal_number_of_more_than_64_bits_is_refused()
+  local e = only_error("x = 0x1ffffffffffffffff")
+  assert(e.code == "hex_wraps" and e.y == 1 and e.x == 5 and e.length == 19)
+  assert(e.msg == "`0x1ffffffffffffffff` has more than 64 bits, and Lua keeps the low 64: `-1`", e.msg)
+  assert(token("x = 0x1ffffffffffffffff", 3).kind == "integer")
+  assert(only_error("0X00f0000000000000000").code == "hex_wraps")
+  -- 64 bits, and any number of zeros before them, are read whole.
+  for _, whole in ipairs({ "0xffffffffffffffff", "0x8000000000000000", "0x0000ffffffffffffffff", "0x00000000000000000", "0x00000000000000001" }) do
+    assert(#lex(whole).errors == 0, whole)
+  end
+end
+
 local function test_a_malformed_number_is_an_error_token()
   local fix = "write decimal digits with an optional fraction and exponent (`12`, `1.5`, `2e10`) or `0x` and " ..
     "hexadecimal digits (`0xFF`), and put a space between a number and the name or operator after it"
@@ -556,6 +568,7 @@ local REFUSALS <const>: {Lexer.Code: string} = {
   unterminated_long_comment = "--[[ x",
   digit_separator = "1_000",
   hex_float = "0x1p4",
+  hex_wraps = "0x10000000000000000",
   malformed_number = "3x",
   unterminated_string = "'x",
   unterminated_long_string = "[[x",
@@ -565,7 +578,7 @@ local REFUSALS <const>: {Lexer.Code: string} = {
 }
 
 local function test_every_code_has_a_refusal_with_a_message_and_a_fix()
-  assert(#Lexer.codes == 11)
+  assert(#Lexer.codes == 12)
   for _, code in ipairs(Lexer.codes) do
     local source = REFUSALS[code]
     assert(source ~= nil, code .. " has no refusal here")

@@ -719,9 +719,13 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
         end
       else
         number_kind = if math_type(value) == "integer" then "integer" else "number" end
-        if find(number_text, "^0[xX]") and find(number_text, "[%.pP]") then
-          add_error(errors, name, "hex_float", "a hexadecimal float is not in the grammar", -- checked: view_as_mut
-            hex_float_fix(value), pos, ne - pos + 1, line, x)
+        local is_float = find(number_text, "^0[xX]") ~= nil and find(number_text, "[%.pP]") ~= nil
+        if is_float or find(number_text, "^0[xX]0*[1-9a-fA-F]" .. ("%x"):rep(16)) ~= nil then
+          local msg = if is_float then "a hexadecimal float is not in the grammar" else
+            "`" .. number_text .. "` has more than 64 bits, and Lua keeps the low 64: `" .. tostring(value) .. "`" end
+          local fix = if is_float then hex_float_fix(value) else
+            "write at most 16 hexadecimal digits after `0x`, or the text of the digits as a string" end
+          add_error(errors, name, if is_float then "hex_float" else "hex_wraps" end, msg, fix, pos, ne - pos + 1, line, x) -- checked: view_as_mut
         end
       end
       kind = number_kind

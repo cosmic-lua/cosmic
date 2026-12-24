@@ -640,6 +640,11 @@ local CASES <const>: {Case} = {
     msg = "`m` is `{string: integer}`, which is no iterator function", fix = "iterate a list with `ipairs(...)`",
   },
   {
+    code = "insert_position", at = { line = 2, column = 18 },
+    source = "local xs: mut {integer} = {}\ntable.insert(xs, 0, 5)\nprint(#xs)\n",
+    msg = "`table.insert` takes a position from 1, and raises at `0`", fix = "write `table.insert(xs, 1, 5)` to put the value first",
+  },
+  {
     code = "pattern_malformed", at = { line = 1, column = 24 }, source = "local x = (\"abc\"):find(\"a)\")\nprint(x)\n",
     msg = "the pattern of `find` is malformed: `)` closes no capture (at character 2), and Lua raises \"invalid pattern capture\"",
     fix = "escape it as `%)` to match the character, or open the capture with `(` before it",
