@@ -67,9 +67,10 @@ Test.policy{
 }
 
 -- What one stage's `docs` may take: the rebuild, the settling rebuild where the case settles, and the command they
--- re-enter. The longest compiles the tree cold once, in its settle. The driver bounds each test and the file
--- (orchestration.tl's `fixed_point_test_timeout_ns`).
-local stage_timeout_ns <const> = Clock.seconds(210)
+-- re-enter. The longest compiles the tree cold once, in its settle, beside four other cases, which took over 210 s on a
+-- slow runner of CI (December 24, 2026) and 113 s alone on a host of four. The driver bounds each test, of two stages, and the file
+-- (orchestration.tl's `fixed_point_per_test_timeout_s` and `fixed_point_test_timeout_ns`).
+local stage_timeout_ns <const> = Clock.seconds(320)
 
 --- What one rebuild said it compiled and took back, in the order the
 --- rebuilds ran: internal.build.reboot's "rebuilt the tool in ... (N modules
