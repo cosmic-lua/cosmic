@@ -1,9 +1,9 @@
 --- How the word before the cursor may go on: the shell's commands, its variables, and the files.
 
 local Applets = require("internal.shell.applets")
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local type Shells = require("internal.shell.shell")
+local Machine = require("internal.shell.machine")
 local Syntax = require("internal.shell.syntax")
 
 local record Complete
@@ -82,7 +82,7 @@ function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
       for name in pairs(Applets.table) do
         offer(name)
       end
-      for name in (Env.get("COSMIC_SHELL_PAGE") or ""):gmatch("%S+") do
+      for name in Machine.page_programs():gmatch("%S+") do
         offer(name)
       end
       if bare ~= "" then

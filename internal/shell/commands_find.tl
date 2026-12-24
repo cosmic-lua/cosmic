@@ -39,6 +39,9 @@ local class Reader
   --- What the end of the walk runs.
   mut last: mut {function()}
   mut done: boolean
+  --- Whether it stays on the file system it began on, and whether it goes through links.
+  mut one_device: boolean
+  mut follow: boolean
 
   function next_word(self, name: string): string
     self.at = self.at + 1
@@ -100,6 +103,9 @@ local class Reader
       self.at = self.at + 1
       if word == ";" or (word == "+" and words[#words] == "{}") then
         self.acts = true
+        if word == "+" and name ~= "-exec" then
+          command:stop(name .. " takes one file at a time; end it with \\;")
+        end
         if word == "+" then return self:gathered(words) end
         break
       end
@@ -116,7 +122,8 @@ local class Reader
       if name == "-ok" and not command:agreed("`" .. table.concat(argv, " ") .. "`?") then
         return false
       end
-      return command.host:start(argv, {}) == 0
+      local directory = if name == "-execdir" then (command:path(visit.path:match("^(.*)/[^/]+/*$") or "."):gsub("/%.%f[/%z]", "")) else nil end
+      return command.host:start(argv, {}, nil, directory) == 0
     end
   end
 
@@ -335,6 +342,8 @@ local class Reader
       self.inner_first = true
       return function(_: Visit): boolean return true end
     end
+    if word == "-xdev" or word == "-mount" then self.one_device = true end
+    if word == "-follow" then self.follow = true end
     if word == "-true" or word == "-xdev" or word == "-mount" or word == "-follow" or word == "-noleaf" then
       return function(_: Visit): boolean return true end
     end
@@ -414,7 +423,7 @@ local function find(command: Command): integer
     end
   end
   if #starts == 0 then starts[1] = "." end
-  local reader: Reader = { command = command, words = words, at = 1, least = 0, most = math.maxinteger, inner_first = false, acts = false, last = {}, done = false }
+  local reader: Reader = { command = command, words = words, at = 1, least = 0, most = math.maxinteger, inner_first = false, acts = false, last = {}, done = false, one_device = false, follow = follow }
   local test: Test = function(_: Visit): boolean return true end
   if #words > 0 then
     test = reader:either()
@@ -425,7 +434,7 @@ local function find(command: Command): integer
   local function visit(path: string, name: string, start: string, depth: integer, above: {sys.Stat})
     if reader.done then return end
     Flow.breathe()
-    local at = if follow or (follow_starts and depth == 0) then command:stat(path) else nil end
+    local at = if reader.follow or (follow_starts and depth == 0) then command:stat(path) else nil end
     if at == nil then at = command:stat(path, true) end
     if at == nil then
       command:fail(path .. ": No such file or directory")
@@ -439,7 +448,8 @@ local function find(command: Command): integer
     end
     if not reader.inner_first then judge() end
     if at.kind == "dir" and depth < reader.most and not here.pruned and not reader.done then
-      local loops = false
+      local first = above[1]
+      local loops = reader.one_device and first ~= nil and first.dev ~= at.dev
       for _, one in ipairs(above) do
         loops = loops or (one.dev == at.dev and one.ino == at.ino and at.ino ~= 0)
       end
