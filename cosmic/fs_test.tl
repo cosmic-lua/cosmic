@@ -1298,7 +1298,7 @@ local function test_a_file_is_written_synced_and_read_in_pieces(tmp: string)
   assert(wrote == nil and trouble.errno == sys.EBADF, "a file opened to read was written")
 end
 
---- A read, a write and a sync of a closed File fail, and touches no
+--- A read, a write and a sync of a closed File fail, and touch no
 --- descriptor; a File made from a descriptor owns it.
 local function test_a_closed_file_answers_a_failure(tmp: string)
   local ends = assert(sys.pipe())
