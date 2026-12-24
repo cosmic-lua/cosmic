@@ -55,7 +55,7 @@ return function(argv: {string}): integer
   local result, why = Child.run({ assert(Proc.executable()) }, { timeout_ns = Child.FOREVER,
     policy = { setup = { database = { path = (argv[1] or ""), sha256 = nil }, set_env = given }, grants = { { profile = "system" }, { credential = "TOKEN", host = "api.a.test" } } },
     stdout = "capture", stderr = "capture", relay_log = "inherit" })
-  local _, _ = Fs.put(Fs.stdout, if result ~= nil then assert(result.stdout) .. (result.stderr or "") else "refused\t" .. tostring(why) .. "\n" end)
+  local _, _ = Fs.stdout:write(if result ~= nil then assert(result.stdout) .. (result.stderr or "") else "refused\t" .. tostring(why) .. "\n" end)
   return 0
 end
 ]==]
