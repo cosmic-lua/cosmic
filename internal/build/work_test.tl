@@ -463,7 +463,7 @@ local function test_a_file_dated_centuries_from_now_is_staged(tmp: string)
   assert(Fs.write(path, "return 1\n"))
   assert(Fs.set_mtime(path, 10413792000, 0))
   if assert(Fs.stat(path)).mtime ~= 10413792000 then
-    Test.skip("this file system holds no date past 2300")
+    Test.skip("this file system holds no date past 2262")
   end
   local handle = assert(work.open(tmp))
   assert(work.stage(handle, { own = false }))

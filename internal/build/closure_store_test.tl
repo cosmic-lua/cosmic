@@ -5,6 +5,7 @@
 --- it.
 
 local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
 local Sqlite = require("cosmic.sqlite")
 local analysis_schema = require("internal.build.analysis_schema")
 local closure_store = require("internal.build.closure_store")
@@ -593,6 +594,9 @@ local function test_a_projection_dated_centuries_from_now_gives_its_basis(tmp: s
   assert(unsigned:exec("DELETE FROM meta WHERE key = 'projected'"))
   assert(unsigned:close())
   assert(Fs.set_mtime(whole, 10413792000, 0))
+  if assert(Fs.stat(whole)).mtime ~= 10413792000 then
+    Test.skip("this file system holds no date past 2262")
+  end
   assert(assert(closure_store.basis(whole)).modules["greet"] ~= nil)
 end
 

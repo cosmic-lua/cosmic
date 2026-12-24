@@ -648,10 +648,17 @@ end
 local function test_a_file_dated_centuries_from_now_is_keyed(tmp: string)
   tree(tmp)
   assert(sys.utimensat(tmp .. "/suite/lib.tl", 10413792000, 0, 10413792000, 0))
+  if assert(Fs.stat(tmp .. "/suite/lib.tl")).mtime ~= 10413792000 then
+    Test.skip("this file system holds no date past 2262")
+  end
+  for _, file in ipairs({ "suite/t_test.tl", "suite/data/a.txt", "suite/data/deeper/b.txt" }) do
+    assert(sys.utimensat(tmp .. "/" .. file, 1000000000, 0, 1000000000, 0))
+  end
   local digests = declared_key.digests(tmp)
   local first = declared_key.compute(digests, spec())
   local later = declared_key.digests(tmp, declared_key.kept(digests))
   assert(first ~= nil and declared_key.compute(later, spec()) == first)
+  assert(later.read == 1, tostring(later.read))
   assert(Fs.write(tmp .. "/suite/lib.tl", "return 1\n"))
   assert(declared_key.compute(later, spec()) ~= first)
 end
