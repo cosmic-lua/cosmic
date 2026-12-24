@@ -395,24 +395,20 @@ local makers: {string: function(raw: {string: any}): Made} = {
     -- A TCP listener on the worker's own loopback: a unix one needs a `u`
     -- grant the policy path cannot give below Landlock ABI 9.
     local socket = assert(call(raw["listen"], { kind = "tcp", host = "127.0.0.1", port = 0 }, 1))
-    -- A numeric address resolves to itself, so the lookup opens nothing.
-    local lookup = assert(call(raw["lookup"], "127.0.0.1", -1))
     local tcp = call(members(socket)["fd"], socket)
     local datagram = assert(call(raw["datagram"], { kind = "udp", host = "127.0.0.1", port = 0 }))
     local udp = call(members(datagram)["fd"], datagram)
     local address = assert(call(raw["bound"], udp))
     assert(call(raw["sendto"], udp, "x", address))
     assert(socket_fixture.wait(assert(math.tointeger(udp)), false, 5000))
-    return { instances = { Socket = socket, Lookup = lookup, Address = address,
+    return { instances = { Socket = socket, Address = address,
       Packet = assert(call(raw["recvfrom"], udp, 1)),
       MulticastSettings = assert(call(raw["multicast_settings"], udp)),
       KeepaliveSettings = assert(call(raw["keepalive_settings"], tcp)),
-      InterfaceEntry = any_item(assert(call(raw["interfaces"]))),
-      Resolved = any_item(assert(call(members(lookup)["result"], lookup))) },
+      InterfaceEntry = any_item(assert(call(raw["interfaces"]))) },
       release = function()
         call(members(socket)["close"], socket)
         call(members(datagram)["close"], datagram)
-        call(members(lookup)["close"], lookup)
       end }
   end,
   tls = function(raw: {string: any}): Made

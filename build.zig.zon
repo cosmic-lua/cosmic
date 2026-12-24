@@ -6,6 +6,7 @@
         "build.zig",
         "internal/build/aws_lc.zig",
         "internal/build/vendor_libs.zig",
+        "internal/build/wasm.zig",
         "build.zig.zon",
         "core",
         "vendor",

@@ -55,7 +55,7 @@ local record Known
   mut disco: string
   hostname: string
   user: integer
-  tags: {string}
+  mut tags: {string}
   machine: string
   --- Its MagicDNS name, where it is not `<hostname>.example.ts.net.`.
   name?: string
@@ -77,9 +77,19 @@ local record Known
   --- WireGuard handshakes off.
   no_hybrid: boolean
   --- The attributes its CapMap holds besides, as the policy gives them.
-  attributes: {string}
+  mut attributes: {string}
   --- The Hostinfo it last told control.
   mut hostinfo: {string: Json.Value}
+end
+
+--- The tags `hostinfo` asks for, sorted and joined.
+local function asked_tags(hostinfo: {string: Json.Value}): string
+  local tags: mut {string} = {}
+  for _, tag in ipairs(Json.array_of(hostinfo["RequestTags"]) or {}) do
+    tags[#tags + 1] = Json.string_of(tag)!
+  end
+  table.sort(tags)
+  return table.concat(tags, ",")
 end
 
 --- A node's open map stream.
@@ -103,6 +113,8 @@ local record World
   socks: mut {string: FakeSock}
   --- Updates of endpoints control was sent.
   mut updates: integer
+  --- The node key and the tags asked for of each update control took.
+  reports: mut {string}
   --- Updates control answers with a failure, before it takes one.
   mut failed_updates: integer
   --- Node keys control holds expired.
@@ -286,7 +298,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, reports = {}, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, attributes = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
     limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = {}, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
@@ -587,7 +599,7 @@ local class FakeClient is Control.Client
     if n == nil then
       n = { id = #world.known + 1, key = key, disco = "", hostname = opts.hostname, user = self.user,
         tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, key_expiry = "", endpoints = {},
-        services_hash = "", vips = {}, attributes = world.attributes[opts.hostname] or {}, hostinfo = {}, home = if world.homes_reported then 0 else 1 end,
+        services_hash = "", vips = {}, attributes = world.attributes[opts.hostname] or {}, hostinfo = opts.hostinfo or {}, home = if world.homes_reported then 0 else 1 end,
         cap = world.caps[opts.hostname] or 152, no_hybrid = world.no_hybrid[opts.hostname] == true }
       world.known[#world.known + 1] = n
       changed(world)
@@ -641,6 +653,16 @@ local class FakeClient is Control.Client
         endpoints[#endpoints + 1] = e.addr
       end
       n.endpoints = endpoints
+      -- Tailscale's control takes other tags than an update last asked for,
+      -- and than the node has, as a wish to change them. It expires the key
+      -- of a node whose own tags may not give those (Go's testcontrol,
+      -- handleTagTransitionLocked); here none may.
+      local asked = asked_tags(opts.hostinfo or {})
+      world.reports[#world.reports + 1] = n.key .. asked
+      if asked ~= asked_tags(n.hostinfo) and asked ~= asked_tags({ RequestTags = Json.array(n.tags) }) then
+        n.key_expiry = Time.format_rfc3339(Clock.now_ns() - Clock.seconds(60))
+        world.expired[n.key] = true
+      end
       n.hostinfo = opts.hostinfo or {}
       if world.home_delay_ns > 0 then local _, _ = Clock.sleep(world.home_delay_ns) end
       local _ = take_home(world, n, opts.hostinfo or {})
@@ -693,6 +715,7 @@ local record Extra
   state?: string | Tailnet.State
   tags?: {string}
   auth_key?: string
+  hostinfo?: {string: Json.Value}
   on_login_url?: function(url: string)
   control_url?: string
   under_load?: integer
@@ -710,7 +733,7 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
   local e: Extra = extra or {}
   local state, tags = e.state, e.tags
   return {
-    hostname = hostname, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
+    hostname = hostname, hostinfo = e.hostinfo, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
     control_url = e.control_url or "https://control.test", state = state or Store.memory(), ephemeral = state == nil,
     under_load = e.under_load, followup_ns = e.followup_ns, control_key = e.control_key,
     control_cleartext_fallback = e.control_cleartext_fallback,
@@ -1750,8 +1773,19 @@ local function test_a_funnel_listener_takes_the_internets_connections()
     assert(none == nil and why3.message:find("the policy allows 443,8443-8444", 1, true) ~= nil, tostring(why3))
     local without, why4 = other:listen_funnel(443)
     assert(without == nil and why4.message:find("HTTPS", 1, true) ~= nil, tostring(why4))
-    assert(listener:close())
+    -- A policy that takes Funnel away shows in the node's status.
     local site_known = known_as(world, "site")
+    assert(#assert(site:status()).health == 0)
+    local granted = site_known.attributes
+    site_known.attributes = { "https" }
+    changed(world)
+    eventually(function(): boolean
+      return table.concat(assert(site:status()).health):find("port 443: tailnet: the node may not use Funnel", 1, true) ~= nil
+    end, "the lost Funnel told")
+    site_known.attributes = granted
+    changed(world)
+    eventually(function(): boolean return #assert(site:status()).health == 0 end, "Funnel given back")
+    assert(listener:close())
     eventually(function(): boolean return site_known.hostinfo["IngressEnabled"] == nil end, "control told")
     assert(site_known.hostinfo["Services"] == nil)
     local closed, why5 = server:dial("site", port, { timeout_ns = WAIT })
@@ -1998,6 +2032,8 @@ local function test_an_untagged_node_hosts_no_service()
     -- Nor does it tell control it hosts the service.
     local entry = world.known[1]!
     assert(entry.services_hash == "" and #world.vip_answers == 0, entry.services_hash)
+    local health = table.concat(assert(plain:status()).health, "; ")
+    assert(health:find("svc:wiki: only a tagged node", 1, true) ~= nil, health)
     plain:close()
   end)
 end
@@ -2870,6 +2906,117 @@ local function test_a_node_whose_renewal_is_refused_has_no_peers()
     a:close()
     c:close()
   end)
+end
+
+--- Runs a node of `world` that keeps its keys in `store` until control
+--- has its report, and returns its key.
+local function run_tagged(world: World, store: Tailnet.State, hostinfo?: {string: Json.Value}): string
+  local key = ""
+  Poll.run(function()
+    local before = world.updates
+    local node = assert(Tailnet.start(options(world, "wiki-1", 1, { state = store, tags = { "tag:wiki", "tag:app" },
+      hostinfo = hostinfo }), WAIT))
+    eventually(function(): boolean return world.updates > before end, "control has the node's report")
+    assert(assert(node:status()).backend_state == "Running")
+    key = assert(node:netmap()).node_key
+    node:close()
+  end)
+  return key
+end
+
+--- A tagged node that starts again and names no tags asks for those its
+--- map says it has, also where they changed while it was stopped, so
+--- control leaves its key alone.
+local function test_a_node_that_names_no_tags_keeps_its_key()
+  local world = new_world()
+  local store = Store.memory()
+  local key = run_tagged(world, store, { RequestTags = { "tag:wiki", "tag:app" } })
+  local known = assert(known_by_key(world, key))
+  assert(run_tagged(world, store) == key and world.expired[key] == nil, "the key is kept")
+  assert(asked_tags(known.hostinfo) == "tag:app,tag:wiki", asked_tags(known.hostinfo))
+  known.tags = { "tag:db" }
+  assert(run_tagged(world, store) == key and world.expired[key] == nil, "the key is kept with new tags")
+  assert(asked_tags(known.hostinfo) == "tag:db", asked_tags(known.hostinfo))
+  assert(table.concat(world.registers, ",") == "auth,none,none", table.concat(world.registers, ","))
+end
+
+--- A running node whose tags change asks for the new ones, and a node
+--- that registers anew, whose tags change with it, reports none it no
+--- longer has.
+local function test_a_running_node_asks_for_the_tags_it_has_now()
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  Poll.run(function()
+    local node = assert(Tailnet.start(options(world, "wiki-1", 1, { tags = { "tag:wiki" } }), WAIT))
+    local known = world.known[1]!
+    known.tags = { "tag:db" }
+    changed(world)
+    eventually(function(): boolean return asked_tags(known.hostinfo) == "tag:db" end, "the new tag asked for")
+    local old_key = known.key
+    known.tags = { "tag:app" }
+    known.expired = true
+    world.expired[old_key] = true
+    local text = map_of(world, old_key):gsub("tag:app", "tag:db")
+    changed(world, text)
+    eventually(function(): boolean return node.expired_why ~= "" end, "the key expires")
+    -- What changes between the new login and its first map waits for the map.
+    world.silent = true
+    eventually(function(): boolean return known.key ~= old_key and node.client ~= nil end, "the new login")
+    node:report()
+    local _, _ = Clock.sleep(Clock.ms(100))
+    world.silent = false
+    changed(world)
+    eventually(function(): boolean return asked_tags(known.hostinfo) == "tag:app" end, "the tag of the new login asked for")
+    assert(world.expired[known.key] == nil, "the new key is kept")
+    for _, report in ipairs(world.reports) do
+      assert(report ~= known.key .. "tag:db", "a report before the new login's map")
+    end
+    node:close()
+  end)
+end
+
+--- A report control fails is tried again with backoff, however many maps
+--- come meanwhile.
+local function test_maps_do_not_hasten_a_failed_report()
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  Poll.run(function()
+    local node = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    eventually(function(): boolean return world.updates > 0 end, "the first report")
+    world.failed_updates = 1000
+    local before = world.updates
+    node:report()
+    for _ = 1, 40 do
+      changed(world)
+      local _, _ = Clock.sleep(Clock.ms(10))
+    end
+    local tried = world.updates - before
+    assert(tried >= 1 and tried <= 3, tostring(tried))
+    node:close()
+  end)
+end
+
+--- A node that names other tags than it has may lose its key: its status
+--- then says why, until it is logged in again.
+local function test_a_key_lost_to_other_tags_is_told()
+  for asked, told in pairs({ ["tag:db"] = "tag:db", [""] = "none" }) do
+    local world = new_world()
+    local store = Store.memory()
+    local _ = run_tagged(world, store, { RequestTags = { "tag:wiki", "tag:app" } })
+    world.renewals_wait = true
+    Poll.run(function()
+      local tags: {Json.Value} = if asked == "" then {} else { asked } end
+      local node = assert(Tailnet.start(options(world, "wiki-1", 1, { state = store,
+        hostinfo = { RequestTags = Json.array(tags) } }), WAIT))
+      eventually(function(): boolean return assert(node:status()).backend_state == "NeedsLogin" end, "the key is lost")
+      local health = table.concat(assert(node:status()).health, "; ")
+      local why = "the node key expired: the node has the tags tag:app, tag:wiki and asked for " .. told
+      assert(health:find(why, 1, true) ~= nil, health)
+      world.renewals_wait = false
+      eventually(function(): boolean return #assert(node:status()).health == 0 end, "the node is well again")
+      node:close()
+    end)
+  end
 end
 
 --- A line of the log shows what control sent escaped, valid UTF-8 or

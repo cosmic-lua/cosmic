@@ -1134,7 +1134,7 @@ local function checked_job(tmp: string, base: {string}, project: string, name: s
   -- bin/zig logs each build, and leaves what it names.
   Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nmkdir -p o\nprintf '%s\\n' \"$*\" >> o/zig.ran\n" ..
       "case \"$*\" in\n" ..
-      "'build cores boot sanitized -Dboot-cores=all') mkdir -p o/bin o/sanitized/bin && ! [ -e o/sanitized/bin/cosmic ] && " ..
+      "'build cores boot sanitized wasm -Dboot-cores=all') mkdir -p o/bin o/sanitized/bin && ! [ -e o/sanitized/bin/cosmic ] && " ..
       "echo built > o/sanitized/bin/cosmic && printf '#!/bin/sh\\necho ran >> \"$0.ran\"\\n' > o/bin/cosmic && " ..
       "chmod 755 o/bin/cosmic ;;\n" ..
       "'build cores boot -Dboot-cores=all') [ ! -e o/sanitized/bin/cosmic ] ;;\n" ..
@@ -1172,7 +1172,7 @@ end
 --- contract, for the `checked` phase to read.
 local function test_the_checked_job_boots_and_builds_what_the_checked_phase_reads(tmp: string)
   local base, project = command(tmp)
-  checked_job(tmp, base, project, "one-build", { "platform", "boot", "checked" }, "build cores boot sanitized -Dboot-cores=all\n")
+  checked_job(tmp, base, project, "one-build", { "platform", "boot", "checked" }, "build cores boot sanitized wasm -Dboot-cores=all\n")
   checked_job(tmp, base, project, "plain", { "platform", "boot" }, "build cores boot -Dboot-cores=all\nbuild sanitized -Dboot-cores=all\n")
 end
 

@@ -179,8 +179,8 @@ local function test_a_datagram_too_large_raises_and_one_refused_fails_at_once()
   assert(none == nil and why.kind == "system" and why.errno == sys.EACCES, tostring(why))
 end
 
---- Lookups one after another in a run, each against a server that answers at once: c-ares closes each lookup's socket
---- itself, and the next opens one under the same number, which the run's wait finds ready (each lookup takes well
+--- Lookups one after another in a run, each against a server that answers at once: each lookup closes its own
+--- socket, and the next opens one under the same number, which the run's wait finds ready (each lookup takes well
 --- under its 4 s limit, where a wait on the closed socket's file would sit out a retry).
 local function test_lookups_one_after_another_in_a_run_each_answer_at_once()
   local took: mut {integer} = {}

@@ -1,0 +1,11 @@
+file: sqlite3.c
+note: A build with SQLITE_OMIT_WAL has no unixShmNode, which cosmicHeldInode() of patch 09 reads a WAL database's -shm file from. The wasm core is one: WASI has no shared memory. Upstream has no such function.
+--- find
+    struct stat sShm;
+    if( p->fileId.ino==0 ) continue;  /* Let go of: cosmic_unix_disown() */
+--- replace
+#ifndef SQLITE_OMIT_WAL
+    struct stat sShm;
+#endif
+    if( p->fileId.ino==0 ) continue;  /* Let go of: cosmic_unix_disown() */
+--- end

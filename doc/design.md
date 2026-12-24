@@ -186,6 +186,13 @@ the boot bridge. [`internal/build/vendor_libs.zig`]
 holds the vendored libraries' source lists, flags and targets, apart,
 since a prebuilt bundle's key hashes it and not `build.zig`.
 
+`bin/zig build wasm` builds a fourth core, for WebAssembly: wasm32-wasi with
+wasm exceptions, `core/wasm32-wasi/cosmic-core.wasm` in the build directory.
+No portable program carries it. It leaves out the C that needs a
+process, a socket, a terminal or the kernel's sandbox, and
+[`core/wasm/system.c`] raises for a call of it. [`internal/build/wasm.zig`]
+says what it leaves out and which flags it needs.
+
 zig's bundled musl is the libc on Linux, and its libSystem stubs are
 the link target on macOS. the zig pin is therefore the libc pin. a
 file names the zig version and the sha256 of each host's tarball.
@@ -346,13 +353,13 @@ untrusted pattern cannot make it backtrack for ever. musl's
 TRE-derived engine was the plan. it was not taken: it matches POSIX
 leftmost-longest, its backreferences backtrack, and it has no named
 groups. the core's engine reads RE2's syntax and matches leftmost-first,
-as Perl does, without backreferences or lookaround. DNS is c-ares, one resolver compiled the same on
-every target in place of each libc's `getaddrinfo`. the core's own
-poll loop drives it (core/ares_config.h). it reads `/etc/resolv.conf`
-and `/etc/hosts`. on macOS it also reads the system's DNS
-configuration, through Apple's dnsinfo, which reaches a Mach service.
-a lookup that names its own servers reads none of that but the hosts
-file (patch/cares/): the sandbox's network relay asks the servers its
+as Perl does, without backreferences or lookaround. DNS is a stub
+resolver in Teal ([`internal.cosmic.resolver`]), the same on every target, in place of
+each libc's `getaddrinfo`. it waits through [`cosmic.poll`], and reads
+`/etc/resolv.conf`, `/etc/nsswitch.conf` and `/etc/hosts`. on macOS configd writes that
+`resolv.conf` for the default resolver, so a server a VPN gives for one
+domain alone is not asked. a lookup that names its own servers reads
+none of that but the hosts file: the sandbox's network relay asks the servers its
 starter read once, so neither its policy nor its Seatbelt profile
 grants the rest ([`internal.cosmic.relay_start`]).
 
@@ -363,8 +370,7 @@ build. C only when two things hold. a benchmark on a real scenario
 says the Teal is too slow, and a fuzzed, vendorable C implementation
 exists.
 
-- DNS starts in C on the second half of that rule. c-ares is fuzzed
-  upstream (OSS-Fuzz). HTTP is Teal, over [`cosmic.net`].
+- DNS and HTTP are Teal, over [`cosmic.net`].
 - JSON is read by the core's own reader, written in Wuffs
   ([`core/jsontape.wuffs`]), on the first half: every program that talks
   to a service parses it. it reads RFC 8259, unless a caller names JSON5
@@ -1780,7 +1786,7 @@ its EVP_AEAD API. [`cosmic.cipher`] is over the raw
 secrets over the same table.
 
 the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
-`classical`) is [`cosmic.net`]'s, with c-ares for DNS. its client
+`classical`) is [`cosmic.net`]'s. its client
 and server use libssl directly ([`core/tls.c`]), with session tickets
 and the session cache off, so no session resumes. this is chosen, not
 left over. measured with a P-256 certificate and X25519MLKEM768, a
@@ -2251,6 +2257,7 @@ with the status `proposed`.
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
+[`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
@@ -2310,12 +2317,14 @@ with the status `proposed`.
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl
 [`internal.cosmic.globals`]: ../internal/cosmic/globals.d.tl
 [`internal.cosmic.relay_start`]: ../internal/cosmic/relay_start.tl
+[`internal.cosmic.resolver`]: ../internal/cosmic/resolver.tl
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/positions.tl`]: ../internal/build/positions.tl
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
+[`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl

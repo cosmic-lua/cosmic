@@ -1166,6 +1166,8 @@ end
 --- `int` that returns only truths ("pass-fail-int").
 local function returned_constant(ctx: Context, fn: Function)
   if fn.static or fn.name == "main" or state_first(fn) then return end
+  -- What this file defines stands in for functions with a real answer elsewhere, and says one thing on every path.
+  if ctx.file == "core/wasm/system.c" then return end
   local returns = fn.returns
   if #returns == 0 then return end
   local same: integer? = nil

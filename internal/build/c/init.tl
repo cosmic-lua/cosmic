@@ -100,6 +100,7 @@ local record c
   end
 
   mut variants: {c.Variant}
+  mut wasm: c.Variant
   mut own_warnings: {string}
   analyzed: function(path: string): boolean
 end
@@ -198,7 +199,7 @@ c.own_warnings = {
 --- Whether `path`, relative to the root, is a file `cosmic check` runs clang's static analyzer over: the core's own C, not
 --- its tests or the vendored libraries, whose findings are theirs. Nothing else runs it: no build does.
 function c.analyzed(path: string): boolean
-  return path:match("^core/[^/]+%.c$") ~= nil and not String.ends_with(path, "_test.c")
+  return (path:match("^core/[^/]+%.c$") or path:match("^core/wasm/[^/]+%.c$")) ~= nil and not String.ends_with(path, "_test.c")
 end
 
 --- The defines the analyzer is given in place of a target's.
@@ -207,12 +208,26 @@ local analyze_defines <const>: {string} = {
   "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"analyze\"",
 }
 
+--- What every file of core/wasm/ is dumped under in place of the variants, as only the core for wasm holds it
+--- (internal/build/wasm.zig's `target` and `flags`, which internal/build/c/variants_test.tl holds this to).
+c.wasm = { name = "wasm32-wasi", target = "wasm32-wasi", defines = {
+  "-DCOSMIC_TARGET_ID=32", "-DCOSMIC_TARGET_NAME=\"wasm32-wasi\"",
+  "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"release\"",
+  "-D_WASI_EMULATED_SIGNAL", "-D_WASI_EMULATED_PROCESS_CLOCKS", "-D_WASI_EMULATED_MMAN", "-D_WASI_EMULATED_GETPID" },
+  tells = {}, analyzed = {} }
+
+--- Whether `file`, relative to the root, is one of the wasm core's own.
+local function wasm_own(file: string): boolean
+  return String.starts_with(file, "core/wasm/")
+end
+
 --- The compiler's command line for `file` under `variant`, `zig` the
 --- program that runs it ([`compiler`]): a dump of its syntax tree, or with `analyze` a run of clang's static analyzer
 --- whose every finding is an error, with the core's own warnings, its report written to `report`
 --- (`/dev/null` in the command line a memo's key is made of, the same from run to run).
-local function command(root: string, zig: string, file: string, cwd: string, variant: c.Variant, analyze?: boolean,
+local function command(root: string, zig: string, file: string, cwd: string, asked: c.Variant, analyze?: boolean,
                        report?: string, warned?: boolean): {string}
+  local variant = if wasm_own(file) then c.wasm else asked end
   local out: mut {string} = { zig, "cc", "-target", variant.target }
   if analyze == true then
     -- zig moves the report clang writes to the file `-o` names, which must be one it can write beside.
@@ -240,7 +255,7 @@ local function command(root: string, zig: string, file: string, cwd: string, var
   }) do
     out[#out + 1] = word
   end
-  for _, define in ipairs(if analyze == true then analyze_defines else variant.defines end) do
+  for _, define in ipairs(if analyze == true and not wasm_own(file) then analyze_defines else variant.defines end) do
     out[#out + 1] = define
   end
   for _, dir in ipairs(include_dirs(root, cwd)) do
@@ -854,7 +869,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   for v = 2, #c.variants do
     memo[v] = {}
     for i, file in ipairs(files) do
-      if sensitive(root, cwd, file, nth(c.variants, v).tells, held_in(memo, v)) then -- checked: view_as_mut
+      if not wasm_own(file) and sensitive(root, cwd, file, nth(c.variants, v).tells, held_in(memo, v)) then -- checked: view_as_mut
         local used = held_in(ran, i)
         used[#used + 1] = v -- checked: view_written
         jobs[#jobs + 1] = { file = i, variant = v }
@@ -866,7 +881,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     for v = 2, #c.variants do
       local named: mut {string: boolean} = {}
       for i, file in ipairs(files) do
-        if analyze[file] == true and sensitive(root, cwd, file, nth(c.variants, v).analyzed, named) then
+        if analyze[file] == true and not wasm_own(file) and sensitive(root, cwd, file, nth(c.variants, v).analyzed, named) then
           jobs[#jobs + 1] = { file = i, variant = v, analyze = true }
         end
       end
