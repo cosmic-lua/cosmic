@@ -99,20 +99,6 @@ local MAX_SPARE <const> = 64
 local DATAGRAM_QUEUE <const> = 256
 --- The first port of the ephemeral range (RFC 6335).
 local EPHEMERAL <const> = 49152
---- Whether `source`, an address's bytes, is none a peer could send
---- from: unspecified, "this network" (0/8), the loopback, multicast or
---- broadcast (224/4 and past), IPv6's ::/96 (unspecified, loopback,
---- IPv4-compatible) or IPv4-mapped ::ffff:0:0/96, or IPv6 multicast.
-local function martian(source: string): boolean
-  local first = string.byte(source, 1)!
-  if #source == 4 then return first == 0 or first == 127 or first >= 224 end
-  if first == 0xff then return true end
-  local prefix = source:sub(1, 10)
-  if prefix ~= string.rep("\0", 10) then return false end
-  local mark = source:sub(11, 12)
-  return mark == "\0\0" or mark == "\xff\xff"
-end
-
 --- What [`Netstack.new`] takes.
 local record Options
   --- The stack's own numeric addresses, at most one IPv4 and one IPv6
@@ -921,7 +907,7 @@ local class Stack
       return "not to this stack"
     end
     local source = header.source
-    if source == self.v4 or source == self.v6 or self.held[source] ~= nil or martian(source) then
+    if source == self.v4 or source == self.v6 or self.held[source] ~= nil or Packet.martian(source) then
       return "from no peer's address"
     end
     if protocol == Packet.TCP then
@@ -1205,7 +1191,7 @@ local class Stack
         if bytes == self.v4 or bytes == self.v6 then
           return nil, Failure.new("netstack: " .. text .. " is the stack's own address: listen without addresses")
         end
-        if martian(bytes) then
+        if Packet.martian(bytes) then
           return nil, Failure.new("netstack: " .. text .. " is no address a peer could reach")
         end
         if seen[bytes] == true then
