@@ -10,13 +10,13 @@ const scenes = /^\/(an?-[a-z-]+|index)?(\.html)?$/;
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
-/** Keeps the version that `page`, an answer with the page, names, and where `alone`, drops the others. */
-async function keep(page, alone = false) {
+/** Keeps the version that `page`, an answer with the page, names, and drops those that are neither it nor `used`. */
+async function keep(page, used) {
   const version = /src="([0-9a-f]{10})\/app\.js"/.exec(await page.clone().text())?.[1];
   if (!version) return;
   const cache = await caches.open(KEEP + version);
   if (!await cache.match('/')) await whole(cache, version, page);
-  if (alone) for (const name of await caches.keys()) if (name.startsWith(KEEP) && name !== KEEP + version) await caches.delete(name);
+  if (used) for (const name of await caches.keys()) if (name.startsWith(KEEP) && name !== KEEP + version && name !== KEEP + used) await caches.delete(name);
 }
 async function whole(cache, version, page) {
   const list = await fetch(`/${version}/files.json`);
@@ -50,5 +50,5 @@ self.addEventListener('fetch', event => {
   else if (VERSION.test(url.pathname)) event.respondWith(file(event));
 });
 // The first visit is over before this runs: the page asks it to keep what it has loaded. That page has the tab's store,
-// which one page at a time can have, so no other version is in use.
-self.addEventListener('message', event => { if (event.data === 'keep') event.waitUntil(fetch('/', {cache: 'no-cache'}).then(fresh => fresh.ok && keep(fresh, true)).catch(() => {})); });
+// which one page at a time can have, so no version but its own, `event.data.keep`, is in use.
+self.addEventListener('message', event => { if (event.data.keep) event.waitUntil(fetch('/', {cache: 'no-cache'}).then(fresh => fresh.ok && keep(fresh, event.data.keep)).catch(() => {})); });

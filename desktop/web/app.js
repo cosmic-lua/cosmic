@@ -73,6 +73,7 @@ const on = {
     waiting?.done(s); waiting = null; refresh('machines');
     // They come back behind what is in use.
     const top = [...windows.values()].find(({node}) => node.classList.contains('front'));
+    if (later.length) { tab.secret('trying', 'yes').catch(() => {}); setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000); }
     for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
     if (top) front(top);
   },
@@ -428,7 +429,7 @@ async function kept() {
   const registered = await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), {updateViaCache: 'none'});
   // Asked for on each start, so that one that is to end does so then.
   registered.update().catch(() => {});
-  (await navigator.serviceWorker.ready).active.postMessage('keep');
+  (await navigator.serviceWorker.ready).active.postMessage({keep: /([0-9a-f]{10})\/app\.js$/.exec(import.meta.url)[1]});
 }
 
 // --- what a reload brings back -----------------------------------------------------------------
@@ -438,7 +439,8 @@ function shape() {
     const {left, top, width, height} = w.node.style, one = {key: w.key, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.past?.length) one.page = w.past.at(-1);
-    if (w.unsaved) one.draft = w.body.querySelector('textarea').value.slice(0, 1 << 20);
+    // A part of one would be saved over the whole.
+    if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= 1 << 20) one.draft = value; }
     return one;
   });
   return JSON.stringify({name: NAME, all: [...later, ...all]});
@@ -449,9 +451,9 @@ const later = [];
 async function keepShape() {
   const now = shape();
   if (now === shaped || leaving || !worker) return;
-  shaped = now;
   // Beside the keys, which a lock encrypts as well.
   await tab.secret('desk', now);
+  shaped = now;
 }
 function placedAs(w, {at, wide}) {
   const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
@@ -470,10 +472,17 @@ function again(one) {
 }
 /** Opens the windows as they were, or a terminal alone. */
 async function back() {
-  let was = {all: []};
-  try { was = JSON.parse((await tab.secret('desk')).value || '{"all": []}'); } catch (error) { note(error.message); }
-  const main = was.all.find(({key}) => key === 'terminal 1'), {control} = await cosmic('hello');
-  let top;
+  let was = {all: []}, top;
+  try {
+    was = JSON.parse((await tab.secret('desk')).value || '{"all": []}');
+    was.all = was.all.filter(one => typeof one.key === 'string' && one.at.length === 4);
+    // A page or a picture that stops the tab would do so at every start: where the last one did not end its first
+    // seconds, only terminals and what was not saved come back.
+    if ((await tab.secret('trying')).value) was.all = was.all.filter(one => one.text || one.draft);
+    await tab.secret('trying', 'yes');
+    setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000);
+  } catch (error) { note(error.message); was = {all: []}; }
+  const main = was.all.find(({key, text, past}) => key === 'terminal 1' && Array.isArray(text) && Array.isArray(past)), {control} = await cosmic('hello');
   if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
   for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
   top ??= windows.get('terminal 1');
@@ -606,7 +615,7 @@ async function view(path) {
     const to = event.target.closest('a')?.getAttribute('href');
     if (to == null) return;
     event.preventDefault();
-    if (/^https?:/.test(to)) browseOut(to); else if (!/^(\w+:|#)/.test(to)) tab.open(decodeURIComponent(to.replace(/#.*/, ''))).catch(error => note(error.message));
+    if (/^https?:/.test(to)) browseOut(to); else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(to.replace(/#.*/, '')).replace(/^\.\//, '')).catch(error => w.title(error.message));
   };
   w.body.replaceChildren(page);
 }
@@ -615,7 +624,7 @@ async function browseOut(to) { if (await known(new URL(to).hostname).catch(() =>
 async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
-  const got = await tab.read(path).catch(() => new Uint8Array()), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
+  const got = (await tab.files()).some(file => file.path === path) ? await tab.read(path) : new Uint8Array(), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };

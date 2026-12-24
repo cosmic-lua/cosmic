@@ -75,7 +75,9 @@ export class Kernel {
     const program = {
       words, shell: !!serve, agent: agent || words.slice(0, 4).includes('agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
-      input: bytes => { if (live) worker.postMessage({input: bytes}); else waiting.push(bytes); },
+      input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
+      // Ctrl-D: what is read ends once, for whichever program reads.
+      mark: () => program.give({mark: true}),
       end: () => program.input(new Uint8Array()),
       kill: (status = 130) => {
         if (over) return;
@@ -124,7 +126,7 @@ export class Kernel {
       worker.postMessage({module, args: ['cosmic', ...words], env, files});
       live = true;
       if (missed.length) worker.postMessage({changes: missed});
-      for (const bytes of waiting) worker.postMessage({input: bytes});
+      for (const message of waiting) worker.postMessage(message);
     }).catch(error => { say(`cosmic did not start: ${error.message}\n`); program.kill(134); });
     return program;
   }
