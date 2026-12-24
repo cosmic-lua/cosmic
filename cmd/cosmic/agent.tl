@@ -1164,10 +1164,10 @@ local function exists(path: string): boolean
   return status ~= nil and status.exists
 end
 
---- Whether `line` names a picture that is there.
+--- Whether `line` names a picture that is there, or that [`pictures_in`] says why it can not read.
 local function takes_picture(line: string): boolean
   for _, path in ipairs(Named.pictures(line)) do
-    if exists(path) then return true end
+    if exists(path) or path:sub(1, 1) == "/" then return true end
   end
   return false
 end
@@ -1248,7 +1248,7 @@ local function chatting(r: Run, got: Flags.Parsed): integer
         local pictures = pictures_in(r, line)
         local ok, trouble = turn(r, s, events, prompting(line, pictures), poll, steers)
         if not ok then
-          r.complain("chat: " .. tostring(trouble) .. (if #pictures == 0 then "" else
+          r.complain("chat: " .. tostring(trouble) .. (if #pictures == 0 or tostring(trouble):find("HTTP 40[04]") == nil then "" else
             "; where the model takes no pictures, start another chat: this one sends it again with every prompt" end))
         end
       end
