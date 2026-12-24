@@ -48,6 +48,8 @@ local record shared
     state?: string
     ephemeral?: boolean
     control_url?: string
+    --- The exit node it reaches the internet through; nil for none.
+    exit_node?: string
     --- Whether its hostname is kept as the default of later commands once
     --- it has joined: one given, at its default state.
     kept?: boolean
@@ -244,6 +246,7 @@ function shared.node(of: shared.Node, err: function(line: string)): Tailnet.Node
   local say = shared.sayer(err)
   return Tailnet.new{
     hostname = of.hostname, state = of.state, ephemeral = of.ephemeral, control_url = of.control_url,
+    exit_node = of.exit_node,
     on_login_url = function(url: string)
       -- Not opened in `browse`'s browser: its PAC file is not served
       -- until the node is up, which this sign-in is for.
@@ -460,7 +463,7 @@ local class Hold is shared.Held
       return false
     end
     if self.of.kept == true then shared.remember(self.of.hostname) end
-    local dial = Proxy.tailnet(node, suffix)
+    local dial = Proxy.tailnet(node, { suffix = suffix })
     self.dial, self.borrowed = dial, false
     if listener ~= nil then
       -- Once the node is up: until then a command that shares it waits.

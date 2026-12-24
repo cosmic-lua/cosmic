@@ -62,6 +62,8 @@ local record verb
     kept?: boolean
     password?: string
     control_url?: string
+    --- The exit node the proxy carries public hosts through; nil for none.
+    exit_node?: string
     --- For `browse`: the browser's command line up to its own flags
     --- (`open -na "Google Chrome" --args` on macOS); nil for `proxy`.
     browser?: {string}
@@ -313,12 +315,14 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   local say = shared.sayer(err)
   local node = shared.node({
     hostname = plan.hostname, state = plan.state, ephemeral = plan.ephemeral, control_url = plan.control_url,
+    exit_node = plan.exit_node,
   }, err)
+  local out = plan.exit_node ~= nil
   local password = plan.password
   local pac = function(): string
-    return Proxy.pac(plan.shown, Proxy.suffix(node))
+    return if out then Proxy.pac_all(plan.shown) else Proxy.pac(plan.shown, Proxy.suffix(node)) end
   end
-  local dial = Proxy.tailnet(node, function(): string return Proxy.suffix(node) end)
+  local dial = Proxy.tailnet(node, { suffix = function(): string return Proxy.suffix(node) end, exit = out })
   local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   -- A peer's name is its owner's to choose, and `curl` may show it to a terminal.
   local function shown(page: string): string
@@ -364,6 +368,11 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
       local open_line = if password == nil then "; any program on this machine may use it" else "" end
       err(("cosmic: tailscale: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s%s"):format(
         plan.hostname, table.concat(node:addresses(), " "), plan.shown, pac_line, open_line))
+      if plan.exit_node ~= nil then
+        local found, unfound = node:exit_node()
+        err("cosmic: tailscale: " .. (if found ~= nil then "public hosts go through the exit node " .. plan.exit_node .. ", which sees each one"
+          else "public hosts are out of reach until this is mended: " .. bare.escape(unfound.message, { strict_utf8 = true }) end))
+      end
       if plan.kept == true then shared.remember(plan.hostname) end
       if plan.browser ~= nil then
         local url = "http://" .. Proxy.own_name(node, plan.hostname) .. "/"
@@ -610,6 +619,10 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
     profile = profile_of(io, found, state!, hostname)
   end
   local password: string? = nil
+  local exit_node = parsed.values["--exit-node"]
+  if exit_node == "" then
+    return nil, { why = "--exit-node takes a node's name or address", code = bare.refused }
+  end
   local file = parsed.values["--password-file"]
   if file == "" then
     return nil, { why = "--password-file: an empty file name", code = bare.refused }
@@ -640,7 +653,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   return {
     listen = Net.tcp(host, port), shown = Ip.endpoint_text(bytes, port), hostname = hostname,
     state = state, ephemeral = ephemeral, password = password, control_url = parsed.values["--control-url"],
-    kept = node.kept, browser = browser, profile = profile,
+    kept = node.kept, browser = browser, profile = profile, exit_node = exit_node,
   }, { why = "", code = bare.ok }
 end
 

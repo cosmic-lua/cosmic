@@ -26,7 +26,9 @@
 --- suffix), a Tailscale Service's name, or an address of the tailnet.
 --- [`Proxy.tailnet`] dials only those: the proxy carries nothing to the
 --- internet, so a browser that sends it everything reaches only the
---- tailnet. `GET /proxy.pac` asked of the proxy itself, not through it,
+--- tailnet. Told that its node has an exit node
+--- ([`Tailnet.Node.use_exit_node`]), it dials public hosts through that
+--- one too, and never by the machine's own network. `GET /proxy.pac` asked of the proxy itself, not through it,
 --- gets [`Options.pac`]: a PAC file that sends the tailnet's names and
 --- addresses to the proxy and the rest direct.
 --- `GET /status` gets [`Options.status`]: how the tailnet is reached
@@ -53,6 +55,7 @@
 --- its response told to close the connection.
 --- @public
 
+local Address = require("cosmic.relay.address")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
@@ -85,6 +88,15 @@ local record Proxy
     lookup: function(Node, name: string): string?
     --- Connects over the tailnet, as [`Tailnet.Node.dial`].
     dial: function(Node, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
+  end
+
+  --- What [`Proxy.tailnet`] dials beside the names its node's map holds.
+  record Reach
+    --- The tailnet's MagicDNS suffix ([`Proxy.suffix`]), "" while it is
+    --- not known.
+    suffix?: function(): string
+    --- Public hosts too, for a node that has an exit node.
+    exit?: boolean
   end
 
   --- How long each wait may last, in nanoseconds; a nil field takes its
@@ -187,9 +199,17 @@ end
 --- holds ([`Tailnet.Node.lookup`]) or a numeric address in Tailscale's
 --- ranges (100.64.0.0/10, fd7a:115c:a1e0::/48, but 4via6). Any other is refused
 --- with a [`Failure`] saying so ([`Proxy.is_outside`]), before a packet
---- is sent. A name under `suffix` ([`Proxy.suffix`]) that the map lacks
+--- is sent. A name under `reach.suffix` that the map lacks
 --- is no such refusal: the tailnet's to name, it is reached no other way.
-function Proxy.tailnet(node: Proxy.Node, suffix?: function(): string): Proxy.Dial
+---
+--- With `reach.exit` true, a public address
+--- and any other name of two labels or more is dialed through `node` as
+--- well. Its failure is never [`Proxy.is_outside`]'s, so that no public
+--- host is reached around the exit node ([`Proxy.or_direct`]) while that
+--- one is away.
+function Proxy.tailnet(node: Proxy.Node, reach?: Proxy.Reach): Proxy.Dial
+  local suffix = if reach ~= nil then reach.suffix else nil end
+  local exit = reach ~= nil and reach.exit == true
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local address = node:lookup(host)
     if address == nil then
@@ -199,9 +219,12 @@ function Proxy.tailnet(node: Proxy.Node, suffix?: function(): string): Proxy.Dia
       if tail ~= "" and (name == tail or name:sub(-#tail - 1) == "." .. tail) then
         return nil, Failure.new("no node or service of the tailnet is named " .. host)
       end
+      if exit and name:find(".", 1, true) ~= nil then
+        return node:dial(host, port, { timeout_ns = timeout_ns })
+      end
       return nil, Failure.coded(host .. " is no name of the tailnet (" .. OUTSIDE .. ")", OUTSIDE_CODE)
     end
-    if not on_tailnet(address) then
+    if not on_tailnet(address) and not (exit and Address.refused(address, {}) == "") then
       return nil, Failure.coded(address .. " is no address of the tailnet (" .. OUTSIDE .. ")", OUTSIDE_CODE)
     end
     return node:dial(address, port, { timeout_ns = timeout_ns })
@@ -298,6 +321,20 @@ function Proxy.pac(proxy: string, suffix: string): string
   lines[#lines + 1] = "  return \"DIRECT\";"
   lines[#lines + 1] = "}"
   return table.concat(lines, "\n") .. "\n"
+end
+
+--- A PAC file for the proxy at `proxy` of a node that has an exit node:
+--- every request goes to the proxy but those to `localhost` and to a
+--- loopback, link-local or private address written as a number.
+function Proxy.pac_all(proxy: string): string
+  return table.concat({
+    "function FindProxyForURL(url, host) {",
+    "  host = host.toLowerCase().replace(/\\.$/, \"\");",
+    "  if (host === \"localhost\" || /^(127|10|169\\.254|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9.]+$/.test(host) ||",
+    "    /^\\[?(::1\\]?$|fe[89ab][0-9a-f]:|(?!fd7a:115c:a1e0:)f[cd][0-9a-f]{2}:)/.test(host)) return \"DIRECT\";",
+    ("  return %q;"):format("PROXY " .. proxy),
+    "}",
+  }, "\n") .. "\n"
 end
 
 --- `text` with HTML's special characters escaped.

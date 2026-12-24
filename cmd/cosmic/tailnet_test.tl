@@ -130,6 +130,15 @@ local function test_options()
   assert(plan.control_url == "https://hs.example")
 end
 
+local function test_an_exit_node_is_only_the_one_named()
+  local _, plain = run({ "tailscale", "proxy" })
+  assert(plain ~= nil and plain.exit_node == nil)
+  local code, plan, said = run({ "tailscale", "browse", "--exit-node", "home" }, nil, { programs = { "/bin/chromium" } })
+  assert(code == 0 and plan ~= nil and plan.exit_node == "home", said)
+  local code2, none, said2 = run({ "tailscale", "proxy", "--exit-node", "" })
+  assert(code2 == bare.refused and none == nil and said2:find("--exit-node takes a node", 1, true) ~= nil, said2)
+end
+
 local function test_off_loopback_needs_a_password()
   local code, plan, said = run({ "tailscale", "proxy", "--listen", "0.0.0.0:1080" })
   assert(code == bare.refused and plan == nil and said:find("give --password-file", 1, true) ~= nil, said)

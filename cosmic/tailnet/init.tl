@@ -76,6 +76,18 @@
 --- [`Node.listen_funnel`] takes connections of the public internet,
 --- through Tailscale Funnel.
 ---
+--- A node reaches the internet through an exit node of the tailnet once
+--- the program names one, as `exit_node` ([`Options.exit_node`]) or by
+--- [`Node.use_exit_node`], and never of itself:
+---
+---     local node = assert(Tailnet.start{ hostname = "worker", state = dir, exit_node = "home" })
+---     local conn <close> = assert(node:dial("example.com", 443))
+---
+--- [`Node.dial`] then takes a name or an address of the internet too. The
+--- exit node looks the name up, sees every host reached and carries what
+--- is sent: TLS keeps the contents from it. With no exit node such a dial
+--- fails, and it never goes out by the machine's own network.
+---
 --- One node hosts several: a listener for each goes in `listening`, one
 --- [`Node.certs`] with `domains` certifies each name, and
 --- [`Web.tailnet`] with the node gives a caller the capabilities granted
@@ -85,9 +97,12 @@
 -- TODO: a self address that changes under a running node (control
 -- renumbering it) needs a new stack; waits on a control that does so,
 -- which neither Tailscale's nor headscale's does for a live node.
--- TODO: subnet routes and exit nodes (a peer's routes past its own
--- addresses in its AllowedIPs, as Go's RouteAll takes them); waits on a
--- program that asks for them.
+-- TODO: subnet routes (a peer's routes past its own addresses in its
+-- AllowedIPs, as Go's RouteAll takes them); waits on a program that asks
+-- for them.
+-- TODO: an exit node reached by plain WireGuard, with no disco or DERP
+-- (Mullvad's, Go's IsWireGuardOnly), to which a dial times out; waits on
+-- a tailnet that has one.
 -- TODO: renewing a node key control expires while the node runs is
 -- tested only against a stand-in for control, and not where a map says
 -- the key expired and the register does not (the poll then ends at each
@@ -104,12 +119,15 @@
 -- on a program that dials such names.
 
 local Acme = require("cosmic.acme")
+local Address = require("cosmic.relay.address")
 local Cert = require("cosmic.tailnet.cert")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
 local type ControlMap = require("cosmic.tailnet.control_map")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Env = require("cosmic.env")
+local Exit = require("cosmic.tailnet.exit")
+local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -181,6 +199,9 @@ local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
 --- reachable through its home DERP region and for control to know it:
 --- where DERP is out of reach, direct paths may still serve.
 local REACHABLE_WAIT_NS <const> = Clock.seconds(5)
+--- How long looking a name up at the exit node takes at most, where the
+--- dial that asks has no limit of its own.
+local EXIT_DNS_NS <const> = Clock.seconds(15)
 --- The names a node keeps in its store.
 local MACHINE <const> = "machine"
 local NODE <const> = "node"
@@ -278,6 +299,10 @@ local record Options
   --- asks only for the tags named here, so name them where a person logs
   --- the node in, or it joins as their own device.
   hostinfo?: {string: Json.Value}
+  --- The exit node to reach the internet through, as
+  --- [`Node.use_exit_node`] names it: none where nil. That machine sees
+  --- every host the node reaches there.
+  exit_node?: string
   --- The UDP port magicsock binds: one the system picks where nil.
   port?: integer
   --- Dials DERP servers over plain HTTP at their `DERPPort`, as Go's
@@ -433,7 +458,7 @@ end
 
 --- The prefixes WireGuard routes to `p`: its addresses, and each single
 --- Tailscale address of its AllowedIPs (a service it hosts).
-local function routable(p: ControlMap.Node): {string}
+local function routable(p: ControlMap.Node): mut {string}
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
   for _, prefix in ipairs(p.addresses) do
@@ -694,6 +719,11 @@ local class Node is WebTailnet.Node
   mut sock?: Sock
   --- Internal: the packet filter.
   mut filter: NodeFilter.Filter
+  --- Internal: `filter` with no rules, for a packet from past the
+  --- tailnet's addresses: only an answer to the node's own comes in.
+  answers: NodeFilter.Filter
+  --- Internal: the exit node chosen, as the program named it; "" for none.
+  mut exit_name: string
   --- Internal: the WireGuard configuration of each peer set, by node key.
   configured: mut {string: string}
   --- Internal: the peers of the last map left out for a key expiry
@@ -1404,6 +1434,14 @@ local class Node is WebTailnet.Node
   function inbound(self, packet: string)
     local header = Packet.parse(packet)
     if header == nil then return end
+    -- What the exit node carries in from the internet opens nothing here, whatever the rules say of "*".
+    if self.by_address[header.source] == nil and not tailscale_address(header.source) then
+      local stack = self.stack
+      if stack ~= nil and NodeFilter.allows_in(self.answers, header) then
+        stack:input(packet, header)
+      end
+      return
+    end
     -- Before the filter, as in Go: no rule names Tailscale's own messages.
     if header.protocol == Tsmp.PROTOCOL then
       self:on_tsmp(header)
@@ -1662,6 +1700,7 @@ local class Node is WebTailnet.Node
         if sock ~= nil then local _ = sock:send(datagram, public, endpoint) end
       end,
       deliver = function(packet: string, _public: string) self:inbound(packet) end,
+      closed = Exit.closed(),
     })
     local derp_http = self.options.derp_http
     if derp_http == nil then
@@ -1805,6 +1844,7 @@ local class Node is WebTailnet.Node
     local device, sock = self.device, self.sock
     if device == nil or sock == nil then return end
     local version = self.version
+    local out = if self.exit_name ~= "" then self:exit_node() else nil end
     local wanted: mut {string: boolean} = {}
     local peers: mut {SockPeer} = {}
     local past: mut {string: boolean} = {}
@@ -1828,7 +1868,10 @@ local class Node is WebTailnet.Node
         -- Hybrid handshakes take both sides at 152 or past: control
         -- tells each side the other's version.
         local hybrid = version >= HYBRID_VERSION and p.cap >= HYBRID_VERSION and p.cap_map[DISABLE_HYBRID] == nil
-        local allowed = routable(p)
+        local allowed: mut {string} = routable(p)
+        if out ~= nil and p.key == out.key then
+          table.move(Exit.PREFIXES, 1, #Exit.PREFIXES, #allowed + 1, allowed)
+        end
         local signature = table.concat(allowed, ",") .. (if hybrid then " hybrid" else "" end)
         wanted[p.key] = true
         -- A peer whose disco key changed has restarted, and forgotten its
@@ -2176,8 +2219,9 @@ local class Node is WebTailnet.Node
     return if code ~= "" then code else tostring(id) end
   end
 
-  --- Internal: `n` of the map as a status lists it.
-  function status_peer(self, n: ControlMap.Node, own: boolean): TsNode.Peer
+  --- Internal: `n` of the map as a status lists it; `out_key` is the
+  --- node key of the exit node in use.
+  function status_peer(self, n: ControlMap.Node, own: boolean, out_key?: string): TsNode.Peer
     local sock, device = self.sock, self.device
     local os = n.hostinfo["OS"]
     local online = if own then self.client ~= nil else n.online == true end
@@ -2199,8 +2243,8 @@ local class Node is WebTailnet.Node
     end
     return {
       id = n.stable_id, host_name = n.hostname, dns_name = (n.name:gsub("%.$", "")), os = if os is string then os else "" end,
-      user_id = n.user, addresses = n.ips, tags = { table.unpack(n.tags) }, online = online, active = active, exit_node = false,
-      exit_node_option = false, relay = relay, direct = direct,
+      user_id = n.user, addresses = n.ips, tags = { table.unpack(n.tags) }, online = online, active = active, exit_node = n.key == out_key,
+      exit_node_option = Exit.offers(n), relay = relay, direct = direct,
       last_seen = if not online and n.last_seen ~= "" then n.last_seen else nil end,
       key_expiry = if n.key_expiry ~= "" and n.key_expiry:sub(1, 5) ~= "0001-" then n.key_expiry else nil end,
       last_handshake = handshake,
@@ -2221,7 +2265,7 @@ local class Node is WebTailnet.Node
   --- online. `health` names what keeps peers from reaching the node: a
   --- node key control expired, no connection to control, or to its home
   --- DERP region, or a service's or Funnel listener that may take no
-  --- connection. Never fails.
+  --- connection; and why the exit node chosen carries nothing. Never fails.
   function status(self): (TsNode.Status) | (nil, Failure)
     local map = self.map
     local state = "NoState"
@@ -2235,6 +2279,7 @@ local class Node is WebTailnet.Node
       state = "Starting"
     end
     local health: mut {string} = {}
+    local out: ControlMap.Node? = nil
     local failure = self.failure
     if failure ~= nil then health[#health + 1] = failure.message end
     if self.started and not self.closed then
@@ -2245,6 +2290,15 @@ local class Node is WebTailnet.Node
         local home = sock:home_derp()
         health[#health + 1] = if home == 0 then "no home DERP region yet"
           else "not connected to the home DERP region " .. self:derp_code(home) end
+      end
+      if map ~= nil and self.exit_name ~= "" then
+        local chosen, unchosen = self:exit_node()
+        out = chosen
+        if chosen == nil then
+          health[#health + 1] = unchosen.message
+        elseif chosen.online == false then
+          health[#health + 1] = "the exit node " .. self.exit_name .. " is offline"
+        end
       end
       local refused: mut {string} = {}
       for listener in pairs(self.listeners) do
@@ -2263,7 +2317,7 @@ local class Node is WebTailnet.Node
     if map ~= nil then
       own = self:status_peer(map.self, true)
       for _, n in ipairs(map.peers) do
-        peers[#peers + 1] = self:status_peer(n, false)
+        peers[#peers + 1] = self:status_peer(n, false, if out ~= nil then out.key else nil end)
       end
     end
     table.sort(peers, function(a: TsNode.Peer, b: TsNode.Peer): boolean
@@ -2570,18 +2624,138 @@ local class Node is WebTailnet.Node
     return fallback
   end
 
+  --- Internal: the peer chosen to carry traffic to the internet; nil and
+  --- a [`Failure`] where the last map has no such peer, or it may not.
+  function exit_node(self): (ControlMap.Node) | (nil, Failure)
+    local name = self.exit_name
+    local address = self:lookup(name)
+    local bytes = if address ~= nil then Packet.address(address) else nil end
+    local n = if bytes ~= nil then self.by_address[bytes] else nil end
+    local map = self.map
+    if n == nil or map == nil or n.id == map.self.id then
+      return nil, Failure.new("tailnet: no peer is named " .. name .. ", the exit node")
+    end
+    if not Exit.offers(n) then
+      return nil, Failure.new("tailnet: " .. name .. " is no exit node: run `tailscale set --advertise-exit-node` " ..
+          "on it, then allow it in the tailnet's admin console")
+    end
+    return n
+  end
+
+  --- Reaches the internet through the peer `name`, an exit node of the
+  --- tailnet: its MagicDNS name, that name's first label, or an address of
+  --- it. In place of any chosen before; nil for none, the start's state
+  --- unless [`Options.exit_node`] names one. [`dial`] then takes public
+  --- names and addresses. The exit node sees each host reached, so it is
+  --- one the program's user chose. Before the node is up, and while the
+  --- peer is away or not allowed to be one, the choice stands and such a
+  --- dial fails.
+  ---
+  --- True, or nil and a [`Failure`] where the last map has no such peer or
+  --- control does not let it be one; what was chosen before then stands.
+  function use_exit_node(self, name?: string): (true) | (nil, Failure)
+    local before = self.exit_name
+    self.exit_name = name or ""
+    local map = self.map
+    if map == nil then return true end
+    if self.exit_name ~= "" then
+      local found, why = self:exit_node()
+      if found == nil then
+        self.exit_name = before
+        return nil, why
+      end
+    end
+    self:configure(map)
+    return true
+  end
+
   --- Connects to `host` at `port` over the tailnet: `host` is a numeric
-  --- address or a MagicDNS name of the map ([`lookup`]). Waits for the
-  --- handshake as long as `opts.timeout_ns`. Nil and a [`Failure`] where
-  --- the node is not up, the name is no node's, or the connection fails.
+  --- address or a MagicDNS name of the map ([`lookup`]). With an exit node
+  --- chosen ([`use_exit_node`]), a public address is reached through it,
+  --- and so is a name of two labels or more that is not under the
+  --- tailnet's own suffix, which the exit node looks up. Waits for the
+  --- handshake, and that lookup, as long as `opts.timeout_ns`. Nil and a
+  --- [`Failure`] where the node is not up, the name is no node's, the
+  --- address is neither the tailnet's nor public, or the connection fails.
   function dial(self, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
     local stack = self.stack
     if stack == nil or self.closed then return nil, Failure.new("tailnet: the node is not up") end
     local address = self:lookup(host)
     if address == nil then
-      return nil, Failure.new("tailnet: no node of the tailnet is named " .. host)
+      local name = host:lower():gsub("%.$", "")
+      local suffix = self:suffix()
+      -- A name under the tailnet's suffix is no one else's to answer, or to hear of.
+      if self.exit_name == "" or name:find(".", 1, true) == nil or name == suffix or
+          name:sub(-#suffix - 1) == "." .. suffix then
+        return nil, Failure.new("tailnet: no node of the tailnet is named " .. host)
+      end
+      return self:dial_out(stack, name, port, opts)
+    end
+    local bytes = Packet.address(address)
+    if bytes ~= nil and self.by_address[bytes] == nil and not tailscale_address(bytes) then
+      local kind = Address.refused(address, {})
+      if kind ~= "" then
+        return nil, Failure.new("tailnet: " .. address .. " is " .. kind .. ", which the tailnet does not reach")
+      end
+      if self.exit_name == "" then
+        return nil, Failure.new("tailnet: " .. address .. " is on the internet, which takes an exit node")
+      end
+      local out, why = self:exit_node()
+      if out == nil then return nil, why end
     end
     return stack:dial(address, port, opts)
+  end
+
+  --- Internal: connects to `name`, a host of the internet, through the
+  --- exit node: to each of its public addresses in turn until one answers.
+  function dial_out(self, stack: Netstack.Stack, name: string, port: integer,
+                    opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
+    local limit = if opts ~= nil then opts.timeout_ns else nil end
+    local deadline = Clock.deadline(limit)
+    local addresses, unknown = self:lookup_out(stack, name, limit or EXIT_DNS_NS)
+    if addresses == nil then return nil, unknown end
+    local last = Failure.new("tailnet: no address of " .. name)
+    for i, address in ipairs(addresses) do
+      local left = Clock.left(deadline)
+      local share = if left ~= nil then left // (#addresses - i + 1) else nil end
+      local conn, why = stack:dial(address, port, { timeout_ns = share })
+      if conn ~= nil then
+        conn:set_timeout(limit)
+        return conn
+      end
+      last = why
+      if why.kind == "cancelled" then break end
+    end
+    return nil, last
+  end
+
+  --- Internal: the public addresses of `name`, as the exit node looks it
+  --- up: its IPv4 ones, or where it has none the IPv6 ones, of the
+  --- families this node has.
+  function lookup_out(self, stack: Netstack.Stack, name: string, timeout_ns: integer): ({string}) | (nil, Failure)
+    local out, why = self:exit_node()
+    if out == nil then return nil, why end
+    local deadline = Clock.monotonic_ns() + timeout_ns
+    local own = if self:own_address(4) ~= nil then 4 else 16 end
+    local host, api_port = Exit.peerapi(out, own)
+    if host == nil then
+      return nil, Failure.new("tailnet: the exit node " .. self.exit_name .. " looks up no names (it names no peerapi)")
+    end
+    local found: {string} = {}
+    for _, record_type in ipairs({ Dns.A, Dns.AAAA }) do
+      if #found > 0 or self:own_address(if record_type == Dns.A then 4 else 16 end) == nil then
+        continue
+      end
+      local conn, unreached = stack:dial(host, api_port, { timeout_ns = Clock.left(deadline)! })
+      if conn == nil then return nil, Failure.within(unreached, "tailnet: the exit node's DNS") end
+      local held <close> = conn
+      local got, failed = Exit.ask(held, host, api_port, name, record_type, Clock.left(deadline)!)
+      if got == nil then return nil, Failure.within(failed, "tailnet: the exit node's DNS") end
+      found = got
+    end
+    local public, none = Exit.public(name, found)
+    if public == nil then return nil, Failure.within(none, "tailnet") end
+    return public
   end
 
   --- [`dial`] with a plain timeout, for a sandbox's relay: the
@@ -2759,11 +2933,12 @@ function Tailnet.new(opts: Options): Node
   local log = opts.log or to_stderr
   local url = opts.control_url or Env.get("TS_CONTROL_URL") or ""
   if url == "" then url = DEFAULT_CONTROL end
+  local filter = NodeFilter.new({})
   return {
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
+    device = nil, sock = nil, filter = filter, answers = NodeFilter.renew(filter, {}), exit_name = opts.exit_node or "", configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, made_key = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tags = {}, mapped = false, expired_why = "",

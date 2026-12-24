@@ -14,6 +14,7 @@ local Codec = require("cosmic.codec")
 local Control = require("cosmic.tailnet.control")
 local ControlMap = require("cosmic.tailnet.control_map")
 local DerpMap = require("cosmic.tailnet.derp_map")
+local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -23,6 +24,7 @@ local Key = require("cosmic.key")
 local Magicsock = require("cosmic.tailnet.magicsock")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
+local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.tailnet.proxy")
@@ -33,6 +35,7 @@ local Test = require("cosmic.test")
 local Time = require("cosmic.time")
 local Tls = require("cosmic.tls")
 local Web = require("cosmic.web")
+local Wireguard = require("cosmic.tailnet.wireguard")
 local acme_fixture = require("internal.build.acme_fixture")
 local derp_fixture = require("internal.build.derp_fixture")
 
@@ -46,6 +49,10 @@ local WAIT <const> = Clock.seconds(10)
 local INITIATION_SIZE <const> = 148
 local HYBRID_INITIATION_SIZE <const> = 148 + 1184 + 16
 local GOOD_KEY <const> = "tskey-auth-good"
+--- Public addresses: an exit node's own, for a site past it, and one
+--- with nothing at it.
+local PUBLIC <const> = "11.22.33.44"
+local SILENT <const> = "11.22.33.45"
 local LOGIN_URL <const> = "https://control.test/a/login"
 
 --- A node control knows.
@@ -80,6 +87,9 @@ local record Known
   mut attributes: {string}
   --- The Hostinfo it last told control.
   mut hostinfo: {string: Json.Value}
+  --- The port of its peerapi, for a node control lets be an exit node;
+  --- nil for any other.
+  mut exit_port?: integer
 end
 
 --- The tags `hostinfo` asks for, sorted and joined.
@@ -347,6 +357,12 @@ local function node_json(n: Known, hide_home?: boolean, hide_expiry?: boolean): 
     end
     fields["AllowedIPs"] = allowed
     fields["CapMap"] = { ["service-host"] = { mapping } }
+  end
+  local exit_port = n.exit_port
+  if exit_port ~= nil then
+    fields["AllowedIPs"] = { ("100.64.0.%d/32"):format(n.id), ("fd7a:115c:a1e0::%d/128"):format(n.id), "0.0.0.0/0", "::/0" }
+    fields["Hostinfo"] = { Hostname = n.hostname, OS = "linux", Services = {
+      { Proto = "peerapi4", Port = exit_port }, { Proto = "peerapi6", Port = exit_port } } }
   end
   if n.no_hybrid or #n.attributes > 0 then
     local caps = Json.object_of(fields["CapMap"]) or {}
@@ -1663,6 +1679,179 @@ local function eventually(cond: function(): boolean, what: string)
     assert(Clock.monotonic_ns() < deadline, "never: " .. what)
     local _, _ = Clock.sleep(Clock.ms(10))
   end
+end
+
+--- The exit node of a test, `home`: a WireGuard device, a stack at the
+--- node's own address, whose peerapi answers names, and a stack that
+--- stands for the internet past it.
+local record Out
+  device: Wireguard.Device
+  near: Netstack.Stack
+  far: Netstack.Stack
+  --- What its DNS was asked, `name type` each.
+  asked: mut {string}
+end
+
+--- Serves DNS over HTTPS on `listener`, as Go's peerapi does.
+local function answer_names(listener: Net.Acceptor, out: Out)
+  local records: {string: {string}} = {
+    ["site.test"] = { SILENT, PUBLIC }, ["inside.test"] = { "192.168.1.1" }, ["peer.test"] = { "100.64.0.1" },
+  }
+  while true do
+    local conn = listener:accept()
+    if conn == nil then return end
+    local held <close> = conn
+    local steps = Message.request_reader()
+    local request: Message.Request? = nil
+    while request == nil do
+      local chunk, why = held:read()
+      assert(chunk ~= nil and chunk ~= false, tostring(why))
+      local read = steps:feed(chunk)
+      assert(read.status == "more" or read.status == "done", read.reason)
+      request = read.request
+    end
+    assert(request.method == "POST" and request.target == "/dns-query", request.target)
+    local query = assert(Dns.decode(request.body))
+    local question = query.questions[1]!
+    out.asked[#out.asked + 1] = question.name .. " " .. tostring(question.type)
+    local answers: mut {Dns.Record} = {}
+    for _, address in ipairs(records[question.name] or {}) do
+      answers[#answers + 1] = { name = question.name, type = Dns.A, class = Dns.IN, cache_flush = false, ttl_seconds = 60, address = address }
+    end
+    local body = assert(Dns.encode({ ...Dns.reply(query), rcode = if #answers == 0 then 3 else 0 end, answers = answers }))
+    assert(held:write(assert(Message.format_response({ status = 200,
+      headers = { ["Content-Type"] = "application/dns-message", Connection = "close" }, body = body }))))
+  end
+end
+
+--- Makes `home` in `world`, known to control as its first node.
+local function exit_node(world: World): Out
+  local secret = TailKey.generate()
+  local home: Known = { id = 1, key = secret.public.bytes, disco = TailKey.generate().public.bytes, hostname = "home", user = 1, tags = {},
+    machine = TailKey.generate().public.bytes, expired = false, key_expiry = "", endpoints = {}, services_hash = "", vips = {},
+    home = 1, cap = 130, no_hybrid = false, attributes = {}, hostinfo = {}, exit_port = 4000 }
+  world.known[1] = home
+  local out: Out? = nil
+  local device = Wireguard.new({
+    secret = secret,
+    send = function(datagram: string, public?: string, _endpoint?: string)
+      local to = if public ~= nil then world.socks[public] else nil end
+      if to ~= nil then to.receive(datagram, "fake:" .. Codec.hex(home.key), home.key) end
+    end,
+    deliver = function(packet: string, _public: string)
+      local o = assert(out)
+      if assert(Packet.parse(packet)).destination == Packet.address(PUBLIC) then
+        o.far:input(packet)
+      else
+        o.near:input(packet)
+      end
+    end,
+  })
+  local function output(packet: string)
+    local _ = device:send(packet)
+  end
+  local made: Out = { device = device, near = assert(Netstack.new({ addresses = { "100.64.0.1" }, output = output })),
+    far = assert(Netstack.new({ addresses = { PUBLIC }, output = output })), asked = {} }
+  out = made
+  world.socks[home.key] = { world = world, public = home.key, peers = {}, derp = 0, derp_maps = 0, closed = false,
+    receive = function(datagram: string, endpoint: string, _public?: string)
+      device:receive(datagram, endpoint)
+    end }
+  return made
+end
+
+--- A node reaches the internet through an exit node once one is chosen:
+--- a name is looked up there and its addresses tried in turn; a name that
+--- leads to a private or a tailnet address is refused, and so is one
+--- under the tailnet's suffix, which is not even asked; nothing opens a
+--- connection to the node from past the tailnet; and with the choice
+--- taken back, or the peer no longer allowed, no such dial is made.
+local function test_an_exit_node_carries_the_internet()
+  local world = new_world()
+  Poll.run(function()
+    local out = exit_node(world)
+    local laptop = assert(Tailnet.start(options(world, "laptop", 2), WAIT))
+    eventually(function(): boolean
+      return laptop:lookup("home") ~= nil
+    end, "the exit node's name")
+    assert(out.device:set_peer(known_as(world, "laptop").key, { allowed_ips = { "100.64.0.2/32" } }))
+
+    local _, none = laptop:dial("site.test", 80, { timeout_ns = WAIT })
+    assert(none!.message:find("no node of the tailnet", 1, true) ~= nil, tostring(none))
+    local _, no_exit = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
+    assert(no_exit!.message:find("takes an exit node", 1, true) ~= nil, tostring(no_exit))
+    local _, unknown = laptop:use_exit_node("nobody")
+    assert(unknown!.message:find("no peer is named nobody", 1, true) ~= nil, tostring(unknown))
+
+    local names = assert(out.near:listen(4000))
+    local site = assert(out.far:listen(80))
+    local tasks: {Poll.Task} = {
+      Poll.spawn(function() out.device:run() end),
+      Poll.spawn(function() out.near:run() end),
+      Poll.spawn(function() out.far:run() end),
+      Poll.spawn(function() answer_names(names, out) end),
+      Poll.spawn(function()
+        while true do
+          local conn = site:accept()
+          if conn == nil then return end
+          local held <close> = conn
+          assert(held:write("a public site"))
+        end
+      end),
+    }
+
+    assert(laptop:use_exit_node("home"))
+    local status = assert(laptop:status())
+    assert(status.peers[1]!.exit_node and status.peers[1]!.exit_node_option and #status.health == 0, table.concat(status.health, "; "))
+    for _, host in ipairs({ PUBLIC, "site.test", "Site.Test." }) do
+      local conn <close> = assert(laptop:dial(host, 80, { timeout_ns = Clock.seconds(2) }))
+      assert(conn:read() == "a public site", host)
+    end
+    assert(table.concat(out.asked, ", ") == "site.test 1, site.test 1", table.concat(out.asked, ", "))
+
+    for host, words in pairs({
+        ["inside.test"] = "192.168.1.1, a private address", ["peer.test"] = "100.64.0.1, a carrier-grade NAT address",
+        ["gone.test"] = "finds no address of gone.test", ["192.168.1.1"] = "is a private address",
+        ["gone.example.ts.net"] = "no node of the tailnet", ["gone"] = "no node of the tailnet",
+    }) do
+      local conn, why = laptop:dial(host, 80, { timeout_ns = WAIT })
+      assert(conn == nil and why.message:find(words, 1, true) ~= nil, host .. ": " .. tostring(why))
+    end
+    assert(not table.concat(out.asked, ","):find("example.ts.net", 1, true), "a name of the tailnet left it")
+
+    -- From past the tailnet nothing opens a connection, though the filter's rules let "*" in.
+    local stack = assert(laptop.stack)
+    local function come_in(source: string, flags: integer): integer
+      local before = stack.counts.received
+      laptop:inbound(Packet.ip(Packet.address(source)!, Packet.address("100.64.0.2")!, Packet.TCP,
+        string.pack(">I2I2I4I4BBI2I2I2", 5555, 8080, 1, 1, 0x50, flags, 1024, 0, 0)))
+      return stack.counts.received - before
+    end
+    assert(come_in("100.64.0.1", 0x02) == 1 and come_in(PUBLIC, 0x02) == 0 and come_in(PUBLIC, 0x12) == 1)
+    -- No private address routes to the exit node.
+    assert(assert(laptop.device):route(Packet.address("10.0.0.1")!) == nil)
+    assert(assert(laptop.device):route(Packet.address("fd00::1")!) == nil)
+
+    known_as(world, "home").exit_port = nil
+    changed(world)
+    eventually(function(): boolean return #assert(laptop:status()).health == 1 end, "the lost exit node in the health")
+    local _, lost = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
+    assert(lost!.message:find("home is no exit node", 1, true) ~= nil, tostring(lost))
+    known_as(world, "home").exit_port = 4000
+    changed(world)
+    eventually(function(): boolean return #assert(laptop:status()).health == 0 end, "the exit node back")
+    assert(laptop:use_exit_node(nil))
+    assert(assert(laptop.device):route(Packet.address(PUBLIC)!) == nil)
+    local _, ended = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
+    assert(ended!.message:find("takes an exit node", 1, true) ~= nil, tostring(ended))
+    for _, task in ipairs(tasks) do
+      task:cancel()
+    end
+    laptop:close()
+    out.near:close()
+    out.far:close()
+    out.device:close()
+  end)
 end
 
 --- A node's status follows its life: no state before up, its own
