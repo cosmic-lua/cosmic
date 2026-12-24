@@ -1202,16 +1202,16 @@ local function fresh(above: integer): string
   end
   local mode = st.mode & 0x1ff
   if mode ~= 0x1c9 then
-    return ("its mode is %03o and not 711, so it is another directory, or the one above has a default ACL that shuts "):format(mode) ..
-      "others out: point TMPDIR at a directory with none"
+    return ("its mode is %03o and not 711, so it is another directory, or the one above has a default ACL that "):format(mode) ..
+      "changes it: point TMPDIR at a directory with none"
   end
   return ""
 end
 
 --- Makes a directory in `parent` that stays this process's own, and in it `tmp`, which is given to `user`. The first
 --- is held open as `held`'s `tmp_above`. It has its mode from the start, and what is at its name by the time it is
---- opened is not changed unless it is `fresh`. The path of `tmp`, or nil and why, with nothing left: by its name only an
---- empty directory is removed.
+--- opened is not changed unless it is `fresh`. The path of `tmp`, or nil and why, with nothing left but a directory that was
+--- moved before it was opened, which no descriptor names yet: by its name only an empty directory is removed.
 local function own_tmp(parent: string, user: MappedUser, held: Held): string?, string
   local bytes, dry = sys.entropy(8)
   if bytes == nil then return nil, dry end
@@ -1232,7 +1232,8 @@ local function own_tmp(parent: string, user: MappedUser, held: Held): string?, s
   if not made then return nil, outer .. ": " .. unmade end
   local above, shut = sys.open_dir_at(within, name)
   local why = if above == nil then shut else fresh(above) end
-  if above ~= nil and why == "" then
+  local ours = why == ""
+  if above ~= nil and ours then
     local inner, uninner = sys.mkdirat(above, "tmp", 0x1c0)
     if inner then
       local given, ungiven = sys.lchown(tmp_in(above), user.uid, user.gid)
@@ -1246,8 +1247,12 @@ local function own_tmp(parent: string, user: MappedUser, held: Held): string?, s
       why = uninner
     end
   end
+  if ours and above ~= nil then
+    local _, _ = sys.remove_held(above, outer)
+  else
+    local _, _ = sys.rmdirat(within, name)
+  end
   if above ~= nil then local _, _ = sys.close(above) end
-  local _, _ = sys.rmdirat(within, name)
   return nil, outer .. ": " .. why
 end
 
