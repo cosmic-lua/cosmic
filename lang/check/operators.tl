@@ -332,7 +332,7 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
       text = "v"
     end
     local choice = "if " .. text .. " ~= nil then " .. text .. " else " .. text_of(ctx, node.right) .. " end"
-    if expected == nil then
+    if expected == nil or expected.tag == "any" then
       choice = "local w: " .. show(ctx, store:union({ kept, right })) .. " = " .. choice
     end
     report(ctx, "or_mix", node, subject(ctx, node.left) .. " is " .. tq(ctx, left) .. " and " .. subject(ctx, node.right) ..
