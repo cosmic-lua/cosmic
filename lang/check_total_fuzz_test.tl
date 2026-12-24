@@ -1,12 +1,10 @@
 --- The checker never raises, whatever it is given. Programs are drawn by the generator of the totality property
---- ([`internal.build.check_draws`]: a well-formed program over the narrowing work's shapes, one in three cut and flipped at random
---- bytes) and checked two ways: put in cosmic's grammar ([`lang.check_drawn`]), which most of the well-formed ones are taken
---- for, and as they are, which for most is text the grammar's parser has never seen. Each is read, scoped, lowered and
---- checked, and none of them raises; each error it gives has a code, a message and a place inside the source. The corpus of
---- programs that once raised a checker (`testdata/fuzz/checker-total`) is checked first, even at `FUZZ_ITERS=0`.
+--- ([`internal.build.check_draws`]: a well-formed program over the narrowing work's shapes, one in three cut and flipped at
+--- random bytes). Each is read, scoped, lowered and checked, and none of them raises; each error it gives has a code, a
+--- message and a place inside the source. The corpus of programs that once raised a checker (`testdata/fuzz/checker-total`)
+--- is checked first, even at `FUZZ_ITERS=0`.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl). A few draws run by default so that the test fits a few
 --- seconds; the nightly fuzz workflow draws from a seed of its own.
-local Drawn = require("lang.check_drawn")
 local Env = require("cosmic.env")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.check_programs")
@@ -65,40 +63,22 @@ local function unplaced(run: Programs.Run, lines: integer): string?
   return nil
 end
 
---- Checks `source`, in cosmic's grammar, and counts what it was: a program, refused or taken, or not one. Raises what the
---- checker raises, which [`Fuzz.run`] reports (and attributes to its budget when the checker stops terminating).
-local function never_raises(source: string, how: string): boolean, string
+--- Checks `source` and counts what it was: a program, refused or accepted, or not one. Raises what the checker raises,
+--- which [`Fuzz.run`] reports (and attributes to its budget when the checker stops terminating).
+local function check(source: string): boolean, string
   made.count = made.count + 1
   local run = check_in(source, "fuzz" .. tostring(made.count))
-  if #run.before > 0 then
-    Fuzz.label(how .. " not a program")
-  elseif #run.errors > 0 then
-    Fuzz.label(how .. " refused")
-  else
-    Fuzz.label(how .. " accepted")
-  end
+  Fuzz.label(if #run.before > 0 then "not a program" elseif #run.errors > 0 then "refused" else "accepted" end)
   local why = unplaced(run, count_lines(source))
   if why ~= nil then
-    return false, why .. "\n--- program (" .. how .. ") ---\n" .. source
+    return false, why .. "\n--- program ---\n" .. source
   end
   return true, ""
 end
 
-local function check(input: string): boolean, string
-  local adapted = Drawn.adapted(input)
-  if adapted ~= nil then
-    local ok, why = never_raises(adapted, "adapted")
-    if not ok then
-      return false, why
-    end
-  end
-  return never_raises(input, "raw")
-end
-
---- How many programs to draw: `FUZZ_ITERS` where it is set, else 24, which a test of a few seconds under coverage allows
---- (each is checked three ways).
+--- How many programs to draw: `FUZZ_ITERS` where it is set, else 48, which a test of a few seconds under coverage allows.
 local function iterations(): integer
-  return math.tointeger(tonumber(Env.get("FUZZ_ITERS") or "")) or 24
+  return math.tointeger(tonumber(Env.get("FUZZ_ITERS") or "")) or 48
 end
 
 local function fuzz_the_checker_never_raises_and_places_its_errors(): Fuzz.Target
@@ -108,7 +88,7 @@ local function fuzz_the_checker_never_raises_and_places_its_errors(): Fuzz.Targe
     corpus = "testdata/fuzz/checker-total",
     gen = drawn.any,
     check = check,
-    requires = { "adapted accepted", "adapted refused", "adapted not a program", "raw not a program" },
-    shares = { ["adapted refused"] = 0.1 },
+    requires = { "accepted", "refused", "not a program" },
+    shares = { refused = 0.1 },
   })
 end

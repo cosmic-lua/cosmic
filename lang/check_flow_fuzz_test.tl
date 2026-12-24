@@ -1,6 +1,6 @@
 --- The soundness property of the flow of [`lang.check`], over the programs of [`internal.build.check_draws`] (locals and record
 --- fields of `integer?`, `if`/`elseif`/`else` on nil tests, `and`/`or`, the four loops with `break` and `continue`, function
---- literals, early exits), put in cosmic's grammar by [`lang.check_drawn`] and checked; a program the checker takes is written
+--- literals, early exits), checked; a program the checker takes is written
 --- as Lua and run with every read of a narrowed place checked ([`Programs.execute`]), and must run to its end, or to an
 --- `assert` that failed, with no `fact violated` and no nil operand. A program the checker refuses is not run: most of the
 --- draws are refused, for the narrowing of a field the grammar declares `mut` is not one. `FUZZ_SEED` and `FUZZ_ITERS`
@@ -19,7 +19,6 @@ local Env = require("cosmic.env")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
-local adapt = require("lang.check_drawn")
 local drawn = require("internal.build.check_draws")
 local worker = require("internal.build.test_worker")
 
@@ -82,18 +81,13 @@ local function check_source(source: string): boolean, string
     "\n--- lua ---\n" .. x.lua
 end
 
-local function check_program(input: string): boolean, string
-  -- A drawn program has the header; an input cut short may lack it, and is checked as it is.
-  return check_source(adapt.adapted(input) or input)
-end
-
 local function fuzz_a_program_the_flow_takes_does_not_fail_at_a_narrowed_read(): Fuzz.Target
   return Fuzz.target({
     name = "flow sound",
-    -- Half the default: a draw is a program of the generator of the fork's shapes, put in cosmic's grammar, checked and run.
+    -- Half the default: a draw is a program of the generator, checked and run.
     iters = iterations(32),
     gen = drawn.well_formed,
-    check = check_program,
+    check = check_source,
     requires = { "accepted", "ran", "refused" },
     shares = { accepted = 0.05 },
   })
