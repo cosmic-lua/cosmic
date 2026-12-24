@@ -1973,7 +1973,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
       if #whole.errors > 0 and not picked.whole and not core_teal(file) then
         mended, mends = mended_syntax(file, source)
         if checking and mended ~= nil then
-          -- Told, and the file left as it is.
+          -- Counted, and the file left as it is.
           for _, line in ipairs(mends) do
             rewrote[#rewrote + 1] = line
           end
@@ -2095,7 +2095,7 @@ local function lay_out_teal(ctx: Fix)
 end
 
 --- `made`, the check of `source`, the file `file` checked alone, with the rewrites of its errors made: told and written, laid
---- out, and the check of what is left answered. `cosmic check` only tells them, and answers `made`; so does a run that
+--- out, and the check of what is left answered. `cosmic check` only counts them, and answers `made`; so does a run that
 --- cannot write the file, and why.
 local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipeline.Alone,
                              options: Pipeline.Options): Pipeline.Alone, string

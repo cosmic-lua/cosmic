@@ -96,7 +96,7 @@ local record Ceilings
   --- the markers of that line do not hold, listed. `codes` are the codes of the stage, and a marker of another code or
   --- another stage is none of its business. `what` says where the errors are (`bodies`). With `markerless` (a project's, which
   --- no marker holds) no line counts them: the errors themselves say it all, and of those with one `cause` the first is
-  --- listed, with the lines of the others.
+  --- listed, with the other lines that hold one.
   marked: function(stage: Stage, file: string, text: string, errors: {Finding}, codes: {string}, what: string,
                    markerless?: boolean): Judged
 
