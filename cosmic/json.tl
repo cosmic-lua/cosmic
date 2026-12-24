@@ -1495,6 +1495,21 @@ function Json.from_pointer(value: any, text: string): (Json.Steps) | (nil, Failu
   end
 end
 
+--- What the first `count` of `steps` reach in `value`, by its JSON Pointer, for a message: [`Json.get`] walks to it
+--- again only once it has failed.
+local function reached_by(value: any, steps: Json.Steps, count: integer): string
+  local at = value
+  local places: mut {string | integer} = {}
+  for i = 1, count do
+    local step = Array.at(steps, i)
+    local t = assert(table_of(at))
+    if step is integer and step < 0 then step = last_position(t) + 1 + step end
+    places[i] = step
+    at = t[step]
+  end
+  return at_pointer(pointer_of(places))
+end
+
 --- The value `steps` reach in `value`. A negative position
 --- counts from the end. nil and a [`Failure`] naming, by its JSON Pointer,
 --- the first step that reaches nothing: a member or element not there,
@@ -1504,40 +1519,37 @@ end
 --- a [`Json.Value`]: a value `steps` reach that is none (a function, or a table with mixed keys) is refused.
 function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
   local at = value
-  local reached = ""
   for i, step in ipairs(steps) do
     local bad = bad_step(i, step)
     if bad ~= nil then return refuse(bad) end
     local t = table_of(at)
     if t == nil then
-      return refuse(("the value at %s is %s, not an array or object"):format(at_pointer(reached), kind(at)))
+      return refuse(("the value at %s is %s, not an array or object"):format(reached_by(value, steps, i - 1), kind(at)))
     end
     local shape = container(t)
     if step is string then
       if shape ~= "object" then
-        return refuse(("the value at %s is %s, not an object"):format(at_pointer(reached),
+        return refuse(("the value at %s is %s, not an object"):format(reached_by(value, steps, i - 1),
           if shape == "array" then "an array" else "a table with mixed keys" end))
       end
-      reached = reached .. "/" .. Json.pointer_token(step)
       at = t[step]
     else
       if shape ~= "array" then
-        return refuse(("the value at %s is %s, not an array"):format(at_pointer(reached),
+        return refuse(("the value at %s is %s, not an array"):format(reached_by(value, steps, i - 1),
           if shape == "object" then "an object" else "a table with mixed keys" end))
       end
       local position = step
       if position < 0 then position = last_position(t) + 1 + position end
       if position < 1 then
-        return refuse(("no element %s from the end at %s"):format(tostring(step):sub(2), at_pointer(reached)))
+        return refuse(("no element %s from the end at %s"):format(tostring(step):sub(2), reached_by(value, steps, i - 1)))
       end
-      reached = reached .. "/" .. tostring(position - 1)
       at = t[position]
     end
-    if at == nil then return refuse("no value at " .. at_pointer(reached)) end
+    if at == nil then return refuse("no value at " .. reached_by(value, steps, i)) end
   end
   local found = value_of(at)
   if found == nil and at ~= nil then
-    return refuse(("the value at %s is none JSON can hold"):format(at_pointer(reached)))
+    return refuse(("the value at %s is none JSON can hold"):format(reached_by(value, steps, #steps)))
   end
   if found == nil then return Json.null end
   return found
