@@ -368,6 +368,12 @@ function Proc.draws(fd: integer): boolean
   return DRAWS[program] == true
 end
 
+--- Whether to color what is printed to a stream: it is a terminal, not one that says it is `dumb`, and the person has not
+--- set `NO_COLOR` (https://no-color.org).
+function Proc.color(fd: integer): boolean
+  return Proc.tty(fd) and (Env.get("NO_COLOR") or "") == "" and Env.get("TERM") ~= "dumb"
+end
+
 --- Replaces this process with the program `argv[1]` names, run with
 --- `argv` -- its first element the path, and the program's own name --
 --- and `opts.env` as its whole environment, by default this process's

@@ -173,6 +173,9 @@ local checks: {Check} = {
   { name = "restricted", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_declares.restricted(on)
   end },
+  { name = "library requires", run = function(on: Build, _s: Build, _g: Given): {string}
+    return tree_declares.library(on)
+  end },
   { name = "quieted", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_declares.quieted(on)
   end },

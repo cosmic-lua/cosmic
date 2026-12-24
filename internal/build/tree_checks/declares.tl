@@ -3,6 +3,7 @@
 
 local closure_store = require("internal.build.closure_store")
 local ContractRules = require("internal.build.contract_rules")
+local LibraryNames = require("internal.cosmic.library_names")
 local _ = require("internal.build.reads.all")
 local type build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
@@ -152,6 +153,28 @@ function tree_declares.requirers(db: Build, rules?: {string: Restriction}): {str
     end
   end
   table.sort(out)
+  return out
+end
+
+--- Each module of the standard library a program can load that requires a module of `db` outside it, for its types too, as
+--- `<module>: requires <name>: <why>`. The tool holds both, so a test of the module passes, and a program
+--- that `cosmic build` writes holds the library alone ([`LibraryNames`]): it cannot load the module, nor
+--- a check of it find the types.
+function tree_declares.library(db: Build): {string}
+  local rows, trouble = db:rows(
+    "WITH RECURSIVE reached(path) AS (SELECT path FROM public_modules " ..
+      "UNION SELECT i.requires FROM imports i JOIN reached r ON i.path = r.path) " ..
+      "SELECT i.path, i.requires FROM imports i WHERE i.path IN (SELECT path FROM reached) AND " ..
+      LibraryNames.where("i.path") .. " AND NOT " .. LibraryNames.where("i.requires") ..
+      " AND i.requires IN (SELECT path FROM modules) ORDER BY i.path, i.requires")
+  if rows == nil then
+    return { "reading the imports: " .. tostring(trouble) }
+  end
+  local out: mut {string} = {}
+  for _, row in ipairs(rows) do
+    out[#out + 1] = row:text(1) .. ": requires " .. row:text(2) .. ", which no program that `cosmic build` writes holds: " ..
+      "a module of the standard library requires only `cosmic.*` and `internal.cosmic.*`, so move what it needs there"
+  end
   return out
 end
 
