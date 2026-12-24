@@ -63,13 +63,13 @@ end
 --- run's exit code, or 3 where no build made the tool.
 local function built_and_run(root: string, words: {string}, what: string): integer
   local command = table.concat(reboot.sanitized_command("bin/zig"), " ")
-  log:complain("test: " .. what .. " on it; running " .. command ..
+  log:complain("test: " .. what .. " on the checked core; running " .. command ..
       " (seconds, or minutes where little of it is built)")
   local built, trouble = Child.run(reboot.sanitized_command(root .. "/bin/zig"),
     { timeout_ns = Child.FOREVER, cwd = root, stdout = 2 })
   if built == nil or not built.ok then
     log:complain("test: " .. command .. (if built == nil then ": " .. tostring(trouble) else " failed" end) ..
-        "; the tests that require the checked core did not run")
+        "; no test ran on the checked core")
     return 3
   end
   local tool = build_paths.under(build_paths.resolve(root).sanitized).tool
@@ -90,7 +90,7 @@ end
 --- Builds the checked core of `asked.root` and runs `tests` on it, and returns that run's exit code, or 3 where no build
 --- made the checked tool. The caller has let go of the rebuild lock, which the build takes.
 function test_checked.run(asked: test_checked.Asked, tests: {string}): integer
-  return built_and_run(asked.root, test_checked.words(asked, tests), "the tests that require the checked core run")
+  return built_and_run(asked.root, test_checked.words(asked, tests), "the tests that require it run")
 end
 
 --- `cosmic test --checked` in the tree at `root`: the run the line `argv` asks for (the verb's name first), on the checked

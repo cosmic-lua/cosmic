@@ -247,10 +247,6 @@ local function options_of(read: verb_spec.Read): Read
       return { code = 2 }
     end
   end
-  -- The checked tool runs the line itself; one that is it already has nothing to build.
-  if parsed.set["--checked"] == true and testing.configuration ~= "sanitized" then
-    return { code = test_checked.all(root, argv) }
-  end
   local mutated = parsed.values["--mutate"]
   if mutated == "" then
     log:complain("test: --mutate: an empty file name")
@@ -269,6 +265,10 @@ local function options_of(read: verb_spec.Read): Read
   end
   if mutated == nil and (parsed.values["--old"] ~= nil or parsed.values["--new"] ~= nil) then
     log:complain("test: --old and --new are the edit of a --mutate run: name its file with --mutate")
+    return { code = 2 }
+  end
+  if mutated ~= nil and parsed.set["--checked"] == true then
+    log:complain("test: --mutate rebuilds the tool for each edit, which the checked tool does not: leave out --checked")
     return { code = 2 }
   end
   if mutated ~= nil then return { code = mutation_run(argv, root, mutated, parsed) } end
@@ -349,6 +349,10 @@ local function options_of(read: verb_spec.Read): Read
         return { code = 2 }
       end
     end
+  end
+  -- The checked tool runs the line itself; one that is it already has nothing to build.
+  if parsed.set["--checked"] == true and testing.configuration ~= "sanitized" then
+    return { code = test_checked.all(root, argv) }
   end
   -- The names or the JSON are for a program to read, so stdout holds nothing else.
   if list or parsed.set["--json"] == true then logger.said_to = Fs.stderr end

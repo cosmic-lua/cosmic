@@ -49,7 +49,8 @@ every change:
   a stdlib API that `ci/` or a file of [`ci/bootstrap-files.txt`] uses: it
   checks `ci/` on the pinned release too. 1 to 2 minutes where main's
   checks stand ([`internal/build/landed.tl`]), 3 to 11 where the checking
-  code changed (`timeout 2400`).
+  code changed (`timeout 2400`). with `COSMIC_CORE_SALT=bytes` it takes no
+  verdict from main, as in CI.
 - the full suite, `timeout 2700 bin/cosmic test`, which `hand-over` below
   runs.
 
@@ -71,9 +72,12 @@ and, by what it changes:
   pull request and no train runs macOS ([`doc/landing.md`]).
 
 no other change needs [`ci/run-local`]. the rest of what it runs (55 minutes
-in all) a pull request's CI or its train runs too. it is for a failure
+in all) a pull request's CI or its train runs too on linux-x86_64, and only
+the daily run on the other platforms. it is for a failure
 there that you want to see here: `ci/run-local fixtures` runs edited
-`ci/fixtures/` again ([`ci/README.md`]).
+`ci/fixtures/` again ([`ci/README.md`]). the launcher fixture's core is a
+stand-in that checks nothing: a case about the real core belongs in
+`runtime_test.tl`.
 
 a scripted edit (`sed`, a string replace) says nothing where its text is
 not found, and `cosmic fix` may have laid that text out anew since you

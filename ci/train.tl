@@ -939,7 +939,7 @@ local function board_or_raise(c: Train.Context, pull: PullItem, share: TrainSuit
     assert(path ~= "" or standing(c, pull.number, head).state ~= "off", "#" .. tostring(pull.number) .. " was put off: see the comment on it")
   elseif path ~= "" then
     put_off(c, pull, "The train cannot push a change to a workflow file. This one lands by hand, " ..
-        "with `bin/cosmic ci/driver.tl train-by-hand`, as doc/contributing.md says:" .. quoted(path))
+        "with `bin/cosmic ci/driver.tl train-by-hand`, as doc/landing.md says:" .. quoted(path))
     return "off"
   end
   -- What main alone with it would be: `merged` holds the tree's name.
