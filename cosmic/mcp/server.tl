@@ -1429,7 +1429,7 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
     named = field or ""
     if retry.arguments ~= nil then
       -- The one text of these arguments as the handler gets them: members sorted, each integer to its last digit
-      -- ([`Json.canonical`] reads one past 2^53 as a double).
+      -- ([`Json.canonical`] reads one past 2^53 as a double). So 1.0 is not 1 here: a client sends them unchanged.
       local text, untold = Json.encode_any(retry.arguments)
       if text == nil then
         return nil, refusal(Mcp.INVALID_PARAMS, method .. ": arguments cannot be read: " .. tostring(untold))
