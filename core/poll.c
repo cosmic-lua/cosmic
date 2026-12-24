@@ -108,6 +108,10 @@ COSMIC_SYSCALL(poll, 3) {
     cosmic_argfd(L, 1, fd);
     wanted[i] = (short)events;
     slot[i] = -1;
+#if defined(__wasm__)
+    /* WASI has no question of a descriptor that asks for nothing. */
+    if (events == 0) fd = -1;
+#endif
     if (fd >= 0) {
       entries[watched].fd = (int)fd;
       entries[watched].at = (int)i;
