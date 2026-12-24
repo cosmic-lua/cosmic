@@ -1,0 +1,48 @@
+local Json = require("cosmic.json")
+local Shape = require("cosmic.shape")
+
+local record Config
+  enum Level
+    "debug"
+    "info"
+    "error"
+  end
+  record Listener
+    host: string
+    port: integer
+  end
+  name: string
+  level: Level?
+  listeners: {Listener}
+  limits: {string: number}
+end
+
+local LISTENER = Shape.record_of("Config.Listener")
+local CONFIG = Shape.record_of("Config")
+
+function Config.read(text: string): (Config) | (nil, string)
+  local value = Json.decode(text)
+  local config, err = Shape.into(value, CONFIG)
+  if err then
+    return nil, err
+  end
+  return config
+end
+
+function Config.read_listeners(text: string): ({Config.Listener}) | (nil, string)
+  return Shape.decode_into(text, Shape.list(LISTENER))
+end
+
+function Config.slots(text: string): ({string?}) | (nil, string)
+  return Shape.decode_into(text, Shape.list(Shape.optional(Shape.string)))
+end
+
+function Config.faults(text: string): {string}
+  local found = {}
+  for _, miss in ipairs(CONFIG:strict().spec.misses(Json.decode(text))) do
+    found[#found + 1] = miss.path .. ": " .. miss.message
+  end
+  return found
+end
+
+return Config
