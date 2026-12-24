@@ -51,7 +51,7 @@ local function test_a_statement_and_a_header_continue()
   lays("do\n  if a and\n   b then\n    x()\n  end\nend\n", "do\n  if a and\n      b then\n    x()\n  end\nend\n")
 end
 
-local function test_a_for_an_elseif_an_until_and_a_match_header_continue_four_in()
+local function test_a_for_an_elseif_and_an_until_continue_four_in()
   lays("for k, v in\n pairs(t) do\n  f()\nend\n", "for k, v in\n    pairs(t) do\n  f()\nend\n")
   lays("for i = 1,\n 2 do\n  f()\nend\n", "for i = 1,\n    2 do\n  f()\nend\n")
   lays("if a then\n  f()\nelseif b and\n c then\n  g()\nend\n", "if a then\n  f()\nelseif b and\n    c then\n  g()\nend\n")
