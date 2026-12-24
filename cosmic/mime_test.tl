@@ -101,6 +101,29 @@ local function test_scripted_ignores_whitespace_before_the_type()
   assert(Mime.scripted("\t text/xml ; charset=utf-8"))
 end
 
+local function test_sniff_tells_sound_from_video_in_ogg_and_mp4()
+  local function ogg(packet: string): string
+    return "OggS\0\2" .. string.rep("\0", 20) .. "\1" .. string.char(#packet) .. packet
+  end
+  assert(Mime.sniff(ogg("OpusHead\1\2")) == "audio/ogg" and Mime.sniff(ogg("\1vorbis\0")) == "audio/ogg")
+  assert(Mime.sniff(ogg("\128theora\3")) == nil and Mime.sniff("OggS") == nil)
+  -- A video is one whichever stream comes first.
+  assert(Mime.sniff(ogg("\1vorbis\0") .. ogg("\128theora\3")) == nil)
+  assert(Mime.sniff(ogg("OpusHead\1") .. "OggS\0\0later pages") == "audio/ogg")
+  local function mp4(brand: string, ...: string): string
+    local out: mut {string} = { "\0\0\0\16ftyp" .. brand .. "\0\0\0\0" }
+    for _, kind in ipairs({ ... }) do
+      out[#out + 1] = "\0\0\0\32hdlr" .. string.rep("\0", 8) .. kind .. string.rep("\0", 12)
+    end
+    return table.concat(out)
+  end
+  assert(Mime.sniff(mp4("M4A ")) == "audio/mp4" and Mime.sniff(mp4("M4B ")) == "audio/mp4")
+  assert(Mime.sniff(mp4("mp42", "soun")) == "audio/mp4", "a phone's recording has a video's brand")
+  assert(Mime.sniff(mp4("isom", "soun", "vide")) == nil and Mime.sniff(mp4("isom", "vide", "soun")) == nil)
+  assert(Mime.sniff(mp4("isom")) == nil and Mime.sniff(mp4("avif", "pict")) == nil)
+  assert(Mime.of("memo.M4A") == "audio/mp4" and Mime.of("a.flac") == "audio/flac" and Mime.of("a.opus") == "audio/ogg")
+end
+
 local function test_sniff_names_a_type_by_its_first_bytes_not_its_name()
   assert(Mime.sniff("\137PNG\r\n\26\nrest") == "image/png")
   assert(Mime.sniff("\255\216\255\224") == "image/jpeg")
@@ -108,8 +131,10 @@ local function test_sniff_names_a_type_by_its_first_bytes_not_its_name()
   assert(Mime.sniff("RIFF\0\0\0\0WEBPVP8 ") == "image/webp")
   assert(Mime.sniff("RIFF\0\0\0\0WAVEfmt ") == "audio/wav")
   assert(Mime.sniff("ID3\4\0") == "audio/mpeg")
+  assert(Mime.sniff("ID3\4\0\0\0\0\1\0" .. string.rep("\0", 128) .. "fLaC") == "audio/flac")
   -- A bare MPEG-1 layer 3 frame is MP3; ADTS AAC (layer 0) and the reserved version are not.
   assert(Mime.sniff("\255\251\144\0") == "audio/mpeg")
   assert(Mime.sniff("\255\241\80\128") == nil and Mime.sniff("\255\234\0\0") == nil)
+  assert(Mime.sniff("fLaC\0\0\0\34") == "audio/flac")
   assert(Mime.sniff("RIFF\0\0\0\0AVI ") == nil and Mime.sniff("") == nil and Mime.sniff("plain text") == nil)
 end

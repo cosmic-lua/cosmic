@@ -384,7 +384,7 @@ local class Client
     local raw: Server.Request = { gone = function(): boolean return false end,
       wait_gone = function(_?: integer): boolean return false end,
       method = method, target = prepared.target, path = prepared.path, query = prepared.query,
-      version = "HTTP/1.1", headers = prepared.headers, body = Stream.from_string(prepared.body),
+      version = "HTTP/1.1", headers = prepared.headers, body = Stream.from_string(prepared.body), body_refused = nil,
       length = #prepared.body, peer = peer, listener = opts.listener,
       peer_user = peer_user,
     }

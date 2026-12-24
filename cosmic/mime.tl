@@ -31,7 +31,7 @@ local TYPES <const>: {string:string} = {
   wasm = "application/wasm", pdf = "application/pdf", zip = "application/zip",
   gz = "application/gzip",
   mp3 = "audio/mpeg", mp4 = "video/mp4", webm = "video/webm", ogg = "audio/ogg",
-  wav = "audio/wav",
+  wav = "audio/wav", m4a = "audio/mp4", flac = "audio/flac", opus = "audio/ogg",
 }
 
 --- Whether bytes of `content_type` shrink under gzip: text, and the
@@ -59,8 +59,49 @@ function Mime.of(path: string): string
   return (if ext ~= nil then TYPES[ext] else nil end) or "application/octet-stream"
 end
 
---- The media type the first bytes of `data` say it is, whatever its name: `image/png`, `image/jpeg`, `image/gif`,
---- `image/webp`, `audio/wav` or `audio/mpeg` (MP3, with an ID3 tag or from its first frame); nil for anything else.
+--- Whether each stream that the Ogg file `data` begins with is Opus or Vorbis: a video holds a stream of pictures too,
+--- first or not.
+local function ogg_sound(data: string): boolean
+  local sound = false
+  local at = 1
+  -- Each stream's first page, which has the flag 2 and holds one packet, comes ahead of every other page.
+  while data:sub(at, at + 3) == "OggS" and ((data:byte(at + 5) or 0) & 2) ~= 0 do
+    local segments = data:byte(at + 26) or 0
+    local packet = at + 27 + segments
+    if data:sub(packet, packet + 7) ~= "OpusHead" and data:sub(packet, packet + 6) ~= "\1vorbis" then
+      return false
+    end
+    sound = true
+    at = packet
+    for i = 1, segments do
+      at = at + (data:byte(packet - i) or 0)
+    end
+  end
+  return sound
+end
+
+--- Whether `data`, a whole MP4 file, is of sound alone. The brand of an M4A file (`M4A`, `M4B`) is trusted. For any
+--- other brand the kinds of the tracks are read, since a phone's recording often has the brand of a video.
+local function mp4_sound(data: string): boolean
+  local brand = data:sub(9, 12)
+  if brand == "M4A " or brand == "M4B " then return true end
+  local sound = false
+  local at = data:find("hdlr", 13, true)
+  while at ~= nil do
+    -- A version and flags, then four bytes that are 0, stand ahead of the kind.
+    local kind = data:sub(at + 12, at + 15)
+    if kind == "vide" then return false end
+    if kind == "soun" then sound = true end
+    at = data:find("hdlr", at + 4, true)
+  end
+  return sound
+end
+
+--- The media type the bytes of `data` say it is, whatever its name: `image/png`, `image/jpeg`, `image/gif`,
+--- `image/webp`, `audio/wav`, `audio/mpeg` (MP3, with an ID3 tag or from its first frame), `audio/flac`, `audio/ogg`
+--- (Opus or Vorbis) or `audio/mp4` (M4A: an MP4 file of sound alone); nil for anything else. The first bytes are
+--- enough but for two: an MP4 file of another brand than M4A's, whose tracks may be described at its end, and FLAC
+--- behind an ID3 tag, which is MP3 where the tag is cut. So pass a sound whole.
 ---
 ---     assert(Mime.sniff("\137PNG\r\n\26\n...") == "image/png")
 function Mime.sniff(data: string): string?
@@ -73,7 +114,17 @@ function Mime.sniff(data: string): string?
     if form == "WEBP" then return "image/webp" end
     if form == "WAVE" then return "audio/wav" end
   end
-  if data:sub(1, 3) == "ID3" then return "audio/mpeg" end
+  if data:sub(1, 3) == "ID3" then
+    -- Some programs put this tag, 10 bytes and a length of four 7-bit bytes, ahead of FLAC too.
+    local a, b, c, d = data:byte(7, 10)
+    local tag = ((a or 0) << 21) | ((b or 0) << 14) | ((c or 0) << 7) | (d or 0)
+    return if data:sub(11 + tag, 14 + tag) == "fLaC" then "audio/flac" else "audio/mpeg" end
+  end
+  if data:sub(1, 4) == "fLaC" then return "audio/flac" end
+  if data:sub(1, 4) == "OggS" then
+    return if ogg_sound(data) then "audio/ogg" else nil end
+  end
+  if data:sub(5, 8) == "ftyp" then return if mp4_sound(data) then "audio/mp4" else nil end end
   -- A frame without a tag starts with eleven set bits, then a version (not the reserved 1) and a layer
   -- (not 0, which ADTS AAC has).
   local first, second = data:byte(1, 2)

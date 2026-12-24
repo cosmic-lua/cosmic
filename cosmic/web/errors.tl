@@ -72,7 +72,7 @@ end
 
 --- Responds to a request the router did not send to a route, by what it
 --- decided: 404, 405 with `Allow`, the automatic OPTIONS, a redirect to
---- the canonical spelling, or 400. `req` is the request, whose `outcome`
+--- the canonical spelling, 400 or 413. `req` is the request, whose `outcome`
 --- says how to respond.
 function Errors.terminal(req: Types.Request): Types.Response
   local outcome = assert(req.outcome)
@@ -87,6 +87,8 @@ function Errors.terminal(req: Types.Request): Types.Response
     return Response.redirect(location, { status = 308 })
   elseif kind == "bad_path" or kind == "bad_host" then
     return respond(req, 400, outcome.detail)
+  elseif kind == "too_large" then
+    return respond(req, 413, outcome.detail)
   end
   return respond(req, 404)
 end

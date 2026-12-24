@@ -22,13 +22,14 @@
 --- look through thousands of open elements at each tag. Work past a limit that grows with the text is a failure.
 ---
 --- A tree may be as deep as the text is long. So walk a page from outside with [`HtmlTree.elements`] and
---- [`HtmlTree.text`], which do not recurse. The tree is the caller's own, to change as it likes. A page's text is not safe
---- to put in another page: escape it with [`cosmic.html`].
+--- [`HtmlTree.text`], which do not recurse; [`cosmic.html.markdown`] writes one as Markdown. The tree is the caller's own,
+--- to change as it likes. A page's text is not safe to put in another page: escape it with [`cosmic.html`].
 --- @public
 --- @computes
 
 local raw = require("internal.cosmic.tags")
 local Failure = require("cosmic.failure")
+local ShownElements = require("cosmic.html.shown")
 
 local record HtmlTree
   --- What an element's name belongs to: HTML itself, or the SVG and MathML inside `<svg>` and `<math>`.
@@ -120,15 +121,6 @@ local STEPS_AGAIN <const> = 10
 --- The bytes of a name or a value that take about as long to compare as a step.
 local BYTES_A_STEP <const> = 256
 
---- The words of `text` as a set.
-local function set(text: string): {string: boolean}
-  local out: mut {string: boolean} = {}
-  for word in text:gmatch("%S+") do
-    out[word] = true
-  end
-  return out
-end
-
 --- The words of `text` by themselves in lower case.
 local function by_lower(text: string): {string: string}
   local out: mut {string: string} = {}
@@ -158,7 +150,7 @@ local SVG_ELEMENTS <const> = by_lower(
     "linearGradient radialGradient textPath")
 
 --- The elements no end tag of a plain element closes past, and which the rules for misnested tags stop at.
-local SPECIAL <const> = set(
+local SPECIAL <const> = ShownElements.set(
   "address applet area article aside base basefont bgsound blockquote body br button caption center col colgroup dd " ..
     "details dir div dl dt embed fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header " ..
     "hgroup hr html iframe img input keygen li link listing main marquee menu meta nav noembed noframes noscript " ..
@@ -166,30 +158,30 @@ local SPECIAL <const> = set(
     "textarea tfoot th thead title tr track ul wbr xmp")
 
 --- The elements of MathML that hold HTML text, and those of SVG that hold HTML.
-local MATH_TEXT <const> = set("mi mo mn ms mtext")
-local SVG_HTML <const> = set("foreignObject desc title")
+local MATH_TEXT <const> = ShownElements.set("mi mo mn ms mtext")
+local SVG_HTML <const> = ShownElements.set("foreignObject desc title")
 
 --- Where a search for an open element stops, whichever scope it is of.
-local BOUNDS <const> = set("applet caption html table td th marquee object select template")
+local BOUNDS <const> = ShownElements.set("applet caption html table td th marquee object select template")
 
 --- The elements whose end tag may be left out, all of them, and those of tables too.
-local IMPLIED <const> = set("dd dt li optgroup option p rb rp rt rtc")
-local IMPLIED_ALL <const> = set("caption colgroup dd dt li optgroup option p rb rp rt rtc tbody td tfoot th thead tr")
+local IMPLIED <const> = ShownElements.set("dd dt li optgroup option p rb rp rt rtc")
+local IMPLIED_ALL <const> = ShownElements.set("caption colgroup dd dt li optgroup option p rb rp rt rtc tbody td tfoot th thead tr")
 
-local HEADINGS <const> = set("h1 h2 h3 h4 h5 h6")
-local TABLE_BODIES <const> = set("tbody tfoot thead")
-local CELLS <const> = set("td th")
+local HEADINGS <const> = ShownElements.set("h1 h2 h3 h4 h5 h6")
+local TABLE_BODIES <const> = ShownElements.set("tbody tfoot thead")
+local CELLS <const> = ShownElements.set("td th")
 --- The parts of a table that hold no text of their own.
-local TABLE_PARTS <const> = set("table tbody template tfoot thead tr")
+local TABLE_PARTS <const> = ShownElements.set("table tbody template tfoot thead tr")
 --- What a tag of a table's part closes the open elements back to.
-local TABLE_CONTEXT <const> = set("table template html")
-local BODY_CONTEXT <const> = set("tbody tfoot thead template html")
-local ROW_CONTEXT <const> = set("tr template html")
+local TABLE_CONTEXT <const> = ShownElements.set("table template html")
+local BODY_CONTEXT <const> = ShownElements.set("tbody tfoot thead template html")
+local ROW_CONTEXT <const> = ShownElements.set("tr template html")
 --- The start tags of a table's parts, which end a cell and a caption.
-local TABLE_TAGS <const> = set("caption col colgroup tbody td tfoot th thead tr")
+local TABLE_TAGS <const> = ShownElements.set("caption col colgroup tbody td tfoot th thead tr")
 
 --- The start tags that end SVG and MathML, since they are of HTML alone.
-local BREAKS_OUT <const> = set(
+local BREAKS_OUT <const> = ShownElements.set(
   "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta " ..
     "nobr ol p pre ruby s small span strong strike sub sup table tt u ul var")
 
@@ -224,7 +216,7 @@ local START_RULES <const>: {string: StartRule} = {
 }
 
 --- The end tags that close their own element, whatever else is open in it.
-local END_BLOCKS <const> = set(
+local END_BLOCKS <const> = ShownElements.set(
   "address article aside blockquote button center details dialog dir div dl fieldset figcaption figure footer header " ..
     "hgroup listing main menu nav ol pre search section select summary ul")
 
@@ -1855,17 +1847,6 @@ function HtmlTree.elements(node: HtmlTree.Element | HtmlTree.Document, name?: st
   end
 end
 
---- The elements that show nothing of what they hold.
-local HIDDEN <const> = set(
-  "head title script style template iframe noembed noframes datalist video audio desc annotation annotation-xml")
---- The elements that begin and end a line.
-local BLOCKS <const> = set(
-  "address article aside blockquote caption center dd details dialog dir div dl dt fieldset figcaption figure footer " ..
-    "form h1 h2 h3 h4 h5 h6 header hgroup hr legend li listing main menu nav ol optgroup option plaintext pre search " ..
-    "section summary table tbody tfoot thead tr ul xmp")
---- The elements that keep their spaces.
-local KEEPS_SPACES <const> = set("listing plaintext pre textarea xmp")
-
 --- Writes text as a page shows it: spaces run together, and lines broken where a block begins or ends.
 local class Writer
   out: mut {string}
@@ -1941,7 +1922,7 @@ function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
     return table.concat(parts)
   end
   local writer: Writer = { out = {}, lines = 0, tabs = 0, space = false }
-  local kept = if node.kind == "element" and KEEPS_SPACES[node.name] == true then 1 else 0 end
+  local kept = if node.kind == "element" and ShownElements.KEEPS_SPACES[node.name] == true then 1 else 0 end
   local open: mut {Shown} = { { children = node.children, name = "", at = 0 } }
   while true do
     local shown = open[#open]
@@ -1951,10 +1932,10 @@ function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
     local name = shown.name
     if child == nil then
       table.remove(open)
-      if KEEPS_SPACES[name] == true then kept = kept - 1 end
+      if ShownElements.KEEPS_SPACES[name] == true then kept = kept - 1 end
       if name == "td" or name == "th" then
         writer.tabs = writer.tabs + 1
-      elseif name == "p" or BLOCKS[name] == true then
+      elseif name == "p" or ShownElements.BLOCKS[name] == true then
         writer:edge(if name == "p" then 2 else 1 end)
       end
     elseif child.kind == "text" then
@@ -1963,11 +1944,11 @@ function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
       if child.name == "br" then
         writer.lines = writer.lines + 1
         writer.space = false
-      elseif HIDDEN[child.name] ~= true and child.attributes["hidden"] == nil then
-        if child.name == "p" or BLOCKS[child.name] == true then
+      elseif ShownElements.HIDDEN[child.name] ~= true and child.attributes["hidden"] == nil then
+        if child.name == "p" or ShownElements.BLOCKS[child.name] == true then
           writer:edge(if child.name == "p" then 2 else 1 end)
         end
-        if KEEPS_SPACES[child.name] == true then kept = kept + 1 end
+        if ShownElements.KEEPS_SPACES[child.name] == true then kept = kept + 1 end
         open[#open + 1] = { children = child.children, name = child.name, at = 0 }
       end
     end

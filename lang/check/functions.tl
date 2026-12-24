@@ -7,6 +7,7 @@ local Types = require("lang.types")
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local Names = require("lang.check.names")
+local Returned = require("lang.check.returned")
 local Tests = require("lang.check.tests")
 local Unfilled = require("lang.check.unfilled")
 local type Type = Types.Type
@@ -15,6 +16,7 @@ local type Alt = Types.Alt
 local type Ctx = Context.Ctx
 local below = Context.below
 local id_key = Context.id_key
+local lists_text = Returned.lists_text
 local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
@@ -118,24 +120,6 @@ function Functions.function_type(ctx: Ctx, fn: Ast.Fn, expected: Type?, name: st
   end
   return ctx.store:fn({ params = params, rest = rest, rets = alts })
 end
-
---- The lists of values `alts` holds, as a program writes them.
-function Functions.lists_text(ctx: Ctx, alts: {Alt}): string
-  local lists: mut {string} = {}
-  for i, alt in ipairs(alts) do
-    local items: mut {string} = {}
-    for j, t in ipairs(alt.items) do
-      items[j] = show(ctx, t)
-    end
-    local tail = alt.tail
-    if tail ~= nil then
-      items[#items + 1] = show(ctx, tail) .. "..."
-    end
-    lists[i] = "(" .. table.concat(items, ", ") .. ")"
-  end
-  return table.concat(lists, " | ")
-end
-local lists_text = Functions.lists_text
 
 --- Whether a function that returns `alts` may return no value: one of its lists is empty.
 local function may_end(alts: {Alt}): boolean
@@ -303,6 +287,7 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   ctx.frames[#ctx.frames + 1] = {
     alts = alts, rest = rest, chunk = false, declared = declared, owner = owner, narrows = narrows, narrowed_id = narrowed_id,
     narrowed_name = narrowed_name, narrowed_type = narrowed_type, unsure = false,
+    returned = {}, miscounted = {},
   }
   local errors, body_errors = #ctx.errors, ctx.body_errors
   local saved = ctx.lenient
@@ -326,7 +311,8 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   ctx.walk.block(ctx, body)
   ctx.closers = outer_closers
   ctx.unfixed_now = outer_unfixed
-  if ctx.flow.live then
+  local ends = ctx.flow.live
+  if ends then
     local last = body.stats[#body.stats]
     local at: Ast.Node = if last ~= nil then last else whole end
     if f ~= nil and not may_end(alts) then
@@ -348,7 +334,9 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   ctx.flow, ctx.loops, ctx.ranges, ctx.lost_ranges = outer, outer_loops, outer_ranges, outer_lost
   ctx.lenient = saved
   ctx.within = outer_within
-  if ctx.frames[#ctx.frames]!.unsure ~= true then
+  local frame = ctx.frames[#ctx.frames]!
+  Returned.report(ctx, frame, ends)
+  if frame.unsure ~= true then
     ctx.body_errors = body_errors + #ctx.errors - errors
   end
   ctx.frames[#ctx.frames] = nil
