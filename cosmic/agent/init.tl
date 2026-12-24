@@ -607,8 +607,9 @@ local PRICES <const>: {string: Agent.Price} = {
 local SHORT_PROMPT <const> = 100000
 
 local MAX_TOKENS <const> = 32000
---- The most a summary of the conversation may be, where the provider's server compacts none.
-local SUMMARY_TOKENS <const> = 8000
+--- The most a summary of the conversation may be, where the provider's server compacts none: with the
+--- thinking before it, for which Anthropic asks for 16000 at least of Opus 5.6.
+local SUMMARY_TOKENS <const> = 16000
 
 --- What an error says, where even its tostring raises.
 local function told(err: any): string
@@ -973,17 +974,22 @@ end
 --- The least a reply may be: with less room by the count here, which is more than most text is, the provider says
 --- whether the request fits.
 local LEAST_TOKENS <const> = 4000
+--- The most a summary may be in a context of which this is an eighth or more, and what it covers at the least.
+local SMALL_SUMMARY <const> = 8000
 --- The least a summary may be.
 local LEAST_SUMMARY <const> = 1000
 
 --- The most tokens a reply of `s` may be, of `most`, to a request that reads `reads`: a quarter of what the model takes
 --- or what is left of it, where those are less, since a request whose input and `max_tokens` pass the model's context
---- is refused.
+--- is refused. A summary is no more than an eighth either, past [`SMALL_SUMMARY`]: of a small context, the room is worth
+--- more to the conversation.
 local function reply_tokens(s: Agent.Session, most: integer, reads: integer): integer
   local context = s.context
   if context == nil then return most end
-  local least = if most == SUMMARY_TOKENS then LEAST_SUMMARY else LEAST_TOKENS end
-  return math.min(most, context // 4, math.max(context - reads, least))
+  local summary = most == SUMMARY_TOKENS
+  local least = if summary then LEAST_SUMMARY else LEAST_TOKENS end
+  local share = if summary then math.min(context // 4, math.max(context // 8, SMALL_SUMMARY)) else context // 4 end
+  return math.min(most, share, math.max(context - reads, least))
 end
 
 --- The last message of `s` that is not a summary alone: the user's, or the model's.
@@ -1077,13 +1083,15 @@ end
 --- Where a summary of `s` stops, whose next request reads `reads` tokens: the first message it leaves out. That is the
 --- newest step, or an older one where the request for a whole summary of what came before would not fit the model's
 --- context, or the last summaries failed. Where no step leaves that room, the first that has a summary cover more than
---- a summary may be. Nil where there is none. `covers` is about how many tokens of messages it covers.
+--- a small one may be. Nil where there is none. `covers` is about how many tokens of messages it covers.
 local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: integer}?
   local from, newest, context = unsummed_from(s), newest_of(s), s.context
   if newest <= from then return nil end
   local summary = reply_tokens(s, SUMMARY_TOKENS, 0)
   local sizes, alone = sizes_of(s), standing(s)
   local most = math.max((context or math.maxinteger) - summary - ASK_TOKENS - alone, 0)
+  -- What it covers at the least: more than the last summary, which is no gain alone, and more than a small one may be.
+  local floor = math.max(math.min(summary, SMALL_SUMMARY), sizes.head - alone + LEAST_SUMMARY)
   local failures = s.summary_failures
   if failures > 0 then
     most = math.min(most, reads - alone) >> math.min(failures, 16)
@@ -1092,7 +1100,7 @@ local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: i
   for cut = newest, from + 1, -1 do
     if begins_step(s, cut) then
       local before = covered(s, sizes, cut) - alone
-      if before <= summary then break end
+      if before <= floor then break end
       if before <= most then return { at = cut, covers = before } end
       least = { at = cut, covers = before }
     end
@@ -1741,10 +1749,7 @@ local function crowded(s: Agent.Session): integer?
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
   -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
   if before >= most // 2 and not little then return cut end
-  if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) and before > reply_tokens(s, SUMMARY_TOKENS, 0) then
-    return cut
-  end
-  return nil
+  return if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) then cut else nil end
 end
 
 --- Has `s`, gone on with, know what its last request read, from where it is kept.
