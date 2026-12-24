@@ -1955,28 +1955,16 @@ function Json.from_path(text: string): (Json.Steps) | (nil, Failure)
   return steps
 end
 
---- The children of the table `t`, in order, each with its step: an
---- array's elements by position, an object's members by name in byte
---- order; nil for a table with mixed keys.
-local function children(t: {any: any}): {Json.Match}? -- declared: key_type
+--- The steps to the children of the table `t`, in order: an array's
+--- elements by position, an object's members by name in byte order; nil
+--- for a table with mixed keys.
+local function steps_under(t: {any: any}): {string | integer}? -- declared: key_type
   local m = Json.members(t, GAPS)
-  local out: mut {Json.Match} = {}
-  if m.layout == "array" or m.layout == "hole" then
-    if #m.keys > 0 then
-      for _, k in ipairs(m.keys) do
-        out[#out + 1] = { steps = { k }, value = t[k] }
-      end
-    else
-      for i = 1, m.extent do
-        if t[i] ~= nil then out[#out + 1] = { steps = { i }, value = t[i] } end
-      end
-    end
-  elseif m.layout == "object" then
-    for _, k in ipairs(m.keys) do
-      out[#out + 1] = { steps = { k }, value = t[k] }
-    end
-  else
-    return nil
+  if m.layout == "mixed" then return nil end
+  if m.layout == "object" or #m.keys > 0 then return m.keys end
+  local out: mut {string | integer} = {}
+  for i = 1, m.extent do
+    if t[i] ~= nil then out[#out + 1] = i end
   end
   return out
 end
@@ -2015,10 +2003,10 @@ local function apply(seg: Json.Segment, node: Json.Match, out: mut {Json.Match})
       end
     end
   else
-    local kids = children(t)
-    if kids == nil then return mixed_at(node.steps) end
-    for _, kid in ipairs(kids) do
-      table.insert(out, { steps = extended(node.steps, Array.at(kid.steps, 1)), value = kid.value })
+    local under = steps_under(t)
+    if under == nil then return mixed_at(node.steps) end
+    for _, step in ipairs(under) do
+      table.insert(out, { steps = extended(node.steps, step), value = t[step] })
     end
   end
   return true
@@ -2038,27 +2026,28 @@ end
 --- before its children and an array's in order, as RFC 9535 visits
 --- them; `depth` counts the levels walked, up to `limit`, and `walk` the
 --- values.
-local function descend(seg: Json.Segment, node: Json.Match, out: mut {Json.Match}, depth: integer,
+local function descend(seg: Json.Segment, value: any, path: mut {string | integer}, out: mut {Json.Match}, depth: integer,
                        limit: integer, walk: Walk): (true) | (nil, Failure)
   if walk.left <= 0 then
     return refuse("the query's descendant segments after the first walk more than " ..
         String.counted(walk.most, "value") .. " (max_walked)")
   end
   walk.left = walk.left - 1
-  local ok, why = apply(seg, node, out)
+  local ok, why = apply(seg, { steps = path, value = value }, out)
   if ok == nil then return nil, why end
-  local t = table_of(node.value)
+  local t = table_of(value)
   if t == nil then return true end
   if depth >= limit then
     return refuse("a value nests deeper than " .. String.counted(limit, "level") ..
-        " at " .. at_pointer(pointer_of(node.steps)) .. " (does it contain itself?)")
+        " at " .. at_pointer(pointer_of(path)) .. " (does it contain itself?)")
   end
-  local kids = children(t)
-  if kids == nil then return mixed_at(node.steps) end
-  for _, kid in ipairs(kids) do
-    local walked, trouble = descend(seg, { steps = extended(node.steps, Array.at(kid.steps, 1)), value = kid.value },
-      out, depth + 1, limit, walk)
+  local under = steps_under(t)
+  if under == nil then return mixed_at(path) end
+  for _, step in ipairs(under) do
+    path[#path + 1] = step
+    local walked, trouble = descend(seg, t[step], path, out, depth + 1, limit, walk)
     if walked == nil then return nil, trouble end
+    table.remove(path)
   end
   return true
 end
@@ -2091,7 +2080,7 @@ function Json.select(value: any, query: Json.Query, opts?: Json.SelectOptions): 
     local out: mut {Json.Match} = {}
     for _, node in ipairs(nodes) do
       if seg.descendant then
-        local ok, why = descend(seg, node, out, 0, limit, walk)
+        local ok, why = descend(seg, node.value, table.move(node.steps, 1, #node.steps, 1, {}), out, 0, limit, walk)
         if ok == nil then return nil, why end
       else
         local ok, why = apply(seg, node, out)
