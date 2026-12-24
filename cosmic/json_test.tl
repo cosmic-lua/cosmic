@@ -1765,6 +1765,14 @@ local function bench_encode_small(b: Bench.B)
   end
 end
 
+local function bench_to_value_1000_records(b: Bench.B)
+  local value = records()
+  b.reset()
+  for _ = 1, b.n do
+    assert(Json.to_value(value) ~= nil)
+  end
+end
+
 --- An object of 41 members whose member `user` is one of 41 too, as a tweet is: each step of a Json.get
 --- classifies the table it steps into.
 local function tweet(): Json.Value
