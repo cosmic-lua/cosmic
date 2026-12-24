@@ -24,7 +24,7 @@ local record tags
   --   of the three texts is nil where there is none.
   -- - "instruction": the target; nil; nil; the data.
   next: function(text: string, at: integer, mode: Mode, tag: string):
-    (Kind, integer, string?, boolean?, {string: string}?, string?, string?) | (nil)
+    (Kind, integer, string?, boolean?, mut {string: string}?, string?, string?) | (nil)
 end
 
 return tags
