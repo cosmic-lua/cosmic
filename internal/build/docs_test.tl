@@ -3325,6 +3325,15 @@ local function test_a_guide_with_front_matter_is_printed_as_written(_: string)
   end
 end
 
+--- Front matter that is refused is not shown as prose: the list says why, for its writer to see.
+local function test_a_guide_with_refused_front_matter_says_why(_: string)
+  local page = "---\nname: x\ndescription: Use it: now.\n---\n\n# x\n"
+  local db = database({ { "doc.guides.skill", "", "module", "", page, "doc/guides/skill.md", "1" } }, {}, {})
+  local public = assert(docs.view({ db }, { true }))
+  local summary = assert(assert(Doc.index(public))[1])
+  assert(summary.text:find("^yaml: line 3, column 20: ") ~= nil, summary.text)
+end
+
 --- A binary carries a user guide as its own doc row, with no module
 --- row beside it. A public source lists it with the guide's first
 --- sentence, finds it by its bare name, and shows the whole prose; a

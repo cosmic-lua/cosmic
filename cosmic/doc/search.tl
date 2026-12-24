@@ -826,13 +826,16 @@ end
 --- The first sentence of `documented`'s first paragraph, on one line:
 --- up to the first `.`, `?` or `!` that a space or the end follows,
 --- outside backticks and not closing "e.g" or "i.e". Of a guide that
---- opens with front matter, the first sentence of its `description`.
+--- opens with front matter, the first sentence of its `description`, or why
+--- the front matter is refused.
 function Search.first_sentence(documented: string): string
   -- The first paragraph is cut out before its links are read: a module's whole text costs many times as much, and
   -- what is past the paragraph is never shown.
   local whole = String.trim(documented)
-  local page = Yaml.front_matter(whole)
-  if page ~= nil and page.matter ~= nil then
+  local page, why = Yaml.front_matter(whole)
+  -- What is wrong with the front matter stands where its description would, for its writer to see.
+  if page == nil then return tostring(why) end
+  if page.matter ~= nil then
     whole = Json.string_of(page.matter["description"]) or ""
   end
   local head = String.trim(link_text.unlinked(whole:match("^(.-)\n%s*\n") or whole))

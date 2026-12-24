@@ -40,7 +40,7 @@ local REFUSED <const>: {string: string} = {
     "UGM3 UKK6/3 WZ62 Z67P",
   ["there is no key before this colon"] = "2JQS CFD4 NHX8 S3PD SM9W/2 UKK6",
   ["a second document starts here"] = "35KP 6WLZ 6XDY 6ZKB 7Z25 9DXL 9KAX 9WXW JHB9 KSS4 L383 M7A3 NKF9 PUW8 RZT7 U9NS UT92",
-  ["a colon and a space are missing after the key"] = "4ABK 8KB6 9BXH NJ66",
+  ["the key"] = "4ABK 8KB6 9BXH NJ66",
   ["a pair in a list needs its own braces"] = "4FJ6 87E4 8UDB 9MMW L9U5 LQZ7 QF4Y",
   ["a key marked by ? is not read"] = "5WE3 6M2F 6PBE 7W2P A2M4 CT4Q DFF7 FRK4 GH63 JTV5 KK5P L94M M2N8 M2N8/2 M5DY RR7F RZP5 S9E8 " ..
     "V9D5 X8DW XW4D ZWK4",

@@ -9,7 +9,7 @@ local Yaml = require("cosmic.yaml")
 --- Pieces a text is strung from, well-formed and not.
 local PIECES <const>: {string} = { "a", "b: ", "c:", "- ", "-", "\n", "\n  ", "\n    ", "\n\n", "  ", "\t", "[", "]", "{", "}", ", ",
   ",", "'", '"', "''", "\\n", "\\u00e9", "\\", "|", ">", "|2-\n", "|+\n ", ">\n  ", "# c", " #", "---\n", "\n---\n", "\n...\n", "&a ",
-  "*a", "!t ", "<<: ", "? ", "%", "no", "null", "~", "true", "1", "0x1", "010", "1.5", "1e3", ".inf", "12:30", "\r\n", "\r", "\0",
+  "*a", "!t ", "<<: ", "? ", "%", "no", "null", "~", "true", "1", "0x1", "010", "1.5", "1e3", "1.0e+", "999", ".inf", "12:30", "\r\n", "\r", "\0",
   "\xFF", "\u{E9}", "\u{FEFF}", ": ", ":" }
 
 local function gen_text(src: Fuzz.Source): string
@@ -38,7 +38,10 @@ local function fuzz_any_text_is_read_or_refused(): Fuzz.Target
       end
       Fuzz.label("read")
       local json = Json.encode(value)
-      -- JSON has no infinity, and writes some numbers with an exponent and no point, which are refused.
+      if json == nil and input:lower():find("%.inf") == nil and input:lower():find("%.nan") == nil then
+        return false, "it holds what JSON does not"
+      end
+      -- JSON writes some numbers with an exponent and no point, which are refused.
       if json == nil or json:find("%d[eE]") ~= nil then return true, "" end
       local again, trouble = Yaml.decode(json)
       if again == nil then return false, "its JSON is refused: " .. tostring(trouble) end

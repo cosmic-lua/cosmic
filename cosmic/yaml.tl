@@ -10,10 +10,11 @@
 ---
 --- What is read: mappings and lists in block style (by indentation) and in flow style (`{a: 1}`, `[a, b]`), nested
 --- as they like; plain, single-quoted and double-quoted text, on one line or several; `|` and `>` blocks with their
---- `+`, `-` and digit; and comments. A key is always text, spelled as it is written: `on: 1` has the key `on` and
+--- `+`, `-` and digit; and comments. The end of the text ends a block's last line as a line feed does. A key is always text, spelled as it is written: `on: 1` has the key `on` and
 --- `80: x` the key `80`. A key or a list item with nothing after it is null.
 ---
---- A plain word is null (`null`, `~`), a boolean (`true`, `false`), a number, or else text. A date is text. A null is
+--- A plain word is null (`null`, `~`), a boolean (`true`, `false`), a number, or else text. A date is text. An integer past 64 bits is the float
+--- nearest to it, as [`Json.decode`] reads it. A null is
 --- [`Json.null`] wherever it stands, which [`cosmic.shape`] takes for a field or an item that is missing.
 ---
 --- What YAML has and this refuses, each with a message that says what to write:
@@ -21,9 +22,10 @@
 --- - A plain word that readers of YAML 1.1 and of 1.2 take for different values: `yes`, `no`, `on` and `off`, a number
 ---   with a leading zero (`010`), `-.5`, `0o17`, `0b11`, `1_000`, `12:30`, and an exponent with no point or no sign (`1e3`; `1.0e+3` is read).
 --- - Anchors and aliases (`&a`, `*a`), so that no small text becomes a large value; tags (`!x`); and merge keys (`<<`).
---- - A key that is not text on one line, a key marked by `?`, and a pair that stands alone in a list (`[a: 1]`).
+--- - A key that is not text on one line, a key marked by `?`, a key left out (`: 1`), a key in `{}` with no colon (`{a}`), and a pair that stands alone in a list (`[a: 1]`).
 --- - More than one document, and directives (`%YAML`).
---- - A tab that indents, and a carriage return that no line feed follows.
+--- - A number past the largest float, and a hexadecimal one past 2^63 - 1.
+--- - A tab that indents, a carriage return that no line feed follows, and any other control character below U+0020.
 ---
 --- A key that a mapping holds twice is refused, as is nesting past `max_depth` and text that is not UTF-8. The work and
 --- the memory of a read stay in proportion to the text.
@@ -39,7 +41,7 @@ local Json = require("cosmic.json")
 local String = require("cosmic.string")
 
 local record Yaml
-  --- What [`Yaml.decode`] and [`Yaml.front_matter`] may be told. Every field is optional.
+  --- What the functions that read may be told. Every field is optional.
   record Options
     --- How many mappings and lists may nest, 1 to 1000 (default 64). Outside that range raises.
     max_depth?: integer
@@ -182,29 +184,33 @@ local INFINITE <const>: {string: number} = {
 --- How to write the number that `word`, which opens as one does, spells in one version of YAML and not in the other;
 --- nil when the versions agree on it.
 local function disputed(word: string): string?
-  local body = word:gsub("^[+-]", "")
-  if body:find("^0%d+$") ~= nil then return "a number without the leading zero" end
-  if body:find("^0o[0-7]+$") ~= nil or body:find("^0b[01_]+$") ~= nil then
+  local signless = word:gsub("^[+-]", "")
+  local signed = signless ~= word
+  if signless:find("^%.?%d") == nil then return nil end
+  -- YAML 1.1 passes over `_` in a number.
+  local body = signless:gsub("_", "")
+  local spaced = body ~= signless
+  if body:find("^0b[01]+$") ~= nil or (body:find("^0o[0-7]+$") ~= nil and not signed and not spaced) or
+      (body:find("^0x%x+$") ~= nil and (signed or spaced)) then
     return "the number in decimal"
   end
-  if body:find("^0x[%x_]+$") ~= nil and (body ~= word or body:find("_", 1, true) ~= nil) then
-    return "the number in decimal"
-  end
-  if body:find("^%d[%d_]*%.?[%d_]*$") ~= nil and body:find("_", 1, true) ~= nil then
-    return "the number without _"
-  end
-  if body:find("^%d*%.?%d*[eE][+-]?%d+$") ~= nil and body:find("^%.?%d") ~= nil and
-      body:find("^%d*%.%d*[eE][+-]") == nil then
-    return "an exponent with a point and a sign, as in 1.0e+3"
-  end
-  if body ~= word and body:find("^%.%d+$") ~= nil then return "a digit before the point" end
-  if body:find("^%d[%d_]*:[%d:]*%d%.?%d*$") ~= nil then
+  if body:find("^%d+:[%d:]*%d%.?%d*$") ~= nil then
     -- Each part after the first is 0 to 59, or no reader takes the word for a number.
     for part in body:gmatch(":([^:.]*)") do
       if part:find("^[0-5]?%d$") == nil then return nil end
     end
     return "the number in decimal"
   end
+  local whole, exponent = body:match("^([%d.]+)(.*)$")
+  if whole == nil or exponent == nil or whole:find("^%d*%.?%d*$") == nil or (exponent ~= "" and exponent:find("^[eE][+-]?%d+$") == nil) then
+    return nil
+  end
+  if spaced then return "the number without _" end
+  if exponent ~= "" and (whole:find(".", 1, true) == nil or exponent:find("^.[+-]") == nil) then
+    return "an exponent with a point and a sign, as in 1.0e+3"
+  end
+  if body:find("^0%d+$") ~= nil then return "a number without the leading zero" end
+  if signed and body:find("^%.") ~= nil then return "a digit before the point" end
   return nil
 end
 
@@ -235,7 +241,11 @@ local function resolve(r: Reader, word: string, at: integer): Json.Value?
   end
   if word:find("^[+-]?%d+$") ~= nil or (word:find("^[+-]?%d*%.%d*$") ~= nil and word:find("%d") ~= nil) or
       word:find("^[+-]?%d+%.%d*[eE][+-]%d+$") ~= nil or word:find("^[+-]?%.%d+[eE][+-]%d+$") ~= nil then
-    return tonumber((word:gsub("^%+", "")))
+    local number = tonumber(word)
+    if number == math.huge or number == -math.huge then
+      return refuse(r, at, "a number is past the largest there is: write .inf for infinity, or quote it for the text")
+    end
+    return number
   end
   return word
 end
@@ -261,13 +271,25 @@ local function opens_plain(r: Reader, flow: boolean): boolean
     refuse(r, at, "anchors and aliases are not read: write the value out where it is used, or quote text that opens with " .. mark)
   elseif mark == "!" then
     refuse(r, at, "tags are not read: leave the tag out, or quote text that opens with !")
-  elseif mark == "%" or mark == "@" or mark == "`" or mark == "#" or byte == LITERAL or byte == FOLDED or
-      is_flow_mark(byte) then
+  elseif byte == LITERAL or byte == FOLDED then
+    refuse(r, at, "a block cannot open here: put the " .. mark .. " after its key's colon or its item's -, or quote text that opens " ..
+        "with it")
+  elseif byte == COMMA then
+    refuse(r, at, "there is no value before this comma: take the comma out, or quote text that opens with one")
+  elseif byte == HASH then
+    refuse(r, at, "a comment needs a space before its #, and text that opens with # needs quotes")
+  elseif mark == "%" or mark == "@" or mark == "`" or is_flow_mark(byte) then
     refuse(r, at, "a value cannot open with " .. mark .. " here: quote it if it is text")
   else
     return true
   end
   return false
+end
+
+--- `text` from `first` to `last`, less the spaces and tabs at its end.
+local function trimmed(text: string, first: integer, last: integer): string
+  while last >= first and is_white(text:byte(last)) do last = last - 1 end
+  return text:sub(first, last)
 end
 
 --- The plain text from the next byte to where it ends on its line, less the spaces after it.
@@ -287,9 +309,7 @@ local function plain_run(r: Reader, flow: boolean): string
     at = at + 1
   end
   r.at = at
-  local last = at - 1
-  while last >= first and is_white(text:byte(last)) do last = last - 1 end
-  return text:sub(first, last)
+  return trimmed(text, first, at - 1)
 end
 
 --- The next line that holds more than spaces: its first byte of content, the line's first byte, and how many line ends
@@ -327,7 +347,7 @@ local function plain_rest(r: Reader, first: string, over: integer, flow: boolean
     parts[#parts + 1] = plain_run(r, flow)
     if text:byte(r.at) == COLON then
       return refuse(r, r.at, "a colon and a space stand inside a value of several lines: quote the value if it is one text, " ..
-          "or indent the key as the keys before it")
+          "or give a key the indentation of the mapping it belongs to")
     end
   end
   return table.concat(parts)
@@ -343,12 +363,6 @@ local function fold_quoted(r: Reader, over: integer): integer?
     return refuse(r, at, "a quoted text goes on here, so this line needs more indentation, or the text its closing quote")
   end
   return breaks
-end
-
---- `text` from `first` to `last`, less the spaces and tabs at its end.
-local function trimmed(text: string, first: integer, last: integer): string
-  while last >= first and is_white(text:byte(last)) do last = last - 1 end
-  return text:sub(first, last)
 end
 
 --- The single-quoted text at the next byte.
@@ -650,7 +664,7 @@ local function flow_map(r: Reader, over: integer, depth: integer): Json.Value?
     end
     if key == nil or not flow_skip(r, over, opened) then return nil end
     if text:byte(r.at) ~= COLON then
-      return refuse(r, r.at, "a colon and a space are missing after the key " .. shown(key))
+      return refuse(r, r.at, ("the key %s needs a colon, a space and a value after it, as in {a: 1}"):format(shown(key)))
     end
     r.at = r.at + 1
     if not flow_skip(r, over, opened) then return nil end
@@ -867,7 +881,9 @@ local function document(r: Reader): Json.Value?
     local rest: Reader = { text = text, at = ended, line_at = ended, why = "", why_at = 0, max_depth = 0 }
     while is_marker(text, rest.at, "...") and column(rest) == 0 do
       rest.at = rest.at + 3
-      if not end_line(rest) then return refuse(r, rest.why_at, rest.why) end
+      if not end_line(rest) then
+        return refuse(r, rest.why_at, "only a comment may follow the ... that ends a document")
+      end
     end
     if rest.at <= #text then
       return refuse(r, rest.at, "a second document starts here, and one is read: split the text, or make a list of them")
@@ -897,7 +913,8 @@ local function read(text: string, opts: Yaml.Options?): Json.Value?, string
   if value ~= nil then return value, "" end
   local before = r.text:sub(1, r.why_at - 1)
   local _, lines = before:gsub("\n", "")
-  local line = before:match("[^\n]*$") or ""
+  -- A byte order mark is no character of the first line.
+  local line = (before:match("[^\n]*$") or ""):gsub("^\u{FEFF}", "")
   -- A byte that opens a character, so that text before a broken one still counts.
   local _, characters = line:gsub("[^\128-\191]", "")
   return nil, ("yaml: line %d, column %d: %s"):format(lines + 1, characters + 1, r.why)
@@ -941,7 +958,9 @@ end
 ---     assert(page.matter ~= nil and page.matter["title"] == "Hello")
 ---     assert(page.body == "The text.\n")
 function Yaml.front_matter(text: string, opts?: Yaml.Options): (Yaml.Page) | (nil, Failure)
-  local _, opened = text:find("^%-%-%-[ \t]*\r?\n")
+  local from = if text:sub(1, 3) == "\u{FEFF}" then 4 else 1 end
+  local _, opened = text:find("^%-%-%-[ \t]*\r?\n", from)
+  if opened == nil and text:find("^%-%-%-[ \t]*\r?$", from) ~= nil then opened = #text end
   if opened == nil then return { body = text } end
   local at = opened
   while true do
