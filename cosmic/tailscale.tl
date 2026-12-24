@@ -237,6 +237,9 @@ local record Endpoint
   --- [`Tailscale.connect`] found itself, are checked: another local user
   --- could listen there first.
   owners?: {integer}
+  --- True for the port of macOS's standalone app, whose system extension
+  --- answers for it, if it still runs, where the kernel names no owner.
+  app?: boolean
 end
 
 --- A connection to `endpoint` within `timeout_ns` (nil for no limit),
@@ -249,6 +252,12 @@ local function dialed(endpoint: Endpoint, timeout_ns: integer?): (Net.Conn) | (n
   local owners = endpoint.owners
   if owners == nil then return conn end
   local owner, unknown = conn:peer_user()
+  if owner == nil and unknown.errno == sys.ESRCH and endpoint.app == true then
+    -- macOS 27 names no other process's end. Required here: it loads a child.
+    local holds, doubt = require("internal.cosmic.tailscale_app").holds_its_port()
+    if holds then return conn end
+    unknown = Failure.within(unknown, doubt)
+  end
   local names: mut {string} = {}
   for _, wanted in ipairs(owners) do
     if owner == wanted then return conn end
@@ -1705,10 +1714,10 @@ end
 --- app that wrote it, until the app starts again, and another local user
 --- may bind its port meanwhile. Each call checks the listener again
 --- ([`dialed`]), since it may change between calls.
-local function listening(port: integer, token: string, owner: integer): Proof?
+local function listening(port: integer, token: string, owner: integer, app: boolean): Proof?
   if port < 1 or port > 65535 then return nil end
   local via = Net.tcp("127.0.0.1", port)
-  local endpoint: Endpoint = { via = via, token = token, owners = { owner } }
+  local endpoint: Endpoint = { via = via, token = token, owners = { owner }, app = app }
   local probe, _ = Net.connect(via, { timeout_ns = 1000000000 })
   if probe == nil then return nil end
   local _, _ = probe:close()
@@ -1729,7 +1738,7 @@ local function macsys_proof(): Proof?
   token = token:gsub("%s+$", "")
   if token == "" then return nil end
   -- The standalone app's system extension runs as root.
-  return listening(port, token, 0)
+  return listening(port, token, 0, true)
 end
 
 --- The same-user proof of macOS's App Store app: a file named
@@ -1756,7 +1765,7 @@ local function app_store_proof(): Proof?
         local port_text, token = file:match("^sameuserproof%-(%d+)%-(%w+)$")
         local port = math.tointeger(tonumber(port_text or ""))
         -- The App Store app's network extension runs as its user.
-        local found = if port ~= nil and token ~= nil then listening(port, token, sys.geteuid()) else nil end
+        local found = if port ~= nil and token ~= nil then listening(port, token, sys.geteuid(), false) else nil end
         if found ~= nil and found.held then return found end
         refused = refused or found
       end
