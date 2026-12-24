@@ -3,6 +3,7 @@
 local Clock = require("cosmic.clock")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 local sys = require("cosmic.sys")
 
 --- A query that never ends by itself: it counts the rows of an endless recursion.
@@ -12,8 +13,8 @@ local function test_a_call_past_its_time_limit_is_stopped_and_the_handle_goes_on
   local db = assert(Sqlite.open(":memory:"))
   db:time_limit(Clock.ms(100))
   local started = Clock.monotonic_ns()
-  local statement = assert(db.connection:prepare(ENDLESS))
-  local step, why = statement:step()
+  local statement = assert(SqliteFixture.prepare(db.connection, ENDLESS))
+  local step, why = SqliteFixture.step(statement)
   assert(step == nil and tostring(why):find("ran past its time limit", 1, true) ~= nil, tostring(why))
   statement:finalize()
   assert(Clock.monotonic_ns() - started < Clock.seconds(10), "stopped near its limit")

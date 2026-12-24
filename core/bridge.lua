@@ -227,14 +227,25 @@ local function cache_file(variables, create)
   return path
 end
 
+-- `sql` prepared on `db`, or nil: a failure is a table. `true` waits at a
+-- lock here, in a coroutine too.
+local function prepared(db, sql)
+  local statement = db:prepare_result(sql, true)
+  return type(statement) == 'userdata' and statement or nil
+end
+
+local function executed(db, sql)
+  return db:exec_result(sql).code == 0
+end
+
 -- Runs one statement with `...` bound in order (a string as text, an
 -- integer as an integer, `{ blob = bytes }` as a blob), returning
 -- whether it ran.
 local function run(db, sql, ...)
-  local statement = db:prepare(sql)
+  local statement = prepared(db, sql)
   if not statement then return false end
   if statement:bind_all({ ... }) then statement:finalize(); return false end
-  local stepped = statement:step()
+  local stepped = statement:step_result(true)
   statement:finalize()
   return stepped == 'done' or stepped == 'row'
 end
@@ -250,8 +261,8 @@ local function to_wal(db)
   db:busy_timeout(0)
   local deadline = clock(sys.CLOCK_MONOTONIC) + wal_wait_ns
   while true do
-    local statement = db:prepare('PRAGMA journal_mode = WAL')
-    local mode = statement and statement:step() == 'row' and statement:bytes(0)
+    local statement = prepared(db, 'PRAGMA journal_mode = WAL')
+    local mode = statement and statement:step_result(true) == 'row' and statement:bytes(0)
     if statement then statement:finalize() end
     if mode == 'wal' then break end
     if mode or clock(sys.CLOCK_MONOTONIC) >= deadline then return false end
@@ -270,14 +281,14 @@ end
 -- The row of `kind` under `key` in the cache file `path`, as `declared`
 -- and `payload`, or nil. A row whose digest fails is deleted.
 local function look(path, kind, key)
-  local db = sqlite.open(path, true, false, false)
+  local db = sqlite.open_result(path, true, false, false).handle
   if not db then return nil end
   db:busy_timeout(wait_ns)
   local found
-  local statement = db:prepare('SELECT declared, inflate(payload), digest ' ..
+  local statement = prepared(db, 'SELECT declared, inflate(payload), digest ' ..
     'FROM bridge_v2 WHERE key = ?1 AND kind = ?2')
   if statement then
-    if not statement:bind_all({ key, kind }) and statement:step() == 'row' then
+    if not statement:bind_all({ key, kind }) and statement:step_result(true) == 'row' then
       found = { declared = statement:bytes(0), payload = statement:bytes(1),
         digest = statement:bytes(2) }
     end
@@ -306,15 +317,15 @@ end
 -- key writes the same bytes. Then drops all but the newest `kept_rows`
 -- of the kind. Returns whether it was kept.
 local function keep(path, kind, key, declared, payload)
-  local db = sqlite.open(path, true, false, false)
+  local db = sqlite.open_result(path, true, false, false).handle
   if not db then return false end
   local kept = false
   if to_wal(db) then
     local ready = true
     for _, statement in ipairs(schema) do
-      ready = ready and db:exec(statement)
+      ready = ready and executed(db, statement)
     end
-    if ready and db:exec('BEGIN IMMEDIATE') then
+    if ready and executed(db, 'BEGIN IMMEDIATE') then
       kept = run(db, 'INSERT OR REPLACE INTO bridge_v2 (key, kind, declared, payload, ' ..
           'digest, size, used_ns) VALUES (?1, ?2, ?3, deflate(?4), ?5, ?6, ?7)',
         key, kind, declared, { blob = payload }, row_digest(key, declared, payload), #payload,
@@ -322,8 +333,8 @@ local function keep(path, kind, key, declared, payload)
         run(db, 'DELETE FROM bridge_v2 WHERE kind = ?1 AND key NOT IN (SELECT key ' ..
           'FROM bridge_v2 WHERE kind = ?1 ORDER BY used_ns DESC, key LIMIT ?2)',
           kind, kept_rows)
-      if kept then kept = db:exec('COMMIT') end
-      if not kept then db:exec('ROLLBACK') end
+      if kept then kept = executed(db, 'COMMIT') end
+      if not kept then executed(db, 'ROLLBACK') end
     end
   end
   db:close()
