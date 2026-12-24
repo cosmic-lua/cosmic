@@ -1075,8 +1075,8 @@ local function streamed_response(response: Http.Response, req: Request): (wire.M
       return nil, why
     end
     return chunk
-  end, function(text: string): (boolean) | (nil, Failure)
-    local message, _ = wire.message(text)
+  end, function(event: Sse.Received): (boolean) | (nil, Failure)
+    local message, _ = wire.message(event.data)
     if message ~= nil then
       heard(req, message)
       if message.method == nil and message.id == req.id then
@@ -1097,9 +1097,11 @@ end
 --- The response message to `id` in `got`, or nil and why there is none.
 local function http_response(got: Http.Reply, id: string, method: string): (wire.Message) | (nil, Failure)
   local kind = Fields.media_type(got.headers["content-type"]).essence
-  local messages: {string} = {}
+  local messages: mut {string} = {}
   if kind == "text/event-stream" then
-    messages = Sse.events(got.body)
+    for _, event in ipairs(Sse.events(got.body)) do
+      messages[#messages + 1] = event.data
+    end
   elseif kind == "application/json" then
     messages = { got.body }
   end
