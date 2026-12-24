@@ -241,9 +241,10 @@ every test. the others run only the tests whose sandboxed verdict does
 not stand from an earlier run ([`ci/orchestration.tl`]'s
 `stands`).
 
-zig ships no address sanitizer runtime for any target. whether an
-address-sanitized job runs on a real clang, outside the pinned
-toolchain, is open
+`bin/zig build sanitized -Daddress-sanitizer=<runtime>` builds the checked
+core with AddressSanitizer too, on x86_64 Linux. zig ships no runtime for
+it, so the core links clang's, and glibc with it. the weekly fuzz run
+uses that core, and no release takes a byte from it
 ([0005](decisions/0005-memory-safety-lane.md)). intended: a `cosmic-debug` asset,
 the sanitized build, is published beside the release. it waits for a
 way to distribute one fat, cross-platform debug build. being unstripped, it
@@ -269,10 +270,10 @@ native, per target:
 - sha1dc for SHA-1 with collision detection, as git names objects.
 - Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
   CRC-32. its C is generated from a language whose compiler proves that
-  no index leaves its bounds. it has no encoders, so nothing writes xz
-  or bzip2.
-- the core's own deflate compressor ([`core/deflate.c`]), which writes
-  zlib, gzip, zip and PNG.
+  no index leaves its bounds. it has no encoders.
+- the core's own compressors: deflate ([`core/deflate.c`]), which writes
+  zlib, gzip, zip and PNG, xz ([`core/xz.c`]) and bzip2
+  ([`core/bzip2.c`]).
 - zstd both ways, and yyjson for JSON.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
@@ -391,6 +392,12 @@ exists.
   types: the reader passes over a document type that names a file, and
   refuses one that holds declarations. so no text can expand, and no
   limit on expansion is needed.
+- the tokens of HTML (its tags, text and comments) are found by the
+  core's own Wuffs ([`core/tags.wuffs`]), on both halves: a page comes
+  from anywhere, and it is read a byte at a time by rules with some 80
+  states and 2,125 named characters. every text has tokens, so nothing
+  is refused. what the tokens make, a tree, is Teal's to build, and
+  Teal says how the text after a tag is read.
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -1483,7 +1490,6 @@ optional, `any`, a type variable with no bound, or a union with one,
 may be nil. a bounded type variable never is, `T is Some` among them.
 a test of any local of `local v, why = f()` for its truth or against
 `nil`, `true` or `false` narrows the others.
-`match` takes a value apart by its type and no call by its lists.
 
 such a call is no statement, and is given to no single name that
 nothing reads (`local _ = f()`, `failure_ignored`). its values are
@@ -2129,7 +2135,9 @@ with the status `proposed`.
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
+[`core/bzip2.c`]: ../core/bzip2.c
 [`core/deflate.c`]: ../core/deflate.c
+[`core/xz.c`]: ../core/xz.c
 [`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
@@ -2203,6 +2211,7 @@ with the status `proposed`.
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
+[`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl

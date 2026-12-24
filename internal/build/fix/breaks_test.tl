@@ -87,7 +87,6 @@ local function test_a_block_holding_a_block_is_opened()
   lays("for _, v in ipairs(t) do if v then n = n + 1 end end\n",
     "for _, v in ipairs(t) do\n  if v then n = n + 1 end\nend\n")
   lays("do do a() end end\n", "do\n  do a() end\nend\n")
-  lays("if x then match f(y) do\n| (true) then a()\nend end\n", "if x then\n  match f(y) do\n  | (true) then a()\n  end\nend\n")
 end
 
 local function test_an_if_of_three_branches_is_opened()
@@ -206,20 +205,11 @@ local function test_an_opened_function_literal_is_indented_from_the_line_it_begi
   lays("local t = {\n  f = function() x() y() end,\n}\n", "local t = {\n  f = function()\n    x()\n    y()\n  end,\n}\n")
 end
 
---- A declaration keeps its source breaks, and so do the `if` expression and the arms of a `match`.
-local function test_declarations_the_if_expression_and_match_arms_keep_their_breaks()
+--- A declaration keeps its source breaks, and so does the `if` expression.
+local function test_declarations_and_the_if_expression_keep_their_breaks()
   keeps("local record R x: integer y: string end\n")
   keeps("local v = if a then b else c end\n")
   keeps("local v = if a then b elseif c then d else e end\n")
-  keeps("match f(x) do\n| (A | B) v then print(v)\n| _ then\n  print(1)\nend\n")
-end
-
---- An arm of a `match` that holds more than one statement, or a block, begins its body on a line of its own.
-local function test_a_match_arm_of_two_statements_is_opened()
-  lays("match f(x) do\n| (true) then a() b()\nend\n", "match f(x) do\n| (true) then\n  a()\n  b()\nend\n")
-  lays("match f(x) do\n| (true) then if y then z() end\nend\n", "match f(x) do\n| (true) then\n  if y then z() end\nend\n")
-  keeps("match f(x) do\n| (true) then a()\nend\n")
-  keeps("match f(x) do\n| (true) then\n  a()\n  b()\nend\n")
 end
 
 --- A method is a block like a function, and the statements of a class are parted like any.

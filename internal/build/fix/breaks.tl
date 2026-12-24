@@ -15,12 +15,10 @@
 ---   but a `for` in code written as it stands, below, is left as it is);
 --- - the whole of it from the first statement on is on one line in the source (and each piece shares that line);
 --- - each body holds at most one statement, that statement is no block (an `if`, loop, `do`, `repeat`, function,
----   `match` or declaration), and an `if` has at most two branches;
+---   or declaration), and an `if` has at most two branches;
 --- - every block inside it, a function written in an expression, holds to the same (but for those written as they
 ---   stand, below);
 --- - the layout writes it to end by column 100 (bytes).
---- The arm of a `match` is opened when it holds more than one statement or a block, and is otherwise left as the
---- source has it.
 ---
 --- Some code is written as it stands, with no break added in it and no width applied:
 --- - an `if` expression and everything in it, a function written in one among them (it keeps the breaks the source
@@ -47,8 +45,6 @@ local record Breaks
     inline: boolean
     --- Whether its bodies and the blocks inside it hold to the shape a block on one line has.
     mut flat: boolean
-    --- Whether it stays on one line only if it ends by the width. An arm of a `match` is not bounded.
-    bounded: boolean
   end
 
   record Plan
@@ -62,7 +58,7 @@ local record Breaks
   of: function(listed: Nodes.Listed): Plan
 
   --- Whether `construct` is opened, given the column `end_col` a layout writing it on one line ends at (read only
-  --- where the construct is bounded, inline and flat). Only a construct with a piece that shares its line is
+  --- where the construct is inline and flat). Only a construct with a piece that shares its line is
   --- opened.
   opens: function(construct: Construct, end_col: integer): boolean
 
@@ -80,7 +76,7 @@ local WIDTH <const>: integer = 100
 --- bodies of declarations as they were).
 local BLOCK_STATEMENTS <const>: {string: boolean} = {
   If = true, While = true, Repeat = true, Do = true, ForNum = true, ForIn = true, LocalFunction = true,
-  Function = true, Match = true,
+  Function = true,
 }
 
 --- The kinds of node written as they are, when on one line, with all they hold.
@@ -115,8 +111,7 @@ function Breaks.of(listed: Nodes.Listed): Breaks.Plan
 
   --- Notes the construct that the node at `at` is.
   --- `bodies` are the places of all its bodies; `last` is its last token.
-  local function construct(at: integer, bodies: {integer}, last: integer, branches: integer, bounded: boolean,
-                           always: boolean)
+  local function construct(at: integer, bodies: {integer}, last: integer, branches: integer, always: boolean)
     local pieces: mut {integer} = {}
     local shaped = branches <= 2 and not always
     for _, body in ipairs(bodies) do
@@ -128,9 +123,7 @@ function Breaks.of(listed: Nodes.Listed): Breaks.Plan
           shaped = false
         end
       end
-      if bounded then
-        pieces[#pieces + 1] = listed.nodes[body]!.last
-      end
+      pieces[#pieces + 1] = listed.nodes[body]!.last
     end
     local head = pieces[1]
     if head == nil then
@@ -145,9 +138,8 @@ function Breaks.of(listed: Nodes.Listed): Breaks.Plan
     made[at] = {
       pieces = pieces, last = last, shares = sharing > 0,
       inline = sharing == #pieces and Lexer.y(tokens, head) == Lexer.yend(tokens, last), flat = shaped,
-      bounded = bounded,
     }
-    if bounded and not shaped then
+    if not shaped then
       spoilt[at] = true
     end
   end
@@ -176,29 +168,24 @@ function Breaks.of(listed: Nodes.Listed): Breaks.Plan
           bodies[#bodies + 1] = body
         end
       end
-      construct(at, bodies, node.last, #bodies, true, false)
+      construct(at, bodies, node.last, #bodies, false)
     elseif kind == "While" or kind == "ForNum" or kind == "ForIn" or kind == "Do" or kind == "Repeat" or
         kind == "Method" then
       local body = body_of(listed, at)
       if body ~= nil then
-        construct(at, { body }, node.last, 1, true, kind == "ForNum" or kind == "ForIn")
+        construct(at, { body }, node.last, 1, kind == "ForNum" or kind == "ForIn")
       end
     elseif kind == "LocalFunction" or kind == "Function" or kind == "FunctionLit" then
       for k, kid in ipairs(kids) do
         local body = if kid.kind == "Fn" then body_of(listed, listed.firsts[at]! + k - 1) else nil end
         if body ~= nil then
-          construct(at, { body }, node.last, 1, true, false)
+          construct(at, { body }, node.last, 1, false)
         end
-      end
-    elseif kind == "MatchArm" then
-      local body = body_of(listed, at)
-      if body ~= nil then
-        construct(at, { body }, node.last, 1, false, false)
       end
     end
   end
 
-  -- A construct is not flat if it or a block inside it is not; an arm counts for itself alone.
+  -- A construct is not flat if it or a block inside it is not.
   local bad: mut {integer: boolean} = {}
   for at = #listed.nodes, 1, -1 do
     if spoilt[at] == true then
@@ -210,9 +197,7 @@ function Breaks.of(listed: Nodes.Listed): Breaks.Plan
     end
     local one = made[at]
     if one ~= nil then
-      if one.bounded then
-        one.flat = bad[at] ~= true
-      end
+      one.flat = bad[at] ~= true
       constructs[one.pieces[1] or 0] = one
     end
   end
@@ -222,9 +207,6 @@ end
 function Breaks.opens(construct: Breaks.Construct, end_col: integer): boolean
   if not construct.shares then
     return false
-  end
-  if not construct.bounded then
-    return not construct.flat
   end
   return not (construct.inline and construct.flat and end_col <= WIDTH)
 end

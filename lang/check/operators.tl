@@ -575,7 +575,7 @@ function Operators.is_test(ctx: Ctx, node: Ast.IsTest, value: Type): Type
     return ctx.store.boolean
   end
   Tests.parenthesized(ctx, node)
-  Operators.tested(ctx, node, node.type, node.value, value, tested, false)
+  Operators.tested(ctx, node, node.type, node.value, value, tested)
   return ctx.store.boolean
 end
 
@@ -606,11 +606,9 @@ end
 
 --- Reports a test at `node` of whether the value of `value_node`, of type `value`, is a `tested`, written as `type_node`,
 --- where the run-time Lua cannot tell it, and notes how the code generator tells a record ([`Check.Checked`]'s `tags`).
---- `arm` says the test is the arm of a `match`, which the messages name.
-function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_node: Ast.Node, value: Type, tested: Type,
-                          arm: boolean)
+function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_node: Ast.Node, value: Type, tested: Type)
   local store = ctx.store
-  local written = if arm then "the arm `| " .. show(ctx, tested) .. "`" else "`is " .. show(ctx, tested) .. "`" end
+  local written = "`is " .. show(ctx, tested) .. "`"
   local function refuse(why: string, fix?: string)
     report(ctx, "is_on_record", node, written .. " cannot be told by a run-time tag: " .. why,
       fix or "test a tag (`x.kind == \"...\"`), declare a class, or validate the data with a [`cosmic.shape`] validator",
@@ -647,8 +645,7 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
     ctx.tags[type_node.id] = tag
   elseif untold ~= nil then
     refuse("an alias of a union is tested for each member, and the record " .. tq(ctx, untold) .. " among them is not",
-      if arm then "write an arm for each record (`| A a then ... | B b then ...`), which reads its tag" else
-        "test each record apart (`v is A or v is B`), which reads its tag" end)
+      "test each record apart (`v is A or v is B`), which reads its tag")
   elseif (tested.tag == "named") and tested.decl.kind ~= "enum" and tested.decl.kind ~= "class" then
     local word = KIND_WORDS[tested.decl.kind] or "type"
     local tables = Tests.table_members(ctx, value)
@@ -694,10 +691,9 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
         -- A test narrows a place, so a value that is none is named first.
         local narrows = Places.place_of(ctx, ctx.flow, value_node) ~= nil
         local place = if narrows then text_of(ctx, value_node) else "v" end
-        fix = if arm then "write an arm for " .. tq(ctx, other) .. " before this one" else
-          (if not narrows then "hold the value in a local `v`, and " else "" end) .. "test " .. tq(ctx, other) ..
-            " first (`if " .. place .. " is " .. show(ctx, other) .. " then ... elseif " .. place .. " is " .. show(ctx, tested) ..
-            " then ...`)" end
+        fix = (if not narrows then "hold the value in a local `v`, and " else "" end) .. "test " .. tq(ctx, other) ..
+          " first (`if " .. place .. " is " .. show(ctx, other) .. " then ... elseif " .. place .. " is " .. show(ctx, tested) ..
+          " then ...`)"
       end
       refuse("a " .. tq(ctx, taken) .. " among its members is told as any `" .. Tests.lua_kind(taken) .. "`, and " ..
           subject(ctx, value_node) .. " may be " .. (if other.tag == "any" then "any value" else "a " .. tq(ctx, other) end), fix)

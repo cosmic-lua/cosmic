@@ -714,16 +714,6 @@ local CASES <const>: {Case} = {
     fix = "assign `x` once, or in two statements in the order you mean",
   },
   {
-    code = "match_missing", at = { line = 3, column = 1 },
-    source = "local f: function(): integer | string = function() return 1 end\nlocal n = 0\nmatch f() do\n  | integer v then n = v\nend\n",
-    msg = "this `match` takes no arm for `string`, which `f()` may be", fix = "add the arm `| string v then ...`",
-  },
-  {
-    code = "match_redundant",
-    source = "local f: function(): integer | string = function() return 1 end\nmatch f() do\n  | integer v then print(v)\n  | integer w then print(w)\n  | string s then print(s)\nend\n",
-    msg = "this arm never runs: the arms before it take every `integer`", fix = "delete the arm, or test a type the arms before it leave",
-  },
-  {
     code = "unchecked_binding", source = "local sys = require(\"cosmic.sys\")\n", at = { line = 1, column = 13 },
     msg = "the module `cosmic.sys` is a binding of C that has no declarations",
     fix = "call the library function that wraps the binding (`cosmic docs <name>` names it) in place of the raw binding; the bindings of C are typed once the checker reads them from declaration files",

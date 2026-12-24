@@ -27,5 +27,5 @@ the record rests on one.
 - [0002 one companion file, one runner](0002-one-companion-one-runner.md)
 - [0003 a program names its build in its database](0003-build-stamp.md)
 - [0004 host language and toolchain](0004-host-language-and-toolchain.md) (proposed)
-- [0005 a memory-safety lane](0005-memory-safety-lane.md) (proposed)
+- [0005 a memory-safety lane](0005-memory-safety-lane.md)
 - [0006 what a module tier promises](0006-module-tiers.md) (proposed)

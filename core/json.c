@@ -15,6 +15,7 @@
 #include "guard.h"
 #include "lauxlib.h"
 #include "memory.h"
+#include "shortest.h"
 #include "simd_text.h"
 #include "yyjson.h"
 
@@ -1699,7 +1700,7 @@ static int put (struct encoding *e, const char *s, size_t n) {
   if (e->max_len != 0 && n > e->max_len - e->len) {
     return refuse(e, "longer than the limit");
   }
-  if (n > e->cap - e->len) {
+  if (e->p == NULL || n > e->cap - e->len) {
     size_t room = e->cap == 0 ? 256 : e->cap;
     while (room - e->len < n) {
       if (room > SIZE_MAX / 2) return refuse_memory(e);
@@ -3211,34 +3212,9 @@ static int put_raw_number (struct encoding *e, const char *s, size_t n) {
  * 1e21, and with one, signed, outside it. -0 is "0". `f` is finite. */
 static int put_canonical_number (struct encoding *e, double f) {
   if (f == 0) return PUT_LITERAL(e, "0");
-  yyjson_val val;
-  val.tag = YYJSON_TYPE_NUM | YYJSON_SUBTYPE_REAL;
-  val.uni.f64 = f;
-  char shortest[48];
-  char *end = yyjson_write_number(&val, shortest);
-  if (end == NULL) return refuse(e, "cannot format a number");
-  /* The digits of `shortest`, whatever its layout, and `point`: the
-   * number is 0.<digits> times ten to the `point`. */
-  char digits[24];
-  int count = 0;
-  int point = 0;
-  bool seen_point = false;
-  const char *c = shortest;
-  if (*c == '-') c++;
-  for (; c < end && *c != 'e' && *c != 'E'; c++) {
-    if (*c == '.') {
-      seen_point = true;
-    } else if (count == 0 && *c == '0') {
-      if (seen_point) point--;
-    } else {
-      if (count < (int)sizeof digits) digits[count++] = *c;
-      if (!seen_point) point++;
-    }
-  }
-  if (c < end) point += atoi(c + 1);
-  /* A number other than zero has a digit other than zero. */
-  if (count == 0) return refuse(e, "cannot format a number");
-  while (count > 1 && digits[count - 1] == '0') count--;
+  char digits[COSMIC_SHORTEST_DIGITS];
+  int point;
+  int count = cosmic_shortest_digits(f, digits, &point);
   char out[48];
   int used = 0;
   if (f < 0) out[used++] = '-';

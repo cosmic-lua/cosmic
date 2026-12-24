@@ -84,10 +84,6 @@ local function test_every_statement_kind_binds_what_it_declares()
     "do local d = 1 end",
     "while true do local w = 1 break end",
     "repeat local u = 1 until u",
-    "match top(1) do",
-    "  | integer m then print(m)",
-    "  | string e then print(e)",
-    "end",
     "return function(rp: integer) end",
   })
   local names: mut {string} = {}
@@ -96,7 +92,7 @@ local function test_every_statement_kind_binds_what_it_declares()
   end
   table.sort(names)
   local got = table.concat(names, " ")
-  assert(got:find("R cp d e m rp tl top tp u w", 1, true) ~= nil, got)
+  assert(got:find("R cp d rp tl top tp u w", 1, true) ~= nil, got)
 end
 
 local function test_a_type_nested_in_a_record_and_a_type_parameter_bind_nothing_of_a_block()

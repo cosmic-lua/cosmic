@@ -51,13 +51,12 @@ local function test_a_statement_and_a_header_continue()
   lays("do\n  if a and\n   b then\n    x()\n  end\nend\n", "do\n  if a and\n      b then\n    x()\n  end\nend\n")
 end
 
-local function test_a_for_an_elseif_an_until_and_a_match_header_continue_four_in()
+local function test_a_for_an_elseif_and_an_until_continue_four_in()
   lays("for k, v in\n pairs(t) do\n  f()\nend\n", "for k, v in\n    pairs(t) do\n  f()\nend\n")
   lays("for i = 1,\n 2 do\n  f()\nend\n", "for i = 1,\n    2 do\n  f()\nend\n")
   lays("if a then\n  f()\nelseif b and\n c then\n  g()\nend\n", "if a then\n  f()\nelseif b and\n    c then\n  g()\nend\n")
   lays("repeat\n  f()\nuntil a and\n b\n", "repeat\n  f()\nuntil a and\n    b\n")
   lays("if a\nthen\n  f()\nend\n", "if a\n    then\n  f()\nend\n")
-  lays("match f(a,\n b) do\n| (true) then\n  g()\nend\n", "match f(a,\n    b) do\n| (true) then\n  g()\nend\n")
 end
 
 local function test_parameters_line_up_under_the_first()
@@ -354,11 +353,6 @@ local function test_the_then_of_an_if_expression_that_begins_a_line_is_level_wit
   lays("local x = if a and\n b then\n  c\nelse\n  d\nend\n", "local x = if a and\n    b then\n  c\n  else\n  d\n  end\n")
   lays("local x = if a then b\n  elseif c then d\n  else e end\n", "local x = if a then b\n  elseif c then d\n  else e end\n")
   lays("local x = if a then b elseif\n      c then d else\n      e end\n", "local x = if a then b elseif\n  c then d else\n  e end\n")
-end
-
-local function test_the_head_of_a_match_and_the_body_of_an_arm_continue_like_those_of_an_if()
-  lays("if y then\n  match f(x,\n  z) do\n  | (A | B) v then\n    print(v,\n    1)\n  end\nend\n",
-    "if y then\n  match f(x,\n      z) do\n  | (A | B) v then\n    print(v,\n      1)\n  end\nend\n")
 end
 
 local function test_the_methods_of_a_class_are_laid_out_like_functions_one_level_in()

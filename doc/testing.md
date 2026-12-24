@@ -1138,8 +1138,8 @@ the full contract.
 - `FUZZ_SEED` and `FUZZ_ITERS` (64 by default) choose the inputs.
 - `FUZZ_SECONDS` bounds the seconds a property spends drawing (none by
   default): past them, with 64 inputs drawn, it stops, says how many it
-  drew and is held to those. The weekly `fuzz.yml` sets 120, for the
-  properties whose every input costs a tenth of a second or more.
+  drew and is held to those. The weekly `fuzz.yml` sets 120, and 60 in its
+  second job, for the properties whose every input costs a tenth of a second or more.
   Prefer it to a `max_iters` guessed from a measurement. Where it is set,
   a test's deadline is ten times it (10 s at least) unless `--timeout` or
   `COSMIC_TEST_TIMEOUT` names one, and a deadline named no longer than
@@ -1171,6 +1171,19 @@ the full contract.
 - CI runs that gate a merge set `FUZZ_ITERS=0` and draw nothing. The
   weekly `fuzz.yml` runs `cosmic test --fuzz-deep` on the checked core
   with a seed of its own. A failure is a red run whose summary lists it.
+- A second job of `fuzz.yml` runs the properties that reach the core's C
+  on a checked core that also has AddressSanitizer. It stops at a read or a
+  write past a block, or of a freed one. Draw some inputs longer than
+  100 bytes: the wide loops of the core's C read 32 or 64 at a time, some
+  only after the first 16, and a short input does not enter them. To have that
+  core on Ubuntu 24.04 (x86_64), run
+  `sudo sh .github/scripts/address-sanitizer.sh`, then
+  `bin/zig build sanitized -Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a`,
+  then the build directory's `sanitized/bin/cosmic test --fuzz-deep` with
+  the tests to fuzz and `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker
+  has no glibc to load. A test that compares the standard error of a program
+  that starts a child fails on it: the runtime writes a warning there.
+  The next `bin/zig build sanitized` puts the plain checked core back.
 - Once a failure is fixed, keep its input in
   `testdata/fuzz/<property>/` as the report says. `run` checks that
   corpus before it draws.

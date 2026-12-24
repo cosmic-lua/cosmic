@@ -273,7 +273,7 @@ local lua_words: {string} = {
   "return", "then", "true", "until", "while",
 }
 
-local added_words: {string} = { "match", "continue", "mut", "is", "asserts", "userdata", "as" }
+local added_words: {string} = { "continue", "mut", "is", "asserts", "userdata", "as" }
 
 local reserved_set: mut {string: boolean} = {}
 for _, w in ipairs(lua_words) do

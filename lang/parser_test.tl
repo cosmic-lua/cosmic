@@ -81,8 +81,6 @@ local STATEMENTS <const>: {Case} = {
     want = "(While (Boolean true) (Block [(Break)]))" },
   { source = "repeat if c then continue end until c",
     want = "(Repeat (Block [(If [(Arm (Name \"c\") (Block [(Continue)]))])]) (Name \"c\"))" },
-  { source = "match fetch() do\n  | string body then print(body)\n  | _ then return\nend",
-    want = "(Match (Call (Name \"fetch\")) [(MatchArm (PatType (TypeName [\"string\"]) (Binding \"body\")) (Block [(CallStat (Call (Name \"print\") [(Name \"body\")]))])) (MatchArm _ (Block [(Return)]))])" },
   { source = "local y = if a then 1 else 2 end\n",
     want = "(Local \"local\" [(Binding \"y\")] _ [(IfExp [(ExpArm (Name \"a\") (Integer 1))] (Integer 2))])" },
 }
@@ -361,21 +359,6 @@ local function test_a_token_that_spans_lines_ends_on_the_line_the_next_token_may
     codes = codes .. tostring(e.code) .. " "
   end
   assert(codes == "suffix_needs_parens ", codes)
-end
-
-local function test_a_bar_that_begins_a_line_in_a_match_arm_starts_the_next_arm()
-  -- Else `return v` would take `| B e` for a bitwise or.
-  same(tree("match f() do\n  | A v then return v\n  | B e then error(e)\nend"),
-    "(Match (Call (Name \"f\")) [(MatchArm (PatType (TypeName [\"A\"]) (Binding \"v\")) (Block [(Return [(Name \"v\")])])) " ..
-      "(MatchArm (PatType (TypeName [\"B\"]) (Binding \"e\")) (Block [(CallStat (Call (Name \"error\") [(Name \"e\")]))]))])",
-    "arms")
-  -- A type alias before the next arm does not take the bar for a union.
-  local arms = assert(clean("match f() do\n  | A v then local type A = T?\n  | B e then local type B = function(): (X)\nend").chunk.body.stats[1])
-  assert((arms.kind == "Match") and #arms.arms == 2, "two arms")
-  same(tree("local x = a\n| b"), "(Local \"local\" [(Binding \"x\")] _ [(Binary \"|\" (Name \"a\") (Name \"b\"))])", "outside a match")
-  same(tree("match f() do\n  | A v then local g = function() return v\n    | w end\nend"),
-    "(Match (Call (Name \"f\")) [(MatchArm (PatType (TypeName [\"A\"]) (Binding \"v\")) (Block [(Local \"local\" [(Binding \"g\")] _ " ..
-      "[(FunctionLit (Fn _ _ (Block [(Return [(Binary \"|\" (Name \"v\") (Name \"w\"))])])))])]))])", "in a function in an arm")
 end
 
 local function test_a_reserved_word_stands_where_a_field_name_does()

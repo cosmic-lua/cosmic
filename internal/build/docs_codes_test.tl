@@ -121,15 +121,15 @@ end
 local function test_a_code_of_each_stage_is_answered_by_its_name()
   local db = database(true)
   local v = view(db)
-  for _, code in ipairs({ "unterminated_string", "expected_token", "unknown_variable", "member_missing", "match_missing",
+  for _, code in ipairs({ "unterminated_string", "expected_token", "unknown_variable", "member_missing",
       "missing_return", "unused_function", "method_dot", "class_nested_refused" }) do
     local found = assert(Doc.lookup(v, code))
     assert(found.exact and #found == 1 and entry_at(found, 1).symbol == code, code)
     local lines = assert(Doc.render(v, entry_at(found, 1)))
     assert(#lines >= 5, code .. " has " .. tostring(#lines) .. " lines")
   end
-  local answer = assert(Doc.answer(v, { "unreachable_arm" }))
-  assert(answer.found and line_at(answer.lines, 1):find("^lang%.parser unreachable_arm %(lang/syntax_codes%.tl%)") ~= nil,
+  local answer = assert(Doc.answer(v, { "match_statement" }))
+  assert(answer.found and line_at(answer.lines, 1):find("^lang%.parser match_statement %(lang/syntax_codes%.tl%)") ~= nil,
     line_at(answer.lines, 1))
   local _, _ = db:close()
 end
