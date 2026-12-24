@@ -132,7 +132,7 @@ guide](web-security.md) explains both, and why an app behind a proxy should
 name its hosts, since the `Host` header is the client's.
 
 `HELLO_HTTPS` is for the day the site is https for good. It turns on HSTS,
-which a browser keeps for the whole `max_age`, so it stays off until then.
+which a browser keeps for the whole `max_age_seconds`, so it stays off until then.
 The session cookie needs no setting, whatever scheme the app sees behind
 the proxy. It is `Secure`, and named `__Host-session` (`__Secure-session`
 with a `domain`). The browser accepts a `__Host-` cookie only from a
@@ -169,7 +169,7 @@ end
 --- The app.
 function Hello.app(opts: Hello.Options): Web.App
   local headers: Headers.Options = {}
-  if opts.https == true then headers = { hsts = { max_age = 31536000 } } end
+  if opts.https == true then headers = { hsts = { max_age_seconds = 31536000 } } end
   return Web.app{
     routes = {
       Web.get("/", function(req: Web.Request): Web.Response

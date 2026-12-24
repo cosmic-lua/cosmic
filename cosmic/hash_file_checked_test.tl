@@ -21,5 +21,5 @@ local function test_file_allocates_no_chunk(tmp: string)
   local digest = Hash.file("sha256", path)
   local peak = testing.heap_peak()
   assert(digest == want)
-  assert(peak < 64 << 10, "Hash.file allocated " .. tostring(peak) .. " bytes at its peak")
+  assert(peak < (64 << 10), "Hash.file allocated " .. tostring(peak) .. " bytes at its peak")
 end

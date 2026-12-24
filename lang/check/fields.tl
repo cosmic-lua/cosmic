@@ -371,13 +371,14 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
           not Context.holds_comment(ctx, node) then
         { before = "", after = "", text = Context.full_text(ctx, node.object) .. "[" .. string.format("%q", name) .. "]" }
         else nil end)
-    return ctx.invalid
+    return if below(ctx, store:atom("string"), t.key) then Context.kept(ctx, node, store:optional(t.value)) else ctx.invalid end
   elseif is_text(t) then
     local entry = ctx.program.globals["string"]
-    local decl = entry ~= nil and entry.decl or nil -- checked: and_ternary
-    local index = decl ~= nil and members_index(ctx, decl, false) or nil -- checked: and_ternary
-    local list = index ~= nil and index.by_name[name] or nil
-    if list == nil then
+    local decl = if entry ~= nil then entry.decl else nil end
+    local index = if decl ~= nil then members_index(ctx, decl, false) else nil end
+    local list = if index ~= nil then index.by_name[name] else nil end
+    local first = if list ~= nil then list[1] else nil end
+    if list == nil or first == nil then
       report(ctx, "field_unknown", node, (if is_enum(t) then tq(ctx, t) .. " is an enum, a string with no method " else
         "a string has no field " end) .. quoted(name),
         (if decl ~= nil then Refusals.advised(decl, name) else nil end) or
@@ -395,7 +396,7 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
       ctx.cands = all
       ctx.cand_node = node
     end
-    return list[1].type
+    return first.type
   elseif (t.tag == "var") then
     local scope = ctx.bounds[#ctx.bounds - t.depth]
     local parameter = scope ~= nil and scope[t.index + 1] or nil -- checked: and_ternary

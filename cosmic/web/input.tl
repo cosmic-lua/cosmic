@@ -270,7 +270,7 @@ end
 --- the wrong kind, too long or unreadable.
 local function body_text(req: Types.Request, kind: string, opts: Types.InputOptions?
 ): string?, Types.Invalid?
-  local limit = opts and opts.max_bytes or DEFAULT_MAX
+  local limit = (opts and opts.max_bytes) or DEFAULT_MAX
   if has_body(req) then
     local wrong = wrong_type(req, kind)
     if wrong ~= nil then return nil, wrong end
@@ -409,10 +409,10 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   local body_failure = req.body_failure
   if body_failure ~= nil then return { invalid = read_failed(body_failure) } end
 
-  local max_file = opts and opts.max_file_bytes or DEFAULT_FILE_MAX
-  local max_field = opts and opts.max_field_bytes or DEFAULT_FIELD_MAX
-  local max_files = opts and opts.max_files or DEFAULT_FILES
-  local max_parts = opts and opts.max_parts or DEFAULT_PARTS
+  local max_file = (opts and opts.max_file_bytes) or DEFAULT_FILE_MAX
+  local max_field = (opts and opts.max_field_bytes) or DEFAULT_FIELD_MAX
+  local max_files = (opts and opts.max_files) or DEFAULT_FILES
+  local max_parts = (opts and opts.max_parts) or DEFAULT_PARTS
   local dir = opts and opts.dir
   -- A crash leaves its spooled files in `opts.dir`, whole or half
   -- written: Input.sweep_uploads removes them. A private directory under the temp directory is the
@@ -477,7 +477,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   if reader == nil then return stop_with(stop(400, "body", "", "malformed", tostring(bad))) end
   local parts = 0
   while true do
-    local part, why = reader:next_part()
+    local part, why = reader:next()
     if part == nil then return read_stopped(why) end
     if part == false then break end
     parts = parts + 1
@@ -640,7 +640,7 @@ function Input.form(req: Types.Request, opts?: Types.InputOptions): Types.Parsed
   if has_body(req) and Input.media_type(req).essence == "multipart/form-data" then
     local seen = req:get(Input.FORM)
     if seen ~= nil then return { value = seen } end
-    local got = read_multipart(req, opts and opts.max_bytes or DEFAULT_MAX, opts)
+    local got = read_multipart(req, (opts and opts.max_bytes) or DEFAULT_MAX, opts)
     local got_invalid = got.invalid
     if got_invalid ~= nil then return { invalid = got_invalid } end
     local fields = assert(got.value).fields
@@ -692,7 +692,7 @@ end
 --- @param opts Types.InputOptions | nil The limits and `dir`
 --- @return Types.Parsed<Input.Multipart> The parts, or why not
 function Input.multipart(req: Types.Request, opts?: Types.InputOptions): Types.Parsed<Input.Multipart>
-  return read_multipart(req, opts and opts.max_bytes or DEFAULT_MULTIPART_MAX, opts)
+  return read_multipart(req, (opts and opts.max_bytes) or DEFAULT_MULTIPART_MAX, opts)
 end
 
 --- The JSON body of `req`, decoded by [`Json.decode`] with `null` read as
@@ -1059,7 +1059,7 @@ function Input.bind_strings<T>(q: Url.Query, spec: Shape.Spec<T>, opts?: Types.I
   if node.kind ~= "record" then
     error(("input: bind_strings binds a record, not a %s"):format(tostring(node.kind)), 2)
   end
-  local w: Walk = { q = q, source = opts and opts.source or "form", errors = {},
+  local w: Walk = { q = q, source = (opts and opts.source) or "form", errors = {},
     repeated = opts ~= nil and opts.repeated == "error" }
   local tree = bind_record(w, "", node, 0)
   if #w.errors > 0 then
@@ -1127,13 +1127,15 @@ function Input.sweep_uploads(dir: string, older_than_ns: integer): (integer) | (
   local names, why = Fs.list(dir)
   if names == nil then return nil, why end
   local before = Clock.now_ns() - older_than_ns
+  -- Compared in two parts: a file may be dated past the last nanosecond an integer holds.
+  local before_s, before_ns = before // 1000000000, before % 1000000000
   local removed = 0
   for _, name in ipairs(names) do
     local hex = name:match("^([0-9a-f]+)$") or name:match("^([0-9a-f]+)%.writing%.%d+%.%d+$")
     if hex ~= nil and #hex == 32 then
       local path = dir .. "/" .. name
       local st, _ = sys.lstat(path)
-      if st ~= nil and st.kind == "file" and st.mtime * 1000000000 + st.mtime_ns < before then
+      if st ~= nil and st.kind == "file" and (st.mtime < before_s or (st.mtime == before_s and st.mtime_ns < before_ns)) then
         local gone, _ = Fs.remove(path)
         if gone then removed = removed + 1 end
       end

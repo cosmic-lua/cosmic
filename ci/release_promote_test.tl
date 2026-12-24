@@ -44,7 +44,7 @@ local function fake(releases: string, answers?: Answers): GithubApi.Client, Gith
     local commit = path:match("^/commits/(%x+)$")
     if commit ~= nil then
       local day = (releases:match("(%d+)%-" .. commit) or ""):gsub("^(%d%d%d%d)(%d%d)(%d%d)$", "%1-%2-%3")
-      return GithubApiFake.reply('{"commit":{"committer":{"date":"' .. (given.date or day .. "T09:00:00Z") .. '"}}}')
+      return GithubApiFake.reply('{"commit":{"committer":{"date":"' .. (given.date or (day .. "T09:00:00Z")) .. '"}}}')
     end
     return GithubApiFake.reply(releases)
   end, "repos/owner/repo")

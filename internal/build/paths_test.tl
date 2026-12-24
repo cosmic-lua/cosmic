@@ -122,7 +122,7 @@ local function test_prepare_makes_a_private_directory(tmp: string)
   assert(made == paths.required(root, env))
   for _, path in ipairs({ home .. "/nested", made }) do
     local st = assert(sys.stat(path))
-    assert(st.kind == "dir" and st.mode & 0x1ff == 0x1c0, path)
+    assert(st.kind == "dir" and (st.mode & 0x1ff) == 0x1c0, path)
   end
   assert(paths.prepare(root, env) == made)
   assert(not assert(Fs.status(root .. "/o")).exists)
@@ -256,7 +256,7 @@ local function test_build_zig_installs_where_the_layout_names()
     "build.zig installs no core at " .. core)
   local sanitized = layout.sanitized:sub(2)
   assert(text:find('.sub_path = "' .. sanitized .. '"', 1, true) ~= nil,
-    "build.zig boots the checked core outside " .. sanitized)
+    "build.zig puts the checked tool outside " .. sanitized)
 end
 
 --- A boot (bin/zig's lock and prefix), the verbs (the working database a

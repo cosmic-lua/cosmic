@@ -189,7 +189,7 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   assert(own_cores.env["COSMIC_PORTABLE_CACHE"] == test_sandbox.scratch .. "/cores",
     tostring(own_cores.env["COSMIC_PORTABLE_CACHE"]))
   local cores = assert(sys.stat(scratch .. "/cores"))
-  assert(cores.kind == "dir" and cores.mode & 511 == 448, tostring(cores.mode))
+  assert(cores.kind == "dir" and (cores.mode & 511) == 448, tostring(cores.mode))
   assert(not support.holds(own_cores.writes, tmp .. "/caches/cores") and
       support.holds(own_cores.reads, stamp))
   inputs.cache_paths = {}
@@ -280,7 +280,7 @@ local function test_a_host_path_that_is_the_trees_is_refused_in_either_mode(tmp:
   -- The tree's: refused before the test starts, in either mode.
   fixture.host_test(root, product, root .. "/suite/given.txt")
   for _, mode in ipairs({ "0", "" }) do
-    env["COSMIC_TEST_SANDBOX"] = mode ~= "" and mode or nil -- checked: and_ternary
+    if mode ~= "" then env["COSMIC_TEST_SANDBOX"] = mode else env["COSMIC_TEST_SANDBOX"] = nil end
     local inside, inside_ok = run(root, tmp .. "/inside" .. mode, env)
     assert(not inside_ok and inside:find(root .. "/suite/given.txt is the tree's", 1, true) ~= nil and
         not inside:find("read|", 1, true), inside)

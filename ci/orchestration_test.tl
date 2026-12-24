@@ -1119,46 +1119,61 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
   end
 end
 
---- ci.yml's `checked` job runs the checked suite apart from every leg:
---- `boot` builds the cores and boots, and runs no native suite;
---- `checked-build` then builds the checked core and the target's format
---- decoder, and lays the decoder out where assemble's format-contract
---- fixture would, in the contract, for the `checked` phase to read.
-local function test_the_checked_job_boots_and_builds_what_the_checked_phase_reads(tmp: string)
-  local base, project = command(tmp)
+--- One checked job under `tmp`/`name`: the boot phase `boot`, whose builds
+--- and `checked-build`'s of the checked core are `builds`, then `checked-build`.
+local function checked_job(tmp: string, base: {string}, project: string, name: string, boot: {string}, builds: string)
   local target = "x86_64-linux-musl"
-  local fake = tmp .. "/checked-job"
+  local fake = tmp .. "/" .. name
   local runner_temp = fake .. "-runner-temp"
   assert(Fs.mkdirs(fake .. "/bin"))
   assert(Fs.mkdirs(runner_temp))
   assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
+  -- One an earlier boot left, which stands for nothing.
+  assert(Fs.mkdirs(fake .. "/o/sanitized/bin"))
+  Fixture.write(fake .. "/o/sanitized/bin/cosmic", "stale")
   -- bin/zig logs each build, and leaves what it names.
   Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nmkdir -p o\nprintf '%s\\n' \"$*\" >> o/zig.ran\n" ..
       "case \"$*\" in\n" ..
-      "'build cores boot -Dboot-cores=all') mkdir -p o/bin && printf '#!/bin/sh\\necho ran >> \"$0.ran\"\\n' > o/bin/cosmic && " ..
+      "'build cores boot sanitized -Dboot-cores=all') mkdir -p o/bin o/sanitized/bin && ! [ -e o/sanitized/bin/cosmic ] && " ..
+      "echo built > o/sanitized/bin/cosmic && printf '#!/bin/sh\\necho ran >> \"$0.ran\"\\n' > o/bin/cosmic && " ..
       "chmod 755 o/bin/cosmic ;;\n" ..
+      "'build cores boot -Dboot-cores=all') [ ! -e o/sanitized/bin/cosmic ] ;;\n" ..
       "'build sanitized -Dboot-cores=all') mkdir -p o/sanitized/bin ;;\n" ..
       "'build portable-format-" .. target .. "') mkdir -p o/portable-fixture/format && " ..
       "printf decoder > o/portable-fixture/format/format-test-" .. target .. " ;;\n" ..
       "*) exit 9 ;;\nesac\n", 493)
   local env = context(fake, runner_temp, { TARGET = target })
-  for _, phase in ipairs({ "boot", "checked-build" }) do
-    local outcome = Fixture.call("checked-job-" .. phase, append(base, { "platform", phase }),
+  local phases: {{string}} = { boot, { "platform", "checked-build" } }
+  for _, words in ipairs(phases) do
+    local phase = assert(words[2])
+    local outcome = Fixture.call("checked-job-" .. phase, append(base, words),
       project, tmp .. "/logs", env)
     assert(outcome.result.ok, phase .. " failed: " .. Fixture.read(outcome.err))
   end
-  assert(assert(Fs.read(fake .. "/o/zig.ran")) == "build cores boot -Dboot-cores=all\nbuild sanitized -Dboot-cores=all\n" ..
+  assert(assert(Fs.read(fake .. "/o/zig.ran")) == builds ..
       "build portable-format-" .. target .. "\n", tostring((assert(Fs.read(fake .. "/o/zig.ran")))))
   local got, _ = Fs.read(fake .. "/o/bin/cosmic.ran")
   assert(got == nil, "boot ran the native suite")
   local decoder = runner_temp .. "/cosmic-ci/platform/contract/format/format-test-" .. target
   assert(assert(Fs.read(decoder)) == "decoder", "the decoder is not where the checked phase reads it")
   local st = assert(Fs.stat(decoder))
-  assert(st.mode & 0x49 == 0x49, "the decoder is not executable: " .. tostring(st.mode))
+  assert((st.mode & 0x49) == 0x49, "the decoder is not executable: " .. tostring(st.mode))
   -- Again on the same work directory, it refuses to lay over a decoder.
   local again = Fixture.call("checked-job-again", append(base, { "platform", "checked-build" }),
     project, tmp .. "/logs", env)
   assert(not again.result.ok, "checked-build laid a decoder over another")
+end
+
+--- ci.yml's `checked` job runs the checked suite apart from every leg:
+--- `boot checked` builds the cores, the checked one too, and boots, and
+--- runs no native suite. `checked-build` then builds the target's format
+--- decoder, and the checked core where the boot was a plain one, and lays the
+--- decoder out where assemble's format-contract fixture would, in the
+--- contract, for the `checked` phase to read.
+local function test_the_checked_job_boots_and_builds_what_the_checked_phase_reads(tmp: string)
+  local base, project = command(tmp)
+  checked_job(tmp, base, project, "one-build", { "platform", "boot", "checked" }, "build cores boot sanitized -Dboot-cores=all\n")
+  checked_job(tmp, base, project, "plain", { "platform", "boot" }, "build cores boot -Dboot-cores=all\nbuild sanitized -Dboot-cores=all\n")
 end
 
 --- `assemble` runs again on a work directory where an earlier attempt failed or ended: what it makes goes first, the
@@ -1294,7 +1309,7 @@ local function test_the_checked_suite_runs_in_jobs_of_its_own_and_the_format_che
     for _, step in ipairs(assert(job.steps)) do
       local run = step.run
       local phase: string?
-      if run ~= nil then phase = run:match("cosmic%-ci platform ([%w-]+)$") end
+      if run ~= nil then phase = run:match("cosmic%-ci platform ([%w-]+)") end
       if phase ~= nil then phases[#phases + 1] = phase end
     end
     return table.concat(phases, " ")
@@ -1478,7 +1493,7 @@ exit 0
     -- After the suite, the artifact runs once on that cache made read-only, whose mode is then put back.
     local help = assert(Fs.read(seen .. ".help"))
     assert(help:find("^dr%-x%-%-%-%-%-%-") ~= nil, case.event .. ": the cache as the artifact ran on it: " .. help)
-    assert(assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff == 0x1c0, case.event .. ": the cache was left read-only")
+    assert((assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff) == 0x1c0, case.event .. ": the cache was left read-only")
     -- Where it cannot run there, the phase fails with its status, and the mode is put back all the same.
     local failed = Fixture.call("portable-read-only-" .. case.event, append(base, { "platform", "portable" }), project,
       tmp .. "/logs", context(fake, runner_temp, {
@@ -1489,7 +1504,7 @@ exit 0
       }))
     assert(failed.result.code == 7, case.event .. ": a failing read-only run gave " .. tostring(failed.result.code) ..
         ": " .. Fixture.read(failed.err))
-    assert(assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff == 0x1c0, case.event .. ": a failure left the cache read-only")
+    assert((assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff) == 0x1c0, case.event .. ": a failure left the cache read-only")
   end
 end
 
@@ -2047,7 +2062,7 @@ local function test_the_format_check_lays_out_only_the_paths_changed(tmp: string
 end
 
 --- A pull request's `check` job runs the test modules it changed with type checks and unsandboxed, each from the
---- tree's own tool, and its `product` job those of the checked core that the change reaches from the one assemble
+--- tree's own tool, and its `product` job those of the checked core that the change reaches from the one its boot
 --- built. A change that reaches none starts nothing, nor does a list that cannot be read but for the
 --- checked core's, all of which then run; a run that fails fails its phase. A search for a train's bad change runs the
 --- tests named as the suite of its worker does.

@@ -559,8 +559,8 @@ local function network_or_skip(program: string)
   local result, _ = Child.run({ program, "resolve" }, { stdout = "capture", stderr = "capture", stdin = "null",
     timeout_ns = Clock.seconds(6) })
   if result == nil or not result.ok then
-    Test.skip("no name server answers a host program here: " .. brief((result and result.stdout or "") ..
-        (result and result.stderr or "")))
+    Test.skip("no name server answers a host program here: " .. brief(((result and result.stdout) or "") ..
+        ((result and result.stderr) or "")))
   end
 end
 
@@ -697,7 +697,7 @@ local function test_which_resolver_files_and_network_a_resolver_needs(tmp: strin
   for _, network in ipairs({ "(allow network-outbound (remote udp \"*:53\"))",
       "(allow network-outbound (remote ip \"*:53\"))", "(allow network-outbound (remote udp \"*:*\"))" }) do
     local ok, by = resolve_under(program, with(resolver_files(nil), network), report, network)
-    assert(ok and by["scutil --dns"], network .. " does not let a resolver work\n" .. table.concat(report, "\n")) -- checked: or_mix
+    assert(ok and by["scutil --dns"] == true, network .. " does not let a resolver work\n" .. table.concat(report, "\n"))
   end
   assert(worked["udp-by-resolv.conf"] == true and worked["scutil --dns"] == true, "a resolver fails with all the files\n" .. table.concat(report, "\n"))
   conclude(report)

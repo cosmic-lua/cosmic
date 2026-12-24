@@ -274,6 +274,10 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
   if is_bool(t) or tag == "never" or tag == "invalid" then
     return "bool"
   end
+  if ctx.refused_logic[peel(node).id] == true then
+    -- An `and` or `or` that was refused where it stands ([`Operators.logical`]): its own fix makes it a condition.
+    return "bad"
+  end
   local s = subject(ctx, node)
   if nilable(t) then
     local inner = ctx.store:non_nil(t)

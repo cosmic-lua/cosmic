@@ -146,7 +146,7 @@ app chooses:
   scripts, styles, images and connections and nothing else. Try a new policy
   with `csp_report_only = true` first.
 - **`hsts`**, `Strict-Transport-Security`, sent on https requests only. A
-  browser keeps it for the whole `max_age`, so an app turns it on only once
+  browser keeps it for the whole `max_age_seconds`, so an app turns it on only once
   the site is https for good. The app below takes it as an
   option, and [the deployment guide](web-deploy.md) reads it from the
   environment.
@@ -196,7 +196,7 @@ function Guestbook.app(opts: Guestbook.Options): Web.App
   directives["script-src"] = { "'self'", "{nonce}" }
   local csp: Csp.Policy = { directives = directives }
   local headers: Headers.Options = { csp = csp, nonce = true }
-  if opts.hsts == true then headers = { csp = csp, nonce = true, hsts = { max_age = 31536000 } } end
+  if opts.hsts == true then headers = { csp = csp, nonce = true, hsts = { max_age_seconds = 31536000 } } end
   return Web.app{
     routes = Site.routes(),
     middleware = {

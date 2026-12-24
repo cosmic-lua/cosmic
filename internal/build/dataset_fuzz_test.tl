@@ -110,7 +110,7 @@ local function fuzz_a_loaded_row_reads_back_through_json(): Fuzz.Target
         end
       end
       if #made.columns ~= distinct + 1 then
-        return false, #made.columns .. " columns for " .. tostring(distinct) .. " keys"
+        return false, tostring(#made.columns) .. " columns for " .. tostring(distinct) .. " keys"
       end
       local texts, trouble = db:rows("SELECT _json FROM t ORDER BY rowid")
       if texts == nil then return false, tostring(trouble) end
@@ -169,7 +169,7 @@ local function fuzz_a_reader_is_total_on_any_text(): Fuzz.Target
       local loaded, trouble = dataset.load(db, "t", rows)
       if loaded == nil then return false, "rows read but not loaded: " .. trouble end
       if loaded.count ~= #rows then
-        return false, "counted " .. tostring(loaded.count) .. " of " .. #rows
+        return false, "counted " .. tostring(loaded.count) .. " of " .. tostring(#rows)
       end
       return true, ""
     end,
@@ -279,7 +279,7 @@ local function cells_of(db: Sqlite.Handle, columns: {string}): string
   return table.concat(out, "\n")
 end
 
---- A csv or tsv that `load_text` copies through [`Csv.load`] is the
+--- A csv or tsv that `load_text` copies through [`CsvFile.load`] is the
 --- table `read` and `load` make of it, cell for cell, with the same
 --- columns and renamings; and what one refuses the other
 --- refuses with the same words.

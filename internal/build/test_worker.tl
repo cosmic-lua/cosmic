@@ -28,7 +28,6 @@ local sys = require("cosmic.sys")
 local process = require("internal.cosmic.process")
 local raw_text = require("internal.cosmic.text")
 local source_run = require("internal.cosmic.source_run")
-local Test = require("cosmic.test")
 local raw_errors = require("internal.cosmic.errors")
 local Assertions = require("internal.build.assertions")
 local confine = require("internal.build.confine")
@@ -36,6 +35,8 @@ local test_hold = require("internal.build.test_hold")
 local load_module = require("internal.build.load_module")
 local key_parts = require("internal.build.key_parts")
 local test_inputs = require("internal.build.test_inputs")
+local TestPolicy = require("internal.cosmic.test_policy")
+local type PolicyRules = require("internal.build.policy_rules")
 
 --- The store's raw table, which the searcher hands this module as its
 --- loader's extra value when it loads trusted (core/store.c's
@@ -435,7 +436,7 @@ end
 --- needs its `policy` stands for, and the reason it gave for passing
 --- unchecked.
 local record Given
-  mut handed?: Test.Needs
+  mut handed?: PolicyRules.Declared
   mut deliberate: string
 end
 
@@ -1025,15 +1026,18 @@ function worker.hooks_held(): boolean
 end
 
 function worker.install_checks()
-  local globals = _G as {string:any} -- checked: cast_refused, unchecked_binding
+  local globals = _G as mut {string:any} -- checked: cast_refused, unchecked_binding
   hooks_are_held = function(): boolean
     return rawget(globals, "__fact") == fact and rawget(globals, "__cosmic_tc") == hook
   end
-  rawset(globals, "__cosmic_ty", lua_type)
-  rawset(globals, "__cosmic_mt", math_type)
-  rawset(globals, "__cosmic_cl", class_names)
-  rawset(globals, "__cosmic_tc", hook)
-  rawset(globals, "__fact", fact)
+  local function set(name: string, value: any)
+    rawset(globals, name, value)
+  end
+  set("__cosmic_ty", lua_type)
+  set("__cosmic_mt", math_type)
+  set("__cosmic_cl", class_names)
+  set("__cosmic_tc", hook)
+  set("__fact", fact)
 end
 
 --- The violations this process has met since it installed its checks, in
@@ -1096,7 +1100,7 @@ local measured_ns <const> = 1000 * 1000
 function worker.next_operations(n: integer, took_ns: integer, target_ns: integer): integer
   local wanted = n * 2.0
   if n > 1 and took_ns >= measured_ns then
-    wanted = math.max(n * 1.2 * target_ns / took_ns, n + 1)
+    wanted = math.max((n * 1.2 * target_ns) / took_ns, n + 1)
   end
   return math.floor(math.min(wanted, most_operations))
 end
@@ -1802,7 +1806,11 @@ function worker.invocation(given: worker.Invocation): worker.Command
   env.COSMIC_COVERAGE_STARTUP = "1" -- checked: map_field
   -- A worker's report says what it read, which its runner takes into its own ([`test_key.judge`]).
   env["COSMIC_COVERAGE_CHILDREN"] = ""
-  env.COSMIC_TEST_TYPES = if given.checks == true then "1" else nil end -- checked: map_field
+  if given.checks == true then
+    env["COSMIC_TEST_TYPES"] = "1"
+  else
+    env["COSMIC_TEST_TYPES"] = nil
+  end
   -- A profiled run's workers write their profiles where it says, with the run's clock and rate; a variable
   -- the runner was given already the core passes on as it starts the worker, so this is for `--profile`. A
   -- sandboxed one relays them instead (below).
@@ -2158,12 +2166,6 @@ function worker.judge(judging: worker.Judging): worker.Judgement
   judgement.unchecked = judgement.passed and judgement.skipped == "" and report.loaded and
     report.asserted == 0 and judgement.deliberate == ""
   return judgement
-end
-
---- Installs `runner` as `__runner` on `module`, [`cosmic.test`]'s table,
---- where `policy` looks for a runner: no member of its type.
-local function install(module: any, runner: any)
-  if module is {string:any} then module.__runner = runner end -- checked: is_on_record, map_field
 end
 
 --- [`confine.unseen`] and the message ENOENT stands for, as this module
@@ -2991,7 +2993,7 @@ function worker.run(argv: {string}): integer
     if made_home then own[#own + 1] = home end
   end
   -- What the module's `policy` call stands for as it loads, through the
-  -- hook [`cosmic.test`] leaves for a runner; once it has loaded, a call
+  -- runner [`cosmic.test`] tells ([`TestPolicy.Runner`]); once it has loaded, a call
   -- is refused.
   local handed_over: Given = { deliberate = "" }
   -- Each reason the test gives [`Test.skip`], once, in order.
@@ -3003,10 +3005,12 @@ function worker.run(argv: {string}): integer
   setmetatable(ended_by_skip, { -- checked: setmetatable_call -- untyped: call
     __tostring = function(): string return "the test was skipped" end,
   })
-  local runner = {
+  local runner: TestPolicy.Runner = {
     loaded = false,
     deliberate = function(reason: string) handed_over.deliberate = reason end,
-    handed = function(needs: Test.Needs) handed_over.handed = needs end,
+    handed = function(policy: TestPolicy.Declared)
+      handed_over.handed = test_inputs.as_read(policy)
+    end,
     -- Where the files above the project are, for a module that declares
     -- some ([`Test.parent`]).
     parent = env_get("COSMIC_TEST_PARENT"),
@@ -3031,7 +3035,7 @@ function worker.run(argv: {string}): integer
       return ended_by_skip
     end,
   }
-  install(Test, runner)
+  TestPolicy.runner = runner
   -- The hold on `require` is up for the module's load and its test
   -- alone, not for the worker's own work around them.
   -- Each under a stand-in for `spawn` ([`confine.call`]), which holds what
@@ -3065,6 +3069,8 @@ function worker.run(argv: {string}): integer
   end, nil, own, sandboxed)
   local preface = if kept_output ~= nil then put_back(kept_output) else nil end
   local loaded, produced = loading.ok, loading.produced
+  -- Why the module is not loaded, where it is not.
+  local load_trouble = if loaded then "" else tostring(produced) end
   runner.loaded = true
   if load_session ~= nil then
     local hits, _ = Coverage.stop(load_session)
@@ -3073,20 +3079,20 @@ function worker.run(argv: {string}): integer
       child_into = hits
     end
   end
-  local needs = loaded and test_inputs.canonical(test_inputs.as_declared(handed_over.handed)) or "" -- checked: and_ternary
+  local needs = if loaded then test_inputs.canonical(handed_over.handed) else "" end
   if loaded and needs ~= expected_needs then
     loaded = false
-    produced = "its cosmic.test policy call stands for what the build did not read " ..
+    load_trouble = "its cosmic.test policy call stands for what the build did not read " ..
       "from its source -- the build reads only a top-level Test.policy { ... } " ..
       "on a local bound to require(\"cosmic.test\") (see cosmic.test):\n" ..
-      "  handed:\n    " .. (if needs == "" then "nothing" else needs:gsub("\n", "\n    ") end) .. -- untyped: call
+      "  handed:\n    " .. (if needs == "" then "nothing" else needs:gsub("\n", "\n    ") end) ..
       "\n  read:\n    " .. (if expected_needs == "" then "nothing" else
         expected_needs:gsub("\n", "\n    ") end)
   end
   local function tested(chosen: string): string
     report.loaded = loaded
     if not loaded then
-      report.message = "the module failed to load: " .. tostring(produced)
+      report.message = "the module failed to load: " .. load_trouble
       if sandboxed then
         report.message = report.message .. unseen_note(report.message, loading.unseen)
       end

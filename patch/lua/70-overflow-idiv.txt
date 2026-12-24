@@ -1,0 +1,9 @@
+file: src/lvm.c
+note: The least integer divided by -1 raises (patch/lua/66-overflow-declared.txt).
+--- find
+    return intop(-, 0, m);   /* n==-1; avoid overflow with 0x80000...//-1 */
+--- replace
+    if (m == LUA_MININTEGER)
+      luaG_overflow(L, "//", m, n);
+    return -m;   /* n==-1 */
+--- end

@@ -813,7 +813,7 @@ local function test_an_unknown_change_time_never_trusts_cached_bytes(tmp: string
   Fs.stat = function(path: string): (sys.Stat) | (nil, Failure) -- checked: field_fixed
     local st, trouble = stat(path)
     if st == nil then return nil, trouble end
-    local fields = st as {string:integer} -- checked: cast_refused
+    local fields = st as mut {string:integer} -- checked: cast_refused
     fields["ctime_ns"] = nil
     return st
   end
@@ -1208,7 +1208,7 @@ end
 local function test_the_working_database_is_read_through_a_map(tmp: string)
   local handle = assert(work.open(tmp))
   local size = support.nth(assert(handle.db:rows("PRAGMA mmap_size")), 1):integer(1)
-  assert(size >= 1 << 30, "the map holds " .. tostring(size) .. " bytes")
+  assert(size >= (1 << 30), "the map holds " .. tostring(size) .. " bytes")
   assert(work.close(handle))
 end
 

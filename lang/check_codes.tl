@@ -99,6 +99,8 @@ local record Codes
     "or_mix"
     -- `c and x or y`
     "and_ternary"
+    -- two operators whose order a reader must remember, with no parentheses
+    "mixed_operators"
     -- `..` of what is not a string
     "concat_type"
     -- an operand an operator does not take
@@ -286,7 +288,8 @@ Codes.catalog = {
     code = "index_may_be_nil", rule = "an index read may be nil",
     why = "Lua answers nil for an index out of range. Only a test of the length against a literal shows an element " ..
       "(`#<xs> ~= 0` for `<xs>[1]`, until code runs that may shorten an array) and the index of a loop `for <i> = 1, " ..
-      "#<xs> do` (from a literal of 1 or more, by 1, over a local whose body shortens nothing), with the keys beside it " ..
+      "#<xs> do` or `for <i> = #<xs>, 1, -1 do` (between a literal of 1 or more and the length, by a literal step, over a " ..
+      "local that the body does not shorten), with the keys beside it " ..
       "that the bounds of the loop hold inside the array (`<xs>[<i> - 1]` and `<xs>[<i> + 1]` in `for <i> = 2, #<xs> - 1 " ..
       "do`), and an integer local `<i>` in the block of `if <i> >= 1 and <i> <= #<xs> then`, held to the rule of the " ..
       "loop's body; no other refinement " ..
@@ -346,7 +349,7 @@ Codes.catalog = {
   {
     code = "array_hole", rule = "index writes append, or overwrite what is there",
     why = "`t[#t + 1] = v` and `table.insert` grow an array, `t[#t] = nil` and `table.remove` shorten it, and a value that " ..
-      "is not nil written at `1`, or at the index of a `for i = 1, #t do` that leaves the length of `t` alone, overwrites " ..
+      "is not nil written at `1`, or at the index of a `for i = 1, #t do` or `for i = #t, 1, -1 do` that leaves the length of `t` alone, overwrites " ..
       "an element or appends to an empty array, as does the write of `a[i]` in every pass of a loop that counts " ..
       "`i` from 1 by 1 (`for i = 1, n` or `for i in ipairs(t)`) over a list `a` made from `{}` before the loop that " ..
       "nothing else names, in a statement of the body that no `continue` precedes, so no write makes a hole and `#`, " ..
@@ -534,6 +537,16 @@ Codes.catalog = {
     code = "and_ternary", rule = "honest `or` and `and`",
     why = "`c and x or y` answers `y` when `x` is false or nil, so it is not a choice between `x` and `y`",
     fix = "use the `if` expression: `if <c> then <x> else <y> end`",
+  },
+  {
+    code = "mixed_operators", rule = "operators that mix need parentheses",
+    why = "few readers know the whole order of the operators, and it is another one in C: `flags & 2 == 2` tests " ..
+      "`flags & 2` here and `2 == 2` there. An operator stands without parentheses only as a comparison, a `not` or " ..
+      "an `is` under `and` or `or`, as arithmetic or `..` in a comparison, as `*`, `/`, `//` or `%` under `+` or " ..
+      "`-`, as `^` in other arithmetic, as a sign, `#` or `~` before one operand, as an " ..
+      "`is` or a `not` after `not`, and in a chain of `+` and `-` or of " ..
+      "one of `*`, `..`, `and`, `or`, `&`, `|` and `~`. A chain of `/`, `//`, `%`, `^`, `<<` or `>>` needs them too",
+    fix = "write `(<operand>)`, as `cosmic fix` does, or put the parentheses where you mean them",
   },
   {
     code = "concat_type", rule = "no implicit conversion or hidden code",

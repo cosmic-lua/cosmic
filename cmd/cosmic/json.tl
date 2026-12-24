@@ -345,7 +345,7 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
     return true, 0
   end
   while true do
-    local records, decode_trouble = reader:read(lines_held)
+    local records, decode_trouble = reader:next(lines_held)
     if records == nil then
       return stop((request.file or "standard input") .. ": " .. plain(tostring(decode_trouble)), bare.undone)
     end

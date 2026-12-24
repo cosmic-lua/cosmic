@@ -1,4 +1,5 @@
 local dataset = require("internal.build.dataset")
+local type Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local support = require("internal.build.test_support_fixture")
 
@@ -195,13 +196,13 @@ local function test_a_key_named_rowid_does_not_shadow_the_row_id()
 end
 
 local function test_too_many_columns_says_the_limit_and_the_count()
-  local row: dataset.Row = {}
+  local row: mut {string: Json.Value} = {}
   for index = 1, 1999 do
-    row["k" .. tostring(index)] = index -- checked: view_written
+    row["k" .. tostring(index)] = index
   end
   local db = memory()
   assert(dataset.load(db, "t", { row }), "1999 keys and `_json` are 2000 columns")
-  row.extra = 1 -- checked: map_field
+  row["extra"] = 1
   local made, why = dataset.load(db, "u", { row })
   assert(made == nil and why == "dataset: too many columns: 2000 distinct keys, and SQLite holds at most " ..
       "2000 columns in a table (one is `_json`)", why)

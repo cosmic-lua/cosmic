@@ -91,7 +91,7 @@ local class Dir is Store.State
       if st.uid ~= sys.getuid() then
         return nil, Failure.new("tailnet: the state is owned by another user", file)
       end
-      if st.mode & 0x3f ~= 0 then
+      if (st.mode & 0x3f) ~= 0 then
         return nil, Failure.new("tailnet: the state is open to its group or others (chmod 600 it)", file)
       end
     end

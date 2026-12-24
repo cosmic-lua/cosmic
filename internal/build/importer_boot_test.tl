@@ -10,10 +10,11 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Failure = require("cosmic.failure")
 local Test = require("cosmic.test")
-local analysis_schema = require("internal.build.analysis_schema")
+local CodeText = require("internal.build.code_text")
+local CodeWalk = require("internal.build.code_walk")
 local identity = require("internal.build.identity")
 local importer = require("internal.build.importer")
-local code_identity = require("internal.build.code_identity")
+local build_paths = require("internal.build.paths")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local support = require("internal.build.test_support_fixture")
@@ -30,8 +31,8 @@ Test.policy{ grants = { { path = "core", letters = "r" }, { path = "o/cosmic.db"
 --- speed on cosmic's own tree, 30 s or more under the checked core).
 --- The tree is read as the binary is: a name only a declaration holds
 --- is never followed, since the binary records no module requiring
---- one. Before a parse, what the last one found names it already; an
---- edit to an analyzer module moves it and parses every source again, and
+--- one. The name is of the sources, so a parse never moves it; an
+--- edit to an analyzer module does and parses every source again, and
 --- an edit elsewhere, the checker included, parses what it edited.
 local function test_a_boot_names_its_analyzer_as_the_tool_it_writes()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-boot-analyzer-"))
@@ -76,8 +77,8 @@ local function test_a_boot_names_its_analyzer_as_the_tool_it_writes()
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   assert(importer.derive(handle))
-  local identities = assert(identity.record_identities(handle.db))
-  local result = assert(importer.compile(handle, identities.compiler))
+  assert(identity.record_identities(handle.db))
+  local result = assert(importer.compile(handle, "boot-test"))
   assert(writer.write_result(handle, support.build_dir(root) .. "/cosmic.db", result))
   work.close(handle)
   local out = assert(Sqlite.open(support.build_dir(root) .. "/cosmic.db"))
@@ -189,87 +190,72 @@ local function test_a_boot_names_its_analyzer_as_the_tool_it_writes()
   before, after, recorded, kept, parsed = boot()
   assert(before == tool and after == tool and recorded == tool, "a comment in an analyzer module moved its name")
   assert(kept and parsed == 1, "a comment in an analyzer module parsed " .. tostring(parsed) .. " sources, want the one edited")
-  -- A new require of an analyzer module is found only by the parse: the
-  -- edit alone moves the name, the parse settles it, and the boot
-  -- records it, so the next boot forgets nothing.
+  -- A new require of an analyzer module is in the name before the parse
+  -- as after it, so the boot records the tool's name and the next boot
+  -- forgets nothing.
   assert(Fs.write(root .. "/internal/build/ast.tl", module_of("ast", { "raw", "other" })))
   before, after, recorded, kept, parsed = boot()
-  assert(before ~= tool and after ~= tool and after ~= before,
-    "an edit to an analyzer module did not move its name")
-  assert(recorded == after, "a boot recorded the name before its parse")
+  assert(before ~= tool, "an edit to an analyzer module did not move its name")
+  assert(after == before and recorded == after, "a parse moved the analyzer's name")
   local settled = after
   before, after, recorded, kept, parsed = boot()
   assert(before == settled and recorded == settled and kept,
     "a boot forgot what the boot before it derived of the same tree")
-  -- Rows that are not the whole of a parse -- build.ast's missing, and
-  -- the analyzer named by what is left -- move the name when the parse
-  -- mends them, though nothing was forgotten: every row is forgotten
-  -- and the tree parsed again.
-  before, after, recorded, kept, parsed = boot(function(cut: work.Handle)
-    for _, table_name in ipairs(analysis_schema.tables) do
-      assert(cut.db:exec("DELETE FROM " .. table_name .. " WHERE source_hash IN " ..
-          "(SELECT source_hash FROM inputs WHERE path = 'internal.build.ast')"))
-    end
-    assert(cut.db:run(
-      "INSERT OR REPLACE INTO meta (key, value) VALUES ('analyzer', ?1)",
-      { { text = importer.analyzer_identity((assert(importer.tree_code(cut)))) } }))
-  end)
-  assert(before ~= settled and after == settled and recorded == settled,
-    "a cut parse was named otherwise than the whole one")
-  assert(not kept, "rows a cut parse left were kept under the mended name")
   assert(out:close())
 end
 
---- The code that reads ([`internal.build.pipeline`]'s `coded`) is named by the modules internal.build.pipeline runs, not by internal.build.plans,
---- which it requires for a type alone and which every key `coded` names holds through the compiler's identity. An edit
---- to a module it runs moves it.
-local function test_the_code_that_reads_leaves_out_what_build_pipeline_names_for_a_type()
-  local root = assert(Fs.mkdtemp("cosmic-importer-test-coded-"))
-  for _, dir in ipairs({ "internal/build", "core" }) do
-    assert(Fs.mkdirs(root .. "/" .. dir))
+--- What the identities' walks read of a module's requires from its tokens ([`internal.build.code_hash.staged`], in the tree) is what the
+--- parse found and the binary records ([`internal.build.code_hash.carried`]): a require only one of them saw would leave its module out of
+--- an identity, and rows another code made would stand. No module of the two walks named before a tree's templates and C
+--- headers are read ([`importer.derive`]) is made from one.
+local function test_the_tokens_of_the_walked_code_name_what_the_parse_found()
+  local db = assert(Sqlite.open(build_paths.resolve(".").projection))
+  local edges: mut {string:mut {string}} = {}
+  local files: mut {string:string} = {}
+  for _, row in ipairs((assert(db:rows("SELECT path, file FROM modules")))) do
+    edges[row:text(1)] = {}
+    files[row:text(1)] = row:text(2)
   end
-  assert(Fs.mkdirs(root .. "/lang"))
-  assert(Fs.write(root .. "/lang/prelude.d.tl", (assert(Fs.read("lang/prelude.d.tl")))))
-  assert(Fs.write(root .. "/lang/stdlib.d.tl", (assert(Fs.read("lang/stdlib.d.tl")))))
-  local function record_of(name: string): string
-    return "local record " .. name .. "\n  mut n: integer\nend\n" .. name .. ".n = 0\nreturn " .. name .. "\n"
+  for _, row in ipairs((assert(db:rows("SELECT path, requires FROM imports ORDER BY path, requires")))) do
+    local of = edges[row:text(1)]
+    local required = row:text(2)
+    if of ~= nil then of[#of + 1] = required end
   end
-  assert(Fs.write(root .. "/internal/build/helper.tl", record_of("helper")))
-  assert(Fs.write(root .. "/internal/build/plans.tl", record_of("plans")))
-  assert(Fs.write(root .. "/internal/build/pipeline.tl", "local helper = require(\"internal.build.helper\")\n" ..
-      "local type Plans = require(\"internal.build.plans\")\nlocal record pipeline\n  mut n: integer\nend\n" ..
-      "local function count(p: Plans): integer return p.n + helper.n end\npipeline.n = count({ n = 0 })\n" ..
-      "return pipeline\n"))
-  local function named(): string
-    local handle = assert(work.open(root))
-    assert(work.stage(handle, { own = true }))
-    assert(importer.derive(handle))
-    local name = assert(code_identity.coded_of("a tool", handle.db))
-    work.close(handle)
-    return name
+  local function requires(name: string): ({string}) | (nil, Failure)
+    return edges[name] or {}
   end
-  local original = named()
-  assert(Fs.write(root .. "/internal/build/plans.tl", "local _ = \"edited\"\n" .. record_of("plans")))
-  assert(named() == original, "an edit to internal.build.plans, which internal.build.pipeline names for a type alone, moved its name")
-  assert(Fs.write(root .. "/internal/build/helper.tl", "local _ = \"edited\"\n" .. record_of("helper")))
-  assert(named() ~= original, "an edit to a module internal.build.pipeline runs did not move its name")
-end
-
---- internal.build.pipeline's code identity leaves out internal.build.plans as what internal.build.pipeline requires for a type alone
---- ([`internal.build.code_walk`]'s `type_only`): a require of it that runs its code would be code the identity does not hold.
---- So the require of it in internal/build/pipeline.tl is a `local type`.
-local function test_build_pipeline_requires_what_its_identity_leaves_out_for_a_type_alone()
-  local source = assert(Fs.read("internal/build/pipeline.tl"))
-  for _, name in ipairs({ "internal.build.plans" }) do
-    local quoted = "require(\"" .. name .. "\")"
-    local found = 0
-    for line in source:gmatch("[^\n]+") do
-      if line:find(quoted, 1, true) ~= nil then
-        found = found + 1
-        assert(line:match("^local type [%w_]+ = require%(") ~= nil,
-          "internal/build/pipeline.tl requires " .. name .. " for more than a type: " .. line)
-      end
+  local walked: mut {string:boolean} = {}
+  for _, key in ipairs({ "writer", "stamper", "linker" }) do
+    for _, name in ipairs((assert(identity.modules(key, requires)))) do
+      walked[name] = true
     end
-    assert(found == 1, "internal/build/pipeline.tl requires " .. name .. " " .. tostring(found) .. " times, want 1")
   end
+  for _, walk in ipairs(CodeWalk.walks) do
+    for _, name in ipairs((assert(CodeWalk.reach(walk, requires)))) do
+      walked[name] = true
+      local file = files[name] or ".tl"
+      assert(walk == CodeWalk.pipeline or file:find("%.tl$") ~= nil,
+        name .. " is made from " .. file .. ", so a boot cannot name it before it derives")
+    end
+  end
+  local seen = 0
+  for _, row in ipairs((assert(db:rows("SELECT path, CAST(inflate(source) AS TEXT) FROM modules")))) do
+    local name = row:text(1)
+    if walked[name] == true then
+      seen = seen + 1
+      local found: mut {string} = {}
+      local named: mut {string:boolean} = {}
+      for _, required in ipairs(assert(CodeText.requires(row:text(2), name))) do
+        if edges[required] ~= nil and named[required] ~= true then
+          named[required] = true
+          found[#found + 1] = required
+        end
+      end
+      table.sort(found)
+      assert(table.concat(found, " ") == table.concat(edges[name] or {}, " "), name .. ": its tokens name " ..
+          table.concat(found, " ") .. ", the parse " .. table.concat(edges[name] or {}, " "))
+    end
+  end
+  assert(seen > 200, "the walks reach " .. tostring(seen) .. " modules")
+  assert(db:close())
 end

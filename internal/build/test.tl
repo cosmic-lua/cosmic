@@ -145,7 +145,6 @@ local Refusals = require("internal.build.refusals")
 local exit_status = require("internal.build.exit_status")
 local TerminalText = require("internal.build.terminal_text")
 local type Module = importer.Module
-local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
@@ -653,7 +652,7 @@ local function grant_note(rec: Recording, job: Job, message: string): string
     while path:sub(1, 2) == "./" do path = path:sub(3) end
     local there_status, _ = Fs.status(rec.root .. "/" .. path)
     local stat = if there_status ~= nil then there_status.stat else nil end
-    local runnable = stat ~= nil and stat.mode & 73 ~= 0
+    local runnable = stat ~= nil and (stat.mode & 73) ~= 0
     local runs = false
     for _, granted in ipairs(effective.runs or {}) do
       local dir = granted:gsub("/+$", "")
@@ -2219,7 +2218,7 @@ end
 --- The exit code to stop with, or nil to go on.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
-  local tool, database = GrammarMode.tool(assert(ctx.tool)), assert(ctx.database)
+  local tool, database = assert(ctx.tool), assert(ctx.database)
   local root, own = assert(ctx.root), ctx.own_tree == true
   local result: importer.Result? = nil
   if ctx.checks ~= true then

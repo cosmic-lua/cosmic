@@ -1147,7 +1147,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   local sparse: Type? = nil
   for i = 1, #c.tparams do
     local held = given[i]
-    if made ~= nil and sparse == nil and (held.tag == "nil" or (held.tag == "union") and held.nilable) then -- checked: nil_not_allowed
+    if made ~= nil and sparse == nil and (held.tag == "nil" or ((held.tag == "union") and held.nilable)) then -- checked: nil_not_allowed
       sparse = Calls.sparse(made)
     end
   end
@@ -1173,7 +1173,7 @@ end
 --- parameter that an argument gave as optional.
 function Calls.sparse(t: Type): Type?
   local function maybe(x: Type): boolean
-    return x.tag == "nil" or (x.tag == "union") and x.nilable
+    return x.tag == "nil" or ((x.tag == "union") and x.nilable)
   end
   if (t.tag == "array") and maybe(t.element) then
     return t
@@ -1429,6 +1429,9 @@ local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Ty
   -- As in a condition, the right operand of `and` and `or` is the one whose value is asserted.
   local at = peel(first)
   while (at.kind == "Binary") and (at.op == "and" or at.op == "or") do
+    if ctx.refused_logic[at.id] == true then
+      return
+    end
     local right = ctx.right_types[at.id]
     if right == nil then
       break

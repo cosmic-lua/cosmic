@@ -107,6 +107,29 @@ local function test_an_event_stream_frames_the_response_as_a_message_event()
   end)
 end
 
+--- A grant that ends past the last moment a count of nanoseconds holds has its event stream answered.
+local function test_an_event_stream_takes_a_grant_that_ends_past_2262()
+  local handle = adder():handler{ oauth = { resource = "http://127.0.0.1/mcp", authorization_servers = { "https://i.example" },
+    verify = function(_: string, _: string): (Server.Grant) | (nil, Failure)
+      return { subject = "a", issuer = "https://i.example", scopes = {}, expires = 253402300799 }
+    end } }
+  local body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add","arguments":{"a":1,"b":2},' ..
+    '"_meta":{"progressToken":"p","io.modelcontextprotocol/protocolVersion":"2026-07-28",' ..
+    '"io.modelcontextprotocol/clientCapabilities":{}}}}'
+  Poll.run(function()
+    local reply = handle({ gone = function(): boolean return false end,
+      wait_gone = function(_?: integer): boolean return false end, method = "POST", target = "/mcp", path = "/mcp",
+      query = "", version = "HTTP/1.1", headers = { ["content-type"] = "application/json", authorization = "Bearer abc",
+        accept = "application/json, text/event-stream", ["mcp-protocol-version"] = Mcp.VERSION,
+        ["mcp-method"] = "tools/call", ["mcp-name"] = "add" },
+      body = Stream.from_string(body), length = #body })
+    local events = reply.body
+    assert(reply.status == 200 and events ~= nil and not events is string, tostring(reply.status))
+    assert(events:read() is string)
+    assert(events:close())
+  end)
+end
+
 local function test_discover_names_the_version_and_the_features()
   local said = adder():answer(request(1, "server/discover"))
   assert(said.status == 200, tostring(said.status))
@@ -244,7 +267,7 @@ local function test_arguments_and_a_structure_are_held_to_their_schemas()
   end
   assert(#troubles == 3 and troubles[1]:find("no structuredContent", 1, true) ~= nil and
       troubles[2]:find("/length", 1, true) ~= nil, table.concat(troubles, "\n"))
-  local failed = measured(Mcp.result({ "no" }, true), troubles)
+  local failed = measured(Mcp.result({ "no" }, { failed = true }), troubles)
   local f = object(decoded(failed:answer(request(9, "tools/call", '"name":"measure","arguments":{"word":"a"}')).body)["result"])
   assert(f["isError"] == true, "an error needs no structure")
 end
@@ -328,7 +351,7 @@ local function test_a_client_keeps_a_tool_list_for_the_servers_ttl()
   local two: {Server.ToolSpec} = { one[1]!, { tool = { name = "boom", inputSchema = Mcp.object_schema({}) },
     call = boom } }
   for _, case in ipairs({ { ttl = 60000, after = 1 }, { ttl = 0, after = 2 }, { ttl = 1, after = 2 } }) do
-    local server = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ms = case.ttl, page_size = 1 }
+    local server = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ns = case.ttl * Clock.ms(1), page_size = 1 }
     local session = piped(server)
     assert(#assert(session:tools()) == 1)
     server:update({ tools = two })
@@ -343,7 +366,7 @@ local function test_a_client_keeps_a_tool_list_for_the_servers_ttl()
     assert(after == nil and tostring(why):find("closed", 1, true) ~= nil, tostring(why))
   end
   -- A ttl past what a clock can hold is kept a day, and raises nothing.
-  local huge = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ms = math.maxinteger }
+  local huge = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ns = math.maxinteger }
   local session = piped(huge)
   assert(#assert(session:tools()) == 1)
   huge:update({ tools = two })
@@ -376,7 +399,7 @@ local function test_a_client_holds_a_structure_to_the_schema_it_listed()
   writer.server = promising(Mcp.result({ "1" }))
   local bare, bwhy = session:call("measure")
   assert(bare == nil and tostring(bwhy):find("no structuredContent", 1, true) ~= nil, tostring(bwhy))
-  writer.server = promising(Mcp.result({ "no" }, true))
+  writer.server = promising(Mcp.result({ "no" }, { failed = true }))
   assert(assert(session:call("measure")).isError == true, "an error needs no structure")
 end
 

@@ -279,7 +279,7 @@ local function test_cache_dir_is_made_private_under_xdg_or_home(tmp: string)
   assert(dir == tmp .. "/xdg/cosmic/tool", dir)
   for _, path in ipairs({ tmp .. "/xdg/cosmic", dir }) do
     local st = assert(Fs.stat(path))
-    assert(st.uid == sys.getuid() and st.mode & 0x3f == 0, path)
+    assert(st.uid == sys.getuid() and (st.mode & 0x3f) == 0, path)
   end
   -- a relative XDG_CACHE_HOME is ignored, as the XDG spec says
   dir = assert(Fs.cache_dir("tool", { environment = { XDG_CACHE_HOME = "rel", HOME = tmp .. "/home" } }))
@@ -326,11 +326,11 @@ local function test_mkdirs_makes_each_directory_with_the_mode_given(tmp: string)
   assert(sys.chmod(tmp .. "/there", 0x1ed))
   assert(Fs.mkdirs(tmp .. "/there/a/b", 0x1c0))
   for _, path in ipairs({ tmp .. "/there/a", tmp .. "/there/a/b" }) do
-    assert(assert(Fs.stat(path)).mode & 0x1ff == 0x1c0, path)
+    assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x1c0, path)
   end
-  assert(assert(Fs.stat(tmp .. "/there")).mode & 0x1ff == 0x1ed, "a directory there took the mode")
+  assert((assert(Fs.stat(tmp .. "/there")).mode & 0x1ff) == 0x1ed, "a directory there took the mode")
   assert(Fs.mkdirs(tmp .. "/there/a", 0x1ff))
-  assert(assert(Fs.stat(tmp .. "/there/a")).mode & 0x1ff == 0x1c0, "a directory there took the mode")
+  assert((assert(Fs.stat(tmp .. "/there/a")).mode & 0x1ff) == 0x1c0, "a directory there took the mode")
 end
 
 --- The mode is the directory's as `mkdir` makes it, less the umask, not
@@ -342,7 +342,7 @@ local function test_mkdirs_gives_the_mode_at_mkdir_less_the_umask(tmp: string)
   sys.umask(before)
   assert(made, tostring(why))
   for _, path in ipairs({ tmp .. "/open", tmp .. "/open/inner" }) do
-    assert(assert(Fs.stat(path)).mode & 0x1ff == 0x1ed, path)
+    assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x1ed, path)
   end
 end
 
@@ -358,7 +358,7 @@ local function test_data_dir_is_made_private_under_xdg_or_home(tmp: string)
   local dir = assert(Fs.data_dir("prog", { environment = { XDG_DATA_HOME = tmp .. "/xdg", HOME = tmp .. "/home" } }))
   assert(dir == tmp .. "/xdg/prog", dir)
   local st = assert(Fs.stat(dir))
-  assert(st.uid == sys.getuid() and st.mode & 0x3f == 0, dir)
+  assert(st.uid == sys.getuid() and (st.mode & 0x3f) == 0, dir)
   -- a relative XDG_DATA_HOME is ignored, as the XDG spec says
   dir = assert(Fs.data_dir("prog", { environment = { XDG_DATA_HOME = "rel", HOME = tmp .. "/home" } }))
   assert(dir == tmp .. "/home/.local/share/prog", dir)
@@ -387,7 +387,7 @@ local function test_program_cache_dir_is_outside_cosmics_own(tmp: string)
   local environment = { XDG_CACHE_HOME = tmp .. "/xdg", HOME = tmp .. "/home" }
   local dir = assert(Fs.program_cache_dir("prog", { environment = environment }))
   assert(dir == tmp .. "/xdg/prog", dir)
-  assert(assert(Fs.stat(dir)).mode & 0x3f == 0, dir)
+  assert((assert(Fs.stat(dir)).mode & 0x3f) == 0, dir)
   assert(not assert(Fs.status(tmp .. "/xdg/cosmic")).exists, "made cosmic's own")
   dir = assert(Fs.program_cache_dir("prog", { environment = { HOME = tmp .. "/home" }, make = false }))
   assert(dir == tmp .. "/home/.cache/prog", dir)
@@ -497,13 +497,13 @@ local function test_chmod_sets_the_bits_stat_reads_back(tmp: string)
   local bits = 0x9c0
   local set, trouble = Fs.chmod(path, bits)
   assert(set, tostring(trouble))
-  assert(assert(Fs.stat(path)).mode & 0xfff == bits)
+  assert((assert(Fs.stat(path)).mode & 0xfff) == bits)
   assert(Fs.chmod(path, 0))
-  assert(assert(Fs.stat(path)).mode & 0xfff == 0)
+  assert((assert(Fs.stat(path)).mode & 0xfff) == 0)
 
   Test.raises(function() local _, _ = Fs.chmod(path, -1) end)
   Test.raises(function() local _, _ = Fs.chmod(path, 0x1000) end)
-  assert(assert(Fs.stat(path)).mode & 0xfff == 0)
+  assert((assert(Fs.stat(path)).mode & 0xfff) == 0)
 
   local missing, missing_trouble = Fs.chmod(tmp .. "/missing", 0x1a4)
   assert(not missing and missing_trouble.path == tmp .. "/missing" and missing_trouble.errno == sys.ENOENT)
@@ -525,7 +525,7 @@ local function test_scratch_is_private_and_removed_when_closed(tmp: string)
     local scratch <close> = assert(Fs.scratch(tmp))
     path = scratch.path
     assert(Fs.dirname(path) == tmp and Fs.basename(path):match("^%.scratch%.%w+$") ~= nil, path)
-    assert(assert(Fs.stat(path)).mode & 0x1ff == 0x1c0, "private to its user")
+    assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x1c0, "private to its user")
     assert(Fs.write(path .. "/payload", "x"))
   end
   assert(not assert(Fs.status(path)).exists)
@@ -744,7 +744,7 @@ end
 local function test_write_new_never_replaces_a_name(tmp: string)
   assert(Fs.write_new(tmp .. "/key", "secret", 0x180))
   assert(Fs.read(tmp .. "/key") == "secret")
-  assert(assert(sys.stat(tmp .. "/key")).mode & 0x1ff == 0x180)
+  assert((assert(sys.stat(tmp .. "/key")).mode & 0x1ff) == 0x180)
   assert(#assert(Fs.list(tmp)) == 1)
   local again, why = Fs.write_new(tmp .. "/key", "other")
   assert(again == nil and why.errno == sys.EEXIST, tostring(why))
@@ -791,16 +791,16 @@ local function test_copy_tree_keeps_bytes_modes_times_and_links(tmp: string)
   local big_st = assert(Fs.stat(to .. "/big"))
   assert(big_st.mtime == 1000000000 and big_st.mtime_ns == 123456789,
     tostring(big_st.mtime) .. "." .. tostring(big_st.mtime_ns))
-  assert(assert(Fs.stat(to .. "/sub/run")).mode & 0xfff == 0x1e8)
+  assert((assert(Fs.stat(to .. "/sub/run")).mode & 0xfff) == 0x1e8)
   local secret = assert(Fs.stat(to .. "/sub/secret"))
-  assert(secret.mode & 0xfff == 0x180)
+  assert((secret.mode & 0xfff) == 0x180)
   -- What the filesystem kept of 2300: itself where it counts seconds
   -- (ext4), its own last time where it counts nanoseconds (APFS).
   local kept = assert(Fs.stat(from .. "/sub/secret"))
   assert(secret.mtime == kept.mtime and secret.mtime_ns == kept.mtime_ns,
     tostring(secret.mtime) .. "." .. tostring(secret.mtime_ns))
   assert(secret.atime == 1000000000 and secret.atime_ns == 42, tostring(secret.atime) .. "." .. tostring(secret.atime_ns))
-  assert(assert(Fs.stat(to .. "/sub")).mode & 0xfff == 0x16d)
+  assert((assert(Fs.stat(to .. "/sub")).mode & 0xfff) == 0x16d)
   do
     assert(assert(Fs.status(to .. "/sub/empty")).is_dir)
   end
@@ -831,7 +831,7 @@ local function test_copy_tree_keeps_hard_links_as_links(tmp: string)
     assert(sys.lstat(to .. "/three"))
   assert(one.ino == two.ino and one.ino == three.ino and one.nlink == 3, "the names were copied apart")
   assert(one.ino ~= assert(sys.lstat(from .. "/one")).ino, "the copy is the source")
-  assert(one.mode & 0xfff == 0x1a4 and assert(Fs.read(to .. "/three")) == "shared")
+  assert((one.mode & 0xfff) == 0x1a4 and assert(Fs.read(to .. "/three")) == "shared")
   assert(assert(sys.lstat(to .. "/alone")).nlink == 1)
 end
 
@@ -889,7 +889,7 @@ local function test_copy_tree_copies_a_single_file(tmp: string)
   assert(Fs.write(tmp .. "/one", "1", 0x1c0))
   assert(Fs.copy_tree(tmp .. "/one", tmp .. "/two"))
   assert(assert(Fs.read(tmp .. "/two")) == "1")
-  assert(assert(Fs.stat(tmp .. "/two")).mode & 0xfff == 0x1c0)
+  assert((assert(Fs.stat(tmp .. "/two")).mode & 0xfff) == 0x1c0)
 end
 
 local function test_copy_tree_into_itself_copies_once(tmp: string)
@@ -940,7 +940,7 @@ local function test_copy_tree_drops_setuid_and_setgid(tmp: string)
   assert(Fs.write(tmp .. "/run", "#!/bin/sh\n", 0x1ed))
   assert(sys.chmod(tmp .. "/run", 0x9ed))
   assert(Fs.copy_tree(tmp .. "/run", tmp .. "/copy"))
-  assert(assert(Fs.stat(tmp .. "/copy")).mode & 0xfff == 0x1ed)
+  assert((assert(Fs.stat(tmp .. "/copy")).mode & 0xfff) == 0x1ed)
 end
 
 local function test_basename_as_basename_names_it()

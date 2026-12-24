@@ -29,10 +29,20 @@ local class Peer is Stream.Duplex
   mut limit?: integer
   limits: mut {integer}
   mut meanwhile?: function()
+  --- What a close waits in, and the failure of every write, where set.
+  mut ending?: function()
+  --- What each read waits in where set, to time out.
+  mut idle?: function()
+  mut refusal?: Failure
 
   function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
     assert(not self.closed, "a read of a closed stream")
     self.reads = self.reads + 1
+    local idle = self.idle
+    if idle ~= nil then
+      idle()
+      return nil, Failure.timeout("timed out")
+    end
     local size = self.cuts[(self.reads - 1) % #self.cuts + 1]!
     if size == 0 then
       if not self.quiet then
@@ -55,6 +65,8 @@ local class Peer is Stream.Duplex
     table.insert(self.limits, self.limit or 0)
     local meanwhile = self.meanwhile
     if meanwhile ~= nil then meanwhile() end
+    local refusal = self.refusal
+    if refusal ~= nil then return nil, refusal end
     return true
   end
 
@@ -67,18 +79,21 @@ local class Peer is Stream.Duplex
   end
 
   function close(self): (true) | (nil, Failure)
+    local ending = self.ending
+    if ending ~= nil then ending() end
     self.closed = true
     return true
   end
 
   function abort(self): (true) | (nil, Failure)
-    return self:close()
+    self.closed = true
+    return true
   end
 end
 
 local function peer(text: string, cuts: {integer}): Peer
   return { text = text, cuts = cuts, reads = 0, given = 0, before = 0, quiet = false, wrote = "", closed = false, limit = nil, limits = {},
-    meanwhile = nil, skip = nil }
+    meanwhile = nil, ending = nil, idle = nil, refusal = nil, skip = nil }
 end
 
 --- `data` with each byte xored with the key's at its place, the slow and plain way.
@@ -106,7 +121,7 @@ local function plain_frame(text: string, at: integer, from_client: boolean, room
   local b1, b2 = text:byte(at)!, text:byte(at + 1)!
   local opcode, size = b1 & 15, b2 & 127
   local control = opcode >= 8
-  if b1 & (if packed == true then 0x30 else 0x70 end) ~= 0 or opcode > 10 or (opcode > 2 and opcode < 8) or (b2 >= 128) ~= from_client or
+  if (b1 & (if packed == true then 0x30 else 0x70 end)) ~= 0 or opcode > 10 or (opcode > 2 and opcode < 8) or (b2 >= 128) ~= from_client or
       (control and (b1 < 128 or size > 125)) then
     return nil, 1002, at + 1
   end
@@ -116,7 +131,7 @@ local function plain_frame(text: string, at: integer, from_client: boolean, room
     if past + wide - 1 > #text then return nil, 1006, #text + 1 end
     size = 0
     for i = past, past + wide - 1 do
-      size = size << 8 | text:byte(i)!
+      size = (size << 8) | text:byte(i)!
     end
     past = past + wide
     -- The shortest form alone, so a length of eight bytes sets no top bit.
@@ -406,9 +421,9 @@ local function test_a_short_frame_is_one_write()
   end
 end
 
---- A ping read while another task's frame is being written is answered after it, by a later receive.
-local function test_a_ping_waits_for_a_write_no_longer_than_its_receive()
-  local stream = peer("\x89\x82\0\0\0\0hi", { 8 })
+--- A ping read while another task's frame is being written is answered by that task, right after it.
+local function test_a_ping_read_within_a_write_is_answered_after_it()
+  local stream = peer("\x89\x82\0\0\0\0hi", { 8, 0 })
   local ws = WebSocket.over(stream, "server")
   stream.meanwhile = function()
     stream.meanwhile = nil
@@ -417,10 +432,153 @@ local function test_a_ping_waits_for_a_write_no_longer_than_its_receive()
   end
   Poll.run(function()
     assert(ws:send("a"))
+    assert(stream.wrote == "\x81\1a\x8A\2hi", stream.wrote)
     local _, why = ws:receive()
     assert(why ~= nil and why.code == 1006, tostring(why))
   end)
   assert(stream.wrote == "\x81\1a\x8A\2hi", stream.wrote)
+end
+
+--- A task killed as it closes a connection whose write failed leaves none that waits its turn behind, and the stream
+--- ended.
+local function test_a_task_killed_in_a_slow_close_leaves_no_send_waiting()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("", { 0 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function() assert(Clock.sleep(Clock.ms(10))) end
+  stream.refusal = Failure.timeout("timed out")
+  stream.ending = function() assert(Clock.sleep(Clock.ms(200))) end
+  Poll.run(function()
+    local first = Poll.spawn(function() local _, _ = ws:send("a") end)
+    local late: Failure? = nil
+    local second = Poll.spawn(function()
+      local _, why = ws:send("b")
+      late = why
+    end)
+    assert(Clock.sleep(Clock.ms(50)))
+    first:kill()
+    assert(second:join(Clock.seconds(1)))
+    assert(late ~= nil and stream.closed and stream.wrote == "\x81\1a", tostring(late))
+  end)
+end
+
+--- A close that waits for the task receiving returns once the connection is closed, and one killed as it closes it
+--- leaves it closed.
+local function test_a_close_returns_once_the_connection_is_closed()
+  local _time <close> = HeldClock.hold()
+  for _, kills in ipairs({ false, true }) do
+    local stream = peer("\x88\x80\0\0\0\0", { 6 })
+    local ws = WebSocket.over(stream, "server")
+    stream.ending = function() assert(Clock.sleep(Clock.ms(200))) end
+    stream.idle = function()
+      assert(Clock.sleep(Clock.ms(20)))
+      stream.idle = nil
+    end
+    Poll.run(function()
+      local reading = Poll.spawn(function() local _, _ = ws:receive() end)
+      assert(Clock.sleep(Clock.ms(10)))
+      local closing = Poll.spawn(function()
+        assert(ws:close())
+        assert(stream.closed, "the close returned first")
+      end)
+      assert(Clock.sleep(Clock.ms(50)))
+      assert(not stream.closed)
+      if kills then reading:kill() end
+      assert(closing:join(Clock.seconds(1)))
+    end)
+  end
+end
+
+--- Where the close frame cannot be written, each of two closes says so.
+local function test_each_close_whose_frame_is_refused_fails()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("", { 0 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function() assert(Clock.sleep(Clock.ms(10))) end
+  stream.idle = function() local _, _ = Clock.sleep(Clock.ms(5)) end
+  stream.refusal = Failure.new("Broken pipe")
+  local told: mut {string} = {}
+  Poll.run(function()
+    for _ = 1, 2 do
+      Poll.spawn(function()
+        local ok, why = ws:close()
+        assert(ok == nil, "a close said it went")
+        local words = tostring(why)
+        told[#told + 1] = words
+      end)
+    end
+  end)
+  assert(#told == 2 and told[1]!:find("Broken pipe", 1, true) ~= nil and told[2]!:find("Broken pipe", 1, true) ~= nil,
+    table.concat(told, "; "))
+end
+
+--- A peer that ends the connection as one close waits for a slow send, and a second close reads: neither close frame
+--- went, and each close says so.
+local function test_two_closes_of_an_ended_connection_fail()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("", { 1 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function() assert(Clock.sleep(Clock.ms(100))) end
+  stream.idle = function()
+    assert(Clock.sleep(Clock.ms(20)))
+    stream.idle = nil
+  end
+  local failed = 0
+  Poll.run(function()
+    Poll.spawn(function() local _, _ = ws:send("a") end)
+    for _ = 1, 2 do
+      Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(5)))
+        local ok, _ = ws:close()
+        assert(ok == nil, "a close said its frame went")
+        failed = failed + 1
+      end)
+    end
+  end)
+  assert(failed == 2 and stream.wrote == "\x81\1a", tostring(failed))
+end
+
+--- A send that takes longer than `timeout_ns` in its two writes still answers a ping read meanwhile.
+local function test_a_long_send_answers_a_ping()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("\x89\2hi", { 4, 0 })
+  local ws = WebSocket.over(stream, "client", { timeout_ns = Clock.ms(100) })
+  stream.meanwhile = function() assert(Clock.sleep(Clock.ms(60))) end
+  Poll.run(function()
+    local sending = Poll.spawn(function() assert(ws:send(("x"):rep(9000))) end)
+    assert(Clock.sleep(Clock.ms(1)))
+    stream.idle = nil
+    local reading = Poll.spawn(function()
+      -- One read gives the ping; the next ones find nothing.
+      local none, _ = ws:receive(0)
+      assert(none == nil)
+    end)
+    assert(reading:join() and sending:join())
+  end)
+  local frames = frames_of(stream.wrote, true)
+  assert(#frames == 2 and frames[2] == line("frame", 10, "hi"), table.concat(frames, "; "))
+end
+
+--- A close that finds the frame of another's cut off has sent none: it says so.
+local function test_a_close_after_a_cut_one_fails()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("", { 0 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function() assert(Clock.sleep(Clock.ms(100))) end
+  stream.idle = function() local _, _ = Clock.sleep(Clock.ms(5)) end
+  Poll.run(function()
+    local first = Poll.spawn(function() local _, _ = ws:close() end)
+    local late: Failure? = nil
+    local second = Poll.spawn(function()
+      local ok, why = ws:close()
+      assert(ok == nil)
+      late = why
+    end)
+    assert(Clock.sleep(Clock.ms(10)))
+    first:kill()
+    assert(second:join(Clock.seconds(1)))
+    assert(late ~= nil and late!.message:find("cut off", 1, true) ~= nil, tostring(late))
+  end)
 end
 
 --- An answer to a ping that a close got ahead of is dropped, and the peer's own close still heard.

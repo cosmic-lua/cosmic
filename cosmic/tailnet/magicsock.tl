@@ -308,6 +308,14 @@ local record Check
   mut sent: boolean
 end
 
+--- How [`Socket.close_conn`] closes.
+local record CloseOptions
+  --- Leave `on_room` to the caller.
+  quiet?: boolean
+end
+
+local QUIET <const>: CloseOptions = { quiet = true }
+
 --- A DERP connection, kept up by its task, written by its writer.
 local record Conn
   --- The region connected to.
@@ -492,7 +500,7 @@ end
 local function link_local(host: string): boolean
   local b = bytes_of(host)
   if #b == 4 then return b[1] == 169 and b[2] == 254 end
-  return #b == 16 and b[1] == 0xfe and b[2]! & 0xc0 == 0x80
+  return #b == 16 and b[1] == 0xfe and (b[2]! & 0xc0) == 0x80
 end
 
 --- Whether `host` can be no peer's path: unspecified, multicast or
@@ -500,7 +508,7 @@ end
 local function unroutable(host: string, loopback: boolean): boolean
   local b = bytes_of(host)
   if #b == 4 then
-    if b[1] == 0 or b[1]! & 0xf0 == 0xe0 then return true end
+    if b[1] == 0 or (b[1]! & 0xf0) == 0xe0 then return true end
     if b[1] == 255 and b[2] == 255 and b[3] == 255 and b[4] == 255 then return true end
   elseif #b == 16 then
     if b[1] == 0xff then return true end
@@ -529,9 +537,9 @@ end
 local function private(host: string): boolean
   local b = bytes_of(host)
   if #b == 4 then
-    return b[1] == 10 or (b[1] == 172 and b[2]! & 0xf0 == 16) or (b[1] == 192 and b[2] == 168)
+    return b[1] == 10 or (b[1] == 172 and (b[2]! & 0xf0) == 16) or (b[1] == 192 and b[2] == 168)
   end
-  return #b == 16 and b[1]! & 0xfe == 0xfc
+  return #b == 16 and (b[1]! & 0xfe) == 0xfc
 end
 
 --- Whether the path `a` at latency `a_ns` beats `b` at `b_ns`, as Go's
@@ -1170,7 +1178,7 @@ local class Socket
     -- packetLooksLike reads them: this socket speaks to no relay.
     -- TODO: peer relays (Geneve, CallMeMaybeVia, the UDP relay
     -- handshake); waits on a peer relay to test against.
-    if #data >= 8 and data:byte(1)! & 0xc0 == 0 and data:byte(2)! & 0x3f == 0 and data:byte(8) == 0 then
+    if #data >= 8 and (data:byte(1)! & 0xc0) == 0 and (data:byte(2)! & 0x3f) == 0 and data:byte(8) == 0 then
       local protocol: integer = string.unpack(">I2", data, 3)
       if protocol == 0x7a11 then
         if Disco.looks_like(data:sub(9)) then return end
@@ -1359,7 +1367,7 @@ local class Socket
       local heard = self.derp_heard[old]
       local heard_recently = heard ~= nil and (heard > started or now - heard < HEARD_NS)
       if (old_latency ~= 0 or heard_recently) and
-          (old_latency - best_any < HOME_DIFF_NS or best_any > old_latency // 3 * 2) then
+          (old_latency - best_any < HOME_DIFF_NS or best_any > (old_latency // 3) * 2) then
         best = old
       end
     end
@@ -1621,9 +1629,9 @@ local class Socket
     end
   end
 
-  --- Internal: closes `c` and ends its tasks; `quiet` leaves
+  --- Internal: closes `c` and ends its tasks; `opts.quiet` leaves
   --- [`on_room`] to the caller.
-  function close_conn(self, c: Conn, quiet?: boolean)
+  function close_conn(self, c: Conn, opts?: CloseOptions)
     c.closed = true
     if self.derps[c.region] == c then self.derps[c.region] = nil end
     self:forget_routes(c)
@@ -1633,7 +1641,7 @@ local class Socket
     if c.writer ~= nil then c.writer!:cancel() end
     -- Peers whose datagrams it carried go another way now.
     local on_room = self.opts.on_room
-    if on_room ~= nil and #c.queue > 0 and quiet ~= true then on_room() end
+    if on_room ~= nil and #c.queue > 0 and (opts == nil or opts.quiet ~= true) then on_room() end
   end
 
   --- Internal: starts the tasks of connections that have none.
@@ -1698,7 +1706,7 @@ local class Socket
     -- A handshake sent again with the retry bit goes over DERP too, as
     -- Go mirrors it: a hybrid handshake (1,348 bytes) may be past what
     -- the UDP path carries.
-    if region == 0 and #datagram >= 4 and string.byte(datagram, 4)! & 0x80 ~= 0 then
+    if region == 0 and #datagram >= 4 and (string.byte(datagram, 4)! & 0x80) ~= 0 then
       region = peer.home_derp
     end
     if udp == nil or now > peer.trust_until then self:ping_all(peer, now, true) end
@@ -1754,7 +1762,7 @@ local class Socket
       if gone(id) then
         local c = self.derps[id]!
         if #c.queue > 0 then queued = true end
-        self:close_conn(c, true)
+        self:close_conn(c, QUIET)
       end
     end
     for id in pairs(before) do
@@ -2066,7 +2074,7 @@ local class Socket
         if n ~= nil then n:notify_all() end
       else
         if #c.queue > 0 then queued = true end
-        self:close_conn(c, true)
+        self:close_conn(c, QUIET)
       end
     end
     if self.home ~= 0 and self.derps[self.home] == nil then
@@ -2229,6 +2237,8 @@ local record Magicsock
   type PeerState = PeerState
   --- Internal: a DERP connection a socket keeps.
   type Conn = Conn
+  --- Internal: how a socket closes a DERP connection.
+  type CloseOptions = CloseOptions
   --- Internal: a ping of a DERP connection's server.
   type Check = Check
   --- What [`Socket.ping`] found.

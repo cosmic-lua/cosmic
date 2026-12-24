@@ -247,7 +247,7 @@ end
 --- Builds a redirect to `location` after the caller checked it.
 local function redirect_to(name: string, location: string, opts?: Types.ResponseOptions): Types.Response
   if type(location) ~= "string" then error("web: " .. name .. " takes a string location", 3) end
-  local status = opts and opts.status or 303
+  local status = (opts and opts.status) or 303
   if REDIRECTS[status] ~= true then
     error("web: a redirect's status must be 301, 302, 303, 307 or 308, not " .. tostring(status), 3)
   end

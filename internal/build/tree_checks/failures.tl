@@ -2,57 +2,27 @@
 --- which says its kind, errno and path, and not as words alone.
 
 local _ = require("internal.build.reads.all")
-local String = require("cosmic.string")
 local symbols = require("internal.cosmic.symbols")
+local tree_common = require("internal.build.tree_checks.common")
 local type build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 
 local record tree_failures
 end
 
---- The parts of `text` between the bytes `at` that no bracket holds, without the spaces around each.
-local function parts(text: string, at: string): {string}
-  local out: mut {string} = {}
-  local depth, from = 0, 1
-  for index = 1, #text do
-    local char = text:sub(index, index)
-    if char:find("[(<{]") ~= nil then
-      depth = depth + 1
-    elseif char:find("[)>}]") ~= nil then
-      depth = depth - 1
-    elseif char == at and depth == 0 then
-      out[#out + 1] = String.trim(text:sub(from, index - 1))
-      from = index + 1
-    end
-  end
-  out[#out + 1] = String.trim(text:sub(from))
-  return out
-end
-
 --- What the function of `signature` (a function's, a function type's, or a field's of one) returns, as the signature
 --- spells it; "" where it returns nothing or is no function.
 local function returned(signature: string): string
-  local bare = signature:gsub("^mut ", "")
-  -- A field's or an alias's type written in brackets, as an optional one is (`f: (function(): boolean, string)?`),
-  -- is what the brackets hold.
-  local name, held = bare:match("^([%w_]+%??: )(%b())%??$")
-  if name == nil then
-    name, held = bare:match("^(type [^=]*= )(%b())%??$")
-  end
-  if name ~= nil and held ~= nil then bare = name .. held:sub(2, -2) end
-  local after = bare:match("^function[^(]*(%(.*)$") or bare:match("^[%w_]+%??: function[^(]*(%(.*)$") or
-    bare:match("^type [^=]*= function[^(]*(%(.*)$")
-  if after == nil then return "" end
-  local params = after:match("^%b()")
-  if params == nil then return "" end
-  return after:sub(#params + 1):match("^:%s*(.*)$") or ""
+  local split = tree_common.signature_split(signature)
+  if split == nil then return "" end
+  return split.returns:match("^:%s*(.*)$") or ""
 end
 
 --- Whether the function of `signature` answers a failure as words: a pair whose second is a `string` (or a `string?`)
 --- beside a first that is nil, may be, or is a boolean or `false`.
 function tree_failures.words(signature: string): boolean
-  for _, answer in ipairs(parts(returned(signature), "|")) do
-    local values = parts(answer:match("^%((.*)%)$") or answer, ",")
+  for _, answer in ipairs(tree_common.parts(returned(signature), "|")) do
+    local values = tree_common.parts(answer:match("^%((.*)%)$") or answer, ",")
     local first, second = values[1], values[2]
     if #values == 2 and first ~= nil and (second == "string" or second == "string?") and
         (first == "nil" or first == "boolean" or first == "false" or first:sub(-1) == "?") then

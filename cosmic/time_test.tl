@@ -452,8 +452,8 @@ local function test_parse_date_is_its_midnight()
   assert(assert(Time.parse_date("1970-01-01")) == 0)
   assert(assert(Time.parse_date("2000-02-29")) == 951782400 * NS)
   assert(assert(Time.parse_date("1969-12-31")) == -86400 * NS)
-  assert(assert(Time.parse_date("1677-09-22")) == (math.mininteger // NS // 86400 + 1) * 86400 * NS)
-  assert(assert(Time.parse_date("2262-04-11")) == math.maxinteger // NS // 86400 * 86400 * NS)
+  assert(assert(Time.parse_date("1677-09-22")) == ((math.mininteger // NS) // 86400 + 1) * 86400 * NS)
+  assert(assert(Time.parse_date("2262-04-11")) == ((math.maxinteger // NS) // 86400) * 86400 * NS)
 end
 
 local function test_parse_date_refuses_what_is_not_a_date()

@@ -22,7 +22,6 @@ Test.policy{
     { path = "bin/zig.pin", letters = "r" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "core/", letters = "r" },
-    { path = "vendor/bzip2/", letters = "r" },
     { path = "vendor/cares/include/", letters = "r" },
     { path = "vendor/expat/lib/", letters = "r" },
     { path = "vendor/lua/src/", letters = "r" },
@@ -30,7 +29,7 @@ Test.policy{
     { path = "vendor/aws-lc/crypto/", letters = "r" },
     { path = "vendor/miniz/", letters = "r" },
     { path = "vendor/sqlite/", letters = "r" },
-    { path = "vendor/xz/src/liblzma/api/", letters = "r" },
+    { path = "vendor/wuffs/release/c/", letters = "r" },
     { path = "vendor/yyjson/src/", letters = "r" },
     { path = "/cache/zig", letters = "rwxc" },
   },
@@ -801,6 +800,16 @@ local function test_a_function_two_targets_define_is_each_files_own(tmp: string)
   -- A third file that needs the one target's keeps the declaration in the header.
   sources["third.c"] = "#include \"shared.h\"\n#ifdef __APPLE__\nint third (void) { return apart(2); }\n#endif\n"
   none(only(checked(tmp, sources, { "linux.c", "mac.c", "third.c" }), "single-file"))
+end
+
+--- The C the Wuffs compiler made, in a `_wuffs.h`, belongs to the one file that includes it, and no function of it is
+--- said to be shared.
+local function test_the_c_of_a_wuffs_parser_is_its_files_own(tmp: string)
+  local made: {string: string} = {
+    ["some_wuffs.h"] = "int made (int n);\nint made (int n) { return n + 1; }\n",
+    ["some.c"] = "#include \"some_wuffs.h\"\nint some (void) { return made(2); }\n",
+  }
+  none(only(checked(tmp, made, { "some.c" }), "single-file"))
 end
 
 --- With one file of two checked, what the other refers to is not

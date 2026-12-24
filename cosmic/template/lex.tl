@@ -182,7 +182,7 @@ function Lex.lex(src: string, name: string): (types.Lexed) | (nil, Failure)
   local trim_next = false
   while cur.pos <= n do
     local open = src:find("{{", cur.pos, true)
-    local stop = open or n + 1
+    local stop = open or (n + 1)
     local last: types.Item? = nil
     if stop > cur.pos then
       local text = src:sub(cur.pos, stop - 1)

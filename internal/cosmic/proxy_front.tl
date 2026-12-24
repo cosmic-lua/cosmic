@@ -352,7 +352,7 @@ local function read_socks(from: Incoming, terms: Front.Terms, authenticated: fun
     if ungiven ~= nil then return closed() end
     if given.status == "refused" or not Front.matches(digest, assert(given.password)) then
       local _ = Front.send(conn, Wire.socks_auth_reply(false), terms.head_ns)
-      return no("not authenticated: " .. (given.reason or "the password is not " .. terms.secret), "failure", false)
+      return no("not authenticated: " .. (given.reason or ("the password is not " .. terms.secret)), "failure", false)
     end
     if not Front.send(conn, Wire.socks_auth_reply(true), terms.head_ns) then return closed() end
     authenticated()

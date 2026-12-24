@@ -47,8 +47,8 @@ function Example.private_and_migrated()
   assert(Sqlite.check_fresh(steps, fresh))
   local db = assert(Sqlite.open(path, { writable = true, mode = 0x180, wal = true }))
   assert(db:migrate(steps, { fresh = fresh }) == 2)
-  assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
-  assert(assert(Fs.stat(path .. "-wal")).mode & 0x1ff == 0x180)
+  assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
+  assert((assert(Fs.stat(path .. "-wal")).mode & 0x1ff) == 0x180)
   assert(db:close())
   assert(Fs.remove_tree(dir))
 end
@@ -64,7 +64,7 @@ function Example.snapshot()
   local again, why = db:snapshot(dir .. "/backup.db")
   assert(again == nil, "a second copy replaced the first: " .. tostring(why))
   assert(db:snapshot(dir .. "/backup.db", { replace = true }))
-  assert(assert(Fs.stat(dir .. "/backup.db")).mode & 0x1ff == 0x180)
+  assert((assert(Fs.stat(dir .. "/backup.db")).mode & 0x1ff) == 0x180)
   assert(db:close())
   assert(Fs.remove_tree(dir))
 end
@@ -82,15 +82,15 @@ end
 
 --- A row is read a column at a time, by the type the caller expects. A
 --- column of another type raises, so a query that does not yield what
---- the reader assumed fails where it is read; ask `is_null` or `kind`
+--- the reader assumed fails where it is read; ask `null` or `kind`
 --- first where a column may hold something else.
 function Example.read_a_row()
   local db = assert(Sqlite.memory())
   local rows = assert(db:rows("SELECT 7, 'seven', NULL, x'ff00'"))
   local row = assert(rows[1])
-  print(row:count(), row:integer(1), row:text(2), row:is_null(3), #row:blob(4))
+  print(row:count(), row:integer(1), row:text(2), row:null(3), #row:blob(4))
   assert(row:count() == 4 and row:integer(1) == 7 and row:text(2) == "seven")
-  assert(row:is_null(3) and row:kind(4) == "blob")
+  assert(row:null(3) and row:kind(4) == "blob")
   local ok, why = pcall(function(): string return row:text(1) end)
   print(why) -- the failure names the column and what it holds
   assert(not ok and tostring(why):find("column 1 is an integer, not text", 1, true) ~= nil)

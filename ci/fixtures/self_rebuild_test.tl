@@ -518,16 +518,15 @@ end
 -- A line the tool's checker refuses.
 local refused_line <const> = "local refusal_fixture: integer = \"no\""
 
--- internal/build/plans.tl is in the compiler's identity and not in the
--- checker's (internal/build/code_identity.tl), whose move would answer
--- for it.
+-- internal/build/plans.tl is in the compile identity
+-- (internal/build/code_identity.tl) as one of its own roots.
 local function test_a_rebuild_that_fails_once_the_compiler_moved_boots(tmp: string)
   run_failed_rebuild_case(tmp, { name = "compiler", path = "internal/build/plans.tl", said = "internal/build/plans.tl:",
     last = "return plans", line = refused_line, auto_boot = "1", boots = true })
 end
 
--- internal/build/positions.tl is in the checker's identity and not in the
--- compiler's. Where a boot may not start by itself, the run says to start
+-- internal/build/positions.tl is in the compile identity through the
+-- checker. Where a boot may not start by itself, the run says to start
 -- one.
 local function test_a_rebuild_that_fails_once_the_checker_moved_says_to_boot(tmp: string)
   run_failed_rebuild_case(tmp, { name = "checker", path = "internal/build/positions.tl",
@@ -542,12 +541,12 @@ local function test_a_rebuild_that_fails_on_the_trees_own_error_does_not_boot(tm
 end
 
 -- Two files of one import path stop the build before it records the
--- tree's identities, or parses a file: the compiler's is then taken from
--- what is staged, whose walk is cut short, so it differs and boots
--- whichever file is the second.
-local function test_a_rebuild_that_fails_before_it_names_the_compiler_boots(tmp: string)
-  run_failed_rebuild_case(tmp, { name = "unnamed", path = "internal/build/plans/init.tl", said = "internal/build/plans/init.tl",
-    line = "return {}", auto_boot = "1", boots = true })
+-- tree's identities or parses a file. The code that compiles is named
+-- from what is staged all the same, by the first of the two files, which
+-- the tool carries: it has not moved, and a boot would refuse the tree too.
+local function test_a_rebuild_that_fails_on_two_files_of_one_path_does_not_boot(tmp: string)
+  run_failed_rebuild_case(tmp, { name = "shared-path", path = "internal/build/plans/init.tl",
+    said = "internal/build/plans/init.tl", line = "return {}", auto_boot = "1", boots = false })
 end
 
 -- A message of the language server protocol, framed.
@@ -814,6 +813,15 @@ local function test_a_rebooted_run_refuses_without_waiting(tmp: string)
       Fixture.contains(outcome.err, "the tool is still stale after a reboot")
       assert(not Fixture.read(outcome.err):find("waiting for it", 1, true),
         "rebooted " .. entered .. ": waited for the rebuild lock")
+    end
+    -- A stale tool's refusal of a line is not said: the tree may take what it refuses. `pack` is a `fresh` verb, held to
+    -- the tree before its line is read; `docs` is asked about once its line is refused.
+    for _, verb in ipairs({ "docs", "pack" }) do
+      local refused = Fixture.call_with_environment("rebooted-refused-" .. verb, { program, verb, "--zzqq" }, tree,
+        diagnostics, Fixture.environment({ COSMIC_PORTABLE_CACHE = cache, COSMIC_REBOOTED = "1" }))
+      assert(refused.result.code == 3, verb .. ": exit status was " .. tostring(refused.result.code) .. ", want 3")
+      assert(not Fixture.read(refused.err):find("no such option", 1, true),
+        verb .. ": a stale tool said its refusal: " .. Fixture.read(refused.err))
     end
     return true
   end)

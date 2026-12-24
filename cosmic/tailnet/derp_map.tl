@@ -6,6 +6,7 @@
 ---
 --- Nothing here does I/O.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")

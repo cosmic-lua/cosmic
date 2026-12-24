@@ -170,7 +170,7 @@ end
 function Noise.kind(message: string): (integer, boolean) | (nil)
   if #message < 4 then return nil end
   local word = string.unpack("<I4", message)
-  return word & ~RETRY_BIT, word & RETRY_BIT ~= 0
+  return word & ~RETRY_BIT, (word & RETRY_BIT) ~= 0
 end
 
 --- The 32 bytes this side's static key `secret` shares with a peer's

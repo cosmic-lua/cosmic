@@ -7,8 +7,7 @@
 --- each of those features is keyed for its machine. A vendor refetch or
 --- a patch that brings a new site, or a new question to a named one,
 --- fails here, naming its file, until its features are keyed (in
---- `dispatched`, [`sys.cpu_features`] and ci/host_id.tl
---- alike) and it is named below.
+--- `dispatched` and [`sys.cpu_features`] alike) and it is named below.
 ---
 --- The walk does not reach zig's own lib (compiler_rt) or musl, which
 --- the audit that chose `dispatched` read: a change of the zig pin is
@@ -33,26 +32,24 @@ Test.policy{
     { path = "core/", letters = "r" },
     { path = "patch/", letters = "r" },
     { path = "vendor/aws-lc/", letters = "r" },
-    { path = "vendor/bzip2/", letters = "r" },
     { path = "vendor/cares/", letters = "r" },
     { path = "vendor/expat/", letters = "r" },
     { path = "vendor/lua/", letters = "r" },
     { path = "vendor/mimalloc/", letters = "r" },
     { path = "vendor/miniz/", letters = "r" },
-    { path = "vendor/nanopb/", letters = "r" },
     { path = "vendor/sha1dc/", letters = "r" },
     { path = "vendor/sqlite/", letters = "r" },
     { path = "vendor/simdutf/", letters = "r" },
     { path = "vendor/sqlite-ext/", letters = "r" },
-    { path = "vendor/xz/", letters = "r" },
+    { path = "vendor/wuffs/", letters = "r" },
     { path = "vendor/yyjson/", letters = "r" },
     { path = "vendor/zstd/", letters = "r" },
   },
 }
 
 --- The vendored libraries vendor_libs.zig compiles C from, each walked whole.
-local LIBRARIES <const> = { "aws-lc", "bzip2", "cares", "expat", "lua", "mimalloc", "miniz",
-  "nanopb", "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
+local LIBRARIES <const> = { "aws-lc", "cares", "expat", "lua", "mimalloc", "miniz",
+  "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal
 --- compiler, which the core loads as Lua.
@@ -242,8 +239,8 @@ local function test_every_site_that_asks_the_processor_is_named()
     local digest = Hash.hex_sha256(table.concat(lines, "\n")):sub(1, 16)
     if site == nil then
       problems[#problems + 1] = path .. " asks what the processor can do: key the features " ..
-        "it reads in internal/build/declared_key.tl's `dispatched`, core/syscalls.c's `cpu_features` " ..
-        "and ci/host_id.tl, and name it in internal/build/dispatch_sites.tl's `sites` (lines = \"" .. digest ..
+        "it reads in internal/build/declared_key.tl's `dispatched` and core/syscalls.c's `cpu_features`, " ..
+        "and name it in internal/build/dispatch_sites.tl's `sites` (lines = \"" .. digest ..
         "\"), or name it with `reads = {}` if it reads none"
     elseif site.lines ~= digest then
       problems[#problems + 1] = path .. " asks the processor otherwise than internal/build/dispatch_sites.tl's `sites` say " ..
@@ -378,7 +375,7 @@ end
 
 --- The lines that turn on the processor are, in a core file that is a site,
 --- the code compiled for a feature and the calls through the pointer it is
---- assigned to. A call into a vendored library (EVP_, lzma_) is not: its
+--- assigned to. A call into a vendored library (EVP_, ZSTD_) is not: its
 --- paths compute the same output.
 local function test_the_core_lines_that_turn_on_the_processor_are_found()
   local functions: {Coverage.Function} = {
@@ -400,12 +397,12 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
     },
     ["core/hash.c"] = { "static int digest (void) {", "  return EVP_DigestInit_ex(0, 0, 0);", "}" },
     ["core/compress.c"] = {
-      "static int stream (int op) {", "  if (op == 1) return 0;", "  return lzma_code(op);", "}",
+      "static int stream (int op) {", "  if (op == 1) return 0;", "  return ZSTD_isError(op);", "}",
     },
   }
   local found = reached(DispatchSites.reaching(c_functions.spans(functions, sources), sources))
   assert(found["core/hash.c:digest"] == nil, "a call into AWS-LC computes the same output")
-  assert(found["core/compress.c:stream"] == nil, "a call into xz computes the same output")
+  assert(found["core/compress.c:stream"] == nil, "a call into zstd computes the same output")
   assert(found["core/vector.c:kernel_avx"] ~= nil, "a function compiled for a feature")
   local used = assert(found["core/vector.c:use"], "a call through the pointer it is assigned to")
   assert(#used.lines == 2 and used.lines[1] == 10 and used.lines[2] == 11)

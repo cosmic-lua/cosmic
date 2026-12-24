@@ -66,7 +66,7 @@ local function loader_of(head: string, path: string): string?
   end
   local phoff = string.unpack("<i8", head, 33)
   local phentsize, phnum = string.unpack("<I2I2", head, 55)
-  if phoff < 64 or phentsize < 56 then return nil end
+  if phoff < 64 or phoff > #head or phentsize < 56 then return nil end
   for i = 0, phnum - 1 do
     local at = phoff + i * phentsize + 1
     if at + 56 - 1 > #head then return nil end
@@ -105,7 +105,7 @@ local function named_by(path: string, search: string): {string}
   local out: mut {string} = {}
   local st, _ = stat(path)
   -- A file no one may run starts nothing.
-  if st == nil or st.kind ~= "file" or st.mode & 0x49 == 0 then return out end
+  if st == nil or st.kind ~= "file" or (st.mode & 0x49) == 0 then return out end
   local head = bytes_at(path, HEAD_MAX, 0)
   if head == nil then return out end
   local line = head:sub(1, SHEBANG_MAX):match("^#![ \t]*([^\n]*)")

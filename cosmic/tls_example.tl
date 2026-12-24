@@ -40,7 +40,7 @@ function Example.client()
       local address = assert(addresses[1])
       local conn <close> = assert(Net.connect(address,
         { tls = client, server_name = "localhost", timeout_ns = Clock.seconds(5) }))
-      local said = Stream.lines(conn):read()
+      local said = Stream.lines(conn):next()
       local info = assert(conn:tls())
       print(said, info.version, info.group) -- hello  TLSv1.3  X25519MLKEM768
       assert(said == "hello" and info.version == "TLSv1.3" and assert(info.peer).verified)

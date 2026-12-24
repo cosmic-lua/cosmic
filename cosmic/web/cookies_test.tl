@@ -67,7 +67,7 @@ end
 
 local function test_format_writes_attributes_in_a_fixed_order_with_safe_defaults()
   assert(format_line("n", "v") == "n=v; Path=/; HttpOnly; SameSite=Lax")
-  local line = assert(Cookies.format("n", "v", { path = "/app", max_age = 60, domain = ".Example.com",
+  local line = assert(Cookies.format("n", "v", { path = "/app", max_age_seconds = 60, domain = ".Example.com",
     secure = true, same_site = "Strict", partitioned = true }))
   assert(line == "n=v; Path=/app; Max-Age=60; Domain=Example.com; Secure; HttpOnly; SameSite=Strict; Partitioned", line)
   assert(assert(format_line("n", "v", { http_only = false })) == "n=v; Path=/; SameSite=Lax")
@@ -115,10 +115,10 @@ local function test_format_refuses_a_line_over_4096_bytes_with_the_count()
 end
 
 local function test_parse_reads_back_what_format_wrote()
-  local line = assert(Cookies.format("sid", "abc", { max_age = 30, secure = true, same_site = "None",
+  local line = assert(Cookies.format("sid", "abc", { max_age_seconds = 30, secure = true, same_site = "None",
     domain = "example.com", path = "/app", expires_ns = 0 }))
   local got = assert(Cookies.parse_set_cookie(line))
-  assert(got.name == "sid" and got.value == "abc" and got.path == "/app" and got.max_age == 30)
+  assert(got.name == "sid" and got.value == "abc" and got.path == "/app" and got.max_age_seconds == 30)
   assert(got.domain == "example.com" and got.secure and got.http_only and got.same_site == "None")
   assert(got.expires_ns == 0 and not got.partitioned)
   assert(Cookies.parse("sid=abc")["sid"] == got.value)
@@ -127,7 +127,7 @@ end
 local function test_expire_deletes_with_max_age_zero_and_a_past_date()
   local line = assert(Cookies.expire("sid", { path = "/app", secure = true, domain = "example.com" }))
   local got = assert(Cookies.parse_set_cookie(line))
-  assert(got.value == "" and got.max_age == 0 and got.expires_ns == 0)
+  assert(got.value == "" and got.max_age_seconds == 0 and got.expires_ns == 0)
   assert(got.path == "/app" and got.secure and got.domain == "example.com")
   assert(expire_line("__Host-sid") == nil, "a __Host- cookie is expired with Secure")
   assert(expire_line("__Host-sid", { secure = true }) ~= nil)
@@ -135,7 +135,7 @@ end
 
 local function test_parse_set_cookie_is_lenient_about_what_it_does_not_know()
   local got = assert(Cookies.parse_set_cookie("a=1; path=/x; MAX-AGE=-5; Foo=bar; samesite=weird; Expires=junk; Secure"))
-  assert(got.name == "a" and got.value == "1" and got.path == "/x" and got.max_age == -5)
+  assert(got.name == "a" and got.value == "1" and got.path == "/x" and got.max_age_seconds == -5)
   assert(got.secure and got.same_site == nil and got.expires_ns == nil)
   assert(assert(Cookies.parse_set_cookie("a=1; Path=relative")).path == nil)
   local when = assert(Time.parse_http("Sun, 06 Nov 1994 08:49:37 GMT"))
@@ -163,23 +163,23 @@ local function test_a_same_site_value_out_of_its_three_raises()
   end
 end
 
---- A max_age that is no integer raises: a fraction would be written as
+--- A max_age_seconds that is no integer raises: a fraction would be written as
 --- an attribute a browser drops. A checked run refuses it at the
 --- declared field first, so the test skips there.
 local function test_a_max_age_that_is_no_integer_raises()
   if Test.mode().types_checked then
-    Test.skip("a checked run refuses a max_age that is no integer at the declared field first")
+    Test.skip("a checked run refuses a max_age_seconds that is no integer at the declared field first")
   end
-  local unread = assert(load("local f, age = ...; return f('a', '1', { max_age = age })"))
+  local unread = assert(load("local f, age = ...; return f('a', '1', { max_age_seconds = age })"))
   for _, value in ipairs({ 1.5, "60" }) do
-    Test.raises(function() unread(Cookies.format, value) end, "cookies: max_age must be an integer")
+    Test.raises(function() unread(Cookies.format, value) end, "cookies: max_age_seconds must be an integer")
   end
 end
 
 local function test_set_appends_lines_and_leaves_the_response_alone_on_refusal()
   local res = Web.text("x")
   assert(Cookies.set(res, "a", "1"))
-  assert(Cookies.set(res, "b", "2", { max_age = 5 }))
+  assert(Cookies.set(res, "b", "2", { max_age_seconds = 5 }))
   local lines = assert(res.headers)["Set-Cookie"]
   assert(lines is {string} and #lines == 2) -- checked: is_on_record
   local first, second = assert(lines[1]), assert(lines[2])
