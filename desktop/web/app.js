@@ -1,6 +1,6 @@
 // The desktop: its windows, the store and its lock. The tailnet and the files are cosmic's work, in worker.js; what the
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
-import {Kernel, from64, to64} from './kernel.js';
+import {Kernel, from64, plain, to64} from './kernel.js';
 import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
 import {GUIDE, SAMPLES} from './guide.js';
@@ -62,7 +62,8 @@ const on = {
   async up() {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
-    kernel.suffix = (s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.');
+    const suffix = (s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.');
+    if (suffix !== kernel.suffix) { kernel.suffix = suffix; tab.secret('suffix', suffix).catch(() => {}); }
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
   },
@@ -282,10 +283,11 @@ async function clear(but) {
     }
   }
 }
+let leaving = false;
 async function erase() {
   if (!await hold()) throw new Error(ELSEWHERE);
   halt();
-  await clear(); localStorage.clear();
+  await clear(); localStorage.clear(); leaving = true;
   location.reload();
 }
 /** Goes on as the tab was left: on its tailnet, where it was on one. */
@@ -303,6 +305,8 @@ function splash(title, text, act, does, more = false) {
 }
 async function desktop(key) {
   await start(key);
+  // Known before the tailnet is: its names are never asked of the public.
+  kernel.suffix = (await tab.secret('suffix').catch(() => ({value: ''}))).value;
   $('gate').hidden = true;
   loading().catch(() => {});
   hints = new Hints(new Set((await tab.secret('seen').catch(() => ({value: ''}))).value.split(' ').filter(Boolean)));
@@ -341,7 +345,7 @@ function show(key, title, wide, tall, right = false) {
     if (key === 'terminal 1' && desk.width > wide + 60) { node.style.left = Math.round((desk.width - wide) / 2) + 'px'; node.style.top = Math.round(Math.max(16, (desk.height - tall) * 0.4)) + 'px'; }
     if (right) { node.style.left = Math.max(8, room.width - wide - 20) + 'px'; node.style.top = '16px'; placed--; }
     node.addEventListener('pointerdown', () => front(w));
-    head.lastElementChild.onclick = () => { w.gone?.(); node.remove(); windows.delete(key); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) front(next); };
+    head.lastElementChild.onclick = () => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); node.remove(); windows.delete(key); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) front(next); };
     head.ondblclick = event => { if (!event.target.closest('button')) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
       if (event.target.closest('button') || node.classList.contains('wide')) return;
@@ -360,12 +364,12 @@ function shut() { [...windows.values()].sort((a, b) => b.node.style.zIndex - a.n
 // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
 addEventListener('keydown', event => {
   if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
-  event.preventDefault(); shut();
+  event.preventDefault(); if (!event.repeat) shut();
 });
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (kernel.live.size || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site ')))) event.preventDefault();
+  if (!leaving && (kernel.live.size || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
 const apps = {machines, files, log, guide, terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name](); }
@@ -414,7 +418,7 @@ async function edit(path) {
   const w = show('edit ' + path, path, 480, 340);
   const got = await tab.read(path).catch(() => new Uint8Array()), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
-  save.onclick = async () => { try { await tab.write(path, encoder.encode(text.value)); save.textContent = 'Saved'; w.unsaved = false; } catch (error) { w.title(error.message); } };
+  save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
   tools.append(save); w.body.replaceChildren(tools, text);
 }
@@ -502,14 +506,14 @@ function log() {
 // --- pages of tailnet machines, each in a frame with an origin of its own ----------------------
 /** Reads `url`, of the tab's own files or of a site of the tailnet, as `init` says: method, headers, body, `from` (the
  *  site whose page asks), `page` (it is to be shown). */
-async function read(url, {method, headers, body, from, page} = {}) {
+async function read(url, {method, headers, body, from, page, at} = {}) {
   const to = new URL(url);
   if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
-  const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, body: body == null ? undefined : to64(body)});
+  const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, at, body: body == null ? undefined : to64(body)});
   // The node and the browser must read the address as the same site, or one could pass for another.
   if (new URL(got.url).origin !== got.site) throw new Error('an address that can be read in two ways: ' + got.url);
-  return {status: got.status, type: got.type, bytes: from64(got.body), url: got.url, headers: got.headers, cookies: got.cookies};
+  return {status: got.status, type: got.type, bytes: from64(got.body), url: got.url, headers: got.headers, cookies: got.cookies, from: got.from};
 }
 /** Reads what was typed: a name alone is a Service, whose site is https, or a machine, whose site is mostly http. */
 async function typed(text, init) {
@@ -523,12 +527,13 @@ async function typed(text, init) {
   }
 }
 /** Whether the tailnet has a machine or a Service named `host`. */
-const known = async host => kernel.own(host) || (await cosmic('lookup', {host})).address !== '';
+const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 const BODY_MOST = 4 << 20;
 let sites = 0;
-/** What one page may have at a time, and how many windows it may open. */
+/** What one page may have at a time, what all may ask for at a time, and up to how many windows a page may open more. */
 const STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
+let beginning = 0;
 /** The headers that a frame's page asked for, as text. */
 const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 40).map(([name, value]) => [name, String(value).slice(0, 8192)]));
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
@@ -544,16 +549,16 @@ function browse(url, from) {
     let page;
     try { page = await typed(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
     if (mine !== turn) return;
-    if (going) past.push({url: page.url, from: init.from});
+    if (going) past.push({url: page.url, from: page.from ?? init.from});
     now = page; where.value = page.url; w.title(page.url);
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
     fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html');
-    // The streams of the page, by its own number: the node's, or null while one is asked for.
+    // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
     const opened = new Map();
-    let asking = 0, apart = 0;
-    fresh.over = () => { for (const stream of opened.values()) if (stream !== null) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
+    let asking = 0, begun = 0;
+    fresh.over = () => { for (const {stream} of opened.values()) if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
     fresh.onload = () => {
       fresh.onload = null;
       const {port1: port, port2} = new MessageChannel();
@@ -573,32 +578,34 @@ function browse(url, from) {
           }
           // A site that the tailnet does not have is the browser's to open, in a tab that knows nothing of this one.
           if (to.origin !== site && !await known(to.hostname)) return void open_out(to.href);
-          if (data.apart) { if (++apart <= APART_MOST) browse(to.href, site ?? 'null'); } else go(to.href, {from: site ?? 'null'});
+          if (data.apart) { if ([...windows.values()].filter(one => one.key.startsWith('site ')).length < APART_MOST) browse(to.href, site ?? 'null'); } else go(to.href, {from: site ?? 'null'});
         } else if (data.at) {
-          if (URL.canParse(data.at) && new URL(data.at).origin === site) { where.value = data.at; past[past.length - 1] = {url: data.at, from: site}; }
+          if (URL.canParse(data.at) && new URL(data.at).origin === site) { where.value = data.at; past.at(-1).url = data.at; }
         } else if (data.cookie) {
           if (site !== null) cosmic('cookie', {url: page.url, line: String(data.cookie).slice(0, 4096)}).catch(() => {});
         } else if (data.stream) {
           const id = Number(data.stream), end = () => { opened.delete(id); port.postMessage({stream: id, end: true}); };
           if (opened.has(id)) return;
-          if (site === null || opened.size >= STREAMS_MOST) return end();
-          opened.set(id, null);
+          if (site === null || opened.size + begun >= STREAMS_MOST || beginning >= STREAMS_MOST * 4) return end();
+          // One that was given up is still asked for until the site answers, and counts as long.
+          const mine = {}; opened.set(id, mine); begun++; beginning++;
+          const settled = () => { begun--; beginning--; };
           try {
-            const got = await cosmic('stream', {url: String(data.url), headers: heads(data.headers), from: site});
-            if (fresh !== frame || !opened.has(id)) return void cosmic('unstream', {stream: got.stream}).catch(() => {});
-            opened.set(id, got.stream);
+            const got = await cosmic('stream', {url: String(data.url), headers: heads(data.headers), from: site}).finally(settled);
+            if (fresh !== frame || opened.get(id) !== mine) return void cosmic('unstream', {stream: got.stream}).catch(() => {});
+            mine.stream = got.stream;
             port.postMessage({stream: id, begun: {status: got.status, type: got.type}});
             pieces.set(got.stream, bytes => bytes ? port.postMessage({stream: id, bytes}) : end());
-          } catch { end(); }
+          } catch { if (opened.get(id) === mine) end(); }
         } else if (data.stop) {
-          const id = Number(data.stop), stream = opened.get(id);
+          const id = Number(data.stop), stream = opened.get(id)?.stream;
           opened.delete(id);
-          if (stream != null) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); }
+          if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); }
         } else if (data.id) {
           try {
             if (site === null || new URL(data.url).origin !== site || (data.body?.length ?? 0) > BODY_MOST || asking >= ASKING_MOST) throw null;
             asking++;
-            const got = await read(String(data.url), {method: String(data.method ?? 'GET'), headers: heads(data.headers), body: data.body, from: site}).finally(() => { asking--; });
+            const got = await read(String(data.url), {method: String(data.method ?? 'GET'), headers: heads(data.headers), body: data.body, from: site, at: past.at(-1).url}).finally(() => { asking--; });
             port.postMessage({id: data.id, ...got});
           } catch { port.postMessage({id: data.id, error: 'not reached'}); }
         }

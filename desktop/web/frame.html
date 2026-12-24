@@ -264,12 +264,14 @@
         ownKeys: () => [...held.keys()], getOwnPropertyDescriptor: (_, key) => held.has(key) ? {value: held.get(key), enumerable: true, configurable: true, writable: true} : undefined,
       })});
     }
-    let jar;
-    keep = text => { jar = new Map(text.split('; ').filter(Boolean).map(one => [one.split('=', 1)[0], one])); };
+    let jar, written = 0;
+    // An answer to what was asked for before the last cookie was written does not know it.
+    keep = (text, id = Infinity) => { if (id > written) jar = new Map(text.split('; ').filter(Boolean).map(one => [one.split('=', 1)[0], one])); };
     keep(cookies);
     Object.defineProperty(document, 'cookie', {configurable: true, get: () => [...jar.values()].join('; '), set: line => {
       const [pair, ...rest] = String(line).split(';'), name = pair.split('=', 1)[0].trim();
       if (/max-age=\s*(0|-)/i.test(rest.join(';')) || /=\s*$/.test(pair) && /expires/i.test(rest.join())) jar.delete(name); else jar.set(name, pair.trim());
+      written = count;
       port.postMessage({cookie: String(line)});
     }});
   }
@@ -282,7 +284,7 @@
       if (data.stream) return streams.get(data.stream)?.(data);
       const [done, fail] = asked.get(data.id) ?? [];
       asked.delete(data.id);
-      if (data.cookies !== undefined) keep?.(data.cookies);
+      if (data.cookies !== undefined) keep?.(data.cookies, data.id);
       if (data.error) fail?.(new TypeError(data.error)); else done?.(data);
     };
     port.postMessage({ready: true});

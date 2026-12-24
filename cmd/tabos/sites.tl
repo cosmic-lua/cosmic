@@ -28,6 +28,8 @@ local record Ask
   from: string
   --- Whether it asks for a page to show, and not for a part of the one that asks. A part comes from its own site alone.
   page: boolean
+  --- The page that asks for a part, whose cookies the answer brings.
+  at: string?
 end
 
 local record Cookie
@@ -184,8 +186,9 @@ local class Sites
     return table.concat(found, "; ")
   end
 
-  --- Opens `ask`, following its redirects: the response, whose body is still to read, and where it was found.
-  function open(self, node: Tailnet.Node, ask: Ask, wait: integer): (Http.Response, string, Url.Parts) | (nil, Failure)
+  --- Opens `ask`, following its redirects: the response, whose body is still to read, where it was found, and what
+  --- site led there last.
+  function open(self, node: Tailnet.Node, ask: Ask, wait: integer): (Http.Response, string, Url.Parts, string) | (nil, Failure)
     local url, method, body, from = ask.url, ask.method, ask.body, ask.from
     if method == "TRACE" or method == "TRACK" or method == "CONNECT" then
       return nil, Failure.new("no page may send " .. method)
@@ -223,7 +226,7 @@ local class Sites
       local set = res.headers["set-cookie"]
       if set ~= nil then self:take(parts, set, false) end
       local to = res.headers["location"]
-      if to == nil or res.status < 300 or res.status > 399 then return res, url, parts end
+      if to == nil or res.status < 300 or res.status > 399 then return res, url, parts, from end
       local _, _ = res:close()
       if res.status == 303 or (method == "POST" and (res.status == 301 or res.status == 302)) then
         if method ~= "HEAD" then method, body = "GET", nil end
@@ -237,8 +240,8 @@ local class Sites
   end
 
   --- All of what `ask` asks for.
-  function fetch(self, node: Tailnet.Node, ask: Ask): (Http.Response, string, string, string, string) | (nil, Failure)
-    local res, url, parts = self:open(node, ask, WAIT)
+  function fetch(self, node: Tailnet.Node, ask: Ask): (Http.Response, string, string, string, string, string) | (nil, Failure)
+    local res, url, parts, from = self:open(node, ask, WAIT)
     if res == nil then return nil, url end
     local pieces: mut {string} = {}
     local size = 0
@@ -257,7 +260,10 @@ local class Sites
       pieces[#pieces + 1] = piece
     end
     local _, _ = res:close()
-    return res, table.concat(pieces), url, self:cookies(parts!, false, true), origin_of(parts!)
+    -- A page's scripts see the cookies of the page, not those of the part that it asked for.
+    local shown = if ask.at ~= nil then Url.parse(ask.at) else nil end
+    if shown == nil or origin_of(shown) ~= origin_of(parts!) then shown = parts! end
+    return res, table.concat(pieces), url, self:cookies(shown, false, true), origin_of(parts!), from!
   end
 end
 

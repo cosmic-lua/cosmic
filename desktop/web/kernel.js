@@ -126,37 +126,39 @@ export class Kernel {
     return program;
   }
 
-  /** Whether only a tailnet can have `host`, joined or not: the public is never asked for it. */
-  own(host) { return (!host.includes('.') && !host.includes(':')) || /\.ts\.net\.?$/i.test(host) || (this.suffix !== '' && host.toLowerCase().replace(/\.$/, '').endsWith('.' + this.suffix)); }
-  /** Which way leads to `host`: 'node', the tailnet, or 'browser', a public site. */
-  async route(host) {
-    if (!/^(\[?[\da-f:.]*:[\da-f:.]*\]?|[\w.-]+)$/i.test(host)) throw new Error('not the name of a host: ' + host);
-    if (this.own(host)) return 'node';
-    return (await this.cosmic('lookup', {host})).address ? 'node' : 'browser';
+  /** Whether the public is never asked for `host`, a plain one: a name or an address of a tailnet or a private network. */
+  own(host) {
+    if (host.includes(':')) return /^(f[cd][\da-f]{2}|fe[89ab][\da-f]):|^::1?$/.test(host);
+    const [a, b, , d] = /^\d+(\.\d+){3}$/.test(host) ? host.split('.').map(Number) : [];
+    if (d !== undefined) return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
+    return !host.includes('.') || /\.(ts\.net|local|internal|localhost)$/.test(host) || (this.suffix !== '' && host.endsWith('.' + this.suffix));
   }
+  /** Which way leads to `host`, a plain one: 'node', the tailnet, or 'browser', a public site. */
+  async route(host) { return this.own(host) || (await this.cosmic('lookup', {host})).address ? 'node' : 'browser'; }
   /** Opens a program's connection. What a model's agent runs has the public web alone: a machine of the tailnet would
    *  take it for the person. */
   async connect(kind, rest, program, to, on) {
     const early = [];
     let write = bytes => early.push(bytes), close = () => { close = null; };
     on(bytes => write(bytes), () => close?.());
-    const way = await this.route(rest.slice(0, rest.lastIndexOf(':')).replace(/^\[|\]$/g, ''));
+    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = await this.route(host);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
     if (close === null) return;
     if (program.agent && (kind === 'tcp' || way === 'node')) throw new Error('the agent does not reach the tailnet from this tab');
     const then = (writes, closes) => { write = writes; close = closes; };
-    if (kind === 'tls' && way === 'browser') this.browser(rest, to, then); else this.tcp(rest, to, then, kind === 'tls');
+    if (kind === 'tls' && way === 'browser') this.browser({host, port, agent: program.agent}, to, then); else this.tcp({host, port}, to, then, kind === 'tls');
     for (const bytes of early.splice(0)) write(bytes);
   }
 
   /** A connection to a machine of the tailnet, by the tab's node, which speaks TLS there where `tls` is set. */
-  tcp(rest, to, on, tls = false) {
-    const cut = rest.lastIndexOf(':'), early = [];
+  tcp({host, port}, to, on, tls = false) {
+    const early = [];
     let conn, closed = false, turn = Promise.resolve();
     const send = bytes => { for (let at = 0; at < bytes.length; at += SEND_MOST) piece(bytes.subarray(at, at + SEND_MOST)); };
     const piece = bytes => { turn = turn.then(() => this.cosmic('send', {conn, body: to64(bytes)})).catch(error => to({why: error.message})); };
     on(bytes => conn === undefined ? early.push(bytes) : send(bytes), () => { closed = true; if (conn !== undefined) { this.conns.delete(conn); turn.finally(() => this.cosmic('send', {conn}).catch(() => {})); } });
     this.dialing++;
-    this.cosmic('dial', {host: rest.slice(0, cut), port: Number(rest.slice(cut + 1)), tls}).then(got => {
+    this.cosmic('dial', {host, port, tls}).then(got => {
       conn = got.conn;
       const held = this.early.filter(one => one.conn === conn);
       if (!--this.dialing) this.early = [];
@@ -170,7 +172,7 @@ export class Kernel {
   }
 
   /** An https request, in the words of HTTP/1.1, which the browser makes: one for each stream. */
-  browser(rest, to, on) {
+  browser(site, to, on) {
     const stop = new AbortController();
     let held = [], size = 0, head = null, sent = false;
     const take = bytes => {
@@ -191,14 +193,16 @@ export class Kernel {
       held = [all];
       if (!body) return;
       sent = true;
-      this.fetched(rest, head, body, to, stop.signal);
+      this.fetched(site, head, body, to, stop.signal);
     };
     on(bytes => { try { take(bytes); } catch (error) { sent = true; to({why: error.message}); } }, () => stop.abort());
     to({opened: true});
   }
-  async fetched(rest, {method, path, headers}, body, to, signal) {
+  async fetched({host, port, agent}, {method, path, headers}, body, to, signal) {
     try {
-      const url = new URL('https://' + rest.replace(/:443$/, '') + path), kept = new Headers();
+      // A path that does not begin as one would go on with the host's name.
+      if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
+      const url = new URL(`https://${host.includes(':') ? `[${host}]` : host}:${port}${path}`), kept = new Headers();
       let secret = false;
       for (const [name, value] of headers) if (!OWN_HEADERS.test(name)) kept.append(name, value);
       if (kept.get('authorization') === 'Bearer ' + KEPT_KEY) {
@@ -207,16 +211,25 @@ export class Kernel {
         kept.set('authorization', 'Bearer ' + value); secret = true;
       }
       const answer = await fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal,
-        credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret ? 'error' : 'follow'});
+        credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret || agent ? 'error' : 'follow'});
       let text = `HTTP/1.1 ${answer.status} ${answer.statusText || 'OK'}\r\nconnection: close\r\n`;
       for (const [name, value] of answer.headers) if (!/^(content-length|content-encoding|transfer-encoding|connection)$/.test(name)) text += `${name}: ${value}\r\n`;
       to({bytes: encoder.encode(text + '\r\n')});
       if (answer.body) for (let reader = answer.body.getReader(), part; !(part = await reader.read()).done;) to({bytes: part.value});
       to({end: true});
     } catch (error) {
-      if (!signal.aborted) to({why: error instanceof TypeError ? `${rest.replace(/:443$/, '')}: the browser did not reach it, or the site does not let other pages read it (CORS)` : error.message});
+      if (!signal.aborted) to({why: error instanceof TypeError ? `${host}: the browser did not reach it, or the site does not let other pages read it (CORS)${agent ? ', or it leads elsewhere' : ''}` : error.message});
     }
   }
+}
+
+/** `host` as the browser reads it, so that what is checked is what is reached: 0x64.0x65.1.2 is 100.101.1.2. */
+export function plain(host) {
+  host = host.replace(/^\[|\]$/g, '');
+  if (!/^([\da-f:.]*:[\da-f:.]*|[\w.-]+)$/i.test(host)) throw new Error('not the name of a host: ' + host);
+  const read = new URL(`https://${host.includes(':') ? `[${host}]` : host}`).hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const [, high, low] = /^::ffff:([\da-f]+):([\da-f]+)$/.exec(read) ?? [];
+  return high ? [high, low].flatMap(part => [parseInt(part, 16) >> 8, parseInt(part, 16) & 255]).join('.') : read;
 }
 
 /** The body whose chunks `bytes` holds, or null while some are to come. */
