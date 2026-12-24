@@ -5,6 +5,7 @@
 --- it.
 
 local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
 local Sqlite = require("cosmic.sqlite")
 local analysis_schema = require("internal.build.analysis_schema")
 local closure_store = require("internal.build.closure_store")
@@ -581,6 +582,22 @@ local function test_a_basis_is_kept_beside_a_projection_that_is_old_enough(tmp: 
   assert(old_token.modules["greet"] == changed.modules["greet"],
     "a basis kept of the file before an edit in place answered after it, once the file was old")
   assert(old_token.modules["greet"] ~= fresh.modules["greet"], "the edit is not in the kept basis")
+end
+
+--- A projection dated centuries from now gives its basis, as any other does.
+local function test_a_projection_dated_centuries_from_now_gives_its_basis(tmp: string)
+  local root = tmp .. "/a"
+  local whole = tmp .. "/whole.db"
+  assert(Fs.mkdirs(root))
+  assert(work.close(build_and_write(root, "world", whole)))
+  local unsigned = assert(Sqlite.open(whole, { writable = true }))
+  assert(unsigned:exec("DELETE FROM meta WHERE key = 'projected'"))
+  assert(unsigned:close())
+  assert(Fs.set_mtime(whole, 10413792000, 0))
+  if assert(Fs.stat(whole)).mtime ~= 10413792000 then
+    Test.skip("this file system holds no date past 2262")
+  end
+  assert(assert(closure_store.basis(whole)).modules["greet"] ~= nil)
 end
 
 --- The first module the reader map names as a reader of `image_hash`.

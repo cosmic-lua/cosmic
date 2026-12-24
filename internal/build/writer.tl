@@ -92,7 +92,7 @@ local function projected_signature(path: string, key?: string): string
 end
 
 --- What names the core whose `deflate` made a row of `deflated`: its image
---- ([`internal.build.identity`]'s `image_hash`), which holds the zlib it links, so a
+--- ([`internal.build.identity`]'s `image_hash`), which holds its compressor, so a
 --- core whose compressor moved never serves another's bytes.
 local deflating_core <const> =
   "coalesce((SELECT lower(hex(value)) FROM meta WHERE key = 'image_hash'), '')"

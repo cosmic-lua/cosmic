@@ -368,7 +368,7 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- code identity (`links_image`), so no projection is reused and no link stays resolved across it; an edit to any other
 --- core C file does not.
 local projection_core <const> = "path IN (" ..
-  "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/hash.c', 'core/hash.h', " ..
+  "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/deflate.c', 'core/deflate.h', 'core/hash.c', 'core/hash.h', " ..
   "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/regex_unicode.c', " ..
   "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/meta.h', 'core/text.h', " ..
   "'core/words.h', 'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
@@ -382,7 +382,7 @@ local projection_core <const> = "path IN (" ..
 local links_image <const> = "links_image"
 
 --- The rest of what the image hash holds beside the seed: how the core is built (build.zig, the zig pin) and laid out,
---- and the vendored trees' pins and patches -- the SQLite, zlib and zstd whose bytes a projection holds.
+--- and the vendored trees' pins and patches -- the SQLite and zstd whose bytes a projection holds.
 local image_rest <const> = "path IN ('build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', " ..
   "'build.zig.zon', 'bin/zig', 'bin/zig.pin', 'internal/build/artifact.tl', 'internal/build/launcher.tl', " ..
   "'internal/build/patch.tl', 'internal/build/tree.tl', 'internal/build/seed.txt') OR " ..

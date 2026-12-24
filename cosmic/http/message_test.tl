@@ -896,6 +896,22 @@ local function bench_format_a_response_of_64_kib(b: Bench.B)
   end
 end
 
+--- A request as a browser sends it read, given whole: 14 headers, a long cookie among them.
+local function bench_read_a_request_of_a_browser(b: Bench.B)
+  local text = table.concat({ "GET /inbox?page=2 HTTP/1.1", "Host: mail.example.com", "Connection: keep-alive",
+    "sec-ch-ua: \"Chromium\";v=\"130\", \"Not?A_Brand\";v=\"99\"", "sec-ch-ua-mobile: ?0",
+    "sec-ch-ua-platform: \"macOS\"", "Upgrade-Insecure-Requests: 1",
+    "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36",
+    "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Sec-Fetch-Site: same-origin", "Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: document",
+    "Accept-Encoding: gzip, deflate, br, zstd", "Accept-Language: en-US,en;q=0.9",
+    "Cookie: session=" .. ("0123456789abcdef"):rep(32), "", "" }, "\r\n")
+  for _ = 1, b.n do
+    local read = Message.request_reader():feed(text)
+    assert(read.request ~= nil, read.reason)
+  end
+end
+
 --- A response of 64 KiB in chunks of `size` bytes read, given whole.
 local function read_chunks(b: Bench.B, size: integer)
   local chunk = ("%x\r\n"):format(size) .. ("x"):rep(size) .. "\r\n"

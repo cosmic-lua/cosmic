@@ -19,6 +19,7 @@ local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
 local chunks_raw = require("internal.cosmic.chunks")
+local fields_raw = require("internal.cosmic.fields")
 local text_raw = require("internal.cosmic.text")
 
 local record wire
@@ -1439,10 +1440,10 @@ local class StepParser is wire.Parser
     while pos <= size do
       local phase = self.phase
       if phase == "headers" and #self.pieces == 0 then
-        -- Header lines whole in this chunk, as most are, read in C up to
+        -- Header lines whole in this chunk, as most are, read in the core up to
         -- the first it would not take as it is: the blank line, a name
         -- repeated, or one the lines below refuse.
-        local after, taken, bytes = text_raw.http_fields(chunk, pos, self.g.line_bytes,
+        local after, taken, bytes = fields_raw.read(chunk, pos, self.g.line_bytes,
           self.g.head_bytes - self.used, self.g.max_headers - self.count, self.headers)
         if taken > 0 then
           pos, self.count, self.used = after, self.count + taken, self.used + bytes

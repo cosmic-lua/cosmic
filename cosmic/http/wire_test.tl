@@ -4,6 +4,7 @@
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local wire = require("cosmic.http.wire")
+local raw_fields = require("internal.cosmic.fields")
 local type Failure = require("cosmic.failure")
 local Failures = require("cosmic.failure")
 
@@ -745,6 +746,56 @@ local function test_a_line_or_a_count_of_headers_past_its_limit_is_431()
   assert(long_size == "over", long_size)
   local _, long_trailer = body_of(chunked .. "0\r\nT: " .. string.rep("v", 40) .. "\r\n\r\n", limits)
   assert(long_trailer == "over", long_trailer)
+end
+
+--- What reading `text` answers: its headers, in name order, or the status and reason of the refusal. A head given whole
+--- has its plain lines read in the core, and one given a byte at a time has none.
+local function headers_of(text: string, bytewise: boolean): string
+  local p = request_parser()
+  local step = if bytewise then 1 else #text end
+  for at = 1, #text, step do
+    local event = p:feed(text:sub(at, at + step - 1), 1)
+    if event.step == "refused" then return ("%d %s"):format(event.code, event.reason) end
+    if event.step == "head" then
+      local out: mut {string} = {}
+      for name, value in pairs(assert(p:message()).headers) do
+        out[#out + 1] = ("%q=%q"):format(name, value)
+      end
+      table.sort(out)
+      return table.concat(out, " ")
+    end
+  end
+  return "more"
+end
+
+--- Each byte in a name, at either end of a value, inside one and in the line's end reads the same in the core as in Teal.
+local function test_each_byte_of_a_header_line_reads_the_same_in_the_core()
+  for byte = 0, 255 do
+    local c = string.char(byte)
+    for _, line in ipairs({ "x" .. c .. ": v\r\n", c .. "x: v\r\n", "x" .. c .. "v\r\n", "x:" .. c .. "v\r\n",
+        "x: v" .. c .. "w\r\n", "x: v" .. c .. "\r\n", "x: v" .. c .. "\n", "x: v\r" .. c }) do
+      local text = "GET / HTTP/1.1\r\nHost: h\r\n" .. line .. "\r\n"
+      local whole, single = headers_of(text, false), headers_of(text, true)
+      assert(whole == single, ("%q: %s in the core, %s in Teal"):format(line, whole, single))
+    end
+  end
+end
+
+--- The core takes each plain line itself, a name of 256 bytes among them, and stops at the first that is not plain.
+local function test_the_core_takes_plain_header_lines()
+  local lines = "A: 1\r\nb-C:\t2 3 \r\n"
+  local headers: mut {string:string} = {}
+  local at, taken, bytes = raw_fields.read("x" .. lines .. "\r\n", 2, 100, 100, 100, headers)
+  assert(at == #lines + 2 and taken == 2 and bytes == #lines, ("%d %d %d"):format(at, taken, bytes))
+  assert(headers["a"] == "1" and headers["b-c"] == "2 3", headers["b-c"])
+  for size = 255, 257 do
+    local name = ("n"):rep(size)
+    local text = name .. ": v\r\n"
+    local _, count = raw_fields.read(text, 1, 1000, 1000, 100, {})
+    assert(count == (if size <= 256 then 1 else 0 end), tostring(size))
+    -- Teal reads the name the core leaves.
+    assert(assert(read("GET / HTTP/1.1\r\nHost: h\r\n" .. text .. "\r\n")).headers[name] == "v", tostring(size))
+  end
 end
 
 --- A CRLF split across two reads ends a line; an LF alone, split from
