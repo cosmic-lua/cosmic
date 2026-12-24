@@ -23,7 +23,7 @@ function importer_fixture.compile_fixture(root: string): importer.Result?, strin
   local result, compile_trouble = importer.compile(handle,
     "declaration-cache-test")
   local _, _ = work.close(handle)
-  -- The new checker goes on past a module it refuses and says so in `refused`: that is no compile, as the tests ask.
+  -- The checker goes on past a module it refuses and says so in `refused`: that is no compile, as the tests ask.
   if result ~= nil and #result.refused > 0 then
     return nil, table.concat(result.refused, "\n")
   end

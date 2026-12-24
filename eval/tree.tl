@@ -4,7 +4,7 @@
 ---
 ---     eval/tree --arm NAME=COMMIT [--arm NAME=COMMIT ...] --out DIR [--prepare]
 ---         [--runner [NAME=]agent|claude] [--model [NAME=]M] [--effort [NAME=]LEVEL] [--provider anthropic|openrouter] [--tasks T,...|all]
----         [--reps N] [--jobs N] [--timeout S] [--run-usd N] [--round-usd N]
+---         [--reps N] [--part K/N] [--jobs N] [--timeout S] [--run-usd N] [--round-usd N]
 ---
 --- A task ([`tree_tasks.tl`]) is a landed fix, undone in each arm's own commit: the run gets the tree without it and
 --- without its tests, and is graded by those tests. An arm does not start from the fix's parent, since a tool rebuilds
@@ -19,6 +19,9 @@
 --- for each run at the same path, as a build directory is named by its tree's path and zig's caches hold paths. A task
 --- always has the same slot, and <out>/trees/<commit>/<task> keeps its tree and its built tool, as each run starts. The
 --- checkout is a repository of one commit with no remote, so its history does not tell the fix. The arms run in turn within a rep, `--jobs` runs at once.
+---
+--- `--part` K/N makes every Nth rep alone, from the Kth on, under the number that it has in the whole round. N rounds, one
+--- for each K, make what one round without it does, on as many machines. Each has its own `--round-usd`.
 ---
 --- `--runner` says who works: `agent`, the arm's own `cosmic agent`, or `claude`, the host's Claude Code with the
 --- checkout's instructions and its usual tools ([`claude.tl`]). The tasks and the grades are the same.
@@ -61,6 +64,9 @@ local record Tree
     out: string
     tasks: {TreeTasks.Task}
     reps: integer
+    --- The reps this round makes (`--part`): every `parts`th, from `part` on.
+    part: integer
+    parts: integer
     jobs: integer
     timeout: integer
     --- Whether the agent asks OpenRouter (`--provider openrouter`), and not the Claude API.
@@ -100,6 +106,7 @@ local SPEC <const>: {string: Flags.Option} = {
   ["--provider"] = { value = "anthropic|openrouter", default = "anthropic" },
   ["--tasks"] = { value = "T,...|all", default = "all" },
   ["--reps"] = { value = "N", integer = { min = 1 }, default = "3" },
+  ["--part"] = { value = "K/N", default = "1/1" },
   ["--jobs"] = { value = "N", integer = { min = 1 }, default = "2" },
   ["--timeout"] = { value = "S", integer = { min = 1 }, default = "1800" },
   ["--run-usd"] = { value = "N", default = "1" },
@@ -108,7 +115,7 @@ local SPEC <const>: {string: Flags.Option} = {
 
 local USAGE <const> = "usage: eval/tree --arm NAME=COMMIT [--arm NAME=COMMIT ...] --out DIR [--prepare] " ..
   "[--runner [NAME=]agent|claude] [--model [NAME=]M] [--effort [NAME=]LEVEL] [--provider anthropic|openrouter] [--tasks T,...|all] [--reps N] " ..
-  "[--jobs N] [--timeout S] [--run-usd N] --round-usd N"
+  "[--part K/N] [--jobs N] [--timeout S] [--run-usd N] --round-usd N"
 
 --- The value `option` has for each arm: that of NAME=VALUE for the arm it names, a bare VALUE for every other.
 local function by_arm(values: {string}, arms: {string: boolean}, option: string): ({string: string}, string?) | (nil, string)
@@ -174,6 +181,15 @@ function Tree.parse(argv: {string}): (Tree.Options) | (nil, string)
   wanted["all"] = nil
   local unknown = next(wanted)
   if unknown ~= nil then return nil, "no task " .. unknown end
+  local reps = got.integers["--reps"]!
+  local k, n = got.values["--part"]!:match("^(%d+)/(%d+)$")
+  local part, parts = math.tointeger(tonumber(k or "")), math.tointeger(tonumber(n or ""))
+  if part == nil or parts == nil or part < 1 or part > parts then
+    return nil, "--part takes K/N, the Kth of N parts, such as 2/5: " .. got.values["--part"]!
+  end
+  if part > reps then
+    return nil, "--part " .. got.values["--part"]! .. " holds none of " .. tostring(reps) .. " reps"
+  end
   local provider = got.values["--provider"]!
   if provider ~= "anthropic" and provider ~= "openrouter" then
     return nil, "--provider takes anthropic or openrouter: " .. provider
@@ -187,7 +203,7 @@ function Tree.parse(argv: {string}): (Tree.Options) | (nil, string)
   if not prepare and round_usd < run_usd then
     return nil, "a round spends money: give --round-usd, the most it may spend, no less than --run-usd; or --prepare"
   end
-  return { arms = arms, out = out, tasks = tasks, reps = got.integers["--reps"]!, jobs = got.integers["--jobs"]!,
+  return { arms = arms, out = out, tasks = tasks, reps = reps, part = part, parts = parts, jobs = got.integers["--jobs"]!,
     timeout = got.integers["--timeout"]!, openrouter = provider == "openrouter", run_usd = run_usd, round_usd = round_usd, prepare = prepare }
 end
 
@@ -231,12 +247,24 @@ function Tree.environment(host: {string: string}, home: string, provider?: strin
   return env
 end
 
+--- The environment of a build or a proof before the runs: [`Tree.environment`]'s, with the compiles that the host's
+--- checkouts share, so that a tree near the host's own compiles little. A run gets no such store, as it holds the modules
+--- of the fixed tree.
+function Tree.preparing(host: {string: string}, home: string): {string: string}
+  local env: mut {string: string} = {}
+  for name, value in pairs(Tree.environment(host, home)) do
+    env[name] = value
+  end
+  env["COSMIC_BUILD_CACHE"] = host["COSMIC_BUILD_CACHE"] or ((host["HOME"] or "/") .. "/.cache/cosmic/build/cache.db")
+  return env
+end
+
 --- The jobs of a round in order: every arm of a task before the next task, and every task before the next rep, so what
 --- changes with the hour falls on each arm alike. The arms take turns to go first, as the second may read a prompt cache
 --- that the first paid to write. `skip` says which are not to be made.
 function Tree.jobs(options: Tree.Options, skip: function(Tree.Job): boolean): {Tree.Job}
   local jobs: mut {Tree.Job} = {}
-  for rep = 1, options.reps do
+  for rep = options.part, options.reps, options.parts do
     for at, task in ipairs(options.tasks) do
       for i = 1, #options.arms do
         local arm = options.arms[(i + at + rep - 3) % #options.arms + 1]!
@@ -341,8 +369,8 @@ local function user_home(slot: string): string
 end
 
 --- Runs the change's tests on the checkout in `slot`: they pass where the exit status is 0.
-local function graded(world: Tree.World, slot: string, dir: string, tests: {string}): Agent.Output
-  return world.run(shell(GRADE, { slot, dir }, tests), slot, Tree.environment(world.env, user_home(slot)), BUILD_SECONDS)
+local function graded(world: Tree.World, slot: string, dir: string, tests: {string}, env: {string: string}): Agent.Output
+  return world.run(shell(GRADE, { slot, dir }, tests), slot, env, BUILD_SECONDS)
 end
 
 --- Removes the checkout and the homes of the last run in `slot`: about 2 GB.
@@ -360,7 +388,7 @@ function Tree.prepare(world: Tree.World, root: string, slot: string, dir: string
   if said_ready == slot .. "\n" then return true end
   assert(Fs.mkdirs(slot))
   local diff = root .. "/eval/testdata/files/" .. task.name .. "/change.diff"
-  local env = Tree.environment(world.env, user_home(slot))
+  local env = Tree.preparing(world.env, user_home(slot))
   local laid = world.run(shell(LAY, { slot, dir, commit, diff, root }, tests), root, env, 300)
   if laid.code ~= 0 then return nil, "its change does not undo: " .. said(laid) end
   local built = world.run(shell(BUILD, { slot, dir, (world.env["HOME"] or "/") .. "/.cache/cosmic" }), root, env, BUILD_SECONDS)
@@ -372,7 +400,7 @@ function Tree.prepare(world: Tree.World, root: string, slot: string, dir: string
       local put = world.run({ "git", "apply", "--exclude=*_test.tl", diff }, slot .. "/work", env, 60)
       if put.code ~= 0 then return nil, "its change does not apply: " .. said(put) end
     end
-    local ran = graded(world, slot, dir, tests)
+    local ran = graded(world, slot, dir, tests, env)
     if (ran.code == 0) ~= fixed then
       return nil, (if fixed then "its tests fail with the change: " else "its tests pass without the change: " end) .. said(ran)
     end
@@ -429,7 +457,7 @@ function Tree.solve(world: Tree.World, options: Tree.Options, job: Tree.Job, slo
   if spent == nil or spent.requests == 0 or spent.output == 0 then
     why = Agent.first_line(if asked.stderr ~= "" then asked.stderr else asked.stdout end) or "no output"
   else
-    local ran = graded(world, slot, dir, tests)
+    local ran = graded(world, slot, dir, tests, Tree.environment(world.env, user_home(slot)))
     assert(Fs.write(kept .. "/grade.txt", ran.stdout .. ran.stderr))
     grade = if ran.code == 0 then "pass" else "fail" end
     if spent.printed[Printed.PINNED] ~= nil then
@@ -566,7 +594,7 @@ function Tree.main(argv: {string}, given?: Tree.World): integer
   local unfit: mut {string: string} = {}
   local lay: mut {Tree.Job} = {}
   local seen: mut {string: boolean} = {}
-  for _, job in ipairs(Tree.jobs({ ...options, reps = 1 }, function(_: Tree.Job): boolean
+  for _, job in ipairs(Tree.jobs({ ...options, reps = 1, part = 1 }, function(_: Tree.Job): boolean
     return false
   end)) do
     if seen[place(job)] ~= true then
@@ -599,8 +627,8 @@ function Tree.main(argv: {string}, given?: Tree.World): integer
     models[#models + 1] = arm.name .. "=" .. arm.model .. (if arm.claude then " (Claude Code)" else "" end)
   end
   local model = table.concat(models, " ")
-  local fixture = string.format("the arm's tree, by %s, at most $%s and %d s a run", if options.openrouter then "OpenRouter"
-    else "the Claude API" end, tostring(options.run_usd), options.timeout)
+  local fixture = string.format("the arm's tree, by %s, at most $%s and %d s a run, part %d of %d of the reps", if options.openrouter then "OpenRouter"
+    else "the Claude API" end, tostring(options.run_usd), options.timeout, options.part, options.parts)
   local began, began_why = Runs.begin(db, { id = round, model = model, reps = options.reps, fixture = fixture }, noted)
   if began == nil then
     world.say(began_why)
@@ -673,7 +701,7 @@ function Tree.main(argv: {string}, given?: Tree.World): integer
   for _, task in ipairs(options.tasks) do
     tasks[#tasks + 1] = { name = task.name, prompt = TreeTasks.prompt(task), truth = "", check = "" }
   end
-  assert(Fs.write(options.out .. "/report.md", Agent.report({ tools = tools, fixture = "cosmic's own tree at each arm's commit",
+  assert(Fs.write(options.out .. "/report.md", Agent.report({ tools = tools, fixture = string.format("cosmic's own tree at each arm's commit, part %d of %d of the reps", options.part, options.parts),
     out = options.out, tasks = tasks, reps = options.reps, model = model, timeout = options.timeout }, results) .. "\n"))
   print(options.out .. "/report.md")
   if not whole then return 3 end

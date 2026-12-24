@@ -16,6 +16,7 @@ local ValueLists = require("lang.check.values")
 local TableLiterals = require("lang.check.table_literals")
 local Tests = require("lang.check.tests")
 local Functions = require("lang.check.functions")
+local Returned = require("lang.check.returned")
 local Places = require("lang.check.places")
 local GenericCalls = require("lang.check.generic_calls")
 local Operands = require("lang.check.operands")
@@ -50,7 +51,7 @@ local function_body = Functions.function_body
 local function_type = Functions.function_type
 local holds_boolean = Refusals.holds_boolean
 local members_index = Lookup.members_index
-local names_invalid = Refusals.names_invalid
+local names_invalid = Context.names_invalid
 local overload_line = GenericCalls.overload_line
 local put_in = Lookup.put_in
 local refused = Refusals.refused
@@ -382,8 +383,9 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
       end
     end
     if missing ~= nil and later_omittable and missing.type.tag == "union" and missing.type.nilable then
-      declare = "declare parameter " .. tostring(n + 1) .. " `name?: " .. show(ctx, ctx.store:non_nil(missing.type)) ..
-        "`: `name: " .. show(ctx, missing.type) .. "` takes nil but must be passed"
+      declare = "write the `?` of parameter " .. tostring(n + 1) .. " after its name (`?: " ..
+        show(ctx, ctx.store:non_nil(missing.type)) .. "`), not after its type (`: " .. show(ctx, missing.type) ..
+        "`), which takes nil but must be passed"
     end
     report(ctx, "arity", node, callee .. " takes " .. (if required < np then tostring(required) .. " to " .. plural(np, "argument") else
       plural(required, "argument") end) .. ", but " .. tostring(n) .. " " .. (if n == 1 then "is" else "are" end) .. " given",
@@ -764,6 +766,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
       end
     end
   end
+  if Returned.unlisted(ctx, node, f) then return unknown_lists(ctx) end
   return opened or f.rets
 end
 
@@ -907,7 +910,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         local sub = Generics.new(store, given_fn, Calls.hooks(ctx))
         for k, p in ipairs(given_fn.params) do
           local passed = seen.params[k]
-          if passed ~= nil and not Calls.mentions_invalid(passed.type) then
+          if passed ~= nil and not names_invalid(passed.type) then
             Generics.match(sub, p.type, passed.type, "into", k)
           end
         end
@@ -1208,14 +1211,6 @@ function Calls.holes(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, solved: In
       "a type parameter in each (`{T} | {U}`) says no more of an argument than that it is one of them",
     "give the parameter one shape, or one type parameter for the whole union (`x: T`)",
     { Types.display(c, ctx.binders, ctx.fn_names) })
-end
-
-function Calls.mentions_invalid(t: Type): boolean
-  if t.tag == "invalid" then return true end
-  for _, part in ipairs(Types.parts(t)) do
-    if Calls.mentions_invalid(part) then return true end
-  end
-  return false
 end
 
 --- The first value the function `c` returns, which is the value of a call of it: that of its one list, or of the one list

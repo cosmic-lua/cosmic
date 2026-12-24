@@ -1,4 +1,4 @@
---- `cosmic compile` (cmd/cosmic/compile.tl, internal/build/compile_grammar.tl): files in the new checker's
+--- `cosmic compile` (cmd/cosmic/compile.tl, internal/build/compile_grammar.tl): files in the checker's
 --- grammar are lexed, parsed, scoped, lowered, checked and written as Lua, and the Lua is written despite type
 --- errors, as for Teal. The grammar is named, never guessed.
 

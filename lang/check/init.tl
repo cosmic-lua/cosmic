@@ -1,4 +1,4 @@
---- The new checker's expressions and flow: every
+--- The checker's expressions and flow: every
 --- expression and statement of a module's bodies typed against the declarations [`lang.declarations`] lowered,
 --- by the relation of [`lang.relation`], under the facts [`lang.flow`] holds.
 ---
@@ -120,6 +120,7 @@ local Places = require("lang.check.places")
 local Writes = require("lang.check.writes")
 local Tests = require("lang.check.tests")
 local Functions = require("lang.check.functions")
+local Returned = require("lang.check.returned")
 local GenericCalls = require("lang.check.generic_calls")
 local Operands = require("lang.check.operands")
 local Calls = require("lang.check.calls")
@@ -129,9 +130,6 @@ local type Instance = Calls.Instance
 local PLACE_KINDS = Places.PLACE_KINDS
 local type Pending = Writes.Pending
 local type Prepared = Calls.Prepared
-local UNDECLARED_CALL_FIX = Operands.UNDECLARED_CALL_FIX
-local UNDECLARED_RETURN_FIX = Operands.UNDECLARED_RETURN_FIX
-local lists_text = Functions.lists_text
 local type Values = ValueLists.Values
 local assign_fix = Functions.assign_fix
 local boolean_literal = ValueLists.boolean_literal
@@ -160,7 +158,6 @@ local plural = Calls.plural
 local put_in = Lookup.put_in
 local read_out = Operands.read_out
 local readable = TableLiterals.readable
-local returns_call = Operands.returns_call
 local static_words = Fields.static_words
 local string_literal = Names.string_literal
 local subsume = Places.subsume
@@ -2015,63 +2012,6 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
   end
 end
 
---- Whether `list` fits the return list `alt`: the same number of values, or more with a tail, each below its item.
-local function list_fits(ctx: Ctx, types: {Type}, tail: Type?, alt: Alt): boolean
-  local n, m = #types, #alt.items
-  if tail == nil then
-    if n < m or (n > m and alt.tail == nil) then
-      return false
-    end
-  elseif n > m and alt.tail == nil then
-    return false
-  end
-  for i, t in ipairs(types) do
-    local want = alt.items[i] or alt.tail
-    if want == nil or not below(ctx, t, want) then
-      return false
-    end
-  end
-  if tail ~= nil then
-    local rest = ctx.store:optional(tail)
-    for i = n + 1, m do
-      if not below(ctx, rest, alt.items[i]) then -- checked: index_may_be_nil
-        return false
-      end
-    end
-    local at = alt.tail
-    if at ~= nil and not below(ctx, tail, at) then
-      return false
-    end
-  end
-  return true
-end
-
---- Reports that `s` returns a value from a function that returns nothing, with the return list that takes its values
---- `vals`, `lists` where they are one of several lists.
-local function report_returned(ctx: Ctx, s: Ast.Return, vals: Values, lists: {Alt})
-  local frame = ctx.frames[#ctx.frames]!
-  local fix = "remove the value"
-  if not frame.declared then
-    frame.unsure = true
-    local known = true
-    for _, list in ipairs(lists) do
-      for _, item in ipairs(list.items) do
-        known = known and item.tag ~= "invalid" and item.tag ~= "never"
-      end
-    end
-    local text = if #lists == 1 and #lists[1]!.items == 1 and lists[1]!.tail == nil then show(ctx, lists[1]!.items[1]!) else
-      lists_text(ctx, lists) end
-    -- A module or a declaration used as a value has no type to write.
-    fix = if known and text:find("(declaration)", 1, true) == nil then "declare the return list after the parameters: `): " .. text .. "`, as in `function(): " .. text ..
-        " return ... end`" else UNDECLARED_RETURN_FIX end
-    if returns_call(s) then
-      fix = fix .. UNDECLARED_CALL_FIX
-    end
-  end
-  local count = if #lists > 1 then "one of " .. tostring(#lists) .. " lists of values" else plural(#vals.types, "value") end
-  report(ctx, "return_unexpected", s, "this function returns nothing, and this returns " .. count, fix)
-end
-
 --- Lists the values of the `return` `s` a checked run checks ([`Check.Boundary`]), each against `wants`, what its position
 --- wants of the lists the function `owner` answers: the values written before a last call or `...`, which may give
 --- several, and not a literal.
@@ -2178,30 +2118,33 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   end
   local last = s.values[n]
   local several = vals.lists
-  if several ~= nil then
-    if not frame.declared and #alts == 1 and #alts[1]!.items == 0 and alts[1]!.tail == nil then
-      local lists: mut {Alt} = {}
-      for _, got in ipairs(several) do
-        local items: mut {Type} = { table.unpack(vals.types) }
-        for _, item in ipairs(got.items) do
-          items[#items + 1] = item
-        end
-        lists[#lists + 1] = { items = items, tail = got.tail }
-      end
-      report_returned(ctx, s, vals, lists)
-      return
-    end
+  local given: mut {Alt} = {}
+  if several == nil then
+    given[1] = { items = { table.unpack(vals.types) }, tail = vals.tail }
+  else
     for _, got in ipairs(several) do
       -- The values before the last one stand ahead of each of its lists.
-      local items: mut {Type} = {}
-      for _, list in ipairs({ vals.types, got.items }) do
-        for _, item in ipairs(list) do
-          items[#items + 1] = item
-        end
+      local items: mut {Type} = { table.unpack(vals.types) }
+      for _, item in ipairs(got.items) do
+        items[#items + 1] = item
       end
+      given[#given + 1] = { items = items, tail = got.tail }
+    end
+  end
+  Returned.note(ctx, s, given)
+  local first_list = alts[1]
+  if not frame.declared and #alts == 1 and first_list ~= nil and #first_list.items == 0 and first_list.tail == nil then
+    if n > 0 and (several ~= nil or #vals.types > 0 or vals.tail ~= nil) then
+      -- Told at the function's end ([`Returned.report`]), once for all its `return`s.
+      frame.unsure = true
+    end
+    return
+  end
+  if several ~= nil then
+    for _, got in ipairs(given) do
       local fits = false
       for _, alt in ipairs(alts) do
-        fits = fits or list_fits(ctx, items, got.tail, alt)
+        fits = fits or Returned.fits(ctx, got.items, got.tail, alt)
       end
       if not fits then
         report(ctx, "not_assignable", last, subject(ctx, last) .. " answers a list of values this function does not", -- checked: nil_not_allowed*2
@@ -2215,7 +2158,8 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     local alt = alts[1]
     if #alt.items == 0 and alt.tail == nil then
       if #vals.types > 0 or vals.tail ~= nil then
-        report_returned(ctx, s, vals, { { items = vals.types, tail = vals.tail } })
+        report(ctx, "return_unexpected", s, "this function returns nothing, and this returns " .. plural(#vals.types, "value"),
+          "remove the value")
       end
       return
     end
@@ -2227,10 +2171,12 @@ local function check_return(ctx: Ctx, s: Ast.Return)
         cut = "; " .. subject(ctx, last) .. " is the last value and answers " .. tostring(count - n + 1) ..
           " values: write `(" .. text_of(ctx, last) .. ")` to return its first value alone"
       end
-      report(ctx, "return_arity", s, "this returns " .. plural(count, "value") .. ", where the function answers " ..
-          plural(#alt.items, "value") .. (if alt.tail ~= nil then " or more" else "" end),
-        "return " .. plural(#alt.items, "value") .. (if alt.tail ~= nil then " or more" else "" end) ..
-          ", or change the declared return list" .. cut)
+      local wanted = plural(#alt.items, "value") .. (if alt.tail ~= nil then " or more" else "" end)
+      -- Told at the function's end ([`Returned.report`]), with the list that its `return`s would fit.
+      if ctx.quiet == 0 then
+        local msg = "this returns " .. plural(count, "value") .. ", where the function answers " .. wanted
+        frame.miscounted[#frame.miscounted + 1] = { at = s, msg = msg, fix = "return " .. wanted, cut = cut }
+      end
       return
     end
     for i, t in ipairs(vals.types) do
@@ -2280,7 +2226,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     return
   end
   for _, alt in ipairs(alts) do
-    if list_fits(ctx, vals.types, vals.tail, alt) then
+    if Returned.fits(ctx, vals.types, vals.tail, alt) then
       return
     end
   end
@@ -2288,8 +2234,28 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   for _, t in ipairs(vals.types) do
     shown[#shown + 1] = show(ctx, t)
   end
+  -- `return v, nil` where a list is `(T)` alone: the values before the last nils, where they fit a list, are what to return.
+  local kept = n
+  while kept > 1 and peel(s.values[kept]!).kind == "Nil" do
+    kept = kept - 1
+  end
+  local words: mut {string} = {}
+  local types: mut {Type} = {}
+  for i, e in ipairs(s.values) do
+    local t = vals.types[i]
+    if i <= kept and t ~= nil then
+      words[#words + 1], types[#types + 1] = text_of(ctx, e), t
+    end
+  end
+  local short = ""
+  for _, alt in ipairs(alts) do
+    if kept < n and #alt.items == kept and Returned.fits(ctx, types, nil, alt) then
+      short = "write `return " .. table.concat(words, ", ") .. "`, with no nil after it, or "
+      break
+    end
+  end
   report(ctx, "return_arity", s, "no list this function answers takes (" .. table.concat(shown, ", ") .. ")",
-    "return the values of one of the lists the function declares")
+    short .. "return the values of one of the lists the function declares, `" .. Returned.lists_text(ctx, alts) .. "`")
 end
 
 --- A `return`: checked against the list the function declares, and the end of the path. A function that declares a
@@ -2536,7 +2502,7 @@ local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, 
   for place, role in ipairs({ "state", "first control value" }) do
     local param = iterator.params[place]
     local wanted = if param ~= nil then param.type else iterator.rest end
-    if wanted == nil or wanted.tag == "any" or Refusals.names_invalid(wanted) then
+    if wanted == nil or wanted.tag == "any" or Context.names_invalid(wanted) then
       continue
     end
     local named = given[place + 1]
@@ -3287,6 +3253,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   end
   ctx.frames[1] = {
     alts = {}, rest = store.string, chunk = true, declared = false, owner = "", narrows = nil, narrowed_id = 0, narrowed_name = "", unsure = false,
+    returned = {}, miscounted = {},
     narrowed_type = nil,
   }
   block(ctx, input.chunk.body)

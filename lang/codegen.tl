@@ -1,4 +1,4 @@
---- The code generator of the new checker's grammar:
+--- The code generator of the checker's grammar:
 --- the syntax tree [`lang.parser`] builds, written as Lua.
 ---
 --- A statement on source line N lands on line N, types are erased, and every construct is written in one layout: the
@@ -229,7 +229,7 @@ end
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 
 local G: State = {
-  tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
+  tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {}, unlisted = {}, unlisted_members = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, schemas = {},
   truthy = Truthy.never_false, guarded = nil, classes = {}, types = {}, wraps = {}, tags = {}, served = false,
   checks = {}, returns = {}, fields = {}, spreads = {}, receivers = {},
