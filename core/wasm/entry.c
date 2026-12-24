@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "lauxlib.h"
 #include "sqlite3.h"
@@ -37,7 +38,7 @@ volatile struct cosmic_wasm_carried cosmic_wasm_program;
 
 static int complain (const char *what, const char *path) {
   if (path == NULL) fprintf(stderr, "cosmic: %s\n", what);
-  else fprintf(stderr, "cosmic: --database %s: %s\n", path, what);
+  else fprintf(stderr, "cosmic: %s: %s\n", path, what);
   return 2;
 }
 
@@ -159,6 +160,9 @@ int main (int argc, char **argv) {
     argc -= 2;
     argv += 2;
   }
+  /* A host has no working directory to hand over but by name. */
+  const char *here = getenv("PWD");
+  if (here != NULL && chdir(here) != 0) return complain("cannot work in the directory PWD names", here);
   sqlite3_initialize();
   running.L = cosmic_surface_open(argc > 0 ? argv[0] : "cosmic");
   running.db = running.L == NULL ? NULL : open_program(&program);

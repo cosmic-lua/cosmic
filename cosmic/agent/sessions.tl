@@ -74,6 +74,7 @@
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 local Failure = require("cosmic.failure")
 
 local record Sessions
@@ -355,7 +356,8 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   if file then
     local held, held_why = Fs.chmod(path, 0x180)
-    if not held then return refused(held_why) end
+    -- A page's files have no owner and no mode: they are the page's alone.
+    if not held and held_why.errno ~= sys.ENOSYS then return refused(held_why) end
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
