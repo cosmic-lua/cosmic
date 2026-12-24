@@ -1005,7 +1005,7 @@ local class Link is h2_connection.Role<Exchange>
     self:fail(Failure.coded("h2: " .. words .. " (" .. error_name(code) .. ")", code))
   end
 
-  --- Every stream is gone, and the writer finishes.
+  --- Ends the connection: every stream gone, the writer finishing.
   function fail(self, why: Failure)
     if self.core.failed ~= nil then return end
     self.core.failed = why
