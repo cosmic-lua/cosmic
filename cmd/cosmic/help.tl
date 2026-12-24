@@ -3,8 +3,12 @@
 --- requires it only where a line asks for help, or a mistyped verb is told what was meant, so `-e` and `--version`
 --- load none of it.
 
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local reflow = require("cmd.cosmic.reflow")
 local logger = require("internal.build.logger")
+local sys = require("cosmic.sys")
 local type Doc = require("cosmic.doc")
 local type flags = require("cosmic.flags")
 local type help_source = require("internal.build.help_source")
@@ -53,6 +57,57 @@ local page_width <const> = 80
 --- each verb's own text, laid out again ([`cmd.cosmic.reflow`]).
 local help_width <const> = 70
 
+--- The columns that the reader has, at most [`page_width`], for help to keep within: what `COLUMNS` says, which goes
+--- before the terminal's own word as POSIX has it, else the terminal's width, else [`page_width`]. A width too small
+--- to set text in counts as 20.
+local function reader_width(): integer
+  local width = math.tointeger(tonumber(Env.get("COLUMNS") or ""))
+  if width == nil and Proc.tty(Fs.stdout.fd) then
+    local size, _ = sys.winsize(Fs.stdout.fd)
+    if size ~= nil then width = size.columns end
+  end
+  if width == nil or width < 1 then return page_width end
+  return math.max(20, math.min(width, page_width))
+end
+
+--- `text`, written by hand for [`page_width`], for a reader with `width` columns: as it is where they are as many.
+--- Else its prose is wrapped again, and so is each entry of a list ("  word  what it does", then lines indented deeper):
+--- what it does stands beside a short word, and below a longer one.
+local function fitted(text: string, width: integer): string
+  if width >= page_width then return text end
+  local lines: mut {string} = {}
+  local entry, does = "", ""
+  local function flush()
+    if entry == "" then return end
+    if does ~= "" then
+      local short = #entry <= 4
+      local indent = string.rep(" ", if short then #entry + 2 else 4 end)
+      local set = reflow.wrapped(does, width - #indent):gsub("\n", "\n" .. indent)
+      entry = entry .. (if short then "  " else "\n" .. indent end) .. set
+    end
+    lines[#lines + 1] = entry
+    entry, does = "", ""
+  end
+  for line in reflow.text(text, math.min(width, help_width)):gmatch("[^\n]*") do
+    local more = line:match("^   +(%S.*)$")
+    if entry ~= "" and more ~= nil then
+      does = if does == "" then more else does .. " " .. more end
+    else
+      flush()
+      local head, said = line:match("^(  %S.-)   *(%S.*)$")
+      if line:find("^  %S") == nil then
+        lines[#lines + 1] = line
+      elseif head ~= nil and said ~= nil and line:find("%S  ") ~= nil then
+        entry, does = head, said
+      else
+        entry = line
+      end
+    end
+  end
+  flush()
+  return table.concat(lines, "\n")
+end
+
 --- The verb `verb`'s command, loaded from its own module of cmd/cosmic/help/ alone ([`cmd.cosmic.cli`] loads every
 --- verb's), or nil for a word that names none.
 local function command_of(verb: string): flags.Command?
@@ -90,8 +145,8 @@ end
 --- [`cmd.cosmic.cli.order`] names) already says.
 --- Falls back to naming the lookup that failed, rather than silently
 --- dropping a verb from its own help, if a verb module's database row
---- is ever missing.
-local function verb_help(verbs: {string}): {string: string}
+--- is ever missing. `width` is the columns a line may reach.
+local function verb_help(verbs: {string}, width: integer): {string: string}
   local link_text = require("internal.cosmic.link_text")
   local out: mut {string: string} = {}
   for _, verb in ipairs(verbs) do
@@ -105,14 +160,14 @@ local function verb_help(verbs: {string}): {string: string}
     else
       local command = command_of(verb)
       if command ~= nil then
-        lines[#lines + 1] = require("cosmic.flags").help(command, typed_name(verb), page_width)
+        lines[#lines + 1] = require("cosmic.flags").help(command, typed_name(verb), width)
         lines[#lines + 1] = ""
       end
       if text == false then
         text = "The rest is in the docs, which this tool lacks until it is rebuilt."
       end
       -- Each verb's text is laid out at help_width, whatever its source's breaks.
-      lines[#lines + 1] = reflow.text(link_text.unlinked(text), help_width)
+      lines[#lines + 1] = reflow.text(link_text.unlinked(text), math.min(width, help_width))
     end
     lines[#lines + 1] = ""
     out[verb] = table.concat(lines, "\n")
@@ -176,10 +231,11 @@ those up is the author's judgement, not the tool's.]]
 --- (cmd/cosmic/verb_spec.tl) and wrapped here. `spec` is the verb's
 --- spec, or nil for a verb that has none (a file run, `--standalone`,
 --- `-e`, `--version`).
-local function spec_notes(verb: string, spec: verb_spec.Spec?): string
+local function spec_notes(verb: string, spec: verb_spec.Spec?, width: integer): string
+  local wide = math.min(width, help_width)
   if spec == nil then
     return reflow.wrapped("Prints only what its program prints, and exits with what it returns, " ..
-        "as `cosmic help exit` says.", help_width)
+        "as `cosmic help exit` says.", wide)
   end
   local paragraphs: mut {string} = {}
   if verb == "fix" then
@@ -187,17 +243,17 @@ local function spec_notes(verb: string, spec: verb_spec.Spec?): string
   end
   local exits = spec.exits
   if exits ~= nil then
-    paragraphs[#paragraphs + 1] = reflow.wrapped(exits, help_width)
+    paragraphs[#paragraphs + 1] = reflow.wrapped(exits, wide)
   elseif verb == "test" then
     paragraphs[#paragraphs + 1] = reflow.wrapped("Once its tests ran, ends its stdout in their summary, " ..
         "`test: 9 tests passed in 2 modules; ...` or `test: 2 of 9 tests failed, ...` (on stderr with `--json`), and exits " ..
-        "as `cosmic help exit` says.", help_width)
+        "as `cosmic help exit` says.", wide)
   elseif spec.summarizes_failure == true then
     paragraphs[#paragraphs + 1] = reflow.wrapped("Ends a run with a summary on stderr, `" .. verb ..
-        ": ...`, whether it passed or failed, and exits as `cosmic help exit` says.", help_width)
+        ": ...`, whether it passed or failed, and exits as `cosmic help exit` says.", wide)
   else
     paragraphs[#paragraphs + 1] = reflow.wrapped("Ends a run that passed with a summary on stderr, `" ..
-        verb .. ": ...`, and exits as `cosmic help exit` says.", help_width)
+        verb .. ": ...`, and exits as `cosmic help exit` says.", wide)
   end
   return table.concat(paragraphs, "\n\n")
 end
@@ -216,10 +272,10 @@ end
 --- what its spec says of its command line. `spec` is the verb's spec
 --- ([`spec_for`]). `docs` is the verb's own text if already read
 --- ([`verb_help`]).
-local function verb_text(verb: string, spec: verb_spec.Spec?, docs?: string): string
-  local text = docs or verb_help({ verb })[verb]
+local function verb_text(verb: string, spec: verb_spec.Spec?, width: integer, docs?: string): string
+  local text = docs or verb_help({ verb }, width)[verb]
   assert(text, "verb_help answers each verb it is asked")
-  return text .. "\n" .. spec_notes(verb, spec)
+  return text .. "\n" .. spec_notes(verb, spec, width)
 end
 
 --- The index `cosmic help` prints: what `cosmic` is, the guides to
@@ -228,7 +284,7 @@ end
 --- [`Flags.dispatch`] writes of a program whose commands are the verbs,
 --- each listed as it is typed: a file run by the file, and
 --- `--standalone`, `-e` and `--version` by their spelling.
-local function index_help(): string
+local function index_help(width: integer): string
   local Cli = require("cmd.cosmic.cli")
   local Flags = require("cosmic.flags")
   local titles: mut {string} = {}
@@ -255,8 +311,8 @@ local function index_help(): string
       group = group_of[verb], typed = typed[verb] }
   end
   local index = assert(Flags.dispatch({ "--help" }, 1, commands, "cosmic", {
-    groups = titles, order = order, usages = true, width = index_width,
-    before = table.concat({
+    groups = titles, order = order, usages = true, width = math.min(width, index_width),
+    before = fitted(table.concat({
       "cosmic -- a runtime for self-contained command-line software",
       "",
       "cosmic runs Teal programs with a standard library that needs",
@@ -267,8 +323,8 @@ local function index_help(): string
       "Start here: `cosmic docs quickstart` tours the standard library, and",
       "`cosmic docs project` builds a project with a module, tests, an",
       "example, a record with methods and a program with commands.",
-    }, "\n"),
-    after = table.concat({
+    }, "\n"), width),
+    after = fitted(table.concat({
       "More:",
       "  cosmic help <verb>       a verb's full text, with its options",
       "  cosmic help exit         exit codes and summaries",
@@ -281,7 +337,7 @@ local function index_help(): string
       "",
       "Lua's io, os and debug are absent (print stays): `cosmic docs",
       "cosmic.removed` names what replaces each.",
-    }, "\n"),
+    }, "\n"), width),
   }))
   return index.help .. "\n"
 end
@@ -300,7 +356,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
   -- candidate database or passing through the stale-tool guard.
   if (asked == "cache" and #(asked_subs or {}) == 0) or (asked == nil and argv[2] == "cache" and argv[3] == nil) then
     local spec = assert(verb_list.find("cache"))
-    log:say(verb_text("cache", spec, verb_help({ "cache" }).cache) .. "\n") -- checked: map_field
+    log:say(verb_text("cache", spec, reader_width(), verb_help({ "cache" }, reader_width()).cache) .. "\n") -- checked: map_field
     return 0
   end
   -- The staleness guard `test` applies: a fingerprint compare when the
@@ -369,7 +425,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
       end
       level = deeper or {}
     end
-    log:say(require("cosmic.flags").help(sub, named, page_width) .. "\n")
+    log:say(require("cosmic.flags").help(sub, named, reader_width()) .. "\n")
     return 0
   end
   if requested ~= nil then
@@ -411,13 +467,13 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
       return 2
     end
     if requested == "exit" then
-      log:say(exit_text)
+      log:say(fitted(exit_text, reader_width()))
     else
-      log:say(verb_text(requested, spec_for(requested)) .. "\n")
+      log:say(verb_text(requested, spec_for(requested), reader_width()) .. "\n")
     end
     return 0
   end
-  log:say(index_help())
+  log:say(index_help(reader_width()))
   return 0
 end
 
@@ -442,10 +498,10 @@ help.spec = {
 --- so a check reads what a user reads.
 function help.texts(): {string: string}
   local Cli = require("cmd.cosmic.cli")
-  local out: mut {string: string} = { [""] = index_help(), exit = exit_text }
-  local texts = verb_help(Cli.order)
+  local out: mut {string: string} = { [""] = index_help(page_width), exit = exit_text }
+  local texts = verb_help(Cli.order, page_width)
   for _, verb in ipairs(Cli.order) do
-    out[verb] = verb_text(verb, spec_for(verb), texts[verb])
+    out[verb] = verb_text(verb, spec_for(verb), page_width, texts[verb])
   end
   return out
 end
