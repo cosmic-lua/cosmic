@@ -1206,16 +1206,21 @@ local function whole_from(root: string, path: string): string
   return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
 end
 
---- The first link beneath the git directory `dir` that git would write through, or nil: a name in it but `hooks`, one in
---- its `objects`, and any beneath its `refs` and `logs`.
-local function link_within(dir: string): string?
+--- What in the git directory `dir` may lead a write elsewhere, or nil: a link git would write through (a name in it but
+--- `hooks`, one in its `objects`, any beneath its `refs` and `logs`), or a directory of those that cannot be listed.
+local function leads_out(dir: string): string?
   local stack: mut {string} = { "" }
   while #stack > 0 do
     local at = assert(table.remove(stack))
-    local entries, _ = sys.readdir(dir .. at)
+    local entries, why, errno = sys.readdir(dir .. at)
+    if entries == nil and errno ~= sys.ENOENT then
+      return dir .. at .. " cannot be listed (" .. tostring(why) .. "): make it readable"
+    end
     for name, kind in pairs(entries or {}) do
       local path = at .. "/" .. name
-      if kind == "link" and path ~= "/hooks" then return dir .. path end
+      if kind == "link" and path ~= "/hooks" then
+        return dir .. path .. " is a symbolic link, which may lead to another repository: put what it leads to in its place"
+      end
       if kind == "dir" and (path == "/objects" or path == "/refs" or path == "/logs" or at:find("^/refs") ~= nil or
           at:find("^/logs") ~= nil) then
         stack[#stack + 1] = path
@@ -1225,51 +1230,48 @@ local function link_within(dir: string): string?
   return nil
 end
 
---- Why the agent's own process does not write the repository `root/.git` names, and how a person mends it; nil where
---- it does, or where there is none. It writes one git set up for `root`: a `.git` directory, or the gitdir that a
---- `.git` file names and that names `root` back, a linked worktree's by its gitdir file ([`worktree_dirs`]), any
---- other's (a submodule's) by core.worktree. Nor may it hold a link git would write through ([`link_within`]).
-function Policy.foreign(root: string): string?
-  local dotgit = root .. "/.git"
+--- Why the agent's own process does not write `repo`, and how a person mends it; nil where it does. It writes one git
+--- set up for its worktree: the worktree's `.git` directory, or one outside the worktree that names it back, a linked
+--- worktree's by its gitdir file ([`worktree_dirs`]), any other's (a submodule's) by core.worktree. Nor may it hold
+--- what leads a write elsewhere ([`leads_out`]). It judges the directories `repo` uses, not what `.git` reads as here.
+function Policy.foreign(repo: Git.Repo): string?
+  local root, dotgit = repo.worktree, repo.worktree .. "/.git"
   local st, _ = sys.lstat(dotgit)
-  if st == nil then return nil end
-  if st.kind == "link" then
+  if st ~= nil and st.kind == "link" then
     return dotgit .. " is a symbolic link: replace it with a .git file that holds \"gitdir: \" and the path it leads to"
   end
-  local dirs: {string} = { dotgit }
-  if st.kind == "dir" then
-    if #linked_of(dotgit).dirs > 0 then
-      return dotgit .. "/commondir names another repository's directory, as git writes it in a linked worktree alone: " ..
-        "remove it, or make the worktree with git worktree add"
+  local here, _ = sys.realpath(root)
+  local gitdir, _ = sys.realpath(repo.gitdir)
+  local common, _ = sys.realpath(repo.commondir)
+  if here == nil or gitdir == nil or common == nil then
+    return repo.gitdir .. " cannot be resolved"
+  end
+  local plain = gitdir == here .. "/.git"
+  if plain and common ~= gitdir then
+    return dotgit .. "/commondir names another repository's directory, as git writes it in a linked worktree alone: " ..
+      "remove it, or make the worktree with git worktree add"
+  end
+  if not plain then
+    if Fs.within(gitdir, here) then
+      return dotgit .. " names " .. gitdir .. ", which the commands run here may change: move it out of " .. root
     end
-  else
-    dirs = worktree_dirs(root)
-    if #dirs == 0 then
-      local named = linked_of(dotgit).dirs
-      local gitdir = named[1]
-      if gitdir == nil then return nil end
-      if #named > 1 then
+    if common ~= gitdir then
+      local named = worktree_dirs(root)
+      if named[1] ~= gitdir or named[2] ~= common then
         return dotgit .. " names " .. gitdir .. ", a linked worktree's directory whose gitdir file does not name " ..
           root .. ": run git worktree repair in " .. root
       end
-      local config, _ = Git.config_paths({ gitdir .. "/config" })
+    else
+      local config, _ = Git.config_paths({ gitdir .. "/config", gitdir .. "/config.worktree" })
       local tree = if config ~= nil then config.worktrees[#config.worktrees] else nil end
-      local here, _ = sys.realpath(root)
       local back, _ = sys.realpath(whole_from(gitdir, tree or ""))
-      if tree == nil or back == nil or back ~= here then
+      if tree == nil or back ~= here then
         return dotgit .. " names " .. gitdir .. ", whose core.worktree does not name " .. root ..
           ": where it is this directory's repository, run git config core.worktree " .. root .. " there"
       end
-      dirs = { gitdir }
     end
   end
-  for _, dir in ipairs(dirs) do
-    local link = link_within(dir)
-    if link ~= nil then
-      return link .. " is a symbolic link, which may lead to another repository: put what it leads to in its place"
-    end
-  end
-  return nil
+  return leads_out(gitdir) or leads_out(common)
 end
 
 --- What a link that leads to a path to grant is held to
@@ -1863,12 +1865,9 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
   -- that names one.
   local dotgit = reached(session.work) .. "/.git"
   local own: mut {string: boolean} = {}
-  if Policy.foreign(reached(session.work)) == nil then
-    own[dotgit], own[reached(dotgit)] = true, true
-    for _, dir in ipairs(linked_of(dotgit).dirs) do
-      local real, _ = sys.realpath(dir)
-      if real ~= nil then own[real] = true end
-    end
+  local repo, _ = Git.open(session.work)
+  if repo ~= nil and repo.worktree .. "/.git" == dotgit and Policy.foreign(repo) == nil then
+    own[dotgit], own[reached(repo.gitdir)], own[reached(repo.commondir)] = true, true, true
   end
   local given: mut {string} = {}
   for _, g in ipairs(grants) do

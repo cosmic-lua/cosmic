@@ -411,7 +411,7 @@ end
 local function own_repository(context: Tools.Context, name: string): (Git.Repo) | (nil, Failure)
   local repo, why = Git.open(context.cwd)
   if repo == nil then return nil, why end
-  local foreign = Policy.foreign(repo.worktree)
+  local foreign = Policy.foreign(repo)
   if foreign ~= nil then
     return nil, Failure.new(name .. ": the agent does not use this repository: " .. foreign)
   end
