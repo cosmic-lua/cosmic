@@ -44,6 +44,11 @@
 ---   other options, and needs a cosmic that carries every core (a release, or
 ---   a boot with `-Dboot-cores=all`), not a native tool, which carries its
 ---   own alone. The result runs only on that system.
+--- - `--arch wasi-wasm32` writes a WebAssembly module instead, for WASI
+---   preview 1 with wasm exceptions. A browser page or another host runs
+---   it, and gives it its files, words and output. It has no network, no
+---   child processes and no terminal: a call for one raises, and names the
+---   call.
 ---
 --- Certificates and time zones:
 ---
@@ -101,7 +106,7 @@ local command: Flags.Command = {
   spec = {
     ["--host"] = { about = "this system's native executable: no launcher, runs only here" },
     ["--arch"] = { value = "system", about = "like --host, for another system's native executable: linux-x86_64, " ..
-        "linux-aarch64 or macos-arm64; it runs only there" },
+        "linux-aarch64 or macos-arm64; it runs only there; wasi-wasm32 writes a wasm module" },
     ["--from"] = { moved = "`cosmic pack <program> -o <out> --rebase --without launcher` makes a built program native" },
     ["--out"] = { moved = "-o <dir> names the directory" },
     ["-o"] = { value = "dir", about = "also write each executable to dir/<name>, made if missing; a program " ..

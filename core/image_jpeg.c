@@ -299,13 +299,13 @@ unsigned char *cosmic_jpeg (const unsigned char *rgba, size_t w, size_t h, int q
   for (size_t top = 0; top < h; top += square) {
     for (size_t left = 0; left < w; left += square) {
       if (writer.room - writer.len < SQUARE_ROOM) {
-        writer.room *= 2;
-        unsigned char *grown = cosmic_realloc(writer.out, writer.room);
+        unsigned char *grown = writer.room > SIZE_MAX / 2 ? NULL : cosmic_realloc(writer.out, writer.room * 2);
         if (grown == NULL) {
           cosmic_free(writer.out);
           return NULL;
         }
         writer.out = grown;
+        writer.room *= 2;
       }
       put_square(&writer, rgba, w, h, left, top, side, last);
     }

@@ -17,6 +17,7 @@ local hashing = require("internal.build.digest")
 local key_parts = require("internal.build.key_parts")
 local launcher_template = require("internal.build.launcher")
 local layout = require("internal.cosmic.artifact_layout")
+local wasm_program = require("internal.build.wasm_program")
 local type raw_store = require("internal.cosmic.store")
 
 -- Hashed and spelled through internal.build.digest and internal.build.key_parts, not
@@ -37,7 +38,8 @@ local record artifact
   record Packing
     --- A decoder stub's bytes by target name. A target that has one is
     --- stored as a zstd frame of its core ([`compress`]) beside the stub;
-    --- one that has none is stored raw.
+    --- one that has none is stored raw, unless no launcher starts it
+    --- ([`artifact.launched`]): then as the frame alone.
     stubs: {string:string}
     --- The zstd frame of a core, which the stub decodes: it names the
     --- core's size and checksum and a window within the stub's
@@ -45,6 +47,9 @@ local record artifact
     --- module, which a verdict's key turns on, needs no library module.
     compress: function(string): string?, string
   end
+
+  --- The system ([`artifact.systems`]) the core for wasm is named by.
+  wasm_system: string
 
   --- An artifact cut at its database (`split`).
   record Split
@@ -187,14 +192,6 @@ local function packed_without(target: string): string
   return "it was packed without it (cosmic pack --without " .. target .. ")"
 end
 
---- Whether `prefix`, an artifact's bytes ahead of its database
---- ([`artifact.trusted_prefix`]), holds a placeholder
---- ([`artifact.placeholder`]) for some target's core: the tool it is of was
---- booted for the host's core alone.
-function artifact.host_only(prefix: string): boolean
-  return prefix:find(placeholder_head, 1, true) ~= nil
-end
-
 --- The zstd level a release stores its cores at: the highest the encoder
 --- takes, since a core is compressed once and read for the whole life of the
 --- artifact. Its window is the stub's ([`cosmic.compress.encode`]).
@@ -211,13 +208,18 @@ local manifest_header_length = layout.manifest_header_length
 local entry_length = layout.entry_length
 local digest_length = layout.digest_length
 local trailer_length = layout.trailer_length
--- Three compressed cores, their three stubs and a raw checked core are
--- seven entries; the eighth is headroom. core/portable.h holds the same bound.
+-- Three compressed cores, their three stubs, the compressed core for wasm
+-- and a raw checked core are eight entries. core/portable.h holds the same bound.
 local max_entries = 8
 local manifest_magic = layout.manifest_magic
 local trailer_magic = layout.trailer_magic
 local host_trailer_magic = layout.host_trailer_magic
 local sqlite_header = layout.sqlite_header
+
+artifact.wasm_system = "wasi-wasm32"
+
+--- The target id of the core for wasm (internal/build/wasm.zig).
+local wasm_target <const> = 32
 
 -- An entry's kind: a core, or the stub that decodes a compressed core of
 -- its target and configuration. Its codec: how its bytes are stored.
@@ -268,6 +270,12 @@ end
 
 local align = layout.align
 
+--- Whether a launcher starts the core of the target `id`, and so decodes it with a stub: every core but the one for
+--- wasm, which programs are only written from ([`artifact.host_program`]).
+function artifact.launched(id: integer): boolean
+  return id ~= wasm_target
+end
+
 local function parse(records: string, cores: {string:string},
                      packing?: artifact.Packing): {Target}?, string
   local targets: mut {Target} = {}
@@ -309,10 +317,10 @@ local function parse(records: string, cores: {string:string},
     local stub: Piece? = nil
     local stub_bytes: string? = nil
     if packing ~= nil then stub_bytes = packing.stubs[target] end
-    if packing ~= nil and stub_bytes ~= nil then
-      if #stub_bytes == 0 then
-        return nil, "empty decoder stub for " .. target
-      end
+    if stub_bytes ~= nil and #stub_bytes == 0 then
+      return nil, "empty decoder stub for " .. target
+    end
+    if packing ~= nil and (stub_bytes ~= nil or not artifact.launched(target_id)) then
       local frame, trouble = packing.compress(image)
       if frame == nil or #frame == 0 then
         return nil, "cannot compress the core for " .. target .. ": " .. trouble
@@ -320,6 +328,8 @@ local function parse(records: string, cores: {string:string},
       core.codec = codec_zstd
       core.stored = frame
       core.stored_digest = sha256(frame)
+    end
+    if stub_bytes ~= nil then
       stub = {
         target_id = target_id,
         configuration_id = configuration_id,
@@ -525,8 +535,12 @@ end
 
 --- A host program: `core` at offset 0, zero-filled to the core alignment,
 --- a manifest naming it as the one entry (a raw core), then `database`, the
---- digest and a trailer whose magic says host. It runs only where that core does.
+--- digest and a trailer whose magic says host. It runs only where that core does. On the core for wasm it is a wasm
+--- module with `database` in its memory ([`wasm_program.program`]), which has no trailer.
 function artifact.host_program(core: raw_store.Core, database: string): string?, string
+  if not artifact.launched(core.target_id) then
+    return wasm_program.program(core.bytes, database)
+  end
   return layout.host_program(core, database, sha256)
 end
 
@@ -871,6 +885,23 @@ local function entry_for(entries: {Entry}, kind: integer, target_id: integer, co
   return nil
 end
 
+--- Whether `prefix`, an artifact's bytes ahead of its database
+--- ([`artifact.trusted_prefix`]), holds a placeholder
+--- ([`artifact.placeholder`]) for the core of some target a launcher starts:
+--- the tool it is of was booted for the host's core alone.
+function artifact.host_only(prefix: string): boolean
+  if prefix:find(placeholder_head, 1, true) == nil then return false end
+  local manifest, _ = entries_of(prefix)
+  if manifest == nil then return true end
+  for _, entry in ipairs(manifest.entries) do
+    if artifact.launched(entry.target_id) and
+        prefix:sub(entry.offset + 1, entry.offset + #placeholder_head) == placeholder_head then
+      return true
+    end
+  end
+  return false
+end
+
 --- The systems a portable `prefix` (what [`artifact.trusted_prefix`] gives, or
 --- the head of a portable program) has an arm for, by [`artifact.core_of`]'s names.
 function artifact.systems(prefix: string): {string}
@@ -1020,7 +1051,7 @@ end
 --- [`artifact.core_of`], at offset 0 and run by the kernel with no launcher.
 --- It keeps the portable prefix too, less that core's stored range (the
 --- core is there raw already), so that [`artifact.portable_of`] can add the
---- launcher back.
+--- launcher back; a wasm module keeps nothing.
 function artifact.host_of(bytes: string, name: string,
                           decode: function(frame: string, length: integer): string?, string): string?, string
   local parts, trouble = artifact.split(bytes)
@@ -1029,6 +1060,9 @@ function artifact.host_of(bytes: string, name: string,
   local prefix = parts.head
   local core, core_trouble = artifact.core_of(prefix, name, decode)
   if core == nil then return nil, core_trouble end
+  if not artifact.launched(core.target_id) then
+    return artifact.host_program(core, parts.database)
+  end
   local manifest, entries_trouble = entries_of(prefix)
   if manifest == nil then return nil, entries_trouble end
   local entry = entry_for(manifest.entries, kind_core, core.target_id, core.configuration_id)
@@ -1144,12 +1178,13 @@ local function restore(bytes: string, compress: function(string): string?, strin
           stored_digest = stored_digest, length = entry.length, digest = entry.digest }
         if entry.codec == codec_zstd then
           local other = entry_for(entries, kind_stub, entry.target_id, entry.configuration_id)
-          if other == nil then
+          if other ~= nil then
+            stub = { target_id = other.target_id, configuration_id = other.configuration_id,
+              kind = kind_stub, codec = codec_raw, offset = 0, stored = stored_at(other),
+              stored_digest = other.stored_digest, length = other.length, digest = other.digest }
+          elseif artifact.launched(entry.target_id) then
             return nil, "its kept core for " .. arm.name .. " has no decoder stub"
           end
-          stub = { target_id = other.target_id, configuration_id = other.configuration_id,
-            kind = kind_stub, codec = codec_raw, offset = 0, stored = stored_at(other),
-            stored_digest = other.stored_digest, length = other.length, digest = other.digest }
         end
       end
       targets[#targets + 1] = {

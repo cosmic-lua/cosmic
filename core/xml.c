@@ -10,6 +10,7 @@
 #include <strings.h>
 
 #include "bytes.h"
+#include "check.h"
 #include "escape.h"
 #include "fail.h"
 #include "lauxlib.h"
@@ -844,7 +845,7 @@ static int xml_parser (lua_State *L) {
   p->local_names = lua_toboolean(L, 4);
   p->namespaces = lua_toboolean(L, 1) || p->local_names;
   p->eager = lua_toboolean(L, 2);
-  p->max_text = (size_t)max_text;
+  p->max_text = cosmic_size((uint64_t)max_text);
   lua_newtable(L);
   lua_setiuservalue(L, -2, 1);
   return cosmic_succeeded(L);

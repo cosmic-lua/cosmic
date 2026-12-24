@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "chars.h"
+#include "check.h"
 #include "crypto.h"
 #include "fail.h"
 #include "lauxlib.h"
@@ -240,8 +241,9 @@ static struct message *push_message (lua_State *L, int bytes, size_t count,
     }
   }
   bytes = lua_absindex(L, bytes);
-  struct message *m = lua_newuserdatauv(
-    L, sizeof *m + count * sizeof(struct entry) + buckets * sizeof(int32_t), 1);
+  uint64_t size = sizeof(struct message) + (uint64_t)count * sizeof(struct entry) +
+                  (uint64_t)buckets * sizeof(int32_t);
+  struct message *m = lua_newuserdatauv(L, cosmic_size(size), 1);
   m->data = lua_tostring(L, bytes);
   m->count = count;
   m->buckets = buckets;

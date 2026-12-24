@@ -5,8 +5,8 @@
 const std = @import("std");
 const vendor_libs = @import("vendor_libs.zig");
 
-/// The target, apart from `vendor_libs.targets`: no portable program
-/// carries this core, no launcher picks it and no prerelease publishes it.
+/// The target, apart from `vendor_libs.targets`: every portable program
+/// carries this core, but no launcher starts it.
 /// Every feature is in the current release of each large browser engine
 /// and of Node: Lua throws its errors as wasm exceptions, and simdutf,
 /// Wuffs and AWS-LC take 128-bit vectors.
@@ -26,12 +26,15 @@ pub const target = vendor_libs.Target{
     },
 };
 
-/// Every C file of this core: setjmp and longjmp by wasm exceptions, and
-/// wasi-libc's stand-ins for what WASI lacks, which `libraries` links.
+/// Every C file of this core, a vendored library's too: setjmp and longjmp
+/// by wasm exceptions, wasi-libc's stand-ins for what WASI lacks, which
+/// `libraries` links, and allocation by core/wasm/memory.c, which refuses a
+/// size that the allocator zig links would wrap.
 pub const flags = [_][]const u8{
     "-mllvm",                  "-wasm-enable-sjlj",
     "-D_WASI_EMULATED_SIGNAL", "-D_WASI_EMULATED_PROCESS_CLOCKS",
     "-D_WASI_EMULATED_MMAN",   "-D_WASI_EMULATED_GETPID",
+    "-Dmalloc=cosmic_wasm_malloc", "-Dcalloc=cosmic_wasm_calloc", "-Drealloc=cosmic_wasm_realloc",
 };
 
 pub const libraries = [_][]const u8{
@@ -39,12 +42,12 @@ pub const libraries = [_][]const u8{
 };
 
 /// The core's own C this target leaves out, for which core/wasm/system.c
-/// and core/wasm/entry.c stand: processes, sockets, TLS, the sandbox and
-/// the start of a program from a file.
+/// and core/wasm/entry.c stand: processes, sockets, the sandbox and the
+/// start of a program from a file.
 pub const left_out = [_][]const u8{
     "boot.c",         "cache_owner.c",   "namespace_calls.c", "profile.c",
     "sandbox_root.c", "sandbox_rules.c", "socket.c",          "spawn.c",
-    "startup.c",      "syscalls.c",      "tls.c",
+    "startup.c",      "syscalls.c",
 };
 
 fn leaves(names: []const []const u8, name: []const u8) bool {
@@ -80,20 +83,20 @@ pub fn flagged(b: *std.Build, mod: *std.Build.Module, more: []const []const u8) 
     mod.pic = null;
 }
 
-/// The archives this core links: those of every core, but for TLS
-/// and the Linux cores' allocator.
+/// The archives this core links: those of every core, but for AWS-LC's
+/// assembly and the Linux cores' allocator.
 pub fn vendored(b: *std.Build, trees: []const u8) []const std.Build.LazyPath {
     const release = vendor_libs.release_configuration;
     const all = vendor_libs.vendorLibraries(b, release, b.resolveTargetQuery(target.query), vendor_libs.sourcesOf(b, trees));
     var kept: std.ArrayList(std.Build.LazyPath) = .empty;
     for (all, vendor_libs.vendor_library_names) |library, name| {
-        if (leaves(&.{ "aws-lc-ssl", "aws-lc-asm", "mimalloc" }, name)) continue;
+        if (leaves(&.{ "aws-lc-asm", "mimalloc" }, name)) continue;
         // WASI has no memory that two processes share, so no write-ahead log.
         // SQLite's own choice there is a lock file, which a page that is
         // closed leaves behind: core/wasm/system.c grants its locks instead.
         flagged(b, library.root_module, if (std.mem.startsWith(u8, name, "sqlite"))
             &.{ "-DSQLITE_OMIT_WAL=1", "-DSQLITE_DEFAULT_UNIX_VFS=\"unix\"", "-Dfcntl=cosmic_wasm_fcntl" }
-        else if (std.mem.eql(u8, name, "aws-lc-crypto"))
+        else if (std.mem.startsWith(u8, name, "aws-lc-"))
             &.{"-DOPENSSL_NO_ASM"}
         else
             &.{});
