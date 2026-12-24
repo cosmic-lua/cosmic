@@ -228,6 +228,14 @@ end
 
 local enqueue <const> = h2_connection.enqueue
 
+--- Queues bytes `from` through `to` of `text` as a DATA frame of stream `id`; `ends` where it ends the stream.
+function h2_connection.send_data_frame<X is h2_connection.Exchange>(c: h2_connection.Core<X>, id: integer, text: string, from: integer, to: integer, ends: boolean)
+  enqueue(c, string.pack(">I3BBI4", to - from + 1, DATA, if ends then END_STREAM else 0 end, id))
+  if to >= from then
+    enqueue(c, if from == 1 and to == #text then text else text:sub(from, to) end)
+  end
+end
+
 --- Queues a RST_STREAM of stream `id`.
 function h2_connection.send_reset<X is h2_connection.Exchange>(c: h2_connection.Core<X>, id: integer, code: integer)
   enqueue(c, frame_bytes(RST_STREAM, 0, id, string.pack(">I4", code)))
@@ -281,6 +289,7 @@ local spend <const> = h2_connection.spend
 --- where the padding is past it.
 local function unpadded(payload: string, flags: integer, kind: integer): string?
   local from, pad = 1, 0
+  if (flags & (PADDED | PRIORITY_FLAG)) == 0 then return payload end
   if (flags & PADDED) ~= 0 then
     local given = payload:byte(1)
     if given == nil then return nil end

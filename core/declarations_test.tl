@@ -366,6 +366,9 @@ local makers: {string: function(raw: {string: any}): Made} = {
     local hasher = assert(call(raw["hasher"], "sha256"))
     return { instances = { Hasher = hasher }, release = nothing }
   end,
+  scrypt = function(raw: {string: any}): Made
+    return { instances = { Run = assert(call(raw["start"], "", "", 1, 1, 1)) }, release = nothing }
+  end,
   html = function(raw: {string: any}): Made
     return { instances = { SafeHtml = call(raw["escape"], "<"), SafeAttr = call(raw["escape_attr"], "<"),
       SafeUrl = call(raw["href"], "/"), SafeUrlPart = call(raw["url_part"], "x"), SafeJson = call(raw["trust_json"], "1"),
