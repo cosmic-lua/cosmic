@@ -101,13 +101,7 @@ static void push_field (lua_State *L, const char *name, lua_Integer value) {
 void cosmic_push_stat (lua_State *L, const struct stat *st) {
   lua_createtable(L, 0, 14);
   push_field(L, "size", (lua_Integer)st->st_size);
-#if defined(__wasm__)
-  /* WASI tells no permissions, and a file with none would read as one that
-   * nobody may open: what is there may be read and written. */
-  push_field(L, "mode", (lua_Integer)(st->st_mode | (S_ISDIR(st->st_mode) ? 0755 : 0644)));
-#else
   push_field(L, "mode", (lua_Integer)st->st_mode);
-#endif
   push_field(L, "mtime", (lua_Integer)COSMIC_MTIME_SECONDS(*st));
   push_field(L, "mtime_ns", (lua_Integer)COSMIC_MTIME_NANOSECONDS(*st));
   push_field(L, "atime", (lua_Integer)COSMIC_ATIME_SECONDS(*st));

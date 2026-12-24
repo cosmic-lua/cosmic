@@ -238,6 +238,26 @@ async function tampering() {
   pool.close();
 }
 
+/** What a child is refused, and links and modes that outlive the page. */
+async function kept() {
+  const host = new Host(), files = await PrivateFiles.open('kept', sealed);
+  host.mount('/data', files);
+  host.making = 0o600;
+  host.make('/data/file', 'file');
+  host.make('/data/link', 'link').bytes.write(Buffer.from('file'), 0);
+  files.chmod(host.found('/data/file').bytes, 0o640);
+  assert.equal(host.resolve('/data', 'link'), '/data/file');
+  assert.equal(host.resolve('/data', 'link', false), '/data/link');
+  host.make('/data/loop', 'link').bytes.write(Buffer.from('/data/loop'), 0);
+  assert.throws(() => host.resolve('/', 'data/loop'));
+  files.close();
+  const again = new Host(), opened = await PrivateFiles.open('kept', sealed);
+  again.mount('/data', opened);
+  assert.equal(again.found('/data/file').mode, 0o640);
+  assert.equal(again.resolve('/data', 'link'), '/data/file');
+  opened.close();
+}
+
 function mounts() {
   const host = new Host();
   assert.throws(() => host.mount('/', {list: () => []}), /directory of their own/);
@@ -266,17 +286,24 @@ async function parts() {
   try {
     execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), program, folder]);
     const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(readFileSync(`${folder}.core.wasm`));
-    const run = async (env, missing) => {
+    const run = async (env, missing, words = []) => {
       const said = [], blobs = [];
       for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/${at}.wasm`));
       const bytes = new PartedBytes({...index, url: 'none'}, blobs, text => said.push(Buffer.from(text)));
-      const host = new Host({args: ['page', '--database', '/bin/page'], env, files: {'/bin/page': bytes}, schemes: {echo}, out: (_, part) => said.push(part)});
+      const host = new Host({args: ['page', '--database', '/bin/page', ...words], env, files: {'/bin/page': bytes}, schemes: {echo}, out: (_, part) => said.push(part)});
       host.parents('/data/');
       const status = await host.run(bare);
       return [status, Buffer.concat(said).toString()];
     };
     assert.deepEqual(await run({PWD: '/data'}), [7, output(1)]);
     assert.deepEqual(await run({PWD: '/none'}), [2, 'cosmic: /none: cannot work in the directory PWD names\n']);
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['family']), [0, `exit 3, child read 300000 in /data
+by a child
+stopped true
+child's lock false
+child's lock true
+mode 100750 through held
+`]);
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
@@ -306,6 +333,7 @@ await refusals();
 await tampering();
 mounts();
 marks();
+await kept();
 if (program) {
   await programs();
   await parts();

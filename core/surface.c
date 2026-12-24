@@ -715,11 +715,19 @@ static int compiled_load_binary (lua_State *L) {
 
 /* The function at 1 called with the arguments after it, and the first value
  * it returns. The call is made from C, so an `error(e, 2)` in the function
- * finds no line to name, rather than one of the tool's. */
+ * finds no line to name, rather than one of the tool's. The function may
+ * yield, as a program in a page does where it waits. */
+static int compiled_called (lua_State *L, int status, lua_KContext context) {
+  (void)L;
+  (void)status;
+  (void)context;
+  return 1;
+}
+
 static int compiled_call (lua_State *L) {
   luaL_checktype(L, 1, LUA_TFUNCTION);
-  lua_call(L, lua_gettop(L) - 1, 1);
-  return 1;
+  lua_callk(L, lua_gettop(L) - 1, 1, 0, compiled_called);
+  return compiled_called(L, LUA_OK, 0);
 }
 
 static int open_compiled (lua_State *L) {

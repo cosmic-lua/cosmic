@@ -1621,7 +1621,7 @@ fn wasmCore(b: *std.Build, sources: Sources, trees: []const u8) *std.Build.Step.
     for (core_sources) |name| {
         if (wasm.keeps(name)) paths.append(b.allocator, b.fmt("core/{s}", .{name})) catch @panic("OOM");
     }
-    paths.appendSlice(b.allocator, &.{ "core/testing.c", "core/coverage_map_empty.c", "core/wasm/entry.c", "core/wasm/memory.c", "core/wasm/seal.c", "core/wasm/system.c" }) catch @panic("OOM");
+    paths.appendSlice(b.allocator, &.{ "core/testing.c", "core/coverage_map_empty.c", "core/wasm/entry.c", "core/wasm/memory.c", "core/wasm/process.c", "core/wasm/seal.c", "core/wasm/system.c" }) catch @panic("OOM");
     sources.own.add(mod, paths.items, &own_c);
     mod.addAssemblyFile(b.path("core/wasm/longjmp.s"));
     identify(b, mod, wasm.target, configuration);
@@ -1635,6 +1635,9 @@ fn wasmCore(b: *std.Build, sources: Sources, trees: []const u8) *std.Build.Step.
     // As a Linux process's main thread has: Lua's C calls nest to a limit
     // set for one (LUAI_MAXCCALLS).
     exe.stack_size = 8 * 1024 * 1024;
+    // What names this core where nothing can read its file: a host in a page
+    // tells the program, which keys what it keeps by it.
+    exe.build_id = .sha1;
     // Where the writer of a program says where in memory its database is,
     // and what a host in a page starts and resumes it by.
     mod.export_symbol_names = &.{
