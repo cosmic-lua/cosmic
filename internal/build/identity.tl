@@ -369,7 +369,7 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- core C file does not.
 local projection_core <const> = "path IN (" ..
   "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/deflate.c', 'core/deflate.h', 'core/hash.c', 'core/hash.h', " ..
-  "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/regex_unicode.c', " ..
+  "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/regex_unicode.c', 'core/shortest.c', 'core/shortest.h', " ..
   "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/meta.h', 'core/text.h', " ..
   "'core/words.h', 'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
   "'core/vfs.c', 'core/vfs.h')"
