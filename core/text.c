@@ -9,6 +9,7 @@
 
 #include "bytes.h"
 #include "chars.h"
+#include "check.h"
 #include "lauxlib.h"
 #include "simd_text.h"
 
@@ -1012,7 +1013,9 @@ static int text_http_field_lines (lua_State *L) {
   }
   const field_name *length = NULL;
   int lengths = 0;
-  size_t total = 0;
+  /* One string may be a value many times over, so the text may be larger
+   * than memory is. */
+  uint64_t total = 0;
   for (int i = 0; i < n; i++) {
     const field_name *f = &names[i];
     if (http_name_is(f->name, f->name_len, "content-length")) {
@@ -1024,12 +1027,12 @@ static int text_http_field_lines (lua_State *L) {
       size_t len = 0;
       if (lua_type(L, f->index) == LUA_TTABLE) {
         lua_rawgeti(L, f->index, j);
-        len = lua_rawlen(L, -1);
+        len = (size_t)lua_rawlen(L, -1);
         lua_pop(L, 1);
       } else {
-        len = lua_rawlen(L, f->index);
+        len = (size_t)lua_rawlen(L, f->index);
       }
-      total += f->name_len + 4 + len;
+      total += (uint64_t)f->name_len + 4 + len;
     }
   }
   if (lengths > 1) {
@@ -1054,7 +1057,7 @@ static int text_http_field_lines (lua_State *L) {
     return 3;
   }
   luaL_Buffer b;
-  char *out = luaL_buffinitsize(L, &b, total);
+  char *out = luaL_buffinitsize(L, &b, cosmic_size(total));
   size_t at = 0;
   for (int i = 0; i < n; i++) {
     const field_name *f = &names[i];

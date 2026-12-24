@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "bytes.h"
+#include "check.h"
 #include "errnos.h"
 #include "fail.h"
 #include "lauxlib.h"
@@ -316,7 +317,7 @@ static int csv_rows (lua_State *L) {
   check_scan(L, &s);
   luaL_checktype(L, 3, LUA_TTABLE);
   lua_settop(L, 3);
-  size_t width = lua_rawlen(L, 3);
+  size_t width = cosmic_size(lua_rawlen(L, 3));
   lua_newtable(L);
   lua_newtable(L);
   bool header = true;
@@ -361,11 +362,11 @@ static int csv_rows (lua_State *L) {
 
 /* The bytes `field` takes as written: `size`, or where a reader would take
  * it for something else, those in quotes with each quote doubled. */
-static size_t written_size (const char *field, size_t size, char delimiter, bool quote_empty) {
+static uint64_t written_size (const char *field, size_t size, char delimiter, bool quote_empty) {
   bool plain = find_special(field, size, delimiter) == size && cosmic_find_byte(field, '\r', size) == NULL &&
                !(size >= 3 && memcmp(field, "\xEF\xBB\xBF", 3) == 0) && !(quote_empty && size == 0);
   if (plain) return size;
-  size_t written = size + 2;
+  uint64_t written = (uint64_t)size + 2;
   for (const char *at = field, *end = field + size;
        (at = cosmic_find_byte(at, '"', (size_t)(end - at))) != NULL; at++)
     written++;
@@ -373,7 +374,7 @@ static size_t written_size (const char *field, size_t size, char delimiter, bool
 }
 
 /* Writes `field` to `out` in the `written` bytes [`written_size`] gave. */
-static char *write_field (char *out, const char *field, size_t size, size_t written) {
+static char *write_field (char *out, const char *field, size_t size, uint64_t written) {
   if (written == size) {
     memcpy(out, field, size);
     return out + size;
@@ -397,14 +398,14 @@ static char *write_field (char *out, const char *field, size_t size, size_t writ
 static int csv_encode_field (lua_State *L) {
   size_t size = 0;
   const char *field = luaL_checklstring(L, 1, &size);
-  size_t written = written_size(field, size, check_delimiter(L, 2), lua_toboolean(L, 3));
+  uint64_t written = written_size(field, size, check_delimiter(L, 2), lua_toboolean(L, 3));
   if (written == size) {
     lua_pushvalue(L, 1);
     return 1;
   }
   luaL_Buffer b;
-  write_field(luaL_buffinitsize(L, &b, written), field, size, written);
-  luaL_pushresultsize(&b, written);
+  write_field(luaL_buffinitsize(L, &b, cosmic_size(written)), field, size, written);
+  luaL_pushresultsize(&b, (size_t)written);
   return 1;
 }
 
@@ -414,7 +415,10 @@ static int csv_encode_field (lua_State *L) {
 static int csv_encode (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   char delimiter = check_delimiter(L, 2);
-  size_t end_size = 0, total = 0;
+  size_t end_size = 0;
+  /* One string may be a field many times over, so the text may be larger
+   * than memory is. */
+  uint64_t total = 0;
   const char *line_end = luaL_checklstring(L, 3, &end_size);
   lua_settop(L, 3);
   for (lua_Integer i = 1; lua_rawgeti(L, 1, i) != LUA_TNIL; i++) {
@@ -442,7 +446,7 @@ static int csv_encode (lua_State *L) {
   }
   lua_settop(L, 3);
   luaL_Buffer b;
-  char *out = luaL_buffinitsize(L, &b, total);
+  char *out = luaL_buffinitsize(L, &b, cosmic_size(total));
   int top = lua_gettop(L);
   for (lua_Integer i = 1; lua_rawgeti(L, 1, i) != LUA_TNIL; i++) {
     lua_Integer count = (lua_Integer)lua_rawlen(L, -1);
@@ -459,7 +463,7 @@ static int csv_encode (lua_State *L) {
     lua_pop(L, 1);
   }
   lua_settop(L, top);
-  luaL_pushresultsize(&b, total);
+  luaL_pushresultsize(&b, (size_t)total);
   return 1;
 }
 

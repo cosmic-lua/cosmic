@@ -12,6 +12,7 @@
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -25,6 +26,16 @@ static inline int cosmic_checkint (lua_State *L, int arg) {
 
 static inline int cosmic_optint (lua_State *L, int arg, int otherwise) {
   return lua_isnoneornil(L, arg) ? otherwise : cosmic_checkint(L, arg);
+}
+
+/* `size` as a size_t, or SIZE_MAX where a size_t of 32 bits, as wasm's
+ * is, does not hold it, of which a cast would make a small number. A limit
+ * of SIZE_MAX holds back nothing, a place that far is past the end of any
+ * text, and Lua raises for a buffer or a userdata that large. C's heap is
+ * not asked for it: not every libc refuses it, so what it is to hold is
+ * compared with SIZE_MAX first. */
+static inline size_t cosmic_size (uint64_t size) {
+  return size > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)size;
 }
 
 /* A descriptor argument: [`cosmic_checkint`]'s, but refused -- raised,
