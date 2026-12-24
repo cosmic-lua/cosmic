@@ -7,14 +7,17 @@ web=$(cd "$(dirname "$0")/web" && pwd); cd "$1"
 [ -f "$web/core.wasm" ] || { echo "programs.sh makes the programs first" >&2; exit 1; }
 # The names count too, since the parts of a program are told apart by theirs.
 version=$(cd "$web"; find . -type f ! -name '.*' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-10)
-[ -d "$version" ] && { echo "$version is there"; exit; }
 before=$(sed -n 's/.*src="\([0-9a-f]\{10\}\)\/app.js".*/\1/p' index.html 2>/dev/null || true)
-for old in ??????????; do [ -d "$old" ] && [ "$old" != "$before" ] && [ -f "$old/app.js" ] && rm -r "$old"; done
-mkdir "$version"; cp -r "$web/fonts" "$web/tabos" "$web/cosmic" "$version/"
-cp "$web"/*.js "$web"/*.mjs "$web"/frame.html "$web"/*.md "$web"/style.css "$web"/*.wasm "$version"; chmod -R a+rX "$version"
-rm "$version/sw.js" "$version/sw-off.js"
-(cd "$version"; find . -type f ! -name files.json | LC_ALL=C sort | sed 's|^\./||' | while read -r name; do printf '%s"%s":%d' "$comma" "$name" "$(wc -c < "$name")"; comma=,; done | sed '1s/^/{/; $s/$/}/') > "$version.json"
-mv "$version.json" "$version/files.json"
+for old in ??????????; do [ -d "$old" ] && [ "$old" != "$before" ] && [ "$old" != "$version" ] && [ -f "$old/app.js" ] && rm -r "$old"; done
+if [ ! -d "$version" ]; then
+  # Whole, or not there: a run that is cut off leaves nothing that the next one takes for a version.
+  rm -rf making; mkdir making; cp -r "$web/fonts" "$web/tabos" "$web/cosmic" making/
+  cp "$web"/*.js "$web"/*.mjs "$web"/frame.html "$web"/*.md "$web"/style.css "$web"/*.wasm making; chmod -R a+rX making
+  rm making/sw.js making/sw-off.js
+  (cd making; find . -type f | LC_ALL=C sort | sed 's|^\./||' | while read -r name; do printf '%s"%s":%d' "$comma" "$name" "$(wc -c < "$name")"; comma=,; done | sed '1s/^/{/; $s/$/}/') > files.json
+  mv files.json making/
+  mv making "$version"
+fi
 # What browsers ask for at the root alone. To end the service worker everywhere, publish sw-off.js as sw.js.
 cp "$web/sw.js" "$web/app.webmanifest" "$web"/icon-*.png .
 sed "s|href=\"style.css\"|href=\"$version/style.css\"|; s|src=\"app.js\"|src=\"$version/app.js\"|" "$web/index.html" > index.html

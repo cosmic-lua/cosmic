@@ -60,6 +60,7 @@ function changes() {
 }
 
 self.onmessage = async ({data}) => {
+  if (data.mark) return host.stdin.mark();
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
   if (data.blob) return database.take(data.part, data.blob);
   if (data.changes) { for (const [name, bytes] of data.changes) take(name, bytes); return; }

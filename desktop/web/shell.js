@@ -122,6 +122,8 @@ export class Shell {
   }
   async command(name, words, io, cwd) {
     const {tab} = this;
+    // What the shell wrote before this is in the store first.
+    await this.kernel.saving;
     switch (name) {
       case 'cosmic': return this.verbs.run(words, io);
       case 'repl': return this.verbs.run(['repl', ...words], io);
