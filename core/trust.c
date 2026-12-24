@@ -35,6 +35,7 @@
 #include <openssl/sha.h>
 #include <openssl/x509.h>
 
+#include "certificate.h"
 #include "crypto.h"
 #include "fail.h"
 #include "guard.h"
@@ -42,7 +43,6 @@
 #include "retry.h"
 #include "sqlite3.h"
 #include "store.h"
-#include "tls.h"
 
 /* The CA roots the binary's own database carries (`ca_roots`, which
  * internal/build/roots.tl fills from Mozilla's bundle), then the
@@ -428,7 +428,7 @@ static int distrust_verdict (X509 *crt, int depth, const struct distrusted *top,
                              struct cosmic_distrust_note *note) {
   if (revoked_count > 0 && is_revoked(crt)) {
     if (note->revoked[0] == '\0') {
-      cosmic_tls_dn_words(X509_get_subject_name(crt), note->revoked, sizeof note->revoked);
+      cosmic_certificate_name_words(X509_get_subject_name(crt), note->revoked, sizeof note->revoked);
     }
     return X509_V_ERR_CERT_REVOKED;
   }
@@ -620,7 +620,7 @@ static int trust_roots (lua_State *L) {
   size_t count = sk_X509_num(root_list);
   for (size_t i = 0; i < count; i++) {
     X509 *crt = sk_X509_value(root_list, i);
-    if (!cosmic_tls_push_certificate(L, crt)) {
+    if (!cosmic_certificate_push_der(L, crt)) {
       return luaL_error(L, "%s", "a root does not encode as DER");
     }
     if (carried < carried_roots) {
@@ -726,7 +726,7 @@ static int public_key (lua_State *L) {
   if (no_memory) return luaL_error(L, "http: no memory to read a certificate");
   if (crt == NULL) return cosmic_refused(L, why);
   guard->resource = crt;
-  if (!cosmic_tls_push_public_key(L, X509_get_X509_PUBKEY(crt))) {
+  if (!cosmic_certificate_push_key(L, X509_get_X509_PUBKEY(crt))) {
     lua_pop(L, 1);
     ERR_clear_error();
     return cosmic_refused(L, "its public key cannot be written");
