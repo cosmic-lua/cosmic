@@ -20,11 +20,11 @@
 #include "store.h"
 #include "surface.h"
 
-/* The program this module carries: none in a bare core. What writes a
- * program on this core adds the database as a data segment past the
- * core's own memory, and a second segment over this record, whose address
- * the module exports by its name. Volatile, as the compiler sees nothing
- * write it. */
+/* The program this module carries: none in a bare core. A program's
+ * writer (internal/build/wasm_program.tl) adds the database as a data
+ * segment past the core's own memory, and a second segment over this
+ * record, whose address the module exports by its name. Volatile, as the
+ * compiler sees nothing write it. */
 struct cosmic_wasm_carried {
   unsigned char *database;
   size_t length;

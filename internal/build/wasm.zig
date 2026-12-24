@@ -5,8 +5,8 @@
 const std = @import("std");
 const vendor_libs = @import("vendor_libs.zig");
 
-/// The target, apart from `vendor_libs.targets`: no portable program
-/// carries this core, no launcher picks it and no prerelease publishes it.
+/// The target, apart from `vendor_libs.targets`: every portable program
+/// carries this core, but no launcher starts it.
 /// Every feature is in the current release of each large browser engine
 /// and of Node: Lua throws its errors as wasm exceptions, and simdutf,
 /// Wuffs and AWS-LC take 128-bit vectors.
