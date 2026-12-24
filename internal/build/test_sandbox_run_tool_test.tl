@@ -327,7 +327,7 @@ local function test_second(tmp: string) hold(tmp) end
     return count
   end
   local output = tmp .. "/interrupted.out"
-  local handle <close> = nested.start({ "--jobs", "2", "--timeout", "60", "suite/held_test.tl" }, root, env, output, true)
+  local handle <close> = nested.start({ "--jobs", "2", "--timeout", "60", "suite/held_test.tl" }, root, env, output)
   nested.await(handle, output, function(): boolean
     return held() >= 2
   end)

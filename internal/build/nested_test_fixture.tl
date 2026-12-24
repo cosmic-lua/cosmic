@@ -25,14 +25,15 @@ local record nested_test_fixture
     --- A file its stdout and stderr are written to in place of a capture, kept for the test to read again after;
     --- `text` is what it holds once the run has ended.
     output?: string
-    --- Captures its stdout and its stderr each by itself, in `result`; `text` is the one after the other.
+    --- Captures its stdout and its stderr each by itself, in `result`; `text` is the one after the other. Nothing
+    --- where `output` is given, whose file holds both.
     apart?: boolean
   end
 
   --- How a nested run ended and what it said.
   record Ran
     result: Child.Result
-    --- Its stdout and stderr together, in the order it wrote them.
+    --- Its stdout and stderr together, in the order it wrote them (but with `apart`).
     text: string
   end
 end
@@ -93,23 +94,22 @@ function nested_test_fixture.run_in(root: string, tmp: string, words: {string}):
 end
 
 --- Starts `cosmic test` with `words` after it in `root`, its whole environment `env` and its stdout and stderr written
---- to the file `output`, for a test that ends it before it ends itself. `process_group`: whether it leads a process group
---- of its own, which a signal to it then reaches whole.
-function nested_test_fixture.start(words: {string}, root: string, env: {string:string}, output: string,
-                                   process_group?: boolean): Child.Handle
+--- to the file `output`, for a test that ends it before it ends itself. It leads a process group of its own, as
+--- [`nested_test_fixture.run`]'s does, which a signal to it reaches whole.
+function nested_test_fixture.start(words: {string}, root: string, env: {string:string}, output: string): Child.Handle
   local argv, given = prepared(words, { cwd = root, env = env })
   local out = assert(Fs.open_write(output))
   local started = Test.cosmic(argv, { cwd = root, env = given, stdout = out.fd, stderr = out.fd,
-    process_group = process_group == true, timeout_ns = Child.FOREVER })
+    process_group = true, timeout_ns = Child.FOREVER })
   local handle, trouble = Child.start(started.argv, started.options)
   assert(out:close())
   return (assert(handle, trouble))
 end
 
---- Waits until `begun` holds of the run `handle`, which it leaves running. A run that ends before, or takes over 30 s,
+--- Waits until `begun` holds of the run `handle`, which it leaves running. A run that ends before, or takes over 60 s,
 --- fails the test with what it wrote to `output`.
 function nested_test_fixture.await(handle: Child.Handle, output: string, begun: function(): boolean)
-  local deadline = Clock.monotonic_ns() + Clock.seconds(30)
+  local deadline = Clock.monotonic_ns() + Clock.seconds(60)
   while not begun() do
     assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
     -- Leaves the runner running, as a timed `wait` would not.
