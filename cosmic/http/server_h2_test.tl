@@ -1131,10 +1131,16 @@ local function test_a_path_or_a_field_past_line_bytes_gets_431()
     assert(status("/" .. ("p"):rep(85), "v") == 431)
     local long <close> = assert(client:request({ method = "GET", path = "/", authority = ("a"):rep(93) }))
     assert(long.status == 431)
-    -- Cookies a client sends apart are one line there.
-    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a",
-      headers = { Cookie = { ("c"):rep(60), ("d"):rep(60) } } }))
-    assert(response.status == 431)
+    -- The values of a name a client gives twice are one line, joined.
+    for _, name in ipairs({ "Cookie", "X-A" }) do
+      local function twice(first: integer): integer
+        local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a",
+          headers = { [name] = { ("c"):rep(first), ("d"):rep(40) } } }))
+        return response.status
+      end
+      assert(twice(100 - #name - 4 - 2 - 40) == 200, name)
+      assert(twice(100 - #name - 4 - 2 - 40 + 1) == 431, name)
+    end
   end)
   assert(#said == 0, table.concat(said, "\n"))
 end

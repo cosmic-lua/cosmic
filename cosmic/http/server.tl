@@ -231,7 +231,8 @@ local record Server
     head_bytes?: integer
     --- The most bytes of one line of a head (8 KiB), its CRLF
     --- included, past which 431; and of a chunked body's size line or
-    --- trailer, past which 413.
+    --- trailer, past which 413. Over HTTP/2 a field given more than
+    --- once is one line, its values joined.
     line_bytes?: integer
     --- The most header lines of a head (100), past which 431.
     max_headers?: integer
@@ -804,6 +805,10 @@ local ows <const> = Fields.ows
 --- What a reply with no Reader body holds in place of the drop of one.
 local NOTHING_TO_DROP <const> = Defer.new(function() end)
 
+--- How much of a list a client sends is read element by element. A browser's own lists
+--- are a tenth of it, and reading one costs time for each byte.
+local LIST_BYTES <const> = 1024
+
 --- The codings the server writes, best first.
 local CODINGS <const>: {string} = { "zstd", "gzip" }
 
@@ -826,10 +831,15 @@ local CODINGS <const>: {string} = { "zstd", "gzip" }
 --- client naming `identity` with a weight above every coding's is
 --- given "identity"; one that leaves it unnamed is given a
 --- coding it accepts before it. An empty header accepts identity alone.
---- `offered` is the codings the caller can write.
+--- `offered` is the codings the caller can write. Of a header past
+--- 1024 bytes only the elements that end within them are read.
 function Server.encoding(header: string?, offered?: {string}): string?
   local choices = offered or CODINGS
   if header == nil then return "identity" end
+  if #header > LIST_BYTES then
+    -- An element cut short would lose its weight: it goes whole.
+    header = header:sub(1, LIST_BYTES + 1):match("^(.*),") or ""
+  end
   local named: mut {string: integer} = {}
   local star: integer? = nil
   local from = 1
@@ -1983,14 +1993,14 @@ end
 ---
 --- Range concerns only GET, and a server ignores it for every other
 --- method; a handler that honors If-Range passes nil where its
---- validator does not match. A `size` below 0
---- raises.
+--- validator does not match. A header past 1024 bytes is "whole". A
+--- `size` below 0 raises.
 function Server.range(header: string?, size: integer): Server.Range
   if size < 0 then
     error("http: Server.range's size must be from 0", 2)
   end
   local unranged: Server.Range = { kind = "whole" }
-  if header == nil then return unranged end
+  if header == nil or #header > LIST_BYTES then return unranged end
   local value = Fields.trim(header, 1, #header)
   local equals = value:find("=", 1, true)
   if equals == nil or value:sub(1, equals - 1):lower() ~= "bytes" or ows(value:byte(equals + 1)) then
@@ -2059,7 +2069,9 @@ end
 ---
 --- `*` names a representation that exists, so a handler asks only of
 --- one it has. A list element that is no entity tag names nothing, and
---- the rest are still read. An `etag` that is no entity tag raises.
+--- the rest are still read. Past a list's first 1024 bytes `etag` is
+--- only searched for, so it is found in what is no list, or across two
+--- tags, too. An `etag` that is no entity tag raises.
 function Server.none_match(header: string?, etag: string): boolean
   local own = entity_tag(etag, 1)
   if own == nil or own.last ~= #etag then
@@ -2069,14 +2081,14 @@ function Server.none_match(header: string?, etag: string): boolean
   local value = Fields.trim(header, 1, #header)
   if value == "*" then return true end
   local at = 1
-  while at <= #value do
+  while at <= math.min(#value, LIST_BYTES) do
     local b = value:byte(at)
     if b == 44 or ows(b) then
       at = at + 1
     else
       local found = entity_tag(value, at)
       local after = if found ~= nil then found.last + 1 else at end
-      while ows(value:byte(after)) do after = after + 1 end
+      after = value:find("[^ \t]", after) or (#value + 1)
       if found ~= nil and (after > #value or value:byte(after) == 44) then
         if found.opaque == own.opaque then return true end
       else
@@ -2086,7 +2098,9 @@ function Server.none_match(header: string?, etag: string): boolean
       at = after
     end
   end
-  return false
+  -- What is left is not read tag by tag, but never missed: a write
+  -- the request forbids must not go through.
+  return value:find(own.opaque, at, true) ~= nil
 end
 
 return Server

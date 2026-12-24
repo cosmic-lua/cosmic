@@ -74,3 +74,13 @@ local function test_a_malformed_element_is_ignored()
   assert(chosen("gzip;q=0., *", { "gzip" }) == "identity")
   assert(chosen("gzip;q=0.9, zstd;q=0.") == "gzip")
 end
+
+-- A header is read to its first 1024 bytes, whole elements only: one
+-- cut short is dropped, not read without its weight.
+local function test_a_long_header_is_read_to_its_bound()
+  assert(chosen((","):rep(1019) .. "gzip" .. (","):rep(500)) == "gzip")
+  assert(chosen((","):rep(1020) .. "gzip" .. (","):rep(500)) == "gzip")
+  assert(chosen((","):rep(1021) .. "gzip" .. (","):rep(500)) == "identity")
+  assert(chosen("zstd;q=0.5," .. (" "):rep(1009) .. "gzip;q=0") == "zstd")
+  assert(chosen(("x"):rep(2000)) == "identity")
+end
