@@ -650,6 +650,20 @@ local function test_fetch_sees_a_pack_kept_since_the_last_read(tmp: string)
   assert(#assert(repo:log({ from = THIRD })) == 3 and not repo:shallow())
 end
 
+--- A tip that is in a pack kept since this handle listed the packs is not asked for.
+local function test_fetch_asks_for_no_tip_of_a_newer_pack(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  assert(not repo:has(THIRD))
+  assert(assert(Git.open(root)):index_pack((assert(source:pack({ THIRD }, {})))))
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), script = { advertised_with({ { "refs/heads/main", THIRD } }, CAPS) },
+  })
+  assert(got ~= nil and got.objects == 0, tostring(why))
+end
+
 --- Fetches main into the repository at `root` from a server on the
 --- loopback that sends `replies`, and runs `rival` once the fetch has asked
 --- for the pack and before it is sent: what another process does meanwhile.

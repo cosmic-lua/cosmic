@@ -1,0 +1,23 @@
+file: src/lstrlib.c
+note: string.sub of a whole string gives that string, not a copy of it: a reader that hands out all it holds, or a trim of clean text, then costs the same at any length.
+--- find
+  if (start <= end)
+    lua_pushlstring(L, s + start - 1, (end - start) + 1);
+  else lua_pushliteral(L, "");
+  return 1;
+}
+
+
+static int str_reverse (lua_State *L) {
+--- replace
+  if (start == 1 && end == l)  /* all of it? */
+    lua_settop(L, 1);
+  else if (start <= end)
+    lua_pushlstring(L, s + start - 1, (end - start) + 1);
+  else lua_pushliteral(L, "");
+  return 1;
+}
+
+
+static int str_reverse (lua_State *L) {
+--- end

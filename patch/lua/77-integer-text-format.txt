@@ -1,5 +1,5 @@
 file: src/lstrlib.c
-note: string.format writes a plain "%d" or "%i" of an integer as `tostring` does (patch/lua/75-integer-text-write.txt), and runs snprintf only for a flag, a width, a precision, or a float or string that holds an integer. lua_numbertocstring counts its final zero.
+note: string.format writes a plain "%d" or "%i" of an integer as `tostring` does (patch/lua/75-integer-text-write.txt), one with a width by putwidth (patch/lua/83-format-width.txt), and runs snprintf only for a flag other than one 0, a precision, or a float or string that holds an integer. lua_numbertocstring counts its final zero.
 --- find
         case 'd': case 'i':
           flags = L_FMTFLAGSI;
@@ -9,5 +9,6 @@ note: string.format writes a plain "%d" or "%i" of an integer as `tostring` does
             nb = cast_int(lua_numbertocstring(L, arg, buff)) - 1;
             break;
           }
+          if ((nb = putwidth(L, arg, form, buff)) > 0) break;
           flags = L_FMTFLAGSI;
 --- end
