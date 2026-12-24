@@ -1079,14 +1079,9 @@ local function test_cpu_count_is_the_affinity_on_linux()
 end
 
 --- On macOS and Linux the memory available is a count of bytes, at least a megabyte and less than any machine
---- holds; on Linux no more than /proc/meminfo's MemTotal, where the worker's /proc has it. Elsewhere ENOSYS.
+--- holds; on Linux no more than /proc/meminfo's MemTotal, where the worker's /proc has it.
 local function test_memory_available_is_a_plausible_count_of_bytes()
-  local bytes, why, number = sys.memory_available()
-  local sysname = assert(sys.uname()).sysname
-  if sysname ~= "Darwin" and sysname ~= "Linux" then
-    assert(bytes == nil and number == sys.ENOSYS, why)
-    return
-  end
+  local bytes, why = sys.memory_available()
   assert(bytes ~= nil, why)
   assert(math.type(bytes) == "integer" and bytes >= (1 << 20) and bytes < (1 << 50), tostring(bytes))
   local meminfo, _ = Fs.read("/proc/meminfo")

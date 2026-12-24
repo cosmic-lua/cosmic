@@ -1904,7 +1904,7 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   local vendor = map_of(named.env)["VENDOR"]
   assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
       "'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', " ..
-      "'core/ares_config.h', 'core/bytes.h', 'core/chars.h', 'core/expat_config.h', " ..
+      "'core/ares_config.h', 'core/bytes.h', 'core/chars.h', " ..
       "'core/simd_text.cpp', 'core/simd_text.h', 'core/vendor_symbols.zig', " ..
       "'core/darwin-compat/**', 'core/checked-libc/**') }}", "the vendor cache hashes different inputs: " .. assert(vendor))
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'internal/build/zig.tl'" }) do
@@ -2974,7 +2974,12 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local _, moved = step_running(steps, "cosmic-ci place-tree")
   local _, based = step_running(steps, "cosmic-ci ceilings-base")
   local _, listed = step_running(steps, "cosmic-ci changed-paths")
-  assert(based < moved and listed < moved, "a step fetches from origin after the tree moved, without the checkout's credentials")
+  local parsers, held = step_running(steps, "wuffs-parsers.sh \"$BASE\"")
+  assert(based < moved and listed < moved and held < moved, "a step fetches from origin after the tree moved, without the checkout's credentials")
+  -- Go, which compiles the Wuffs parsers, is on the host: the leg's container has none.
+  assert(parsers["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && " ..
+      "steps.ceilings-base.outputs.sha != ''" and parsers.shell == "sh" and parsers["continue-on-error"] == nil and
+      map_of(parsers.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}", "the Wuffs parsers are held to their compiler otherwise")
   -- A draft's check is a ready one's, so marking it ready runs nothing again.
   local types = table.concat(filters_of(ci["on"])["pull_request"]!.types or {}, " ")
   assert(types == "opened synchronize reopened", "a pull request's check runs on other events: " ..

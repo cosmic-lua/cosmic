@@ -1,4 +1,8 @@
-/* The bindings of cosmic.protobuf: its messages and its writer. */
+/* The bindings of cosmic.protobuf: its messages and its writer. The
+ * bytes of a message are read by core/protobuf.wuffs, whose compiler
+ * proves that it reads inside them and that each length it answers fits
+ * in them; this file keeps the fields it finds, by their place in the
+ * whole message, and words what it refuses. */
 #include "protobuf.h"
 
 #include <inttypes.h>
@@ -10,8 +14,10 @@
 
 #include "chars.h"
 #include "crypto.h"
+#include "fail.h"
 #include "lauxlib.h"
 #include "meta.h"
+#include "protobuf_wuffs.h"
 #include "simd_text.h"
 
 #define MESSAGE_TYPE "cosmic.protobuf.message"
@@ -103,43 +109,59 @@ static void counted (char *into, size_t size, lua_Integer n, const char *noun) {
   snprintf(into, size, "%" PRId64 " %s%s", (int64_t)n, noun, n == 1 ? "" : "s");
 }
 
-/* Bytes being read: those left are at[0..left). */
-struct input {
-  const char *at;
-  size_t left;
-};
-
-/* Reads a varint into `*value` and moves past it. NULL, or why there is
- * none, where `*value` is as it was: the bytes end inside it, or it holds
- * more than 64 bits, of which the tenth byte has the last alone. */
-static const char *read_varint (struct input *in, uint64_t *value) {
-  uint64_t bits = 0;
-  for (unsigned shift = 0; in->left > 0; shift += 7) {
-    unsigned char byte = (unsigned char)*in->at;
-    in->at += 1;
-    in->left -= 1;
-    if (shift == 63 && byte > 1) {
-      return "a varint holds more than 64 bits";
-    }
-    bits |= (uint64_t)(byte & 0x7f) << shift;
-    if (byte < 0x80) {
-      *value = bits;
-      return NULL;
-    }
+/* A reader of the `size` bytes at `data`, which go into `*src`. Nothing
+ * writes through that: Wuffs has one slice type in C for both. Raises
+ * where the reader does not start, which no caller can cause. */
+static void open_reader (lua_State *L, wuffs_protobuf__reader *in,
+                         wuffs_base__slice_u8 *src, const char *data, size_t size) {
+  wuffs_base__status status =
+    wuffs_protobuf__reader__initialize(in, sizeof *in, WUFFS_VERSION, 0);
+  if (!wuffs_base__status__is_ok(&status)) {
+    luaL_error(L, "%s", wuffs_base__status__message(&status));
   }
-  return "the bytes end inside a varint";
+  *src = wuffs_base__make_slice_u8((uint8_t *)data, size);
 }
 
-/* Reads the little-endian integer of `width` bytes, which are left, and
- * moves past it. */
-static uint64_t read_fixed (struct input *in, size_t width) {
-  uint64_t bits = 0;
-  for (size_t i = 0; i < width; i++) {
-    bits |= (uint64_t)(unsigned char)in->at[i] << (8 * i);
+/* What the error `status` of the reader says, without the "protobuf: "
+ * each begins with, or NULL where it is none. */
+static const char *trouble_of (wuffs_base__status status) {
+  if (wuffs_base__status__is_ok(&status)) {
+    return NULL;
   }
-  in->at += width;
-  in->left -= width;
-  return bits;
+  return wuffs_base__status__message(&status) + sizeof "protobuf: " - 1;
+}
+
+/* Why the reader refused the value of the field whose key it read at byte
+ * `byte`. */
+static void word_field (char why[why_size], const wuffs_protobuf__reader *in,
+                        wuffs_base__status status, int64_t byte) {
+  uint32_t number = wuffs_protobuf__reader__number(in);
+  int wire = (int)wuffs_protobuf__reader__wire(in);
+  if (status.repr == wuffs_protobuf__error__the_bytes_end_inside_a_fixed_number) {
+    snprintf(why, why_size,
+             "protobuf: byte %" PRId64
+             ": the bytes end inside the %d bytes of field %" PRIu32,
+             byte, wire == wire_fixed64 ? 8 : 4, number);
+  } else if (status.repr ==
+             wuffs_protobuf__error__a_length_passes_the_end_of_the_bytes) {
+    snprintf(why, why_size,
+             "protobuf: byte %" PRId64 ": the length of field %" PRIu32
+             " passes the end of the bytes",
+             byte, number);
+  } else if (status.repr == wuffs_protobuf__error__a_group) {
+    snprintf(why, why_size,
+             "protobuf: byte %" PRId64 ": field %" PRIu32
+             " is a group (wire type %d), which is not read",
+             byte, number, wire);
+  } else if (status.repr == wuffs_protobuf__error__no_wire_type) {
+    snprintf(why, why_size,
+             "protobuf: byte %" PRId64 ": field %" PRIu32
+             " has wire type %d, which the format does not have",
+             byte, number, wire);
+  } else {
+    snprintf(why, why_size, "protobuf: byte %" PRId64 ": field %" PRIu32 ": %s",
+             byte, number, trouble_of(status));
+  }
 }
 
 /* Reads the fields in `size` bytes at `offset` of `data`. With `m`,
@@ -147,36 +169,25 @@ static uint64_t read_fixed (struct input *in, size_t width) {
  * it of its number; without, they are only counted. `*at` moves past
  * them, and may not pass `max_fields`. False and `why`, the module's
  * own words, where the bytes are no message. */
-static bool read_fields (const char *data, size_t offset, size_t size,
-                         struct message *m, size_t *at, lua_Integer max_fields,
-                         char why[why_size]) {
-  struct input in = {data + offset, size};
+static bool read_fields (lua_State *L, const char *data, size_t offset,
+                         size_t size, struct message *m, size_t *at,
+                         lua_Integer max_fields, char why[why_size]) {
+  wuffs_protobuf__reader in;
+  wuffs_base__slice_u8 src;
+  open_reader(L, &in, &src, data + offset, size);
   /* An entry is named by an int32_t, and a message has two slots for each. */
   if (max_fields > INT32_MAX / 2) {
     max_fields = INT32_MAX / 2;
   }
   for (;;) {
-    int64_t byte = (int64_t)(in.at - data) + 1;
-    if (in.left == 0) {
+    uint64_t begun = wuffs_protobuf__reader__at(&in);
+    if (begun == size) {
       return true;
     }
-    uint64_t key = 0;
-    const char *trouble = read_varint(&in, &key);
+    int64_t byte = (int64_t)(offset + begun) + 1;
+    const char *trouble = trouble_of(wuffs_protobuf__reader__key(&in, src));
     if (trouble != NULL) {
       snprintf(why, why_size, "protobuf: byte %" PRId64 ": %s", byte, trouble);
-      return false;
-    }
-    if (key >> 3 > (uint64_t)max_number) {
-      snprintf(why, why_size,
-               "protobuf: byte %" PRId64 ": a field number above %d", byte,
-               (int)max_number);
-      return false;
-    }
-    int wire = (int)(key & 7);
-    uint32_t number = (uint32_t)(key >> 3);
-    if (number == 0) {
-      snprintf(why, why_size, "protobuf: byte %" PRId64 ": a field number of 0",
-               byte);
       return false;
     }
     if ((lua_Integer)*at >= max_fields) {
@@ -185,59 +196,23 @@ static bool read_fields (const char *data, size_t offset, size_t size,
       snprintf(why, why_size, "protobuf: the message holds more than %s", fields);
       return false;
     }
-    uint64_t value = 0;
-    size_t length = 0;
-    if (wire == wire_varint || wire == wire_len) {
-      trouble = read_varint(&in, &value);
-      if (trouble != NULL) {
-        snprintf(why, why_size, "protobuf: byte %" PRId64 ": field %" PRIu32 ": %s",
-                 byte, number, trouble);
-        return false;
-      }
-    }
-    if (wire == wire_fixed64 || wire == wire_fixed32) {
-      size_t width = wire == wire_fixed64 ? 8 : 4;
-      if (in.left < width) {
-        snprintf(why, why_size,
-                 "protobuf: byte %" PRId64
-                 ": the bytes end inside the %d bytes of field %" PRIu32,
-                 byte, (int)width, number);
-        return false;
-      }
-      value = read_fixed(&in, width);
-    } else if (wire == wire_len) {
-      if (value > in.left) {
-        snprintf(why, why_size,
-                 "protobuf: byte %" PRId64 ": the length of field %" PRIu32
-                 " passes the end of the bytes",
-                 byte, number);
-        return false;
-      }
-      length = (size_t)value;
-      value = (uint64_t)(in.at - data);
-      in.at += length;
-      in.left -= length;
-    } else if (wire == 3 || wire == 4) {
-      snprintf(why, why_size,
-               "protobuf: byte %" PRId64 ": field %" PRIu32
-               " is a group (wire type %d), which is not read",
-               byte, number, wire);
-      return false;
-    } else if (wire != wire_varint) {
-      snprintf(why, why_size,
-               "protobuf: byte %" PRId64 ": field %" PRIu32
-               " has wire type %d, which the format does not have",
-               byte, number, wire);
+    wuffs_base__status status = wuffs_protobuf__reader__field(&in, src);
+    if (!wuffs_base__status__is_ok(&status)) {
+      word_field(why, &in, status, byte);
       return false;
     }
     if (m != NULL) {
+      uint32_t number = wuffs_protobuf__reader__number(&in);
       struct entry *entries = entries_of(m);
       int32_t *slots = slots_of(m);
       struct entry *e = &entries[*at];
-      e->value = value;
-      e->length = length;
+      e->value = wuffs_protobuf__reader__value(&in);
+      e->length = (size_t)wuffs_protobuf__reader__length(&in);
       e->number = number;
-      e->wire = (uint8_t)wire;
+      e->wire = (uint8_t)wuffs_protobuf__reader__wire(&in);
+      if (e->wire == wire_len) {
+        e->value += offset;
+      }
       size_t slot = slot_of(m, number);
       while (slots[slot] != no_entry && entries[slots[slot]].number != number) {
         slot = (slot + 1) & (m->buckets - 1);
@@ -284,19 +259,6 @@ static struct message *push_message (lua_State *L, int bytes, size_t count,
   return m;
 }
 
-/* A value's failure: nil and why. */
-static int refuse (lua_State *L, const char *why) {
-  lua_pushnil(L);
-  lua_pushstring(L, why);
-  return 2;
-}
-
-/* A value and the "" that says it is one. */
-static int answer (lua_State *L) {
-  lua_pushliteral(L, "");
-  return 2;
-}
-
 /* decode(data, max_depth, max_fields): the message and "", or nil and
  * why the bytes are none. */
 static int protobuf_decode (lua_State *L) {
@@ -306,13 +268,13 @@ static int protobuf_decode (lua_State *L) {
   lua_Integer max_fields = luaL_checkinteger(L, 3);
   char why[why_size];
   size_t count = 0;
-  if (!read_fields(data, 0, size, NULL, &count, max_fields, why)) {
-    return refuse(L, why);
+  if (!read_fields(L, data, 0, size, NULL, &count, max_fields, why)) {
+    return cosmic_refused(L, why);
   }
   struct message *m = push_message(L, 1, count, 1, max_depth, max_fields);
   size_t at = 0;
-  read_fields(data, 0, size, m, &at, max_fields, why);
-  return answer(L);
+  read_fields(L, data, 0, size, m, &at, max_fields, why);
+  return cosmic_succeeded(L);
 }
 
 /* decode_varint(data, at): a table of the varint at byte `at` and the
@@ -323,20 +285,19 @@ static int protobuf_decode_varint (lua_State *L) {
   lua_Integer start = luaL_checkinteger(L, 2);
   luaL_argcheck(L, start >= 1, 2, "no position");
   size_t offset = (lua_Unsigned)start - 1 > size ? size : (size_t)start - 1;
-  struct input in = {data + offset, size - offset};
-  uint64_t value = 0;
-  const char *trouble = read_varint(&in, &value);
-  if (trouble != NULL) {
-    lua_pushnil(L);
-    lua_pushfstring(L, "protobuf: %s", trouble);
-    return 2;
+  wuffs_protobuf__reader in;
+  wuffs_base__slice_u8 src;
+  open_reader(L, &in, &src, data + offset, size - offset);
+  wuffs_base__status status = wuffs_protobuf__reader__varint(&in, src);
+  if (!wuffs_base__status__is_ok(&status)) {
+    return cosmic_refused(L, wuffs_base__status__message(&status));
   }
   lua_createtable(L, 0, 2);
-  lua_pushinteger(L, (lua_Integer)value);
+  lua_pushinteger(L, (lua_Integer)wuffs_protobuf__reader__value(&in));
   lua_setfield(L, -2, "value");
-  lua_pushinteger(L, (lua_Integer)(size - in.left) + 1);
+  lua_pushinteger(L, (lua_Integer)(offset + wuffs_protobuf__reader__at(&in)) + 1);
   lua_setfield(L, -2, "next");
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 /* The field number at argument 2, or 0, which no field has, where it is
@@ -518,7 +479,7 @@ static int push_embedded (lua_State *L, struct message *m, lua_Integer number,
     counted(messages, sizeof messages, m->max_depth, "message");
     snprintf(why, why_size, "protobuf: field %" PRId64 " nests deeper than %s",
              (int64_t)number, messages);
-    return refuse(L, why);
+    return cosmic_refused(L, why);
   }
   struct entry *entries = entries_of(m);
   int32_t last = only != no_entry ? only : last_of(m, number);
@@ -542,18 +503,17 @@ static int push_embedded (lua_State *L, struct message *m, lua_Integer number,
       if ((lua_Integer)e->number != number || e->wire != wire_len) {
         continue;
       }
-      if (!read_fields(m->data, (size_t)e->value, e->length, child, &at,
+      if (!read_fields(L, m->data, (size_t)e->value, e->length, child, &at,
                        m->max_fields, why)) {
-        lua_pushnil(L);
         lua_pushfstring(L, "%s (in field %I)", why, number);
-        return 2;
+        return cosmic_refused_from_top(L);
       }
     }
     if (pass == 0) {
       lua_pushinteger(L, (lua_Integer)at);
     }
   }
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 static int message_message (lua_State *L) {
@@ -585,7 +545,7 @@ static int message_repeated_message (lua_State *L) {
      * with no field too. */
     return push_embedded(L, m, number, no_entry);
   }
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 /* What a repeated read makes of each number it finds. */
@@ -641,36 +601,34 @@ static int repeated (lua_State *L, enum kind kind, uint8_t wire, size_t width) {
     if (e->wire == wire) {
       push_one(L, kind, e->value);
       lua_rawseti(L, -2, ++found);
-    } else if (e->wire == wire_len && width == 0) {
-      struct input in = {m->data + e->value, e->length};
-      while (in.left > 0) {
-        uint64_t value = 0;
-        const char *trouble = read_varint(&in, &value);
-        if (trouble != NULL) {
-          snprintf(why, why_size, "protobuf: packed field %" PRId64 ": %s",
-                   (int64_t)number, trouble);
-          return refuse(L, why);
-        }
-        push_one(L, kind, value);
-        lua_rawseti(L, -2, ++found);
-      }
     } else if (e->wire == wire_len) {
-      if (e->length % width != 0) {
+      if (width != 0 && e->length % width != 0) {
         char bytes[40];
         counted(bytes, sizeof bytes, (lua_Integer)e->length, "byte");
         snprintf(why, why_size,
                  "protobuf: packed field %" PRId64 " is %s, no multiple of %d",
                  (int64_t)number, bytes, (int)width);
-        return refuse(L, why);
+        return cosmic_refused(L, why);
       }
-      struct input in = {m->data + e->value, e->length};
-      while (in.left > 0) {
-        push_one(L, kind, read_fixed(&in, width));
+      wuffs_protobuf__reader in;
+      wuffs_base__slice_u8 src;
+      open_reader(L, &in, &src, m->data + e->value, e->length);
+      while (wuffs_protobuf__reader__at(&in) < e->length) {
+        const char *trouble = trouble_of(
+          width == 0 ? wuffs_protobuf__reader__varint(&in, src)
+          : width == 4 ? wuffs_protobuf__reader__fixed32(&in, src)
+                       : wuffs_protobuf__reader__fixed64(&in, src));
+        if (trouble != NULL) {
+          snprintf(why, why_size, "protobuf: packed field %" PRId64 ": %s",
+                   (int64_t)number, trouble);
+          return cosmic_refused(L, why);
+        }
+        push_one(L, kind, wuffs_protobuf__reader__value(&in));
         lua_rawseti(L, -2, ++found);
       }
     }
   }
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 static int message_repeated_int (lua_State *L) {
@@ -1289,12 +1247,10 @@ static int writer_encode (lua_State *L) {
     return 2;
   }
   if (w->open != no_open) {
-    lua_pushnil(L);
-    lua_pushstring(L, unclosed);
-    return 2;
+    return cosmic_refused(L, unclosed);
   }
   lua_pushlstring(L, w->data, w->size);
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 /* writer(): a writer of a message with no fields yet. */

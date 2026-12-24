@@ -254,17 +254,17 @@ end
 local function test_a_development_app_serves_the_loopback_only()
   local app = Dev.app({ routes = routes(), sink = quiet() }, { enabled = true })
   for _, host in ipairs({ "0.0.0.0", "10.0.0.5", "127.evil.example", "::", "::2", "127.0.0" }) do
-    local ok, why = Web.serve(app, { listeners = { Net.tcp(host, 0) } })
+    local ok, why = Web.serve(app, { server = { listeners = { Net.tcp(host, 0) } } })
     assert(ok == nil and tostring(why):find("loopback", 1, true) ~= nil, host .. ": " .. tostring(why))
   end
-  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0), Net.tcp("10.1.2.3", 0) } })
+  local ok, why = Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 0), Net.tcp("10.1.2.3", 0) } } })
   assert(ok == nil and tostring(why):find("loopback", 1, true) ~= nil, "one address beyond the loopback is enough")
   assert(tostring(why):find("unset COSMIC_WEB_DEV", 1, true) ~= nil, "it says what turned the mode on: " .. tostring(why))
 end
 
 local function test_a_development_app_refuses_a_trusted_proxy_and_says_what_turned_the_mode_on()
   local app = Dev.app({ routes = routes(), sink = quiet(), trusted_proxy = { "loopback" } }, { enabled = true })
-  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) } })
+  local ok, why = Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 0) } } })
   assert(ok == nil and tostring(why):find("trusted_proxy", 1, true) ~= nil, tostring(why))
   assert(tostring(why):find("unset COSMIC_WEB_DEV", 1, true) ~= nil, tostring(why))
 end
@@ -273,7 +273,7 @@ end
 --- refuses one as it does an address beyond the loopback.
 local function test_a_development_app_refuses_a_socket_file(tmp: string)
   local app = Dev.app({ routes = routes(), sink = quiet() }, { enabled = true })
-  local ok, why = Web.serve(app, { listeners = { Net.unix(tmp .. "/app.sock") } })
+  local ok, why = Web.serve(app, { server = { listeners = { Net.unix(tmp .. "/app.sock") } } })
   assert(ok == nil and tostring(why):find("socket file", 1, true) ~= nil, tostring(why))
 end
 
@@ -352,7 +352,7 @@ end
 
 local function test_a_development_app_with_a_trusted_proxy_is_refused()
   local app = Dev.app({ routes = routes(), sink = quiet(), trusted_proxy = { "loopback" } }, { enabled = true })
-  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) } })
+  local ok, why = Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 0) } } })
   assert(ok == nil and tostring(why):find("trusted_proxy", 1, true) ~= nil, tostring(why))
 end
 

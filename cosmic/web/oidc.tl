@@ -110,7 +110,6 @@ local Response = require("cosmic.web.response")
 local Session = require("cosmic.web.session")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
-local Share = require("internal.cosmic.web_share")
 
 local record Oidc
   --- Who logged in: see [`cosmic.web.identity.Oidc`].
@@ -286,6 +285,13 @@ local function random_token(): string
   return (assert(Oauth.random(32)))
 end
 
+--- Whether `url` has a fragment, which an authorization or token
+--- endpoint must not (RFC 6749 sections 3.1 and 3.2), and after which a
+--- query added to the URL would be part of the fragment.
+local function has_fragment(url: string): boolean
+  return url:find("#", 1, true) ~= nil
+end
+
 --- The provider `doc`, a discovery document, describes, checked
 --- against the issuer asked for: nil and why for one that names another
 --- issuer (Discovery section 4.3) or lacks an endpoint, or an endpoint
@@ -299,10 +305,13 @@ local function read_provider(doc: {string: Json.Value}, issuer: string): Oidc.Pr
     local url = Json.string_of(doc[name])
     if url == nil then return nil, "the discovery document has no " .. name end
     if not secure_url(url) then return nil, ("the provider's %s is not https"):format(name) end
+    if name ~= "jwks_uri" and has_fragment(url) then
+      return nil, ("the provider's %s has a fragment (#)"):format(name)
+    end
     found[name] = url
   end
   local ending = Json.string_of(doc["end_session_endpoint"])
-  if ending ~= nil and not secure_url(ending, true) then ending = nil end
+  if ending ~= nil and (has_fragment(ending) or not secure_url(ending, true)) then ending = nil end
   return {
     issuer = issuer,
     authorization_endpoint = assert(found["authorization_endpoint"]),
@@ -428,6 +437,11 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       error("web: oidc: provider's authorization_endpoint, token_endpoint and jwks_uri must be https URLs", 2)
     end
     local ending = given.end_session_endpoint
+    for _, url in ipairs({ given.authorization_endpoint, given.token_endpoint, ending or "" }) do
+      if has_fragment(url) then
+        error("web: oidc: a provider's endpoint must not have a fragment (#): " .. url, 2)
+      end
+    end
     if ending ~= nil and not secure_url(ending, true) then
       error("web: oidc: provider's end_session_endpoint must be an https URL", 2)
     end
@@ -667,7 +681,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     -- Nothing waits between asking and counting, and an address counts its
     -- trades under way, so that trades waiting on the provider count too.
     -- An IPv6 client counts by its /64, or one host has an address for each trade.
-    local address = Share.client_key(req) or (if req.client ~= nil then req.client.host else "-" end)
+    local address = Attempts.client_key(req)
     local wait_ns = math.max(by_address:wait_ns(address), failed_by_address:wait_ns(address),
       everyone:wait_ns(""))
     if wait_ns == 0 and (trading[address] or 0) >= FAILURES_PER_ADDRESS then

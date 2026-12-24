@@ -142,8 +142,12 @@ local record importer
     mut refused: boolean
     --- Whether a file checked alone was refused for a `require` of a module that is not there; a tree's compile says none.
     mut unfound?: boolean
+    ---
+    --- With `roots_only`, a module that requires a refused one is left unchecked: the caller builds the tree again once
+    --- the refused ones are mended, and has no use before then for what else is wrong.
     tell?: function(string)
     patience_ns?: integer
+    roots_only?: boolean
   end
 
   --- Which of `modules`, every module of the tree staged in `db`, a checked compile writes its checks in, by path: the
@@ -975,8 +979,9 @@ end
 
 --- An [`importer.Outcome`] that says a refusal ahead of the report on standard error, as the run's other lines are said:
 --- what a verb that builds the tree on purpose hands its compile.
-function importer.telling(): importer.Outcome
-  return { refused = false, tell = function(line: string) log:complain(line) end }
+--- @param roots_only whether what requires a refused module is left unchecked ([`importer.Outcome`])
+function importer.telling(roots_only?: boolean): importer.Outcome
+  return { refused = false, tell = function(line: string) log:complain(line) end, roots_only = roots_only }
 end
 
 --- One compile of a derived tree ([`compile_derived`]): what it is given, what it holds out and leaves out as it
@@ -1477,7 +1482,8 @@ local function fan_out(c: Compiling, shared: importer.Shared)
 end
 
 --- Refuses `m` of a run over the tree, which requires a module that did not build, and checks it all the same where
---- the declarations of every refused module it requires stand.
+--- the declarations of every refused module it requires stand, unless the caller asked for the refused ones alone
+--- ([`importer.Outcome`]'s `roots_only`).
 local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
   local failed, roots_of, roots_by_file, own_refused = c.failed, c.roots_of, c.roots_by_file, c.own_refused
   local reading, result, judged, hints = c.reading, c.result, c.judged, c.hints
@@ -1502,7 +1508,8 @@ local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
   -- The module cannot be built, and is checked all the same where the declarations of every refused module it
   -- requires stand: its own findings are told in this run, and nothing of it is written, kept or run.
   local examined = reading.built
-  local checked = examined ~= nil
+  local outcome = c.outcome
+  local checked = examined ~= nil and not (outcome ~= nil and outcome.roots_only == true)
   for _, name in ipairs(m.requires) do
     if failed[name] == true and (examined == nil or examined.standing[name] ~= true) then
       checked = false

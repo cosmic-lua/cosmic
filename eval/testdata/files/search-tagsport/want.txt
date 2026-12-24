@@ -1,0 +1,8 @@
+11
+nil	i1 would have -1
+nil	no such sku: zz
+0
+i1	ink	0	no price	0
+p1	fine pen	11	1.25	3
+i1	-2	1
+p1	-4	1

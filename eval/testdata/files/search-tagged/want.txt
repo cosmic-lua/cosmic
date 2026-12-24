@@ -1,0 +1,13 @@
+nightly on mon at 4
+fetch https://example.com/a.csv retries 3
+run sort -u a.csv LC_ALL=C TMP=/tmp
+wait 2.5
+run wc -l
+fetch https://example.com/b.csv retries 0
+broken.json: 6 faults
+/on/day
+/on/hour
+/steps/0/retries
+/steps/1/run/1
+/steps/2
+/steps/3/wait

@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "memory.h"
+#include "retry.h"
 
 ssize_t cosmic_read_small (const char *path, int flags, char *text,
                            size_t room) {
@@ -21,22 +22,15 @@ ssize_t cosmic_read_small (const char *path, int flags, char *text,
   }
   int fd = open(path, O_RDONLY | O_CLOEXEC | flags);
   if (fd < 0) return -1;
-  size_t have = 0;
-  while (have < room - 1) {
-    ssize_t got = read(fd, text + have, room - 1 - have);
-    if (got < 0 && errno == EINTR) continue;
-    if (got < 0) {
-      int failure = errno;
-      close(fd);
-      errno = failure;
-      return -1;
-    }
-    if (got == 0) break;
-    have += (size_t)got;
-  }
+  ssize_t have = cosmic_read_full(fd, text, room - 1);
+  int failure = errno;
   close(fd);
+  if (have < 0) {
+    errno = failure;
+    return -1;
+  }
   text[have] = '\0';
-  return (ssize_t)have;
+  return have;
 }
 
 #if defined(__linux__)
@@ -49,26 +43,27 @@ int cosmic_read_whole (const char *path, char **text, size_t *used) {
   char *block = cosmic_malloc(room);
   int failure = block == NULL ? ENOMEM : 0;
   while (failure == 0) {
-    if (have == room) {
-      char *grown = room > SIZE_MAX / 2 ? NULL : cosmic_realloc(block, room * 2);
-      if (grown == NULL) {
-        failure = ENOMEM;
-        break;
-      }
-      block = grown;
-      room *= 2;
+    ssize_t got = cosmic_read_full(fd, block + have, room - 1 - have);
+    if (got < 0) {
+      failure = errno;
+      break;
     }
-    ssize_t got = read(fd, block + have, room - have);
-    if (got < 0 && errno == EINTR) continue;
-    if (got < 0) failure = errno;
-    if (got <= 0) break;
     have += (size_t)got;
+    if (have < room - 1) break;
+    char *grown = room > SIZE_MAX / 2 ? NULL : cosmic_realloc(block, room * 2);
+    if (grown == NULL) {
+      failure = ENOMEM;
+      break;
+    }
+    block = grown;
+    room *= 2;
   }
   close(fd);
   if (failure != 0) {
     cosmic_free(block);
     return failure;
   }
+  block[have] = '\0';
   *text = block;
   *used = have;
   return 0;

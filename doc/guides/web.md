@@ -630,7 +630,7 @@ return function(): integer
   local app = Tasks.app{
     keys = keys,
   }
-  local ok, trouble = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 8080) } })
+  local ok, trouble = Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 8080) } } })
   if not ok then
     log:complain(tostring(trouble))
     return 1

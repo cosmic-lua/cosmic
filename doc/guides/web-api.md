@@ -152,7 +152,7 @@ return function(): integer
   local origins = String.split(Env.get("NOTES_ORIGINS") or "", ",")
   if #origins == 1 and origins[1] == "" then origins = {} end
   local app = Web.app{ routes = { Api.mount{ token = token, origins = origins } } }
-  local ok, trouble = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 8080) } })
+  local ok, trouble = Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 8080) } } })
   if not ok then
     log:complain(tostring(trouble))
     return 1
