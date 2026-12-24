@@ -23,8 +23,8 @@ local record Through
   --- The token its owner gave (`cosmic wireguard relay --token-file`), a secret.
   token: string
   --- What opens the WebSocket, for a program whose host has its own, as a
-  --- web page has: a stream of what the binary messages hold. Nil for
-  --- [`WebSocket.connect`].
+  --- web page has: a stream of what the binary messages hold. Its task is
+  --- cancelled where it takes too long. Nil for [`WebSocket.connect`].
   web_socket?: Dial
 end
 
@@ -32,9 +32,12 @@ end
 local ANSWER_NS <const> = Clock.seconds(15)
 --- How long the first wait before a lost WebSocket is opened again is, and the longest.
 local AGAIN_NS <const>, AGAIN_MOST_NS <const> = Clock.seconds(1), Clock.seconds(30)
---- How long nothing may come back after a datagram went, before the WebSocket is taken for dead: a machine that slept
---- or changed its network is told of no end.
+--- How long nothing may come back after a handshake was asked for, before the WebSocket is taken for dead: a machine
+--- that slept or changed its network is told of no end. A tunnel that hears nothing asks for a handshake again and
+--- again; no other message is one that the peer must answer.
 local SILENCE_NS <const> = Clock.seconds(60)
+--- The type of WireGuard's message that asks for a handshake, its first byte.
+local INITIATION <const> = 1
 --- The most datagrams that wait for a WebSocket to take them; past it one is dropped.
 local WAITING_MOST <const> = 512
 --- The most bytes written in one message, less than the relay takes.
@@ -62,7 +65,7 @@ local record Line
   mut waiting: mut {string}
   --- Wakes the task that writes them.
   wake: Poll.Notifier
-  --- When the first datagram went that nothing has come after; nil for none.
+  --- When the first handshake was asked for that nothing has come after; nil for none.
   mut unanswered_at?: integer
 end
 
@@ -71,8 +74,8 @@ local function asking(through: Through, endpoint: string): string, {string}
   return Url.with_query(through.url, Url.encode_query({ { name = "endpoint", value = endpoint } })), Relay.protocols(through.token)
 end
 
---- Opens a WebSocket for `endpoint`, waiting at most `timeout_ns`.
-local function open(through: Through, endpoint: string, timeout_ns: integer): (Link) | (nil, Failure)
+--- Opens a WebSocket for `endpoint`; [`WebSocket.connect`] is given `timeout_ns`.
+local function connected(through: Through, endpoint: string, timeout_ns: integer): (Link) | (nil, Failure)
   local url, protocols = asking(through, endpoint)
   local dial = through.web_socket
   if dial ~= nil then
@@ -80,9 +83,17 @@ local function open(through: Through, endpoint: string, timeout_ns: integer): (L
     if stream == nil then
       return nil, Failure.within(why, "the relay at " .. through.url .. " took no WebSocket for " .. endpoint)
     end
+    stream:set_timeout(ANSWER_NS)
     return {
       write = function(bytes: string): (true) | (nil, Failure) return stream:write(bytes) end,
-      read = function(): (string | false) | (nil, Failure) return stream:read() end,
+      read = function(): (string | false) | (nil, Failure)
+        -- The limit is for writes: a relay may be quiet as long as it likes.
+        while true do
+          local bytes, lost = stream:read()
+          if bytes ~= nil then return bytes end
+          if lost.kind ~= "timeout" then return nil, lost end
+        end
+      end,
       close = function() local _, _ = stream:close() end,
     }
   end
@@ -101,15 +112,43 @@ local function open(through: Through, endpoint: string, timeout_ns: integer): (L
     read = function(): (string | false) | (nil, Failure)
       local message, lost = ws:receive()
       if message == nil then return nil, lost end
-      if message.kind ~= "binary" then return false end
-      return message.data
+      if message.kind == "binary" then return message.data end
+      return nil, Failure.new(("it closed the WebSocket (%d %s)"):format(message.code or 1005, message.data))
     end,
     close = function() local _, _ = ws:close() end,
   }
 end
 
+--- [`connected`], in at most `timeout_ns` in all, whatever `through`'s WebSocket does.
+local function open(through: Through, endpoint: string, timeout_ns: integer): (Link) | (nil, Failure)
+  local record Made
+    mut link?: Link
+    mut why?: Failure
+    mut late: boolean
+  end
+  local made: Made = { late = false }
+  local task = Poll.spawn(function()
+    local link, why = connected(through, endpoint, timeout_ns)
+    if link == nil then
+      made.why = why
+    elseif made.late then
+      link.close()
+    else
+      made.link = link
+    end
+  end)
+  local _, slow = task:join(timeout_ns)
+  local link = made.link
+  if link ~= nil then return link end
+  made.late = true
+  task:cancel()
+  return nil, made.why or Failure.within(slow or Failure.closed("the task ended"), "the relay at " .. through.url)
+end
+
 --- The ways to a tunnel's endpoints.
 local class Links
+  --- Internal: how long is too quiet, [`SILENCE_NS`].
+  mut silence_ns: integer
   --- Internal: the relay.
   through: Through
   --- Internal: each endpoint's, by its name.
@@ -135,6 +174,9 @@ local class Links
   function send(self, endpoint: string, datagram: string): boolean
     local line = self.lines[endpoint]
     if line == nil or line.link == nil or #line.waiting >= WAITING_MOST then return false end
+    if datagram:byte(1) == INITIATION and line.unanswered_at == nil then
+      line.unanswered_at = Clock.monotonic_ns()
+    end
     local framed = Relay.framed(datagram)
     line.waiting[#line.waiting + 1] = framed
     line.wake:notify_all()
@@ -155,7 +197,9 @@ local class Links
       if bytes == nil then return why end
       if bytes == false then return Failure.closed("the relay closed the WebSocket") end
       line.unanswered_at = nil
-      frames:feed(bytes, function(datagram: string) self.take(datagram, line.endpoint) end)
+      if not frames:feed(bytes, function(datagram: string) self.take(datagram, line.endpoint) end) then
+        return Failure.new("it sent what is no datagram")
+      end
     end
   end
 
@@ -202,11 +246,8 @@ local class Links
       else
         local waiting = line.waiting
         line.waiting = {}
-        local now = Clock.monotonic_ns()
         local since = line.unanswered_at
-        if since == nil then
-          line.unanswered_at = now
-        elseif now - since > SILENCE_NS then
+        if since ~= nil and Clock.monotonic_ns() - since > self.silence_ns then
           link.close()
           return
         end
@@ -256,7 +297,7 @@ function RelayLinks.new(through: Through, take: function(datagram: string, endpo
     return nil, Failure.new("wireguard: the relay's token is at least " .. tostring(Relay.TOKEN_LEAST) ..
         " letters, digits, - or _")
   end
-  return { through = through, lines = {}, take = take }
+  return { through = through, lines = {}, take = take, silence_ns = SILENCE_NS }
 end
 
 return RelayLinks

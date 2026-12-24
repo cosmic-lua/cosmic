@@ -8,6 +8,7 @@ local Key = require("cosmic.key")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("cosmic.wireguard.relay")
+local RelayLinks = require("cosmic.wireguard.relay_links")
 local Server = require("cosmic.http.server")
 local type Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
@@ -67,7 +68,8 @@ local function beside(fn: function(config: Wireguard.Config, port: integer, cut:
   }, function(at: Net.Address)
     local far <close> = assert(Wireguard.start(config_of(b, "10.0.0.1", a, "10.0.0.2", ""), { host = "127.0.0.1" }))
     local endpoint = "127.0.0.1:" .. tostring(far:port()!)
-    handle = Relay.new({ endpoints = { endpoint }, token = TOKEN, log = function(_: string) end })
+    handle = Relay.new({ endpoints = { endpoint }, token = TOKEN, clients = 4, log = function(_: string)
+    end })
     local _ = answer_once(far)
     fn(config_of(a, "10.0.0.2", b, "10.0.0.1", "Endpoint = " .. endpoint .. "\n"), at.port!, function()
       for _, conn in ipairs(conns) do
@@ -119,6 +121,53 @@ local function test_what_the_relay_refuses_fails_the_start_and_shows_no_token()
   end
   local tunnel, why = Wireguard.new(config, { relay = { url = "wss://relay.example/", token = "short" } })
   assert(tunnel == nil and tostring(why):find("at least 32", 1, true) ~= nil, tostring(why))
+end
+
+--- A WebSocket of the host's that takes what is written and says nothing, at `listener`; `count` is told of each.
+local function mute(listener: Net.Listener, count: function()): function(string, {string}): (Stream.Duplex) | (nil, Failure)
+  return function(_: string, _: {string}): (Stream.Duplex) | (nil, Failure)
+    count()
+    return Net.dial("127.0.0.1", listener.address.port!)
+  end
+end
+
+--- Only a handshake that goes unanswered says that a WebSocket is dead: a keepalive is never answered.
+local function test_a_dead_web_socket_is_opened_again_and_a_quiet_one_is_kept()
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    for _, case in ipairs({ { kind = 4, size = 32, again = false }, { kind = 1, size = 148, again = true } }) do
+      local opened = 0
+      local links = assert(RelayLinks.new({ url = "wss://relay.example/", token = TOKEN,
+        web_socket = mute(listener, function() opened = opened + 1 end) }, function(_: string, _: string)
+        end))
+      links.silence_ns = Clock.ms(50)
+      assert(links:open({ "192.0.2.1:1" }))
+      local task = Poll.spawn(function() links:keep(links.lines["192.0.2.1:1"]!) end)
+      local datagram = string.pack("<I4", case.kind) .. ("x"):rep(case.size - 4)
+      local until_ns = Clock.monotonic_ns() + (if case.again then WAIT else Clock.ms(1500) end)
+      while opened < 2 and Clock.monotonic_ns() < until_ns do
+        local _ = links:send("192.0.2.1:1", datagram)
+        local _, _ = Clock.sleep(Clock.ms(20))
+      end
+      task:cancel()
+      assert((opened > 1) == case.again, tostring(case.kind) .. ": opened " .. tostring(opened))
+    end
+  end)
+end
+
+local function test_a_web_socket_that_never_opens_ends_at_the_timeout()
+  local a, b = Key.generate("x25519"), Key.generate("x25519")
+  local config = config_of(a, "10.0.0.2", b, "10.0.0.1", "Endpoint = 192.0.2.1:1\n")
+  Poll.run(function()
+    local began = Clock.monotonic_ns()
+    local tunnel, why = Wireguard.start(config, { relay = { url = "wss://relay.example/", token = TOKEN,
+      web_socket = function(_: string, _: {string}): (Stream.Duplex) | (nil, Failure)
+        local _, late = Clock.sleep(Clock.seconds(60))
+        return nil, late or Failure.new("never")
+      end } }, Clock.ms(200))
+    assert(tunnel == nil and why.kind == "timeout", tostring(why))
+    assert(Clock.monotonic_ns() - began < Clock.seconds(30))
+  end)
 end
 
 --- What a web page gives: a WebSocket as a stream, whose reads hold parts of datagrams and several at once.
