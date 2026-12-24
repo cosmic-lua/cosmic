@@ -159,7 +159,7 @@ local record fix
     failures: {string}
     --- The files it wrote, or would write.
     changed: {string}
-    --- Each fix of a syntax error it wrote.
+    --- Each fix of a syntax error it wrote, or would write.
     rewrote: {string}
     --- The files not laid out, and what laying each out changes, as a unified diff ([`fix.layout_diff`]).
     unlaid: {string}
@@ -1487,6 +1487,8 @@ local record Fix
   mut changed?: {string}
   --- The changed files whose only change was a link written.
   mut link_only?: {string:boolean}
+  --- Of a run that writes nothing: how many errors of the files named `cosmic fix` would rewrite.
+  mut mendable?: integer
   mut failures?: {string}
   --- The Teal files that are not laid out, which a check fails on ([`lay_out_teal`]).
   mut unlaid?: {string}
@@ -1788,6 +1790,11 @@ function fix.layout_diff(file: string, source: string, would: string): string
   return table.concat(shown, "\n")
 end
 
+--- What the summary of a check says of the `count` errors it found that `cosmic fix` rewrites ([`lang.rewrite`]).
+function fix.mendable(count: integer): string
+  return plural.count(count, "error") .. " that `cosmic fix <paths>` mends for you"
+end
+
 --- What a check says of the layout of `file`, which is not laid out and has errors too, in place of [`fix.layout_diff`].
 function fix.unlaid_and_refused(file: string): string
   return "not laid out  " .. file .. "; `cosmic fix` lays it out"
@@ -1882,6 +1889,12 @@ local function mended_syntax(file: string, source: string): string?, {string}
   return SourceParse.repaired(given, parsed, true), told
 end
 
+--- How many errors the parse of `source`, the Teal file `file`, finds that `cosmic fix` writes the fix of.
+function fix.mendable_syntax(file: string, source: string): integer
+  local mended, told = mended_syntax(file, source)
+  return if mended ~= nil then #told else 0 end
+end
+
 function fix.read_teal(given: fix.TealGiven): fix.TealRead
   local files = given.files
   local failures: mut {string} = {}
@@ -1973,8 +1986,15 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
       -- run over the whole of cosmic's own tree leaves them to a run that names the files, as [`make_rewrites`] does.
       local mended: string? = nil
       local mends: {string} = {}
-      if #whole.errors > 0 and not checking and not picked.whole and not core_teal(file) then
+      if #whole.errors > 0 and not picked.whole and not core_teal(file) then
         mended, mends = mended_syntax(file, source)
+        if checking and mended ~= nil then
+          -- Told, and the file left as it is.
+          for _, line in ipairs(mends) do
+            rewrote[#rewrote + 1] = line
+          end
+          mended = nil
+        end
       end
       local told: mut {string} = {}
       for _, e in ipairs(whole.errors) do
@@ -2061,8 +2081,9 @@ local function lay_out_teal(ctx: Fix)
     end,
   })
   for _, line in ipairs(read.rewrote) do
-    voice.say("rewrote " .. line)
+    voice.say((if ctx.checking == true then "would rewrite " else "rewrote " end) .. line)
   end
+  if ctx.checking == true then ctx.mendable = (ctx.mendable or 0) + #read.rewrote end
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do
     failures[#failures + 1] = line
@@ -2201,6 +2222,7 @@ local function make_rewrites(ctx: Fix)
   for _, line in ipairs(made.told) do
     voice.say((if checking then "would rewrite " else "rewrote " end) .. line)
   end
+  if checking then ctx.mendable = (ctx.mendable or 0) + #made.told end
   for _, line in ipairs(made.notes) do
     voice.say(line)
   end
@@ -2771,6 +2793,8 @@ local function report(ctx: Fix): integer
     if #failures > 0 then
       said[#said + 1] = tostring(#failures) .. " of " .. plural.count(counted, "file") .. " refused"
     end
+    local mendable = ctx.mendable or 0
+    if mendable > 0 then said[#said + 1] = fix.mendable(mendable) end
     if #unlaid > 0 then
       said[#said + 1] = plural.count(#unlaid, "Teal file") .. (if #unlaid == 1 then " is" else " are" end) ..
         " not laid out (`cosmic fix <paths>` lays them out)"

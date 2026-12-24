@@ -100,13 +100,29 @@ local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   assert(Fs.write(root .. "/user.tl", USER))
   local checked = fix(root, { "user.tl" }, "check")
   assert(checked:find("check: would rewrite user.tl:4:15: concat_type: `n` -> `tostring(n)`", 1, true), checked)
+  assert(checked:find("1 error that `cosmic fix <paths>` mends for you", 1, true), checked)
   local unchanged, _ = Fs.read(root .. "/user.tl")
   assert(unchanged == USER, "a check writes nothing")
   local out = fix(root, { "user.tl" })
   assert(out:find("fix: rewrote user.tl:4:15: concat_type: `n` -> `tostring(n)`", 1, true), out)
+  assert(out:find("mends for you", 1, true) == nil, out)
   local text = assert(Fs.read(root .. "/user.tl"))
   assert(text:find("print(\"n=\" .. tostring(n))\n", 1, true) and text:find("print(\"m=\" .. n) -- checked: concat_type\n", 1,
     true), text)
+end
+
+--- A check tells the fix of a syntax error as it tells a rewrite, counts it once, and writes nothing.
+local function test_a_check_counts_a_syntax_error_that_fix_mends(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/other.tl", OTHER))
+  local source = "local Other = require(\"other\")\n\nlocal n: integer | nil = Other.thing()\nprint(n)\n"
+  assert(Fs.write(root .. "/user.tl", source))
+  local out = fix(root, { "user.tl" }, "check")
+  assert(out:find("check: would rewrite user.tl:3:20: nil_union: `| nil` -> `?`", 1, true), out)
+  assert(out:find("1 error that `cosmic fix <paths>` mends for you", 1, true), out)
+  local unchanged, _ = Fs.read(root .. "/user.tl")
+  assert(unchanged == source, "a check writes nothing")
 end
 
 --- A file whose errors all have a rewrite builds once they are written: the run passes.
