@@ -1387,17 +1387,11 @@ local function test_an_xml_refusal_names_where_it_is()
   assert(tostring(long_why) == "plist: not a real (at ..." .. ("\u{E9}"):rep(48) .. ")", long_why)
 end
 
-local function test_entities_are_held_to_what_xml_allows()
-  assert(read('<!DOCTYPE plist [<!ENTITY e "entity">]><plist><string>&e;</string></plist>').text == "entity")
-  local bomb: mut {string} = { '<!DOCTYPE plist [<!ENTITY a0 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">' }
-  for i = 1, 12 do
-    local declaration = ('<!ENTITY a%d "%s">'):format(i, ("&a%d;"):format(i - 1):rep(16))
-    bomb[#bomb + 1] = declaration
+local function test_what_a_document_type_declares_is_refused()
+  for _, text in ipairs({ '<!DOCTYPE plist [<!ENTITY e "entity">]><plist><string>&e;</string></plist>',
+      '<!DOCTYPE plist SYSTEM "p.dtd"><plist><string>&e;</string></plist>' }) do
+    refused(text, "xml: ")
   end
-  bomb[#bomb + 1] = "]><plist><string>&a12;</string></plist>"
-  refused(table.concat(bomb), "xml: ")
-  refused('<!DOCTYPE plist [<!ENTITY x SYSTEM "file:///etc/passwd">]><plist><dict><key a="&x;">k</key><true/></dict></plist>',
-    "xml: ")
 end
 
 local function test_nesting_is_held_to_max_depth()

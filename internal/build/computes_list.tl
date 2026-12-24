@@ -7,8 +7,7 @@ local record ComputesList
   --- The raw bindings of C that only compute, each read for it by who added it: none of its functions opens, reads or
   --- writes a file or a descriptor, starts a process, builds code, or gives its caller the time or the environment. A
   --- binding is added when a module that only computes needs it. [`internal.cosmic.hash`] is not one: `feed_fd` reads a
-  --- descriptor. What the C below them does ask of the system is no caller's to choose: expat ([`internal.cosmic.xml`])
-  --- salts its hash tables with random bytes of the kernel, or the time and the pid where there are none, and bzip2
+  --- descriptor. What the C below them does ask of the system is no caller's to choose: bzip2
   --- ([`internal.cosmic.compress`]) ends the process with a line on stderr where it finds a fault of its own.
   mut raw: {string: boolean}
 

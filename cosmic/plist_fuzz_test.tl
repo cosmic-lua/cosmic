@@ -115,13 +115,13 @@ local PIECES <const>: {string} = { "<dict>", "</dict>", "<array>", "</array>", "
   "<real>-0.0</real>", "<real>1e400</real>", "<real>x</real>", "<true/>", "<false/>", "<true>x</true>",
   "<date>2026-11-14T12:34:56Z</date>", "<date>0001-01-01T00:00:00Z</date>", "<date>2021-02-29T00:00:00Z</date>",
   "<data>aGVsbG8=</data>", "<data>\n\taGVs\n\tbG8=\n</data>", "<data>!</data>", "<set/>", "text", " ", "\n\t", "<!-- note -->",
-  "<![CDATA[<x>]]>", "&e;", "<", "\0" }
+  "<![CDATA[<x>]]>", "&bogus;", "<", "\0" }
 
 --- An XML document: a prolog or none, a `plist` root or another, and pieces inside it.
 local function gen_document(src: Fuzz.Source): string
   local parts: mut {string} = {}
   if src:int(0, 3) == 0 then parts[#parts + 1] = '<?xml version="1.0" encoding="UTF-8"?>\n' end
-  if src:int(0, 5) == 0 then parts[#parts + 1] = '<!DOCTYPE plist [<!ENTITY e "entity">]>' end
+  if src:int(0, 5) == 0 then parts[#parts + 1] = '<!DOCTYPE plist SYSTEM "p.dtd">' end
   local root = if src:int(0, 9) == 0 then "array" else "plist" end
   parts[#parts + 1] = "<" .. root .. ">"
   local closers: mut {string} = {}

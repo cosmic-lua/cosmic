@@ -271,7 +271,7 @@ native, per target:
   CRC-32. its C is generated from a language whose compiler proves that
   no index leaves its bounds. it has no encoders, so miniz writes deflate, and
   nothing writes xz or bzip2.
-- zstd both ways, yyjson for JSON, and expat for XML.
+- zstd both ways, and yyjson for JSON.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
 - the core's own regex engine ([`cosmic.regex`]).
@@ -378,11 +378,15 @@ exists.
   number and type ([`cosmic.protobuf`]), and what it writes is held to the
   bytes the reference implementation writes. A varint whose tenth byte
   holds more than the 64th bit is refused.
-- XML starts in C on the same half. expat is fuzzed upstream
-  (OSS-Fuzz) and bounds entity expansion. it reads no external entity
-  unless a handler asks, and the core sets no such handler. expat
-  reads. the core's own C hands each event to Lua. it appends the
-  event under `lua_pcall`, so no raise crosses expat.
+- XML is read by the core's own reader, written in Wuffs
+  ([`core/xml.wuffs`]), on both halves: the text comes from anywhere, and
+  Teal would take a loop over every byte of it. it finds whole tokens. the
+  core's own C ([`core/xml.c`]) keeps the open elements and the
+  namespaces, and appends the events, all under one `lua_pcall`. it
+  replaced expat, a large library whose faults were mostly in document
+  types: the reader passes over a document type that names a file, and
+  refuses one that holds declarations. so no text can expand, and no
+  limit on expansion is needed.
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -2174,6 +2178,8 @@ with the status `proposed`.
 [`core/chunks.wuffs`]: ../core/chunks.wuffs
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
+[`core/xml.c`]: ../core/xml.c
+[`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
