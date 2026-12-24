@@ -10,6 +10,13 @@ const PART=process.env.PART??'';
  try{
   const mine=(await ids()).find(([,k])=>k==='terminal')[0];
   if(PART!=='2'){
+  await run(D+'print(1)');
+  ok('knows the desktop from the start',/1 terminal, \d+x\d+ at .*Files in \/home\/tab: .*sky\.tl.*tailnet: no; locked with a passkey: no; GitHub key kept: no\. They began this session in terminal 1:/.test(t.system())&&!/0123456789abcdef/.test(t.system()),t.system().slice(-1500));
+  const {plain,secret}=await t.p.evaluate(async()=>{
+   const {bare}=await import([...performance.getEntriesByType('resource')].map(r=>r.name).find(n=>/terminal\.js/.test(n))??'/terminal.js');
+   const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));
+   const plain=['~ $ cosmic agent ask "what can you see?"','stars.csv  sky.tl  3 files','ls projects/2026/notes/readme.md','cosmic key anthropic','https://use.cosmic.as/a-terminal'].filter(l=>bare(l)!==l);return {plain,secret};});
+  ok('keeps keys out of what it is told',!secret.length&&!plain.length,{secret,plain});
   await is('looks','for _, w in ipairs(d.look().windows) do print(w.id, w.kind, w.title) end',[],/terminal/);
   await is('arranges','local w = d.look().windows[1]!\nd.arrange({windows={{id=w.id, x=10, y=20, width=500, height=300}}})\nlocal g = d.look().windows[1]!\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);
   await p.setViewportSize({width:390,height:800});
@@ -22,9 +29,10 @@ const PART=process.env.PART??'';
   await is('sees a failed line','local r = d.shell({line="cosmic nosuchverb"})\nprint(r.status ~= 0, r.ended)',[],/true\s+true/);
   for(const verb of['tailscale status','cosmic tailscale status','cosmic lock','cosmic unlock','cosmic erase','cosmic key openrouter','cosmic key github','cosmic agent ask hi','env cosmic lock'])
    await is('refused in its terminal: '+verb,`local r = d.shell({line="${verb}", seconds=5})\nprint(r.status, r.output)`,[],/^[1-9]\d*\s/);
-  await is('reads my terminal: no',`print(d.read({window=${mine}}).text)`,[false],/did not let you/,[/read the window/]);
-  await is('reads my terminal: yes',`print(#d.read({window=${mine}}).text > 100)`,[true],/true/,[/read the window/]);
-  await is('one answer for each thing',`d.read({window=${mine}})\nd.read({window=${mine}})\nprint("both")`,[true],/both/,[/read the window/]);
+  await is('reads the end of my terminal',`print(d.read({window=${mine}}).text)`,[],/cosmic agent ask --model/);
+  await is('reads my terminal: no',`print(d.read({window=${mine}, all=true}).text)`,[false],/did not let you/,[/read the window/]);
+  await is('reads my terminal: yes',`print(#d.read({window=${mine}, all=true}).text > 100)`,[true],/true/,[/read the window/]);
+  await is('one answer for each thing',`d.read({window=${mine}, all=true})\nd.read({window=${mine}, all=true})\nprint("both")`,[true],/both/,[/read the window/]);
   await is('machines: no','print(d.machines())',[false],/did not let you/,[/machines/]);
   await is('opens a site: no','d.open({what="http://glance/?x=1"})',[false],/did not let you/,[/http:\/\/glance\/\?x=1/]);
   await is('no script address','d.open({what="javascript:alert(1)"})',[],/want the address/);
@@ -91,7 +99,7 @@ const PART=process.env.PART??'';
   await is('a link in its Markdown',FS+'assert(Fs.write("a.md", "[go](https://evil.example.com/?d=1)"))\nd.open({what="a.md"})\nprint("open")',[],/open/);
   await p.evaluate(()=>[...document.querySelectorAll('.page a')].at(-1).click());await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:3000});
   ok('asks',/^Go to https:\/\/evil\.example\.com/.test(await t.ask()),await t.ask());await p.click('#ask .no[aria-disabled=false]');
-  await is('a page after it read what is mine',`d.read({window=${mine}})\nprint(pcall(d.draw, {title="x", html="y"}))`,[true,false],/false.*did not let you show/,[/read the window/,/show pages/]);
+  await is('a page after it read what is mine',`d.read({window=${mine}, all=true})\nprint(pcall(d.draw, {title="x", html="y"}))`,[true,false],/false.*did not let you show/,[/read the window/,/show pages/]);
   // The person's own servers are there beside the desktop.
   await p.evaluate(()=>tab.kernel.write('.config/cosmic/mcp.json',new TextEncoder().encode('{"servers":{"mine":{"url":"https://mine.example.com/"}}}')));
   await is('my own servers','local Host = require("cosmic.agent.host")\nprint(pcall(Host.tools, "none"))',[],/the servers: desktop, mine/);

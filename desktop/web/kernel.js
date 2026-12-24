@@ -20,7 +20,6 @@ export const MODELS = {
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers. */
 const DESKTOP = '/run/desktop.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/';
-const ABOUT = 'the desktop that the person sees, in which this session runs: its windows as data, and how to open, arrange, draw in and close them. Use it for anything about windows, the screen or the desktop';
 const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
@@ -187,7 +186,7 @@ export class Kernel {
         const found = files.find(([path]) => path === name);
         let own = {};
         if (found) try { own = JSON.parse(decoder.decode(found[1])); if (own?.constructor !== Object) throw new Error('it is no object'); } catch (error) { say(`${config} is left out: ${error.message}\n`); }
-        given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: ABOUT}}}));
+        given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about(files.map(([path]) => path), words.some(word => /^(resume|--(continue|session|fork)(=.*)?)$/.test(word)))}}}));
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
       }
       // What an agent starts asks no model.

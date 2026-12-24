@@ -5,7 +5,7 @@ const sse=(...parts)=>parts.map(x=>'data: '+JSON.stringify({id:'g',model:'x/y',c
 const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*'};
 exports.start=async(dir,opt)=>{
  fs.rmSync(dir,{recursive:true,force:true});
- const t=await L.open(dir,{viewport:{width:1360,height:860},...opt}),snippets=[],said=[],reached=[];
+ const t=await L.open(dir,{viewport:{width:1360,height:860},...opt}),snippets=[],said=[],reached=[];let system='';
  await t.ctx.route(u=>!/^(localhost|127\.0\.0\.1)$/.test(u.hostname),async r=>{
   const q=r.request(),u=new URL(q.url());
   if(q.method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
@@ -19,7 +19,7 @@ exports.start=async(dir,opt)=>{
   }
   assert(q.headers().authorization==='Bearer sk-or-v1-0123456789abcdef');
   if(!/completions/.test(u.pathname))return r.fulfill({status:200,headers:{...cors,'content-type':'application/json'},body:'{"data":{"id":"x/y","endpoints":[{"context_length":200000}]}}'});
-  const m=JSON.parse(q.postData()).messages,last=m.at(-1);
+  const m=JSON.parse(q.postData()).messages,last=m.at(-1);system=typeof m[0].content==='string'?m[0].content:m[0].content.map(c=>c.text).join('');
   if(last.role==='tool'){said.push(typeof last.content==='string'?last.content:last.content.map(c=>c.text).join(''));return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',content:'done'}},{delta:{},finish_reason:'stop'})});}
   return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',tool_calls:[{index:0,id:'c'+Date.now(),type:'function',function:{name:'run',arguments:JSON.stringify({code:snippets.shift()??'print("none")'})}}]}},{delta:{},finish_reason:'tool_calls'})});
  });
@@ -36,5 +36,5 @@ exports.start=async(dir,opt)=>{
   while(said.length===n){if(Date.now()>late)throw new Error('no answer to '+code);await t.p.waitForTimeout(100);const q=await ask();if(q&&await t.p.locator('#ask .yes[aria-disabled=false]').count()){asked.push(q);await t.p.click(yes.shift()?'#ask .yes':'#ask .no');}}
   await t.idle();return {said:said.at(-1),asked};
  };
- return {...t,run,ask,said,reached,snippets};
+ return {...t,run,ask,system:()=>system,said,reached,snippets};
 };
