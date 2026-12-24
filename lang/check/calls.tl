@@ -16,6 +16,7 @@ local ValueLists = require("lang.check.values")
 local TableLiterals = require("lang.check.table_literals")
 local Tests = require("lang.check.tests")
 local Functions = require("lang.check.functions")
+local Places = require("lang.check.places")
 local GenericCalls = require("lang.check.generic_calls")
 local Operands = require("lang.check.operands")
 local Unfilled = require("lang.check.unfilled")
@@ -1751,8 +1752,8 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   if absent ~= nil and missing ~= nil then
     local text = text_of(ctx, missing)
     fix = "argument " .. tostring(absent) .. ", " .. quoted(text) .. ", may be nil, and " .. quoted(callee) ..
-      " takes it once it is not: " .. (if peel(missing).kind == "Name" then "test it first (`if " .. text .. " ~= nil then`)" else
-        "bind it to a local and test that (`local v = " .. text .. "`, then `if v ~= nil then`)" end)
+      " takes it once it is not: " .. (if Places.place_of(ctx, ctx.flow, missing) ~= nil then "test it first (`if " .. text ..
+        " ~= nil then`)" else "bind it to a new local and test that (`local v = " .. text .. "`, then `if v ~= nil then`)" end)
   end
   report(ctx, "overload_none", node, "no overload of " .. quoted(callee) .. " takes the arguments (" ..
       table.concat(shown, ", ") .. ")", fix,

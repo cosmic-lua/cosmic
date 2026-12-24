@@ -325,10 +325,19 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
   end
   local both = join(ctx, { kept, right })
   if both == nil then
+    -- The test narrows a place alone, and the value of an `if` whose arms differ needs a type from where it stands.
+    local text, bind = text_of(ctx, node.left), ""
+    if Places.place_of(ctx, ctx.flow, node.left) == nil then
+      bind = "bind the value to a new local (`local v = " .. text .. "`) and "
+      text = "v"
+    end
+    local choice = "if " .. text .. " ~= nil then " .. text .. " else " .. text_of(ctx, node.right) .. " end"
+    if expected == nil then
+      choice = "local w: " .. show(ctx, store:union({ kept, right })) .. " = " .. choice
+    end
     report(ctx, "or_mix", node, subject(ctx, node.left) .. " is " .. tq(ctx, left) .. " and " .. subject(ctx, node.right) ..
         " is " .. tq(ctx, right) .. ", which have no common type for the default",
-      "give a default of " .. tq(ctx, kept) .. ", or, where either may stand, write the test: `if " .. text_of(ctx, node.left) ..
-        " ~= nil then " .. text_of(ctx, node.left) .. " else " .. text_of(ctx, node.right) .. " end`", { show(ctx, left), show(ctx, right) })
+      "give a default of " .. tq(ctx, kept) .. ", or, where either may stand, " .. bind .. "write the test: `" .. choice .. "`", { show(ctx, left), show(ctx, right) })
     ctx.refused_logic[node.id] = true
     return Context.kept(ctx, node, store:union({ kept, right }))
   end

@@ -2060,7 +2060,8 @@ local function report_returned(ctx: Ctx, s: Ast.Return, vals: Values, lists: {Al
     local known = true
     for _, list in ipairs(lists) do
       for _, item in ipairs(list.items) do
-        known = known and item.tag ~= "invalid"
+        -- A module or a declaration used as a value has no type to write.
+        known = known and item.tag ~= "invalid" and item.tag ~= "never" and not (item.tag == "named" and item.value)
       end
     end
     local text = if #lists == 1 and #lists[1]!.items == 1 and lists[1]!.tail == nil then show(ctx, lists[1]!.items[1]!) else

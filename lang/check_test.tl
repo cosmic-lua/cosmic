@@ -838,6 +838,9 @@ local function test_a_fix_shows_the_whole_of_what_to_write()
   assert(Programs.codes(Programs.run(lists .. "local v = lists[\"a\"]\nif v ~= nil then\n  table.insert(v, 1)\nend\n")) == "")
   local named = first_error(lists .. "local v = lists[\"a\"]\ntable.insert(v, 1)\n", "overload_none").fix
   assert(has(named, "test it first (`if v ~= nil then`)"), named)
+  -- A test of a local that a function assigns narrows nothing.
+  local held = first_error("local xs: mut {integer}? = nil\nlocal function s() xs = {} end\ns()\ntable.insert(xs, 1)\n", "overload_none").fix
+  assert(has(held, "`local v = xs`"), held)
   -- An argument of another type is refused for that, nil or not.
   local other = first_error("local function f(s: string?)\n  table.insert(s, 1)\nend\nprint(f)\n", "overload_none").fix
   assert(not has(other, "may be nil"), other)
@@ -845,6 +848,19 @@ local function test_a_fix_shows_the_whole_of_what_to_write()
   local either = first_error(mixed .. "s or NULL\nend\nprint(f)\n", "or_mix").fix
   assert(has(either, "`if s ~= nil then s else NULL end`"), either)
   assert(Programs.codes(Programs.run(mixed .. "if s ~= nil then s else NULL end\nend\nprint(f)\n")) == "")
+  -- What no test narrows is bound first, and a value with no type from its place gets one.
+  local count = "local function count(): integer?\n  return nil\nend\n"
+  local bound = first_error(count .. "local n: integer | string = count() or \"none\"\nprint(n)\n", "or_mix").fix
+  assert(has(bound, "(`local v = count()`) and write the test: `if v ~= nil then v else \"none\" end`"), bound)
+  assert(Programs.codes(Programs.run(count .. "local v = count()\nlocal n: integer | string = if v ~= nil then v else \"none\" end\nprint(n)\n")) == "")
+  local printed = first_error(count .. "local n = count()\nprint(n or \"none\")\n", "or_mix").fix
+  local typed = printed:match("write the test: `(.*)`$") or ""
+  assert(has(typed, "local w: ") and Programs.codes(Programs.run(count .. "local n = count()\n" .. typed .. "\nprint(w)\n")) == "", printed)
+  -- A module and a call that never returns have no return list to write.
+  for _, body in ipairs({ "return string", "return error(\"x\")" }) do
+    local plain = first_error("print(pcall(function() " .. body .. " end))\n", "return_unexpected").fix
+    assert(has(plain, "`function f(): T`"), plain)
+  end
 end
 
 local function test_a_view_held_by_a_field_is_told_the_whole_declaration_of_the_field()
