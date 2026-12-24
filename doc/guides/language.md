@@ -67,8 +67,9 @@ Every word Lua reserves names a field: after `.`, as a key of a table literal, a
 function of a record (`function M.end()`). Data from JSON or a protocol often has a field named `end`, `function` or `not`.
 The Lua that the compiler makes writes such a field as a string index (`t["end"]`). A method call of a Lua keyword
 (`t:end()`) cannot be written that way, so the parser refuses it (`reserved_method`), and a method of a class
-cannot have one as its name. A word that only cosmic reserves (`continue`, `mut`, `is`, `as`, `asserts`,
-`userdata`) is a name to Lua, so it may name a method: `function is(self, p: string)` is called as `r:is(p)`. A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
+cannot have one as its name. The words cosmic adds to those of Lua (`continue`, `mut`, `is`, `as`, `asserts`,
+`userdata`) are read as keywords only where one stands, so each names a variable, a parameter, a function or a field as in Lua.
+A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
 begins a statement.
 
 ```teal

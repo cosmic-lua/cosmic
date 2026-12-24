@@ -31,7 +31,7 @@ local function parse(source: string, dialect: Ast.Dialect): Parser.Parsed
 end
 
 local CASES <const>: {Case} = {
-  { code = "reserved_word", source = "local mut = 1", y = 1, x = 7, says = "`mut` is a reserved word", fix = "`mutable`" },
+  { code = "reserved_word", source = "local global = 1", y = 1, x = 7, says = "`global` is a reserved word", fix = "`global_`" },
   { code = "nil_union", source = "local x: T | nil", y = 1, x = 14, says = "`T | nil`", fix = "write `T?`" },
   { code = "nil_union", source = "local x: nil | A | B", y = 1, x = 10, says = "`nil | A | B`", fix = "write `(A | B)?`" },
   { code = "method_in_record", source = "local record R\n  function m(self) end\nend", y = 2, x = 3,
