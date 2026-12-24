@@ -29,7 +29,11 @@ end
 local function test_the_command_line_names_tools_a_fixture_and_tasks()
   local o = options({ "--tool", "old=/a/cosmic", "--tool", "new=/b/cosmic", "--fixture", "/f", "--out", "/o" })
   assert(#o.tools == 2 and o.tools[2].name == "new" and o.tools[2].path == "/b/cosmic")
-  assert(o.reps == 2 and o.model == "sonnet" and o.timeout == 1200 and #o.tasks == #Agent.tasks)
+  assert(o.reps == 2 and o.model == "sonnet" and o.timeout == 1200 and #o.tasks == #Agent.tasks - 1)
+  -- One that costs far more than the rest is run only by its name.
+  for _, task in ipairs(o.tasks) do
+    assert(task.apart ~= true, task.name)
+  end
   local some = options({ "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", "todos,rename",
     "--reps", "3", "--model", "opus" })
   assert(#some.tasks == 2 and some.tasks[2].name == "rename" and some.reps == 3 and some.model == "opus")
@@ -140,7 +144,7 @@ local function test_runs_are_graded_against_the_truth_of_an_untouched_copy()
       if tool == "bad" then return nil end
       assert(marker:find("^bench%-good%-") ~= nil, marker)
       return { requests = 3, input = 10, output = 20, cache_read = 30, cache_write = 40, cost = 0.5, seconds = 2,
-        tools = 4, runs = 1, refused = 1, codes = { semicolon = 1 }, first_read = 5, start = 0, subagents = 0,
+        tools = 4, runs = 1, refused = 1, codes = { semicolon = 1 }, first_read = 5, start = 0, subagents = 0, compactions = 0,
         causes = { ["prompt: a Lua habit the parser refuses"] = 1 }, layers = { prompt = 1 }, guesses = { ["Json.string_of (field_unknown)"] = 1 },
         resends = 1, sorts = 2, helpers = { bash = 1, grep = 2 }, printed = {} }
     end,
@@ -232,7 +236,7 @@ local function test_a_report_of_no_task_is_its_totals()
   local o: Agent.Options = { tools = { { name = "a", path = "/a" } }, fixture = "/f", out = "/o", tasks = {}, reps = 1,
     model = "m", timeout = 1 }
   local spent: Agent.Spent = { requests = 1, input = 1, output = 2, cache_read = 3, cache_write = 4, cost = 0.25,
-    seconds = 1, tools = 0, runs = 0, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, helpers = {}, printed = {} }
+    seconds = 1, tools = 0, runs = 0, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, compactions = 0, helpers = {}, printed = {} }
   local report = Agent.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } })
   assert(report == "# cosmic agent evals\n\nModel m; runs of each task with each tool: 1; fixture /f; seed 0. Each number is " ..
       "the mean of a run.\n\n## all tasks\n\n- a: 1 of 1 passed; $0.2500, 3 cache read, 4 cache write, 2 out a run; " ..
@@ -251,7 +255,7 @@ local function test_a_report_says_which_tool_solves_a_task_for_less()
       local cost = (if tool.name == "a" then 1.0 else 0.5 end) + rep * 0.01
       results[#results + 1] = { tool = tool.name, task = "t", rep = rep, grade = "pass", wall = 1, spent = { requests = 1,
         input = 1, output = 2, cache_read = 3, cache_write = 4, cost = cost, seconds = 1, tools = 0, runs = 0,
-        refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0,
+        refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, compactions = 0,
         helpers = {}, printed = { ["cosmic test"] = 400, files = 4000 } } }
     end
   end
@@ -272,7 +276,7 @@ local function test_a_report_puts_a_tool_against_its_controls_and_the_held_out_t
   local function spent(cost: number, refused: integer): Agent.Spent
     return { requests = 1, input = 1, output = 2, cache_read = 3, cache_write = 4, cost = cost, seconds = 1, tools = 0,
       runs = 0, refused = refused, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0,
-      first_read = 0, start = 0, subagents = 0, helpers = {}, printed = {} }
+      first_read = 0, start = 0, subagents = 0, compactions = 0, helpers = {}, printed = {} }
   end
   local results: mut {Agent.Result} = {}
   local rows = { { tool = "c1", cost = 0.10, refused = 1 }, { tool = "c2", cost = 0.11, refused = 2 },
@@ -309,6 +313,12 @@ CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT);
 CREATE TABLE requests (session INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER,
   cache_write_5m INTEGER, cache_write_1h INTEGER, cost REAL, ms INTEGER, status INTEGER);
 CREATE TABLE outputs (session INTEGER, tool TEXT, input TEXT, text TEXT, shown TEXT);
+CREATE TABLE messages (session INTEGER, seq INTEGER, message TEXT);
+INSERT INTO messages VALUES (2, 1, '{"role":"user","content":"a compaction"}'),
+  (2, 2, '{"role":"assistant","content":[{"type":"compaction","content":"before"},{"type":"text","text":"hi"}]}'),
+  (2, 3, '{"role":"assistant","content":[{"type":"text","text":"compaction"}]}'),
+  (2, 4, '{"role":"assistant","content":[{"type":"compaction","content":"again"}]}'),
+  (1, 1, '{"role":"assistant","content":[{"type":"compaction","content":"another"}]}');
 INSERT INTO sessions VALUES (1, '/tmp/bench-a-todos-1'), (2, '/tmp/bench-a-todos-2');
 INSERT INTO requests VALUES (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 529), (2, NULL, NULL, NULL, NULL, NULL, NULL, 0, 200),
   (2, 10, 1, 100, 5, NULL, 0.25, 1500, 200), (2, 20, 2, 200, NULL, 7, 0.5, 500, 200),
@@ -327,6 +337,7 @@ INSERT INTO outputs (session, tool, input, text) VALUES (2, 'run', '{}', 'The ch
   assert(s.printed["refusal"] == 126 and s.printed["files"] == 2 and s.printed["other"] == 2 and s.printed["bash"] == 0)
   assert(s.helpers["Count"] == nil and s.helpers["top"] == nil)
   assert(s.refused == 1 and s.codes["view_written"] == 1 and s.codes["semicolon"] == 1 and s.first_read == 100 and s.start == 115)
+  assert(s.compactions == 2)
   assert(Agent.spent_in(db, "bench-b-") == nil)
   assert(db:close())
 end
@@ -796,7 +807,7 @@ local function test_a_run_that_ends_before_its_first_request_is_broken_and_ends_
     spent = function(_: string, _: string): Agent.Spent?
       if not replied then return nil end
       return { requests = 1, input = 1, output = 1, cache_read = 0, cache_write = 0, cost = 0.1, seconds = 1, tools = 0,
-        runs = 0, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, helpers = {}, printed = {} }
+        runs = 0, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, compactions = 0, helpers = {}, printed = {} }
     end,
     put = system.put,
     serve = system.serve,
@@ -882,7 +893,7 @@ local function test_a_report_sets_its_causes_beside_an_earlier_rounds()
     model = "m", timeout = 1 }
   local spent: Agent.Spent = { requests = 1, input = 1, output = 2, cache_read = 3, cache_write = 4, cost = 0.25,
     seconds = 1, tools = 0, runs = 0, refused = 2, codes = {}, causes = { ["lang: x"] = 1, ["stdlib: new"] = 1 },
-    layers = { lang = 1, stdlib = 1 }, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, helpers = {}, printed = {} }
+    layers = { lang = 1, stdlib = 1 }, guesses = {}, resends = 0, sorts = 0, first_read = 0, start = 0, subagents = 0, compactions = 0, helpers = {}, printed = {} }
   local report = Agent.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } }, before)
   assert(report:find("- a: 2 refused snippets in 1 runs; by layer: lang 1, stdlib 1; before: 4 refused snippets in 2 runs; by layer: lang 3, " ..
       "prompt 1\n", 1, true) ~= nil, report)
@@ -1245,7 +1256,7 @@ local function test_the_seed_reaches_each_runs_target_and_each_target_has_its_tr
       spent = function(_: string, _: string): Agent.Spent?
         return { requests = 1, input = 1, output = 1, cache_read = 0, cache_write = 0, cost = 0.1, seconds = 1,
           tools = 0, runs = 0, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0,
-          first_read = 0, start = 0, subagents = 0, helpers = {}, printed = {} }
+          first_read = 0, start = 0, subagents = 0, compactions = 0, helpers = {}, printed = {} }
       end,
       put = function(_: string, _: string) end,
       serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
@@ -1476,7 +1487,7 @@ local function test_a_round_with_no_key_signs_each_run_by_the_token_file(tmp: st
     spent = function(_: string, _: string): Agent.Spent?
       if not refused then return nil end
       return { requests = 1, input = 0, output = 0, cache_read = 0, cache_write = 0, cost = 0, seconds = 0, tools = 0,
-        runs = 0, refused = 0, codes = {}, first_read = 0, start = 0, subagents = 0, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0,
+        runs = 0, refused = 0, codes = {}, first_read = 0, start = 0, subagents = 0, compactions = 0, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0,
         helpers = {}, printed = {} }
     end,
     put = function(_: string, _: string) end,
