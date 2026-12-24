@@ -112,7 +112,7 @@ local function fake(cost: number, passes: function(dir: string, fixed: boolean):
   end, spent = function(_: string): Runs.Spent?
     return { requests = 2, input = 1, output = 2, cache_read = 3, cache_write = 4, cost = cost, seconds = 1, tools = 1,
       runs = 1, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, helpers = {},
-      printed = { ["cosmic test"] = 400 }, first_read = 0, start = 9000, subagents = 0.02 }
+      printed = { ["cosmic test"] = 400 }, first_read = 0, start = 9000, subagents = 0.02, compactions = 0 }
   end, run = function(argv: {string}, cwd: string, env: {string: string}, _: integer,
                       _policy?: Sandbox.Policy): Agent.Output
     if argv[2] == "rev-parse" then return answer(0, (argv[4]!:sub(1, 1):rep(40)) .. "\n") end

@@ -143,6 +143,7 @@ function Claude.spent(transcript: string, most: number): Runs.Spent?
   local asked: mut {string: {string}} = {}
   local printed: mut {string: integer} = {}
   local n, tools, commands, refused, start, first_read = 0, 0, 0, 0, 0, 0
+  local compactions = 0
   local model = ""
   local input, output, read, write = 0, 0, 0, 0
   local result: {string: Json.Value}? = nil
@@ -155,6 +156,8 @@ function Claude.spent(transcript: string, most: number): Runs.Spent?
       result = event
     elseif event["type"] == "system" and event["subtype"] == "init" then
       model = word(event["model"]) or ""
+    elseif event["type"] == "system" and event["subtype"] == "compact_boundary" then
+      compactions = compactions + 1
     elseif event["type"] == "assistant" and message["model"] ~= "<synthetic>" then
       local id = word(message["id"]) or ""
       if requests[id] == nil then
@@ -214,7 +217,7 @@ function Claude.spent(transcript: string, most: number): Runs.Spent?
   return { requests = n, input = input, output = output, cache_read = read, cache_write = write, cost = cost,
     seconds = seconds, tools = tools, runs = commands, refused = refused, codes = {}, causes = {}, layers = {}, guesses = {},
     resends = 0, sorts = 0, helpers = {}, printed = printed, first_read = first_read, start = start,
-    subagents = cost - own }
+    subagents = cost - own, compactions = compactions }
 end
 
 return Claude

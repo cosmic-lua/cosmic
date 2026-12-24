@@ -494,6 +494,11 @@ no code. A pass says only that the program checks and prints what it must: read 
 cents, which it can pass by its last request, and a round is refused where those limits come to more than $2. On GitHub, name them in the `tasks` of agent-eval.yml once they are on main, with `reps` 1: its two arms are
 one binary, so they are two runs of each task.
 
+The task `long-letters` is there for what a long conversation loses. Its 24 letters are about 180,000 tokens, which the
+agent must read whole, so the conversation is summed up at least once on the way. The prompt also gives facts to hold on
+to, which the second prompt asks for. `all` leaves it out, as a run costs several times what another does. The report
+says how many times a run was summed up: a run with none says nothing of compaction.
+
 Each tool has its own `HOME` and `XDG_DATA_HOME`, so each keeps its own sessions.db. The report reads from it, for
 each run, the requests (turns), the input, output and cache tokens, the cost, the seconds, and the tool calls (and
 how many of them were run). `<out>/report.md` gives, for each task and tool, the passes and the mean of each number;

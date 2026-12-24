@@ -45,6 +45,8 @@ local record Runs
     first_read: integer
     --- How many tokens the session's first request sent, read from the cache or not: what a session starts with.
     start: integer
+    --- How many times the conversation was summed up, and what came before no more sent.
+    compactions: integer
     --- What of the cost its subagents spent.
     subagents: number
   end
@@ -174,6 +176,7 @@ CREATE TABLE IF NOT EXISTS runs (
   printed TEXT,
   start INTEGER,
   subagents REAL,
+  compactions INTEGER,
   PRIMARY KEY (round, arm, task, rep)
 );
 CREATE VIEW IF NOT EXISTS causes AS
@@ -333,24 +336,24 @@ function Runs.put(db: Runs.Store, round: string, arm: Runs.Arm, model: string, r
         { integer = s.tools }, { integer = s.runs }, { integer = s.refused }, { integer = s.first_read },
         { integer = s.resends }, { integer = s.sorts }, { text = counted(s.codes) }, { text = counted(s.causes) },
         { text = counted(s.layers) }, { text = counted(s.guesses) }, { text = counted(s.helpers) },
-        { text = counted(s.printed) }, { integer = s.start }, { number = s.subagents } }) do
+        { text = counted(s.printed) }, { integer = s.start }, { number = s.subagents }, { integer = s.compactions } }) do
       values[#values + 1] = v
     end
   else
-    for _ = 1, 21 do
+    for _ = 1, 22 do
       values[#values + 1] = Sqlite.NULL
     end
   end
   local ok, why = db:run("INSERT OR REPLACE INTO runs (round, arm, task, rep, model, binary, grade, why, wall, requests, " ..
       "input, output, cache_read, cache_write, cost, seconds, tools, runs, refused, first_read, resends, sorts, codes, " ..
-      "causes, layers, guesses, helpers, printed, start, subagents) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, " ..
-      "?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)", values)
+      "causes, layers, guesses, helpers, printed, start, subagents, compactions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, " ..
+      "?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)", values)
   if not ok then return nil, tostring(why) end
   return true
 end
 
 local COLUMNS <const> = "arm, task, rep, grade, why, wall, requests, input, output, cache_read, cache_write, cost, " ..
-  "seconds, tools, runs, refused, first_read, resends, sorts, codes, causes, layers, guesses, helpers, printed, start, subagents"
+  "seconds, tools, runs, refused, first_read, resends, sorts, codes, causes, layers, guesses, helpers, printed, start, subagents, compactions"
 
 --- The result a row of `COLUMNS` holds.
 local function result_of(row: Sqlite.Row): Runs.Result
@@ -363,7 +366,8 @@ local function result_of(row: Sqlite.Row): Runs.Result
       resends = row:integer(18), sorts = row:integer(19), codes = uncounted(maybe_text(row, 20)),
       causes = uncounted(maybe_text(row, 21)), layers = uncounted(maybe_text(row, 22)),
       guesses = uncounted(maybe_text(row, 23)), helpers = uncounted(maybe_text(row, 24)),
-      printed = uncounted(maybe_text(row, 25)), start = row:integer(26), subagents = row:number(27) }
+      printed = uncounted(maybe_text(row, 25)), start = row:integer(26), subagents = row:number(27),
+      compactions = row:integer(28) }
   end
   return result
 end
