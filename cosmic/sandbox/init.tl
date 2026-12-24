@@ -88,7 +88,7 @@ local record Sandbox
   type Connect = rules.Connect
 
   --- A grant of a secret the program uses at one host and never holds ([`rules.Credential`]):
-  --- `{ credential = "GITHUB_TOKEN", host = "api.github.com" }`.
+  --- `{ credential = "GH_TOKEN", host = "api.github.com" }`.
   type Credential = rules.Credential
 
   --- A grant of a profile's grants ([`rules.Profile`]): `{ profile = "system" }`.
@@ -253,7 +253,7 @@ end
 
 --- The credential grants of `p`, in its order.
 ---
----     local p: Sandbox.Policy = { grants = { { credential = "GITHUB_TOKEN", host = "api.github.com" } } }
+---     local p: Sandbox.Policy = { grants = { { credential = "GH_TOKEN", host = "api.github.com" } } }
 ---     print(Sandbox.credentials(p)[1]!.host) -- api.github.com
 function Sandbox.credentials(p: Sandbox.Policy): {Sandbox.Credential}
   return rules.credentials(p)

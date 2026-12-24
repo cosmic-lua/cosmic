@@ -11,8 +11,8 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
-local Store = require("cosmic.store")
 local Test = require("cosmic.test")
+local Database = require("internal.build.child_policy_database_fixture")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 local TlsFixture = require("internal.build.tls_fixture")
 
@@ -28,24 +28,21 @@ Test.policy{
   },
 }
 
---- The program, sealed in `tmp`: says what it is given for TOKEN, and GETs
---- a URL of the credential's host with that as its Authorization.
-local function sealed_client(tmp: string): string
-  local program = string.dump(function(...: any): any
-    local held = require("cosmic.sys").getenv("TOKEN")
-    print("held\t" .. tostring(held))
-    local got, why = require("cosmic.http").get("http://api.a.test/v1", { headers = { Authorization = "Bearer " .. tostring(held) },
-      timeout_ns = require("cosmic.clock").seconds(20) })
-    print("status\t" .. (if got ~= nil then tostring(got.status) else tostring(why) end))
-    print("body\t" .. (if got ~= nil then got.body else "" end))
-    return ...
-  end)
-  local requires = { "cosmic.clock", "cosmic.http" }
-  local path = tmp .. "/client.db"
-  assert(Store.seal(Store.closure(requires), path, { unchecked_bytecode = true, extra = { name = "credential_client",
-    bytecode = program, source = "", requires = requires } }))
-  return path
+--- The program: says what it is given for TOKEN, and GETs a URL of the
+--- credential's host with that as its Authorization.
+local CLIENT <const> = [==[
+local Clock = require("cosmic.clock")
+local Http = require("cosmic.http")
+local sys = require("cosmic.sys")
+return function()
+  local held = sys.getenv("TOKEN")
+  print("held\t" .. tostring(held))
+  local got, why = Http.get("http://api.a.test/v1", { headers = { Authorization = "Bearer " .. tostring(held) }, timeout_ns = Clock.seconds(20) })
+  print("status\t" .. tostring(got ~= nil and got.status or why))
+  print("body\t" .. (got ~= nil and got.body or ""))
+  return 0
 end
+]==]
 
 --- Starts the program with TOKEN held back for api.a.test, and
 --- hands on what it says, or why the start was refused.
@@ -79,7 +76,7 @@ local function test_a_credential_reaches_its_server_and_not_the_program(tmp: str
   local secret = "sk-R3al+Secret/0123456789"
   local script = tmp .. "/credential.tl"
   assert(Fs.write(script, CREDENTIAL))
-  local database = sealed_client(tmp)
+  local database = Database.seal_client(tmp, "credential_client", CLIENT, { "cosmic.clock", "cosmic.http" })
   local sent: mut {string} = {}
   local asked: mut {string} = {}
   local function start(token: string, mode: string, proxy: integer): string

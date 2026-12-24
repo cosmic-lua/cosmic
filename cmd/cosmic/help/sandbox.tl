@@ -118,8 +118,8 @@
 --- `https://`, so it cannot use this. A link in a reply's body stays
 --- `https://`: `--connect HOST:443` opens it, without the secret.
 ---
----     cosmic sandbox --system --credential GITHUB_TOKEN@api.github.com -- \
----       sh -c 'curl -H "Authorization: Bearer $GITHUB_TOKEN" http://api.github.com/user'
+---     cosmic sandbox --system --credential GH_TOKEN@api.github.com -- \
+---       sh -c 'curl -H "Authorization: Bearer $GH_TOKEN" http://api.github.com/user'
 ---
 --- `--connect` also takes nodes of a tailnet: `tag:db:5432`,
 --- `user:will@example.com:*`. Tailscale on this machine says which nodes

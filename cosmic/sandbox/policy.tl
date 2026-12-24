@@ -112,7 +112,7 @@ local record rules
   end
 
   --- A secret of the caller's environment that a program uses at one host and never holds, as a [`rules.Grant`]:
-  --- `{ credential = "GITHUB_TOKEN", host = "api.github.com" }`. The program's own variable of that name is a
+  --- `{ credential = "GH_TOKEN", host = "api.github.com" }`. The program's own variable of that name is a
   --- placeholder, new for each start. The program sends plain HTTP to `http://api.github.com`, through the sandbox's
   --- relay as its proxy variables say; the relay makes the request over TLS to that host's port 443, with the value
   --- in the placeholder's place. It does so only in an `Authorization` or `X-Api-Key` header, whole or after a
@@ -148,7 +148,7 @@ local record rules
   --- One thing a program may do: reach a path (`{ path = "data", letters = "r" }`, [`rules.Path`]), make system
   --- calls beyond its basics (`{ calls = "fork" }`, [`rules.Calls`]), reach a host (`{ connect = "github.com:443" }`,
   --- [`rules.Connect`]), use a secret at a host without holding it
-  --- (`{ credential = "GITHUB_TOKEN", host = "api.github.com" }`, [`rules.Credential`]), have a profile's grants (`{ profile = "system" }`, [`rules.Profile`]), read a variable of the
+  --- (`{ credential = "GH_TOKEN", host = "api.github.com" }`, [`rules.Credential`]), have a profile's grants (`{ profile = "system" }`, [`rules.Profile`]), read a variable of the
   --- caller's (`{ env = "HOME" }`, [`rules.Env`]) or use an address of its own network
   --- (`{ loopback = "127.0.0.2" }`, [`rules.Loopback`]), or cut what the others give beneath a path
   --- (`{ at_most = ".git", letters = "r" }`, [`rules.Cap`]). Each is told by the field it alone has.

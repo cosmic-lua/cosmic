@@ -151,6 +151,11 @@ return function(args)
 end
 ]==]
 
+--- `chunk`'s bytecode, with what a stripped dump drops.
+local function dumped(chunk: function(...: any): any...): string
+  return (string.dump(chunk, false)) -- checked: not_assignable
+end
+
 local attached: boolean = false
 
 --- Attaches a database holding `fixture.main`, which requires two modules
@@ -173,7 +178,7 @@ local function attach(tmp: string)
   -- or whose source a stripped dump dropped (core/surface.c).
   local chunk = assert(Compiled.load(MAIN, "@fixture.main", {}))
   assert(db:run("INSERT INTO modules VALUES ('fixture.main', 'fixture.main.tl', 'main', " ..
-      "X'00', X'', deflate(?1), '', X'')", { { blob = string.dump(chunk, false) } })) -- checked: not_assignable
+      "X'00', X'', deflate(?1), '', X'')", { { blob = dumped(chunk) } }))
   for _, name in ipairs({ "cosmic.env", "cosmic.fs", "cosmic.proc", "cosmic.store", "cosmic.child" }) do
     assert(db:run("INSERT INTO imports VALUES ('fixture.main', ?1)", { text(name) }))
   end
@@ -191,6 +196,20 @@ function child_policy_database_fixture.seal(tmp: string, path: string): {string}
   local names = Store.closure({ "fixture.main" })
   assert(Store.seal(names, path, { main = "fixture.main" }))
   return names
+end
+
+--- A program of a test's own, sealed as `client.db` in `tmp` with the modules it requires, for this program's core to
+--- run. Its text is Lua, which the test worker's hooks for declared types leave as it is.
+--- @param tmp the test's directory
+--- @param name the program's module name
+--- @param source its Lua, which returns the program's main
+--- @param requires the modules of the binary it requires
+--- @return the database's path
+function child_policy_database_fixture.seal_client(tmp: string, name: string, source: string, requires: {string}): string
+  local path = tmp .. "/client.db"
+  assert(Store.seal(Store.closure(requires), path, { unchecked_bytecode = true, extra = { name = name,
+    bytecode = dumped((assert(load(source, "=" .. name)))), source = source, requires = requires } }))
+  return path
 end
 
 --- The core to start bare: what [`Proc.relaunch`] starts, which a module

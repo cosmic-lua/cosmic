@@ -277,7 +277,7 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   for _, text in ipairs(list("--credential")) do
     local name, host = text:match("^(.-)@(.*)$")
     if name == nil or host == nil then
-      return nil, "--credential takes NAME@HOST, as GITHUB_TOKEN@api.github.com, not " .. bare.shown(text)
+      return nil, "--credential takes NAME@HOST, as GH_TOKEN@api.github.com, not " .. bare.shown(text)
     end
     grants[#grants + 1] = { credential = name, host = host }
   end
