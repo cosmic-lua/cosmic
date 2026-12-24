@@ -103,6 +103,7 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["cmd/cosmic/agent_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true },
   ["cosmic/agent/github.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["cosmic/agent/github_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
+  ["cmd/cosmic/agent_test.tl"] = { GITHUB_APP_KEY_FILE = true },
   ["cosmic/agent/tools.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   -- `cosmic agent` moves its secrets out of its start-up memory, by name, at start (Auth.hide_secrets).
   ["cosmic/agent/auth.tl"] = { GITHUB_TOKEN = true },
