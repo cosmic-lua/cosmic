@@ -22,6 +22,11 @@ local record Exchange
     --- The bytes read past the response.
     rest: string
   end
+
+  --- Opens a WebSocket to a `wss://` or `ws://` URL, offering
+  --- `protocols`, as a stream of bytes: what each binary message holds,
+  --- in order, with no mark of where one ends.
+  type WebSocketDial = function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
 end
 
 --- The Host header of `host` at `port`, over TLS where `secure`.

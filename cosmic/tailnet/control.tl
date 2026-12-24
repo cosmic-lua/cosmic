@@ -135,6 +135,11 @@ local record Control
     --- a host that is not loopback needs it: a key read in the clear
     --- could be anyone's.
     control_key?: Key.Public
+    --- Opens a WebSocket that carries bytes, in place of a dial and an
+    --- HTTP upgrade: what a program in a browser has. It is called with
+    --- a `wss://` or `ws://` URL and the subprotocols to offer. The key
+    --- has then to be given, as `control_key`.
+    web_socket?: Exchange.WebSocketDial
     --- The TLS client of an `https` URL; [`Tls.client()`] where nil.
     tls?: Tls.Client
     --- The capability version to send; [`Control.CAPABILITY_VERSION`] where nil.
@@ -451,6 +456,22 @@ end
 --- handshake's first message, the 101, and the handshake's end.
 local function upgrade(host: string, attempt: Attempt, control: Key.Public, opts: Control.Options,
                        version: integer): (Noise.Conn) | (nil, Failure)
+  local web_socket = opts.web_socket
+  if web_socket ~= nil then
+    -- As Go's controlhttp in a browser: the handshake goes in the query,
+    -- and the server's answer is the stream's first bytes.
+    local init = Noise.initiate(opts.machine, control, version)
+    local secure = attempt.scheme == "https"
+    local conn, why = web_socket(("%s://%s/ts2021?X-Tailscale-Handshake=%s"):format(if secure then "wss" else "ws" end,
+      Exchange.authority(host, attempt.port, secure), Url.escape(Codec.base64(init.message))), { "tailscale-control-protocol" })
+    if conn == nil then return nil, Failure.within(why, "tailnet.control: the WebSocket") end
+    local secured, why2 = Noise.finish(init, conn, conn)
+    if secured == nil then
+      local _, _ = conn:close()
+      return nil, why2
+    end
+    return secured
+  end
   local conn, why = dial(host, attempt, opts)
   if conn == nil then return nil, why end
   local init = Noise.initiate(opts.machine, control, version)

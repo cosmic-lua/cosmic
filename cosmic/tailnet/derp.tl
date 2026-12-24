@@ -322,6 +322,10 @@ local record Derp
     --- certificate not asked for: `derper -dev`'s server. With a URL,
     --- whose scheme says which, it raises.
     http?: boolean
+    --- Of [`Derp.connect`]: opens a WebSocket that carries bytes, in
+    --- place of a dial and an HTTP upgrade: what a program in a browser
+    --- has. The browser checks the server's certificate by its host name.
+    web_socket?: Exchange.WebSocketDial
     --- Of [`Derp.connect`]: how a host is looked up, as [`Net.resolve`]
     --- takes it, for tests.
     resolve?: Net.ResolveOptions
@@ -390,6 +394,7 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
                          opts: Derp.Options): (Derp.Client) | (nil, Failure)
   local known = opts.server_key
   if known ~= nil and #known ~= KEY_BYTES then error("derp: server_key must be 32 bytes", 3) end
+  local bare = opts.web_socket ~= nil -- its handshake was the upgrade
   local request, unwritten = upgrade_request(host, path, known ~= nil)
   if request == nil then return nil, Failure.within(unwritten, "derp: the upgrade request") end
   local frames: DerpWire.Frames
@@ -401,7 +406,7 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
     local shared, why = shared_key(secret, known)
     if shared == nil then return nil, why end
     box_key = shared
-    local ok, unsent = writer:write(request .. DerpWire.frame(DerpWire.CLIENT_INFO, DerpWire.client_info(secret, shared)))
+    local ok, unsent = writer:write((if bare then "" else request end) .. DerpWire.frame(DerpWire.CLIENT_INFO, DerpWire.client_info(secret, shared)))
     if not ok then return nil, unsent end
     frames = DerpWire.frames(reader)
     local key, unread = server_key_of(frames)
@@ -411,9 +416,13 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
     end
     server_key = key
   else
-    local answer, refused = Exchange.run(reader, writer, request, 101, CONNECT_NS)
-    if answer == nil then return nil, Failure.within(refused, "derp") end
-    frames = DerpWire.frames(reader, answer.rest)
+    if bare then
+      frames = DerpWire.frames(reader)
+    else
+      local answer, refused = Exchange.run(reader, writer, request, 101, CONNECT_NS)
+      if answer == nil then return nil, Failure.within(refused, "derp") end
+      frames = DerpWire.frames(reader, answer.rest)
+    end
     local key, unread = server_key_of(frames)
     if key == nil then return nil, unread end
     server_key = key
@@ -773,8 +782,22 @@ function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
     if made == nil then return nil, why end
     t = made
   end
-  local conn, why = dialed(t, o.tls, o.resolve)
-  if conn == nil then return nil, why end
+  local web_socket = o.web_socket
+  local conn: Stream.Duplex? = nil
+  local local_host: string? = nil
+  local why: Failure? = nil
+  if web_socket ~= nil then
+    conn, why = web_socket(("%s://%s%s"):format(if t.secure then "wss" else "ws" end,
+      Exchange.authority(t.host, t.port, t.secure), t.path), { "derp" })
+  else
+    local dialed_conn, refused = dialed(t, o.tls, o.resolve)
+    conn, why = dialed_conn, refused
+    if dialed_conn ~= nil then
+      local here, _ = dialed_conn:address()
+      if here ~= nil then local_host = here.host end
+    end
+  end
+  if conn == nil then return nil, why! end
   local client, refused = logged_in(conn, conn, function(): (true) | (nil, Failure)
     return conn:close()
   end, secret, o.host or Exchange.authority(t.host, t.port, t.secure), t.path, o)
@@ -783,8 +806,7 @@ function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
     return nil, refused
   end
   conn:set_timeout(Derp.DEAD_NS)
-  local here, _ = conn:address()
-  if here ~= nil then client.local_host = here.host end
+  client.local_host = local_host
   return client
 end
 
