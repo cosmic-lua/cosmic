@@ -440,7 +440,7 @@ end
 local KEPT <const> = "COSMIC_AGENT_KEPT"
 
 --- What the tools may not reach, which no PATH entry and no grant may give: cosmic's data and cache directories, and
---- the directories of the MCP config, the default and `named`, and of the kept keys.
+--- the directories of the MCP config, the default and `named`, and the file of the kept keys.
 local function kept_out(r: Run, named?: string): {string}
   local out: mut {string} = {}
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
@@ -460,7 +460,7 @@ local function kept_out(r: Run, named?: string): {string}
   -- The kept keys lie beside the default config, and may be a link to elsewhere too.
   local keys = Keys.path(r.io.env)
   local real_keys, _ = Fs.absolute(keys or "")
-  if keys ~= nil and real_keys ~= nil then out[#out + 1] = Fs.dirname(real_keys) end
+  if keys ~= nil and real_keys ~= nil then out[#out + 1] = real_keys end
   return out
 end
 
@@ -2159,6 +2159,19 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 --- provider. The process's environment is not given them, so that nothing it starts inherits one, under `--sandbox off`
 --- too.
 local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
+  if io.env("COSMIC_AGENT_HELD") == "1" then
+    -- A run held already was handed them ([`Auth.take`]).
+    local handed: mut {string: string} = {}
+    for provider in (io.env(KEPT) or ""):gmatch("%a+") do
+      local name = Keys.VARIABLES[provider] or ""
+      local value = Env.get(name)
+      if value ~= nil then
+        handed[name] = value
+        assert(Env.set(name, nil))
+      end
+    end
+    return { ...io, env = function(name: string): string? return handed[name] or io.env(name) end }
+  end
   local path = Keys.path(io.env)
   if path == nil then return io end
   local unset, why = Keys.unset(path, io.env)
@@ -2193,8 +2206,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io): integer
   end
   local sub = assert(read.path[1], "Flags.dispatch refuses a line that names no subcommand")
   if io == nil then Auth.hide_secrets() end
-  -- A run held already was handed them.
-  local to = if SESSIONS[sub] == true and given.env("COSMIC_AGENT_HELD") ~= "1" then with_kept(given, complain) else given end
+  local to = if SESSIONS[sub] == true then with_kept(given, complain) else given end
   local parsed, argv = read.line, read.argv
   -- An unset shell variable gives these an empty value, which names nothing or, for --grant, the working directory.
   for _, option in ipairs({ "--audio", "--connect", "--grant", "--image", "--mcp", "--run-text", "--uncap" }) do
