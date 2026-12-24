@@ -1,0 +1,49 @@
+file: src/lobject.c
+note: A decimal of at most 19 digits is read by core/shortest.c's cosmic_read_double, not by musl's strtod, which takes about 4,700 instructions for "3.14159". What that function cannot settle, a longer number, an exponent far out, and any text that is no plain decimal go to strtod as before, so every text gives the number it gave, or none.
+--- find
+static const char *l_str2d (const char *s, lua_Number *result) {
+  const char *endptr;
+--- replace
+/*
+** Read a plain decimal of at most 19 digits. NULL where 's' is not one,
+** or its nearest float is not found this way: 's' may still be a number.
+*/
+static const char *l_str2dshort (const char *s, lua_Number *result) {
+  lua_Unsigned whole = 0;
+  int count = 0, tens = 0, any = 0, neg;
+  while (lisspace(cast_uchar(*s))) s++;  /* skip initial spaces */
+  neg = isneg(&s);
+  for (; lisdigit(cast_uchar(*s)); s++, any = 1) {
+    if ((count > 0 || *s != '0') && ++count > 19) return NULL;
+    whole = whole * 10 + cast_uint(*s - '0');
+  }
+  if (*s == '.') {
+    for (s++; lisdigit(cast_uchar(*s)); s++, any = 1) {
+      if ((count > 0 || *s != '0') && ++count > 19) return NULL;
+      whole = whole * 10 + cast_uint(*s - '0');
+      if (--tens < -400) return NULL;
+    }
+  }
+  if (!any) return NULL;
+  if (*s == 'e' || *s == 'E') {
+    int e = 0, eneg;
+    s++;
+    eneg = isneg(&s);
+    if (!lisdigit(cast_uchar(*s))) return NULL;
+    for (; lisdigit(cast_uchar(*s)); s++) {
+      e = e * 10 + (*s - '0');
+      if (e > 400) return NULL;
+    }
+    tens += eneg ? -e : e;
+  }
+  while (lisspace(cast_uchar(*s))) s++;  /* skip trailing spaces */
+  if (*s != '\0' || !cosmic_read_double(whole, tens, result)) return NULL;
+  if (neg) *result = -*result;
+  return s;
+}
+
+
+static const char *l_str2d (const char *s, lua_Number *result) {
+  const char *endptr = l_str2dshort(s, result);
+  if (endptr != NULL) return endptr;
+--- end
