@@ -553,9 +553,9 @@ cosmic agent ask --budget turns=2 'document the [ignore] table in docs/configura
 > ```
 > cosmic: agent: ask: the turn's budget is spent: 2 requests, of 2; go on with `cosmic agent ask --session 2 'go on'` and a larger --budget
 
-On OpenRouter, a summary of the conversation can reach the limit. One
-more request then goes, so that its reply keeps the summary. If the
-summary or that request fails, the turn ends at once.
+A summary of the conversation can reach the limit. One more request
+then goes, so that its reply keeps the summary. If the summary or that
+request fails, the turn ends at once.
 
 A turn that its budget ended exits 1. To go on, send a prompt with a larger budget:
 

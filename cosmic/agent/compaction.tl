@@ -2,9 +2,9 @@
 --- How `cosmic agent` keeps a long conversation within what its model
 --- takes: before a request that would read past [`Compaction.at`] tokens
 --- (three fifths of the model's context where the provider says it, at
---- most 150k, and fewer where the model's prices rise before that), the model sums up the
---- conversation, by a request of its own ([`Provider.summary`]). The
---- summary covers all but the newest step (the last prompt, or the last
+--- most 150k, and fewer where the model's prices rise before that), the
+--- model sums up the conversation, by a request of its own
+--- ([`Provider.summary`]). The summary covers all but the newest step (the last prompt, or the last
 --- calls and their results), is kept as a message of its own, a
 --- compaction block, and each request after it sends it first, in place
 --- of what it covers, then that step and what came since, as they were.
