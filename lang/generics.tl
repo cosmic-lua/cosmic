@@ -607,7 +607,7 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
         target = only
       end
     end
-    -- A view answered where a `mut` collection is wanted is refused for that, and not for a parameter with no type.
+    -- A view returned where a `mut` collection is wanted is refused for that, and not for a parameter with no type.
     local wanted = Types.unfold(target)
     if pattern.tag == "array" and not pattern.mut and wanted.tag == "array" and wanted.mut then
       target = s.store:array(wanted.element)

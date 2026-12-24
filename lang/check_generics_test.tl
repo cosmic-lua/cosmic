@@ -1210,7 +1210,7 @@ local function test_a_conflict_with_the_expected_type_names_it_as_the_source()
       "from argument 3", 1, true) ~= nil, upper.msg)
 end
 
---- A call that answers a view where a `mut` collection is wanted is refused for that, with the type its parameters take
+--- A call that returns a view where a `mut` collection is wanted is refused for that, with the type its parameters take
 --- from what is wanted, and not for a parameter that nothing gives a type.
 local function test_a_view_where_a_mut_collection_is_wanted_is_told_as_one()
   local cases: {{string}} = {
