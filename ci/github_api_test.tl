@@ -179,8 +179,8 @@ end
 --- A request is refused where the client's base is
 --- not the origin its token belongs to.
 local function test_a_client_whose_base_is_another_origin_sends_nothing()
-  local client, sent = live({ { reply("200 OK", "", "{}") } })
-  client.base = "http://other.test"
+  local made, sent = live({ { reply("200 OK", "", "{}") } })
+  local client: GithubApi.Client = { send = made.send, base = "http://other.test", token = "" }
   local body, why = GithubApi.get(client, "repos/o/r")
   assert(body == nil and why:find("refusing to send the token", 1, true) ~= nil, tostring(why))
   assert(#sent == 0)

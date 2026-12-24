@@ -37,8 +37,8 @@ local record GithubApi
   type Send = function(Request): Reply?, string
   record Client
     mut send: Send
-    --- The API's origin and path prefix, without a trailing "/".
-    mut base: string
+    --- The API's origin and path prefix, without a trailing "/": where the token goes, so it stays as made.
+    base: string
     --- The token, for the calls of [`cosmic.github`]; "" for none.
     token: string
     --- What uploads an asset and what downloads one: [`Github.Options`]'s,
