@@ -1659,15 +1659,16 @@ local SKIPPED_ON_A_BRANCH <const>: {string: boolean} = {
   [DIR .. "/ci.yml checked"] = true,
   -- Main's push alone takes what a train left, before its suites start (`platform` waits for it).
   [DIR .. "/ci.yml carry"] = true,
+  [DIR .. "/ci.yml carry-core"] = true,
 }
 
 --- Every job of the run gates it: none continues on error, so a failed
---- job always fails the run. All but `carry`, which tests nothing: where it
---- fails, main's suites run what it would have let stand.
+--- job always fails the run. All but `carry` and `carry-core`, which test nothing: where one
+--- fails, main's suites run and build what it would have let stand.
 local function test_every_job_gates_the_run()
   local jobs = ci_workflow().jobs
   for id, job in pairs(jobs) do
-    assert((job["continue-on-error"] == true) == (id == "carry"), id .. " gates the run otherwise")
+    assert((job["continue-on-error"] == true) == (id == "carry" or id == "carry-core"), id .. " gates the run otherwise")
   end
 end
 
@@ -2436,7 +2437,7 @@ end
 
 --- Only main's push and the scheduled runs save a cache (COSMIC_CI_SAVES):
 --- every save of ci.yml ANDs it at the top of its own condition, and the
---- driver's action spells it out. Only `carry`, on main's push, downloads
+--- driver's action spells it out. Only `carry` and `carry-core`, on main's push, download
 --- another run's artifacts: main's caches are all any other run takes from
 --- another. Only the jobs that list a train's ref's caches, or find or take
 --- a train's artifacts, read `actions`, and none writes it.
@@ -2445,7 +2446,7 @@ local function test_only_main_saves_and_only_its_push_takes_a_trains_artifacts()
   assert(map_of(ci.env)["COSMIC_CI_SAVES"] == MAIN_SAVES, "the saves' condition: " .. tostring(map_of(ci.env)["COSMIC_CI_SAVES"]))
   for name, job in pairs(ci.jobs) do
     local actions = map_of(job.permissions)["actions"]
-    assert(actions == nil or ((name == "jobs" or name == "ci" or name == "carry") and actions == "read"), name .. " holds actions permission")
+    assert(actions == nil or ((name == "jobs" or name == "ci" or name == "carry" or name == "carry-core") and actions == "read"), name .. " holds actions permission")
     for _, step in ipairs(job.steps) do
       local condition = step["if"] or ""
       if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
@@ -2455,7 +2456,7 @@ local function test_only_main_saves_and_only_its_push_takes_a_trains_artifacts()
         end
         assert(held, name .. "'s " .. tostring(step.name) .. " saves off main: " .. condition)
       end
-      assert(with_of(step)["run-id"] == nil or name == "carry",
+      assert(with_of(step)["run-id"] == nil or name == "carry" or name == "carry-core",
         name .. "'s " .. tostring(step.name) .. " takes another run's artifact")
     end
   end
@@ -2546,6 +2547,60 @@ local function test_mains_push_takes_what_its_train_left()
     end
     assert(held, id .. " runs otherwise: " .. tostring(trim["if"]))
   end
+end
+
+--- The zig outputs a train built of a vendor part main had none of: its `product` alone uploads them, once its assemble
+--- passed. `carry-core`, on main's push, takes that run's artifact and no other's, unpacks one directory of it, and saves
+--- it under a name of main's own hashes that only a run off main restores, to the path the legs restore.
+local function test_mains_push_saves_the_core_its_train_built_apart()
+  local jobs = ci_workflow().jobs
+  local carry, platform = job_of(jobs, "carry-core"), job_of(jobs, "platform")
+  assert(carry["if"] == job_of(jobs, "carry")["if"], "carry-core runs otherwise: " .. tostring(carry["if"]))
+  assert(table.concat(needs_of(carry), ",") == "jobs")
+  local pack, pack_at = step_with_id(platform.steps, "core-pack")
+  local upload, upload_at = step_named(platform.steps, "upload the zig build outputs main takes from this train")
+  local _, assembled_at = step_with_id(platform.steps, "assemble")
+  assert(assembled_at < pack_at and pack_at < upload_at, "the train packs before its build ends")
+  assert(pack["if"] == ON_TRAIN .. " && matrix.part == 'product' && steps.assemble.outcome == 'success' && " ..
+      "steps.setup.outputs.build-matched-key == '' && !startsWith(steps.setup.outputs.other-matched-key, " ..
+      "format('train-{0}{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))",
+    "the train packs otherwise: " .. tostring(pack["if"]))
+  assert(pack["continue-on-error"] == true and upload["continue-on-error"] == true and
+      upload["if"] == "steps.core-pack.outcome == 'success'", "the train's upload fails it, or runs otherwise")
+  assert(param(upload, "name") == "core-${{ matrix.leg }}" and param(upload, "path") == "${{ runner.temp }}/zig-build.tar.zst")
+  local names = step_with_id(carry.steps, "names")
+  assert(names.uses == CACHE_NAMES and param(names, "leg") == "linux-x86_64")
+  local download = step_named(carry.steps, "download the train's zig build outputs")
+  assert(is_download(download) and param(download, "pattern") == "core-linux-x86_64" and
+      param(download, "path") == "${{ runner.temp }}/carry-core" and param(download, "run-id") == "${{ needs.jobs.outputs.train }}",
+    "carry-core takes other artifacts")
+  local lay = step_with_id(carry.steps, "lay")
+  assert((lay.run or ""):find('-xf "$RUNNER_TEMP/carry-core/zig-build.tar.zst" zig-build && ', 1, true) ~= nil,
+    "carry-core lays out more than the outputs")
+  local setup = local_action(LEG_SETUP).runs.steps
+  local own, other = step_with_id(setup, "zig-cache-restore"), step_with_id(setup, "zig-other-restore")
+  local save, saves: Step?, integer = nil, 0
+  for _, step in ipairs(carry.steps) do
+    if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
+      save, saves = step, saves + 1
+    end
+  end
+  local saved = assert(save, "carry-core saves nothing")
+  -- Nothing where main has an entry of its own by now, which it looks for and does not restore.
+  local found = step_with_id(carry.steps, "own")
+  local NONE <const> = "steps.own.outputs.cache-matched-key == ''"
+  assert(param(found, "path") == param(own, "path") and param(found, "key") == param(own, "key") and
+      param(found, "restore-keys") == "${{ steps.names.outputs.vendor }}\n" and with_of(found)["lookup-only"] == true and
+      download["if"] == NONE and lay["if"] == NONE, "carry-core saves beside main's own outputs")
+  assert(saves == 1 and saved["if"] == SAVES .. " && steps.lay.outputs.laid == 'true'" and
+      param(saved, "path") == param(other, "path") and
+      param(saved, "key") == "train-${{ steps.names.outputs.vendor }}${{ steps.names.outputs.core }}-${{ github.sha }}",
+    "carry-core saves otherwise: " .. tostring(param(saved, "key")))
+  -- Off main alone, where main has none of the vendor part: this core's first.
+  assert(other["if"] == "github.ref != 'refs/heads/main' && steps.zig-cache-restore.outputs.cache-matched-key == ''" and
+      param(other, "restore-keys") == "train-${{ steps.names.outputs.vendor }}${{ steps.names.outputs.core }}-\n" ..
+      "train-${{ steps.names.outputs.vendor }}\nzig-build-${{ inputs.leg }}-\n", "a train's outputs are restored otherwise")
+  assert((param(own, "key") .. param(own, "restore-keys")):find("train-", 1, true) == nil, "main restores a train's zig outputs")
 end
 
 --- A train whose own ref holds a cache runs no job that
@@ -2913,7 +2968,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   assert(downloads == 1, "prerelease.yml downloads the vendor libraries " .. tostring(downloads) .. " times")
   for name in pairs(jobs) do
     assert(name == "jobs" or name == "platform" or name == "checked" or name == "carry" or
-        name == "ci",
+        name == "carry-core" or name == "ci",
       "ci.yml has a job " .. name)
   end
 end
