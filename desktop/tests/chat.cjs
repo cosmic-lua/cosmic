@@ -33,15 +33,15 @@ const D='local d = require("mcp.desktop")\n';
   let q=await asked();ok('a link asks',/example\.com/.test(q.text),q);await p.click('#ask .no');
   play.reply='done';
 
-  await say('read','local t = d.read({window=1, all=true})\nprint(#t.text > 10)');q=await asked();
-  ok('a question is a message',q.within&&/read the window/.test(q.text),q);
-  await p.click('#ask .yes');await rest();ok('yes',/true/.test(last()),last());
+  await say('read','print(pcall(d.open, {what="http://glance/"}))');q=await asked();
+  ok('a question is a message',q.within&&/glance/.test(q.text),q);
+  await p.click('#ask .yes');await rest();ok('yes',/^true/.test(last()),last());
   ok('the question is gone from the talk',!await p.locator('.talk #ask').count());
   const id=await p.evaluate(()=>[...document.querySelectorAll('.window')].length);
   await say('machines, while the chat is moved',`local id = 0
 for _, w in ipairs(d.look().windows) do if w.kind == "chat" then id = w.id end end
 d.arrange({windows={{id=id, x=0, y=0, width=280, height=160, front=true}}})
-print(pcall(d.machines))`);q=await asked();
+print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   ok('a question that would not be seen whole there lies over the windows',!q.within,q);
   await p.click('#ask .no');await rest();ok('no',/did not let you/.test(last()),last());
   await p.evaluate(()=>{const {style}=document.querySelector('.talk').closest('.window');Object.assign(style,{left:'900px',top:'20px',width:'400px',height:'600px'});});
@@ -60,18 +60,14 @@ print(pcall(d.machines))`);q=await asked();
   ok('a stop takes what waits along',!await busy()&&said.length<=asks+1&&!(await all('.theirs')).slice(-1).includes('second'),[asks,said.length,await talk()]);snippets.length=0;
   // A question that moves takes no answer for a while.
   await p.evaluate(()=>{const log=document.querySelector('.talk');log.closest('.window').style.height='420px';log.scrollTop=log.scrollHeight;});
-  await say('again','print(pcall(d.machines))');q=await asked();
+  await say('again','print(pcall(d.open, {what="http://two/"}))');q=await asked();
   await p.evaluate(()=>{const {style}=document.querySelector('.talk').closest('.window');style.top='60px';});await p.waitForTimeout(60);
   ok('a question that moved is not ready',await p.evaluate(()=>document.querySelector('#ask .yes').ariaDisabled)==='true');
   await p.evaluate(()=>{document.querySelector('.talk').scrollTop=0;});await p.waitForTimeout(100);
   ok('one that is scrolled away lies over the windows',!await p.locator('.talk #ask').count());
   await asked();await p.click('#ask .no');await rest();
-  await say('ask me more','print(pcall(d.machines))');q=await asked();ok('a no is for one message',/machines/.test(q.text));await p.click('#ask .no');await rest();
+  await say('ask me more','print(pcall(d.open, {what="http://two/"}))');q=await asked();ok('a no is for one message',/two/.test(q.text));await p.click('#ask .no');await rest();
   await say('long',`print(pcall(d.open, {what="http://a.example/${'x'.repeat(850)}"}))`);q=await asked();ok('a long question is not cut short in the talk',!q.within||await p.evaluate(()=>{const x=document.querySelector('#ask .text');return x.scrollHeight<=x.clientHeight+1;}),q);await p.click('#ask .no');await rest();
-  // Pages, after it read what is mine.
-  await say('page',`local Fs = require("cosmic.fs")\nassert(Fs.write("rep.html", "<h1>rep</h1>"))\nprint("ok")`);await p.waitForTimeout(400);await rest();
-  play.reply='See `rep.html`';await say('page again');await p.waitForTimeout(400);await rest();play.reply='done';
-  await p.evaluate(()=>[...document.querySelectorAll('.talk .name')].at(-1).click());q=await asked();ok('a page that it wrote asks before it opens',/rep\.html/.test(q.text),q);await p.click('#ask .no');
   ok('no link of the model is one of the browser',!await p.locator('.talk a').count());
   await p.evaluate(()=>tab.kernel.write('clock.html',new TextEncoder().encode('<h1>mine</h1>')));await p.waitForTimeout(300);
   await say('redraw','for _, w in ipairs(d.look().windows) do if w.kind == "drawing" then print(d.draw({window=w.id, title="Clock", html="<h1>new</h1>"}).file) end end');await p.click('#ask .yes',{timeout:8000}).catch(()=>{});await rest();
@@ -83,18 +79,25 @@ print(pcall(d.machines))`);q=await asked();
   const many=(await all('.mine')).length;
   await p.waitForTimeout(3000);await p.reload();await p.waitForSelector('.talk .mine',{timeout:30000});await p.waitForTimeout(1500);
   ok('a reload brings the talk back',(await all('.mine')).length===many,[many,await talk()]);
-  await say('after the reload','print(pcall(d.draw, {title="T", html="t"}))');q=await asked();ok('a page still asks after a reload',/show pages/.test(q.text),q);await p.click('#ask .no');await rest();
   // Written while the talk is still being read back; and closed, or begun anew, while it starts.
   await p.waitForTimeout(3000);await p.reload();await p.waitForSelector('.say textarea',{timeout:30000});await say('early');await p.waitForTimeout(300);await rest();
-  ok('early words stand once, at the end',(await all('.mine')).length===many+2&&(await all('.mine')).at(-1)==='early',[many,await all('.mine')]);
+  ok('early words stand once, at the end',(await all('.mine')).length===many+1&&(await all('.mine')).at(-1)==='early',[many,await all('.mine')]);
   await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await p.waitForTimeout(300);const model=said.length;
   await say('lost','print("lost")');await p.click('.window .fresh');await p.waitForTimeout(3000);
   ok('New drops what was to start',!(await all('.mine')).length&&said.length===model&&!await busy(),[said.length-model,await talk()]);snippets.length=0;
   await p.click('.window .fresh');await p.waitForTimeout(500);ok('New begins another',!(await all('.mine')).length&&/Say what you want/.test(await talk()),await talk());
   await say('fresh','print("f")');await rest();ok('which answers',(await all('.mine')).join()==='fresh',await talk());
   await p.setViewportSize({width:390,height:780});await p.waitForTimeout(400);
-  await say('phone','local t = d.read({window=1, all=true})\nprint(#t.text > 10)');q=await asked();ok('a phone: a question is a message',q.within,q);
+  await say('phone','print(pcall(d.open, {what="http://glance/"}))');q=await asked();ok('a phone: a question is a message',q.within,q);
   await p.screenshot({path:'/tmp/phone-chat.png'});await p.click('#ask .yes');await rest();
-  await t.type('cosmic key openrouter --clear').catch(()=>{});
+  // No key; then one, and a first message, twice by a finger that shakes; and one more in the same session.
+  await p.setViewportSize({width:1360,height:860});await t.type('cosmic key openrouter --clear');await p.waitForTimeout(800);await t.idle();
+  await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await p.click('.window .fresh');await p.waitForTimeout(600);
+  ok('asks for a key',/needs a key/.test(await talk()),await talk());
+  await t.type('cosmic key openrouter');await p.waitForTimeout(300);await t.type('sk-or-v1-0123456789abcdef');await p.waitForTimeout(600);await t.idle();
+  play.wait=700;snippets.push('print("1")');await p.fill('.say textarea','with a key');await p.locator('.say .main').dblclick();await p.waitForTimeout(500);await say('steered');await rest();play.wait=0;
+  const agents=()=>p.evaluate(()=>[...tab.kernel.live].filter(x=>x.agent&&!x.inside).length);
+  ok('a first message goes once, to one agent',(await all('.mine')).join()==='with a key,steered'&&await agents()===1&&!await busy()&&!await p.locator('.unsaid').count(),[await agents(),await talk()]);
+  await p.locator('.window:has(.talk) .close').click();await p.waitForTimeout(300);ok('closed, no agent stays',await agents()===0,await agents());
   console.log(n,'checks');await ctx.close();
 })().catch(e=>{console.log('ERROR',e.message);process.exit(1);});

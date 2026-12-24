@@ -60,7 +60,7 @@ export class Kernel {
     if (from?.inside) this.touched.add(path); else { this.made.delete(path); this.touched.delete(path); }
     await this.cosmic('write', {path, body: to64(bytes)});
     for (const program of this.live) if (program !== from) program.tell([[path, bytes]]);
-    this.changed?.(path, from);
+    this.changed?.(path);
   }
   async remove(path, from) {
     await this.cosmic('remove', {path});

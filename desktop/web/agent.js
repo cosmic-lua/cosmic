@@ -1,12 +1,14 @@
-// The agent of the terminal at the desktop: what it may see and do there. cosmic answers its messages (cmd/tabos/desktop.tl)
-// and has this page do the work. The page keeps the rules, as it alone knows what the person said: what leaves the tab,
-// and what may be private, waits for a yes in the bar at the top, which no window can cover or draw.
+// The agent at the desktop: what it may see and do there. cosmic answers its messages (cmd/tabos/desktop.tl) and has this
+// page do the work. It sees and arranges all that is on the desktop. The page keeps the rules for the rest, as it alone knows
+// what the person said: what leaves the tab, and what changes or ends a thing of theirs, waits for a yes, which no window
+// can cover or draw.
 import {models} from './kernel.js';
+import {bare} from './terminal.js';
 
-const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, URL_MOST = 1000, HTML_MOST = 4 << 20, OUTPUT_MOST = 16384, TEXT_MOST = 200_000;
+const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000, HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
-export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 /** The name of the window `w` as a question holds it: whoever wrote it cannot end its quotes. */
 export const named = w => { const name = plainly(w.name ?? w.heading()).replace(/["\u201c-\u201f]/g, "'"); return `“${name.length > 60 ? name.slice(0, 60) + '…' : name}”`; };
 
@@ -83,24 +85,22 @@ export class Asker {
 
 /** How a snippet calls the desktop's server (cmd/tabos/desktop.tl), so that a model need not ask first. */
 const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {width, height, stacked, windows = {{id, kind, title, x, y, width, height, front, yours}}}, the front one first; ' +
-  'd.read({window = id, all?}): {title, text}; d.open({what, x?, y?, width?, height?}): the window, where what is "terminal", "files", "machines", "guide", "log", the path of a file or the address of a site; ' +
+  'd.read({window = id, from?}): {title, text, next?}, all that it holds, where a long text goes on at from = next; d.open({what, x?, y?, width?, height?}): the window, where what is "terminal", "files", "machines", "guide", "log", the path of a file or the address of a site; ' +
   'd.draw({title, html, window?, x?, y?, width?, height?}): the window, which shows a page that you write, with its scripts and styles in it; d.arrange({windows = {{id, x?, y?, width?, height?, front?}}}); d.close({windows = {id}}); ' +
   'd.shell({line, seconds?}): {window, output, ended, status}, in a terminal of yours that the person sees; d.machines(): {machines = {{name, address, os, user, online}}}.';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
-  'The person is asked, and may say no, before you read a site, their terminals or an editor, open a site, list the machines, reach any host, close their windows, or change a file or a git repository that no agent made. The page asks them when you make the call, so make it, and do not ask in words first. ' +
+  'The person is asked, and may say no, before you open a site, reach any host, close a window where something runs or is not saved, or change a file or a git repository that no agent made. All that is on the desktop you read and arrange freely, also what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks them when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
-  'They see what you do on the desktop, so say little about it. Read a window of theirs only where what they ask needs it.';
-const NAMES_MOST = 30, LINES_MOST = 30;
+  'They see what you do on the desktop, so say little about it.';
+const NAMES_MOST = 30;
 
 const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, value)));
-/** The files that show with nothing in them that runs. */
-export const INERT = /\.(tl|txt|md|csv|json|png|jpe?g|gif|webp|svg)$/i;
 /** A name the agent's programs do not write: what begins with a dot is read by the person's own programs as they start. */
 export const kept_from_agents = path => /^(\.?\/)*\./.test(path);
 
 export class Agent {
   /** `desk` is what the page does for it: windows, open, browse, draw, shell, files, machines, state. `terminal` is the one it
-   *  was started in, whose last lines it may read, and `talk`
+   *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. */
   constructor(id, desk, asker, terminal = null, talk = null) {
     Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), noes: 0, over: new AbortController(), program: null});
@@ -141,17 +141,11 @@ export class Agent {
     if (yes === false) this.noes++;
     return yes;
   }
-  /** Before the agent shows a page that it wrote: one can name what it knows to the outside, which no policy of a browser
-   *  stops whole. So the person is asked, where an agent read what is theirs. */
-  async page() {
-    if (this.desk.read_theirs) await this.must('pages', 'Let the agent show pages that it writes?', 'It has read what may be private, and a page can tell some of it to the outside.', 'the person did not let you show a page');
-  }
   /** What the model is told of the desktop before it asks. `files` are the names of all. A session that `goes_on` is told what
    *  stays the same alone: another text there would have the provider read the whole session anew. */
   async about(files, goes_on) {
     let always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${CALLS} ${RULES} `;
     if (this.talk) always += `The person writes to you in the chat in window ${this.talk.window}, where one to three short sentences are read well. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
-    if (goes_on) await this.desk.goes_on();
     if (goes_on) return always + 'look() tells what is there now.';
     try { return always + await this.scene(files); } catch (error) { this.desk.did(this, `was not told of the desktop: ${error.message}`); return always; }
   }
@@ -163,7 +157,7 @@ export class Agent {
       `windows, the front one first: ${windows.map(w => `${w.id} ${w.kind}${w.yours ? ', yours' : ''}${stacked ? '' : `, ${w.width}x${w.height} at ${w.x},${w.y}`}`).join('; ') || 'none'}. ` +
       `Files in /home/tab: ${names.length ? names.slice(0, NAMES_MOST).map(name => quoted(name, 80)).join(', ') + (names.length > NAMES_MOST ? ` and ${names.length - NAMES_MOST} more` : '') : 'none'}. ` +
       `Joined to a tailnet: ${yes(joined)}; locked with a passkey: ${yes(locked)}; GitHub key kept: ${yes(github)}.` +
-      (this.terminal ? ` They began this session in terminal ${this.terminal.window}: read() of it gives its last ${LINES_MOST} lines and asks nothing; with all = true it asks for the whole.` : '');
+      (this.terminal ? ` They began this session in terminal ${this.terminal.window}: read() gives what it printed.` : '');
   }
   /** The person writes again: what they refused may be asked once more. */
   forgive() { this.noes = 0; for (const [key, yes] of this.said) if (yes === false) this.said.delete(key); }
@@ -177,14 +171,11 @@ export class Agent {
     if (!w) throw new Error(`there is no window ${id}: look() lists them`);
     return w;
   }
-  /** What the agent knows of `w` with no question: of a site, that it is one; of a terminal, not what runs in it. */
   row(w) {
-    const {node} = w, kind = w.kind();
-    return {id: w.id, kind, title: kind === 'site' && this.said.get(this.key(w)) !== true ? 'a site; ask to read it' : w.name ?? w.heading(),
+    const {node} = w;
+    return {id: w.id, kind: w.kind(), title: w.name ?? w.heading(),
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {})};
   }
-  /** What a yes to read `w` is for: a site's window is another thing once it shows another site. */
-  key(w) { return `read ${w.id} ${w.site?.() ?? ''}`; }
 
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
@@ -196,28 +187,13 @@ export class Agent {
     const {width, height} = this.desk.size();
     return {width, height, stacked: this.desk.stacked(), windows: this.desk.windows().map(w => this.row(w))};
   }
-  async read({window, all = false}) {
-    const w = this.window(window), kind = w.kind();
-    const free = /^(file|text|picture)$/.test(kind) || kind === 'drawing' || kind === 'files' || kind === 'guide' || (kind === 'terminal' && w.agent === this);
-    const key = this.key(w), name = w.name ?? w.heading();
-    // Someone who starts an agent below what went wrong means that too: the end of it is given, and no key.
-    if (kind === 'terminal' && w.terminal === this.terminal && !all) {
-      this.desk.read_theirs = true;
-      this.desk.did(this, `read the end of “${name}”`);
-      return {title: name, text: w.terminal.lines(LINES_MOST).join('\n')};
-    }
-    if (!free) {
-      await this.must(key, `Let the agent read the ${kind === 'site' ? 'page in' : 'window'} ${named(w)}?`, 'What it shows goes to the company that runs the model.', 'the person did not let you read that window', {about: w.node});
-      this.desk.read_theirs = true;
-    }
-    const got = await w.says();
-    if (!w.node.isConnected || this.key(w) !== key) throw new Error('the window shows something else now');
+  /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
+  async read({window}) {
+    const w = this.window(window), name = w.name ?? w.heading(), got = await w.says();
     this.desk.did(this, `read “${name}”`);
-    return {title: name, ...got, ...(got.text !== undefined ? {text: got.text.slice(-TEXT_MOST)} : {})};
+    return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
   async machines() {
-    await this.must('machines', 'Let the agent see the list of your machines?', 'Their names, addresses and users go to the company that runs the model.', 'the person did not let you see the machines');
-    this.desk.read_theirs = true;
     this.desk.did(this, 'read the list of machines');
     return {machines: await this.desk.machines()};
   }
@@ -255,7 +231,6 @@ export class Agent {
     const path = what.replace(/^(\.?\/)+/, '');
     if (!/^\w+:/.test(what)) {
       if (!(await desk.files()).includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
-      if (!INERT.test(path)) await this.page();
       const w = await desk.view(path, this);
       desk.did(this, `opened ${path}`, w);
       return placed(w);
@@ -271,7 +246,6 @@ export class Agent {
   room() { if (this.desk.windows().filter(w => w.agent).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
   async draw({title, html, window, ...place}) {
     if (window === undefined) this.room();
-    await this.page();
     if (html.length > HTML_MOST) throw new Error('a drawing holds 4 MB at most');
     title = title.replace(/\s+/g, ' ').trim().slice(0, 100) || 'a drawing';
     const w = window === undefined ? null : this.window(window);
@@ -289,7 +263,7 @@ export class Agent {
     return this.look();
   }
   async close({windows}) {
-    const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent);
+    const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle)));
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
     all.forEach(w => this.free(w));

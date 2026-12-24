@@ -2,7 +2,7 @@
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
 import {invitation, invitations, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
-import {Agent, Asker, INERT, kept_from_agents, named, plainly} from './agent.js';
+import {Agent, Asker, kept_from_agents, named} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Terminal} from './terminal.js';
@@ -199,7 +199,7 @@ function lent(agent) {
 }
 
 const kernel = new Kernel(cosmic, COSMIC);
-kernel.changed = (path, from) => { changed(path, from).catch(error => note(error.message)); };
+kernel.changed = path => { changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -563,8 +563,6 @@ async function back() {
 // --- the agents of the terminals ----------------------------------------------------------------
 const agents = new Map(), asker = new Asker($('ask'));
 let agent_count = 0;
-/** Whether an agent read what may be private. */
-let read_theirs = false;
 const desk = {
   windows: () => [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex),
   size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front,
@@ -591,14 +589,10 @@ const desk = {
     return w;
   },
   files: async () => (await cosmic('files')).files.map(file => file.path),
-  get read_theirs() { return read_theirs; },
-  set read_theirs(on) { if (on && !read_theirs) tab.secret('read', '1').catch(error => note(error.message)); read_theirs = on; },
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,
   began(agent) { working(); if (agent.goes_on) talk()?.leave(); },
-  /** A session that goes on may hold what an agent read before this page was loaded. */
-  async goes_on() { if ((await cosmic('secret', {name: 'read'})).value) this.read_theirs = true; },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
   ended(agent) {
@@ -903,17 +897,14 @@ function page_of(html, files, agent) {
 async function shown_file(path) {
   const w = [...windows.values()].find(w => w.file === path), wrote = kernel.touched.has(path);
   if (w) return front(w);
-  // Its scripts run, and an agent that read what is private may have written them.
-  if (wrote && desk.read_theirs && !INERT.test(path) && !await asker.ask(`Open the page ${plainly(path)}?`, 'The agent wrote it. It has read what may be private, and a page can tell some of it to the outside.')) return;
   await view(path, wrote ? talk()?.agent ?? undefined : undefined);
 }
 /** Shows a file that changed anew in the windows where it is. */
-async function changed(path, from) {
+async function changed(path) {
   for (const w of [...windows.values()]) {
     if (w.file === path) {
       const {body} = await cosmic('read', {path}), html = decoder.decode(from64(body));
-      // A page that an agent changed waits for a yes, where the agent read what is private: draw() asks for it.
-      if (html !== w.html && !(from?.inside && desk.read_theirs)) { w.html = html; w.draws(w.name, html); }
+      if (html !== w.html) { w.html = html; w.draws(w.name, html); }
     } else if ((w.key === 'text ' + path || w.key === 'picture ' + path) && w.node.isConnected) {
       still.add(w.key);
       try { await view(path, w.agent); } finally { still.delete(w.key); }
@@ -1110,4 +1101,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {leave_open: tab.leave_open, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {edit, leave_open: tab.leave_open, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};

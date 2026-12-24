@@ -10,7 +10,9 @@ is worked on, in a branch; `cosmic` itself is to serve it.
 - `../cmd/tabos/` is the tab's own node, its store and the sites of the tailnet.
 - `web/chat.js` is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
   has too. A question of the page lies in it as long as it is seen whole there.
-- `web/agent.js` is what `cosmic agent` may see and do at the desktop, and what it must ask for. `../cmd/tabos/desktop.tl`
+- `web/agent.js` is what `cosmic agent` may see and do at the desktop: all that is on it, with no question. It must ask before it
+  opens a site, reaches a host, changes a file that no agent made or closes what would be lost. So a page that an agent
+  drew may hold what it read; the frame lets nothing out but the name lookups that a browser makes for a page's hints. `../cmd/tabos/desktop.tl`
   offers that as an MCP server, whose description tells a new session where it runs, the windows and the files' names. What a page load knows of the files that agents made ends with it.
 - `serve.mjs` serves `web/` at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - `web/sw.js` keeps a whole version for a start with no network. To end it in every browser that has it, publish

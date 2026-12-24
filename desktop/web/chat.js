@@ -53,13 +53,15 @@ export class Chat {
   }
   /** Whether a program is there that takes messages: one is started where there is none. With `show`, what was said comes first. */
   started(show = false) {
-    return this.starting ??= (async () => {
+    if (this.starting) return this.starting;
+    const mine = this.starting = (async () => {
       const got = await this.begin(show);
       // There may be no session to go on with: the next message begins one.
       if (got !== 'none') return got;
       this.id = 0;
       return show ? false : await this.begin(false) === true;
-    })().then(got => { if (!got) this.starting = null; return got; });
+    })().then(got => { if (!got && this.starting === mine) this.starting = null; return got; });
+    return mine;
   }
   /** Starts the session `id`: the newest where it is null, and a new one where it is 0. */
   begin(show) {
@@ -82,8 +84,9 @@ export class Chat {
     program.done.then(status => {
       agent.end();
       if (this.program !== program) return settle(false);
-      this.program = this.agent = this.starting = null;
+      this.program = this.agent = null;
       if (!there && id !== 0 && status !== 130) return settle('none');
+      this.starting = null;
       const why = complaints.join('').replace(/^cosmic: agent: (rpc: )?/gm, '').trim(), {busy} = this;
       this.rest();
       if (busy && status !== 130) this.bad(why || 'The agent ended.');
@@ -98,15 +101,19 @@ export class Chat {
   async say(text) {
     if (!text.trim() || this.stopped) return;
     if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
-    const mine = this.epoch, {length} = await this.page.models();
-    if (mine !== this.epoch) return;
-    if (!length) return this.keyless();
+    const mine = this.epoch;
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
-    if (this.log.querySelector('.aside:only-child')) this.log.replaceChildren();
+    const {length} = await this.page.models();
+    if (mine !== this.epoch) return;
+    if (!length) { this.text.value ||= text; return this.keyless(); }
+    if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     const steers = this.busy;
-    this.sent.push({text, node: this.add(el('div', 'mine', text))}); this.down();
+    this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
     if (!steers) this.work();
-    if (!await this.started() || mine !== this.epoch) return;
+    // The first ask may only have found that there is no session yet.
+    const there = await this.started() || (mine === this.epoch && await this.started());
+    if (mine !== this.epoch) return;
+    if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
     this.agent.forgive();
     this.give({type: steers && this.busy ? 'steer' : 'prompt', text});
   }
@@ -173,7 +180,7 @@ export class Chat {
       this.live.textContent += event.text; this.end_in_sight();
     } else if (event.type === 'request') { if (event.request?.model) this.page.title(event.request.model); }
     else if (event.type === 'end') {
-      const {stopped} = this, late = this.sent.length > 0 && !stopped && event.ok;
+      const {stopped} = this, late = !stopped && this.sent.some(one => one.steers);
       this.rest(late);
       // What came too late for this turn is the next.
       if (late) this.work();
