@@ -1701,6 +1701,26 @@ local function pipe_reader(self: Handle, index: integer): Stream.Reader
   return r
 end
 
+--- One write to a child's stdin at a time, kept by its Writer: a write
+--- whose task is killed, or that raises, with a part of it written ends the
+--- stream, as one that fails part way does.
+local class FeedTurn
+  into: Stream.FdWriter
+  mut busy: boolean
+  --- What `into` had written when the write in progress began, or once it
+  --- was written whole.
+  mut before: integer
+  --- The failure of a write that went in part: no later write goes after a part of one.
+  mut failed?: Failure
+
+  function __close(self)
+    self.busy = false
+    if self.failed == nil and self.into:written() > self.before then
+      self.failed = Failure.new("child: a write to stdin was ended part way")
+    end
+  end
+end
+
 --- The Writer of a child's stdin stream: [`Stream.to_fd`] over the pipe,
 --- whose waits for room pump the child's outputs meanwhile, so a child
 --- that waits for its output to be read does not stall the write.
@@ -1710,23 +1730,25 @@ local class FeedWriter is Stream.Writer
   --- from the one the handle holds once it has been closed.
   fd: integer
   mut closed: boolean
-  mut into?: Stream.FdWriter
-  --- The failure of a write that went in part: no later write goes after a part of one.
-  mut failed?: Failure
+  --- Made after the Writer, whose `closed` its wait for room reads.
+  mut turn?: FeedTurn
 
   function write(self, data: string): (true) | (nil, Failure)
+    local turn = assert(self.turn)
+    if turn.busy then error("child: stdin is already being written", 2) end
     if self.closed then return refuse(closed_writer) end
     -- Only a settled child's stdin is closed from under its writer.
     if self.child._feed_fd ~= self.fd then return refuse(EXITED) end
-    local failed = self.failed
+    local failed = turn.failed
     if failed ~= nil then return nil, failed end
-    local into = assert(self.into)
-    local before = into:written()
-    local ok, why = into:write(data)
+    turn.busy, turn.before = true, turn.into:written()
+    local _turn <close> = turn
+    local ok, why = turn.into:write(data)
     if not ok then
-      if into:written() > before then self.failed = why end
+      if turn.into:written() > turn.before then turn.failed = why end
       return nil, why
     end
+    turn.before = turn.into:written()
     return true
   end
 
@@ -1747,7 +1769,7 @@ local class FeedWriter is Stream.Writer
 end
 
 local function feed_writer(self: Handle, fd: integer): Stream.Writer
-  local w: FeedWriter = { child = self, fd = fd, closed = false, into = nil, failed = nil }
+  local w: FeedWriter = { child = self, fd = fd, closed = false, turn = nil }
   -- A closure, for [`Stream.FdOptions.wait`] is called with no Writer.
   local function room(_fd: integer, _events: integer, _left: integer?): (true) | (nil, Failure)
     local why = interrupted(self)
@@ -1767,7 +1789,8 @@ local function feed_writer(self: Handle, fd: integer): Stream.Writer
     if self._feed_fd ~= fd then return refuse(if w.closed then closed_writer else EXITED end) end
     return true
   end
-  w.into = Stream.to_fd(fd, { nonblocking = true, wait = room })
+  local into = Stream.to_fd(fd, { nonblocking = true, wait = room })
+  w.turn = { into = into, busy = false, before = 0, failed = nil }
   return w
 end
 
