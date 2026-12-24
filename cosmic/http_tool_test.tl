@@ -210,7 +210,7 @@ end
   local accepted, refused = server:accept()
   if accepted == nil then
     local died, _ = child:wait(Clock.seconds(5))
-    error(tostring(refused) .. ": " .. tostring(died ~= nil and died.stderr)) -- checked: or_mix
+    error(tostring(refused) .. ": " .. (if died ~= nil then tostring(died.stderr) else "still running" end))
   end
   local conn <close> = accepted
   local request = ""
