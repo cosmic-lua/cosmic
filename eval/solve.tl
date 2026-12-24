@@ -17,6 +17,7 @@ local Signal = require("cosmic.signal")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Clock = require("cosmic.clock")
+local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
 local Sandbox = require("cosmic.sandbox")
 local Url = require("cosmic.url")
@@ -312,10 +313,9 @@ function Solve.installed(): (string, Solve.Program) | (nil, string)
   if claude == nil then return nil, "claude: " .. tostring(ctrouble) end
   local resolved, rtrouble = Fs.absolute(claude)
   if resolved == nil then return nil, tostring(rtrouble) end
-  -- TODO: open through Fs.open_read and Fs.open_write once
-  -- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
-  -- Fs.File: this file runs on the pinned release, whose Fs.open_read
-  -- returns an integer.
+  -- TODO: open through Fs.open_read, and write to Fs.stderr, once
+  -- ci/cosmic-driver.pin names a release whose Fs.File has write:
+  -- this file runs on the pinned release.
   local fd, otrouble = sys.open(resolved, sys.O_RDONLY)
   if fd == nil then return nil, resolved .. ": " .. otrouble end
   local head, htrouble = sys.read(fd, 256)
@@ -339,7 +339,7 @@ function Solve.main(argv: {string}): integer
   local options, usage_trouble = Solve.parse(argv)
   if options == nil then
     complain(usage_trouble)
-    complain(USAGE)
+    local _, _ = Stream.to_fd(2):write(USAGE .. "\n")
     return 2
   end
   local arena, atrouble = Fs.absolute(options.arena)

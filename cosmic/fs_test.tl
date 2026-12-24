@@ -421,7 +421,7 @@ local function test_symlink_and_set_mtime_answer_a_failure_with_the_path_and_the
   assert(not set and set_why.path == missing and set_why.errno == sys.ENOENT)
 end
 
-local function test_open_and_take_answer_a_failure_with_the_errno(tmp: string)
+local function test_open_and_read_return_a_failure_with_the_errno(tmp: string)
   local missing = tmp .. "/missing"
   local fd, why = Fs.open_read(missing)
   assert(fd == nil and why.errno == sys.ENOENT and why.path == missing, tostring(why))
@@ -1278,9 +1278,9 @@ local function test_a_scratch_sweep_removes_a_link_not_its_target(tmp: string)
   assert(table.concat(assert(Fs.list(tmp .. "/parent")), " ") == ".scratch-gate")
 end
 
---- A File's `read` answers what one read gave, then `false` at the end
+--- A File's `read` returns what one read gave, then `false` at the end
 --- as a [`Stream.Reader`] does, and refuses a count that would read as
---- the end; `write` and `sync` answer true.
+--- the end; `write` and `sync` return true.
 local function test_a_file_is_written_synced_and_read_in_pieces(tmp: string)
   local path = tmp .. "/file"
   local out <close> = assert(Fs.open_write(path))
@@ -1298,7 +1298,7 @@ local function test_a_file_is_written_synced_and_read_in_pieces(tmp: string)
   assert(wrote == nil and trouble.errno == sys.EBADF, "a file opened to read was written")
 end
 
---- Each method of a closed File but `close` fails, and touches no
+--- A read, a write and a sync of a closed File fail, and touches no
 --- descriptor; a File made from a descriptor owns it.
 local function test_a_closed_file_answers_a_failure(tmp: string)
   local ends = assert(sys.pipe())

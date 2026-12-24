@@ -21,6 +21,7 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Log = require("cosmic.log")
+local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
 local record Round
@@ -183,7 +184,7 @@ function Round.plan(options: Round.Options, root: string, tool: string, commit: 
 end
 
 local function say(line: string)
-  print(line)
+  local _, _ = Stream.to_fd(1):write(line .. "\n")
 end
 
 --- The index line for an arena: its task, and its result.json's status,
@@ -323,9 +324,9 @@ local function real_system(): Round.System
       return { code = Child.shell_status(result), text = result.stdout or "" }
     end,
     start = function(argv: {string}, log: string): integer?
-      -- TODO: open through Fs.open_write once ci/cosmic-driver.pin names
-      -- a release whose Fs.open_write returns an Fs.File: this file runs
-      -- on the pinned release, whose Fs.open_write returns an integer.
+      -- TODO: open through Fs.open_write, and write to Fs.stdout, once
+      -- ci/cosmic-driver.pin names a release whose Fs.File has write:
+      -- this file runs on the pinned release.
       local fd, _ = sys.open(log, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
       if fd == nil then return nil end
       local handle, _ = Child.start(argv, { stdout = fd, stderr = fd, stdin = "null", timeout_ns = Child.FOREVER })
@@ -381,7 +382,7 @@ local function run(argv: {string}, program: string): integer
   local options, trouble = Round.parse(argv)
   if options == nil then
     complain(trouble)
-    complain(USAGE)
+    local _, _ = Stream.to_fd(2):write(USAGE .. "\n")
     return 2
   end
   local script, strouble = Fs.absolute(program)

@@ -730,7 +730,7 @@ end
 --- Here neither signal is sent, and another process kills the child 1.5 s after the SIGKILL was due.
 local function test_a_child_that_is_slow_to_die_of_its_kill_is_reaped()
   local slow <close> = assert(Child.start(lua(sleep(60000), { timeout_ns = Clock.seconds(60), grace_ns = Clock.ms(1) })))
-  local killer <close> = assert(Child.start(lua('assert(require("cosmic.fs").take(0, 1) == "") ' .. sleep(1500) ..
+  local killer <close> = assert(Child.start(lua('assert(require("cosmic.fs").stdin:read(1)! == false) ' .. sleep(1500) ..
       ' assert(require("cosmic.sys").kill(' .. tostring(slow.pid) .. ', 9))',
     { timeout_ns = Clock.seconds(60), stdin = "stream" })))
   with_kill(function(_: integer, signal: integer): boolean

@@ -15,7 +15,7 @@ Test.policy{ profiles = { "cosmic" } }
 local function output(fd: integer): Child.Handle
   local options: Child.Options = { timeout_ns = Child.FOREVER, stdout = if fd == 1 then "stream" else "null" end,
     stderr = if fd == 1 then "null" else "stream" end }
-  local script = 'assert(require("cosmic.fs").put(' .. tostring(fd) .. ', "abcdef"))'
+  local script = 'assert(require("cosmic.fs").from_fd(' .. tostring(fd) .. '):write("abcdef"))'
   local started = Test.cosmic({ "-e", script }, options)
   return (assert(Child.start(started.argv, started.options)))
 end

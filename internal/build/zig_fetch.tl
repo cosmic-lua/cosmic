@@ -408,6 +408,8 @@ end
 function ZigFetch.main(argv: {string}): integer
   local cache, install, version, host = argv[1], argv[2], argv[3], argv[4]
   if cache == nil or install == nil or version == nil or host == nil then
+    -- TODO: write to Fs.stdout once ci/cosmic-driver.pin names a release
+    -- whose Fs.File has write: this file runs on the pinned release.
     local _, _ = Stream.to_fd(1):write(
       "usage: internal/build/zig_fetch.tl <cache> <install> <version> <host> <sha256>")
     return 2

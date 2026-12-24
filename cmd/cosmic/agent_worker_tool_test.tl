@@ -268,8 +268,8 @@ local function test_an_answer_holds_any_bytes_and_a_large_value_and_the_snippet_
   local split = run(w, "print(string.rep(\"a\", 16383) .. \"\u{e9}\" .. string.rep(\"b\", 70000))\n")
   local split_out = tostring(split["output"])
   assert(split_out:sub(16383, 16384) == "a\n" and split_out:find("\u{FFFD}", 1, true) == nil, split_out:sub(16380, 16420))
-  local Fs_take = "local Fs = require(\"cosmic.fs\")\nlocal got, _ = Fs.stdin:read(100)\nreturn got == false\n"
-  local read = run(w, Fs_take, 10)
+  local read_input = "local Fs = require(\"cosmic.fs\")\nlocal got, _ = Fs.stdin:read(100)\nreturn got == false\n"
+  local read = run(w, read_input, 10)
   assert(read["ok"] == true and read["value"] == true, shown(read))
   assert(w.started == 1, "one worker answered all")
   worker_close(w)

@@ -422,6 +422,8 @@ function VendorLibs.main(argv: {string}): integer
   if verb == "ready" and #argv == 3 then
     local dir, why = VendorLibs.ready(argv[2]!, argv[3]!)
     if dir ~= nil then
+      -- TODO: write to Fs.stdout once ci/cosmic-driver.pin names a release
+      -- whose Fs.File has write: this file runs on the pinned release.
       local _, _ = Stream.to_fd(1):write(dir .. "\n")
     elseif why ~= "" then
       say(why .. "; compiling them")

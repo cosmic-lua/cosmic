@@ -109,8 +109,8 @@ end
 --- A call that takes a descriptor (a child's `stdout`,
 --- [`Stream.from_fd`], [`Proc.tty`]) is given `f.fd`, or `f:release()`
 --- where it is to close the descriptor itself, after which closing the
---- File closes nothing. A method of a File that is closed or released
---- fails with EBADF, but for `close`.
+--- File closes nothing. A read, a sync or a write of any bytes fails
+--- with EBADF once the File is closed or released.
 local class File
   --- The descriptor, -1 once closed or released. Leave the closing to
   --- `close`, or take it with `release`.
@@ -126,7 +126,7 @@ local class File
   end
 
   --- The next bytes, at most `count` of them, or `false` at the end of
-  --- the file, as a [`Stream.Reader`] answers; nil and a Failure when the
+  --- the file, as a [`Stream.Reader`] returns them; nil and a Failure when the
   --- read fails. It returns what one read of the system gives, which may
   --- be fewer than `count` before the end. A `count` below 1 raises.
   function read(self, count: integer): (string | false) | (nil, Failure)

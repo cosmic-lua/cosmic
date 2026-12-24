@@ -16,9 +16,9 @@ local sys = require("cosmic.sys")
 local STDERR <const> = 2
 
 --- `path` opened for reading: its descriptor, or nil and why.
--- TODO: open through Fs.open_read once ci/cosmic-driver.pin names a
--- release whose Fs.open_read returns an Fs.File: this file runs on the
--- pinned library, whose Fs.open_read returns an integer.
+-- TODO: open through Fs.open_read, and write to Fs.stderr, once
+-- ci/cosmic-driver.pin names a release whose Fs.File has write:
+-- this file runs on the pinned library.
 local function open_read(path: string): integer?, string
   local fd, why = sys.open(path, sys.O_RDONLY)
   if fd == nil then return nil, path .. ": " .. why end

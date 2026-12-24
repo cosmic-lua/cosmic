@@ -425,9 +425,9 @@ end
 
 --- Writes `line` to stderr, as cosmic's own complaints are: the
 --- worker's trouble before or after its test, which the runner captures
---- with its test's output. The stream is taken as this loads, ahead of
+--- with its test's output. The streams are taken as this loads, ahead of
 --- any test that could replace it on the shared `Fs` table, as `from_fd` is.
-local stderr = Fs.stderr
+local stdout, stderr = Fs.stdout, Fs.stderr
 local from_fd = Fs.from_fd
 local function complain(line: string)
   local _, _ = stderr:write("cosmic: " .. line .. "\n")
@@ -2689,7 +2689,7 @@ local function fork_tests(names: {string}, tested: function(string): string, chi
       local _, _ = sys.close(output.writer)
       -- What the copy read is in its own report, as its worker's would be: it tells it nowhere else.
       if children ~= nil then Coverage.children(children) end
-      if preface ~= nil and preface ~= "" then local _, _ = Fs.stdout:write(preface) end
+      if preface ~= nil and preface ~= "" then local _, _ = stdout:write(preface) end
       local wrote, write_trouble = from_fd(relay):write(tested(name))
       if not wrote then
         complain("the test report: " .. tostring(write_trouble))

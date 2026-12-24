@@ -109,7 +109,7 @@ local function within(g: Grade, ns: integer): integer
 end
 
 local function say(line: string)
-  print("check: " .. line)
+  local _, _ = Stream.to_fd(1):write("check: " .. line .. "\n")
 end
 
 local function ok(line: string)
@@ -247,10 +247,9 @@ local function step(g: Grade, label: string, work: function(out: integer): boole
   due(g)
   g.steps = g.steps + 1
   local log = g.logs .. "/check-" .. tostring(g.steps) .. ".out"
-  -- TODO: open through Fs.open_read and Fs.open_write once
-  -- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
-  -- Fs.File: this file runs on the pinned release, whose Fs.open_read
-  -- returns an integer.
+  -- TODO: open through Fs.open_write, and write to Fs.stdout, once
+  -- ci/cosmic-driver.pin names a release whose Fs.File has write:
+  -- this file runs on the pinned release.
   local out, trouble = sys.open(log, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
   if out == nil then
     fail(g, label .. ": " .. log .. ": " .. trouble)
@@ -271,7 +270,7 @@ local function step(g: Grade, label: string, work: function(out: integer): boole
     text = text .. "\n"
   end
   for line in text:gmatch("([^\n]*)\n") do
-    print("check:   " .. line)
+    local _, _ = Stream.to_fd(1):write("check:   " .. line .. "\n")
   end
   return false
 end
@@ -2698,7 +2697,7 @@ function Grader.run(argv: {string}, program: string): integer
       names[#names + 1] = each
     end
     table.sort(names)
-    Log.new("grade"):complain("usage: eval/check/<task> <dir>, where <task> is one of " ..
+    Log.new("usage"):complain("eval/check/<task> <dir>, where <task> is one of " ..
         table.concat(names, ", "))
     return 2
   end

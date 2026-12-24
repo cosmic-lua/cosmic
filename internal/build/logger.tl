@@ -42,7 +42,7 @@ local record logger
   --- ([`TerminalText.lines`]): a complaint repeats what a file or its name said. `say` writes a line as it is, since a
   --- verb's stdout may be data; a caller whose line repeats hostile text escapes it first.
   mut log: Log.Logger
-  --- The descriptor `log:say` writes to: stdout, unless the verb sets it to stderr because its stdout is data
+  --- The stream `log:say` writes to: stdout, unless the verb sets it to stderr because its stdout is data
   --- another program reads (`cosmic test --list`), which it then writes itself.
   mut said_to: Fs.File
   type Held = Held

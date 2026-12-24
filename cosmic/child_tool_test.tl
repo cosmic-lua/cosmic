@@ -66,7 +66,7 @@ local function this(chunk: string, opts: Child.Options, word?: string): Test.Sta
   return Test.cosmic(words, opts)
 end
 return function(argv: {string}): integer
-  local _, _ = sys.close(11)
+  local _, _ = Fs.from_fd(11):close()
   local invalid_start = this("", { timeout_ns = Child.FOREVER, stdout = 11, env = {} })
   local invalid, _ = Child.start(invalid_start.argv, invalid_start.options)
   if invalid ~= nil then
