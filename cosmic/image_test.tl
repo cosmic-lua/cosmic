@@ -340,7 +340,9 @@ local function test_a_webp_that_makes_no_sense_is_refused()
   local outside = webp(vp8x(2, 17, 9) .. anmf(2, 0, 17, 9, lossless))
   assert(refusal(outside) == "image: corrupt WebP (a frame outside of its canvas)", refusal(outside))
   local other = "image: corrupt WebP (a frame of another size than its header names)"
-  assert(refusal(webp(vp8x(0, 18, 9) .. lossless)) == other)
+  for _, width in ipairs({ 16, 18 }) do
+    assert(refusal(webp(vp8x(0, width, 9) .. lossless)) == other)
+  end
   assert(refusal(webp(vp8x(2, 17, 9) .. anmf(0, 0, 16, 9, lossless))) == other)
   local empty = webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, "") .. anmf(0, 0, 17, 9, lossless))
   assert(refusal(empty) == "image: corrupt WebP (a frame that holds no image)")
@@ -434,6 +436,14 @@ local function test_a_gifs_frames_are_drawn_one_over_the_other()
     row({ 1, 2, 3 }), row({ 1, 4, 3 }), row({ 1, 5, 6 }), row({ 7, 4, 3 }), row({ 1, 4, 8 }), row({ 10, 4, -1 }),
   }
   assert_frames(bytes .. ";", want, 100)
+  -- A place that is cleared or taken off is within rows and columns.
+  local square = gif_header(4, 4) .. gif_frame(0, 0, 4, 4, string.rep("\1", 16)) ..
+    gif_frame(1, 2, 2, 1, "\2\3", nil, false, 2) .. gif_frame(3, 3, 1, 1, "\4", nil, false, 3) .. gif_frame(0, 1, 1, 1, "\5")
+  local ones, cleared = row({ 1, 1, 1, 1 }), row({ 1, -1, -1, 1 })
+  assert_frames(square .. ";", {
+    ones .. ones .. ones .. ones, ones .. ones .. row({ 1, 2, 3, 1 }) .. ones,
+    ones .. ones .. cleared .. row({ 1, 1, 1, 4 }), ones .. row({ 5, 1, 1, 1 }) .. cleared .. ones,
+  }, 100)
   -- With no end, the frames that are whole are given first.
   local shown = frames_of(bytes)
   assert(#shown.rgba == 6 and shown.why == "image: truncated GIF", shown.why)
@@ -509,6 +519,14 @@ local function test_a_webps_frames_are_drawn_one_over_the_other()
   -- A frame lies at its place on the canvas.
   shown = frames_of(webp(vp8x(2, 19, 9) .. anmf(2, 0, 17, 9, lossless)))
   assert(assert(shown.rgba[1]):sub(1, 76) == CLEAR .. CLEAR .. under:sub(1, 68))
+  -- And only its place is cleared, in rows and columns.
+  shown = frames_of(webp(vp8x(2, 21, 13) .. anmf(2, 4, 17, 9, lossless, 1) .. anmf(4, 0, 17, 9, lossless, 2)))
+  local want: mut {string} = {}
+  for y = 0, 12 do
+    local on = y < 9
+    want[#want + 1] = if on then string.rep(CLEAR, 4) .. under:sub(y * 68 + 1, y * 68 + 68) else string.rep(CLEAR, 21) end
+  end
+  assert(shown.rgba[2] == table.concat(want))
   -- What follows the end that the header names is no part of the image.
   shown = frames_of(bytes .. "ANMF\255\255\255\255")
   assert(#shown.rgba == 4 and shown.why == "", shown.why)
@@ -527,6 +545,23 @@ local function test_a_still_image_is_one_frame()
   for _, bytes in ipairs({ made, BASELINE, WEBP_LOSSY, WEBP_LOSSY_ALPHA, WEBP_LOSSLESS_ALPHA }) do
     assert_frames(bytes, { decoded(bytes).rgba }, 0)
   end
+end
+
+local function test_a_loop_that_drops_each_frame_holds_few()
+  -- 16 MiB a frame, 40 times.
+  local parts: mut {string} = { gif_header(2048, 2048) }
+  for _ = 1, 40 do
+    parts[#parts + 1] = gif_frame(0, 0, 1, 1, "\1")
+  end
+  local frames <close> = assert(Image.frames(table.concat(parts) .. ";"))
+  local most = 0.0
+  while true do
+    local frame, why = frames:next()
+    if frame == nil then error(why) end
+    if frame == false then break end
+    most = math.max(most, collectgarbage("count"))
+  end
+  assert(most < 200 * 1024, ("%.0f KiB"):format(most))
 end
 
 local function test_frames_are_refused_as_an_image_is()

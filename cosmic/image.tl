@@ -45,9 +45,9 @@ end
 local record Frame
   --- The whole picture while the frame is shown.
   image: Pixels
-  --- How long it is shown, in nanoseconds, as the file has it. 0 for a
-  --- still image, and in many a GIF, where browsers take 100 ms for any
-  --- time under 20 ms.
+  --- How long it is shown, in nanoseconds, as the file has it. 0 where it
+  --- names no time, as a still image, and in many a GIF, where browsers
+  --- take 100 ms for any time under 20 ms.
   duration_ns: integer
 end
 
@@ -154,9 +154,9 @@ local function webp_frame(bytes: string, from: integer, width: integer, height: 
   return false
 end
 
---- The pixels of `frame` alone, no more than the `most` of its canvas.
-local function frame_pixels(frame: WebpFrame, most: integer): (string) | (nil, Failure)
-  local rgba, width, height = raw.decode("webp", frame.bytes, most)
+--- The pixels of `frame` alone.
+local function frame_pixels(frame: WebpFrame, max_pixels: integer): (string) | (nil, Failure)
+  local rgba, width, height = raw.decode("webp", frame.bytes, max_pixels)
   if rgba == nil then return nil, width end
   if width ~= frame.width or height ~= frame.height then
     return refuse("corrupt WebP (a frame of another size than its header names)")
@@ -170,10 +170,9 @@ local function step(self: Frames): (string | false, integer) | (nil, Failure)
   local frame, why = webp_frame(self.bytes, self.at, self.width, self.height)
   if frame == nil then return nil, why end
   if frame == false then return false, 0 end
-  local rgba, trouble = frame_pixels(frame, self.width * self.height)
+  local rgba, trouble = frame_pixels(frame, self.max_pixels)
   if rgba == nil then return nil, trouble end
-  local shown, err = self.raw:draw(rgba, frame.width, frame.height, frame.left, frame.top, frame.over, frame.clear)
-  if shown == nil then return nil, err end
+  local shown = self.raw:draw(rgba, frame.width, frame.height, frame.left, frame.top, frame.over, frame.clear)
   self.at = frame.after
   return shown, frame.duration_ns
 end
@@ -191,6 +190,8 @@ local class Frames
   bytes: string
   --- Internal: whether [`webp_frame`] finds the frames, or the core's decoder.
   webp: boolean
+  --- Internal: the most pixels one frame may have.
+  max_pixels: integer
   --- Internal: where the walk for the next frame begins.
   mut at: integer
   --- Internal: whether the last frame has been given.
@@ -199,18 +200,21 @@ local class Frames
   mut failed?: Failure
 
   --- The next frame, or false after the last. Nil and a Failure for one
-  --- that is corrupt or cut short, where memory runs out, and once closed:
-  --- the same again from then on.
+  --- that is corrupt or cut short, where memory to decode it runs out, and
+  --- once closed: the same again from then on.
   function next(self): (Frame | false) | (nil, Failure)
     local failed = self.failed
     if failed ~= nil then return nil, failed end
     if self.ended then return false end
     local rgba, duration_ns = step(self)
+    -- No call after the last needs the canvas.
     if rgba == nil then
+      local _held <close> = self.raw
       self.failed = duration_ns
       return nil, duration_ns
     end
     if rgba == false then
+      local _held <close> = self.raw
       self.ended = true
       return false
     end
@@ -265,7 +269,7 @@ local record Image
     --- default), a GIF 4, and a WebP 6 to 9 and 3 MiB more, or up to 14
     --- where its first frame is smaller than the whole, and up to three
     --- copies of the file. [`Image.frames`] takes up to 8 more, and 4 for
-    --- each frame that is held. Not positive raises.
+    --- each frame that is held or not yet collected. Not positive raises.
     max_pixels?: integer
   end
 
@@ -412,7 +416,7 @@ local function webp_pixels(bytes: string, max_pixels: integer): (Image.Pixels) |
   local frame, why = webp_frame(bytes, WEBP_CHUNKS, width, height)
   if frame == nil then return nil, why end
   if frame == false then return refuse("truncated WebP") end
-  local rgba, trouble = frame_pixels(frame, width * height)
+  local rgba, trouble = frame_pixels(frame, max_pixels)
   if rgba == nil then return nil, trouble end
   return { width = width, height = height, rgba = on_canvas(rgba, frame, width, height) }
 end
@@ -505,7 +509,8 @@ function Image.frames(bytes: string, opts?: Image.DecodeOptions): (Image.Frames)
     held, width, height = made, wide, high
   end
   local frames: Frames = {
-    width = width, height = height, raw = held, bytes = bytes, webp = format == "webp", at = WEBP_CHUNKS,
+    width = width, height = height, raw = held, bytes = bytes, webp = format == "webp",
+    max_pixels = max_pixels, at = WEBP_CHUNKS,
     ended = false, failed = nil,
   }
   return frames
