@@ -4,6 +4,8 @@
 local Json = require("cosmic.json")
 local JsonSchema = require("cosmic.jsonschema")
 local Bench = require("cosmic.bench")
+local Shape = require("cosmic.shape")
+local Test = require("cosmic.test")
 
 local function decoded(text: string): Json.Value
   local v, why = Json.decode(text, { null_value = Json.null })
@@ -476,6 +478,100 @@ local function sample_schema_value(): Json.Value
   local value, why = Json.decode(BENCH_SCHEMA)
   if value == nil then error(tostring(why)) end
   return value
+end
+
+local record Place
+  street: string
+  floor?: integer
+end
+
+local record ByName
+  name: string
+end
+
+local record ById
+  id: integer
+end
+
+--- A field of every kind a record's schema is written off.
+local record Sample
+  enum Level
+    "high"
+    "low"
+  end
+  --- words to look for
+  words: string
+  limit?: integer
+  score: number?
+  all: boolean
+  level: Level
+  tags: {string}
+  places: {Place}
+  weights: {string: number}
+  who: ByName | ById
+  more: any
+end
+
+local SAMPLE <const> = Shape.record_of("Sample")
+
+local function test_a_records_schema_is_its_declaration()
+  local text = assert(Json.encode(JsonSchema.of(SAMPLE)))
+  local place = '{"additionalProperties":false,"properties":{"floor":{"type":"integer"},"street":{"type":"string"}},' ..
+    '"required":["street"],"type":"object"}'
+  local want = '{"additionalProperties":false,"properties":{"all":{"type":"boolean"},' ..
+    '"level":{"enum":["high","low"],"type":"string"},"limit":{"type":"integer"},"more":{},' ..
+    '"places":{"items":' .. place .. ',"type":"array"},"score":{"type":"number"},' ..
+    '"tags":{"items":{"type":"string"},"type":"array"},"weights":{"additionalProperties":{"type":"number"},"type":"object"},' ..
+    '"who":{"oneOf":[' ..
+    '{"additionalProperties":false,"properties":{"name":{"type":"string"}},"required":["name"],"type":"object"},' ..
+    '{"additionalProperties":false,"properties":{"id":{"type":"integer"}},"required":["id"],"type":"object"}]},' ..
+    '"words":{"description":"words to look for","type":"string"}},' ..
+    '"required":["all","level","places","tags","weights","who","words"],"type":"object"}'
+  assert(text == want, text)
+end
+
+--- What the schema takes, the record takes, and what a field's type refuses, both refuse.
+local function test_a_records_schema_and_its_check_agree()
+  local schema = assert(JsonSchema.compile(JsonSchema.of(SAMPLE)))
+  local good = '{"words":"a","all":true,"level":"low","tags":[],"places":[{"street":"s"}],"weights":{"a":1},"who":{"id":2}}'
+  local value = assert(Json.decode_object(good))
+  assert(schema:check(value))
+  assert(SAMPLE:into(value))
+  for _, change in ipairs({ { '"a"', "1" }, { "true", '"yes"' }, { '"low"', '"loud"' }, { "%[%]", "[1]" }, { '"street":"s"', "" },
+      { '"a":1', '"a":"1"' }, { '"id":2', "" }, { '"id":2', '"id":2,"name":"n"' }, { '"all":true,', "" } }) do
+    local bad = assert(Json.decode_object((good:gsub(change[1]!, change[2]!, 1))))
+    assert(schema:check(bad) == nil, "the schema took " .. change[2]!)
+    assert(SAMPLE:into(bad) == nil, "the record took " .. change[2]!)
+  end
+end
+
+local function test_limits_are_added_to_a_records_fields()
+  local text = assert(Json.encode(JsonSchema.of(SAMPLE, {
+    words = { minLength = 1 }, limit = { minimum = 1, maximum = 9 }, tags = { maxItems = 2, items = { pattern = "^a" } },
+    places = { items = { properties = { floor = { minimum = 0 } } } }, more = { minLength = 3 },
+    weights = { additionalProperties = { minimum = 0 } },
+  })))
+  for _, want in ipairs({ '"words":{"description":"words to look for","minLength":1,"type":"string"}',
+      '"limit":{"maximum":9,"minimum":1,"type":"integer"}', '"tags":{"items":{"pattern":"^a","type":"string"},"maxItems":2,',
+      '"floor":{"minimum":0,"type":"integer"}', '"more":{"minLength":3}', '"additionalProperties":{"minimum":0,"type":"number"}' }) do
+    assert(text:find(want, 1, true) ~= nil, want .. " is not in " .. text)
+  end
+  -- The record's own schema is as it was.
+  assert(assert(Json.encode(JsonSchema.of(SAMPLE))):find("minLength", 1, true) == nil)
+end
+
+local function test_limits_that_do_not_fit_the_record_raise()
+  local function refused(limits: {string: Json.Value}, why: string)
+    Test.raises(function() JsonSchema.of(SAMPLE, limits) end, "the limits of Sample: " .. why)
+  end
+  refused({ wrods = { minLength = 1 } }, "wrods is no field of the record")
+  refused({ words = 3 }, "words must be an object of keywords")
+  refused({ words = { type = "integer" } }, "words.type: the record decides it")
+  refused({ words = { description = "other" } }, "words.description: the record decides it")
+  refused({ level = { enum = Json.array({ "low" }) } }, "level.enum: the record decides it")
+  refused({ limit = { minLength = 1 } }, "limit.minLength says nothing of a value of type integer")
+  refused({ places = { items = { properties = { flor = { minimum = 1 } } } } }, "places.items.properties.flor is no field")
+  refused({ more = { required = Json.array({ "x" }) } }, "more.required: the record decides it")
 end
 
 local function bench_compile(b: Bench.B)

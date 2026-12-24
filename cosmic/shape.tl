@@ -145,7 +145,8 @@ local record Shape
     --- For "union", the field that tells each of `arms`: a value is the one whose field it holds, and one that holds
     --- none or two is refused.
     by?: {string}
-    --- What the doc comment of the field says, for a field of a record the calling module declares.
+    --- What the doc comment of the field says, on one line. Only for a field that a record of the module that calls
+    --- [`record_of`] declares: one of a record of another module, or that the record has from an interface, has none.
     about?: string
   end
 

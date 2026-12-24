@@ -5,25 +5,28 @@
 ---
 ---     local Mcp = require("cosmic.mcp")
 ---     local McpServer = require("cosmic.mcp.server")
+---     local Shape = require("cosmic.shape")
 ---
+---     local record Add
+---       a: integer
+---       b: integer
+---     end
 ---     local server = McpServer.new{
 ---       info = { name = "adder", version = "1.0.0" },
 ---       tools = {
----         {
----           tool = {
----             name = "add",
----             description = "Adds two integers.",
----             inputSchema = Mcp.object_schema({ a = { type = "integer" }, b = { type = "integer" } }, { "a", "b" }),
----           },
----           call = function(args: {string: Json.Value}, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
----             local a, b = math.tointeger(args["a"]), math.tointeger(args["b"])
----             if a == nil or b == nil then return nil, Failure.new("a and b must be integers") end
----             return Mcp.result({ tostring(a + b) })
+---         McpServer.tool(Shape.record_of("Add"), {
+---           name = "add",
+---           description = "Adds two integers.",
+---           call = function(args: Add, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+---             return Mcp.result({ tostring(args.a + args.b) })
 ---           end,
----         },
+---         }),
 ---       },
 ---     }
 ---     assert(server:serve_stdio())
+---
+--- [`McpServer.tool`] makes a tool of a record, which is its arguments' schema and their type both. A
+--- [`McpServer.ToolSpec`] written out has a schema of its own, for arguments known only as the program runs.
 ---
 --- Each request gets a response of its own, as the protocol is stateless: a
 --- request names its protocol version and the client's capabilities in
@@ -174,39 +177,23 @@ local record McpServer
     scopes?: {string}
   end
 
-  --- A tool whose arguments are the record `A`: what [`McpServer.tool`] makes a [`ToolSpec`] of.
-  record TypedTool<A is Some>
+  --- A tool whose arguments are the record `A` and whose handler returns an `R`: what [`McpServer.tool`] and
+  --- [`McpServer.structured_tool`] make a [`ToolSpec`] of.
+  record TypedTool<A is Some, R is Some>
     --- 1 to 128 of `A-Z a-z 0-9 _ - .`, unique on its server.
     name: string
     --- Its name for people.
     title?: string
     --- What it does, for the model to read.
     description?: string
-    --- What the tool says of its behaviour.
+    --- What the tool says of its behaviour, as [`Mcp.Tool`]'s.
     annotations?: Mcp.ToolAnnotations
-    --- Keywords of JSON Schema that a type cannot say, by field: `{ text = { minLength = 1 } }` ([`JsonSchema.of`]).
+    --- The keywords of JSON Schema that a type cannot say, by argument, as [`JsonSchema.of`] takes them:
+    --- `{ text = { minLength = 1 } }`.
     limits?: {string: Json.Value}
     --- As [`ToolSpec`]'s.
     scopes?: {string}
-    --- Runs the tool on its arguments, checked.
-    call: function(arguments: A, call: Call): (Mcp.ToolResult) | (nil, Failure)
-  end
-
-  --- A tool whose arguments are the record `A` and whose result is the record `R` ([`McpServer.query`]).
-  record TypedQuery<A is Some, R is Some>
-    --- As [`TypedTool`]'s, as is every field but `call`.
-    name: string
-    --- Its name for people.
-    title?: string
-    --- What it does, for the model to read.
-    description?: string
-    --- What the tool says of its behaviour.
-    annotations?: Mcp.ToolAnnotations
-    --- Keywords of JSON Schema that a type cannot say, by field.
-    limits?: {string: Json.Value}
-    --- As [`ToolSpec`]'s.
-    scopes?: {string}
-    --- Runs the tool on its arguments, checked.
+    --- Runs the tool on its arguments, once they hold to its schema. A failure returned is sent as [`ToolSpec`]'s is.
     call: function(arguments: A, call: Call): (R) | (nil, Failure)
   end
 
@@ -2467,42 +2454,65 @@ local class Slot
   end
 end
 
---- A tool from one record: its `inputSchema`, with each field's doc comment as its description, and the typed
---- arguments that `call` is given. `args` is the record: `Shape.record_of("Args")`.
-function McpServer.tool<A is Some>(args: Shape.Typed<A>, spec: McpServer.TypedTool<A>): McpServer.ToolSpec
-  local call = spec.call
+--- A tool whose arguments are a record: its `inputSchema` is [`JsonSchema.of`] of `args`, so each field's type and doc
+--- comment is what the client's model reads, and the handler is given the record, whose fields the checker knows. It
+--- raises for `limits` that do not fit the record. A tool whose arguments are known only as the program runs is a
+--- [`McpServer.ToolSpec`] written out.
+---
+---     local record Add
+---       --- the first of the two
+---       a: integer
+---       b: integer
+---     end
+---     local add = McpServer.tool(Shape.record_of("Add"), {
+---       name = "add",
+---       description = "Adds two integers.",
+---       call = function(args: Add, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+---         return Mcp.result({ tostring(args.a + args.b) })
+---       end,
+---     })
+function McpServer.tool<A is Some>(args: Shape.Typed<A>, spec: McpServer.TypedTool<A, Mcp.ToolResult>): McpServer.ToolSpec
+  local run = spec.call
   return {
     tool = { name = spec.name, title = spec.title, description = spec.description, annotations = spec.annotations,
-      inputSchema = JsonSchema.of(args.node, spec.limits) },
+      inputSchema = JsonSchema.of(args, spec.limits) },
     scopes = spec.scopes,
-    call = function(given: {string: Json.Value}, asked: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+    call = function(given: {string: Json.Value}, call: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
       local held, why = args:into(given)
       if held == nil then return nil, why end
-      return call(held, asked)
+      return run(held, call)
     end,
   }
 end
 
---- [`McpServer.tool`], for a tool whose result is a record too: `gives` is its `outputSchema`.
-function McpServer.query<A is Some, R is Some>(args: Shape.Typed<A>, gives: Shape.Typed<R>,
-                                               spec: McpServer.TypedQuery<A, R>): McpServer.ToolSpec
-  local call = spec.call
-  return {
-    tool = { name = spec.name, title = spec.title, description = spec.description, annotations = spec.annotations,
-      inputSchema = JsonSchema.of(args.node, spec.limits), outputSchema = JsonSchema.of(gives.node) },
-    scopes = spec.scopes,
-    call = function(given: {string: Json.Value}, asked: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
-      local held, why = args:into(given)
-      if held == nil then return nil, why end
-      local given_back, failed = call(held, asked)
-      if given_back == nil then return nil, failed end
-      -- Through the record's check, so that an empty list is sent as `[]`.
-      local sent, wrong = gives:into(given_back)
-      if sent == nil then return nil, wrong end
-      local object, unfit = Json.to_object(sent)
-      if object == nil then return nil, unfit end
+--- [`McpServer.tool`] for a tool whose result is a record too: the handler returns it, the client is sent it as
+--- [`Mcp.structured`] makes a result, and the tool's `outputSchema` is [`JsonSchema.of`] of `gives`.
+function McpServer.structured_tool<A is Some, R is Some>(args: Shape.Typed<A>, gives: Shape.Typed<R>,
+                                                         spec: McpServer.TypedTool<A, R>): McpServer.ToolSpec
+  local run = spec.call
+  local made = McpServer.tool(args, {
+    name = spec.name, title = spec.title, description = spec.description, annotations = spec.annotations,
+    limits = spec.limits, scopes = spec.scopes,
+    call = function(held: A, call: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+      local answered, failed = run(held, call)
+      if answered == nil then return nil, failed end
+      -- The record's own check marks its lists, so that an empty one is sent as `[]`. What it refuses is the server's fault.
+      local sent, unfit = gives:into(answered)
+      if sent == nil then
+        error("mcp: tool " .. spec.name .. ": its result: " .. tostring(unfit), 0)
+      end
+      local object, why = Json.to_object(sent)
+      if object == nil then
+        error("mcp: tool " .. spec.name .. ": its result: " .. tostring(why), 0)
+      end
       return Mcp.structured(object)
     end,
+  })
+  local listed = made.tool
+  return {
+    tool = { name = listed.name, title = listed.title, description = listed.description, annotations = listed.annotations,
+      inputSchema = listed.inputSchema, outputSchema = JsonSchema.of(gives) },
+    scopes = made.scopes, call = made.call,
   }
 end
 

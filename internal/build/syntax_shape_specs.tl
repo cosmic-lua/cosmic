@@ -89,7 +89,7 @@ local record Gen
   docs: {Types.Decl: {string: string}}
 end
 
---- What the comments `doc` say, on one line, or nil for none.
+--- What the comments `doc` say, on one line and with no link's brackets, or nil for none.
 local function said(doc: {Lexer.Comment}?): string?
   local words: mut {string} = {}
   for _, comment in ipairs(doc or {}) do
@@ -97,7 +97,7 @@ local function said(doc: {Lexer.Comment}?): string?
     if text ~= nil and text ~= "" then words[#words + 1] = text end
   end
   if #words == 0 then return nil end
-  return table.concat(words, " ")
+  return (table.concat(words, " "):gsub("%[(`[^`]*`)%]", "%1"))
 end
 
 --- The doc comments of the fields of each record `outcome` declares. A record of another module has none here: a compile is
@@ -421,6 +421,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
       calls[#calls + 1] = hit
     end
   end
+  local docs: {Types.Decl: {string: string}} = if #calls > 0 then docs_of(outcome) else {} end
   local splices: mut {Splice} = {}
   --- The splice of the call `hit`, none for one that needs none, or its refusal.
   local function resolved(hit: Match.Hit): ShapeSpecs.Found
@@ -459,7 +460,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
     end
     local g: Gen = {
       shape = shape, store = build.program.store, judge = build.program.judge, holding = {}, count = 0, mode = "",
-      docs = docs_of(outcome),
+      docs = docs,
       names = {
         program = build.program, module = module, aliases = aliases, target = at.decl, spelled = target.spelled,
         visible = RecordCalls.visible(outcome, Node.base(hit.node).first),

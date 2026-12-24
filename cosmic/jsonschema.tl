@@ -38,6 +38,8 @@
 --- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`: in data (a `default`), and in a schema under a
 --- property named for a keyword, too.
 ---
+--- [`JsonSchema.of`] writes the schema of a record from its declaration, for arguments a program reads as that record.
+---
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above), and
 --- its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that leads back
 --- to itself without reading into the value, fails rather than recurse for good. So does a check past 200000 steps, the
@@ -1293,7 +1295,7 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
 end
 
 --- The schema of `node`.
-local function schema_of(node: Shape.Node): {string: Json.Value}
+local function schema_of(node: Shape.Node): mut {string: Json.Value}
   local out: mut {string: Json.Value} = {}
   local kind = node.kind
   local of = node.of
@@ -1336,36 +1338,77 @@ local function schema_of(node: Shape.Node): {string: Json.Value}
   return out
 end
 
---- `schema` with the keywords of `limits` added. `named` where the keys are the names of fields.
-local function limited(schema: {string: Json.Value}, limits: {string: Json.Value}, named: boolean, at: string): {string: Json.Value}
+--- The types each keyword of [`JsonSchema.of`]'s limits asserts something of. One of another type would pass every value.
+local LIMITS <const>: {string: {string: boolean}} = {
+  minLength = { string = true }, maxLength = { string = true }, pattern = { string = true },
+  minimum = { integer = true, number = true }, maximum = { integer = true, number = true },
+  exclusiveMinimum = { integer = true, number = true }, exclusiveMaximum = { integer = true, number = true },
+  multipleOf = { integer = true, number = true },
+  minItems = { array = true }, maxItems = { array = true }, uniqueItems = { array = true }, contains = { array = true },
+  minContains = { array = true }, maxContains = { array = true },
+  minProperties = { object = true }, maxProperties = { object = true }, propertyNames = { object = true },
+  dependentRequired = { object = true },
+}
+
+--- The keywords the record alone decides, where its schema leaves them out too.
+local DECIDED <const>: {string: boolean} = {
+  type = true, properties = true, patternProperties = true, additionalProperties = true, required = true, items = true,
+  prefixItems = true,
+}
+
+--- `schema` with the keywords of `limits` added, or nil and why one cannot be. `named` where the keys are the names of
+--- fields, and `at` the path to `schema`.
+local function limited(schema: {string: Json.Value}, limits: {string: Json.Value}, named: boolean, at: string):
+    {string: Json.Value}?, string
   local out: mut {string: Json.Value} = {}
   for key, value in pairs(schema) do
     out[key] = value
   end
+  local kind = Json.string_of(schema["type"])
   for key, limit in pairs(limits) do
+    local path = if at == "" then key else at .. "." .. key end
     local held, more = Json.object_of(schema[key]), Json.object_of(limit)
-    if schema[key] == nil then
-      if named then
-        error("jsonschema: limits: " .. at .. key .. " is no field of the record", 0)
-      end
-      out[key] = limit
-    elseif held ~= nil and more ~= nil then
-      out[key] = limited(held, more, key == "properties" or false, at .. key .. ".")
+    local takes = if named then nil else LIMITS[key] end
+    if held ~= nil and more ~= nil then
+      local inner, why = limited(held, more, not named and key == "properties", path)
+      if inner == nil then return nil, why end
+      out[key] = inner
+    elseif named then
+      return nil, if schema[key] == nil then path .. " is no field of the record" else path .. " must be an object of keywords" end
+    elseif schema[key] ~= nil or DECIDED[key] == true then
+      return nil, path .. ": the record decides it: change its declaration"
+    elseif takes ~= nil and kind ~= nil and takes[kind] ~= true then
+      return nil, path .. " says nothing of a value of type " .. kind
     else
-      error("jsonschema: limits: the record decides " .. at .. key, 0)
+      out[key] = limit
     end
   end
-  return out
+  return out, ""
 end
 
---- The schema of what the record `node` describes ([`Shape.Typed`]'s `node`): a field's type, its doc comment as
---- `description`, a field that is not optional in `required`, and no other key taken. `limits` adds keywords to a
---- field by its name (`{ text = { minLength = 1 } }`), inside `items` and `properties` too. It raises for a name that
---- is no field, and for a keyword the record already decides (`type`).
-function JsonSchema.of(node: Shape.Node, limits?: {string: Json.Value}): {string: Json.Value}
-  local schema = schema_of(node)
+--- The JSON Schema of a record, from its declaration: each field's type, the field's doc comment as its `description`
+--- ([`Shape.Node`]'s `about` says which have one), the fields that may not be missing in `required`, and no other key
+--- taken. What `record:into` ([`Shape.Typed`]) takes and the schema refuses is a key the record does not name, and a
+--- `null` for a field that may be missing.
+---
+--- `limits` adds the keywords a type cannot say, by field; inside a field's `items`, `properties` and
+--- `additionalProperties` too. It raises for a name that is no field, a keyword the record decides (`type`), and one
+--- that says nothing of the field's type (`minLength` of an integer).
+---
+---     local record Search
+---       --- words to look for
+---       words: string
+---       limit?: integer
+---     end
+---     local schema = JsonSchema.of(Shape.record_of("Search"), { words = { minLength = 1 }, limit = { maximum = 100 } })
+function JsonSchema.of<T is Some>(record_type: Shape.Typed<T>, limits?: {string: Json.Value}): {string: Json.Value}
+  local schema = schema_of(record_type.node)
   if limits == nil then return schema end
-  return limited(schema, { properties = limits }, false, "")
+  local fields = Json.object_of(schema["properties"]) or {}
+  local held, why = limited(fields, limits, true, "")
+  if held == nil then error("jsonschema: the limits of " .. record_type.name .. ": " .. why, 2) end
+  schema["properties"] = held
+  return schema
 end
 
 return JsonSchema

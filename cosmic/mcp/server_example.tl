@@ -10,6 +10,7 @@ local Mcp = require("cosmic.mcp")
 local McpClient = require("cosmic.mcp.client")
 local McpServer = require("cosmic.mcp.server")
 local Net = require("cosmic.net")
+local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -17,29 +18,32 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local record Example
 end
 
+local record Divide
+  a: number
+  --- what to divide by, not 0
+  b: number
+end
+
+local record Divided
+  quotient: number
+end
+
 --- A server of one tool over HTTP, which lets in a request that holds
---- its token. A call's arguments are held to the tool's schema before its handler runs, and a
+--- its token. Its arguments and its result are records, which give its schemas. A call's arguments are held to theirs before the handler runs, and a
 --- failure the handler returns goes to the model as a result it can read.
 --- A program that serves the client that started it calls
 --- `server:serve_stdio()` in place of the handler.
 function Example.new()
   local server = McpServer.new{
     info = { name = "divider", version = "1.0.0" },
-    tools = { {
-      tool = {
-        name = "divide",
-        description = "Divides one number by another.",
-        inputSchema = Mcp.object_schema({ a = { type = "number" }, b = { type = "number" } }, { "a", "b" }),
-      },
-      call = function(args: {string: Json.Value}, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
-        local a, b = args["a"], args["b"]
-        if not (a is number and b is number) then
-          return nil, Failure.new("a and b must be numbers")
-        end
-        if b == 0 then return nil, Failure.new("b must not be 0") end
-        return Mcp.structured({ quotient = a / b })
+    tools = { McpServer.structured_tool(Shape.record_of("Divide"), Shape.record_of("Divided"), {
+      name = "divide",
+      description = "Divides one number by another.",
+      call = function(args: Divide, _: McpServer.Call): (Divided) | (nil, Failure)
+        if args.b == 0 then return nil, Failure.new("b must not be 0") end
+        return { quotient = args.a / args.b }
       end,
-    } },
+    }) },
   }
   -- A real one is made at random and kept out of the program's text.
   local token = "an-example-token-of-no-use"
