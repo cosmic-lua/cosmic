@@ -1542,6 +1542,27 @@ local function rename_first(ctx: Fix): integer?
   return nil
 end
 
+--- Hands the rest of a `--rename` line over to a tool built from the renamed tree, as the next line after an edit by hand
+--- does, with `paths` for it to check: this tool's own documentation and code hold the old name. It returns the exit code to
+--- stop with, or nil to go on: the tool is no part of what was renamed, as in a project.
+local function go_on_rebuilt(ctx: Fix, paths: {string}): integer?
+  if not assert(ctx.standing).own or #(ctx.renamed or {}) == 0 then return nil end
+  -- This run may have been entered by a rebuild itself, and the tree has moved since.
+  reboot.release_entry()
+  -- From the root, which is the working directory: the line is also told to a person.
+  local from_root: mut {string} = {}
+  for _, path in ipairs(paths) do
+    from_root[#from_root + 1] = path:sub(#assert(ctx.root) + 2)
+  end
+  local line = require("internal.build.fix.rename").rest(ctx.argv, from_root)
+  local code = reboot.stale_exit(line)
+  if code ~= nil then
+    voice.complain("--rename: the files are renamed, but not laid out or checked: once the tool builds, run cosmic " ..
+        table.concat(line, " "))
+  end
+  return code
+end
+
 --- Starts the check of `ci/` on the pinned release beside a run over the whole tree.
 local function start_projects(ctx: Fix)
   if not assert(ctx.picked).whole then return end
@@ -2943,9 +2964,13 @@ local function fix_verb(asked: fix.Asked, checking: boolean): integer
         end
       end
       ctx.paths = paths
+      code = go_on_rebuilt(ctx, paths)
+      if code ~= nil then return code end
       code = choose_files(ctx)
       if code ~= nil then return code end
     else
+      code = go_on_rebuilt(ctx, {})
+      if code ~= nil then return code end
       -- A run the rename did not narrow covers what it would have without one.
       start_projects(ctx)
     end

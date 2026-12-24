@@ -2427,7 +2427,7 @@ local function note_absent(ctx: Ctx)
   for _, stat in ipairs(stats) do
     if (stat.kind == "Function") or (stat.kind == "Assign") then
       note_statement(stat)
-    elseif exported ~= nil and not handed and ((stat.kind == "If") or (stat.kind == "Do") or (stat.kind == "Match") or
+    elseif exported ~= nil and not handed and ((stat.kind == "If") or (stat.kind == "Do") or
         (stat.kind == "ForIn") or (stat.kind == "ForNum") or (stat.kind == "While") or (stat.kind == "Repeat")) then
       Ast.walk(stat, function(node: Ast.Node): boolean
         if (node.kind == "Return") then
@@ -3676,7 +3676,7 @@ local function enter(ctx: Ctx, node: Ast.Node): {Ast.Node}?, boolean
       declare_values(ctx, node)
     end
     return nil, false
-  elseif (node.kind == "IsTest") or (node.kind == "Cast") or (node.kind == "PatType") then
+  elseif (node.kind == "IsTest") or (node.kind == "Cast") then
     local _ = lower_type(ctx, node.type)
     return nil, false
   elseif (node.kind == "LocalFunction") or (node.kind == "Function") then

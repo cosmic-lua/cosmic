@@ -972,7 +972,7 @@ end
 
 local function test_a_declaration_is_named_with_names_the_lexer_reads()
   local s = Types.new()
-  for _, bad in ipairs({ "1x", "a b", "end", "local", "mut", "match", "", "a-b", "Ünï", "a\0b" }) do
+  for _, bad in ipairs({ "1x", "a b", "end", "local", "mut", "", "a-b", "Ünï", "a\0b" }) do
     assert(raises(function() local _ = s:declare("record", "m", { bad }) end, "lexer reads"), bad)
     assert(raises(function() local _ = s:declare("record", "m", { "Outer", bad }) end, "lexer reads"), bad)
   end

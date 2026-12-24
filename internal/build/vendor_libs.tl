@@ -106,7 +106,7 @@ VendorLibs.trees = { "aws-lc", "cares", "lua", "mimalloc", "miniz",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
 
 VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h",
-  "core/darwin-compat/", "core/simd_text.cpp", "core/simd_text.h" }
+  "core/darwin-compat/", "core/shortest.c", "core/shortest.h", "core/simd_text.cpp", "core/simd_text.h" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..
   "aarch64-linux-musl\tLinux\taarch64\n" ..

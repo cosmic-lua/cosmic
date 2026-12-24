@@ -85,8 +85,10 @@ local function test_processes_holds_the_whole_sandbox_to_a_count(tmp: string)
   local count, rest = started_under(at, limit, 20)
   -- The program is one of the processes counted; the sandbox's init is
   -- another where it is in the same user namespace, which it is not for a
-  -- root caller's program, which makes one of its own beneath.
-  assert(count >= limit - 2 and count <= limit - 1, tostring(count) .. rest)
+  -- root caller's program, which makes one of its own beneath. The process
+  -- that started both is one more until this one has reaped it, which on a
+  -- busy host may be after the program counted.
+  assert(count >= limit - 3 and count <= limit - 1, tostring(count) .. rest)
   assert(rest:find("Resource temporarily unavailable", 1, true), rest)
 end
 

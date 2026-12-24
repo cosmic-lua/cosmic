@@ -4,8 +4,7 @@
 ---
 --- A body is indented one level past the construct that opens it: the statements of a block, the members of a
 --- `record`, `interface` or `class`, the values of an `enum`. The words that end a body are not in it: the `end`,
---- `else`, `elseif`, `until` and `|` that close a block, and the `end` of a record, stand level with the construct
---- (`|` begins an arm of a `match` as `elseif` begins an arm of an `if`). The statements of a chunk are at level
+--- `else`, `elseif` and `until` that close a block, and the `end` of a record, stand level with the construct. The statements of a chunk are at level
 --- 0. A function written in an expression opens a body as a statement does, so `f(function() ... end)` indents its
 --- body one level past the line `f` begins; where that line is a continuation of a statement is the layout of
 --- continuation lines, which is not laid out here.
@@ -26,8 +25,8 @@ local record Blocks
     --- member that holds the body (the `function` of a function written in an expression, which is laid out from
     --- the line it is written on), or 0 for the end of a chunk with no statement. Nil for any other token.
     anchors: {integer: integer}
-    --- The tokens that begin a line whatever the source did: the first token of a statement, member or value, the
-    --- first `|` of a `match`, and each token that closes a body (those with an anchor).
+    --- The tokens that begin a line whatever the source did: the first token of a statement, member or value, and
+    --- each token that closes a body (those with an anchor).
     starts: {integer: boolean}
   end
 
@@ -99,11 +98,6 @@ function Blocks.of(listed: Nodes.Listed): Blocks.Levels
       end
       starts[node.last] = true
       anchors[node.last] = if last_member ~= nil then last_member.first else owner end
-    elseif node.kind == "MatchArm" then
-      -- The `|` before the first arm closes nothing; the others close the arm before.
-      if node.first > 1 and Lexer.text(tokens, node.first - 1) == "|" then
-        starts[node.first - 1] = true
-      end
     end
   end
 

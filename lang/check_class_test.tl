@@ -682,8 +682,6 @@ local function test_is_of_a_union_that_holds_a_class_no_test_can_tell_is_refused
   local head = "local type K = require(\"other\")\nlocal type U = K | string\n"
   local why = "tests the metatable of a class of the module `other`"
   refused(head .. "local function f(v: K | string | integer): boolean\n  return v is U\nend\n", "class_scope", why, modules)
-  refused(head .. "local function f(v: K | string | integer): integer\n  match v do\n  | U u then return 1\n  | integer i then return i\n" ..
-      "  end\nend\n", "class_scope", "the arm `| ", modules)
   refused("local class Box<T>\n  item: T\nend\nlocal type U = Box<integer> | string\n" ..
       "local function f(v: Box<integer> | string | integer): boolean\n  return v is U\nend\n", "is_on_record",
     "the metatable tells the class and not its type arguments")

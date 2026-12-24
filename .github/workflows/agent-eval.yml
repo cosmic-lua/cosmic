@@ -17,7 +17,8 @@
   # must cover one workspace alone, as none is named here.
   # The cosmic workspace's spend limit is the cap, with this job's timeout.
   # With `old` and `new` it compares two commits by eval/tree instead, up to
-  # `usd` for each of its 4 jobs.
+  # `usd` for each of its 4 jobs; `runner` claude has Claude Code work in
+  # `new`, which may then be the commit that `old` is.
   #
   # The programs a model runs are held by the agent's own sandbox, which
   # shows neither the token's file nor this job's environment; one guide
@@ -47,6 +48,11 @@
           description: "The commit of main to compare `old` with",
           required: false,
           default: "",
+        },
+        runner: {
+          description: "Who works in the `new` arm: agent (cosmic agent) or claude (Claude Code). `old` is always cosmic agent",
+          required: false,
+          default: "agent",
         },
         usd: {
           description: "The most each of eval/tree's 4 jobs may spend, in dollars",
@@ -127,7 +133,7 @@
       ],
     },
 
-    # Two commits of cosmic, by what `cosmic agent` pays to solve small tasks in each (eval/tree). Two tasks a job, one
+    # Two commits of cosmic, or two agents, by what an agent pays to solve small tasks (eval/tree). Two tasks a job, one
     # in each of its slots, so a job's cap holds back no more than its own two.
     tree: {
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected && (inputs.old != '' || inputs.new != '')",
@@ -140,7 +146,7 @@
           tasks: [
             "tree-cert-mode,tree-service-hosts",
             "tree-invisible-names,tree-copy-into-itself",
-            "tree-long-length,tree-kept-connection",
+            "tree-ignore-stars,tree-diff-names",
             "tree-bounded-array,tree-compound-assign",
           ],
         },
@@ -152,6 +158,7 @@
         EVAL_TASKS: "${{ matrix.tasks }}",
         EVAL_REPS: "${{ inputs.reps }}",
         EVAL_USD: "${{ inputs.usd }}",
+        EVAL_RUNNER: "${{ inputs.runner }}",
         ANTHROPIC_FEDERATION_RULE_ID: "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}",
         ANTHROPIC_ORGANIZATION_ID: "${{ vars.ANTHROPIC_ORGANIZATION_ID }}",
         ANTHROPIC_SERVICE_ACCOUNT_ID: "${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}",

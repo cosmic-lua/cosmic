@@ -281,15 +281,6 @@ local function walk_node(w: Walk, n: Ast.Node)
     walk_node(w, n.body)
     leave(w)
     w.epoch = w.epoch + 1
-  elseif (n.kind == "Match") then
-    walk_node(w, n.scrutinee)
-    w.epoch = w.epoch + 1
-    for _, arm in ipairs(n.arms) do
-      enter(w)
-      walk_node(w, arm.body)
-      leave(w)
-    end
-    w.epoch = w.epoch + 1
   elseif (n.kind == "Assign") then
     for _, each in ipairs(n.values) do
       walk_node(w, each)

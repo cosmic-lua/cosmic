@@ -33,8 +33,8 @@ local record Lexical
   --- A place in the source as one integer, ordered as the places are: columns stay below 2^20.
   position: function(y: integer, x: integer): integer
 
-  --- Every name `chunk` binds, which `scoped` resolved: each local, local function, type declaration, parameter, loop
-  --- variable and `match` binding, at any depth, with where its scope starts and ends, in the order the scope builder
+  --- Every name `chunk` binds, which `scoped` resolved: each local, local function, type declaration, parameter and
+  --- loop variable, at any depth, with where its scope starts and ends, in the order the scope builder
   --- declared them. Ask it once of a file and [`Lexical.in_scope`] of it for each place.
   bindings_of: function(chunk: Ast.Chunk, scoped: Resolved.Scoped): {Binding}
 
