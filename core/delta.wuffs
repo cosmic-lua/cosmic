@@ -1,0 +1,147 @@
+// Git's deltas (gitformat-pack, "Deltified representation"), applied, for core/delta.c.
+// core/delta_wuffs.h is the C made of this file: doc/c.md says how to make it again.
+
+// The delta was made on a base of another size.
+pub status "#base size mismatch"
+
+// The result is over the most the caller takes.
+pub status "#result too large"
+
+pub status "#copy runs past its end"
+
+pub status "#insert runs past its end"
+
+pub status "#copies past its base"
+
+// The opcode 0, which git keeps for later.
+pub status "#holds a reserved opcode"
+
+pub status "#result larger than it says"
+
+pub status "#result size mismatch"
+
+pub struct applier?(
+        // Where the next byte of the delta is, after a size was read.
+        f_at          : base.u64,
+        f_result_size : base.u64,
+)
+
+// result_size is how many bytes the delta that start! took says it makes.
+pub func applier.result_size() base.u64 {
+    return this.f_result_size
+}
+
+// size! reads a size at f_at, low bits first, of 9 bytes at the most, which hold 63 bits. It is all ones, which no
+// size is, where the delta ends first.
+pri func applier.size!(delta: roslice base.u8) base.u64 {
+    var value : base.u64
+    var shift : base.u32[..= 63]
+    var c     : base.u8
+
+    while true {
+        if this.f_at >= args.delta.length() {
+            return 0xFFFF_FFFF_FFFF_FFFF
+        }
+        assert this.f_at < args.delta.length() via "a < b: b > a"()
+        c = args.delta[this.f_at]
+        this.f_at ~mod+= 1
+        value |= ((c & 0x7F) as base.u64) ~mod<< shift
+        if (c < 0x80) or (shift > 49) {
+            break
+        }
+        shift += 7
+    }
+    return value
+}
+
+// start! reads the two sizes a delta begins with: of its base, which has base_size bytes, and of its result, which may
+// have most.
+pub func applier.start!(delta: roslice base.u8, base_size: base.u64, most: base.u64) base.status {
+    var size : base.u64
+
+    this.f_at = 0
+    size = this.size!(delta: args.delta)
+    if size <> args.base_size {
+        return "#base size mismatch"
+    }
+    size = this.size!(delta: args.delta)
+    if size > args.most {
+        return "#result too large"
+    }
+    this.f_result_size = size
+    return ok
+}
+
+// apply! writes to dst, which has result_size bytes, what the delta that start! took makes of old.
+pub func applier.apply!(dst: slice base.u8, old: roslice base.u8, delta: roslice base.u8) base.status {
+    var d      : slice base.u8
+    var s      : roslice base.u8
+    var to     : slice base.u8
+    var from   : roslice base.u8
+    var op     : base.u32[..= 255]
+    var bit    : base.u32
+    var offset : base.u64
+    var size   : base.u64
+
+    d = args.dst
+    if this.f_at <= args.delta.length() {
+        s = args.delta[this.f_at ..]
+    }
+    while s.length() >= 1 {
+        op = s[0] as base.u32
+        s = s[1 ..]
+        if op >= 0x80 {
+            // A copy: bits 0 to 3 say which bytes of the offset follow, and bits 4 to 6 which of the size.
+            offset = 0
+            size = 0
+            bit = 0
+            while bit < 7 {
+                if ((op >> bit) & 1) <> 0 {
+                    if s.length() < 1 {
+                        return "#copy runs past its end"
+                    }
+                    assert bit < 7
+                    if bit < 4 {
+                        offset |= (s[0] as base.u64) << (8 * bit)
+                    } else {
+                        size |= (s[0] as base.u64) << (8 * (bit - 4))
+                    }
+                    s = s[1 ..]
+                }
+                assert bit < 7
+                bit += 1
+            }
+            if size == 0 {
+                size = 0x1_0000
+            }
+            if offset > args.old.length() {
+                return "#copies past its base"
+            }
+            from = args.old[offset ..]
+            if size > from.length() {
+                return "#copies past its base"
+            }
+            from = from[.. size]
+        } else if op <> 0 {
+            // An insert, of the op bytes that follow.
+            size = op as base.u64
+            if size > s.length() {
+                return "#insert runs past its end"
+            }
+            from = s[.. size]
+            s = s[size ..]
+        } else {
+            return "#holds a reserved opcode"
+        }
+        if size > d.length() {
+            return "#result larger than it says"
+        }
+        to = d
+        d = d[size ..]
+        to.copy_from_slice!(s: from)
+    }
+    if d.length() > 0 {
+        return "#result size mismatch"
+    }
+    return ok
+}
