@@ -3,7 +3,8 @@
 --- by accident.
 ---
 --- `core/NAME.wuffs` is the parser, and `core/NAME_wuffs.h` the C its
---- compiler makes of it, which `core/NAME.c` includes. Both are in the
+--- compiler makes of it, which the C that makes Lua values of its
+--- answers includes: `core/NAME.c`, but core/json.c for `jsontape`. Both are in the
 --- tree, so that a build needs neither the compiler nor Go, which the
 --- compiler is written in. The header's first comment names the version of
 --- the compiler and the digest of the source it was made from:
@@ -63,7 +64,7 @@ end
 --- this tree's checks, with no warning of ours and no finding of the analyzer, and its methods static.
 function WuffsParsers.opening(name: string, source: string, version: string): string
   return table.concat({
-    "/* The C of " .. WuffsParsers.source_path(name) .. ", which core/" .. name .. ".c includes: do not edit it;",
+    "/* The C of " .. WuffsParsers.source_path(name) .. ": do not edit it;",
     " * [`bin/wuffs-parsers`] writes it again.",
     " * wuffs-c " .. version,
     " * sha256 " .. Hash.hex_sha256(source) .. " */",

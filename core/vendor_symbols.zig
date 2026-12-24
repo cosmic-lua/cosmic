@@ -615,7 +615,6 @@ pub const used = [_][]const u8{
     "wuffs_private_impl__pixel_format__bits_per_channel",
     "wuffs_xz__decoder__initialize",
     "wuffs_zlib__decoder__initialize",
-    "yyjson_read_opts",
     "yyjson_write_number",
 };
 

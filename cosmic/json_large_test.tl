@@ -1,17 +1,18 @@
---- Proves a large text, which decode reads a piece at a time, decodes as one read whole does: the same values, the same
---- refusals. A text with `hash_comments` is always read whole and, where it holds no `#`, says the same, so it is the
---- standard here.
+--- Proves a text larger than the reader's tape decodes as its parts do alone. The reader (core/jsontape.wuffs) stops when its
+--- tape of tokens is full and goes on from there, so what stands at the tape's end is what these move about.
 
-local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 
 Test.policy{}
 
---- Past what core/json.c reads in pieces (LARGE_TEXT), and past what one piece holds (PIECE_MOST).
+--- The bytes of a text many times what one tape of tokens holds.
 local LARGE <const> = 260 * 1024
-local PAST_A_PIECE <const> = 40 * 1024
+--- The bytes of a string or a run of space that is long.
+local LONG <const> = 40 * 1024
+--- As many elements `0`, two words of the tape each, leave the last few of the first tape's 2048 words.
+local FIRST_TAPE <const> = 1010
 
 --- Where `a` and `b` first differ, or nil: in kind, in integer or float, in the mark of an array, in length or in a member.
 local function difference(a: Json.Value?, b: Json.Value?, at: string): string?
@@ -49,36 +50,25 @@ local function difference(a: Json.Value?, b: Json.Value?, at: string): string?
   return nil
 end
 
---- Options a large text is read in pieces under.
+--- What is read in each way.
 local WAYS <const>: {Json.DecodeOptions} = {
-  {}, { lone_surrogates = true }, { null_value = Json.null }, { duplicate_keys = true }, { null_value = Json.null, big_numbers = true },
-  { lone_surrogates = true, duplicate_keys = true, max_depth = 8 },
+  {}, { lone_surrogates = true }, { null_value = Json.null }, { null_value = Json.null, big_numbers = true },
+  { lone_surrogates = true, duplicate_keys = true }, { json5 = true },
 }
 
---- Why `text` does not decode in pieces as it does whole, read in the `i`th way, or nil; and whether it reads.
-local function disagreement(text: string, i: integer): string?, boolean
-  local way = Array.at(WAYS, i)
-  local value, why = Json.decode(text, way)
-  local expected, refusal = Json.decode(text, { null_value = way.null_value, duplicate_keys = way.duplicate_keys,
-    big_numbers = way.big_numbers, lone_surrogates = way.lone_surrogates, max_depth = way.max_depth,
-    hash_comments = true })
-  if tostring(why) ~= tostring(refusal) then
-    return ("way %d: %s, but whole %s"):format(i, tostring(why), tostring(refusal)), false
+--- Why `text`, which decodes alone in the way `way`, does not decode the same after `before` elements of an array, or nil.
+local function moved(text: string, before: integer, way: Json.DecodeOptions): string?
+  local alone, trouble = Json.decode(text, way)
+  if alone == Json.null and way.null_value == nil then alone = nil end
+  assert(trouble == nil, tostring(trouble))
+  local value, why = Json.decode("[" .. ("0,"):rep(before) .. text .. ",7]", way)
+  local list = Json.array_of(value)
+  if list == nil then return "after " .. tostring(before) .. ": " .. tostring(why) end
+  if list[before + 2] ~= 7 then
+    return "after " .. tostring(before) .. ": the element after it is lost"
   end
-  local found = difference(value, expected, "")
-  if found ~= nil then return ("way %d: %s"):format(i, found), true end
-  return nil, why == nil
-end
-
-local function agrees(text: string, reads: boolean, what: string)
-  assert(#text >= LARGE, what .. " is not large: " .. tostring(#text))
-  local read = false
-  for i = 1, #WAYS do
-    local why, ok = disagreement(text, i)
-    assert(why == nil, what .. ": " .. tostring(why))
-    read = read or ok
-  end
-  assert(read == reads, what .. (if reads then " did not read" else " read" end))
+  local found = difference(list[before + 1], alone, "")
+  return if found ~= nil then "after " .. tostring(before) .. ": " .. found else nil end
 end
 
 --- `item`, whose `%d` is its number, as many times as makes `bytes` bytes, commas between.
@@ -95,78 +85,85 @@ end
 
 local ROW <const> = '\n {"id": %d, "s": "a,]}[{\\"\\\\", "l": [1, [2.5, null], {}], "\\u00e9": "\\ud83d\\ude00", "n": null}'
 
-local function test_a_large_text_reads_as_it_does_whole()
-  local rows = many(ROW, LARGE)
-  local members = many('"k%d": %d, "n%d": null', LARGE)
-  local some, others = many(ROW, LARGE // 2), many('"k%d": %d', LARGE // 2)
-  local space = (" "):rep(PAST_A_PIECE)
-  local long = '"' .. ("x\\n\\\\\\\""):rep(LARGE // 6) .. '"'
-  local texts: {string: string} = {
-    ["an array"] = " \t\r\n[" .. rows .. " ] \n",
-    ["an object"] = "{" .. members .. "}",
-    ["numbers"] = "[" .. many("%d", LARGE) .. "]",
-    ["nulls"] = "[" .. many("null", LARGE // 2) .. ",1," .. many("null, 2", LARGE // 2) .. ",null]",
-    ["big numbers"] = "[" .. many("123456789012345678901234567890, 1e400, -0, %d.5", LARGE) .. "]",
-    ["large in large"] = '{"meta": {"n": 1}, "a\\u0062" : [ [' .. some .. "] , [], [" .. some .. "],{" .. others ..
-      '} ] , "last": null}',
-    ["long strings"] = "[" .. long .. ", " .. long .. ' ,{"k":' .. long .. "}, 1]",
-    ["only space"] = "[" .. (" "):rep(LARGE) .. "]",
-    ["a lone string"] = long,
-    ["lone surrogates"] = '["\\ude00",' .. rows .. ',"\\ud83d","' .. ("x"):rep(PAST_A_PIECE) .. '\\udbff"]',
-    ["a long key"] = "{" .. members .. ',"\\u0061' .. ("x"):rep(PAST_A_PIECE) .. '" : 1, "b":2}',
-    ["an element whose document outgrows the memory lent to it"] = "[" .. rows .. ',{"k":[' .. ("1,"):rep(15000) .. "1]}]",
-    ["a long number"] = "[" .. rows .. ",0." .. ("1"):rep(PAST_A_PIECE) .. ",1]",
-    ["space around small elements"] = "[" .. rows .. "," .. space .. "1" .. space .. "," .. space .. "[" .. space ..
-      "]" .. space .. ", null" .. space .. "]",
-    ["space around small members"] = "{" .. members .. "," .. space .. '"a"' .. space .. ":" .. space .. "null" .. space ..
-      ',"b":{"c":1}' .. space .. "}",
-    ["large containers nested deep"] = ("["):rep(5) .. ('{"a":['):rep(15) .. rows ..
-      ("]}"):rep(15) .. ("]"):rep(5),
-  }
-  for what, text in pairs(texts) do
-    agrees(text, true, what)
+local function test_each_token_reads_at_the_end_of_a_tape()
+  for _, text in ipairs({
+      "1", "-1", "2.5", "-1e-7", "18446744073709551616", "0.18446744073709551616", "true", "false", "null", '""', '"a"', '"a\\n"',
+      "[]", "{}", '{"a":1}', '{"a\\u0062":null,"c":[2.5,{"d":"e"}]}', "[[[[[[]]]]]]", '{"a":{"b":{"c":{}}}}',
+  }) do
+    for before = FIRST_TAPE, FIRST_TAPE + 16 do
+      for i, way in ipairs(WAYS) do
+        local why = moved(text, before, way)
+        assert(why == nil, ("%s, way %d: %s"):format(text, i, tostring(why)))
+      end
+    end
+  end
+  for before = FIRST_TAPE, FIRST_TAPE + 16 do
+    for _, text in ipairs({ "+.5", "0x1F", "{a:'b',$c:-0x20,}", "[1,]", "Infinity" }) do
+      local why = moved(text, before, { json5 = true })
+      assert(why == nil, ("%s: %s"):format(text, tostring(why)))
+    end
   end
 end
 
-local function test_a_large_text_is_refused_as_it_is_whole()
-  local rows = many(ROW, LARGE)
-  local members = many('"k%d":%d', LARGE)
-  local large = "[" .. many("%d", PAST_A_PIECE) .. "]"
-  local texts: {string: string} = {
-    ["no close"] = "[" .. rows,
-    ["the wrong close"] = "[" .. rows .. "}",
-    ["the wrong close of a small element"] = "[" .. rows .. ',{"a":1],2]',
-    ["a small element and a large one, no comma"] = "[" .. rows .. ",[1] " .. large .. "]",
-    ["a small element after a long space, then another"] = "{" .. members .. ',"a":' .. (" "):rep(PAST_A_PIECE) .. "[1] [2]}",
-    ["the wrong close of a large element"] = "[[" .. rows .. "},1]",
-    ["text after"] = "[" .. rows .. "] 1",
-    ["a literal misspelled before a long space"] = "[" .. rows .. ",nul" .. (" "):rep(PAST_A_PIECE) .. "]",
-    ["a long number that is none"] = "[" .. rows .. ",1" .. ("1"):rep(PAST_A_PIECE) .. "x]",
-    ["a comma last"] = "[" .. rows .. ",]",
-    ["a comma first"] = "[," .. rows .. "]",
-    ["a comma before a large value"] = "[," .. large .. "," .. rows .. "]",
-    ["a comma before a large string"] = '[,"' .. ("x"):rep(LARGE) .. '"]',
-    ["two commas"] = "[" .. rows .. ",," .. rows .. "]",
-    ["only commas"] = "[" .. (","):rep(LARGE) .. "]",
-    ["only commas in an object"] = "{" .. (","):rep(LARGE) .. "}",
-    ["two large values, no comma"] = "[" .. rows .. "," .. large .. " " .. large .. "]",
-    ["a large value after a comma, then a comma last"] = "[" .. large .. "," .. rows .. "," .. large .. ",]",
-    ["a member without its colon"] = "{" .. members .. ',"a" ' .. large .. "}",
-    ["a member whose key is a number"] = "{" .. members .. ",1:" .. large .. "}",
-    ["a member without its key"] = "{" .. members .. "," .. large .. "}",
-    ["a string cut short"] = "[" .. rows .. ',"' .. ("x"):rep(PAST_A_PIECE),
-    ["a control character in a long string"] = "[" .. rows .. ',"' .. ("x"):rep(PAST_A_PIECE) .. '\n"]',
-    ["bytes that are not UTF-8"] = "[" .. rows .. ',"\xff"]',
-    ["a backslash outside a string"] = "[" .. rows .. ',\\"a"]',
-  }
-  for what, text in pairs(texts) do
-    agrees(text, false, what)
+local function test_a_large_text_reads_as_its_elements_do()
+  local count = 3000
+  local rows: mut {string} = {}
+  local members: mut {string} = {}
+  for i = 1, count do
+    local row = ROW:gsub("%%d", tostring(i))
+    rows[#rows + 1] = row
+    members[#members + 1] = '"k' .. tostring(i) .. '\\n" :' .. row
   end
+  local list = assert(Json.decode_array("[" .. table.concat(rows, ",") .. "]"))
+  local object = assert(Json.decode_object("{" .. table.concat(members, " , ") .. "}"))
+  assert(#list == count)
+  for i, row in ipairs(rows) do
+    local alone = Json.decode(row)
+    local found = difference(list[i], alone, "/" .. tostring(i - 1)) or
+      difference(object["k" .. tostring(i) .. "\n"], alone, "/k" .. tostring(i))
+    assert(found == nil, tostring(found))
+  end
+end
+
+local function test_what_is_long_reads_whole()
+  local space = (" "):rep(LONG)
+  local x = ("x"):rep(LARGE)
+  local list = assert(Json.decode_array("[" .. space .. '"' .. x .. '"' .. space .. "," .. space .. '"' .. ("\\\\\\n"):rep(LONG) ..
+      '",0.' .. ("1"):rep(LONG) .. ',{"\\u0061' .. x .. '":1}' .. space .. "]"))
+  assert(list[1] == x and list[2] == ("\\\n"):rep(LONG) and list[3] == 1 / 9 and Json.object_of(list[4])!["a" .. x] == 1)
+end
+
+--- What is refused far into a text is refused at its place there.
+local function test_a_large_text_is_refused_at_its_place()
+  local rows = many(ROW:gsub("\n", " "), LARGE)
+  for last, place in pairs({
+      [""] = 0, ["}"] = 0, [",]"] = 0, [",,1]"] = 1, [",nul]"] = 1, [",01]"] = 1, [',"\n"]'] = 2, [',"\xff"]'] = 2, [",[1}"] = 3,
+      ["] 1"] = 2, [',{"a" 1}]'] = 6, [",{1:2}]"] = 2, ["," .. ("1"):rep(LONG) .. "x]"] = 1,
+      [',"\\ud83d"]'] = 2, [",1e999]"] = 1,
+  }) do
+    local value, why = Json.decode("[" .. rows .. last)
+    assert(value == nil, last:sub(1, 20) .. " read")
+    local want = "line 1, column " .. tostring(#rows + 2 + place) .. ":"
+    assert(tostring(why):find(want, 1, true) ~= nil, last:sub(1, 20) .. ": " .. tostring(why) .. ", not at " .. want)
+  end
+end
+
+--- Nothing the size of the text is held to check it.
+local function test_a_large_text_is_checked_in_little_memory()
+  local text = "[" .. many(ROW, LARGE) .. "]"
+  assert(Json.check(text, { duplicate_keys = true }))
+  collectgarbage()
+  collectgarbage("stop")
+  local before = collectgarbage("count")
+  assert(Json.check(text, { duplicate_keys = true }))
+  local grown = collectgarbage("count") - before
+  collectgarbage("restart")
+  assert(grown < 64, ("a check took %d KB"):format(math.floor(grown)))
 end
 
 --- One comma to a byte is no JSON, and gets no table with room for as many elements.
 local function test_commas_alone_take_little_memory()
-  local first = '"' .. ("x"):rep(PAST_A_PIECE) .. '"'
+  local first = '"' .. ("x"):rep(LONG) .. '"'
   for what, text in pairs({
       ["an object"] = '{"a":' .. first .. (","):rep(LARGE) .. "}",
       ["an array"] = "[" .. first .. (","):rep(LARGE) .. "]",
@@ -195,13 +192,13 @@ local function test_large_records_read_as_they_do_alone()
   assert(none == nil and tostring(why):find("line 2, column " .. tostring(#rows + 1), 1, true) ~= nil, tostring(why))
 end
 
-local function test_a_key_twice_in_a_large_object_is_found_across_its_pieces()
+local function test_a_key_twice_is_found_across_a_large_object()
   local members = many('"k%d":null', LARGE)
-  local large = "[" .. many("%d", PAST_A_PIECE) .. "]"
+  local large = "[" .. many("%d", LONG) .. "]"
   for what, last in pairs({ ["small"] = "1", ["null"] = "null", ["large"] = large,
-      ["null before a long space"] = "null" .. (" "):rep(PAST_A_PIECE) }) do
+      ["null before a long space"] = "null" .. (" "):rep(LONG) }) do
     local text = '{"a":null,' .. members .. ',"\\u0061":' .. last .. "}"
-    agrees(text, true, what)
+    assert(Json.decode(text, { duplicate_keys = true }) ~= nil, what)
     local value, why = Json.decode(text)
     assert(value == nil and tostring(why):find('duplicate key at line 1, column %d+ %(pointer "/a"%)') ~= nil,
       what .. ": " .. tostring(why))
@@ -223,54 +220,29 @@ local function test_the_depth_limit_holds_in_a_large_text()
   end
 end
 
---- A large text drawn as containers one in another, each holding small elements and maybe a large one, with an edit now and
---- then that mostly breaks it.
-local function gen_large(src: Fuzz.Source): string
-  local small: {string} = { "1", "null", "-2.5e3", '""', '"a\\\\"', '"\\"]"', "[]", '{"a":[{}]}', "[1,[2],3]", " true ",
-    '"\xc3\xa9\\u00e9"', "18446744073709551616", '"\\ud83d"', (" "):rep(PAST_A_PIECE) .. "null" .. (" "):rep(PAST_A_PIECE),
-    "[" .. ("1,"):rep(15000) .. "1]" }
-  local function run(object: boolean, bytes: integer, salt: string): string
-    local parts: mut {string} = {}
-    local length = 0
-    -- The long string keeps the elements few, so that an input costs little.
-    local some = { Fuzz.pick(src, small), Fuzz.pick(src, small), '"' .. ("pad, "):rep(50) .. '"' }
-    while length < bytes do
-      local value = Array.at(some, #parts % 3 + 1)
-      local part = if object then '"' .. salt .. tostring(#parts) .. '":' .. value else value end
-      parts[#parts + 1] = part
-      length = length + #part + 1
-    end
-    return table.concat(parts, Fuzz.pick(src, { ",", ", ", ",\n" }))
-  end
-  local text = Fuzz.pick(src, { "1", '"' .. ("s\\\\"):rep(PAST_A_PIECE // 2) .. '"', "[]" })
-  local levels = src:int(1, 5)
-  for level = 1, levels do
-    local object = src:int(0, 1) == 0
-    local sizes: {integer} = { 1, 100, 16 * 1024, 33 * 1024 }
-    local before = run(object, if level == levels then LARGE else Fuzz.pick(src, sizes) end, "b")
-    local after = run(object, Fuzz.pick(src, sizes), if src:int(0, 7) == 0 then "b" else "c" end)
-    text = before .. "," .. (if object then '"large":' else "" end) .. text .. "," .. after
-    text = if object then "{" .. text .. "}" else "[" .. text .. "]" end
-  end
-  if src:int(0, 2) == 0 then
-    local at = src:int(1, #text)
-    local edit = Fuzz.pick(src, { "", ",", "]", "}", "[", "{", '"', "\\", ":", " ", "1" })
-    text = text:sub(1, at - 1) .. edit .. text:sub(at + src:int(0, 1))
+--- A value drawn deep and wide, of every kind of token.
+local function gen_value(src: Fuzz.Source): string
+  local small: {string} = { "1", "null", "-2.5e3", '""', '"a\\\\"', '"\\"]"', "[]", "{}", " true ", "false",
+    '"\xc3\xa9\\u00e9"', "18446744073709551616", "\n0.1", "[1,[2],3]", '{"a":[{}]}' }
+  local text = Fuzz.pick(src, small)
+  for _ = 1, src:int(1, 12) do
+    local other = Fuzz.pick(src, small)
+    text = Fuzz.pick(src, { "[" .. text .. "," .. other .. "]", "[" .. other .. " , " .. text .. "]", '{"a":' .. text .. "}",
+      '{"b\\n":' .. other .. ',"":' .. text .. "}", "[" .. text .. "]" })
   end
   return text
 end
 
-local function fuzz_a_large_text_decodes_as_it_does_whole(): Fuzz.Target
+local function fuzz_a_value_reads_the_same_at_the_end_of_a_tape(): Fuzz.Target
   return Fuzz.target({
-    name = "json large text",
-    gen = gen_large,
+    name = "json across tapes",
+    gen = gen_value,
     check = function(input: string): boolean, string
-      if input:find("#", 1, true) ~= nil then return true, "" end
-      local why, read = disagreement(input, #input % #WAYS + 1)
-      if why ~= nil then return false, why end
-      Fuzz.label(if read then "read" else "refused" end)
+      for i, way in ipairs(WAYS) do
+        local why = moved(input, FIRST_TAPE - #input % 40, way)
+        if why ~= nil then return false, ("way %d: %s"):format(i, why) end
+      end
       return true, ""
     end,
-    shares = { read = 0.4, refused = 0.05 },
   })
 end

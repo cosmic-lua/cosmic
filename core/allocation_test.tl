@@ -1299,8 +1299,8 @@ local function test_a_delta_leaves_nothing_whenever_an_allocation_fails()
   assert(ended > 0, "a result past the inline buffer allocates")
 end
 
---- `decode` holds a yyjson document and `encode` its output on the C
---- heap; a refusal anywhere, Lua's or theirs, raises or returns nil and
+--- `encode` holds its output on the C heap; a refusal anywhere, Lua's
+--- or the heap's, raises or returns nil and
 --- a message, and leaves neither behind.
 local function test_json_leaves_nothing_whenever_an_allocation_fails()
   local text = '{"b": [1, 2.5, "x\\u00e9", true, null], "a": {"c": {}, "d": []}}'
@@ -1312,8 +1312,7 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
   -- An object too large for a set of its keys on the C stack, whose
   -- keys go through a Lua table, holding a key twice.
   local wide_text = assert(Json.encode_any(wide)):gsub("}$", ',"key1":0}')
-  -- A text large enough to be read in pieces, though it takes few allocations: two strings are too long for a piece,
-  -- and an array needs more than the memory lent to a piece's document.
+  -- A text whose tokens fill the reader's tape several times, though it takes few allocations.
   local long = '"' .. ("x"):rep(40 * 1024) .. '"'
   local large_text = '{"a": [1, ' .. long .. ', null], "b": ' .. long .. ', "d": [' .. ("1,"):rep(15000) .. '1], "c": null' .. (" "):rep(256 * 1024) .. "}"
   collectgarbage("collect")
@@ -1367,77 +1366,16 @@ local function test_xml_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "XML under refusal")
 end
 
---- A large text's document is never whole beside the values: each piece of the text is read in memory lent to it, and
---- the C heap gives none, where a text read whole takes its document from there.
-local function test_json_reads_a_large_text_without_a_document_of_it()
-  local rows = ('[1,null,"two"],'):rep(20000) .. "0"
-  local space = (" "):rep(40 * 1024)
-  for what, text in pairs({
-      ["rows"] = "[" .. rows .. "]",
-      -- As deep as a text may be: 64 levels with the rows.
-      ["nested"] = ("["):rep(63) .. rows .. ("]"):rep(63),
-      ["many large"] = "[" .. ("[" .. ("[1],"):rep(9000) .. "1],"):rep(40) .. "0]",
-      ["quotes, brackets and backslashes in strings"] = "[" ..
-        ('"a\\"]b","[\\\\",{"\\\\\\"}":"' .. ("\\\\"):rep(33) .. '"},'):rep(4000) .. "0]",
-      ["lone surrogates"] = "[" .. rows .. ',"\\ud83d"]',
-      ["a small array before a long space"] = "[[" .. rows .. "],[1]" .. space .. "]",
-  }) do
-    testing.fail_at("json_malloc")
-    local value, why = Json.decode(text, { lone_surrogates = true })
-    local unasked = testing.fail_at()
-    assert(value ~= nil, what .. ": " .. tostring(why))
-    assert(unasked, what .. ": decode took a document from the C heap")
-  end
-end
-
 --- A fault armed at a point no call passes stays armed, and disarming
 --- says so; arming a new one replaces it.
 local function test_fail_at_reports_a_fault_left_unfired()
   assert(not testing.fail_at(), "nothing armed")
   testing.fail_at("nowhere")
-  assert(testing.fail_at("json_malloc", 3), "the unfired fault is reported")
+  assert(testing.fail_at("renameat", 3), "the unfired fault is reported")
   assert(testing.fail_at(), "the replacement is armed")
   assert(not testing.fail_at(), "and disarmed")
   Test.raises(function() testing.fail_at("") end) -- an empty point is refused
-  Test.raises(function() testing.fail_at("json_malloc", -1) end) -- a negative skip is refused
-end
-
---- yyjson refusing its document alone -- which an allocation walk,
---- refusing every allocation after, cannot arrange -- fails with "out of
---- memory", and a JSON Lines record's names its line.
-local function test_json_names_a_record_yyjson_could_not_allocate()
-  testing.fail_at("json_malloc")
-  local _, whole = Json.decode("[1]")
-  assert(not testing.fail_at(), "decode never reached json_malloc")
-  assert(tostring(whole) == "json: out of memory", whole)
-  local named: mut {string: boolean} = {}
-  for skip = 0, 16 do
-    testing.fail_at("json_malloc", skip)
-    local values, why = Json.decode_lines('1\n[2]')
-    local unfired = testing.fail_at()
-    if unfired then
-      assert(values ~= nil, why)
-      break
-    end
-    assert(values == nil and tostring(why):match("^json: line %d: out of memory$") ~= nil, tostring(why))
-    named[tostring(why)] = true
-  end
-  assert(named["json: line 1: out of memory"] == true and named["json: line 2: out of memory"] == true,
-    "each record's refusal names its line")
-  -- format reads a hexadecimal number again, as a document of its own,
-  -- after every read of the text: the last allocation it makes.
-  local last = -1
-  for skip = 0, 16 do
-    testing.fail_at("json_malloc", skip)
-    local formatted, why = Json.format("[0x1F]", { json5 = true })
-    if testing.fail_at() then
-      assert(formatted == '[31]', why)
-      break
-    end
-    assert(formatted == nil and tostring(why) == "json: out of memory", tostring(why))
-    last = skip
-  end
-  assert(last >= 4, "format read the text twice and the number once: " .. tostring(last))
+  Test.raises(function() testing.fail_at("renameat", -1) end) -- a negative skip is refused
 end
 
 local reply = HttpReplyFixture.whole

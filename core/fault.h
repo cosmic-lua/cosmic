@@ -1,5 +1,5 @@
 /*
- * Named fault points. `COSMIC_FAULT("json_malloc")` is true when a
+ * Named fault points. `COSMIC_FAULT("renameat")` is true when a
  * test has armed that point with [`testing.fail_at`] and its turn has
  * come, and the call it guards then reports a failure of its own shape
  * instead of being made -- which is how a test reaches a library call's

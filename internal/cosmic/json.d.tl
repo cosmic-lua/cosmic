@@ -1,5 +1,5 @@
--- JSON at the Lua boundary, as the core (core/json.c, over yyjson)
--- provides it. cosmic/json.tl documents the contract. A fallible
+-- JSON at the Lua boundary, as the core (core/json.c, over
+-- core/jsontape.wuffs) provides it. cosmic/json.tl documents the contract. A fallible
 -- function returns `value, ""` on success and `nil, error` on failure.
 --- @kind binding
 
