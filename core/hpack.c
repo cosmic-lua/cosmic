@@ -29,6 +29,14 @@ static void start (lua_State *L, wuffs_hpack__coder *coder) {
   must(L, wuffs_hpack__coder__initialize(coder, sizeof *coder, WUFFS_VERSION, 0));
 }
 
+PARSER_CALL wuffs_base__status encode (wuffs_hpack__coder *coder, wuffs_base__slice_u8 to, wuffs_base__slice_u8 text) {
+  return wuffs_hpack__coder__encode(coder, to, text);
+}
+
+PARSER_CALL wuffs_base__status decode (wuffs_hpack__coder *coder, wuffs_base__slice_u8 to, wuffs_base__slice_u8 data) {
+  return wuffs_hpack__coder__decode(coder, to, data);
+}
+
 static int hpack_encoded_length (lua_State *L) {
   wuffs_base__slice_u8 text = check_bytes(L, 1);
   wuffs_hpack__coder coder;
@@ -44,7 +52,7 @@ static int hpack_encode (lua_State *L) {
   size_t size = (size_t)wuffs_hpack__coder__encoded_length(&coder, text);
   luaL_Buffer out;
   uint8_t *to = (uint8_t *)luaL_buffinitsize(L, &out, size);
-  must(L, wuffs_hpack__coder__encode(&coder, wuffs_base__make_slice_u8(to, size), text));
+  must(L, encode(&coder, wuffs_base__make_slice_u8(to, size), text));
   luaL_pushresultsize(&out, size);
   return 1;
 }
@@ -57,7 +65,7 @@ static int hpack_decode (lua_State *L) {
   size_t room = data.len / 5 * 8 + 8;
   luaL_Buffer out;
   uint8_t *to = (uint8_t *)luaL_buffinitsize(L, &out, room);
-  wuffs_base__status status = wuffs_hpack__coder__decode(&coder, wuffs_base__make_slice_u8(to, room), data);
+  wuffs_base__status status = decode(&coder, wuffs_base__make_slice_u8(to, room), data);
   if (wuffs_base__status__is_ok(&status)) {
     luaL_pushresultsize(&out, (size_t)wuffs_hpack__coder__decoded(&coder));
     return 1;

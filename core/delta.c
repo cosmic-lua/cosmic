@@ -25,6 +25,11 @@ static int refused (lua_State *L, wuffs_base__status status) {
   return cosmic_refused(L, wuffs_base__status__message(&status));
 }
 
+PARSER_CALL wuffs_base__status apply (wuffs_delta__applier *applier, wuffs_base__slice_u8 to,
+                                      wuffs_base__slice_u8 base, wuffs_base__slice_u8 delta) {
+  return wuffs_delta__applier__apply(applier, to, base, delta);
+}
+
 static int delta_apply (lua_State *L) {
   wuffs_base__slice_u8 base = check_bytes(L, 1);
   wuffs_base__slice_u8 delta = check_bytes(L, 2);
@@ -40,7 +45,7 @@ static int delta_apply (lua_State *L) {
   size_t size = (size_t)wuffs_delta__applier__result_size(&applier);
   luaL_Buffer out;
   uint8_t *to = (uint8_t *)luaL_buffinitsize(L, &out, size);
-  status = wuffs_delta__applier__apply(&applier, wuffs_base__make_slice_u8(to, size), base, delta);
+  status = apply(&applier, wuffs_base__make_slice_u8(to, size), base, delta);
   if (wuffs_base__status__is_ok(&status)) {
     luaL_pushresultsize(&out, size);
     return 1;
