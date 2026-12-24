@@ -670,7 +670,7 @@ function tree_checks.carried_named(db: Build, projection: string, docs_check: st
 end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
---- `named` (each to its path under `root`): the public docs, rendered docs and doc references of those files,
+--- `named` (each to its path under `root`): the types their API names, the public docs, rendered docs and doc references of those files,
 --- what the docs searches find,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
@@ -711,6 +711,9 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   end
   for _, line in ipairs(tree_docs.public_docs(db, nil, paths)) do
     findings[#findings + 1] = "public docs: " .. line
+  end
+  for _, line in ipairs(tree_docs.unnamed_types(db, paths)) do
+    findings[#findings + 1] = "unnamed types: " .. line
   end
   local built = build_paths.resolve(root)
   local carried, carried_trouble = tree_checks.carried_named(db, built.projection, built.docs_check)
