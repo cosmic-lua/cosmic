@@ -1439,7 +1439,7 @@ local class StepParser is wire.Parser
     while pos <= size do
       local phase = self.phase
       if phase == "headers" and #self.pieces == 0 then
-        -- Header lines whole in this chunk, as most are, read in C up to
+        -- Header lines whole in this chunk, as most are, read in the core up to
         -- the first it would not take as it is: the blank line, a name
         -- repeated, or one the lines below refuse.
         local after, taken, bytes = fields_raw.read(chunk, pos, self.g.line_bytes,

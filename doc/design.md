@@ -416,9 +416,9 @@ exists.
   for the same reasons. 64 chunks of 1 KiB took 205 us to read in Teal
   and take 40 us. Teal reads every other chunk, makes every refusal and
   keeps every limit.
-- so are the header lines of an HTTP/1.1 head that need no judgement
-  ([`core/fields.wuffs`]), for the proof alone: C read them about as fast.
-  Teal reads every other line and makes every refusal.
+- the header lines of an HTTP/1.1 head that need no judgement are read in
+  Wuffs too ([`core/fields.wuffs`]), for the proof alone: C read them
+  about as fast. Teal reads every other line and makes every refusal.
 - git's deltas ([`core/delta.wuffs`]) are applied in Wuffs for the same
   two reasons: a remote's pack holds one for every second object or so,
   and nobody has checked it yet. a delta of a 60 KiB file, in 3,000
