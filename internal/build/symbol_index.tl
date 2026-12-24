@@ -10,6 +10,7 @@
 --- [`cosmic.flags.help`]). A name alone never comes here:
 --- it names a declaration of its own file ([`internal.build.link_resolve`]).
 
+local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local alias_members = require("internal.cosmic.alias_members")
 local doc_symbols = require("internal.cosmic.symbols")
@@ -127,7 +128,7 @@ end
 --- written before it existed binds none. The first database read that
 --- binds a name settles it, as [`cosmic.doc`] reads them.
 function symbol_index.add_bound(index: symbol_index.Index, db: Sqlite.Handle,
-                                qualifier: string): boolean, string
+                                qualifier: string): (true) | (nil, Failure)
   return doc_symbols.add_bound(index.bound, db, qualifier)
 end
 
@@ -262,19 +263,25 @@ end
 --- through them.
 local function source_of(index: symbol_index.Index): alias_members.Source<symbol_index.Row>
   return {
-    declared = function(module: string, name: string): symbol_index.Row?, string
+    declared = function(module: string, name: string): (symbol_index.Row | false) | (nil, Failure)
       need(index, module)
-      return index.types[module .. "\n" .. name], ""
+      local held = index.types[module .. "\n" .. name]
+      if held == nil then return false end
+      return held
     end,
-    exported = function(module: string, name: string): symbol_index.Row?, string
+    exported = function(module: string, name: string): (symbol_index.Row | false) | (nil, Failure)
       need(index, module)
-      return index.exported[module .. "\n" .. name], ""
+      local held = index.exported[module .. "\n" .. name]
+      if held == nil then return false end
+      return held
     end,
-    bound = function(module: string, name: string): string?, string
-      return index.bound[module .. "\n" .. name], ""
+    bound = function(module: string, name: string): (string | false) | (nil, Failure)
+      local held = index.bound[module .. "\n" .. name]
+      if held == nil then return false end
+      return held
     end,
-    under = function(target: symbol_index.Row): {symbol_index.Row}?, string
-      return members_under(index, target), ""
+    under = function(target: symbol_index.Row): ({symbol_index.Row}) | (nil, Failure)
+      return members_under(index, target)
     end,
     as_member = function(owner: symbol_index.Row, member: symbol_index.Row,
                          name: string, alias?: string): symbol_index.Row

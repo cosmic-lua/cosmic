@@ -21,11 +21,9 @@ local link_text = require("internal.cosmic.link_text")
 local source_run = require("internal.cosmic.source_run")
 local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
-local type Command = Types.Command
 local type View = Types.View
 local type Entry = Types.Entry
 local type Lookup = Types.Lookup
-local type Answer = Types.Answer
 local type Summary = Types.Summary
 local type Taking = Types.Taking
 
@@ -43,7 +41,6 @@ local coded = Usage.coded
 local columns = Examples.columns
 local database_of = Usage.database_of
 local docs_command = Usage.docs_command
-local documented_text = Search.documented_text
 local effective_counts = Usage.effective_counts
 local entries_of = Examples.entries_of
 local entry_module = Usage.entry_module
@@ -63,12 +60,12 @@ local named = Search.named
 local named_all = Search.named_all
 local refuse_pure = Search.refuse_pure
 local call_line = Pages.call_line
-local compact_text = Pages.compact_text
+local compact = Pages.compact
 local is_offered = Pages.is_offered
-local render_text = Pages.render_text
+local render = Pages.render
 local taking_of = Members.taking_of
 local text = Examples.text
-local uses_text = Members.uses_text
+local uses = Members.uses
 
 local record Doc
   --- What [`Doc.records`] is told of the view.
@@ -96,13 +93,17 @@ end
 --- one that holds none finds nothing. Nil and a [`Failure`] when it cannot be read. A test's store withholds its
 --- documentation where the test does not declare `store_text` ([`Test.policy`]), and this raises on one.
 function Doc.documented(db: Sqlite.Handle): (boolean) | (nil, Failure)
-  local value, why = documented_text(db)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return Search.documented(db)
 end
 
--- Doc.view, its failure in words.
-local function view_text(databases: {Sqlite.Handle}, public?: {boolean}): View?, string
+--- Resolves module ownership once for a docs command or direct caller.
+--- Membership comes from `modules`, even when the owning database has
+--- no documentation for that module, and from `decls` -- [`cosmic.sys`]
+--- is only a declaration -- where it does: a database that copied a
+--- declaration without its documentation must not hide the one that
+--- documents it. `public` is which databases, by index, are public
+--- sources.
+function Doc.view(databases: {Sqlite.Handle}, public?: {boolean}): (Doc.View) | (nil, Failure)
   local scope: mut {integer: boolean} = {}
   for index, flag in ipairs(public or {}) do
     scope[index] = flag
@@ -115,7 +116,7 @@ local function view_text(databases: {Sqlite.Handle}, public?: {boolean}): View?,
     local rows, trouble = db:rows(symbols.owned_modules(""))
     if rows == nil then
       refuse_pure(db)
-      return nil, tostring(trouble)
+      return nil, trouble
     end
     for _, row in ipairs(rows) do
       if owners[row:text(1)] == nil then
@@ -124,20 +125,7 @@ local function view_text(databases: {Sqlite.Handle}, public?: {boolean}): View?,
     end
   end
   return { databases = databases, public = scope, owners = owners, kept = kept,
-    use_counts = {}, link_counts = {}, value_records = {}, public_modules = {}, commands = {} }, ""
-end
-
---- Resolves module ownership once for a docs command or direct caller.
---- Membership comes from `modules`, even when the owning database has
---- no documentation for that module, and from `decls` -- [`cosmic.sys`]
---- is only a declaration -- where it does: a database that copied a
---- declaration without its documentation must not hide the one that
---- documents it. `public` is which databases, by index, are public
---- sources.
-function Doc.view(databases: {Sqlite.Handle}, public?: {boolean}): (Doc.View) | (nil, Failure)
-  local value, why = view_text(databases, public)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+    use_counts = {}, link_counts = {}, value_records = {}, public_modules = {}, commands = {} }
 end
 
 --- Returns the documentation of the project's last build as a `cmd/<name>/main.tl` run from its source would
@@ -156,19 +144,19 @@ end
 --- is searched, ranked and put right among them alone. They stand in for the stored ones in every statement here
 --- that does not name its schema. `db` itself for any other run, and for a database that does not hold the main
 --- (the tool's own). Nil and why where the build cannot be read so.
-local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handle?, string
+local function scope_to_program(db: Sqlite.Handle, pages?: string): (Sqlite.Handle) | (nil, Failure)
   local main = source_run.main
   local projection = source_run.projection
-  if main == nil or projection == nil then return db, "" end
+  if main == nil or projection == nil then return db end
   local name = main:match("^cmd%.([^%.]+)%.main$")
-  if name == nil then return db, "" end
+  if name == nil then return db end
   local held, held_trouble = db:rows("SELECT 1 FROM main.modules WHERE path = ?1", { text(main) })
-  if held == nil then return nil, tostring(held_trouble) end
-  if #held == 0 then return db, "" end
+  if held == nil then return nil, held_trouble end
+  if #held == 0 then return db end
   -- Opened by its path, as the store attached it: a build that replaced the file since is read in its place.
   local opened, open_trouble = Sqlite.open(projection)
-  if opened == nil then return nil, tostring(open_trouble) end
-  local function failed(trouble: string): Sqlite.Handle?, string
+  if opened == nil then return nil, open_trouble end
+  local function failed(trouble: Failure): (Sqlite.Handle) | (nil, Failure)
     local _, _ = opened:close()
     return nil, trouble
   end
@@ -181,7 +169,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
     "instr('/' || m.file, '/internal/') = 0 AND (m.path NOT GLOB 'cmd.*' OR substr(m.path, 1, " .. tostring(#own) ..
     ") = " .. Sqlite.literal(own) .. "))"
   local docs_columns, columns_trouble = opened:rows("SELECT name FROM pragma_table_info('docs', 'main')")
-  if docs_columns == nil then return failed(tostring(columns_trouble)) end
+  if docs_columns == nil then return failed(columns_trouble) end
   local names: mut {string} = {}
   local selected: mut {string} = {}
   for _, column in ipairs(docs_columns) do
@@ -198,7 +186,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
   local indexes, indexes_trouble = opened:rows(
     "SELECT name, sql FROM main.sqlite_master WHERE name IN ('catalog_fts', 'docs_fts', 'docs_words', " ..
       "'examples_fts') ORDER BY name")
-  if indexes == nil then return failed(tostring(indexes_trouble)) end
+  if indexes == nil then return failed(indexes_trouble) end
   local statements: mut {string} = {}
   for _, dropped in ipairs({ "catalog_fts", "docs_fts", "docs_words", "examples_fts", "public_modules", "carried",
       "catalog", "docs", "examples" }) do
@@ -226,7 +214,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
     local definitions, definitions_trouble = opened:rows(
       "SELECT type, sql FROM main.sqlite_master WHERE tbl_name = ?1 AND type IN ('table', 'index') AND " ..
         "sql IS NOT NULL ORDER BY type = 'index', name", { text(table_name) })
-    if definitions == nil then return failed(tostring(definitions_trouble)) end
+    if definitions == nil then return failed(definitions_trouble) end
     for _, row in ipairs(definitions) do
       local sql = row:text(2)
       if row:text(1) == "table" then
@@ -290,14 +278,26 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
   end
   for _, statement in ipairs(statements) do
     local ok, trouble = opened:run(statement, {})
-    if not ok then return failed(tostring(trouble)) end
+    if not ok then return failed(trouble) end
   end
-  return opened, ""
+  return opened
 end
 
--- Doc.program, its failure in words.
-local function program_text(databases: {Sqlite.Handle}, program: string, commands?: {Command},
-                            pages?: string): View?, string
+--- A view of a program's own documentation, for the program to show its users: `databases` are its
+--- store's, each a public source, so only the modules any module may require are found. The standard library's
+--- show nothing, a program's users being asked about the program: neither a `cosmic.*` module nor a guide
+--- the tool carries, which is a guide's row in a database that documents the standard library without the
+--- guide's module. A test's store, which declares `store_text`, holds its tree's public guides as modules, so
+--- there they are found as they are in the built program. So the built
+--- program reads what `cosmic build` put in it, and the same program run from its source by the tool
+--- reads the project's last build, which the tool's store holds beside its own. A database that
+--- holds no documentation is left out. `program` is what its user types to run it, which the hints of a page
+--- name, and `commands` are its commands, as [`Doc.Command`] says. Nil and a [`Failure`] when a database cannot be read;
+--- raises on a test's store that withholds the documentation, naming `store_text`. A `cmd/<name>/main.tl` run
+--- from its source finds what it would find built ([`scope_to_program`]), `pages` the module its commands' pages are
+--- read from ([`Flags.Documented`]), which a build carries for being named.
+function Doc.program(databases: {Sqlite.Handle}, program: string, commands?: {Doc.Command},
+                     pages?: string): (Doc.View) | (nil, Failure)
   local documented: mut {Sqlite.Handle} = {}
   local public: mut {boolean} = {}
   for _, db in ipairs(databases) do
@@ -316,7 +316,7 @@ local function program_text(databases: {Sqlite.Handle}, program: string, command
       refuse_pure(db)
     end
   end
-  local view, trouble = view_text(documented, public)
+  local view, trouble = Doc.view(documented, public)
   if view == nil then
     return nil, trouble
   end
@@ -337,7 +337,7 @@ local function program_text(databases: {Sqlite.Handle}, program: string, command
       local rows, rows_trouble = db:rows("SELECT path FROM modules WHERE " ..
           symbols.guide_module("path"))
       if rows == nil then
-        return nil, tostring(rows_trouble)
+        return nil, rows_trouble
       end
       local held: mut {string: boolean} = {}
       for _, row in ipairs(rows) do
@@ -355,46 +355,7 @@ local function program_text(databases: {Sqlite.Handle}, program: string, command
     end
   end
   return { databases = view.databases, public = view.public, owners = owners, use_counts = {}, link_counts = {},
-    value_records = {}, public_modules = {}, commands = commands or {}, program = program }, ""
-end
-
---- A view of a program's own documentation, for the program to show its users: `databases` are its
---- store's, each a public source, so only the modules any module may require are found. The standard library's
---- show nothing, a program's users being asked about the program: neither a `cosmic.*` module nor a guide
---- the tool carries, which is a guide's row in a database that documents the standard library without the
---- guide's module. A test's store, which declares `store_text`, holds its tree's public guides as modules, so
---- there they are found as they are in the built program. So the built
---- program reads what `cosmic build` put in it, and the same program run from its source by the tool
---- reads the project's last build, which the tool's store holds beside its own. A database that
---- holds no documentation is left out. `program` is what its user types to run it, which the hints of a page
---- name, and `commands` are its commands, as [`Doc.Command`] says. Nil and a [`Failure`] when a database cannot be read;
---- raises on a test's store that withholds the documentation, naming `store_text`. A `cmd/<name>/main.tl` run
---- from its source finds what it would find built ([`scope_to_program`]), `pages` the module its commands' pages are
---- read from ([`Flags.Documented`]), which a build carries for being named.
-function Doc.program(databases: {Sqlite.Handle}, program: string, commands?: {Doc.Command},
-                     pages?: string): (Doc.View) | (nil, Failure)
-  local value, why = program_text(databases, program, commands, pages)
-  if value == nil then return nil, Failure.new(why) end
-  return value
-end
-
--- Doc.guide, its failure in words.
-local function guide_text(view: View, name: string): string?, string
-  local module = "doc.guides." .. name
-  local owner = view.owners[module]
-  if owner == nil or not symbols.is_public_guide(module) then
-    return nil, ""
-  end
-  local rows, trouble = database_of(view, owner):rows(
-    "SELECT text FROM docs WHERE module = ?1 AND symbol = '' ORDER BY id LIMIT 1", { text(module) })
-  if rows == nil then
-    return nil, tostring(trouble)
-  end
-  local row = rows[1]
-  if row == nil then
-    return nil, ""
-  end
-  return Doc.shown(row:text(1)), ""
+    value_records = {}, public_modules = {}, commands = commands or {}, program = program }
 end
 
 --- The text of the guide `name` of `view`'s documentation, `doc/guides/<name>.md`, as a reader is shown it
@@ -402,16 +363,28 @@ end
 --- (the tool's, in [`Doc.program`]'s view), is none. False where there is none; nil and a [`Failure`]
 --- when a database cannot be read.
 function Doc.guide(view: Doc.View, name: string): (string | false) | (nil, Failure)
-  local value, why = guide_text(view, name)
-  if value == nil then
-    if why == "" then return false end
-    return nil, Failure.new(why)
+  local module = "doc.guides." .. name
+  local owner = view.owners[module]
+  if owner == nil or not symbols.is_public_guide(module) then
+    return false
   end
-  return value
+  local rows, trouble = database_of(view, owner):rows(
+    "SELECT text FROM docs WHERE module = ?1 AND symbol = '' ORDER BY id LIMIT 1", { text(module) })
+  if rows == nil then
+    return nil, trouble
+  end
+  local row = rows[1]
+  if row == nil then
+    return false
+  end
+  return Doc.shown(row:text(1))
 end
 
--- Doc.lookup, its failure in words.
-local function lookup_text(view: View, query: string): Lookup?, string
+--- What `query` names, as [`lookup_names`] finds it, and ahead of it the row of the code of the checker it is, when it is
+--- one (`not_assignable`): the rule behind the code, then the symbols that share its name (the enum member of [`Codes.Code`]),
+--- which stay reachable. A query that only searches (nothing is named exactly) finds the code's row alone. A program's
+--- own view ([`Doc.program`]) finds no code.
+function Doc.lookup(view: Doc.View, query: string): (Doc.Lookup) | (nil, Failure)
   local rule, rule_trouble = coded(view, query)
   if rule == nil then
     return nil, rule_trouble
@@ -421,25 +394,15 @@ local function lookup_text(view: View, query: string): Lookup?, string
     return nil, trouble
   end
   if #rule == 0 then
-    return names, ""
+    return names
   end
   if not names.exact then
-    return lookup(rule, true, #rule), ""
+    return lookup(rule, true, #rule)
   end
   local ruled = lookup(names, true, names.named + #rule, false, rule)
   ruled.verb = names.verb
   ruled.modules = if names.verb ~= nil then names.modules + #rule else 0 end
-  return ruled, ""
-end
-
---- What `query` names, as [`lookup_names`] finds it, and ahead of it the row of the code of the checker it is, when it is
---- one (`not_assignable`): the rule behind the code, then the symbols that share its name (the enum member of [`Codes.Code`]),
---- which stay reachable. A query that only searches (nothing is named exactly) finds the code's row alone. A program's
---- own view ([`Doc.program`]) finds no code.
-function Doc.lookup(view: Doc.View, query: string): (Doc.Lookup) | (nil, Failure)
-  local value, why = lookup_text(view, query)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return ruled
 end
 
 --- Whether `entry` is a guide that opens with front matter: a file for another program to read, as an agent reads a
@@ -448,8 +411,12 @@ local function written(entry: Entry): boolean
   return entry.symbol == "" and symbols.is_public_guide(entry.module) and entry.text:sub(1, 4) == "---\n"
 end
 
--- Doc.index, its failure in words.
-local function index_text(view: View): {Summary}?, string
+--- Every module `view` holds, by name, with the first sentence of its
+--- documentation ("" for one it does not document) -- no test or
+--- example, which a reader never calls. `cosmic docs` asked nothing lists
+--- them in its own order, less some ([`Doc.answer`]). Each `closed` is "": the list `cosmic docs` prints
+--- judges it ([`marked`]), which no other reader of the index pays for.
+function Doc.index(view: Doc.View): ({Doc.Summary}) | (nil, Failure)
   local found, trouble = across(view, modules_of, entry_module)
   if found == nil then
     return nil, trouble
@@ -472,37 +439,7 @@ local function index_text(view: View): {Summary}?, string
   table.sort(out, function(a: Summary, b: Summary): boolean
     return a.module < b.module
   end)
-  return out, ""
-end
-
---- Every module `view` holds, by name, with the first sentence of its
---- documentation ("" for one it does not document) -- no test or
---- example, which a reader never calls. `cosmic docs` asked nothing lists
---- them in its own order, less some ([`Doc.answer`]). Each `closed` is "": the list `cosmic docs` prints
---- judges it ([`marked`]), which no other reader of the index pays for.
-function Doc.index(view: Doc.View): ({Doc.Summary}) | (nil, Failure)
-  local value, why = index_text(view)
-  if value == nil then return nil, Failure.new(why) end
-  return value
-end
-
--- Doc.named_all, its failure in words.
-local function named_all_text(view: View, names: {string}): {Entry}?, string
-  if #names == 0 then
-    return {}, ""
-  end
-  local found, trouble = across(view,
-    function(db: Sqlite.Handle, public: boolean): {Entry}?, string
-      return named_all(db, public, names)
-    end, entry_module)
-  if found == nil then
-    return nil, trouble
-  end
-  local counted, count_trouble = effective_counts(view, found)
-  if not counted then
-    return nil, count_trouble
-  end
-  return found, ""
+  return out
 end
 
 --- Every one of `names` that names a symbol exactly, or a module in full
@@ -512,46 +449,21 @@ end
 --- querying. A name absent from the result was not found; this never
 --- fails for that, only for real trouble reading a database.
 function Doc.named_all(view: Doc.View, names: {string}): ({Doc.Entry}) | (nil, Failure)
-  local value, why = named_all_text(view, names)
-  if value == nil then return nil, Failure.new(why) end
-  return value
-end
-
--- Doc.exact, its failure in words.
-local function exact_text(view: View, query: string): {Entry}?, string
-  if query:match("^%l[%w_%-]*$") ~= nil then
-    local modules, modules_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
-        return modules_ending(db, public, query)
-      end, entry_module)
-    if modules == nil then
-      return nil, modules_trouble
-    end
-    if #modules > 0 then
-      return modules, ""
-    end
+  if #names == 0 then
+    return {}
   end
   local found, trouble = across(view,
-    function(db: Sqlite.Handle, public: boolean): {Entry}?, string
-      return named(db, public, query)
+    function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
+      return named_all(db, public, names)
     end, entry_module)
   if found == nil then
     return nil, trouble
   end
-  if #found > 0 then
-    return found, ""
+  local counted, count_trouble = effective_counts(view, found)
+  if not counted then
+    return nil, count_trouble
   end
-  local owner = view.owners[query]
-  if owner ~= nil then
-    local held, held_trouble = module_symbol(database_of(view, owner), view.public[owner] == true, query)
-    if held == nil then
-      return nil, held_trouble
-    end
-    if #held > 0 then
-      return held, ""
-    end
-  end
-  return Members.in_full(view, query)
+  return found
 end
 
 --- What `query` names exactly, by the rule [`Doc.lookup`] applies to
@@ -563,9 +475,39 @@ end
 --- full ([`cosmic.fs.read`]). It neither searches nor counts uses, so it
 --- is cheap to ask once per name.
 function Doc.exact(view: Doc.View, query: string): ({Doc.Entry}) | (nil, Failure)
-  local value, why = exact_text(view, query)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  if query:match("^%l[%w_%-]*$") ~= nil then
+    local modules, modules_trouble = across(view,
+      function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
+        return modules_ending(db, public, query)
+      end, entry_module)
+    if modules == nil then
+      return nil, modules_trouble
+    end
+    if #modules > 0 then
+      return modules
+    end
+  end
+  local found, trouble = across(view,
+    function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
+      return named(db, public, query)
+    end, entry_module)
+  if found == nil then
+    return nil, trouble
+  end
+  if #found > 0 then
+    return found
+  end
+  local owner = view.owners[query]
+  if owner ~= nil then
+    local held, held_trouble = module_symbol(database_of(view, owner), view.public[owner] == true, query)
+    if held == nil then
+      return nil, held_trouble
+    end
+    if #held > 0 then
+      return held
+    end
+  end
+  return Members.in_full(view, query)
 end
 
 --- Every place across `databases` that refers to what `query` names,
@@ -574,9 +516,7 @@ end
 --- module's last name ([`Fs.read`]), is found as [`Doc.lookup`] finds
 --- it, and its uses and links are those of that module's member alone.
 function Doc.uses(view: Doc.View, query: string): ({Doc.Use}) | (nil, Failure)
-  local value, why = uses_text(view, query)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return uses(view, query)
 end
 
 --- The exported functions of the tree's own modules that no code outside their own file uses, tests and any `main`
@@ -585,7 +525,7 @@ end
 --- one is no use.
 function Doc.unused(view: Doc.View): ({Doc.Unused}) | (nil, Failure)
   local found, trouble = Usage.unused_across(view)
-  if found == nil then return nil, Failure.new(trouble) end
+  if found == nil then return nil, trouble end
   return found
 end
 
@@ -606,10 +546,10 @@ end
 --- The exported functions that take a parameter named `word`, as their signatures write it: what a module named for a
 --- word (`cosmic.path`) may have meant is the module most of them are in ([`Fs.basename`] takes a `path`).
 function Doc.taking(view: Doc.View, word: string): ({Doc.Taking}) | (nil, Failure)
-  local found, trouble = across(view, function(db: Sqlite.Handle, public: boolean): {Taking}?, string
+  local found, trouble = across(view, function(db: Sqlite.Handle, public: boolean): ({Taking}) | (nil, Failure)
     return taking_of(db, public, word)
   end, function(t: Taking): string return t.module end)
-  if found == nil then return nil, Failure.new(trouble) end
+  if found == nil then return nil, trouble end
   return found
 end
 
@@ -618,9 +558,7 @@ end
 --- A module's row lists the symbols it declares instead of a signature.
 --- Nil and a [`Failure`] when a database cannot be read.
 function Doc.render(view: Doc.View, entry: Doc.Entry): ({string}) | (nil, Failure)
-  local value, why = render_text(view, entry)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return render(view, entry)
 end
 
 --- How many entries a search shows whole, when nothing is named
@@ -648,14 +586,14 @@ end
 --- the first [`SHOWN_WHOLE`] whole, and the rest a line each. A guide
 --- that is [`written`] for another program is its text alone.
 local function page(view: View, found: Lookup,
-                    query: string): {string}?, string
+                    query: string): ({string}) | (nil, Failure)
   local lines: mut {string} = {}
   local alone = if found.exact and #found == 1 then found[1] else nil end
   if alone ~= nil and written(alone) then
     for line in String.lines(Doc.shown(alone.text)) do
       lines[#lines + 1] = line
     end
-    return lines, ""
+    return lines
   end
   local meant = found.respelled
   if meant ~= nil then
@@ -675,7 +613,7 @@ local function page(view: View, found: Lookup,
     if index > 1 then
       lines[#lines + 1] = ""
     end
-    local rendered, trouble = render_text(view, (assert(found[index], "index is within the lookup")))
+    local rendered, trouble = render(view, (assert(found[index], "index is within the lookup")))
     if rendered == nil then
       return nil, trouble
     end
@@ -701,7 +639,7 @@ local function page(view: View, found: Lookup,
       lines[#lines + 1] = "  " .. heading(entry) .. (if note ~= "" then " -- " .. note else "" end)
     end
   end
-  return lines, ""
+  return lines
 end
 
 --- The modules of `index` a line each, aligned, with the first sentence
@@ -787,8 +725,8 @@ end
 --- requires. For `cosmic` they are the standard library's modules and
 --- guides. Nil and why when a database cannot be read; a mark that cannot be judged
 --- is left off.
-local function modules_asked(view: View, words: {string}): {Summary}?, string
-  local index, trouble = index_text(view)
+local function modules_asked(view: View, words: {string}): ({Summary}) | (nil, Failure)
+  local index, trouble = Doc.index(view)
   if index == nil then
     return nil, trouble
   end
@@ -805,7 +743,7 @@ local function modules_asked(view: View, words: {string}): {Summary}?, string
         shipped[#shipped + 1] = summary
       end
     end
-    return marked(view, table.move(shipped, 1, #shipped, #own + 1, own)), ""
+    return marked(view, table.move(shipped, 1, #shipped, #own + 1, own))
   end
   local library: mut {Summary} = {}
   for _, summary in ipairs(index) do
@@ -814,11 +752,21 @@ local function modules_asked(view: View, words: {string}): {Summary}?, string
       library[#library + 1] = summary
     end
   end
-  return library, ""
+  return library
 end
 
--- Doc.answer, its failure in words.
-local function answer_text(view: View, words: {string}): Answer?, string
+--- What `cosmic docs <words...>` prints, short of its summary:
+--- - no words: every module ([`Doc.index`]), the tree's own first, less
+---   the pages of the tool's verbs outside cosmic's own tree;
+--- - `cosmic` (or `cosmic.`) alone: the standard library's modules and
+---   guides, which no search for the word could list in a page;
+--- - several words, each a qualified name ([`Fs.read`] [`Fs.write`]):
+---   each looked up in turn, as it would be alone;
+--- - else the words together, as one query to [`Doc.lookup`]: a
+---   symbol, a module or words to search for. A search names at most
+---   [`SHOWN_WHOLE`] entries whole.
+--- Nil and a [`Failure`] when a database cannot be read.
+function Doc.answer(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
   local query = table.concat(words, " ")
   local asked = asked_of(view, words)
   if asked == nil then
@@ -835,14 +783,14 @@ local function answer_text(view: View, words: {string}): Answer?, string
     local lines = index_lines(index)
     lines[#lines + 1] = ""
     lines[#lines + 1] = hint
-    return { lines = lines, found = true, said = String.counted(#index, "module") }, ""
+    return { lines = lines, found = true, said = String.counted(#index, "module") }
   end
   local each = #asked > 1
   local lines: mut {string} = {}
   local naming, standing, related = 0, 0, 0
   local missed: mut {string} = {}
   for at, asking in ipairs(asked) do
-    local found, trouble = lookup_text(view, asking)
+    local found, trouble = Doc.lookup(view, asking)
     if found == nil then
       return nil, trouble
     end
@@ -880,24 +828,7 @@ local function answer_text(view: View, words: {string}): Answer?, string
   if naming > 0 then said[#said + 1] = tostring(naming) .. " named" end
   if standing > 0 then said[#said + 1] = tostring(standing) .. " standing in" end
   if related > 0 then said[#said + 1] = tostring(related) .. " found" end
-  return { lines = lines, found = #missed == 0, said = table.concat(said, ", ") }, ""
-end
-
---- What `cosmic docs <words...>` prints, short of its summary:
---- - no words: every module ([`Doc.index`]), the tree's own first, less
----   the pages of the tool's verbs outside cosmic's own tree;
---- - `cosmic` (or `cosmic.`) alone: the standard library's modules and
----   guides, which no search for the word could list in a page;
---- - several words, each a qualified name ([`Fs.read`] [`Fs.write`]):
----   each looked up in turn, as it would be alone;
---- - else the words together, as one query to [`Doc.lookup`]: a
----   symbol, a module or words to search for. A search names at most
----   [`SHOWN_WHOLE`] entries whole.
---- Nil and a [`Failure`] when a database cannot be read.
-function Doc.answer(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
-  local value, why = answer_text(view, words)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return { lines = lines, found = #missed == 0, said = table.concat(said, ", ") }
 end
 
 --- How long the signature on a line of [`Doc.brief`] runs.
@@ -916,7 +847,7 @@ local BRIEF_NOTE <const> = 100
 function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
   if table.concat(words, " ") == "" then
     local index, trouble = modules_asked(view, words)
-    if index == nil then return nil, Failure.new(trouble) end
+    if index == nil then return nil, trouble end
     local lines: mut {string} = {}
     for _, summary in ipairs(index) do
       local note = clipped((if summary.closed ~= "" then "(" .. summary.closed .. ") " else "" end) .. summary.text, BRIEF_NOTE)
@@ -939,8 +870,8 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
   end
   local found: mut {Types.Entry} = {}
   for _, query in ipairs(queries) do
-    local part, why = lookup_text(view, query)
-    if part == nil then return nil, Failure.new(why) end
+    local part, why = Doc.lookup(view, query)
+    if part == nil then return nil, why end
     for _, entry in ipairs(part) do
       found[#found + 1] = entry
     end
@@ -949,7 +880,7 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
   local seen: mut {string: boolean} = {}
   for _, entry in ipairs(found) do
     local called, called_why = is_offered(view, entry)
-    if called == nil then return nil, Failure.new(called_why) end
+    if called == nil then return nil, called_why end
     local listed = called or (entry.kind == "function" and entry.signature:sub(1, 15) ~= "local function ") or
       entry.kind == "module"
     local module = entry.module
@@ -986,19 +917,14 @@ end
 --- given. For the agent's Host.docs, whose output is cut past a few KB. False where `query` names no module, or one that
 --- offers no call, such as a guide; nil and a [`Failure`] when a database cannot be read.
 function Doc.compact(view: Doc.View, query: string, most: integer): (string | false) | (nil, Failure)
-  local found, why = lookup_text(view, query)
-  if found == nil then return nil, Failure.new(why) end
+  local found, why = Doc.lookup(view, query)
+  if found == nil then return nil, why end
   local entry = found[1]
   if not found.exact or entry == nil or entry.symbol ~= "" or entry.kind ~= "module" or
       (found.named > 1 and found.verb == nil) then
     return false
   end
-  local short, short_why = compact_text(view, entry, most)
-  if short == nil then
-    if short_why == "" then return false end
-    return nil, Failure.new(short_why)
-  end
-  return short
+  return compact(view, entry, most)
 end
 
 --- What `cosmic docs` prints for `query` (words), as text: [`Doc.answer`]'s lines joined. Nil and a [`Failure`] that
@@ -1041,12 +967,32 @@ function Doc.library(index: {Doc.Summary}, skip?: {string: boolean}): string
   return table.concat(out, "\n")
 end
 
--- Doc.records, its failure in words.
-local function records_text(view: View, words: {string}, stale?: boolean): Types.Records?, string
+--- The entries of `cosmic docs --json <words...>`, which it prints as a JSON
+--- object a line, for what the page of [`Doc.answer`] shows, every
+--- entry and not the first few, in its order:
+--- - an entry [`Doc.lookup`] finds for each query [`Doc.asked`] names:
+---   `query`, `exact` (whether the query names the entry, and it does not
+---   stand in for a name it did), `module`, `symbol` (as the page names it:
+---   [`Fs.read`], `doc.guides.x#heading`; "" for a module), `kind`, `signature`
+---   and `text`, with `file` and `line` where it has them (a guide's
+---   section or a code entry has no line, and the key is absent), and `verb`
+---   (the command `cosmic <query>`, which the page points to) on the last
+---   module entry of a query that names one, and `respelled` (the query as
+---   it was searched for) where a misspelled word of it was taken for the
+---   nearest the documentation holds;
+--- - no words, or `cosmic`, name no query: each module the page lists, as
+---   `kind` "module", with its `text` the first sentence, and `closed`
+---   ([`Doc.Summary`]) where not every module may require it.
+--- A query that finds nothing has no line. Each object carries `stale`, true,
+--- where `opts.stale` is set: the lookup reads the last build, the tree not
+--- building as it stands. Nil and a [`Failure`] when a database
+--- cannot be read; `found` is false when a query found nothing.
+function Doc.records(view: Doc.View, words: {string}, opts?: Doc.RecordsOptions): (Doc.Records) | (nil, Failure)
+  local stale = opts ~= nil and opts.stale == true
   local entries: mut {Types.Record} = {}
   local all = true
   local asked = asked_of(view, words)
-  local old: boolean? = if stale == true then true else nil end
+  local old: boolean? = if stale then true else nil end
   if asked == nil then
     local index, trouble = modules_asked(view, words)
     if index == nil then
@@ -1059,10 +1005,10 @@ local function records_text(view: View, words: {string}, stale?: boolean): Types
         closed = if summary.closed ~= "" then summary.closed else nil end, stale = old,
       }
     end
-    return { entries = entries, found = true }, ""
+    return { entries = entries, found = true }
   end
   for _, asking in ipairs(asked) do
-    local found, trouble = lookup_text(view, asking)
+    local found, trouble = Doc.lookup(view, asking)
     if found == nil then
       return nil, trouble
     end
@@ -1091,60 +1037,7 @@ local function records_text(view: View, words: {string}, stale?: boolean): Types
       }
     end
   end
-  return { entries = entries, found = all }, ""
-end
-
---- The entries of `cosmic docs --json <words...>`, which it prints as a JSON
---- object a line, for what the page of [`Doc.answer`] shows, every
---- entry and not the first few, in its order:
---- - an entry [`Doc.lookup`] finds for each query [`Doc.asked`] names:
----   `query`, `exact` (whether the query names the entry, and it does not
----   stand in for a name it did), `module`, `symbol` (as the page names it:
----   [`Fs.read`], `doc.guides.x#heading`; "" for a module), `kind`, `signature`
----   and `text`, with `file` and `line` where it has them (a guide's
----   section or a code entry has no line, and the key is absent), and `verb`
----   (the command `cosmic <query>`, which the page points to) on the last
----   module entry of a query that names one, and `respelled` (the query as
----   it was searched for) where a misspelled word of it was taken for the
----   nearest the documentation holds;
---- - no words, or `cosmic`, name no query: each module the page lists, as
----   `kind` "module", with its `text` the first sentence, and `closed`
----   ([`Doc.Summary`]) where not every module may require it.
---- A query that finds nothing has no line. Each object carries `stale`, true,
---- where `opts.stale` is set: the lookup reads the last build, the tree not
---- building as it stands. Nil and a [`Failure`] when a database
---- cannot be read; `found` is false when a query found nothing.
-function Doc.records(view: Doc.View, words: {string}, opts?: Doc.RecordsOptions): (Doc.Records) | (nil, Failure)
-  local value, why = records_text(view, words, opts ~= nil and opts.stale == true)
-  if value == nil then return nil, Failure.new(why) end
-  return value
-end
-
--- Doc.member, its failure in words.
-local function member_text(view: View, module: string, name: string): Entry?, string
-  local found, trouble = member_of(view, module, name)
-  if found == nil then
-    return nil, trouble
-  end
-  if #found > 0 then
-    return found[1], ""
-  end
-  local declared, declared_trouble = across(view,
-    function(db: Sqlite.Handle, public: boolean): {Entry}?, string
-      local rows, rows_trouble = db:rows(
-        "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND " ..
-          "(d.symbol = ?2 OR d.source_symbol GLOB '*.' || ?2) AND " .. symbols.shown_in(db, "d", public) ..
-          " ORDER BY length(d.source_symbol), d.id LIMIT 1",
-        { text(module), text(name) })
-      if rows == nil then
-        return nil, tostring(rows_trouble)
-      end
-      return entries_of(rows), ""
-    end, entry_module)
-  if declared == nil then
-    return nil, declared_trouble
-  end
-  return declared[1], ""
+  return { entries = entries, found = all }
 end
 
 --- The row that documents `module`'s member `name`: a field of the record the module returns, or a function it
@@ -1152,12 +1045,30 @@ end
 --- own has none), the field or function of that name its file declares, the least nested first. False
 --- where the view holds no such member; nil and a [`Failure`] when a database cannot be read.
 function Doc.member(view: Doc.View, module: string, name: string): (Doc.Entry | false) | (nil, Failure)
-  local value, why = member_text(view, module, name)
-  if value == nil then
-    if why == "" then return false end
-    return nil, Failure.new(why)
+  local found, trouble = member_of(view, module, name)
+  if found == nil then
+    return nil, trouble
   end
-  return value
+  local own = found[1]
+  if own ~= nil then return own end
+  local declared, declared_trouble = across(view,
+    function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
+      local rows, rows_trouble = db:rows(
+        "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND " ..
+          "(d.symbol = ?2 OR d.source_symbol GLOB '*.' || ?2) AND " .. symbols.shown_in(db, "d", public) ..
+          " ORDER BY length(d.source_symbol), d.id LIMIT 1",
+        { text(module), text(name) })
+      if rows == nil then
+        return nil, rows_trouble
+      end
+      return entries_of(rows)
+    end, entry_module)
+  if declared == nil then
+    return nil, declared_trouble
+  end
+  local first = declared[1]
+  if first == nil then return false end
+  return first
 end
 
 --- `comment`, a doc comment, as a reader is shown it: a link as its code span alone.

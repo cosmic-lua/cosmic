@@ -3814,7 +3814,8 @@ local function test_a_view_of_a_pure_store_raises_naming_store_text()
   -- A database that lacks the table and is no test's store is a trouble to report, not a raise.
   assert(db:run("DELETE FROM meta WHERE key = 'pure_store'", {}))
   local seen, trouble = Doc.view({ db })
-  assert(seen == nil and tostring(trouble):find("docs", 1, true) ~= nil, trouble)
+  assert(seen == nil and tostring(trouble):find("docs", 1, true) ~= nil and trouble.kind == "library" and
+      trouble.code ~= nil, tostring(trouble))
   assert(db:close())
 end
 
