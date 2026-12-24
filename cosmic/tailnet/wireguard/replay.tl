@@ -6,6 +6,8 @@
 --- Counters are unsigned 64-bit, held in Lua's signed integers and
 --- compared as unsigned.
 
+local Number = require("cosmic.number")
+
 local BLOCK_BITS_LOG <const> = 6
 local BLOCK_BITS <const> = 1 << BLOCK_BITS_LOG
 local RING_BLOCKS <const> = 128
@@ -35,7 +37,7 @@ local class Filter
         ring[(current + i) & BLOCK_MASK] = 0
       end
       self.last = counter
-    elseif math.ult(WINDOW, self.last - counter) then
+    elseif math.ult(WINDOW, Number.wrapping_sub(self.last, counter)) then
       return false
     end
     local at = block & BLOCK_MASK

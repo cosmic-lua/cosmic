@@ -129,6 +129,56 @@ local function kind_count(w: Wire, kind: integer, from_a: boolean): integer
   return n
 end
 
+--- As [`advance`], with each datagram `latency` on its way.
+local function advance_slowly(w: Wire, by: integer, latency: integer)
+  local target = w.clock[1]! + by
+  local arrivals: mut {integer} = {}
+  while true do
+    while #arrivals < #w.flight do arrivals[#arrivals + 1] = w.clock[1]! + latency end
+    local next_at = math.min(target, arrivals[1] or target, w.a:deadline() or target, w.b:deadline() or target)
+    w.clock[1] = math.max(w.clock[1]!, next_at)
+    w.a:tick()
+    w.b:tick()
+    if arrivals[1] ~= nil and arrivals[1] <= w.clock[1]! then
+      while #arrivals < #w.flight do arrivals[#arrivals + 1] = w.clock[1]! + latency end
+      table.remove(arrivals, 1)
+      local f = table.remove(w.flight, 1)!
+      if f.from_a then w.b:receive(f.data, "a:1") else w.a:receive(f.data, "b:51820") end
+    elseif next_at >= target then
+      return
+    end
+  end
+end
+
+--- Initiations that cross on a slow path: each side answers the other's and
+--- drops the answer to its own, and its next try comes due under
+--- REKEY_TIMEOUT after that answer. The two try again, not at one time, with
+--- no more packets given.
+local function test_two_initiations_that_cross_are_tried_again()
+  for _, latency_ms in ipairs({ 20, 100, 200, 300, 450 }) do
+    for _ = 1, 10 do
+      local w = wire()
+      assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and w.b:send(Packet.ip(B4, A4, UDP, "pong")))
+      advance_slowly(w, 13 * SECOND, latency_ms * 1000000)
+      assert(#w.at_a == 1 and #w.at_b == 1, ("at %d ms"):format(latency_ms))
+    end
+  end
+end
+
+--- A packet given to the side that answered a handshake, where the word that
+--- would have confirmed its answer was lost, waits for a handshake of its own.
+local function test_a_packet_waits_out_an_answer_never_confirmed()
+  local w = wire()
+  w.drop = function(f: Flight): boolean return Noise.kind(f.data) == Noise.TRANSPORT end
+  assert(w.b:set_peer(w.a_key.public.bytes, { endpoint = "a:1", keepalive_seconds = 300 }))
+  pump(w)
+  assert(kind_count(w, Noise.RESPONSE, true) == 1)
+  w.drop = nil
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and #w.flight == 0)
+  advance(w, 7 * SECOND)
+  assert(#w.at_b == 1)
+end
+
 local function test_two_devices_handshake_and_exchange_packets()
   local w = wire()
   local ping = Packet.ip(A4, B4, UDP, "ping")
