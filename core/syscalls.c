@@ -98,6 +98,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "read.h"
 #include "retry.h"
 #include "startup.h"
+#include "sqlite.h"
 #include "store.h"
 #include "sandbox.h"
 #include "testing.h"
@@ -1080,6 +1081,7 @@ COSMIC_SYSCALL(pipe, 0) {
 
 COSMIC_SYSCALL(dup, 1) {
   int fd = cosmic_checkfd(L, 1);
+  cosmic_files_shared();
   int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
   if (copy < 0) return cosmic_fail(L, errno);
   /* Nothing between the copy and its push can raise: pushing an integer
@@ -1099,6 +1101,10 @@ COSMIC_SYSCALL(fd_flags, 1) {
 COSMIC_SYSCALL(dup2, 2) {
   int fd = cosmic_checkfd(L, 1);
   int to = cosmic_checkfd(L, 2);
+  struct stat st;
+  cosmic_files_shared();
+  /* `dup2` closes `to`, which would end the lock at once. */
+  if (fd != to && fstat(to, &st) == 0 && cosmic_unix_holds(&st)) return cosmic_fail_effect(L, EBUSY);
   int made;
   COSMIC_RETRY(made, dup2(fd, to));
   if (made < 0) return cosmic_fail_effect(L, errno);

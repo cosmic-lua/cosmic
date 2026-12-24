@@ -527,7 +527,7 @@ struct csv_cursor {
 };
 
 static void source_close (struct source *in) {
-  if (in->fd >= 0) close(in->fd);
+  if (in->fd >= 0) cosmic_close_file(in->fd);
   in->fd = -1;
   sqlite3_free(in->window);
   in->window = NULL;
