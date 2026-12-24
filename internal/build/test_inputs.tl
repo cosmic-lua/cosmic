@@ -121,7 +121,6 @@ local record test_inputs
 
   mut lua_loads: {string}
   mut standalone_loads: {string}
-  compiler_sought: function(closure: {string}, lua?: boolean): {string}
 end
 
 --- The variables every test may read undeclared, which a sandboxed
@@ -166,31 +165,6 @@ test_inputs.lua_loads = {
 test_inputs.standalone_loads = {
   "internal.build.standalone", "cosmic.sqlite", "cosmic.store",
 }
-
---- The names of `closure`, the import closure of a module that declares
---- `lua` as `lua` says, among which a reader of the compiler's identity
---- is sought ([`internal.build.key_parts`]' `reads_compiler`), for its key: every
---- one of them but `lua_loads` and `standalone_loads` where it declares
---- `lua`. Neither way reads it before its chunk or
---- file runs, and [`cmd/cosmic/dispatch.tl`] reaches it only through
---- internal.build.run_stamp ([`run_stamp.own_tool`]), a reader itself: so a closure
---- that lets a process reach that read holds a reader the search finds, and
---- an edit to the compiler, which moves its identity, runs a test that
---- only runs Lua in a child no more than one that runs none.
-function test_inputs.compiler_sought(closure: {string}, lua?: boolean): {string}
-  if lua ~= true then return closure end
-  local added: mut {string:boolean} = {}
-  for _, list in ipairs({ test_inputs.lua_loads, test_inputs.standalone_loads }) do
-    for _, name in ipairs(list) do
-      added[name] = true
-    end
-  end
-  local out: mut {string} = {}
-  for _, name in ipairs(closure) do
-    if added[name] ~= true then out[#out + 1] = name end
-  end
-  return out
-end
 
 --- Where [`cosmic.fuzz`] keeps the corpus of every property.
 local corpora <const> = "testdata/fuzz/"
