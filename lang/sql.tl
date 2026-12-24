@@ -80,6 +80,7 @@ local function made(ddl: string): Held
   local opened = sqlite.open_result(":memory:", true, nil, nil, true)
   if opened.code ~= 0 then return { refused = opened.reason } end
   local handle = opened.handle
+  -- The DDL is text of the file checked, which may be nobody's yet: it opens no file.
   local _ = handle:limit("attached", 0)
   local _ = handle:limit("length", VALUE_BYTES)
   handle:time_limit(DDL_TIME_NS)
