@@ -1718,7 +1718,8 @@ end
 --- 1.1 (505); a head past `limits.head_bytes`, a line past
 --- `limits.line_bytes` or more than `limits.max_headers` headers (431); a head slower than
 --- `head_ns` (408), or a body slower than `body_ns` or one of its reads
---- slower than `timeout_ns` (408); a body past `limits.body_bytes`, or its route's [`body_limit`] (413, at once where the Content-Length
+--- slower than `timeout_ns` (408; over HTTP/2 a read waits for a whole
+--- frame, of at most 64 KiB); a body past `limits.body_bytes`, or its route's [`body_limit`] (413, at once where the Content-Length
 --- says so, before a client waiting with `Expect: 100-continue` sends
 --- it); any other expectation (417). A client sending that expectation
 --- is sent `100 Continue` when the handler first reads the body.
