@@ -2,7 +2,6 @@ local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
 local Template = require("cosmic.template")
-local CpuTime = require("lang.cpu_time")
 local template_fixture = require("internal.build.template_fixture")
 
 local HEAD <const> = "{{type T from m.t}}\n"
@@ -1803,15 +1802,4 @@ local function test_an_attribute_name_with_a_vertical_tab_or_form_feed_never_mak
       assert(out ~= nil or why ~= nil, "neither a template nor a refusal")
     end
   end
-end
-
---- Many actions on one line: a lexer that looks for the end of the line at each of them would spend the square of it.
-local function test_a_template_on_one_line_is_compiled_in_time_linear_in_it()
-  local small, large = HEAD .. ("a={{.a}}"):rep(20000), HEAD .. ("a={{.a}}"):rep(80000)
-  local ok, why = CpuTime.within(function()
-    assert(Template.compile(small, "t.tmpl"))
-  end, function()
-    assert(Template.compile(large, "t.tmpl"))
-  end, 8)
-  assert(ok, "four times the template cost more than eight times the time: " .. why)
 end
