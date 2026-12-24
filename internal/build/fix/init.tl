@@ -135,6 +135,9 @@ local record fix
   --- [`internal.build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `internal/build/fix/`, such as the language server's
   --- formatting ([`internal.build.lsp.session`]).
   format_text: function(source: string, name: string): Format.Result
+  --- Lays out the Teal file `file`, which holds `source`, on its own. A file the formatter refuses, one that cannot be
+  --- written, a link and a static asset stay as they are.
+  format_file: function(file: string, source: string)
   --- Whether `line`, a note of [`fix.notes`] in the tree at `root`, fails the run: a note on the standard library
   --- does in cosmic's own tree (`own`), whatever paths the run covers, as the whole tree's check fails on it; any
   --- other note is told and passes.
@@ -3036,6 +3039,12 @@ end
 --- [`internal.build.fix.format`]'s `format` of `source`, the contents of the file `name`.
 function fix.format_text(source: string, name: string): Format.Result
   return Format.format(source, name)
+end
+
+function fix.format_file(file: string, source: string)
+  if identity.is_static(file) then return end
+  local text = Format.format(source, file).text
+  if text ~= nil and text ~= source then local _ = Put.over(file, source, text) end
 end
 
 return fix
