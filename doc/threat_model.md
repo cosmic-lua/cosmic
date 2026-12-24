@@ -51,6 +51,7 @@ that this host cannot hold fails the start.
   secret in the placeholder's place in an `Authorization` or `X-Api-Key`
   header ([`internal/cosmic/relay_credential.tl`]). it follows no
   redirect, and puts the placeholder back where a reply holds the
+  secret. how a reply is cut in pieces tells the program nothing of the
   secret.
 - **environment and descriptors**: it gets the variables and descriptors
   the start gives it, and no others. what a descriptor names is reached

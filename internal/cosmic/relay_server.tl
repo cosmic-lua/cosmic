@@ -999,7 +999,11 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     if not plain and not Front.accept(client, spoken, run.timeouts.head) then return end
     local line = "ended with the program"
     -- `stop`, and the program's going, end it.
-    local _ = waited(run, function() line = exchange(client, req.leftover, to) end, nil, client)
+    local _ = waited(run, function()
+      -- A raise would end the relay, and with it the program. Its text may hold what was sent, so it is not told.
+      local fine, _ = pcall(function() line = exchange(client, req.leftover, to) end)
+      if not fine then line = "refused: a fault in the relay ended the request" end
+    end, nil, client)
     run.log(("#%d %s %s: %s"):format(id, req.protocol, shown, line))
     Front.close_refused(client)
     return

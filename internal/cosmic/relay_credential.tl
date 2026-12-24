@@ -20,7 +20,9 @@
 --- - No redirect is followed: the program gets it.
 --- - TRACE, which has a server send the request back, is refused, and a
 ---   secret in a reply's headers or body is put as its placeholder, which is as
----   long. The server is asked for no compressed body, which would hide it.
+---   long. How a body is cut in pieces depends on no secret: a program can
+---   have a server send text of its choice, and would learn a secret from a
+---   cut at each right guess of its start. The server is asked for no compressed body, which would hide it.
 ---   No part of a body is asked for, which could cut it in two. A server
 ---   that encodes what it sends back (base64, JSON escapes) still gives it
 ---   away.
@@ -94,7 +96,22 @@ local class Sent is Stream.Reader
   end
 end
 
---- `text` with each secret of `held` put as its placeholder.
+--- `held` and `more`, the longest secret first: one that another begins with
+--- is put before it, or the rest of the longer would go on.
+local function longest_first(held: {Config.Credential}, more: {Config.Credential}): {Config.Credential}
+  local out: mut {Config.Credential} = {}
+  for _, list in ipairs({ held, more }) do
+    for _, one in ipairs(list) do
+      out[#out + 1] = one
+    end
+  end
+  table.sort(out, function(a: Config.Credential, b: Config.Credential): boolean
+    return #a.value > #b.value
+  end)
+  return out
+end
+
+--- `text` with each secret of `held`, the longest first, put as its placeholder.
 local function hidden(text: string, held: {Config.Credential}): string
   for _, one in ipairs(held) do
     if text:find(one.value, 1, true) ~= nil then
@@ -104,28 +121,29 @@ local function hidden(text: string, held: {Config.Credential}): string
   return text
 end
 
---- How many of the last bytes of `text` may begin a secret of `held`.
-local function begun(text: string, held: {Config.Credential}): integer
-  local most = 0
-  for _, one in ipairs(held) do
-    for size = math.min(#one.value - 1, #text), most + 1, -1 do
-      if text:sub(-size) == one.value:sub(1, size) then
-        most = size
-        break
-      end
-    end
+--- How many bytes at the end of `text` may be part of a secret, at most
+--- `most`: those after its last space, newline or other byte no secret holds.
+--- It never compares them with a secret, which would show in what is sent on.
+local function open_end(text: string, most: integer): integer
+  local count = 0
+  while count < most and count < #text do
+    local byte = text:byte(#text - count)
+    if byte == nil or byte < 0x21 or byte > 0x7e then break end
+    count = count + 1
   end
-  return most
+  return count
 end
 
 --- A reply's body with each secret put as its placeholder. It holds back
---- only bytes that may begin one, so a stream of events is not delayed.
+--- the end of a last word alone, so a stream of lines is not delayed.
 local class Hidden is Stream.Reader
   source: Stream.Reader
   held: {Config.Credential}
+  --- The most bytes held back: one fewer than the longest secret.
+  most: integer
   --- Bytes that may be given.
   mut ready: string
-  --- Bytes that may begin a secret.
+  --- Bytes that a secret may go on from.
   mut tail: string
   mut ended: boolean
 
@@ -139,7 +157,7 @@ local class Hidden is Stream.Reader
         self.ready, self.tail = self.tail, ""
       else
         local text = hidden(self.tail .. piece, self.held)
-        local kept = begun(text, self.held)
+        local kept = open_end(text, self.most)
         self.ready, self.tail = text:sub(1, #text - kept), text:sub(#text - kept + 1)
       end
     end
@@ -153,42 +171,45 @@ local class Hidden is Stream.Reader
   end
 end
 
---- A header's value with a secret put in it.
+--- A header's value with secrets put in it.
 local record Filled
   value: string
-  --- The secret's name.
-  name: string
+  --- The secrets' names, separated by ", ".
+  names: string
   --- The encoded form a Basic credential was sent in, and the program's
   --- own: a server that sends the header back sends this.
   encoded?: Config.Credential
 end
 
---- `value`, a header's, with the secret of `held` whose placeholder it
+--- `value`, a header's, with the secrets of `held` whose placeholders it
 --- carries as its whole credential; nil where it carries none.
 local function filled(value: string, held: {Config.Credential}): Filled?
   local scheme, given = value:match("^([^ ]+ +)([^ ]+)$")
   if scheme == nil or given == nil then scheme, given = "", value end
-  local user, password: string?, string?
-  if scheme:lower():find("^basic ") ~= nil then
-    local decoded, _ = Codec.unbase64(given)
-    if decoded ~= nil then user, password = decoded:match("^([^:]*):(.*)$") end
-  end
-  for _, one in ipairs(held) do
-    if given == one.placeholder then return { value = scheme .. one.value, name = one.name } end
-    if user ~= nil and password ~= nil and (user == one.placeholder or password == one.placeholder) then
-      local before = Codec.base64(user .. ":" .. password)
-      if user == one.placeholder then user = one.value end
-      if password == one.placeholder then password = one.value end
-      local after = Codec.base64(user .. ":" .. password)
-      return { value = scheme .. after, name = one.name,
-        encoded = { name = one.name, host = one.host, placeholder = before, value = after } }
+  if scheme:lower():find("^basic ") == nil then
+    for _, one in ipairs(held) do
+      if given == one.placeholder then return { value = scheme .. one.value, names = one.name } end
     end
+    return nil
   end
-  return nil
+  local decoded, _ = Codec.unbase64(given)
+  local user, password = (decoded or ""):match("^([^:]*):(.*)$")
+  if user == nil or password == nil then return nil end
+  local real_user, real_password = user, password
+  local names: mut {string} = {}
+  for _, one in ipairs(held) do
+    if user == one.placeholder then real_user = one.value end
+    if password == one.placeholder then real_password = one.value end
+    if user == one.placeholder or password == one.placeholder then names[#names + 1] = one.name end
+  end
+  if #names == 0 then return nil end
+  local after = Codec.base64(real_user .. ":" .. real_password)
+  return { value = scheme .. after, names = table.concat(names, ", "),
+    encoded = { name = "", host = "", placeholder = Codec.base64(user .. ":" .. password), value = after } }
 end
 
 --- The headers to send of a request's `given`, the names of the secrets
---- put in, and what to hide of the reply: `held` and its encoded forms.
+--- put in, and the encoded forms they were put in.
 local function headers_to_send(given: {string: string},
                                held: {Config.Credential}): mut {string: string}, {string}, {Config.Credential}
   local out: mut {string: string} = {}
@@ -207,26 +228,23 @@ local function headers_to_send(given: {string: string},
     if out[name] == nil then out[name] = "" end
   end
   local names: mut {string} = {}
-  local secrets: mut {Config.Credential} = {}
-  for i, one in ipairs(held) do
-    secrets[i] = one
-  end
+  local encoded: mut {Config.Credential} = {}
   for _, carrier in ipairs(CARRIERS) do
     local value = out[carrier]
     if value ~= nil then
       local real = filled(value, held)
       if real ~= nil then
         out[carrier] = real.value
-        names[#names + 1] = real.name
-        local encoded = real.encoded
-        if encoded ~= nil then secrets[#secrets + 1] = encoded end
+        names[#names + 1] = real.names
+        local form = real.encoded
+        if form ~= nil then encoded[#encoded + 1] = form end
       end
     end
   end
   -- A range could cut a secret the server sends back in two, each part
   -- unlike it. A server may leave a Range unread, so the program gets all.
   if #names > 0 then out["range"] = nil end
-  return out, names, secrets
+  return out, names, encoded
 end
 
 --- `value`, a Location's or a Link's, with each `https://` URL of `host` as the
@@ -247,9 +265,10 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
   local input = wire.input(sent)
   input.buf = first
   local method, version = "GET", "HTTP/1.1"
+  local secrets = longest_first(to.held, {})
   local function refused(status: integer, why: string): string
     client:set_timeout(to.head_ns)
-    local told = hidden(why, to.held)
+    local told = hidden(why, secrets)
     local _ = wire.send(client, { status = status, headers = { ["Content-Type"] = "text/plain; charset=utf-8" },
       body = told .. "\n", close = true, method = method, version = version, date = Time.format_http(Clock.now_ns()) })
     return "refused: " .. told
@@ -265,7 +284,11 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
   method, version = head.method, head.version
   if method == "TRACE" then return refused(405, "TRACE would send the credential back") end
   if head.path:sub(1, 1) ~= "/" then return refused(400, "the request's target is no path") end
-  local headers, names, secrets = headers_to_send(head.headers, to.held)
+  if method == "HEAD" and head.length ~= 0 then
+    return refused(400, "a HEAD request has no body")
+  end
+  local headers, names, encoded = headers_to_send(head.headers, to.held)
+  secrets = longest_first(to.held, encoded)
   local body: (string | Stream.Reader)? = nil
   local body_length: integer? = nil
   if head.length ~= 0 then
@@ -288,15 +311,25 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
   local out: mut {string: string | {string}} = {}
   for name, value in pairs(reply.headers) do
     if OWN[name] ~= true and not (name == "content-length" and reply.status == 204) then
+      if name == "set-cookie" then
+        -- cosmic.http puts each cookie of a reply on a line of its own.
+        local cookies: mut {string} = {}
+        for cookie in value:gmatch("[^\n]+") do
+          cookies[#cookies + 1] = hidden(cookie, secrets)
+        end
+        out[name] = cookies
+        continue
+      end
       if name == "location" or name == "link" then value = reachable(value, to.host) end
       out[name] = hidden(value, secrets)
     end
   end
-  local bodiless = method == "HEAD" or reply.status == 204 or reply.status == 304
-  local shown_body: Hidden = { source = reply, held = secrets, ready = "", tail = "", ended = false, skip = nil }
+  -- To a HEAD, wire.send gives the head this body would have, and no body.
+  local bodiless = reply.status == 204 or reply.status == 304
+  local shown_body: Hidden = { source = reply, held = secrets, most = #secrets[1]!.value - 1, ready = "", tail = "", ended = false, skip = nil }
   local shown: wire.Reply = {
     status = reply.status, headers = out, close = true, method = method, version = version,
-    date = reply.headers["date"] or Time.format_http(Clock.now_ns()),
+    date = Time.format_http(Clock.now_ns()),
     body = if bodiless then nil else shown_body end,
   }
   local fine, trouble = wire.check(shown)

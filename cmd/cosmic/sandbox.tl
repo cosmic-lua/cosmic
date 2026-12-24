@@ -782,7 +782,7 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
   lines[#lines + 1] = "sockets: " .. listing(layers.sockets)
   lines[#lines + 1] = "namespaces: " .. listing(layers.namespaces)
   lines[#lines + 1] = "root: " .. (if layers.root then "its own (isolate file)" else "the host's" end)
-  lines[#lines + 1] = "relay: " .. listing(layers.relay)
+  lines[#lines + 1] = "relay: " .. (if #layers.relay == 0 and #layers.credentials > 0 then "for the credentials alone" else listing(layers.relay) end)
   lines[#lines + 1] = "credentials: " .. listing(layers.credentials)
   lines[#lines + 1] = "loopback: " .. listing(layers.loopback)
   local caps: mut {string} = {}

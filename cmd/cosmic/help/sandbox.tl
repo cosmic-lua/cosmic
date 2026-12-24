@@ -114,7 +114,9 @@
 --- `X-Api-Key` header. No other host gets the secret. `--connect` is not
 --- needed, and `https://HOST` stays closed without it. The program must
 --- use the proxy variables for `http://` URLs, as curl, git, npm, pip and
---- node do. gh always uses `https://`, so it cannot use this.
+--- node do. pip needs `--trusted-host HOST` too. gh always uses
+--- `https://`, so it cannot use this. A link in a reply's body stays
+--- `https://`: `--connect HOST:443` opens it, without the secret.
 ---
 ---     cosmic sandbox --system --credential GITHUB_TOKEN@api.github.com -- \
 ---       sh -c 'curl -H "Authorization: Bearer $GITHUB_TOKEN" http://api.github.com/user'

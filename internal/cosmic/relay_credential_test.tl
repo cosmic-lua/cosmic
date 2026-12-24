@@ -7,7 +7,9 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local type Config = require("internal.cosmic.relay_config")
 local Credential = require("internal.cosmic.relay_credential")
+local type Failure = require("cosmic.failure")
 local Fixture = require("internal.build.relay_wire_fixture")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
@@ -41,11 +43,30 @@ local record Rig
   log: mut {string}
 end
 
+--- A body that sends one line, and ends once `waits` is told.
+local class Paused is Stream.Reader
+  waits: Poll.Notifier
+  mut given: integer
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    self.given = self.given + 1
+    if self.given == 1 then return "data: one\n\n" end
+    local _, _ = self.waits:wait()
+    return false
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
 --- What a test asks of the rig, each its own default where nil.
 local record Setup
   answer?: function(req: Server.Request, body: string): Server.Reply
   --- The host of the grant: one the server's certificate is for, by default.
   host?: string
+  --- More secrets for the host.
+  more?: {Config.Credential}
   upstream?: Relay.Upstream
 end
 
@@ -66,9 +87,13 @@ local function rigged(tmp: string, setup: Setup, body: function(rig: Rig))
   }, function(address: Net.Address)
     local http, socks = assert(Net.listen(Net.tcp("127.0.0.1", 0))), assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local rig: Rig = { http = http.address, socks = socks.address, seen = seen, asked = {}, log = {} }
+    local credentials: mut {Config.Credential} = { { name = "TOKEN", host = host, placeholder = HELD, value = SECRET } }
+    for _, one in ipairs(setup.more or {}) do
+      credentials[#credentials + 1] = one
+    end
     local relay = Relay.start({
       http = http, socks = socks, grants = {}, resolve = { hosts_file = tmp .. "/hosts" }, upstream = setup.upstream,
-      credentials = { { name = "TOKEN", host = host, placeholder = HELD, value = SECRET } },
+      credentials = credentials,
       trust = TlsFixture.read("ca.pem"), exchange = Credential.exchange,
       log = function(line: string) rig.log[#rig.log + 1] = line end,
       connect = function(_: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
@@ -258,6 +283,87 @@ local function test_a_secret_sent_back_is_the_placeholder(tmp: string)
         assert(whole:find("got " .. given .. false_start .. given .. " end", 1, true) ~= nil, reply)
       end
     end
+  end)
+end
+
+--- A program that has the server send a guess at the secret's start learns
+--- nothing from how the reply is cut: a right guess and a wrong one give the
+--- same bytes, chunk borders and all.
+local function test_the_cut_of_a_reply_tells_nothing_of_the_secret(tmp: string)
+  for _, chunk in ipairs({ 1, 7, 4096 }) do
+    rigged(tmp, { answer = function(_: Server.Request, body: string): Server.Reply
+      return { status = 200, body = Stream.from_string(body, chunk) }
+    end }, function(rig: Rig)
+      for _, after in ipairs({ "", " more", "\nmore" }) do
+        for _, size in ipairs({ 1, 2, 9, #SECRET - 1 }) do
+          local right, wrong = SECRET:sub(1, size), string.rep("~", size)
+          local function shape(guess: string): string
+            local text = "a word " .. guess .. after
+            local reply = sent(rig.http, asking("POST http://api.a.test/path", { "Content-Length: " .. tostring(#text) }, text))
+            return (assert(reply:match("\r\n\r\n(.*)$")):gsub("[!-~]", "x"))
+          end
+          assert(shape(right) == shape(wrong), "the cut differs at " .. tostring(size) .. " of the secret's bytes")
+        end
+      end
+    end)
+  end
+end
+
+--- A stream of lines reaches the program a line at a time, though none ends the reply.
+local function test_a_line_is_not_held_back(tmp: string)
+  local waits: Poll.Notifier? = nil
+  rigged(tmp, { answer = function(): Server.Reply
+    local made = Poll.notifier()
+    waits = made
+    local source: Paused = { waits = made, given = 0, skip = nil }
+    return { status = 200, body = source }
+  end }, function(rig: Rig)
+    local conn = assert(Net.connect(rig.http, { timeout_ns = Clock.seconds(5) }))
+    conn:set_timeout(Clock.seconds(5))
+    assert(conn:write(asking(GET, { BEARER })))
+    local got = ""
+    while got:find("data: one\n\n", 1, true) == nil do
+      local data, why = conn:read()
+      assert(data is string, "the line was held back: " .. tostring(why))
+      got = got .. data
+    end
+    assert(waits):notify_one()
+    local _, _ = conn:close()
+  end)
+end
+
+--- A user and a password may each be a secret of its own; and a secret that
+--- begins with another is put whole.
+local function test_two_secrets_of_one_host(tmp: string)
+  local longer, held = SECRET .. "-longer", "fedcba9876543210fedcba9876543210fedcba9"
+  rigged(tmp, { more = { { name = "LONGER", host = "api.a.test", placeholder = held, value = longer } },
+    answer = function(): Server.Reply return { status = 200, body = "it is " .. longer .. "." } end }, function(rig: Rig)
+      local reply = sent(rig.http, asking(GET, { "Authorization: Basic " .. Codec.base64(HELD .. ":" .. held) }))
+      assert(rig.seen[1]!.headers["authorization"] == "Basic " .. Codec.base64(SECRET .. ":" .. longer))
+      assert(rig.log[#rig.log]!:find("credential TOKEN, LONGER put in", 1, true) ~= nil, rig.log[#rig.log])
+      assert(reply:find("it is " .. held .. ".", 1, true) ~= nil, reply)
+    end)
+end
+
+--- A HEAD with a body is refused, and the relay serves on.
+local function test_a_head_has_no_body_and_says_what_a_get_would(tmp: string)
+  rigged(tmp, { answer = function(): Server.Reply
+    return { status = 200, body = Stream.from_string("ok") }
+  end }, function(rig: Rig)
+    assert(sent(rig.http, asking("HEAD http://api.a.test/path", { "Content-Length: 2" }, "no")):find("^HTTP/1.1 400 ") ~= nil)
+    assert(#rig.seen == 0)
+    local reply = sent(rig.http, asking("HEAD http://api.a.test/path", { BEARER }))
+    assert(reply:find("^HTTP/1.1 200 ") ~= nil and reply:find("\r\n\r\n$") ~= nil, reply)
+    assert(reply:lower():find("content-length: 0", 1, true) == nil, reply)
+  end)
+end
+
+local function test_each_cookie_of_a_reply_is_passed_on(tmp: string)
+  rigged(tmp, { answer = function(req: Server.Request): Server.Reply
+    return { status = 200, headers = { ["Set-Cookie"] = { "a=1; Path=/", "b=" .. assert(req.headers["x-api-key"]) } } }
+  end }, function(rig: Rig)
+    local reply = sent(rig.http, asking(GET, { "X-Api-Key: " .. HELD })):lower()
+    assert(reply:find("set-cookie: a=1; path=/\r\n", 1, true) ~= nil and reply:find("set-cookie: b=" .. HELD .. "\r\n", 1, true) ~= nil, reply)
   end)
 end
 
