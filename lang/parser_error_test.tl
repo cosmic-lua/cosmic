@@ -31,7 +31,7 @@ local function parse(source: string, dialect: Ast.Dialect): Parser.Parsed
 end
 
 local CASES <const>: {Case} = {
-  { code = "reserved_word", source = "local mut = 1", y = 1, x = 7, says = "`mut` is a reserved word", fix = "`mutable`" },
+  { code = "reserved_word", source = "local global = 1", y = 1, x = 7, says = "`global` is a reserved word", fix = "`global_`" },
   { code = "nil_union", source = "local x: T | nil", y = 1, x = 14, says = "`T | nil`", fix = "write `T?`" },
   { code = "nil_union", source = "local x: nil | A | B", y = 1, x = 10, says = "`nil | A | B`", fix = "write `(A | B)?`" },
   { code = "method_in_record", source = "local record R\n  function m(self) end\nend", y = 2, x = 3,
@@ -90,6 +90,20 @@ local CASES <const>: {Case} = {
     says = "`C:bump` names its class", fix = "drop `C:` and write `self`" },
   { code = "unclosed", source = "local record R\n  a: integer\nlocal z = 1", y = 3, x = 1,
     says = "to close the `record R` on line 1, found `local`", fix = "delete its `record`" },
+  { code = "long_string_ended", source = "local x = 1\nf([[\nlocal s = [[\n  a\n]]\nreturn s\n]])\nlocal y = 2", y = 2, x = 3, count = 1,
+    says = "ends at the `]]` on line 5, within the text it was to hold, and the rest of that text, to line 7, is read as code",
+    fix = "write `[=[` here and `]=]` on line 7" },
+  { code = "long_string_ended", source = "f({ old = [[a[b[1]] = 2]], new = 1 })", y = 1, x = 11, count = 1, says = "`]]` on line 1",
+    fix = "`[=[`" },
+  { code = "long_string_ended", source = "f([=[\nx = [=[ a ]=]\ny = ]==]\nz = b[c[1]]\n]=])", y = 1, x = 3, count = 1,
+    says = "ends at the `]=]` on line 2", fix = "write `[===[` here and `]===]` on line 5" },
+  { code = "long_string_ended", source = "f([[\nx = [[ a ]]\n-- a ]=] here\n]])", y = 1, x = 3, count = 1, says = "to line 4",
+    fix = "write `[==[` here and `]==]` on line 4" },
+  { code = "expected_expression", source = "f(t[g()[ [[a [[ b ]]]])\nlocal c = = 2", y = 2, x = 11, count = 1, says = "expected an expression",
+    fix = "write a value" },
+  -- A whole long string that holds an opening bracket is no part of an error after it.
+  { code = "expected_expression", source = "f([[ a [[ b ]])\nlocal x = \nlocal y = a[b[1]]", y = 3, x = 1, count = 1, says = "expected an expression",
+    fix = "write a value" },
   { code = "label_or_goto", source = "for i = 1, 3 do goto continue end", y = 1, x = 17, says = "`goto continue`", fix = "write `continue`" },
   { code = "expected_name", source = "local 1", y = 1, x = 7, says = "expected a name for a local, found `1`", fix = "letters, digits and `_`" },
   { code = "expected_name", source = "local x = a.", y = 1, x = 13, says = "expected a field name after `.`", fix = "`[\"name\"]`" },

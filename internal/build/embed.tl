@@ -25,6 +25,7 @@
 --- builds the tool, and `cosmic build` there prints its path
 --- ([`embed.tree_tool`]).
 
+local Findings = require("internal.build.findings")
 local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
@@ -1027,7 +1028,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   -- `docs` go on reading from the last tree that compiled whole.
   local source = project
   if #result.refused > 0 then
-    refusal = table.concat(result.refused, "\n")
+    refusal = Findings.text(table.concat(result.refused, "\n"), build_paths.resolve(root).findings)
     if report ~= nil then report.refusal = refusal end
     source = project .. ".partial"
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled, result.cached, "FAIL")
@@ -1068,12 +1069,16 @@ local function build_tree(root: string, host?: boolean, under?: {string},
       mains[#mains + 1] = program.path
       if name ~= nil then made[name] = true end
     elseif name ~= nil and report ~= nil then
-      -- The first line of each diagnostic that holds the program out: its own, or those of the modules it rests on.
+      -- The first line of the first diagnostics that hold the program out: its own, or those of the modules it rests on.
       local lines: mut {string} = {}
-      for _, position in ipairs((result.refusal_roots or {})[program.file] or {}) do
+      local causes = (result.refusal_roots or {})[program.file] or {}
+      for _, position in ipairs(causes) do
         local message = result.refused[position]
-        if message ~= nil then lines[#lines + 1] = message:match("^[^\n]*") or message end
+        if message ~= nil and #lines < 3 then
+          lines[#lines + 1] = message:match("^[^\n]*") or message
+        end
       end
+      if #causes > 3 then lines[#lines + 1] = "and " .. tostring(#causes - 3) .. " more" end
       local line = name .. " (" .. program.file .. ") was not built" ..
         (if #lines > 0 then ": " .. table.concat(lines, "; ") else "" end)
       report.unbuilt[#report.unbuilt + 1] = line

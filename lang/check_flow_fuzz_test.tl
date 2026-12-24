@@ -1114,7 +1114,7 @@ local function gen_shape(g: Gen)
       return to
     end
     -- A read of the second local the first does not select is refused, so one is drawn now and then, and otherwise only
-    -- while no assignment has come since the call.
+    -- while no other assignment has come since the call.
     local function reads(): boolean
       return tied or g.src:int(0, 2) == 0
     end
@@ -1127,8 +1127,10 @@ local function gen_shape(g: Gen)
       elseif step == 2 and reads() then
         line("  total = total + (if " .. first .. " then " .. second .. " else #" .. second .. " end)")
       elseif step == 3 then
-        line("  " .. assigned())
-        tied = false
+        -- An assignment of the call ties the two again.
+        local to = assigned()
+        line("  " .. to)
+        tied = to:find("pair()", 1, true) ~= nil
       elseif step == 4 and reads() then
         line("  if not " .. first .. " then return total end")
         line("  total = total + " .. second)

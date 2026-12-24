@@ -67,8 +67,11 @@ Every word Lua reserves names a field: after `.`, as a key of a table literal, a
 function of a record (`function M.end()`). Data from JSON or a protocol often has a field named `end`, `function` or `not`.
 The Lua that the compiler makes writes such a field as a string index (`t["end"]`). A method call of a Lua keyword
 (`t:end()`) cannot be written that way, so the parser refuses it (`reserved_method`), and a method of a class
-cannot have one as its name. A word that only cosmic reserves (`continue`, `mut`, `is`, `as`, `asserts`,
-`userdata`) is a name to Lua, so it may name a method: `function is(self, p: string)` is called as `r:is(p)`. A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
+cannot have one as its name. The words cosmic adds to those of Lua (`continue`, `mut`, `is`, `as`, `asserts`,
+`userdata`) are read as keywords only where one stands, so each names a variable, a parameter, a function or a field as in Lua. No
+type is named `mut`. A line that begins `is` or `as` and goes on with `=`, `,`, `.`, `:`, `[` or `(` begins a statement,
+and is no operator of the expression on the line before.
+A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
 begins a statement.
 
 ```teal
@@ -1140,8 +1143,9 @@ value. The test narrows the others. Where the value is nil, the failure
 is an `E`. Where the value is not nil, the failure is nil. `if v`,
 `v == nil`, `v == true` or `v == false` on any of the locals rules out
 the lists that could not give it, and such a test of another local after
-it rules out more. An assignment to any of the
-locals ends this narrowing.
+it rules out more. An assignment to one of the
+locals ends this narrowing. An assignment of another such call to all of
+them, in the same order (`n, why = first(more)`), begins it again.
 
 - `if n then` tells the lists apart only where the value is never
   `false`. Where it may be `false` (a `boolean`), test `n ~= nil`.

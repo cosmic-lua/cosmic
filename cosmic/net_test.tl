@@ -241,7 +241,7 @@ local function test_accept_with_no_one_connecting_times_out()
   assert(conn == nil and why.kind == "timeout", why)
   server:set_timeout(0)
   conn, why = server:accept()
-  assert(conn == nil and why ~= nil and why.kind == "timeout", why)
+  assert(conn == nil and why.kind == "timeout", why)
 end
 
 --- A signal a guard catches ends a wait at once, as it ends

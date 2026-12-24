@@ -57,15 +57,14 @@ local record testing
 
   --- The bytes, then the blocks, live on the core's own C heap: what
   --- its C allocated through core/memory.h and has not yet freed, and
-  --- what zstd and yyjson allocate through it.
+  --- what zstd allocates through it.
   c_heap: function(): integer, integer
 
   --- Arms the fault point `point` (core/fault.h) to fail once, after
   --- letting `skip` calls through it (default 0); with no `point`,
   --- disarms. Either way, returns whether the point armed before was
-  --- left unfired. The points are "json_malloc" for each block
-  --- yyjson allocates (core/json.c; not its reallocations); each makes
-  --- its call report a failure of its library's own shape instead of
+  --- left unfired. Each point makes
+  --- its call report a failure of its own shape instead of
   --- being made. "readdir_d_type" is passed once per entry [`sys.readdir`]
   --- or [`sys.linked_names`] lists, and makes that entry's type unknown,
   --- as a filesystem that does not say leaves it, so the entry is asked

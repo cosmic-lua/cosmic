@@ -116,9 +116,11 @@ local record rules
   --- placeholder, new for each start. The program sends plain HTTP to `http://api.github.com`, through the sandbox's
   --- relay as its proxy variables say; the relay makes the request over TLS to that host's port 443, with the value
   --- in the placeholder's place. It does so only in an `Authorization` or `X-Api-Key` header, whole or after a
-  --- scheme (`Bearer`), or as the user or the password of a `Basic` one. No other host is sent the value: a redirect
-  --- goes back to the program, and the value in a reply is put as the placeholder again (but not in a reply the
-  --- server compressed or encoded). The grant opens `http://` to the host alone: `https://` needs a [`rules.Connect`].
+  --- scheme (`Bearer`), or as the user or the password of a `Basic` one (a password
+  --- beside a user of at most 16 bytes). No other host is sent the value: a redirect
+  --- goes back to the program, and the value in a reply is put as the placeholder again, in base64 too. A
+  --- compressed reply is refused, and the program gets no part of a body (a range), so no download resumes. The
+  --- host is trusted not to show a part of the value, or another form of it. The grant opens `http://` to the host alone: `https://` needs a [`rules.Connect`].
   record Credential
     --- The variable's name.
     credential: string
@@ -181,6 +183,9 @@ local record rules
     --- by a cgroup, which this process must be allowed to make
     --- ([`Child.Options.policy`] says where it is); a start that cannot fails.
     --- While it starts, before the start returns, up to 256 MiB is allowed.
+    --- No sandbox maps the host's reserved huge pages, which a cgroup does
+    --- not count, but for a file of a hugetlbfs mount that a grant reaches,
+    --- or a descriptor of such pages it is handed.
     mut memory_bytes?: integer
     --- The most CPU time the whole sandbox may use, as a percentage of one
     --- processor's (from 1 to 1,000,000): 50 is half of one, 200 is two whole. Past

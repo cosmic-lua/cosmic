@@ -22,10 +22,14 @@
 ---   secret in a reply's headers or body is put as its placeholder, which is as
 ---   long. How a body is cut in pieces depends on no secret: a program can
 ---   have a server send text of its choice, and would learn a secret from a
----   cut at each right guess of its start. The server is asked for no compressed body, which would hide it.
----   No part of a body is asked for, which could cut it in two. A server
----   that encodes what it sends back (base64, JSON escapes) still gives it
----   away. The time a search takes is not hidden.
+---   cut at each right guess of its start.
+--- - The form of a reply is not the program's to choose: a request header
+---   that asks for one is not sent on, and a reply that is compressed, a
+---   part, or in a character set that does not hold ASCII as it is, is
+---   refused. A secret in base64 is found as well.
+--- - A server that itself shows a part of what it was sent, or another form
+---   of it (JSON escapes, hex), gives it away. The time a search takes is
+---   not hidden.
 ---
 ---     local line = Credential.exchange(client, first, {
 ---       host = "api.github.com", held = held, trust = pem, dial = dial,
@@ -63,6 +67,57 @@ end
 
 --- The headers a placeholder is looked for in.
 local CARRIERS <const>: {string} = { "authorization", "x-api-key" }
+
+--- Whether the request header `name` asks for a reply in another form than
+--- the server would give. `Content-Range` says what the request's own body is.
+local function reshapes(name: string): boolean
+  return (name ~= "content-range" and name:find("range", 1, true) ~= nil) or name == "a-im" or name == "accept-charset"
+end
+
+--- How the names begin of the character sets that hold ASCII as it is.
+local PLAIN <const>: {string} = { "utf%-?8$", "us%-ascii$", "ascii$", "iso%-8859", "latin", "windows%-125", "cp125",
+  "koi8", "euc", "gb", "big5", "shift" }
+
+--- Why a reply to `method` of `status` and `headers` is in a form that a secret is not found in, or "".
+local function unread(method: string, status: integer, headers: {string: string}): string
+  if status == 206 or (headers["content-range"] ~= nil and status ~= 416) then
+    return "a part of a reply"
+  end
+  if method == "HEAD" or status == 204 or status == 304 then return "" end
+  local coding = (headers["content-encoding"] or ""):lower()
+  if coding ~= "" and coding ~= "identity" then return "a compressed reply" end
+  for charset in (headers["content-type"] or ""):lower():gmatch("charset%s*=[%s\"']*([^%s\"';]*)") do
+    local plain = charset == ""
+    for _, one in ipairs(PLAIN) do
+      if charset:find("^" .. one) ~= nil then plain = true end
+    end
+    if not plain then return "a reply in the character set " .. charset:gsub("[^%w_-]", "?") end
+  end
+  return ""
+end
+
+--- What `one` is within base64 text, at each of the three places in a group
+--- that it may begin, in both alphabets: the digits that its own bytes alone
+--- make, as many for the placeholder. The digit at each end holds a few bits
+--- of a neighbour too, and is left.
+local function base64_forms(one: Config.Credential): {Config.Credential}
+  local out: mut {Config.Credential} = {}
+  for before = 0, 2 do
+    local from = if before == 0 then 1 else before + 2 end
+    local to = ((before + #one.value) * 8) // 6
+    local function digits(text: string): string
+      return Codec.base64(string.rep("\0", before) .. text):sub(from, to)
+    end
+    local value, placeholder = digits(one.value), digits(one.placeholder)
+    out[#out + 1] = { name = "", host = "", value = value, placeholder = placeholder }
+    local url = value:gsub("[+/]", { ["+"] = "-", ["/"] = "_" })
+    if url ~= value then
+      out[#out + 1] = { name = "", host = "", value = url,
+        placeholder = (placeholder:gsub("[+/]", { ["+"] = "-", ["/"] = "_" })) }
+    end
+  end
+  return out
+end
 
 --- The headers of one connection, not of the message it carries, or that
 --- this module or [`cosmic.http`] writes itself.
@@ -179,10 +234,19 @@ local record Filled
   encoded?: Config.Credential
 end
 
+--- The schemes that a secret is put in after.
+local SCHEMES <const>: {string: boolean} = {
+  ["basic"] = true, ["bearer"] = true, ["token"] = true, ["bot"] = true, ["key"] = true, ["apikey"] = true,
+}
+
+--- The most bytes of the user beside a password that is a secret.
+local USER_MOST <const> = 16
+
 --- `value`, a header's, with the secrets of `held` whose placeholders it
 --- carries as its whole credential; nil where it carries none.
 local function filled(value: string, held: {Config.Credential}): Filled?
-  local scheme, given = value:match("^([^ ]+ +)([^ ]+)$")
+  local scheme, given = value:match("^(%a[%w-]* )([^ ]+)$")
+  if scheme ~= nil and SCHEMES[scheme:lower():sub(1, -2)] ~= true then return nil end
   if scheme == nil or given == nil then scheme, given = "", value end
   for _, one in ipairs(held) do
     if given == one.placeholder then return { value = scheme .. one.value, names = one.name } end
@@ -198,7 +262,7 @@ local function filled(value: string, held: {Config.Credential}): Filled?
     if password == one.placeholder then real_password = one.value end
     if user == one.placeholder or password == one.placeholder then names[#names + 1] = one.name end
   end
-  if #names == 0 then return nil end
+  if #names == 0 or (real_user == user and #user > USER_MOST) then return nil end
   local after = Codec.base64(real_user .. ":" .. real_password)
   return { value = scheme .. after, names = table.concat(names, ", "),
     encoded = { name = "", host = "", placeholder = Codec.base64(user .. ":" .. password), value = after } }
@@ -214,11 +278,15 @@ local function headers_to_send(given: {string: string},
     dropped[name] = true
   end
   for name, value in pairs(given) do
-    if OWN[name] ~= true and dropped[name] ~= true and name ~= "content-length" then
+    if OWN[name] ~= true and dropped[name] ~= true and name ~= "content-length" and not reshapes(name) then
       out[name] = value
     end
   end
   out["accept-encoding"] = "identity"
+  local accept = out["accept"]
+  if accept ~= nil then
+    out["accept"] = accept:gsub("%s*;%s*[cC][hH][aA][rR][sS][eE][tT]%s*=[^;,]*", "")
+  end
   -- An empty value keeps cosmic.http from adding one of its own.
   for _, name in ipairs({ "user-agent", "content-type" }) do
     if out[name] == nil then out[name] = "" end
@@ -237,9 +305,6 @@ local function headers_to_send(given: {string: string},
       end
     end
   end
-  -- A range could cut a secret the server sends back in two, each part
-  -- unlike it. A server may leave a Range unread, so the program gets all.
-  if #names > 0 then out["range"] = nil end
   return out, names, encoded
 end
 
@@ -291,6 +356,12 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
   for _, form in ipairs(encoded) do
     secrets[#secrets + 1] = form
   end
+  for _, one in ipairs(to.held) do
+    -- After the whole header's own form, which these are within.
+    for _, form in ipairs(base64_forms(one)) do
+      secrets[#secrets + 1] = form
+    end
+  end
   local body: (string | Stream.Reader)? = nil
   local body_length: integer? = nil
   if head.length ~= 0 then
@@ -310,9 +381,13 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
   })
   if got == nil then return refused(502, tostring(why)) end
   local reply <close> = got
+  local form = unread(method, reply.status, reply.headers)
+  if form ~= "" then
+    return refused(502, "the server sent " .. form .. ", in which the relay cannot find a secret to hide it")
+  end
   local out: mut {string: string | {string}} = {}
   for name, value in pairs(reply.headers) do
-    if OWN[name] ~= true and not (name == "content-length" and reply.status == 204) then
+    if OWN[name] ~= true and name ~= "accept-ranges" and not (name == "content-length" and reply.status == 204) then
       if name == "set-cookie" then
         -- cosmic.http puts each cookie of a reply on a line of its own.
         local cookies: mut {string} = {}

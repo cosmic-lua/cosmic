@@ -283,21 +283,21 @@ print(r:get())
   assert(done.printed[1] == "3", done.printed[1])
 end
 
---- A word only cosmic reserves names a method that an interface declares, and the call runs.
-local function test_a_method_named_by_a_word_only_cosmic_reserves_meets_the_interface_and_runs()
+--- A word cosmic adds to those of Lua names a method that an interface declares, and the call runs.
+local function test_a_method_named_by_a_word_cosmic_adds_meets_the_interface_and_runs()
   local source = [[
 local interface Pattern
-  match: function(Pattern, string): boolean
+  is: function(Pattern, string): boolean
 end
 local class Prefix is Pattern
   head: string
-  function match(self, text: string): boolean
+  function is(self, text: string): boolean
     return text:sub(1, #self.head) == self.head
   end
 end
 local made: Prefix = { head = "ab" }
 local p: Pattern = made
-print(p:match("abc"), p:match("x"))
+print(p:is("abc"), p:is("x"))
 ]]
   local done = Programs.execute(source, false)
   assert(done.ran and done.fault == nil, tostring(done.fault) .. Programs.codes(done.run) .. first_msg(done.run))

@@ -1,4 +1,4 @@
-/* The C of core/fields.wuffs, which core/fields.c includes: do not edit it;
+/* The C of core/fields.wuffs: do not edit it;
  * [`bin/wuffs-parsers`] writes it again.
  * wuffs-c 0.4.0-alpha.13
  * sha256 aad0ae1c7474f821aa495f0dd61247b5400b5feb007314450c138d879e5386a7 */

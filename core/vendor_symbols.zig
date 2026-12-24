@@ -620,7 +620,6 @@ pub const used = [_][]const u8{
     "wuffs_webp__decoder__initialize",
     "wuffs_xz__decoder__initialize",
     "wuffs_zlib__decoder__initialize",
-    "yyjson_read_opts",
     "yyjson_write_number",
 };
 

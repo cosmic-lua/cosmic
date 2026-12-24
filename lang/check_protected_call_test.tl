@@ -230,6 +230,36 @@ local function test_a_join_keeps_the_tie_only_where_no_path_assigned_a_local()
   refused(TIED .. "local good, v = either(true)\nif coin() then\n  if not good then\n    return\n  end\nend\nprint(v + 1)\n", "operand_type")
 end
 
+local function test_an_assignment_of_all_the_locals_ties_them_again()
+  stands(TIED .. "local good, v = either(true)\nif good then\n  print(v + 1)\nend\ngood, v = either(false)\nif not good then\n  print(v .. \"!\")\nend\n", "2,lost!")
+  refused(TIED .. "local good, v = either(true)\nif not good then\n  return\nend\ngood, v = either(false)\nprint(v + 1)\n", "operand_type")
+  -- A test before the assignment ruled out a list of the first call alone.
+  refused(TIED .. "local good, v = either(true)\nif not good then\n  return\nend\ngood, v = either(false)\nif not good then\n  print(v + 1)\nend\n", "operand_type")
+  -- Either call gives the same lists, so which of them ran does not matter; other lists are another tie.
+  stands(TIED .. "local good, v = either(true)\nif coin() then\n  good, v = either(false)\nend\nif not good then\n  print(v .. \"!\")\nend\n", "lost!")
+  local turned = "local function turned(): (true, string) | (false, integer)\n  return true, \"t\"\nend\n"
+  refused(TIED .. turned .. "local good, v = either(true)\nif coin() then\n  good, v = turned()\nend\nif good then\n  print(v + 1)\nend\n", "operand_type")
+  stands(TIED .. turned .. "local good, v = either(true)\ngood, v = turned()\nif good then\n  print(v .. \"!\")\nend\n", "t!")
+  stands(TIED .. turned .. "local good, v = either(true)\nif not coin() then\n  good, v = turned()\n  return\nend\nif good then\n  print(v + 1)\nend\n", "2")
+  -- One of them assigned after it, the two in another order, and a local a function assigns.
+  refused(TIED .. "local good, v = either(true)\ngood, v = either(true)\nv = w\nif good then\n  print(v + 1)\nend\n", "operand_type")
+  refused(TIED .. "local good, v = either(true)\ngood, v = either(true)\nlocal function poke()\n  v = w\nend\npoke()\nif good then\n  print(v + 1)\nend\n", "operand_type")
+  stands("for i = 1, 2 do\n  local good, v = either(i == 1)\n  for k = 1, 2 do\n    if good then\n      print(v + 1)\n    end\n    good, v = either(k == 1)\n  end\nend\n", "2,2,2")
+end
+
+--- A local keeps the view it is declared with, where the lists hold a `mut` one.
+local function test_an_assignment_gives_a_tied_local_no_mut()
+  local make = "local function make(): (mut {integer}) | (nil, string)\n  return {}\nend\nlocal list: {integer}? = nil\nlocal why: string? = nil\nlist, why = make()\n"
+  refused(make .. "if why == nil then\n  list[1] = 1\nend\n", "view_written")
+  stands(make .. "if why == nil then\n  print(#list)\nend\n", "0")
+end
+
+--- What is wrong in the body of an argument says nothing of what the call answers.
+local function test_an_error_in_a_callback_leaves_the_locals_tied()
+  local run = "local function run(f: function(): string): (integer) | (nil, string)\n  return #f()\nend\n"
+  refused(run .. "local n, why = run(function(): string\n  local x: integer = \"s\"\n  return tostring(x)\nend)\nif n == nil then\n  print(why .. \"!\")\nend\n", "not_assignable")
+end
+
 local function test_a_loop_keeps_the_tie_only_if_its_body_assigns_none_of_the_locals()
   stands(TIED .. "local good, v = either(true)\nfor i = 1, 2 do\n  if good then\n    print(v + i)\n  end\nend\n", "2,3")
   refused(TIED .. "local good, v = either(true)\nfor i = 1, 2 do\n  if good then\n    print(v + i)\n  end\n  v = w\nend\n", "operand_type")

@@ -40,7 +40,7 @@
 --- defeats the types, as it does anywhere; it stops forged and
 --- accidental values, not deliberate ones.
 ---
---- The escapers are for UTF-8 documents.
+--- The escapers are for UTF-8 documents. [`cosmic.html.tree`] reads HTML.
 --- @computes
 
 -- The raw module behind every function here lives under the reserved
