@@ -21,13 +21,13 @@
 -- (internal/build/cache_formats.tl lists the tables the file holds):
 --
 --   * `compiler`: stage two's Lua for the seed's files, keyed by the digests of the seed's Lua, of the files' sources,
---     of the seed list, of the C the compiler reads a text through (`native_files`) and of this file.
+--     of the seed list, of the core that runs it and of this file.
 --   * `reads`: the names of the files the compiler read, or looked for, to make the modules, keyed by the compiler's key.
---     They grow from boot to boot, and are never fewer than what a `modules` row was made from.
---   * `modules`: the Lua of every module loaded until [`internal.build.boot`]'s function returns, keyed by the compiler's key
---     and by the name of each file of `reads` with its digest, or that it is not there: a file that comes to stand
---     ahead of the one read, `a.d.tl` beside `a.tl`, moves the key too. A row is kept only if the tree is, after the run, what
---     it was when the key was made (`manifest`).
+--   * `modules`: the Lua of every module loaded until [`internal.build.boot`]'s function returns, keyed by the compiler's key,
+--     by the name of each file of a `reads` row that names every file the modules were made from, with its digest, or
+--     that it is not there (a file that comes to stand ahead of the one read, `a.d.tl` beside `a.tl`, moves the key too),
+--     and by the headers of core/, which `declare`'s texts are made from. A row is kept only if the tree is, after the
+--     run, what it was when the key was made (`manifest`).
 --
 -- A row also holds the digest of the declarations it was made with, which `declare` has to reproduce before a module is
 -- taken from it. A row's Lua runs, so the file is trusted only as [`Fs.cache_dir`] and [`shared_compiles.open`] trust
@@ -390,11 +390,6 @@ end
 -- The file of this bridge below the root, which the keys digest: it decides what is kept and how the stages run.
 local self_file = 'core/bridge.lua'
 
--- The C that decides what the compiler makes of a text, below the root: the lexer, the scans of a text and the digits of
--- a number, each with the headers its answers rest on.
-local native_files = { 'core/bytes.h', 'core/chars.h', 'core/lexer.c', 'core/lexer.h', 'core/shortest.c',
-  'core/shortest.h', 'core/simd_text.h', 'core/text.c', 'core/text.h' }
-
 -- Where the seed list and the declared differences are, below the root.
 local seed_list_file = 'internal/build/seed.txt'
 local seed_differs_file = 'lang/SEED_DIFFERS'
@@ -499,8 +494,8 @@ local function complain(file, result)
 end
 
 -- The key of the compiler's row and the base of the modules' rows: the digests of the seed's Lua and of the sources of
--- each file of `list` (`seed` and `sources`, by path), each with its path and in the order of the list, of the
--- `native_files` and of this file. The seed's Lua is what
+-- each file of `list` (`seed` and `sources`, by path), each with its path and in the order of the list, of the core that
+-- runs, whose Lua, lexer and text functions the compiler runs on, and of this file. The seed's Lua is what
 -- stage one runs, so the key names the compiler that made the row, not the release it came from. Nil when one cannot
 -- be read or when the cache is off. This file is read a second time here, after core/boot.c loaded it: an edit in the
 -- milliseconds between them would key the rows to a text that is not the one running, which is not worth handing the text on.
@@ -509,15 +504,14 @@ local function make_compiler_key(list, seed, sources, variables)
     return nil
   end
   local bridge = file_digest(root .. '/' .. self_file)
-  if not bridge then return nil end
+  local executable = sys.executable()
+  local core = executable and file_digest(executable)
+  if not bridge or not core then return nil end
   local parts = {}
   for index, relative in ipairs(list) do
     parts[index] = sha256(relative .. '\0' .. seed[relative]) .. sha256(sources[relative])
   end
-  for _, relative in ipairs(native_files) do
-    parts[#parts + 1] = sha256(relative .. '\0' .. (file_digest(root .. '/' .. relative) or ''))
-  end
-  return hex(sha256(format .. '\ncompiler\n' .. table.concat(parts) .. bridge))
+  return hex(sha256(format .. '\ncompiler\n' .. table.concat(parts) .. core .. bridge))
 end
 
 -- Set by `bootstrap` for `searcher_for`, which keys its modules by it.
@@ -754,9 +748,15 @@ local function unpack_names(payload)
 end
 
 -- The key of the modules made from no file but those of `names`, whose digests, or that they are not there, `digests` says.
+-- The headers of core/ are in it so that two trees that `declare` other texts keep a row each.
 local function modules_key(names, digests)
-  local parts = {}
+  local parts, headers = {}, {}
   for index, name in ipairs(names) do parts[index] = string.pack('<s4s4', name, digests[name] or '') end
+  for name in pairs(digests) do
+    if name:find('^core/[^/]+%.h$') then headers[#headers + 1] = name end
+  end
+  table.sort(headers)
+  for _, name in ipairs(headers) do parts[#parts + 1] = string.pack('<s4s4', name, digests[name]) end
   return hex(sha256(format .. '\nmodules\n' .. compiler_key .. table.concat(parts)))
 end
 
@@ -828,6 +828,10 @@ local function searcher_for(stage_two, variables)
           end
         end
         table.sort(all)
+        for _, name in ipairs(all) do
+          -- A file found by a name the walk does not give it (`a//b.tl`) would be keyed as one that is not there.
+          if not digests[name] and sys.stat(root .. '/' .. name) then made = nil; return end
+        end
         if from then
           local loaded = {}
           for _, record in ipairs(made) do loaded[record.name] = true end
