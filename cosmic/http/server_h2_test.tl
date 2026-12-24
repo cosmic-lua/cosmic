@@ -764,6 +764,35 @@ local function test_a_reply_the_client_gives_no_window_is_reset_after_timeout_ns
   assert(#said == 0, table.concat(said, "\n"))
 end
 
+--- The server takes frames of the 64 KiB its SETTINGS name, and none larger.
+local function test_a_frame_of_64_kib_is_taken_and_a_larger_one_ends_the_connection()
+  local most = 64 * 1024
+  local said = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    return { status = 200, body = tostring(#assert(Stream.read_all(req.body))) }
+  end }, function(address: Net.Address)
+    local r = raw(address)
+    local settings = assert(until_frame(r, H2.SETTINGS, 0), "the server's SETTINGS")
+    local named: integer? = nil
+    for at = 1, #settings.payload, 6 do
+      local id, value = string.unpack(">I2I4", settings.payload, at)
+      if id == 0x5 then named = value end
+    end
+    assert(named == most, tostring(named))
+    send(r, H2.HEADERS, H2.END_HEADERS, 1, request_block(r, "/"))
+    -- The connection's window starts at a byte less than such a frame.
+    assert(until_frame(r, H2.WINDOW_UPDATE, 0), "the connection's window grows")
+    send(r, H2.DATA, H2.END_STREAM, 1, ("x"):rep(most))
+    local data = assert(until_frame(r, H2.DATA, 1), "the reply")
+    assert(data.payload == tostring(most), data.payload)
+    send(r, H2.DATA, 0, 3, ("x"):rep(most + 1))
+    local away = assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+    local _, code = string.unpack(">I4I4", away.payload)
+    assert(code == H2.FRAME_SIZE_ERROR, tostring(code))
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
 local function test_a_settings_frame_of_endless_entries_ends_the_connection()
   local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
     return { status = 200 }
@@ -1113,6 +1142,45 @@ local function test_a_full_server_reads_a_new_connections_request_before_it_clos
       local _, _ = quiet.conn:close()
     end))
   assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A body whose read raises.
+local class Breaking is Stream.Reader
+  skip?: function(Breaking, integer): (true) | (nil, Failure)
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    error("the body broke")
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- However a compressed Reader reply ends, it makes room for another of
+--- the 32 the server compresses at once.
+local function test_a_compressed_reply_that_ended_holds_no_room()
+  local text = ("hello, compressible world\n"):rep(100)
+  local said = with_client({ compress = true, handle = function(req: Server.Request): Server.Reply
+    local breaking: Breaking = { skip = nil }
+    local body: Stream.Reader = if req.path == "/broken" then breaking else Stream.from_string(text) end
+    return { status = 200, headers = { ["Content-Type"] = "text/plain" }, body = body }
+  end }, function(client: H2.Client)
+    local function coding(method: string, path: string): string?
+      local response, _ = client:request({ method = method, path = path, authority = "a",
+        headers = { ["Accept-Encoding"] = "gzip" } })
+      if response == nil then return nil end
+      local _held <close> = response
+      if path ~= "/broken" then assert(body_of(response) ~= text) end
+      return response.headers["content-encoding"]
+    end
+    for _ = 1, 33 do
+      local _ = coding("GET", "/broken")
+      assert(coding("HEAD", "/") == "gzip")
+      assert(coding("GET", "/") == "gzip")
+    end
+  end)
+  assert(#said == 33, tostring(#said))
 end
 
 --- `limits.line_bytes` bounds what HTTP/1.1 would write as one line.

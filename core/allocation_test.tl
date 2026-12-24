@@ -62,6 +62,7 @@ local Protobuf = require("cosmic.protobuf")
 -- The raw signing operations on bytes, which the fixtures build keys of.
 local Sign = require("internal.cosmic.sign")
 local Sqlite = require("cosmic.sqlite")
+local scrypt = require("internal.cosmic.scrypt")
 local type raw_sqlite = require("internal.cosmic.sqlite")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
@@ -1135,6 +1136,19 @@ local function test_hash_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "an HMAC hasher is an allocation")
   assert_c_heap(bytes, blocks, "HMAC hashing under refusal")
+end
+
+--- A password's hash holds its memory in a mapping, which no refusal of the heap's leaves behind, and its key derivation
+--- allocates in AWS-LC.
+local function test_scrypt_leaves_nothing_whenever_an_allocation_fails()
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local run <close> = assert(scrypt.start("password", "salt", 4, 1, 1))
+    assert(#assert(run:step()) == 32)
+  end)
+  assert(ended > 0, "a run is an allocation")
+  assert_c_heap(bytes, blocks, "scrypt under refusal")
 end
 
 --- A read of the bytes allocates nothing. A message is one userdata that holds its

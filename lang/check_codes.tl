@@ -38,6 +38,8 @@ local record Codes
     "field_fixed"
     -- an index write that is not an append
     "array_hole"
+    -- a literal position below 1 given to `table.insert`
+    "insert_position"
     -- a number as an index or key
     "float_key"
     -- names and members
@@ -369,6 +371,11 @@ Codes.catalog = {
     fix = "append with `<t>[#<t> + 1] = <v>` or `table.insert`, overwrite an element inside " ..
       "`if <t>[<i>] ~= nil then`, copy with `table.move(<a>, 1, #<a>, 1, <b>)` (or to " ..
       "`#<b> + 1`), remove with `table.remove`, or key a map `{integer: T}` for sparse data",
+  },
+  {
+    code = "insert_position", rule = "index writes append, or overwrite what is there",
+    why = "the first position of an array is 1, and `table.insert` raises for one below it",
+    fix = "write `table.insert(xs, 1, v)` to put the value first",
   },
   shared("float_key"),
   {

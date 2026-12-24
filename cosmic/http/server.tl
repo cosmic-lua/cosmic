@@ -587,6 +587,8 @@ local record Serving
   mut stopping: boolean
   --- The smallest body to compress; nil where replies are not compressed.
   compress_from?: integer
+  --- How many replies with a Reader body are being compressed.
+  mut encoding: integer
   --- Each connection waiting for its next request's first byte, and
   --- since when: stopping closes them at once, and a full server the
   --- one idle longest.
@@ -951,9 +953,37 @@ local function revalidated(accepts: string?, reply: Server.Reply): Server.Reply
     until_gone = reply.until_gone }
 end
 
+--- The most replies with a Reader body compressed at once: each holds
+--- its encoder, which for zstd is about 3 MB, until its client has
+--- taken the whole reply.
+local MOST_ENCODING <const> = 32
+
+--- A Reader body as `encoder` writes it. The first close frees the
+--- encoder and closes the body, and the server closes every reply's
+--- Reader; another, after a close that raised, does nothing.
+local class EncodedReader is Stream.Reader
+  s: Serving
+  encoder: Compress.Stream
+  --- The body through `encoder`.
+  encoded: Stream.Reader
+  mut closed: boolean
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    return self.encoded:read(max_bytes)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    self.s.encoding = self.s.encoding - 1
+    local _freed <close> = self.encoder
+    return self.encoded:close()
+  end
+end
+
 --- `reply` for a request of `accepts` (its Accept-Encoding) compressed
 --- as [`Server.serve`] describes, or as it is where it is not to be.
-local function compressed(min_bytes: integer, accepts: string?, reply: Server.Reply): Server.Reply
+local function compressed(s: Serving, accepts: string?, reply: Server.Reply): Server.Reply
   local status, body = reply.status, reply.body
   if status == 304 then return revalidated(accepts, reply) end
   if status == 206 or status == 204 or body == nil or body == "" then
@@ -972,7 +1002,7 @@ local function compressed(min_bytes: integer, accepts: string?, reply: Server.Re
   else
     size = Fields.length(joined(headers, "content-length")) or reply.length
   end
-  if size ~= nil and size < min_bytes then return reply end
+  if size ~= nil and size < assert(s.compress_from) then return reply end
   local coding = Server.encoding(accepts)
   if coding == nil then
     drop_body(reply)
@@ -983,15 +1013,20 @@ local function compressed(min_bytes: integer, accepts: string?, reply: Server.Re
   local unchanged: Server.Reply = { status = status, headers = varied(headers, false), body = body,
     length = reply.length, close = reply.close, until_gone = reply.until_gone }
   if coding == "identity" then return unchanged end
+  if not body is string and s.encoding >= MOST_ENCODING then return unchanged end
   local encoder = encoder_for(coding)
   if encoder == nil then return unchanged end
   local smaller: string | Stream.Reader
   if body is string then
+    local _freed <close> = encoder
     local out, _ = Stream.run(encoder, body)
     if out == nil or #out >= #body then return unchanged end
     smaller = out
   else
-    smaller = Stream.transform(body, encoder)
+    local reader: EncodedReader = { s = s, encoder = encoder, encoded = Stream.transform(body, encoder),
+      closed = false, skip = nil }
+    s.encoding = s.encoding + 1
+    smaller = reader
   end
   local out_headers = varied(headers, true)
   out_headers["Content-Encoding"] = coding
@@ -1132,7 +1167,7 @@ local function settled(s: Serving, where: string, reply: Server.Reply?, method: 
   -- read is the one waiting.
   local handed = reply.body
   if s.compress_from ~= nil and reply.upgrade == nil then
-    local compressing, result = xpcall(compressed, traced, s.compress_from, accepts, given)
+    local compressing, result = xpcall(compressed, traced, s, accepts, given)
     if not compressing then
       -- The encoder raised: the handler's Reader is still the server's to close.
       drop_body(given)
@@ -1336,6 +1371,17 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   if upgrade ~= nil then return upgraded(s, conn, input, head, request, given, upgrade) end
   local handed = done.handed
   local close = given.close == true or head.close or s.stopping
+  local ended = false
+  -- A task killed while it sends (a slow client when the server stops
+  -- past its grace) runs only its `<close>` locals: the Reader body is
+  -- closed there, so what its close releases (an upload's files) goes.
+  local dropping = NOTHING_TO_DROP
+  if given.body ~= nil and not given.body is string then
+    dropping = Defer.new(function()
+      if not ended then drop_body(given) end
+    end)
+  end
+  local _dropping <close> = dropping
   -- A client still waiting for `100 Continue` sends its body only once
   -- told to, or not at all. A Reader reply may read the request's body
   -- as it goes, so the client is told now; after another, what follows
@@ -1363,7 +1409,7 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   -- for the client to go and closes the Reader then, which ends a read
   -- that waits for events.
   local watcher: Poll.Task? = nil
-  local left, ended = false, false
+  local left = false
   local sends_body = head.method ~= "HEAD" and given.status >= 200 and given.status ~= 204 and given.status ~= 304
   if given.until_gone == true and handed ~= nil and not handed is string and sends_body and Poll.in_task() then
     local reader: Stream.Reader = handed
@@ -1379,16 +1425,6 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
       end
     end)
   end
-  -- A task killed while it sends (a slow client when the server stops
-  -- past its grace) runs only its `<close>` locals: the Reader body is
-  -- closed there, so what its close releases (an upload's files) goes.
-  local dropping = NOTHING_TO_DROP
-  if given.body ~= nil and not given.body is string then
-    dropping = Defer.new(function()
-      if not ended then drop_body(given) end
-    end)
-  end
-  local _dropping <close> = dropping
   local out = done.out
   out.close, out.version = close, head.version
   local sending, sent = xpcall(send_reply, traced, link, out)
@@ -1677,6 +1713,7 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
     body_ns = spec.body_ns or Clock.seconds(30),
     stopping = false,
     compress_from = compress_from,
+    encoding = 0,
     idle = {},
     upgraded = {},
     upgrades = 0,
@@ -1819,7 +1856,8 @@ end
 --- 1.1 (505); a head past `limits.head_bytes`, a line past
 --- `limits.line_bytes` or more than `limits.max_headers` headers (431); a head slower than
 --- `head_ns` (408), or a body slower than `body_ns` or one of its reads
---- slower than `timeout_ns` (408); a body past `limits.body_bytes`, or its route's [`body_limit`] (413, at once where the Content-Length
+--- slower than `timeout_ns` (408; over HTTP/2 a read waits for a whole
+--- frame, of at most 64 KiB); a body past `limits.body_bytes`, or its route's [`body_limit`] (413, at once where the Content-Length
 --- says so, before a client waiting with `Expect: 100-continue` sends
 --- it, and in the words of [`Server.ServeSpec.refuse`] where one is given); any other expectation (417). A client sending that expectation
 --- is sent `100 Continue` when the handler first reads the body.
@@ -1838,7 +1876,10 @@ end
 --- `Content-Encoding`, drops the `Content-Length` (a whole body gets
 --- the compressed size, a Reader goes chunked), makes a strong `ETag`
 --- weak, and adds `Accept-Encoding` to `Vary`, merged into the one the
---- handler wrote; a body that compressed no smaller is sent as it was.
+--- handler wrote; a body that compressed no smaller is sent as it was,
+--- and so is a Reader past the 32 that are compressed at once, HEAD or
+--- GET, even where the client refused identity. One counts until it
+--- ends: a Reader that waits for events is best `no-transform`.
 --- A reply is left alone, and gets no `Vary`, where it has a
 --- `Content-Encoding`, a `Content-Range` or the status 206 (so a range
 --- from [`Server.range`] is of the bytes the handler gave), no body, a

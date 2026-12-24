@@ -208,6 +208,7 @@ print(ok, e.code)]==], gives = "false\t2", refused = "any_use" },
   { lua = [==[for i = 1, 0 do print("never", i) end
 print("end")]==], gives = "end", refused = "loop_never_counts" },
   { lua = [==[print(0x1p4)]==], gives = "16.0", refused = "hex_float" },
+  { lua = [==[print(0xffffffffffffffffff)]==], gives = "-1", refused = "hex_wraps" },
   { lua = [==[local t = { a = 1 }
 print(t.b)]==], gives = "nil", refused = "field_unknown" },
 }

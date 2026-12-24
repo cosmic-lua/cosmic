@@ -1472,6 +1472,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       local from = if written ~= nil and held ~= nil and held.assigned then place_of(ctx, ctx.flow, written) else nil end
       ctx.vars[b.id] = if held ~= nil and held.assigned then TableLiterals.widened(ctx, t, if from ~= nil then from.declared
         else nil end) else t end
+      if written ~= nil then Unfilled.start_nil(ctx, b, written) end
     else
       ctx.vars[b.id] = ctx.invalid
     end
@@ -1783,6 +1784,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   local placed: mut {integer: boolean} = {}
   local function place(i: integer, target: Ast.Exp)
     placed[i] = true
+    -- The first store in a local given `nil` alone gives it a type, so the value is checked with none expected.
+    if Unfilled.waits(ctx, target) ~= nil then return end
     local want, deleting = place_of_target(ctx, s, target, i, removes, runs_code, pending)
     if want ~= nil then
       wants[i] = want
@@ -1913,6 +1916,10 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   for i, target in ipairs(s.targets) do
     local t = value_at(ctx, vals, i)
     local want = wants[i]
+    local waiting = Unfilled.waits(ctx, target)
+    if waiting ~= nil and t ~= nil and not Unfilled.store_first(ctx, waiting, t) then
+      want = ctx.nil_type
+    end
     if t ~= nil and want ~= nil then
       local at = s.values[math.min(i, #s.values)]
       -- Only a literal nil deletes the key of a map; any other value is one of its value type.
@@ -2280,14 +2287,15 @@ local ROUNDS <const> = 6
 --- which goes back to the head, and the state the loop leaves in. The head is where the entry and the back edge meet,
 --- so a place keeps a fact only if the back edge keeps it too, and a local is unset if it may be; the passes that
 --- settle it report nothing (`ctx.quiet`), and one more that reports is made from the head they settle on. A loop whose
---- entry knows nothing has no head to settle.
+--- entry knows nothing has no head to settle, unless a store in it may give a local its type ([`Unfilled.start_nil`]).
 local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.State): Flow.State, Flow.State): Flow.State
   local head = entry
-  if Flow.has_facts(entry) or next(entry.lens) ~= nil or entry.unsets > 0 then
+  if Flow.has_facts(entry) or next(entry.lens) ~= nil or entry.unsets > 0 or ctx.nil_starts_n > 0 then
     local round = 0
     while true do
       round = round + 1
       local back = entry
+      local waiting = Unfilled.waiting(ctx)
       Unfilled.quietly(ctx, function()
         back = walk(head)
       end)
@@ -2295,7 +2303,9 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
       if round > ROUNDS then
         nxt = Flow.forget(nxt)
       end
-      if Flow.same(nxt, head) then
+      -- A local from before the loop that the pass gave a type was nil in the code before the store: one more pass reads it as
+      -- typed. One that the body declares starts again in each pass.
+      if Flow.same(nxt, head) and not Unfilled.filled_since(ctx, waiting) then
         break
       end
       head = nxt
@@ -3196,6 +3206,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     said_operands = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    nil_starts = {}, nil_starts_n = 0,
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

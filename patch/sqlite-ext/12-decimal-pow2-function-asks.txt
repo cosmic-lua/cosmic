@@ -1,0 +1,11 @@
+file: ext/misc/decimal.c
+note: decimal_pow2() lets its products be stopped.
+--- find
+    pA = decimalPow2(N);
+    if( pA ){
+--- replace
+    decimalAsked = context;
+    pA = decimalPow2(N);
+    decimalAsked = 0;
+    if( pA ){
+--- end

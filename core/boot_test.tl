@@ -44,7 +44,7 @@ return {
         end
       ]=],
     }
-    return { module = function(name)
+    return { ahead = function() end, module = function(name)
       if modules[name] then return { file = name:gsub("%.", "/") .. ".tl", code = modules[name] } end
       return nil, ""
     end }

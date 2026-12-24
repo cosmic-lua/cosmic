@@ -1,0 +1,17 @@
+file: sqlite3.c
+note: replace() compares the pattern at each place its first byte is met; it counts each compare.
+--- find
+  loopLimit = nStr - nPattern;
+  cntExpand = 0;
+  for(i=j=0; i<=loopLimit; i++){
+--- replace
+  loopLimit = nStr - nPattern;
+  cntExpand = 0;
+  CosmicLook look = { db, 0, 0 };
+  for(i=j=0; i<=loopLimit; i++){
+    if( zStr[i]==zPattern[0] && cosmicLook(&look, nPattern) ){
+      sqlite3_result_error_code(context, SQLITE_INTERRUPT);
+      sqlite3_free(zOut);
+      return;
+    }
+--- end

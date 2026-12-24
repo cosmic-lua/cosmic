@@ -1,0 +1,8 @@
+file: sqlite3.c
+note: The answer of jsonMergePatch() where the progress handler stopped it.
+--- find
+#define JSON_MERGE_TOODEEP     4     /* Nested too deep */
+--- replace
+#define JSON_MERGE_TOODEEP     4     /* Nested too deep */
+#define JSON_MERGE_STOPPED     5     /* Stopped by the progress handler */
+--- end

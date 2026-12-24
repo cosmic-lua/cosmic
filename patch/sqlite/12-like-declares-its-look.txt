@@ -1,0 +1,9 @@
+file: sqlite3.c
+note: The look of the LIKE or GLOB that runs, for patternCompare(), which sqlite3_strglob() and sqlite3_strlike() call too, with none. The library is built for one thread (SQLITE_THREADSAFE=0), and a pattern compare calls nothing that could start another.
+--- find
+#define SQLITE_NOWILDCARDMATCH   2
+--- replace
+#define SQLITE_NOWILDCARDMATCH   2
+
+static CosmicLook cosmicLikeLook = { 0, 0, 0 };
+--- end

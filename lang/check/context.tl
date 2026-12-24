@@ -324,6 +324,11 @@ local record Ctx
   --- The `==` or `~=` an operand of which is being checked against the other's type: a string literal there that is no
   --- member of an enum makes a test that is always false (or true).
   mut comparing?: Ast.Binary
+  --- The `and` or `or` whose right operand is being checked, so that a test there that the left one decided (`k ~= "a" or k ~=
+  --- "b"`) is told the other operator.
+  mut joining?: Ast.Binary
+  --- What is known before `joining`: the types that its operands may find.
+  mut joining_from?: Flow.State
   --- Set while the arguments of a generic call are checked: a function there is held to the parameters of the type it is
   --- instantiated to, which no declaration spells, so it never drops a trailing parameter.
   mut no_drop: boolean
@@ -487,6 +492,10 @@ local record Ctx
   --- The schemas whose handles' SQL the rest of the module no longer reads: a handle of one was sent SQL that may
   --- make a table or attach a database, or was migrated ([`Calls.sql_arguments`]).
   mut unread_schemas: mut {Decl: boolean}
+  --- The locals given `nil` and no type, by id, until the first store of another value in each gives it one, and how many
+  --- there are ([`Unfilled.start_nil`]).
+  nil_starts: mut {integer: boolean}
+  mut nil_starts_n: integer
   --- The locals made from an empty literal with no type, by id, until the first store in each gives it one ([`lang.check.unfilled`]).
   unfilled: mut {integer: Ast.Table}
   --- The literals of the locals in `unfilled`, by id: they take no type of their own.

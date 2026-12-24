@@ -1,0 +1,9 @@
+file: sqlite3.c
+note: jsonMergePatch() reads the target's labels from the first for each label of the patch, and an edit moves the bytes after it; it counts the whole target for each label.
+--- find
+  while( iPCursor<iPEnd ){  /* Algorithm line 07 */
+--- replace
+  CosmicLook look = { pTarget->db, 0, 0 };
+  while( iPCursor<iPEnd ){  /* Algorithm line 07 */
+    if( cosmicLook(&look, (i64)pTarget->nBlob*16) ) return JSON_MERGE_STOPPED;
+--- end
