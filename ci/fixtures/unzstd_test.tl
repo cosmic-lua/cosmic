@@ -247,6 +247,7 @@ local function test_bad_arguments_are_refused(tmp: string)
       overflow_sum = { "3", "9223372036854775800", "9", length },
       long_number = { "3", at, size, string.rep("9", 40) },
       zero_length = { "3", at, size, "0" },
+      over_the_range = { "3", at, "268435457", length },
       over_the_ceiling = { "3", at, size, "268435457" },
   }) do
     local r = run(tmp, "args-" .. name, good, #raw, words)
@@ -336,6 +337,32 @@ local function test_the_decode_fits_a_small_memory_limit(tmp: string)
       Fixture.required("COSMIC_FIXTURE_TARGET") .. "/cosmic-core")
   local r = shell(tmp, "limited", frame_of(core), #core, 'ulimit -v 24576 && exec "$@"')
   assert(r.ok and r.output == core, "under 24 MiB: " .. r.message)
+end
+
+--- Memory that runs out is told as that (3), at whichever allocation it
+--- does, the decoder's own among them, and never as a damaged frame (1).
+local function test_no_memory_is_no_damaged_frame(tmp: string)
+  if not on_linux() then
+    Test.skip("ulimit -v is not enforced on macOS")
+    return
+  end
+  local core = Fixture.read(Fixture.required("COSMIC_FIXTURE_BUILD") .. "/core/" ..
+      Fixture.required("COSMIC_FIXTURE_TARGET") .. "/cosmic-core")
+  local frame = frame_of(core)
+  local least = (#core + #frame) // 1024
+  local seen: mut {string:boolean} = {}
+  for more = 0, 832, 64 do
+    local limit = tostring(least + more)
+    local r = shell(tmp, "memory-" .. limit, frame, #core, "ulimit -v " .. limit .. ' && exec "$@"')
+    if r.ok then
+      seen["enough"] = true
+    else
+      assert(r.code == 3, "under " .. limit .. " KiB: exit " .. tostring(r.code) .. ": " .. r.message)
+      seen[r.message] = true
+    end
+  end
+  assert(seen["enough"] == true and seen["unzstd: no memory for the output\n"] == true and
+      seen["unzstd: no memory for the decoder\n"] == true, "the limits did not meet each allocation")
 end
 
 --- The ceiling on each stub's size: the figures of the plan, with room

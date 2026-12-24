@@ -18,9 +18,9 @@
 ** the decoder verifies; its window must be within COSMIC_UNZSTD_WINDOW_LOG
 ** (core/unzstd.h). The frame is decoded whole in memory and written only
 ** once it has been verified, so a range that is refused writes nothing. It
-** is bounded in memory: the range must lie within the file, and the output
-** buffer is <length> bytes, which the frame must declare before it is
-** allocated.
+** is bounded in memory: neither the range nor <length> may be over
+** COSMIC_UNZSTD_MAX_LENGTH, and the frame must declare <length> before the
+** output is allocated.
 **
 ** Any failure ends in a one-line message on standard error and a nonzero
 ** status: 1 the range is not the frame the arguments name (including a
@@ -138,7 +138,7 @@ int main (int argc, char **argv) {
   int fd = (int)parse_number(argv[1], 9, "the descriptor");
   if (fd < 3) die(STATUS_USAGE, "the descriptor", "is not 3 to 9");
   uint64_t offset = parse_number(argv[2], (uint64_t)INT64_MAX, "the offset");
-  uint64_t stored = parse_number(argv[3], (uint64_t)INT64_MAX, "the stored length");
+  uint64_t stored = parse_number(argv[3], COSMIC_UNZSTD_MAX_LENGTH, "the stored length");
   uint64_t length = parse_number(argv[4], (uint64_t)INT64_MAX, "the length");
   if (stored > (uint64_t)INT64_MAX - offset) die(STATUS_USAGE, "the stored range", "is out of range");
   if (length == 0 || length > COSMIC_UNZSTD_MAX_LENGTH) die(STATUS_USAGE, "the length", "is out of range");
@@ -155,6 +155,8 @@ int main (int argc, char **argv) {
   unsigned char *out = malloc((size_t)length);
   if (out == NULL) die(STATUS_IO, "no memory for the output", NULL);
   size_t got = ZSTD_decompress(out, (size_t)length, frame, (size_t)stored);
+  if (ZSTD_getErrorCode(got) == ZSTD_error_memory_allocation)
+    die(STATUS_IO, "no memory for the decoder", NULL);
   if (ZSTD_isError(got)) die(STATUS_DATA, "corrupt frame", ZSTD_getErrorName(got));
   if (got != length) die(STATUS_DATA, "the frame decodes to less than the length", NULL);
   write_all(out, (size_t)length);
