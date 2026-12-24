@@ -3,6 +3,7 @@
 local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
 local Bench = require("cosmic.bench")
+local Compaction = require("cosmic.agent.compaction")
 local Failure = require("cosmic.failure")
 local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -295,10 +296,10 @@ local function test_the_mark_is_on_the_last_words_the_model_did_not_write()
   -- An empty result is passed over.
   marks('[{"role":"user","content":"asked"},{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"run",' ..
       '"input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":""}]}]', "asked")
-  -- From a summary on, where nothing came since.
-  local summed = sent('[{"role":"user","content":"old"},{"role":"assistant","content":[{"type":"compaction",' ..
+  -- A summary is the user's words, where nothing came since.
+  local summed = sent('[{"role":"assistant","content":[{"type":"compaction",' ..
       '"content":"SUM"},{"type":"text","text":"ok"}]}]')
-  assert(has(summed, 'SUM","type":"text"}]') and not has(summed, '"old"'), summed)
+  assert(has(summed, 'SUM","type":"text"}]'), summed)
 end
 
 local function equal(got: string, want: string)
@@ -484,7 +485,7 @@ local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
   assert(not has(table.concat(shown, "|"), "the summary"), table.concat(shown, "|"))
   -- The summary goes in place of what it covers, the new prompt whole after it, and is kept before the reply.
   local after = messages_sent(sent, 3)
-  local headed = '{"content":"' .. OpenRouter.SUMMED_UP:gsub("\n", "\\n") ..
+  local headed = '{"content":"' .. Compaction.SUMMED_UP:gsub("\n", "\\n") ..
     'the summary","role":"user"},{"content":"second question","role":"user"}'
   assert(has(after, '"role":"system"},' .. headed .. "]"), after)
   local answer = assert(Json.encode(s.messages[4]!))
@@ -505,13 +506,12 @@ local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
   local k = agent_fixture.kept({ agent_fixture.text_reply("ok") }, s.messages)
   assert(k.session:prompt("fifth question"))
   local direct = agent_fixture.said(k.api, 1)
-  assert(has(direct, '[{"content":[{"content":"the summary","type":"compaction"}],"role":"assistant"},' ..
-      '{"content":"second question","role":"user"},') and not has(direct, "carried"), direct)
+  assert(has(direct, "[" .. headed .. ",") and not has(direct, "carried"), direct)
 end
 
 local function test_a_model_of_a_small_context_is_summed_up_before_it_overflows()
-  assert(OpenRouter.compact_at(64000) == 38400 and OpenRouter.compact_at(nil) == OpenRouter.COMPACT_AT)
-  assert(OpenRouter.compact_at(1000000) == 150000)
+  assert(Compaction.at(OpenRouter.COMPACT_AT, 64000) == 38400 and Compaction.at(OpenRouter.COMPACT_AT) == OpenRouter.COMPACT_AT)
+  assert(Compaction.at(OpenRouter.COMPACT_AT, 1000000) == 150000)
   local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900),
     streamed_text("second answer", 400), streamed_text("third answer", 500) }, 64000)
   assert(s:prompt("first question"))
@@ -1053,9 +1053,9 @@ local function test_a_conversation_is_summed_up_before_its_model_costs_more()
   assert(step_of({ 100000 }) == 100000 and step_of({ 272000, 128000 }) == 128000 and step_of(none) == nil)
   -- One too low to be worth a summary is passed over.
   assert(step_of({ 32000, 256000 }) == 256000 and step_of({ 32000 }) == nil)
-  assert(OpenRouter.compact_at(1000000, 100000) == 90000 and OpenRouter.compact_at(1000000, 272000) == 150000)
-  assert(OpenRouter.compact_at(1000000) == 150000 and OpenRouter.compact_at(nil, 100000) == 90000)
-  assert(OpenRouter.compact_at(100000, 100000) == 60000)
+  assert(Compaction.at(OpenRouter.COMPACT_AT, 1000000, 100000) == 90000 and Compaction.at(OpenRouter.COMPACT_AT, 1000000, 272000) == 150000)
+  assert(Compaction.at(OpenRouter.COMPACT_AT, 1000000) == 150000 and Compaction.at(OpenRouter.COMPACT_AT, nil, 100000) == 90000)
+  assert(Compaction.at(OpenRouter.COMPACT_AT, 100000, 100000) == 60000)
 
   -- 92000 tokens read, of a model that takes 1M: summed up where the prices rise at 100000, and not otherwise.
   local function requests(steps: {integer}, replies: {string}): {string}
@@ -1103,14 +1103,13 @@ end
 
 local function test_a_summed_up_reply_keeps_its_calls_with_their_results()
   local messages = assert(Json.decode_array('[' ..
-      '{"role":"user","content":[{"type":"text","text":"old question"}]},' ..
-      '{"role":"assistant","content":[{"type":"compaction","content":null},{"type":"text","text":"old"}]},' ..
-      '{"role":"assistant","content":[{"type":"compaction","content":"what came before"},' ..
+      '{"role":"assistant","content":[{"type":"compaction","content":"what came before","signature":"s"}]},' ..
+      '{"role":"assistant","content":[{"type":"compaction","content":null},' ..
       '{"type":"tool_use","id":"c1","name":"run","input":{}}]},' ..
       '{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"done"}]}]'))
   local text = assert(Json.encode(OpenRouter.provider.body({ model = "x/y", effort = "low", system = "",
     where = "", tools = Json.array({}), messages = messages, max_tokens = 5, stream = true })["messages"]!))
-  assert(text == '[{"content":"' .. OpenRouter.SUMMED_UP:gsub("\n", "\\n") .. 'what came before","role":"user"},' ..
+  assert(text == '[{"content":"' .. Compaction.SUMMED_UP:gsub("\n", "\\n") .. 'what came before","role":"user"},' ..
       '{"content":null,"role":"assistant","tool_calls":[{"function":{"arguments":"{}","name":"run"},"id":"c1",' ..
       '"type":"function"}]},{"content":"done","role":"tool","tool_call_id":"c1"}]', text)
 end
@@ -1119,7 +1118,7 @@ local function test_a_summary_names_the_tools_and_calls_none()
   local tools = assert(Json.decode_array('[{"name":"run","description":"d","input_schema":{"type":"object"}}]'))
   local input: Provider.Input = { model = "x/y", effort = "low", system = "sys", where = "", tools = Json.array(tools),
     messages = assert(Json.decode_array('[{"role":"user","content":"hi"}]')), max_tokens = 8000, stream = true }
-  local summary = assert(OpenRouter.provider.summary)
+  local summary = OpenRouter.provider.summary
   local text = assert(Json.encode(summary(input)))
   assert(has(text, '"tool_choice":"none"') and has(text, '"name":"run"') and has(text, "replaced by your summary"), text)
 end
@@ -1131,14 +1130,14 @@ local function test_a_request_for_a_summary_reads_the_conversation_from_the_cach
         '"content":[{"type":"tool_use","id":"c1","name":"run","input":{}}]},{"role":"user","content":[' ..
         '{"type":"tool_result","tool_use_id":"c1","content":"done"}]}]')), max_tokens = 9, stream = true,
     session = "s" }
-  local reply, summary = OpenRouter.provider.body(input), assert(OpenRouter.provider.summary)(input)
+  local reply, summary = OpenRouter.provider.body(input), OpenRouter.provider.summary(input)
   -- The cache holds what the last request sent up to its mark: the request for a summary is that request, then the ask.
   local sent, asked = assert(Json.array_of(reply["messages"])), assert(Json.array_of(summary["messages"]))
   assert(#asked == #sent + 1 and has(assert(Json.encode(sent[#sent]!)), '"cache_control"'))
   for i, m in ipairs(sent) do
     assert(assert(Json.encode(asked[i]!)) == assert(Json.encode(m)), "message " .. tostring(i))
   end
-  assert(assert(Json.encode(asked[#asked]!)) == assert(Json.encode({ role = "user", content = OpenRouter.SUMMARY_ASK })))
+  assert(assert(Json.encode(asked[#asked]!)) == assert(Json.encode({ role = "user", content = Compaction.ASK })))
   for k, v in pairs(reply) do
     if k ~= "messages" then
       assert(assert(Json.encode(summary[k]!)) == assert(Json.encode(v)), k)
@@ -1150,7 +1149,7 @@ local function test_a_request_for_a_summary_reads_the_conversation_from_the_cach
   for model, effort in pairs({ ["claude-haiku-4.5"] = "low", ["claude-sonnet-4.5"] = "low", ["claude-opus-4.1"] = "low",
       ["claude-opus-4"] = "low", ["claude-3.5-haiku"] = "low", ["claude-opus-4.5"] = "medium",
       ["claude-sonnet-4.6"] = "medium", ["claude-haiku-5.5:nitro"] = "medium" }) do
-    local body = assert(OpenRouter.provider.summary)({ ...input, model = "anthropic/" .. model })
+    local body = OpenRouter.provider.summary({ ...input, model = "anthropic/" .. model })
     local _, marks = assert(Json.encode(body)):gsub('"cache_control"', "")
     assert(assert(Json.encode(body["reasoning"]!)) == '{"effort":"' .. effort .. '"}', model)
     assert(marks == (if effort == "low" then 1 else 2 end), model .. " " .. tostring(marks))

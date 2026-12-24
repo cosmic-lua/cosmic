@@ -122,12 +122,7 @@ function agent_fixture.streamed(reply: string): Stream.Reader
       local json = if raw is string then raw else assert(Json.encode(if input == nil then NONE else input end)) end
       deltas[#deltas + 1] = { type = "input_json_delta", partial_json = json:sub(1, 3) }
       deltas[#deltas + 1] = { type = "input_json_delta", partial_json = json:sub(4) }
-    elseif kind == "compaction" then
-      first["content"] = Json.null
-      local summary = block["content"]
-      if summary is string then
-        deltas[#deltas + 1] = { type = "compaction_delta", content = summary }
-      end
+    -- A summary comes whole, with no pieces.
     elseif kind == "thinking" then
       first["thinking"], first["signature"] = "", ""
       local thought, signature = block["thinking"], block["signature"]

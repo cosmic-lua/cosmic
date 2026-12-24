@@ -45,19 +45,17 @@
 ---                   diagnostics name it: system_changed and the like)
 ---                   and how many tokens; where the API refuses the
 ---                   reply named, the request goes again naming none.
----                   On a request that compacted, the token counts are
----                   its final message's alone, cost the compaction's
----                   too (usage.iterations in reply); seq is the message
----                   its reply added; summary: 1 for a request that asked
----                   the model to sum up the conversation, which is no
----                   turn of it (seq is then the reply to come)
+---                   seq is the message its reply added; summary: 1
+---                   for a request that asked the model to sum up the
+---                   conversation, which is no turn of it (seq is then
+---                   the reply to come)
 ---     systems       each system prompt sent, once (requests.system)
 ---     shapes        each body sent less messages and system, once
 ---                   (requests.shape): a request's whole body is its
 ---                   shape, its system prompt, messages 1 to seq-1 and
 ---                   diagnostics naming the id of the reply before
----                   (null for none). Where cosmic asked the model
----                   for a summary, a message holds it as a compaction
+---                   (null for none). Where the model summed the
+---                   conversation up, a message holds that as a compaction
 ---                   block, and `carried`: from then on a request sends
 ---                   the summary, the `carried` messages before that one,
 ---                   and what follows, and the request for a summary what
@@ -241,7 +239,7 @@ local record Sessions
     mut cost?: number
     --- The whole body of the reply.
     mut reply?: string
-    --- True where it asked the model to sum up the conversation, for a provider whose server compacts none: no turn
+    --- True where it asked the model to sum up the conversation ([`Provider.summary`]): no turn
     --- of the conversation, though it costs as one.
     mut summary?: boolean
   end
@@ -317,10 +315,10 @@ CREATE TABLE shapes (id INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE, body T
 
 --- The id of the last reply kept for session `id`, which the next
 --- request names for its cache diagnosis; nil where there is none. A
---- warm request's (max_tokens 0) is not one: the next names the reply before it.
+--- warm request's (max_tokens 0) is not one, nor is a summary: the next names the reply before it.
 function Sessions.last_reply(db: Sqlite.Handle, id: integer): string?
   local rows, _ = db:rows([[SELECT reply ->> '$.id' AS reply_id FROM requests
-    WHERE session = ?1 AND status = 200 AND max_tokens > 0 AND json_valid(reply) ORDER BY id DESC LIMIT 1]], { { integer = id } })
+    WHERE session = ?1 AND status = 200 AND max_tokens > 0 AND summary = 0 AND json_valid(reply) ORDER BY id DESC LIMIT 1]], { { integer = id } })
   local row = (rows or {})[1]
   if row == nil or row:null(1) then return nil end
   return row:text(1)
