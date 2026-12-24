@@ -356,8 +356,9 @@ local function tail_problem(ctx: Ctx, f: Fn, off: integer, n: integer, tail: Typ
   return nil, nil, false
 end
 
---- Reports a call with the wrong number of arguments.
-local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off: integer, n: integer, why: string)
+--- Reports a call with the wrong number of arguments. `declared` is the generic function that `f` is an instance of, if any: a
+--- type parameter that a missing argument would have given is shown as declared.
+local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off: integer, n: integer, why: string, declared?: Fn)
   local np = #f.params - off
   local fixed = Naming.fixed(ctx, ctx.callee_module)
   local required = 0
@@ -387,9 +388,20 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
         show(ctx, ctx.store:non_nil(missing.type)) .. "`), not after its type (`: " .. show(ctx, missing.type) ..
         "`), which takes nil but must be passed"
     end
+    local wanted = if missing ~= nil then tq(ctx, missing.type) else "" end
+    local original = if declared ~= nil then declared.params[n + off + 1] else nil end
+    if declared ~= nil and original ~= nil and missing ~= nil and names_invalid(missing.type) then
+      local shown = Calls.shown(ctx, declared, original.type)
+      local tparam = if original.type.tag == "var" then declared.tparams[original.type.index + 1] else nil end
+      local bounds: {Type} = if tparam ~= nil then tparam.bounds or {} else {} end
+      for i, bound in ipairs(bounds) do
+        shown = shown .. (if i == 1 then " is " else " & " end) .. show(ctx, bound)
+      end
+      wanted = quoted(shown)
+    end
     report(ctx, "arity", node, callee .. " takes " .. (if required < np then tostring(required) .. " to " .. plural(np, "argument") else
       plural(required, "argument") end) .. ", but " .. tostring(n) .. " " .. (if n == 1 then "is" else "are" end) .. " given",
-      "pass the missing argument " .. tostring((n + 1)) .. (if missing ~= nil then ", " .. tq(ctx, missing.type) else "" end) ..
+      "pass the missing argument " .. tostring((n + 1)) .. (if wanted ~= "" then ", " .. wanted else "" end) ..
         (if fixed then "" else ", or " .. declare end), { Types.display(f, ctx.binders, ctx.fn_names) })
   end
 end
@@ -726,7 +738,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
       if not reported and why == "too many" then
         reported = true
         ctx.spill = Calls.spill_note(ctx, args, n, n, true)
-        arity_error(ctx, node, quoted(callee), f, off, n, why)
+        arity_error(ctx, node, quoted(callee), f, off, n, why, declared)
         ctx.spill = nil
       end
     else
@@ -741,7 +753,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
     end
   end
   if why == "too few" or (why == "too many" and not reported) then
-    arity_error(ctx, node, quoted(callee), f, off, n, why)
+    arity_error(ctx, node, quoted(callee), f, off, n, why, declared)
   end
   Calls.note_plain(ctx, node, recv, vals.types, vals.tail, vals.lists)
   local opened = if (node.kind == "Call") then Calls.opened_handle(ctx, node, f.rets) else nil end
@@ -1140,6 +1152,10 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       report(ctx, "infer_conflict", (if second_at ~= nil then args[second_at] else nil end) or node, msg, fix,
         { show(ctx, k.first), show(ctx, k.second) })
     end
+  end
+  -- A parameter that an argument left out would give is not a second mistake: the arity is reported.
+  if loud and arity_problem(c, off, prep.count, prep.tail ~= nil or prep.lists ~= nil) == "too few" then
+    unbound = {}
   end
   for _, i in ipairs(unbound) do
     local letter = quoted(Calls.parameter_name(ctx, c, i))

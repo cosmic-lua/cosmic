@@ -4097,3 +4097,65 @@ end
 local function test_a_literal_of_nil_alone_has_no_type()
   expect_codes("local a = { nil } -- checked: array_of_optional\nfor _, x in ipairs(a) do\n  print(x)\nend\n", "array_of_optional")
 end
+
+local function test_a_function_that_ends_after_an_if_is_told_the_member_no_branch_takes()
+  local tags = "local record A\n  kind: \"a\"\nend\nlocal record B\n  kind: \"b\"\nend\nlocal record C\n  kind: \"c\"\nend\n"
+  local e = first_error(tags .. "local function f(v: A | B | C): integer\n  if v.kind == \"a\" then\n    return 1\n  elseif v.kind == \"b\" then\n" ..
+      "    return 2\n  end\nend\n", "missing_return")
+  assert(has(e.msg, "with no `return`: there `v` may be `C`") and has(e.fix, "return where `v` is `C`, or end every path"), e.msg .. e.fix)
+  local text = first_error("local function f(v: \"x\" | \"y\" | \"z\"): integer\n  if v == \"x\" then\n    return 1\n  end\nend\n", "missing_return")
+  assert(has(text.msg, "there `v` may be `\"y\" | \"z\"`"), text.msg)
+  -- Nothing is left out where the branch does not return, nor where the condition says nothing of a value.
+  local plain = first_error("local function f(v: \"x\" | \"y\"): integer\n  if v == \"x\" then\n    print(v)\n  end\nend\n", "missing_return")
+  assert(not has(plain.msg, "there `"), plain.msg)
+  local number = first_error("local function f(n: integer): integer\n  if n > 1 then\n    return 1\n  end\nend\n", "missing_return")
+  assert(not has(number.msg, "there `"), number.msg)
+  -- A branch that takes a member and does not return leaves it.
+  local taken = first_error("local function f(v: \"x\" | \"y\" | \"z\"): integer\n  if v == \"x\" then\n    print(v)\n  elseif v == \"y\" then\n" ..
+      "    return 1\n  end\nend\n", "missing_return")
+  assert(has(taken.msg, "there `v` may be `\"x\" | \"z\"`"), taken.msg)
+end
+
+local function test_a_field_that_no_name_is_near_is_told_with_the_fields_there_are()
+  local opts = "local record Limits\n  timeout_ms?: integer\n  retries?: integer\nend\nlocal function take(o: Limits) print(o.retries) end\n"
+  local e = first_error(opts .. "take({ timeout = 3 })\n", "literal_unknown")
+  assert(has(e.fix, "`Limits` has `timeout_ms: integer?`; its other members: retries; write one of them, or declare `timeout` in `Limits`"), e.fix)
+  local near = first_error(opts .. "take({ retrys = 3 })\n", "literal_unknown")
+  assert(near.fix == "write `retries`, or declare `retrys` in `Limits`", near.fix)
+  -- Only a field that the literal may still give is told, and a method is none.
+  local given = first_error(opts .. "take({ retries = 1, zzzzzz = 3 })\n", "literal_unknown")
+  assert(given.fix == "`Limits` has: timeout_ms; write one of them, or declare `zzzzzz` in `Limits`", given.fix)
+  local all = first_error(opts .. "take({ retries = 1, timeout_ms = 2, zzzzzz = 3 })\n", "literal_unknown")
+  assert(all.fix == "declare `zzzzzz` in `Limits`", all.fix)
+  local method = first_error("local class K\n  gamma: integer\n  function run(self): integer return self.gamma end\nend\n" ..
+      "local k: K = { gamma = 1, run = function(self: K): integer return self.gamma end }\nprint(k)\n", "literal_unknown")
+  assert(method.fix == "declare `run` in `K`", method.fix)
+end
+
+local function test_two_tests_of_a_place_that_one_operator_decides_are_told_the_other_operator()
+  local head = "local function f(k: string, b: boolean, j: string): boolean\n  return "
+  local tail = "\nend\nprint(f(\"a\", true, \"b\"))\n"
+  local e = first_error(head .. "k ~= \"a\" or k ~= \"b\"" .. tail, "enum_member")
+  assert(e.fix == "write `and` in place of this `or`: `k` is never both texts, so one of the two tests is always true", e.fix)
+  local both = first_error(head .. "k == \"a\" and \"b\" == k" .. tail, "enum_member")
+  assert(both.fix == "write `or` in place of this `and`: `k` is one text, so the two tests are never both true", both.fix)
+  local long = first_error(head .. "b or k ~= \"a\" or k ~= \"b\"" .. tail, "enum_member")
+  assert(has(long.fix, "write `and` in place"), long.fix)
+  -- Where the place is of a type that lacks the text, the operator is not at fault.
+  local other = first_error("local function f(k: \"a\" | \"b\", b: boolean): boolean\n  return b or k ~= \"c\"\nend\nprint(f(\"a\", true))\n", "enum_member")
+  assert(has(other.fix, "write `\"a\"` or `\"b\"`"), other.fix)
+  local never = first_error("local function f(k: \"a\" | \"b\"): boolean\n  return k ~= \"a\" or k ~= \"c\"\nend\nprint(f(\"a\"))\n", "enum_member")
+  assert(not has(never.fix, "in place"), never.fix)
+  local gone = first_error("local function f(k: \"a\" | \"b\" | \"c\"): boolean\n  if k == \"c\" then return true end\n" ..
+      "  return k ~= \"a\" or k ~= \"c\"\nend\nprint(f(\"a\"))\n", "enum_member")
+  assert(not has(gone.fix, "in place"), gone.fix)
+end
+
+local function test_a_generic_call_that_lacks_an_argument_is_one_error_that_names_the_type_parameter()
+  local twice = "local function twice<T is Numeric>(x: T): T\n  return x + x\nend\nprint(twice())\n"
+  Programs.refused(twice, "arity")
+  local e = first_error(twice, "arity")
+  assert(has(e.fix, "pass the missing argument 1, `T is Numeric`"), e.fix)
+  local second = first_error("local function pair<T>(n: integer, xs: {T}): T?\n  return xs[n]\nend\nlocal v = pair(1)\nprint(v)\n", "arity")
+  assert(has(second.fix, "pass the missing argument 2, `{T}`"), second.fix)
+end
