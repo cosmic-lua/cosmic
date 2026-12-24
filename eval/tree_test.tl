@@ -24,7 +24,7 @@ end
 
 local function test_the_command_line_names_arms_and_what_each_has()
   local o = options({ "--arm", "old=main~3", "--arm", "new=HEAD", "--out", "/o", "--model", "haiku", "--effort", "new=high",
-    "--tasks", "tree-cert-mode,tree-long-length", "--round-usd", "5" })
+    "--tasks", "tree-cert-mode,tree-ignore-stars", "--round-usd", "5" })
   assert(#o.arms == 2 and #o.tasks == 2 and o.reps == 3 and o.run_usd == 1 and o.round_usd == 5)
   assert(o.arms[1]!.commit == "main~3" and o.arms[1]!.model == "haiku" and o.arms[1]!.effort == nil)
   assert(o.arms[2]!.effort == "high" and not o.openrouter)
@@ -77,7 +77,7 @@ local function test_the_agent_is_held_to_the_runs_budget()
 end
 
 local function test_every_arm_of_a_task_runs_before_the_next_task()
-  local o = options({ "--arm", "a=x", "--arm", "b=y", "--reps", "2", "--tasks", "tree-cert-mode,tree-long-length",
+  local o = options({ "--arm", "a=x", "--arm", "b=y", "--reps", "2", "--tasks", "tree-cert-mode,tree-ignore-stars",
     "--out", "/o", "--prepare" })
   o = { ...o, reps = 3 }
   local order: mut {string} = {}
@@ -149,7 +149,7 @@ local function lay(dir: string, commits: {string}, tasks: {string})
 end
 
 local function test_a_task_whose_grader_is_not_proved_leaves_every_arm(dir: string)
-  local tasks <const>: {string} = { "tree-cert-mode", "tree-long-length" }
+  local tasks <const>: {string} = { "tree-cert-mode", "tree-ignore-stars" }
   lay(dir, { "x", "y" }, tasks)
   -- On y the tests of tree-cert-mode pass without the change. A run's grade passes where nothing is put back.
   local proving = 0

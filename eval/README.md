@@ -610,7 +610,7 @@ what of its cost its subagents spent. Its "refused" are tool calls that failed, 
 having spent `--run-usd` with either agent, as nobody says what the request that was cut off cost. `--provider openrouter` sends either agent to OpenRouter.
 
 On GitHub, agent-eval.yml runs such a round for `cosmic agent` with Haiku on two commits of main (`old`, `new`), in 4 jobs of
-two tasks. Both must hold #6287: an older agent counted a long prompt at a fifth of its price, and passed its limit. A run lasts longer than the access token of a job, so [`eval/signer.tl`] stands between the agents and the API, and signs
+two tasks. With `runner` claude, Claude Code works in `new`, which may be the same commit. Both must hold #6287: an older agent counted a long prompt at a fifth of its price, and passed its limit. A run lasts longer than the access token of a job, so [`eval/signer.tl`] stands between the agents and the API, and signs
 each request in with the token of that moment. The log of each job holds its runs.db.
 
 [`eval/claude.tl`]: claude.tl

@@ -1,0 +1,131 @@
+diff --git a/cosmic/git.tl b/cosmic/git.tl
+index 9a9f812a..a3ca9e3d 100644
+--- a/cosmic/git.tl
++++ b/cosmic/git.tl
+@@ -348,7 +348,9 @@ local record Git
+     --- deleted file with no lines has no hunks, a link is the text of its target,
+     --- a submodule is a `Subproject commit` line, and a binary file is
+     --- `Binary files a/p and b/p differ`. A type change is a deletion and then an
+-    --- addition. Untracked files are not in it.
++    --- addition. A name with a control byte, a quote, a backslash or
++    --- (`core.quotePath`, true by default) a byte past ASCII is in double
++    --- quotes, escaped as in C. Untracked files are not in it.
+     diff: function(Repo, paths?: {string}): (string) | (nil, Failure)
+     --- Stages files as `git add` does: each path, from the top of the
+     --- worktree, is a file or a symbolic link to record, or a path no
+@@ -1422,6 +1424,28 @@ local function attr_values(files: {AttrFile}, path: string, fold: boolean,
+   return found
+ end
+ 
++------------------------------------------------------------------
++-- quoted paths
++------------------------------------------------------------------
++
++--- The letter git writes after a backslash for a byte, where it has one.
++local QUOTED_BYTES <const>: {integer:string} = {
++  [0x07] = "a", [0x08] = "b", [0x09] = "t", [0x0A] = "n", [0x0B] = "v", [0x0C] = "f", [0x0D] = "r", [0x22] = '"',
++  [0x5C] = "\\",
++}
++
++--- `name` as git writes one in a diff: as it is, or in double quotes, its
++--- unusual bytes escaped as in C, where it holds a control byte, a quote,
++--- a backslash or, with `high` (core.quotePath), a byte past ASCII.
++local function quoted_name(name: string, high: boolean): string
++  local unusual = if high then '[%c"\\\x80-\xFF]' else '[%c"\\]' end
++  if name:find(unusual) == nil then return name end
++  return '"' .. name:gsub(unusual, function(c: string): string
++    local byte = c:byte()!
++    return "\\" .. (QUOTED_BYTES[byte] or string.format("%03o", byte))
++  end) .. '"'
++end
++
+ ------------------------------------------------------------------
+ -- byte helpers
+ ------------------------------------------------------------------
+@@ -4238,10 +4262,12 @@ local class Repository is Git.Repo
+       if seen == nil then return nil, trouble end
+       return seen
+     end
++    local high = config_bool(self.config, "core.quotepath", true)
+     local out: mut {string} = {}
+     -- One diff of `path` from `old` to `new` (either may be nil: absent).
+     local function one(path: string, old: Recorded?, old_text: string?, new: Recorded?, new_text: string?)
+-      local head_lines: mut {string} = { "diff --git a/" .. path .. " b/" .. path }
++      local a_name, b_name = quoted_name("a/" .. path, high), quoted_name("b/" .. path, high)
++      local head_lines: mut {string} = { "diff --git " .. a_name .. " " .. b_name }
+       if old == nil and new ~= nil then
+         head_lines[#head_lines + 1] = string.format("new file mode %o", new.mode)
+       elseif new == nil and old ~= nil then
+@@ -4261,17 +4287,19 @@ local class Repository is Git.Repo
+       local before = old_text or ""
+       local after = new_text or ""
+       if not same_oid and (before:find("\0", 1, true) ~= nil or after:find("\0", 1, true) ~= nil) then
+-        head_lines[#head_lines + 1] = "Binary files " .. (if old == nil then "/dev/null" else "a/" .. path end) ..
+-          " and " .. (if new == nil then "/dev/null" else "b/" .. path end) .. " differ"
++        head_lines[#head_lines + 1] = "Binary files " .. (if old == nil then "/dev/null" else a_name end) ..
++          " and " .. (if new == nil then "/dev/null" else b_name end) .. " differ"
+         local text = table.concat(head_lines, "\n") .. "\n"
+         out[#out + 1] = text
+         return
+       end
+       local hunks: {Diff.Hunk} = {}
+       if not same_oid then hunks = Diff.lines(before, after) end
++      -- git ends a name that holds a space with a tab, so that a reader sees where it stops.
++      local tab = if path:find(" ", 1, true) ~= nil then "\t" else "" end
+       local names: Diff.Names = {
+-        old_name = if old == nil then "/dev/null" else "a/" .. path end,
+-        new_name = if new == nil then "/dev/null" else "b/" .. path end,
++        old_name = if old == nil then "/dev/null" else a_name .. tab end,
++        new_name = if new == nil then "/dev/null" else b_name .. tab end,
+       }
+       local text = table.concat(head_lines, "\n") .. "\n" .. Diff.unified(hunks, names)
+       out[#out + 1] = text
+diff --git a/cosmic/git_test.tl b/cosmic/git_test.tl
+index cc246c25..be94520f 100644
+--- a/cosmic/git_test.tl
++++ b/cosmic/git_test.tl
+@@ -667,6 +667,44 @@ local function test_diff_is_what_git_writes(tmp: string)
+   assert(assert(repo:diff({ "./" })) == got)
+ end
+ 
++--- Names git writes in quotes, as `git diff HEAD` of git 2.43 wrote them: no name forges a line of the diff.
++local function test_diff_quotes_names_as_git_does(tmp: string)
++  local root = scratch(tmp)
++  local names = { "a\n+++ b/x", "a b", "q\"", "\xC3\xA9", "\x01\x7F\t" }
++  for _, name in ipairs(names) do
++    put(root, name, "x\n")
++  end
++  local repo = assert(Git.open(root))
++  assert(repo:add(names))
++  local function headers(): string
++    local found: mut {string} = {}
++    for line in assert(assert(Git.open(root)):diff()):gmatch("([^\n]*)\n") do
++      if line:find("^diff") ~= nil or line:find("^%+%+%+") ~= nil then
++        found[#found + 1] = line .. "\n"
++      end
++    end
++    return table.concat(found)
++  end
++  local quoted = headers()
++  assert(quoted == [[
++diff --git "a/\001\177\t" "b/\001\177\t"
+++++ "b/\001\177\t"
++diff --git "a/a\n+++ b/x" "b/a\n+++ b/x"
+++++ "b/a\n+++ b/x"	
++diff --git a/a b b/a b
+++++ b/a b	
++diff --git "a/q\"" "b/q\""
+++++ "b/q\""
++diff --git "a/\303\251" "b/\303\251"
+++++ "b/\303\251"
++]], quoted)
++  local config = assert(Fs.read(root .. "/.git/config"))
++  put(root, ".git/config", config .. "[core]\n\tquotePath = false\n")
++  local plain = headers()
++  assert(plain:find("diff --git a/\xC3\xA9 b/\xC3\xA9\n+++ b/\xC3\xA9\n", 1, true) ~= nil, plain)
++  assert(plain:find('+++ "b/a\\n+++ b/x"\t\n', 1, true) ~= nil, plain)
++end
++
+ --- `branch` makes a branch at HEAD and moves HEAD to it, as `git switch -c` does: the next commit lands there and the
+ --- branch left behind stays. A branch that exists, a name git refuses and an unborn HEAD are refused.
+ local function test_branch_moves_head_to_a_new_branch(tmp: string)
