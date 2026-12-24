@@ -82,7 +82,7 @@
 --- main may be at fault, and the others wait.
 ---
 --- A pull request that conflicts with main is put off too, with a comment
---- naming the files, also where no check ran on it, and so is one that met a bump of the harness's epoch
+--- naming the files, also before its checks ended, as GitHub runs none on it, and so is one that met a bump of the harness's epoch
 --- on main and kept either side's value. One that conflicts only with another in the
 --- train waits for the next train.
 ---
@@ -558,6 +558,7 @@ local function merge_of(c: Train.Context, ours: string, theirs: string): string?
   local tree, files = ran.output:match("^(%x+)\n?(.*)$")
   assert(tree ~= nil and files ~= nil, "git merge-tree failed")
   if ran.ok then return tree, "" end
+  if files == "" then files = "(git names no file, as where one directory was renamed to two)" end
   return nil, (files:gsub("%s+$", ""))
 end
 
@@ -884,6 +885,13 @@ local function approved(c: Train.Context, pull: PullItem): boolean
   return found
 end
 
+--- Fetches the head of `pull`; false where it was pushed to since the list was read.
+local function fetched(c: Train.Context, pull: PullItem): boolean
+  local ref = "refs/train/" .. tostring(pull.number)
+  git(c, { "fetch", "--no-tags", "origin", "+refs/pull/" .. tostring(pull.number) .. "/head:" .. ref })
+  return git(c, { "rev-parse", ref }) == pull.head.sha
+end
+
 --- What a pull request that conflicts with main in `files` is told.
 local function conflicts(files: string): string
   return "This branch conflicts with main, in:" .. quoted(files)
@@ -891,8 +899,8 @@ end
 
 --- Why `pull` cannot board now, or nil where it can, and how the trains
 --- hold its head. Its owner sees each of these on the pull request, so none is
---- said there again, but for a conflict with main where no check tells of the head: GitHub runs none
---- on a pull request that conflicts, and says nothing.
+--- said there again, but for a conflict with main where the head has no gate yet: its run goes on, or GitHub, which
+--- says nothing, started none because of the conflict.
 local function waits(c: Train.Context, pull: PullItem): string?, Standing
   local none: Standing = { state = "", more = "", from = "" }
   if pull.draft then return "it is a draft", none end
@@ -904,22 +912,21 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   local gate = verdict(c, pull.head.sha, "gate")
   -- TODO: read `gate` alone once no open pull request's newest run is of a ci.yml that named it `ci`.
   if gate == nil then gate = verdict(c, pull.head.sha, "ci") end
-  local files = ""
-  if gate == nil then
-    git(c, { "fetch", "--no-tags", "origin", pull.head.sha })
-    local _, conflicting = merge_of(c, MAIN, pull.head.sha)
-    files = conflicting
+  if gate == nil and fetched(c, pull) then
+    local tree, files = merge_of(c, MAIN, pull.head.sha)
+    if tree == nil then
+      if c.push_token == "" or standing(c, pull.number, pull.head.sha).state ~= "off" then
+        put_off(c, pull, conflicts(files))
+      end
+      return "it conflicts with main", none
+    end
   end
-  if gate ~= true and files == "" then return "its checks have not passed", none end
+  if gate ~= true then return "its checks have not passed", none end
   if not may_push(c, pull.user) and not approved(c, pull) then
     return "who opened it may not push here, and nobody who may approved its head", none
   end
   local stands = standing(c, pull.number, pull.head.sha)
   if stands.state == "off" and c.push_token ~= "" then return "its head was put off", stands end
-  if files ~= "" then
-    put_off(c, pull, conflicts(files))
-    return "it conflicts with main", none
-  end
   if stands.state == "held" and c.broken[stands.more] == true and c.push_token ~= "" then
     return "main fails the same tests", stands
   end
@@ -952,10 +959,8 @@ end
 --- Puts `pull` on HEAD as one commit, or raises.
 local function board_or_raise(c: Train.Context, pull: PullItem, share: TrainSuites.Share): Boarded
   local head = pull.head.sha
-  local ref = "refs/train/" .. tostring(pull.number)
-  git(c, { "fetch", "--no-tags", "origin", "+refs/pull/" .. tostring(pull.number) .. "/head:" .. ref })
   -- A push since the list was read: its checks have not passed.
-  if git(c, { "rev-parse", ref }) ~= head then return "waits" end
+  if not fetched(c, pull) then return "waits" end
   local base = git(c, { "merge-base", MAIN, head })
   local path = workflow_in(c, base, head)
   if c.push_token == "" then

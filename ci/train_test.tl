@@ -2536,39 +2536,41 @@ local function test_a_conflict_is_put_off_only_where_it_is_with_main()
   assert(#w.api == 1 and at(w.ran, "reset --quiet --hard HEAD") ~= nil)
 end
 
---- GitHub runs no checks on one that conflicts with main and says nothing, so the train tells its owner, once a head. One
---- whose checks have not begun, or that whoever may push here has not approved, is told nothing.
+--- GitHub runs no checks on one that conflicts with main and says nothing, so the train tells its owner, once a head, whoever that
+--- is. One that merges, or was pushed to since the list was read, is told nothing.
 local function test_a_conflict_no_check_tells_of_is_put_off()
   local list <const> = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
+  local merge <const> = "merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa1"
   local cases: {string:function(World)} = {
-    ["not ready, it conflicts with main"] = function(_: World) end,
-    ["not ready, its checks have not passed"] = function(w: World)
-      w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa1"] = "abc\n"
-    end,
-    ["not ready, its head was put off"] = function(w: World) stands(w, 1, "off") end,
-    ["not ready, who opened it may not push here"] = function(w: World)
+    ["a conflict"] = function(_: World) end,
+    ["a conflict of a stranger's"] = function(w: World)
       w.get[list] = (w.get[list] or ""):gsub('"ann"', '"bob"')
-      w.get["pulls/1/reviews?per_page=100"] = "[]"
     end,
+    ["a conflict in no file"] = function(w: World) w.git[merge] = "!abc\n" end,
+    ["a merge"] = function(w: World) w.git[merge] = "abc\n" end,
+    ["one put off"] = function(w: World) stands(w, 1, "off") end,
+    ["one pushed to"] = function(w: World) w.git["rev-parse refs/train/1"] = "bb1\n" end,
   }
-  for want, change in pairs(cases) do
+  for case, change in pairs(cases) do
     local w = world()
     w.get["git/matching-refs/heads/train/run-"] = "[]"
     open(w, { 1 })
     for _, name in ipairs({ "gate", "ci" }) do
       w.get["commits/aa1/check-runs?check_name=" .. name .. "&filter=latest&per_page=100"] = '{"check_runs":[]}'
     end
-    w.git["merge-tree --write-tree --no-messages --name-only " .. MAIN .. " aa1"] = "!abc\na.tl\nb.tl\n"
+    w.git[merge] = "!abc\na.tl\nb.tl\n"
     change(w)
     local said = step(w)
-    assert(said:find(want, 1, true) == 1, said)
-    assert(at(w.ran, "fetch --no-tags origin aa1") ~= nil, table.concat(w.ran, "\n"))
-    if want:find("conflicts", 1, true) ~= nil then
-      local told = w.api[1] or ""
-      assert(#w.api == 1 and told:find("POST issues/1/comments", 1, true) == 1 and told:find("<!-- off aa1 -->", 1, true) ~= nil and
-          told:find("conflicts with main, in:\\n\\n    a.tl\\n    b.tl", 1, true) ~= nil, table.concat(w.api, "|"))
+    local clean = case == "a merge" or case == "one pushed to"
+    local why = if clean then "its checks have not passed" else "it conflicts with main" end
+    assert(said:find("not ready, " .. why .. ": #1", 1, true) == 1, case .. ": " .. said)
+    local calls = table.concat(w.api, "|")
+    if case:find("^a conflict") ~= nil then
+      local files = if case == "a conflict in no file" then "(git names no file" else "a.tl\\n    b.tl" end
+      assert(#w.api == 1 and calls:find("POST issues/1/comments", 1, true) == 1 and calls:find("<!-- off aa1 -->", 1, true) ~= nil and
+          calls:find("conflicts with main, in:\\n\\n    " .. files, 1, true) ~= nil, case .. ": " .. calls)
     else
-      assert(#w.api == 0, table.concat(w.api, "|"))
+      assert(#w.api == 0, case .. ": " .. calls)
     end
   end
 end
