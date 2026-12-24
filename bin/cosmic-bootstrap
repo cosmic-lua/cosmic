@@ -280,6 +280,7 @@ case "${1-}" in
     ;;
   --standalone)
     [ "$#" -ge 2 ] && [ -n "$2" ] || die "--standalone names no file"
+    [ "$2" != --check ] || die "--standalone --check was removed: use check --standalone <file.tl>"
     check_listed "$2"
     ;;
   *.tl)
