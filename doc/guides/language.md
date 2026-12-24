@@ -593,6 +593,12 @@ end
 15
 ```
 
+## a line that begins with a parenthesis
+
+Lua reads a `(` that begins a line as a call of the value before it: `local y = f` and then `(g or h)(1)` is one statement,
+`local y = f(g or h)(1)`. The parser refuses it (`call_on_new_line`). End the statement before it with `;`, which
+`cosmic fix` keeps there and deletes elsewhere.
+
 ## discarding a result on purpose
 
 A result that may be a failure (`nil, why` or `false, why`) must be handled. Where the failure cannot matter, write

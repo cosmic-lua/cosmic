@@ -1527,7 +1527,12 @@ local function parse_suffixes(first: integer, e: Ast.Exp, prefix: boolean): Ast.
       e = { kind = "MethodCall", id = 0, first = first, last = S.pos - 1, object = e, name = name, args = args }
     elseif t == "(" then
       if begins_line(S.pos) then
-        break
+        if not prefix or S.tables > 0 then
+          break
+        end
+        local callee = quoted_text(first, S.pos - 1)
+        report("call_on_new_line", S.pos, "a `(` that begins a line calls the value before it in Lua, `" .. callee .. "`, though it looks like a statement",
+          "for the call, write the `(` on the line where `" .. callee .. "` ends; for a statement of its own, end the one before it with `;`")
       end
       local args = parse_args()
       local call: Ast.Call = { kind = "Call", id = 0, first = first, last = S.pos - 1, callee = e, args = args }
@@ -1564,7 +1569,7 @@ end
 
 --- A name, a parenthesized expression, or one of those with its suffixes:
 --- `.name`, `[key]`, `:name(args)` and calls. A `(` that begins a line
---- begins a statement, not a call. Any other expression takes no suffix, as in
+--- is refused, and read as the call it is to Lua. Any other expression takes no suffix, as in
 --- Lua; one that is followed by one is refused, and the suffix parsed on.
 parse_prefix = function(): Ast.Exp
   local first = S.pos

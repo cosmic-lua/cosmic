@@ -59,9 +59,8 @@ local function test_a_token_added_lost_or_changed_is_a_difference()
 end
 
 local function test_the_tree_changed_where_the_tokens_did_not_is_a_difference()
-  -- A line break the grammar reads: a line that begins with `(` is a statement, and after a call on the line before
-  -- it, joined to it, it would be a call of its result.
-  differs("f(a)\n(b).c = 1\n", "f(a) (b).c = 1\n", "the syntax tree changed")
+  -- A `;` is no token to compare: a layout that joins the lines around one makes a call of the call before it.
+  differs("f(a);\n(b).c = 1\n", "f(a) (b).c = 1\n", "the syntax tree changed")
 end
 
 local function test_a_comment_added_lost_or_changed_is_a_difference()
