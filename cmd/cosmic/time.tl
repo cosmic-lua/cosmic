@@ -315,10 +315,6 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local function zone_of(name: string, needed: boolean): Time.Zone?
     local text = parsed.values[name]
     if text == nil then return if needed then local_zone() else Time.UTC end end
-    if text == "" then
-      complain(name .. ": the zone name is empty")
-      return nil
-    end
     local zone, why = Time.zone(text)
     if zone == nil then
       complain(name .. ": " .. plain(tostring(why)))

@@ -25,6 +25,7 @@
 local Clock = require("cosmic.clock")
 local CodeWalk = require("internal.build.code_walk")
 local Fs = require("cosmic.fs")
+local file_time = require("internal.build.file_time")
 local Hash = require("cosmic.hash")
 local key_parts = require("internal.build.key_parts")
 local lua_tail = require("internal.build.lua_tail")
@@ -337,8 +338,8 @@ end
 local function memo_token(whole: string, now_ns?: integer): string?
   local st, _ = sys.stat(whole)
   if st == nil then return nil end
-  local written = st.mtime * 1000000000 + st.mtime_ns
-  local changed = st.ctime * 1000000000 + st.ctime_ns
+  local written = file_time.ns(st.mtime, st.mtime_ns)
+  local changed = file_time.ns(st.ctime, st.ctime_ns)
   local db, _ = Sqlite.open(whole)
   if db == nil then return nil end
   local row, _ = db:one("SELECT value FROM meta WHERE key = 'projected'")

@@ -636,7 +636,7 @@ end
 -- types
 
 --- Whether a `,` at the current token ends a type list because a parameter
---- begins after it: `Name :`, `Name ? :` or `...`.
+--- begins after it: `Name :`, `Name ? :` or `...`, or a local that has an attribute, `Name <const> :`.
 local function starts_parameter(): boolean
   if peek_text(1) == "..." then
     return true
@@ -644,6 +644,10 @@ local function starts_parameter(): boolean
     return false
   end
   local b = peek_text(2)
+  if b == "<" then
+    local attr = peek_text(3)
+    return (attr == "const" or attr == "close") and peek_text(4) == ">" and peek_text(5) == ":"
+  end
   return b == ":" or (b == "?" and peek_text(3) == ":")
 end
 

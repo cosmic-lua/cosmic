@@ -453,6 +453,7 @@ local function test_a_local_that_types_each_name_is_one_error_with_the_form_to_w
     { "local a: A, b: {string: B}, c: C = f(function() end)", "local a, b, c: A, {string: B}, C" },
     { "local a, b: A, B, c: C", "local a, b, c: A, B, C" },
     { "local a <const>: A, b: B = 1, 2", "local a <const>, b: A, B" },
+    { "local a <const>: A, b <const>: B = 1, 2", "local a <const>, b <const>: A, B" },
   }
   for _, source in ipairs({ "local c: integer, d: string, e = 1", "local n: integer, o: = 1", "local r: integer | nil, s: string = 1",
       "local h: function(integer): string, i: integer = tostring, 1" }) do

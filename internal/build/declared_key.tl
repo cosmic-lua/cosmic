@@ -166,6 +166,7 @@
 --- and build.db keeps them from run to run.
 
 local Fs = require("cosmic.fs")
+local file_time = require("internal.build.file_time")
 local build_paths = require("internal.build.paths")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -399,8 +400,8 @@ local settle_ns <const> = 2 * 1000 * 1000 * 1000
 --- time is what no write can set back, as `touch -r` or `cp -p` sets
 --- the modification time back over a rewrite of the same size.
 local function signature(st: sys.Stat): string
-  return tostring(st.size) .. " " .. tostring(st.mtime * 1000000000 + st.mtime_ns) .. " " ..
-    tostring(st.ctime * 1000000000 + st.ctime_ns) .. " " .. tostring(st.ino) .. " " ..
+  return tostring(st.size) .. " " .. tostring(file_time.ns(st.mtime, st.mtime_ns)) .. " " ..
+    tostring(file_time.ns(st.ctime, st.ctime_ns)) .. " " .. tostring(st.ino) .. " " ..
     tostring(st.dev)
 end
 
@@ -469,7 +470,7 @@ local function contents(digests: declared_key.Digests, path: string, st: sys.Sta
   digests.read = digests.read + 1
   if data == nil then return "unreadable" end
   local hash = hex_sha256(data)
-  if st.mtime * 1000000000 + st.mtime_ns < now_ns() - settle_ns then
+  if file_time.ns(st.mtime, st.mtime_ns) < now_ns() - settle_ns then
     digests.hashed[path] = said .. "\0" .. hash
   end
   return hash
@@ -700,7 +701,7 @@ end
 --- Remembers `hash` in `digests` under `name` for [`recalled`], of a file `st` describes.
 local function remember(digests: declared_key.Digests, name: string, st: sys.Stat, hash: string)
   local kept = signature(st) .. "\0" .. hash
-  if st.mtime * 1000000000 + st.mtime_ns < now_ns() - settle_ns then
+  if file_time.ns(st.mtime, st.mtime_ns) < now_ns() - settle_ns then
     digests.hashed[name] = kept
   else
     -- Too fresh to keep for a later run, but a program just rebuilt is

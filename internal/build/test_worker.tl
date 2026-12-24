@@ -2825,6 +2825,9 @@ local purge_delay_ms <const> = 10
 function worker.run(argv: {string}): integer
   -- Not a failure where it cannot be set (macOS's malloc keeps its own): a worker runs as well at 0.
   local _, _ = sys.purge_delay(purge_delay_ms)
+  -- A run started with `nohup` ignores SIGHUP, as each process it starts then does. A test finds the signal as any
+  -- other run has it.
+  local _, _ = sys.disposition(sys.SIGHUP, "default")
   local root, module_path, name, tmp = argv[3], argv[4], argv[5], argv[6]
   local children_path = argv[7]
   local expected_needs = argv[8] or ""

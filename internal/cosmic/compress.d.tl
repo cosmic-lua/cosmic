@@ -26,9 +26,8 @@ local record compress
     finish: function(Stream): (string) | (nil, Failure)
     -- Deflater only, raising on any other: the output held back, ending at
     -- a byte's edge with an empty stored block (00 00 ff ff), so that all
-    -- the input so far can be decoded. The stream goes on. nil and a
-    -- Failure as `update` gives.
-    flush: function(Stream): (string) | (nil, Failure)
+    -- the input so far can be decoded. The stream goes on.
+    flush: function(Stream): string
     -- Decoder only: whether the end of the compressed data was seen.
     done: function(Stream): boolean
     -- Decoder only: whether the last call stopped at its output limit,
@@ -43,7 +42,7 @@ local record compress
   end
 
   -- Both raise on a format other than "raw", "zlib" or "gzip"; the
-  -- deflater also on a level outside 0 to 10, on `window_bits` outside 9
+  -- deflater also on a level outside 1 to 9, on `window_bits` outside 9
   -- to 15 (the default). No match reaches further back than
   -- 2 ^ `window_bits` bytes.
   inflater: function(format: string): (Stream) | (nil, Failure)

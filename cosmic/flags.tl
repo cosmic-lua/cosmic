@@ -515,7 +515,11 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         error("flags: " .. name .. "'s default " .. default .. " is not a value it takes", 3)
       end
       for _, alias in ipairs(entry.aliases or {}) do
-        if not nameable(alias) or named[alias] ~= nil or alias == "-h" or alias == "--help" then
+        if alias == "-h" or alias == "--help" then
+          error("flags: " .. name .. "'s alias " .. alias .. " is kept for help, and is no alias: `Flags.dispatch` answers it, " ..
+              "and `Flags.asks_help` says whether a line that `Flags.parse` reads gives it", 3)
+        end
+        if not nameable(alias) or named[alias] ~= nil then
           error("flags: " .. name .. "'s alias " .. alias .. " is not an option of its own", 3)
         end
         named[alias] = name

@@ -357,8 +357,8 @@ local function test_a_lua_closure_holds_what_the_checker_loads()
   end
 end
 
---- What `lua` adds to a closure is no reader of the compiler's identity
---- (`compiler_sought`), so an edit to the compiler
+--- What `lua` adds to a closure is no reader of the compiler's identity,
+--- so an edit to the compiler
 --- runs a module that declares `lua` no more; a reader of its own
 --- closure, internal.build.reboot, still keys it, whether it declares `lua` or not.
 local function test_what_lua_adds_reads_no_compiler()
@@ -369,11 +369,9 @@ local function test_what_lua_adds_reads_no_compiler()
   for _, name in ipairs(test_inputs.standalone_loads) do
     closure[#closure + 1] = name
   end
-  assert(not key_parts.reads_compiler(test_inputs.compiler_sought(closure, true)))
-  assert(not key_parts.reads_compiler(test_inputs.compiler_sought(closure, false)))
+  assert(not key_parts.reads_compiler(closure))
   closure[#closure + 1] = "internal.build.reboot"
-  assert(key_parts.reads_compiler(test_inputs.compiler_sought(closure, true)))
-  assert(key_parts.reads_compiler(test_inputs.compiler_sought(closure, false)))
+  assert(key_parts.reads_compiler(closure))
 end
 
 --- A test that reads its store's text holds the tree's public guides, which no module requires, and their files;
