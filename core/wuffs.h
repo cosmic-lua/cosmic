@@ -15,4 +15,11 @@
 #define WUFFS_CONFIG__AVOID_CPU_ARCH
 #include "wuffs-v0.4.c"
 
+/* Declares a function that hands a parser its bytes. Coverage
+ * (core/coverage.c) watches no function of a parser, but what is inlined
+ * into a function that is watched is watched with it, and over a text a mark
+ * in each block takes up to half as long again. So a parser's loop is called
+ * through one of these where a measurement shows a gain. */
+#define PARSER_CALL static __attribute__((noinline, no_sanitize("coverage")))
+
 #endif
