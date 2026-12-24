@@ -382,7 +382,7 @@ local class Socket
       ok, why = self.conn:write(data)
     end
     if not ok then
-      local trouble = Failure.within(why or Failure.new("the write failed"), "websocket")
+      local trouble = Failure.within(why, "websocket")
       if self.ended == nil then self.ended = trouble end
       self:shut()
       return nil, trouble

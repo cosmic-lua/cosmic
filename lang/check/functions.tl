@@ -302,8 +302,9 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   end
   ctx.frames[#ctx.frames + 1] = {
     alts = alts, rest = rest, chunk = false, declared = declared, owner = owner, narrows = narrows, narrowed_id = narrowed_id,
-    narrowed_name = narrowed_name, narrowed_type = narrowed_type,
+    narrowed_name = narrowed_name, narrowed_type = narrowed_type, unsure = false,
   }
+  local errors, body_errors = #ctx.errors, ctx.body_errors
   local saved = ctx.lenient
   ctx.lenient = 0
   local outer_within = ctx.within
@@ -347,6 +348,9 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   ctx.flow, ctx.loops, ctx.ranges, ctx.lost_ranges = outer, outer_loops, outer_ranges, outer_lost
   ctx.lenient = saved
   ctx.within = outer_within
+  if ctx.frames[#ctx.frames]!.unsure ~= true then
+    ctx.body_errors = body_errors + #ctx.errors - errors
+  end
   ctx.frames[#ctx.frames] = nil
   if generic then
     ctx.judge:leave()
