@@ -166,8 +166,9 @@ local function gen_responses(src: Fuzz.Source): string
   return Fuzz.pack(fields)
 end
 
---- All that `map` says, as text; `seen` for when each peer was last seen
---- too, which a `PeerSeenChange` sets to the time now.
+--- What `map` says that a response drawn here may change, as text; `seen` for
+--- when each peer was last seen too, which a `PeerSeenChange` sets to the
+--- time now.
 local function told(map: ControlMap.NetMap, seen: boolean): string
   local dns = map.dns
   local out: mut {string} = {
