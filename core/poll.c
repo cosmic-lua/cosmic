@@ -34,7 +34,7 @@ static int poll_entry_order (const void *a, const void *b) {
  * `fds`, which has room for `count`, then the entries, each entry's place
  * in `fds`, and its own mask. */
 struct poll_block {
-  lua_Integer count;
+  int count;
   nfds_t given;
   struct pollfd fds[];
 };
@@ -42,7 +42,7 @@ struct poll_block {
 /* Asks the kernel, waiting at most `timeout`, and answers each entry. */
 static int poll_answered (lua_State *L, int timeout) {
   struct poll_block *block = lua_touserdata(L, 4);
-  lua_Integer count = block->count;
+  int count = block->count;
   struct pollfd *fds = block->fds;
   const int *slot = (const int *)((struct poll_entry *)(fds + count) + count);
   const short *wanted = (const short *)(slot + count);
@@ -52,8 +52,8 @@ static int poll_answered (lua_State *L, int timeout) {
     if (errno != EINTR) return cosmic_fail(L, errno);
     for (nfds_t k = 0; k < block->given; k++) fds[k].revents = 0;
   }
-  lua_createtable(L, (int)count, 0);
-  for (lua_Integer i = 0; i < count; i++) {
+  lua_createtable(L, count, 0);
+  for (int i = 0; i < count; i++) {
     short answer = 0;
     if (slot[i] >= 0)
       answer = (short)(fds[slot[i]].revents & (wanted[i] | POLLERR | POLLHUP | POLLNVAL));
@@ -127,7 +127,7 @@ COSMIC_SYSCALL(poll, 3) {
     fds[given - 1].events = (short)(fds[given - 1].events | wanted[entries[k].at]);
     slot[entries[k].at] = (int)(given - 1);
   }
-  block->count = count;
+  block->count = (int)count;
   block->given = given;
   if (cosmic_wait_parks(L, fds, given, timeout < 0 ? -1 : (int64_t)timeout * 1000000))
     return lua_yieldk(L, 0, 0, poll_resumed);

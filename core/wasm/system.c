@@ -70,7 +70,7 @@ int cosmic_open_syscalls (lua_State *L) {
 
 /* poll(2) watches a run's descriptors, and no signal ends a wait. */
 int cosmic_sys_epoll_create (lua_State *L) { return cosmic_fail(L, ENOSYS); }
-int cosmic_sys_epoll_closed (lua_State *L) { lua_pushboolean(L, 1); return 1; }
+int cosmic_sys_epoll_closed (lua_State *L) { lua_newtable(L); return 1; }
 int cosmic_sys_epoll_end (lua_State *L) { lua_pushboolean(L, 0); return 1; }
 int cosmic_sys_child_signal_fd (lua_State *L) { lua_pushinteger(L, -1); return 1; }
 int cosmic_sys_child_signal_caught (lua_State *L) { lua_pushboolean(L, 0); return 1; }
