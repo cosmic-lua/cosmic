@@ -3973,8 +3973,7 @@ end
 
 --- Seals `main` ([`RELAY_MAIN`], or [`RELAY_CREDENTIAL_MAIN`]) and what it requires into a directory of its own,
 --- which the user a root caller's program runs as can search and read
---- (the 0700 one [`Fs.mkdtemp`] makes is shut to it, and its parents are
---- TMPDIR's, which the start says if they are too). The start removes it once
+--- (the 0700 one [`StartFiles.mkdtemp`] makes is shut to it). The start removes it once
 --- the relay has opened the database, before the program exists. Nil and why where this
 --- program does not carry the module or the database cannot be written.
 local function seal_relay(main: string): RelayProgram?, string
@@ -3983,7 +3982,7 @@ local function seal_relay(main: string): RelayProgram?, string
     return nil, "this program does not carry " .. main .. ", the relay's program (" ..
       (tostring(names):gsub("^.-:%d+: ", "")) .. "): a policy with connect needs a program that has it"
   end
-  local made, dir_trouble = Fs.mkdtemp("cosmic-relay-")
+  local made, dir_trouble = require("internal.cosmic.start_files").mkdtemp("cosmic-relay-")
   if made == nil then return nil, tostring(dir_trouble) end
   local dir: string = made
   local function fail(why: string): nil, string
@@ -4605,6 +4604,10 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     prep, channel, early = relay.prep, relay.channel, relay.early
     if channel ~= nil then
       sandbox.relay = { fd = channel[1], ports = { require("internal.cosmic.relay_config").http_port, require("internal.cosmic.relay_config").socks_port } } -- checked: field_fixed, index_may_be_nil
+    end
+    local unveil = sandbox.unveil
+    if unveil ~= nil then
+      sandbox = { ...sandbox, unveil = { ...unveil, above = require("internal.cosmic.start_files").directory() } }
     end
     local why = if held.wants_tmp then make_tmp(held) else "" end
     local layer = held.layer

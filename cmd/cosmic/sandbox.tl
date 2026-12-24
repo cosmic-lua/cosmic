@@ -97,6 +97,7 @@ local connect_client = require("internal.build.sandbox_connect")
 local plural = require("internal.build.plural")
 local standalone = require("internal.build.standalone")
 local HeldRun = require("cosmic.sandbox.held_run")
+local StartFiles = require("internal.cosmic.start_files")
 local Signal = require("cosmic.signal")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -504,7 +505,7 @@ local function ending(held: Scratch): integer
 end
 
 --- Removes the program's file and its directory, by the names they have now ([`sys.remove_held`]): one moved where this
---- run finds no name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays. The
+--- run finds no name of it (out of the mount its parent is on, beneath a directory this run may not search) stays. The
 --- directory goes only where it is then empty: what else is in it the program put there, and this run, which may be
 --- root's, must not remove what the program could not.
 local function remove_scratch(held: Scratch)
@@ -528,7 +529,7 @@ local function remove_scratch(held: Scratch)
 end
 
 --- A directory of this run's own, which `held` keeps to be removed after the
---- run. It stays 0700, as [`Fs.mkdtemp`] makes it: the program sealed there
+--- run. It stays 0700, as [`StartFiles.mkdtemp`] makes it: the program sealed there
 --- holds the script's source, which no other user of the host is to read. The
 --- start lets the group a root caller's program runs as (`--user`'s, or one of
 --- its own) read it ([`Child.Options.own_database`]).
@@ -537,7 +538,7 @@ local function scratch(held: Scratch): string?, string
   -- A process with no descriptor left for a guard seals without one.
   local guard, _ = Signal.guard()
   held.guard = guard
-  local dir, why = Fs.mkdtemp("sandbox-")
+  local dir, why = StartFiles.mkdtemp("sandbox-")
   if dir == nil then return nil, tostring(why) end
   held.dir = dir
   local fd, open_why = sys.open(dir, sys.O_RDONLY | sys.O_NOFOLLOW)
