@@ -158,15 +158,32 @@ local class Sent is Stream.Reader
   end
 end
 
---- `text` with each secret of `held` put as its placeholder. No secret holds
---- another: [`internal.cosmic.relay_start`] refuses such a start.
+--- `text` with each secret of `held` put as its placeholder, which is as
+--- long. Each byte of each occurrence is, also where two overlap (a secret
+--- that repeats itself, or two whose ends agree): the first of `held` that
+--- covers a byte says what is put for it, so that a part of `text` with all
+--- of the occurrences around a byte gives the same for it as the whole.
 local function hidden(text: string, held: {Config.Credential}): string
+  local put: mut {integer: string} = {}
+  local found = false
   for _, one in ipairs(held) do
-    if text:find(one.value, 1, true) ~= nil then
-      text = text:gsub(one.value:gsub("%W", "%%%0"), one.placeholder)
+    local past = 1
+    local from, to = text:find(one.value, 1, true)
+    while from ~= nil and to ~= nil do
+      found = true
+      for i = math.max(from, past), to do
+        if put[i] == nil then put[i] = one.placeholder:sub(i - from + 1, i - from + 1) end
+      end
+      past = to + 1
+      from, to = text:find(one.value, from + 1, true)
     end
   end
-  return text
+  if not found then return text end
+  local out: mut {string} = {}
+  for i = 1, #text do
+    out[i] = put[i] or text:sub(i, i)
+  end
+  return table.concat(out)
 end
 
 --- How many bytes at the end of `text` may be part of a secret, at most
@@ -191,8 +208,13 @@ local class Hidden is Stream.Reader
   most: integer
   --- Bytes that may be given.
   mut ready: string
-  --- Bytes that a secret may go on from.
+  --- The end of what came, as it came: bytes given, a secret put as its
+  --- placeholder, and then those held back. A form of a secret can end
+  --- where a longer one goes on, so each read looks at the bytes that came,
+  --- and not at what was put for them.
   mut tail: string
+  --- How many bytes of `tail` were given.
+  mut given: integer
   mut ended: boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
@@ -202,11 +224,14 @@ local class Hidden is Stream.Reader
       if piece == nil then return nil, why end
       if piece == false then
         self.ended = true
-        self.ready, self.tail = self.tail, ""
+        self.ready = hidden(self.tail, self.held):sub(self.given + 1)
       else
-        local text = hidden(self.tail .. piece, self.held)
-        local kept = open_end(text, self.most)
-        self.ready, self.tail = text:sub(1, #text - kept), text:sub(#text - kept + 1)
+        local came = self.tail .. piece
+        local free = #came - open_end(came, self.most)
+        self.ready = hidden(came, self.held):sub(self.given + 1, free)
+        -- A secret that ends in what is held back starts at most `most` bytes before it.
+        local from = math.max(free - self.most, 0)
+        self.tail, self.given = came:sub(from + 1), free - from
       end
     end
     local given = self.ready:sub(1, max_bytes or -1)
@@ -227,7 +252,7 @@ function Credential.hiding(source: Stream.Reader, held: {Config.Credential}): St
   for _, one in ipairs(held) do
     most = math.max(most, #one.value - 1)
   end
-  local reader: Hidden = { source = source, held = held, most = most, ready = "", tail = "", ended = false, skip = nil }
+  local reader: Hidden = { source = source, held = held, most = most, ready = "", tail = "", given = 0, ended = false, skip = nil }
   return reader
 end
 

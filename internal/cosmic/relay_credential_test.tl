@@ -357,6 +357,30 @@ local function test_a_secret_sent_back_is_the_placeholder(tmp: string)
   end)
 end
 
+--- Wherever a reply is cut, the same is put for its secrets: also for one
+--- form that ends where a longer one goes on, and for a secret that repeats
+--- itself, twice in a row.
+local function test_no_cut_of_a_reply_shows_a_secret()
+  local held: {Config.Credential} = {
+    { name = "", host = "", placeholder = "PLACEHOLDER=", value = "abcdefghij9=" },
+    { name = "", host = "", placeholder = "PLACEHOLDE", value = "abcdefghij" },
+    { name = "", host = "", placeholder = "12345678", value = "wow!wow!" },
+  }
+  local text = "one abcdefghij9= abcdefghijk xabcdefghij9=abcdefghij9= xwow!wow!wow!wow! wow!"
+  local want = "one PLACEHOLDER= PLACEHOLDEk xPLACEHOLDER=PLACEHOLDER= x1234567856785678 wow!"
+  for chunk = 1, #text do
+    local reader = Credential.hiding(Stream.from_string(text, chunk), held)
+    local got: mut {string} = {}
+    while true do
+      local piece, why = reader:read()
+      assert(piece ~= nil, tostring(why))
+      if piece == false then break end
+      got[#got + 1] = piece
+    end
+    assert(table.concat(got) == want, tostring(chunk) .. ": " .. table.concat(got))
+  end
+end
+
 --- A program that has the server send a guess at the secret's start learns
 --- nothing from how the reply is cut: a right guess and a wrong one give
 --- pieces of the same sizes. It reads the body itself, since a network cuts
