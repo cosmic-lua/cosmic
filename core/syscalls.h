@@ -1420,6 +1420,7 @@ COSMIC_SYSCALL(epoll_wait, 2);
  * ---@field ENOTDIR integer it is not a directory
  * ---@field ENOTEMPTY integer the directory still holds entries
  * ---@field ECONNREFUSED integer nothing listens at the address a connection was asked of
+ * ---@field ECONNRESET integer the peer reset the connection
  * ---@field ENETUNREACH integer no route leads to the network
  * ---@field EHOSTUNREACH integer no route leads to the host
  * ---@field ETIMEDOUT integer the peer did not answer in the time the system gives
@@ -1489,6 +1490,7 @@ COSMIC_CONSTANT(EISDIR)
 COSMIC_CONSTANT(ENOTDIR)
 COSMIC_CONSTANT(ENOTEMPTY)
 COSMIC_CONSTANT(ECONNREFUSED)
+COSMIC_CONSTANT(ECONNRESET)
 COSMIC_CONSTANT(ENETUNREACH)
 COSMIC_CONSTANT(EHOSTUNREACH)
 COSMIC_CONSTANT(ETIMEDOUT)

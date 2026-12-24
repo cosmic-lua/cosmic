@@ -757,30 +757,31 @@ local class Tcb
 
   --- `failure`, where it is not "", as what a call returns.
   function failed(self): Failure
-    if self.errno ~= 0 then return Failure.system(self.errno, nil, self.failure) end
+    if self.errno ~= 0 then return Failure.broken(self.errno, self.failure) end
     return Failure.of_words(self.failure)
   end
 
-  --- Ends the connection, `why` its failure ("" for none), and tells
-  --- the stack and every waiter.
-  function finish(self, why: string)
+  --- Ends the connection, `why` its failure ("" for none) and `errno`
+  --- the errno of it (0 when nil), and tells the stack and every waiter.
+  function finish(self, why: string, errno?: integer)
     if self.state == "CLOSED" then return end
     if self.state == "TIME-WAIT" then self.link.time_wait(false) end
     self.state = "CLOSED"
-    if self.failure == "" then self.failure = why end
+    if self.failure == "" then self.failure, self.errno = why, errno or 0 end
     self.rto_at, self.persist_at, self.delack_at, self.wait_at, self.keep_at = nil, nil, nil, nil, nil
     self.stalled_at, self.reo_at, self.tlp_at = nil, nil, nil
     self.link.closed(self.key)
     self.waiters:wake()
   end
 
-  --- Sends a reset at [`bare_seq`] and ends the connection, `why` its failure.
-  function reset(self, why: string)
+  --- Sends a reset at [`bare_seq`] and ends the connection, `why` its
+  --- failure and `errno` the errno of it, as [`finish`] takes them.
+  function reset(self, why: string, errno?: integer)
     local state = self.state
     if state ~= "CLOSED" and state ~= "SYN-SENT" and state ~= "TIME-WAIT" then
       self:emit(self:bare_seq(), RST | ACK, "")
     end
-    self:finish(why)
+    self:finish(why, errno)
   end
 
   --- Internal: whether a reply no data drew must wait, one having gone
@@ -1526,7 +1527,11 @@ local class Tcb
     -- TIME-WAIT keeps its time whatever resets come (RFC 1337).
     if self.state == "TIME-WAIT" then return end
     if off == 0 then
-      self:finish(if self.passive and self.state == "SYN-RECEIVED" then "" else "connection reset by peer" end)
+      if self.passive and self.state == "SYN-RECEIVED" then
+        self:finish("")
+      else
+        self:finish("connection reset by peer", sys.ECONNRESET)
+      end
     else
       -- RFC 5961 3.2: a reset in the window, not at its edge, is
       -- answered with an ACK, in SYN-RECEIVED too.
@@ -1702,8 +1707,7 @@ local class Tcb
     end
     if (flags & RST) ~= 0 then
       if (flags & ACK) ~= 0 then
-        self.errno = sys.ECONNREFUSED
-        self:finish("connection refused")
+        self:finish("connection refused", sys.ECONNREFUSED)
       end
       return
     end
@@ -1798,7 +1802,7 @@ local class Tcb
     elseif self.probes == 0 and now - self.heard_at < self.keepalive then
       at = self.heard_at + self.keepalive
     elseif self.probes >= KEEPALIVE_PROBES then
-      self:reset("connection timed out")
+      self:reset("connection timed out", sys.ETIMEDOUT)
       return
     else
       self:emit(add(self.snd_una, -1), ACK, "")
@@ -1846,7 +1850,11 @@ local class Tcb
       local state = self.state
       local limit = if state == "SYN-SENT" or state == "SYN-RECEIVED" then MAX_SYNS - 1 else MAX_RETRIES end
       if self.retries > limit then
-        self:reset(if state == "SYN-SENT" or state == "SYN-RECEIVED" then Poll.TIMEOUT else "connection timed out" end)
+        if state == "SYN-SENT" or state == "SYN-RECEIVED" then
+          self:reset(Poll.TIMEOUT)
+        else
+          self:reset("connection timed out", sys.ETIMEDOUT)
+        end
         return
       end
       if self.snd_una ~= self.snd_max then
@@ -1879,11 +1887,11 @@ local class Tcb
       self.persist_at = nil
       if self.snd_wnd == 0 and self:unsent() then
         if self.released and self.persist_backoff >= MAX_ORPHAN_PROBES then
-          self:reset("connection timed out")
+          self:reset("connection timed out", sys.ETIMEDOUT)
           return
         end
         if self.unheard >= MAX_RETRIES then
-          self:reset("connection timed out")
+          self:reset("connection timed out", sys.ETIMEDOUT)
           return
         end
         self.unheard = self.unheard + 1

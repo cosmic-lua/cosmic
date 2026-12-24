@@ -507,6 +507,7 @@ local function test_a_dial_through_another_proxy_keeps_the_cause()
     { host = "db", why = Failure.system(sys.EHOSTUNREACH), kind = "system", errno = sys.EHOSTUNREACH },
     { host = "db", why = Failure.timeout(), kind = "timeout", errno = 0 },
     { host = "refused", why = Failure.new("no node is named refused"), kind = "other", errno = 0 },
+    { host = "db", why = Failure.new("db:22: the name server could not be asked (Connection refused)"), kind = "other", errno = 0 },
   }
   for _, case in ipairs(cases) do
     Net.with_loopback(function(near: Net.Conn)
