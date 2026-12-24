@@ -599,7 +599,8 @@ end
 
 A test that calls nothing answers the same the second time. So a condition written twice in one `if` chain, `and` or `or` is
 `condition_repeated`: `elseif a == 1` after `if a == 1`, `b and b`, `s == "a" or s == "a"`. Most often another test was
-meant. A condition that calls a function may be written again, and so may one with such a call between. An
+meant. An operand that an `and` gives as its value may be written again (`s and n and s`). A `<` of a class is taken to answer the
+same, though it runs the `__lt` of the class. A condition that calls a function may be written again, and so may one with such a call between. An
 `elseif` after branches that take every value there is (`elseif v == "c"` where `v` is `"a" | "b"` and both were tested) is
 `condition_repeated` too; an `else` there is not.
 

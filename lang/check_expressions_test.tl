@@ -355,6 +355,9 @@ local function test_a_condition_that_one_before_it_decided_is_refused()
       "if b then if b then print(1) end end" }) do
     accepted(body(text))
   end
+  -- The value that an `and` ends with is given, not asked.
+  accepted("local function f(s: string?, n: integer?): string? return s and n and s end\nprint(f(\"a\", 1))\n")
+  accepted("local function f(s: string?, n: integer?): string return (s and n and s) or \"none\" end\nprint(f(\"a\", 1))\n")
 end
 
 local function test_a_branch_after_those_that_take_every_value_is_refused()

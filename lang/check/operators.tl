@@ -492,6 +492,11 @@ local function mixed(ctx: Ctx, op: string, outer: string?, inner: Ast.Exp)
     { before = "(", after = ")" })
 end
 
+--- Whether `t` is a boolean and nothing else.
+local function plain_boolean(t: Type): boolean
+  return t.tag == "boolean" or t.tag == "true" or t.tag == "false"
+end
+
 --- Whether evaluating `e` runs a function or makes a table, so that a second evaluation may answer otherwise.
 local function runs(e: Ast.Exp): boolean
   return Ast.any(e, function(n: Ast.Node): boolean
@@ -538,7 +543,8 @@ end
 
 --- Reports an operand of `node`, an `and` or an `or`, that its chain has already. A chain is read from its first operator
 --- on, and each hands what it read to the next. `told` says that the right operand has an error of its own, such as a test
---- against nil of what the operand before it showed not to be nil: one mistake is one error.
+--- against nil of what the operand before it showed not to be nil: one mistake is one error. It says too that the operand is the
+--- value of the chain.
 function Operators.repeats(ctx: Ctx, node: Ast.Binary, told: boolean)
   if ctx.quiet > 0 then return end
   local left = peel(node.left)
@@ -598,7 +604,8 @@ function Operators.binary(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type
   if op == "or" or op == "and" then
     local before = #ctx.errors
     local t = Operators.logical(ctx, node, left, expected)
-    Operators.repeats(ctx, node, #ctx.errors > before)
+    -- The last operand of an `and` whose tests are no plain booleans is the value it gives: `s and n and s` is `s`.
+    Operators.repeats(ctx, node, #ctx.errors > before or (op == "and" and not (plain_boolean(left) and plain_boolean(t))))
     return t
   end
   local outer = ctx.comparing
