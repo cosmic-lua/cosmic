@@ -1554,6 +1554,25 @@ local function made_mut(store: Types.Store, t: Type): Type
   return t
 end
 
+--- Reports a call of `table.insert` whose position is written as a number below 1, at which Lua raises.
+local function insert_position(ctx: Ctx, node: Ast.Node, callee: string, args: {Ast.Exp})
+  local at = args[2]
+  if callee ~= "table.insert" or node.kind ~= "Call" or #args ~= 3 or at == nil then return end
+  local base = peel(node.callee)
+  local library = if base.kind == "Field" then peel(base.object) else nil end
+  if library == nil or library.kind ~= "Name" or library.binding ~= nil then return end
+  local written = peel(at)
+  local below_one = written.kind == "Integer" and written.value < 1
+  if written.kind == "Unary" and written.op == "-" then
+    local by = peel(written.operand)
+    below_one = by.kind == "Integer" and by.value >= 0
+  end
+  if below_one then
+    report(ctx, "insert_position", at, "`table.insert` takes a position from 1, and raises at " .. subject(ctx, at),
+      "write the position `1` to put the value first", {})
+  end
+end
+
 local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: {Type}, args: {Ast.Exp}, recv: Type?,
                                expected: Type?, key?: string): {Alt}
   local off = if recv ~= nil then 1 else 0 end
@@ -1562,6 +1581,7 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   if (callee == "assert" or callee == "must") and #args == 1 and (node.kind == "Call") and Tests.quiet_callee(node.callee) then
     asserting = callee
   end
+  insert_position(ctx, node, callee, args)
   -- The first store into an empty table with no type gives it one: the value is checked first.
   local early: mut {integer: Type}? = nil
   if Unfilled.inserts(ctx, callee, args) then
