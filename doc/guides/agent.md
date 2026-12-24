@@ -641,10 +641,10 @@ these, so its counts differ:
   `attachments` are images and sounds, each a file's bytes in base64.
 - `cosmic agent serve` runs one session, as `rpc` does, and shows it as
   a web page at `127.0.0.1` (`--port`, default 8765). It prints a URL
-  with a secret token; open it once and the browser keeps a cookie. The
-  page sends prompts, with images and sounds, steers and stops a turn.
-  Close the page and the session goes on; reopen it and the page shows
-  what happened.
+  with a secret token, which the page keeps for its own tab. The page
+  sends prompts, with images and sounds, steers and stops a turn. Close
+  the page and the session goes on; open the URL again and the page
+  shows what happened.
 - [`cosmic.agent`] runs the loop in a program of your own, with tools
   of its own and its own `before` and `after` hooks.
   [`cosmic.agent.show`] shows its events as the verb does, with a
@@ -690,9 +690,9 @@ container run -d --name cosmic-agent -c 2 -m 3G \
 ```
 
 4. Read the sign-in URL from the container's log, and open it on the
-   Mac: `container logs cosmic-agent`. A page opened without the URL
-   gives 401:
-   `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/`.
+   Mac: `container logs cosmic-agent`. The session's events
+   without the token give 401:
+   `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/events`.
 
 `--bind 0.0.0.0` is needed because a published port reaches the
 container's own address, not its loopback. `serve` says so when it
