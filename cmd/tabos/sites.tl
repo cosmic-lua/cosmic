@@ -97,7 +97,7 @@ end
 local class Sites
   keys: Home.Keys
   --- The cookies of each host. A port has none of its own, as in every browser.
-  jar: mut {string: mut {Cookie}}
+  mut jar: mut {string: mut {Cookie}}
   --- Certificates the tab trusts besides the public ones: a test's.
   ca: string
 
@@ -118,6 +118,12 @@ local class Sites
       end
       self.jar[host] = cookies
     end
+  end
+
+  --- Drops every cookie: the next network may be another's, with the same names and addresses.
+  function clear(self)
+    self.jar = {}
+    self:keep()
   end
 
   --- Keeps those that last longer than the tab.

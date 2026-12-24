@@ -22,6 +22,17 @@ local class Keys is Store.State
       { name, Sqlite.blob(value) })
   end
 
+  --- Writes all of `values`, by their names, or none.
+  function write_all(self, values: {string: string}): (true) | (nil, Failure)
+    return self.db:transact(function(): (true) | (nil, Failure)
+      for name, value in pairs(values) do
+        local ok, why = self:write(name, value)
+        if ok == nil then return nil, why end
+      end
+      return true
+    end)
+  end
+
   --- Forgets the node, and keeps the person's own secrets and the WireGuard tunnel.
   function forget(self): (true) | (nil, Failure)
     return self.db:run("DELETE FROM keep WHERE name NOT LIKE 'secret.%' AND name NOT LIKE 'wireguard.%'")

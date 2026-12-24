@@ -227,16 +227,11 @@ local class Desk
     local node = self.node
     self.node, self.up = nil, false
     if node ~= nil then node:close() end
+    self.sites:clear()
     local ok, why = self.keys:forget()
     self.sites = Sites.open(self.keys, self.sites.ca)
     if ok == nil then return nil, why end
     return {}
-  end
-
-  --- Drops the cookies of every site: the next network may be another's, with the same names and addresses.
-  function forget_cookies(self)
-    local _, _ = self.keys:write("cookies", "{}")
-    self.sites = Sites.open(self.keys, self.sites.ca)
   end
 
   function status(self): (Ask) | (nil, Failure)
@@ -559,13 +554,13 @@ local class Desk
     elseif what == "wireguard up" then
       local up, why = self.tunnel:up(ask)
       if up == nil then return nil, why end
-      if up["other"] == true then self:forget_cookies() end
+      if up["other"] == true then self.sites:clear() end
       return up
     elseif what == "wireguard cancel" then
       self.tunnel:cancel()
       return {}
     elseif what == "wireguard down" then
-      if ask["forget"] == true then self:forget_cookies() end
+      if ask["forget"] == true then self.sites:clear() end
       return self.tunnel:down(ask["forget"] == true)
     elseif what == "wireguard status" then
       return self.tunnel:status()

@@ -76,9 +76,10 @@ const on = {
     reopen();
   },
   /** The WireGuard tunnel is up. Where the tab is on a tailnet too, the windows wait for that. */
-  async tunnel() { if (!(await cosmic('hello')).control) reopen(); },
+  async tunnel() { if (await free()) reopen(); },
   down({why}) {
     joining = up = false; link = null; who(''); refresh('machines');
+    cosmic('wireguard status').then(s => { if (s.up) reopen(); }).catch(() => {});
     if (waiting) { waiting.fail(new Error(why || 'given up')); waiting = null; } else if (why) note(why);
   },
   conn(event) { kernel.conn(event); },
@@ -482,6 +483,8 @@ function again(one) {
   return placedAs(windows.get(one.key), one);
 }
 /** Counts the starts that did not last. */
+/** Whether the tab is on no tailnet that a window of a site would wait for. */
+const free = async () => { const {control, down} = await cosmic('hello'); return !control || down; };
 /** Opens the windows that waited for a network, behind what is in use. */
 function reopen() {
   const top = [...windows.values()].find(({node}) => node.classList.contains('front')), at = document.activeElement;
@@ -493,7 +496,7 @@ function reopen() {
 /** Closes the windows of sites: the next network may be another's, and hears nothing of the sites of this one. */
 function leaveSites() {
   later.length = 0;
-  for (const w of [...windows.values()]) if (w.key.startsWith('site ') && !w.past.every(({url}) => url.startsWith('tab:'))) w.node.querySelector('.close').click();
+  for (const w of [...windows.values()]) if (w.key.startsWith('site ') && (!w.past.length || !w.past.every(({url}) => url.startsWith('tab:')))) w.node.querySelector('.close').click();
   return keepShape();
 }
 let tries = 0;
@@ -518,6 +521,8 @@ async function back() {
   const main = was.all.find(({key}) => key === 'terminal 1'), control = (await cosmic('hello')).control || (await cosmic('wireguard status')).wanted;
   if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
   for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
+  // The tunnel may have come up meanwhile, and told so before there was a window that waits.
+  if (later.length && (await cosmic('wireguard status')).up && await free()) reopen();
   top ??= windows.get('terminal 1');
   front(top); (top.terminal ?? windows.get('terminal 1').terminal).input.focus();
 }
@@ -770,11 +775,12 @@ async function read(url, {method, headers, body, from, page, at} = {}) {
 /** Reads what was typed: a name alone is a Service, whose site is https, or a machine, whose site is mostly http. */
 async function typed(text, init) {
   if (/^(\w+:\/\/|tab:)/.test(text)) return read(text, init);
-  const host = text.trim().split(/[/:?#]/, 1)[0].toLowerCase(), tunnel = await cosmic('wireguard status');
+  // As the browser reads it: an international name in its ASCII form, and no user.
+  const host = plain(new URL('http://' + text.trim()).hostname), tunnel = await cosmic('wireguard status');
   // With a tunnel and no tailnet, there are no machines to know.
   const {services, exit} = await cosmic('status').catch(error => { if (tunnel.wanted) return {services: []}; throw error; });
   // A public site, which an exit node or the tunnel carries: https, and never less because it was not reached there.
-  const {address, own} = (exit || tunnel.all) && host.includes('.') && !kernel.own(plain(host)) ? await cosmic('lookup', {host}) : {own: true};
+  const {address, own} = (exit || tunnel.all) && host.includes('.') && !kernel.own(host) ? await cosmic('lookup', {host}) : {own: true};
   if (!address && !own) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
   const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
   try { return await read(first + text.trim(), init); } catch (error) {

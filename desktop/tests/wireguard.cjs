@@ -41,6 +41,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert(!JSON.stringify(await p.evaluate(async()=>[await tab.cosmic('wireguard status'),await tab.cosmic('files'),document.documentElement.outerHTML,{...localStorage}])).match(new RegExp([token_,key.replace(/[+/=]/g,'\\$&')].join('|'))));
  // It comes up again with the page, and after the relay went away and came back.
  await p.reload();await t.idle();await until(()=>p.evaluate(async()=>(await tab.cosmic('wireguard status')).up));assert.match(await t.run('cosmic fetch http://nas.home.test/four'),/at \/four/);
+ await until(()=>p.frames().some(f=>f.parentFrame()));assert.equal(await ways(['nas.home.test.',true]),'node');
  r.kill();await p.waitForTimeout(1500);r=relay(origin,'127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);
  await until(async()=>/at \/five/.test(await t.run('cosmic fetch http://10.77.0.1/five')),60000);
  // Down: nothing reaches the far side; up again with no words.

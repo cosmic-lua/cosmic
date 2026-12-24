@@ -50,12 +50,10 @@ local function bits_in(prefixes: {string}, size: integer): {string}
   return out
 end
 
---- Whether one of `prefixes` holds `address`, a numeric one; false for a name.
-local function holds(prefixes: {string}, address: string): boolean
-  local bytes = Packet.address(address)
-  if bytes == nil then return false end
+--- Whether one of `prefixes`, by the length of an address, holds the address `bytes`.
+local function holds(prefixes: {integer: {string}}, bytes: string): boolean
   local bits = bits_of(bytes)
-  for _, prefix in ipairs(bits_in(prefixes, #bytes)) do
+  for _, prefix in ipairs(prefixes[#bytes] or {}) do
     if bits:sub(1, #prefix) == prefix then return true end
   end
   return false
@@ -83,11 +81,46 @@ local function taken(config: Wireguard.Config): {string}
   return out
 end
 
---- Whether `config` is of a tunnel for the internet: its peers take most of the addresses of a family, as `0.0.0.0/0`
+--- What a config says, with what is asked of it for each connection.
+local record Read
+  config: Wireguard.Config
+  --- The prefixes that its peers take, by the length of an address.
+  prefixes: {integer: {string}}
+  --- [`takes_most`].
+  most: boolean
+end
+
+--- Whether the prefixes, `four` of IPv4 and `six` of IPv6, are of a tunnel for the internet: they take most of the addresses of a family, as `0.0.0.0/0`
 --- does, and `0.0.0.0/1, 128.0.0.0/1`, and all but the private ranges. IPv6's public addresses start with 001.
-local function takes_most(config: Wireguard.Config): boolean
+local function takes_most(four: {string}, six: {string}): boolean
+  return share(four, "") > 0.5 or share(six, "001") > 0.5
+end
+
+--- `config`, read once.
+local function read_of(config: Wireguard.Config): Read
   local prefixes = taken(config)
-  return share(bits_in(prefixes, 4), "") > 0.5 or share(bits_in(prefixes, 16), "001") > 0.5
+  local four, six = bits_in(prefixes, 4), bits_in(prefixes, 16)
+  return { config = config, prefixes = { [4] = four, [16] = six }, most = takes_most(four, six) }
+end
+
+--- The name `name` as names are compared: lower case, with no final dot.
+local function bare(name: string): string
+  return (name:lower():gsub("%.$", ""))
+end
+
+--- Whether the name `host` is `domain`, or in it.
+local function within(host: string, domain: string): boolean
+  local suffix = "." .. bare(domain)
+  return suffix ~= "." and ("." .. bare(host)):sub(-#suffix) == suffix
+end
+
+--- How many bytes the peers of `tunnel` have sent.
+local function received(tunnel: Wireguard.Tunnel): integer
+  local bytes = 0
+  for _, peer in ipairs(tunnel:status()) do
+    bytes = bytes + peer.received_bytes
+  end
+  return bytes
 end
 
 --- The tab's tunnel.
@@ -100,7 +133,7 @@ local class Tunnel
   on_up: function()
   mut tunnel?: Wireguard.Tunnel
   --- What the config that is kept says, once it was read.
-  mut config?: Wireguard.Config
+  mut read?: Read
   --- Why it is not up where it should be, "" for nothing said.
   mut why: string
   --- Counts what makes an `up` that still waits come too late: another that came up, an end, a Ctrl-C.
@@ -123,20 +156,21 @@ local class Tunnel
   function carries_all(self): boolean
     if not self:wanted() then return false end
     local config = self:known()
-    return config == nil or takes_most(config)
+    return config == nil or config.most
   end
 
   --- What the config that is kept says; nil where it cannot be read.
-  function known(self): Wireguard.Config?
-    if self.config == nil then
-      local read, _ = Wireguard.decode(self:kept("config"))
-      self.config = read
+  function known(self): Read?
+    if self.read == nil then
+      local config, _ = Wireguard.decode(self:kept("config"))
+      if config ~= nil then self.read = read_of(config) end
     end
-    return self.config
+    return self.read
   end
 
   --- Starts the tunnel of `text`, a config, and closes the one before it once it is up. Where it fails, that one stays.
-  function begin(self, text: string, relay: string, token: string): (true) | (nil, Failure)
+  --- `keep` is called in between.
+  function begin(self, text: string, relay: string, token: string, keep?: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
     local config, bad = Wireguard.decode(text)
     if config == nil then return nil, bad end
     local mine = self.turn
@@ -147,8 +181,15 @@ local class Tunnel
       tunnel:close()
       return nil, Failure.new("the tunnel was ended, or another came up, meanwhile")
     end
+    if keep ~= nil then
+      local ok, lost = keep()
+      if ok == nil then
+        tunnel:close()
+        return nil, lost
+      end
+    end
     self:stop()
-    self.tunnel, self.config = tunnel, config
+    self.tunnel, self.read = tunnel, read_of(config)
     return true
   end
 
@@ -169,11 +210,15 @@ local class Tunnel
   function resume(self)
     local wait = Clock.seconds(1)
     while self:wanted() and self.tunnel == nil do
+      local mine = self.turn
       local up, why = self:begin(self:kept("config"), self:kept("relay"), self:kept("token"))
       if up ~= nil then return self.on_up() end
       if self.tunnel ~= nil then return end
-      self.log("wireguard: " .. why.message)
-      self.why = why.message
+      -- One that was given up for the person's own `up` says nothing.
+      if self.turn == mine then
+        self.log("wireguard: " .. why.message)
+        self.why = why.message
+      end
       if not Clock.sleep(wait) then return end
       wait = math.min(wait * 2, Clock.seconds(60))
     end
@@ -197,16 +242,12 @@ local class Tunnel
     if relay == "" or token == "" then
       return nil, Failure.new("a browser sends no UDP, so a tunnel here needs a relay: --relay=wss://…")
     end
-    local begun, lost = self:begin(config, relay, token)
+    -- The latest one wins: over one before it, and over [`resume`].
+    self.turn = self.turn + 1
+    local begun, lost = self:begin(config, relay, token, function(): (true) | (nil, Failure)
+      return self.keys:write_all({ ["wireguard.config"] = config, ["wireguard.relay"] = relay, ["wireguard.token"] = token, ["wireguard.on"] = "yes" })
+    end)
     if begun == nil then return nil, lost end
-    for _, one in ipairs({ { "config", config }, { "relay", relay }, { "token", token }, { "on", "yes" } }) do
-      local ok, why = self.keys:write("wireguard." .. one[1]!, one[2]!)
-      if ok == nil then
-        self:stop()
-        self.config = nil
-        return nil, why
-      end
-    end
     self.on_up()
     -- Another network may have the addresses of the one before.
     return self:status(was ~= "" and was ~= config)
@@ -215,18 +256,22 @@ local class Tunnel
   --- Ends the tunnel. With `forget`, its config and token go too.
   function down(self, forget?: boolean): (Ask) | (nil, Failure)
     self:stop()
-    for _, name in ipairs(if forget == true then { "on", "config", "relay", "token" } else { "on" } end) do
-      local ok, why = self.keys:write("wireguard." .. name, "")
-      if ok == nil then return nil, why end
+    local gone: mut {string: string} = { ["wireguard.on"] = "" }
+    if forget == true then
+      for _, name in ipairs({ "config", "relay", "token" }) do
+        gone["wireguard." .. name] = ""
+      end
+      self.read = nil
     end
-    if forget == true then self.config = nil end
+    local ok, why = self.keys:write_all(gone)
+    if ok == nil then return nil, why end
     return {}
   end
 
   --- How the tunnel stands. It says no key but the peers' public ones.
   --- `other` says that an `up` replaced another config.
   function status(self, other?: boolean): Ask
-    local tunnel, config = self.tunnel, self.config
+    local tunnel, read = self.tunnel, self.read
     local peers: mut {Json.Value} = {}
     if tunnel ~= nil then
       for i, peer in ipairs(tunnel:status()) do
@@ -237,21 +282,19 @@ local class Tunnel
       end
     end
     return { other = other == true, wanted = self:wanted(), up = tunnel ~= nil, why = self.why, kept = self:kept("config") ~= "",
-      relay = self:kept("relay"), addresses = if config ~= nil then table.concat(config.addresses, ", ") else "" end,
+      relay = self:kept("relay"), addresses = if read ~= nil then table.concat(read.config.addresses, ", ") else "" end,
       all = self:carries_all(), peers = Json.array(peers) }
   end
 
   --- Whether `host` is the tunnel's own, up or not, so that no one else is asked for it: a name in a domain of the
   --- config's (`DNS`), or an address that a tunnel for some addresses takes.
   function claims(self, host: string): boolean
-    local config = if self:wanted() then self:known() else nil end
-    if config == nil then return false end
-    if Packet.address(host) ~= nil then
-      return not takes_most(config) and holds(taken(config), host)
-    end
-    for _, domain in ipairs(config.search) do
-      local suffix = "." .. domain:lower()
-      if ("." .. host:lower()):sub(-#suffix) == suffix then return true end
+    local read = if self:wanted() then self:known() else nil end
+    if read == nil then return false end
+    local bytes = Packet.address(host)
+    if bytes ~= nil then return not read.most and holds(read.prefixes, bytes) end
+    for _, domain in ipairs(read.config.search) do
+      if within(host, domain) then return true end
     end
     return false
   end
@@ -264,9 +307,13 @@ local class Tunnel
     if #tunnel.config.dns == 0 then return "" end
     local own = self:claims(host)
     if not own and Clock.monotonic_ns() < self.quiet_until then return "" end
+    local before = received(tunnel)
     local found, why = tunnel:resolve(host, Clock.seconds(5))
     if found == nil then
-      if why.kind == "timeout" then self.quiet_until = Clock.monotonic_ns() + QUIET_NS end
+      -- A peer that sent something meanwhile is there: only the name's own servers are not.
+      if why.kind == "timeout" and received(tunnel) == before then
+        self.quiet_until = Clock.monotonic_ns() + QUIET_NS
+      end
       return ""
     end
     for _, address in ipairs(found) do
@@ -308,9 +355,11 @@ local class Ways
   --- hear of it.
   function own(self, host: string): boolean
     if self.node == nil and self.away == nil then return false end
-    if Packet.address(host) ~= nil then return holds(TAILNET, host) end
-    local name, suffix = "." .. host:lower(), "." .. self.tailnet
-    return name:sub(-7) == ".ts.net" or (suffix ~= "." and name:sub(-#suffix) == suffix)
+    local bytes = Packet.address(host)
+    if bytes ~= nil then return holds({ [#bytes] = bits_in(TAILNET, #bytes) }, bytes) end
+    -- One label may be a machine's name, which only the node can tell.
+    if self.node == nil and not bare(host):find(".", 1, true) then return true end
+    return within(host, "ts.net") or within(host, self.tailnet)
   end
 
   --- Connects to `host`: a machine of the tailnet first, then what the tunnel takes, then the tailnet's exit node.
@@ -353,7 +402,7 @@ end
 --- The tunnel that `keys` holds, not up yet. `web_socket` opens a WebSocket; nil for cosmic's own.
 function Tunnels.open(keys: Home.Keys, log: function(line: string), on_up: function(), web_socket?: Wireguard.WebSocketDial): Tunnel
   local tunnel: Tunnel = { keys = keys, log = log, on_up = on_up, web_socket = web_socket, why = "", turn = 0, tunnel = nil,
-    config = nil, quiet_until = 0 }
+    read = nil, quiet_until = 0 }
   return tunnel
 end
 
