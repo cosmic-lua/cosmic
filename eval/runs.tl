@@ -45,6 +45,8 @@ local record Runs
     first_read: integer
     --- How many tokens the session's first request sent, read from the cache or not: what a session starts with.
     start: integer
+    --- How many times the conversation was summed up, and what came before no more sent.
+    compactions: integer
     --- What of the cost its subagents spent.
     subagents: number
   end
@@ -174,6 +176,7 @@ CREATE TABLE IF NOT EXISTS runs (
   printed TEXT,
   start INTEGER,
   subagents REAL,
+  compactions INTEGER,
   PRIMARY KEY (round, arm, task, rep)
 );
 CREATE VIEW IF NOT EXISTS causes AS
@@ -213,13 +216,23 @@ local function maybe_text(row: Sqlite.Row, i: integer): string?
   return row:text(i)
 end
 
+--- Whether the runs of `db` say how many times each was summed up: those an older eval kept do not.
+local function counts_compactions(db: Runs.Store): boolean
+  local found, _ = db:rows("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'compactions'")
+  return found ~= nil and #found > 0
+end
+
 --- Opens the database at `path`, made with its tables where it is new. Many processes may share it: one for each
 --- arm of a round.
 function Runs.open(path: string): (Runs.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
   if db == nil then return nil, "runs database " .. tostring(why) end
   local made, made_why = db:transact(function(): (true) | (nil, Failure)
-    return db:exec(DDL)
+    local laid, laid_why = db:exec(DDL)
+    if not laid then return nil, laid_why end
+    -- A database an older eval made has no such column.
+    if counts_compactions(db) then return true end
+    return db:exec("ALTER TABLE runs ADD COLUMN compactions INTEGER")
   end)
   if not made then
     local _, _ = db:close()
@@ -333,18 +346,18 @@ function Runs.put(db: Runs.Store, round: string, arm: Runs.Arm, model: string, r
         { integer = s.tools }, { integer = s.runs }, { integer = s.refused }, { integer = s.first_read },
         { integer = s.resends }, { integer = s.sorts }, { text = counted(s.codes) }, { text = counted(s.causes) },
         { text = counted(s.layers) }, { text = counted(s.guesses) }, { text = counted(s.helpers) },
-        { text = counted(s.printed) }, { integer = s.start }, { number = s.subagents } }) do
+        { text = counted(s.printed) }, { integer = s.start }, { number = s.subagents }, { integer = s.compactions } }) do
       values[#values + 1] = v
     end
   else
-    for _ = 1, 21 do
+    for _ = 1, 22 do
       values[#values + 1] = Sqlite.NULL
     end
   end
   local ok, why = db:run("INSERT OR REPLACE INTO runs (round, arm, task, rep, model, binary, grade, why, wall, requests, " ..
       "input, output, cache_read, cache_write, cost, seconds, tools, runs, refused, first_read, resends, sorts, codes, " ..
-      "causes, layers, guesses, helpers, printed, start, subagents) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, " ..
-      "?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)", values)
+      "causes, layers, guesses, helpers, printed, start, subagents, compactions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, " ..
+      "?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)", values)
   if not ok then return nil, tostring(why) end
   return true
 end
@@ -352,7 +365,12 @@ end
 local COLUMNS <const> = "arm, task, rep, grade, why, wall, requests, input, output, cache_read, cache_write, cost, " ..
   "seconds, tools, runs, refused, first_read, resends, sorts, codes, causes, layers, guesses, helpers, printed, start, subagents"
 
---- The result a row of `COLUMNS` holds.
+--- [`COLUMNS`] and the runs' compactions, as `db`, which may be an older eval's and open to be read alone, has them.
+local function columns_of(db: Runs.Store): string
+  return COLUMNS .. (if counts_compactions(db) then ", coalesce(compactions, 0)" else ", 0" end)
+end
+
+--- The result a row of [`columns_of`] holds.
 local function result_of(row: Sqlite.Row): Runs.Result
   local result: Runs.Result = { tool = row:text(1), task = row:text(2), rep = row:integer(3), grade = row:text(4),
     why = maybe_text(row, 5), wall = row:number(6) }
@@ -363,7 +381,8 @@ local function result_of(row: Sqlite.Row): Runs.Result
       resends = row:integer(18), sorts = row:integer(19), codes = uncounted(maybe_text(row, 20)),
       causes = uncounted(maybe_text(row, 21)), layers = uncounted(maybe_text(row, 22)),
       guesses = uncounted(maybe_text(row, 23)), helpers = uncounted(maybe_text(row, 24)),
-      printed = uncounted(maybe_text(row, 25)), start = row:integer(26), subagents = row:number(27) }
+      printed = uncounted(maybe_text(row, 25)), start = row:integer(26), subagents = row:number(27),
+      compactions = row:integer(28) }
   end
   return result
 end
@@ -372,7 +391,7 @@ end
 --- on skips. False and why where the database cannot say (it is locked, say): a run taken for not committed would be
 --- paid for twice.
 function Runs.known(db: Runs.Store, round: string, arm: string, task: string, rep: integer): (true, Runs.Result?) | (false, string)
-  local found, why = db:rows("SELECT " .. COLUMNS .. " FROM runs WHERE round = ?1 AND arm = ?2 AND task = ?3 AND rep = ?4",
+  local found, why = db:rows("SELECT " .. columns_of(db) .. " FROM runs WHERE round = ?1 AND arm = ?2 AND task = ?3 AND rep = ?4",
     { { text = round }, { text = arm }, { text = task }, { integer = rep } })
   if found == nil then return false, "runs database: " .. tostring(why) end
   local row = found[1]
@@ -382,7 +401,7 @@ end
 
 --- Every run of `round`, in the order they were committed.
 function Runs.results(db: Runs.Store, round: string): ({Runs.Result}) | (nil, string)
-  local found, why = db:rows("SELECT " .. COLUMNS .. " FROM runs WHERE round = ?1 ORDER BY rowid", { { text = round } })
+  local found, why = db:rows("SELECT " .. columns_of(db) .. " FROM runs WHERE round = ?1 ORDER BY rowid", { { text = round } })
   if found == nil then return nil, tostring(why) end
   local results: mut {Runs.Result} = {}
   for _, row in ipairs(found) do

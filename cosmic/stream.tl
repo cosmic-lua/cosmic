@@ -521,9 +521,8 @@ local class FdReader is Stream.Reader
     if self.closed then return nil, Failure.of_words(closed_reader) end
     if self.ended then return false end
     local fd, opts = self.fd, self.opts
-    local deadline: integer? = nil
     local timeout = opts.timeout_ns
-    if timeout ~= nil then deadline = Clock.monotonic_ns() + timeout end
+    local deadline = Clock.deadline(timeout)
     while true do
       local data, trouble, errno = sys.read(fd, max_bytes or chunk_size)
       if data ~= nil then
@@ -1191,9 +1190,8 @@ local class ToFdWriter is Stream.FdWriter
     local failed = self.failed
     if failed then return nil, failed end
     local fd, options = self.fd, self.options
-    local deadline: integer? = nil
     local timeout = options.timeout_ns
-    if timeout ~= nil then deadline = Clock.monotonic_ns() + timeout end
+    local deadline = Clock.deadline(timeout)
     local at = 0
     while at < #data do
       -- Handed in pieces of the string as it stands, never copied, so a

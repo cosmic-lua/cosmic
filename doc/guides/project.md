@@ -706,6 +706,8 @@ item as given to `any` itself, and its items need no common type: `Json.encode_a
 `Json.encode_any({ rows = { { id = 1 }, { id = "b" } } })` pass. Each item is still checked on its own (a call's
 arguments, a nested literal's shape), and an item that may be nil is still refused (`array_of_optional`), except
 one typed `any`. A literal of mixed items given to `any` anywhere else is `any_use`, as any other value is.
+A function with an `any` parameter takes every value, so it is passed where a function of a narrower parameter is
+wanted: `tostring` is a `function(integer): string`.
 
 [`cosmic.cbor`]: ../../cosmic/cbor.tl
 [`cosmic.child`]: ../../cosmic/child/init.tl

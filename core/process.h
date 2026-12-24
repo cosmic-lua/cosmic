@@ -240,6 +240,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * ---@field binds {Bind} the files and directories the child has
  * ---@field tmp integer|nil the size in bytes of a /tmp of the root's own: a tmpfs, noexec unless `tmp_exec`, which `grants` are given read, write and create beneath, unless /tmp or / is among the binds; nil for no /tmp
  * ---@field tmp_exec boolean|nil with `tmp`, whether what is made in that /tmp may execute: the tmpfs is not mounted noexec and `grants` are given execute beneath it too, as a grant `rwxc` is; nil or false for a /tmp that cannot run what it holds. Needs `tmp`, or it raises
+ * ---@field above string|nil the absolute path of the directory the empty directory the root is built on is made in; nil for TMPDIR, or /tmp where that names none. The start removes what it made
  */
 
 /*

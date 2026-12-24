@@ -82,7 +82,7 @@ local class FunnelListener is Net.Acceptor
     Poll.checked_ns(wait_ns, "tailnet", "wait_ns", 2)
     local limit = wait_ns or self.limit
     give_way()
-    local deadline: integer? = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
+    local deadline = Clock.deadline(limit)
     while true do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if not self.open then return nil, Failure.closed("tailnet: the listener is closed") end

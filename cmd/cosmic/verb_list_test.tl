@@ -33,8 +33,10 @@ local function test_every_listed_module_has_its_spec()
       local spec = loader()
       assert(spec.name == name, name .. ": its spec names " .. tostring(spec.name))
       local bare: any = spec.bare -- checked: any_use
-      if spec.parsed == nil or spec.program_slot ~= nil or spec.own_line == true then
+      if spec.parsed == nil or spec.program_slot ~= nil then
         assert(spec.run ~= nil, name .. ": no run, and dispatch may not hand it the line read")
+      else
+        assert(spec.run == nil, name .. ": dispatch runs it by the line read alone, so nothing calls its run")
       end
       assert(type(bare) == "boolean", name .. ": say whether it is bare")
     end

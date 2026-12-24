@@ -332,6 +332,26 @@ local CASES <const>: {Case} = {
     msg = "`n` is `integer` and `\"a\"` is `string`, which share no value: the test is never true",
     fix = "convert one side so both have one type: `tostring(n) == s`, or `tonumber(s) == n`",
   },
+  {
+    code = "condition_repeated", at = { line = 2, column = 36 },
+    source = "local function f(a: integer): string\n  if a == 1 then return \"x\" elseif a == 1 then return \"y\" end\n" ..
+      "  return \"z\"\nend\n",
+    msg = "`a == 1` is a condition of this `if` already, and this one is asked only where that is false",
+    fix = "remove this branch, or write the test you mean in its place",
+  },
+  {
+    code = "condition_repeated", at = { line = 2, column = 20 },
+    source = "local function f(a: integer): boolean\n  return a == 1 or a == 1\nend\n",
+    msg = "`a == 1` is an operand of this `or` already, so here it is always false",
+    fix = "remove it, or write the test you mean in its place",
+  },
+  {
+    code = "condition_repeated", at = { line = 4, column = 10 },
+    source = "local function f(v: \"a\" | \"b\"): integer\n  if v == \"a\" then return 1\n  elseif v == \"b\" then return 2\n" ..
+      "  elseif v == \"c\" then return 3 end\nend\n",
+    msg = "the branches before this one take every value there is, so `v == \"c\"` is never asked",
+    fix = "remove this branch, or write the test you mean in its place",
+  },
   -- A record that holds the value wanted in one field, as a [`Shape.Typed`] holds its `spec`.
   {
     code = "not_assignable", source = "local record Spec<T>\n  n: T\nend\nlocal record Typed<T>\n  spec: Spec<T>\nend\n" ..
@@ -651,6 +671,31 @@ local CASES <const>: {Case} = {
     code = "list_loop", at = { line = 2, column = 10 },
     source = "local xs: {string} = {}\nfor s in xs do\n  print(s:upper())\nend\n",
     msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for _, s in ipairs(xs) do`, as `cosmic fix` does",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, 1 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `1`, so its body runs only where `#xs` is at most 1",
+    fix = "to count down write `for i = #xs, 1, -1 do`, or test the length with an `if`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, 0, 2 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `0`, so its body runs only where `#xs` is at most 0",
+    fix = "to count down write `for i = #xs, 0, -2 do`, or test the length with an `if`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, -3 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `-3`, so its body never runs", fix = "to count down write `for i = #xs, -3, -1 do`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 1, column = 9 }, source = "for i = 3, 1 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `3` to `1`, so its body never runs", fix = "to count down write `for i = 3, 1, -1 do`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 1, column = 15 }, source = "for i = 3, 1, 0 do\n  print(i)\nend\n",
+    msg = "the step of this `for` is 0, and Lua raises \"'for' step is zero\"", fix = "write the step the loop counts by",
   },
   {
     code = "not_callable", at = { line = 2, column = 10 },
@@ -1962,7 +2007,7 @@ end
 local function test_the_arms_of_an_if_expression_are_held_to_the_type_the_position_wants_when_they_have_no_join()
   local head = "local b: boolean = true\nlocal enum Color \"red\" \"green\" end\n"
   expect_codes(head .. "local x: string = if b then 1 else \"a\" end\n", "not_assignable")
-  expect_codes(head .. "local x: string = if b then \"a\" elseif b then 2 else 3 end\n", "not_assignable not_assignable")
+  expect_codes(head .. "local x: string = if b then \"a\" elseif tostring(b) == \"x\" then 2 else 3 end\n", "not_assignable not_assignable")
   expect_codes(head .. "local x: integer? = if b then 1 else nil end\n", "")
   -- the position's type reaches the arms: a string is a member of the enum or it is not
   expect_codes(head .. "local c: Color = if b then \"red\" else \"blue\" end\n", "enum_member")
@@ -2280,7 +2325,7 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   assert(guarded("i >= 1 and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("1 <= i and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("#xs >= i and i >= 1", "    xs[i] = v") == "")
-  assert(guarded("c and (i >= 1) and (i <= #xs) and c", "    xs[i] = v") == "")
+  assert(guarded("c and (i >= 1) and (i <= #xs) and v > 1", "    xs[i] = v") == "")
   -- `i > 0` is `i >= 1` for an integer, and `i < #xs` is inside the array too
   assert(guarded("i > 0 and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("i >= 1 and i < #xs", "    xs[i] = v") == "")
@@ -3115,13 +3160,25 @@ local function test_a_loop_that_counts_down_or_by_more_than_one_holds_the_keys_b
   for _, loop in ipairs({ "for i = #xs, 0, -1 do\n  total = xs[i]", "for i = #xs, 1, -1 do\n  total = xs[i - 1]",
       "for i = #xs, 1, -1 do\n  total = xs[i + 1]", "for i = #xs + 1, 1, -1 do\n  total = xs[i]",
       "for i = #ys, 1, -1 do\n  total = xs[i]",
-      -- it counts up from the length, or down to it, or by a step of no known sign
-      "for i = #xs, 1 do\n  total = xs[i]", "for i = #xs, 9, 1 do\n  total = xs[i]", "for i = 1, #xs, -1 do\n  total = xs[i]",
+      -- it counts up from the length, or by a step of no known sign
+      "for i = #xs, 9, 1 do\n  total = xs[i]",
       "for i = 1, #xs, total do\n  total = xs[i]", "for i = #xs, 1, -total do\n  total = xs[i]",
       -- the body shortens the array, whose later passes are at lower keys all the same
       "for i = #xs, 1, -1 do\n  table.remove(xs)\n  total = xs[i]", "for i = #xs, 1, -1 do\n  xs[#xs] = nil\n  total = xs[i]" }) do
     local got = counted(loop .. "\nend\n")
     assert(got == "index_may_be_nil", got .. " in\n" .. loop)
+  end
+end
+
+local function test_a_numeric_loop_that_never_counts_is_refused()
+  for _, loop in ipairs({ "1, 0", "1.5, 1", "-1, -2", "1, 3, -1", "-3, -1, -2", "0, 5, -0.5", "1, 2, 0", "1, 2, 0.0", "1, 2, -0",
+      "#xs, 1", "#xs, 0", "(#xs), 1, 1", "1, #xs, -1" }) do
+    Programs.refused("local xs = { 1, 2 }\nfor i = " .. loop .. " do print(i, #xs) end\n", "loop_never_counts")
+  end
+  -- One pass is a pass, and what is not written out is not judged.
+  for _, loop in ipairs({ "1, 1", "1, 3", "3, 1, -1", "3, 1, -2", "#xs, 1, -1", "#xs, 10", "#xs + 1, 3", "1, #xs", "0, #xs - 1", "1, n",
+      "n, 1", "3, 1, n", "#xs, n", "0, #xs, -1", "3, #xs, -1", "10, #xs, -1", "#xs, 2" }) do
+    Programs.accepted("local xs = { 1, 2 }\nlocal n = tonumber(\"3\") or 0\nfor i = " .. loop .. " do print(i, #xs, n) end\n")
   end
 end
 
@@ -3183,7 +3240,7 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   assert(guarded("i >= 1 and i <= #xs", "    return xs[i]") == "")
   assert(guarded("1 <= i and #xs >= i", "    return xs[i]") == "")
   assert(guarded("i > 0 and i < #xs", "    return xs[i]") == "")
-  assert(guarded("c and (i >= 1) and (i <= #xs) and c", "    return xs[i]") == "")
+  assert(guarded("c and (i >= 1) and (i <= #xs) and #ys > 0", "    return xs[i]") == "")
   -- an operand, a declared local, a write at the index, a loop in the block and a call of `math` on the index
   assert(guarded("i >= 1 and i <= #xs", "    local a: integer = xs[i]\n    xs[i] = a + 1\n    return xs[i] * 2 + math.max(i, 2)") == "")
   assert(guarded("i >= 1 and i <= #xs", "    local s = 0\n    while s < 9 do\n      s = s + xs[i]\n    end\n    return s") == "")

@@ -714,12 +714,21 @@ local function test_one_byte_updates_do_not_allocate_a_slice_each()
   end
 end
 
+--- A JPEG's EXIF that names orientation 6.
+local EXIF_6 <const> = "\xff\xe1" .. string.pack(">I2", 34) .. "Exif\0\0MM\0\42" ..
+  string.pack(">I4I2I2I2I4I2I2I4", 8, 1, 0x112, 3, 1, 6, 0, 0)
+
 --- A decoded image is a block of the C heap that Lua is given as a string:
 --- a refusal at any step, that one's too, leaves none of it, and neither
 --- does an image that is refused half way.
 local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
   local png = assert(Codec.unbase64(
     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn4HhfwMAD3oDfgvLLrEAAAAASUVORK5CYII="))
+  local parts: mut {string} = {}
+  for i = 1, 64 * 64 do
+    parts[i] = string.char((i * 97) % 251, (i * 61) % 241, (i * 193) % 239, 255)
+  end
+  local noise = { width = 64, height = 64, rgba = table.concat(parts) }
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
@@ -727,6 +736,15 @@ local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
     assert(image.rgba == "\255\0\0\255\0\0\255\128")
     local again = assert(Image.encode(image))
     assert(assert(Image.info(again)).width == 2)
+    assert(assert(Image.resize(image, 3, 2)).height == 2)
+    -- One the core resizes on its side.
+    assert(assert(Image.resize(noise, 1, 256)).height == 256)
+    -- Larger than what is first taken for it.
+    assert(#assert(Image.encode(noise, { format = "jpeg", quality = 100 })) > 8192)
+    -- Turned as it is decoded: an orientation of 6 beside the picture.
+    local photo = assert(Image.encode(image, { format = "jpeg" }))
+    local turned = assert(Image.decode(photo:sub(1, 2) .. EXIF_6 .. photo:sub(3)))
+    assert(turned.width == 1 and turned.height == 2)
     local cut, why = Image.decode(png:sub(1, 45))
     assert(cut == nil and (tostring(why) == "image: truncated PNG" or tostring(why) == "image: out of memory"))
   end)

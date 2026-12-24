@@ -30,11 +30,14 @@ local function test_bare_success_usage_and_help_ignore_broken_project(tmp: strin
   local result = run(tmp, { "cache", "trim", "compiles", tmp .. "/missing", "--since-ns", "0", "--json" })
   assert(result.code == 0, result.stderr)
   assert((result.stdout or ""):find('"state":"missing"', 1, true), result.stdout)
+  local group = run(tmp, { "cache", "trim", "help" })
+  assert(group.code == 0 and (group.stdout or ""):find("usage: cosmic cache trim ", 1, true) ~= nil, group.stderr)
   for _, words in ipairs({ { "cache", "--help" }, { "help", "cache" } }) do
     local help = run(tmp, words)
     assert(help.code == 0 and (help.stdout or ""):find("usage: cosmic cache [--json | clean [name...]]", 1, true) ~= nil, help.stderr)
   end
-  for _, words in ipairs({ { "cache", "trim", "verdicts", "--help" }, { "help", "cache", "trim", "verdicts" } }) do
+  for _, words in ipairs({ { "cache", "trim", "verdicts", "--help" }, { "help", "cache", "trim", "verdicts" },
+      { "cache", "trim", "help", "verdicts" } }) do
     local help = run(tmp, words)
     assert(help.code == 0 and (help.stdout or ""):find("usage: cosmic cache trim verdicts", 1, true) ~= nil,
       help.stderr)

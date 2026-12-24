@@ -28,14 +28,12 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 return function(args: {string}): integer
   local top = args[1]!
-  for _, found in ipairs(assert(Fs.list(top))) do
-    if found:find("^sandbox%-") ~= nil then
-      local keep = if args[2] == "link" then sys.link else sys.rename end
-      assert(keep(top .. "/" .. found .. "/program.db", top .. "/moved"))
-      if args[2] == "stand-in" then assert(Fs.write(top .. "/" .. found .. "/program.db", "kept")) end
-      if args[2] ~= "link" then assert(sys.rename(top .. "/" .. found, top .. "/away")) end
-    end
-  end
+  local starts = top .. "/cosmic/starts"
+  local own = starts .. "/" .. assert(Fs.list(starts))[1]!
+  local keep = if args[2] == "link" then sys.link else sys.rename end
+  assert(keep(own .. "/program.db", top .. "/moved"))
+  if args[2] == "stand-in" then assert(Fs.write(own .. "/program.db", "kept")) end
+  if args[2] ~= "link" then assert(sys.rename(own, top .. "/away")) end
   print("moved")
   return 0
 end
@@ -46,6 +44,8 @@ end
     local ran = fixture.sealing(tmp, { "sandbox", "--promise=fattr", "--cwd", tmp, "--grant", tmp .. ":r",
       "--grant", top .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", top, case }, top)
     assert(ran.code == 0 and ran.out == "moved\n", tostring(ran.code) .. ran.out .. ran.err)
+    assert(#assert(Fs.list(top .. "/cosmic/starts")) == 0)
+    assert(Fs.remove_tree(top .. "/cosmic"))
     local left = table.concat(assert(Fs.list(top)), " ")
     if case == "stand-in" then
       assert(left == "away" and Fs.read(top .. "/away/program.db") == "kept", left)

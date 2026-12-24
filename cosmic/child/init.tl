@@ -2114,9 +2114,7 @@ local class Handle
       end
       return end_child(self)
     end
-    local deadline: integer?
-    if timeout_ns ~= nil then deadline = now() + timeout_ns end
-    deadline = sooner(deadline, self)
+    local deadline = sooner(Clock.deadline(timeout_ns), self)
     -- Services the child's pipes until it exits, `deadline` passes (nil)
     -- or the wait cannot go on: a signal the innermost open guard
     -- caught, a task cancelled, a child that cannot be asked about.
@@ -3973,8 +3971,7 @@ end
 
 --- Seals `main` ([`RELAY_MAIN`], or [`RELAY_CREDENTIAL_MAIN`]) and what it requires into a directory of its own,
 --- which the user a root caller's program runs as can search and read
---- (the 0700 one [`Fs.mkdtemp`] makes is shut to it, and its parents are
---- TMPDIR's, which the start says if they are too). The start removes it once
+--- (the 0700 one [`StartFiles.mkdtemp`] makes is shut to it). The start removes it once
 --- the relay has opened the database, before the program exists. Nil and why where this
 --- program does not carry the module or the database cannot be written.
 local function seal_relay(main: string): RelayProgram?, string
@@ -3983,7 +3980,7 @@ local function seal_relay(main: string): RelayProgram?, string
     return nil, "this program does not carry " .. main .. ", the relay's program (" ..
       (tostring(names):gsub("^.-:%d+: ", "")) .. "): a policy with connect needs a program that has it"
   end
-  local made, dir_trouble = Fs.mkdtemp("cosmic-relay-")
+  local made, dir_trouble = require("internal.cosmic.start_files").mkdtemp("cosmic-relay-")
   if made == nil then return nil, tostring(dir_trouble) end
   local dir: string = made
   local function fail(why: string): nil, string
@@ -4606,6 +4603,10 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     if channel ~= nil then
       sandbox.relay = { fd = channel[1], ports = { require("internal.cosmic.relay_config").http_port, require("internal.cosmic.relay_config").socks_port } } -- checked: field_fixed, index_may_be_nil
     end
+    local unveil = sandbox.unveil
+    if unveil ~= nil then
+      sandbox = { ...sandbox, unveil = { ...unveil, above = require("internal.cosmic.start_files").directory() } }
+    end
     local why = if held.wants_tmp then make_tmp(held) else "" end
     local layer = held.layer
     if why == "" and layer ~= nil then held.env["COSMIC_SANDBOX_LAYER"] = layer_text(layer) end
@@ -4654,9 +4655,8 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     if code == 0 then return nil, Failure.new(said) end
     return nil, Failure.system(code, nil, said)
   end
-  local deadline: integer?
   local timeout = opts.timeout_ns
-  if timeout ~= Child.FOREVER then deadline = now() + timeout end
+  local deadline = Clock.deadline(if timeout ~= Child.FOREVER then timeout else nil end)
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
     opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp = held.tmp end
@@ -5022,7 +5022,7 @@ end
 function Child.wait_any(handles: {Handle}, timeout_ns?: integer): (Handle) | (nil, Failure)
   if #handles == 0 then error("child: no handles to wait for", 2) end
   Poll.checked_ns(timeout_ns, "child", "timeout_ns", 2)
-  local deadline = if timeout_ns ~= nil then now() + timeout_ns else nil end
+  local deadline = Clock.deadline(timeout_ns)
   while true do
     for _, h in ipairs(handles) do
       if h._result then return h end

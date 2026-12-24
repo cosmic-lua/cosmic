@@ -256,8 +256,7 @@ local function test_a_session_is_named_and_googles_models_are_marked_for_the_cac
   local plain = assert(Json.encode(OpenRouter.provider.body({ model = "openai/gpt-5", effort = "low", system = "sys",
     where = "", tools = Json.array({}), messages = said, max_tokens = 5, stream = true })))
   assert(not has(plain, "cache_control") and not has(plain, "session_id"), plain)
-  -- Anthropic's models have the end of the conversation marked too, on its last part, but not in a request for a
-  -- summary, which no request reads on from.
+  -- Anthropic's models have the end of the conversation marked too, on its last part.
   local claude: Provider.Input = { model = "anthropic/claude-haiku-4.5", effort = "low", system = "sys", where = "",
     tools = Json.array({}), messages = assert(Json.decode_array('[{"role":"user","content":[' ..
         '{"type":"text","text":"first"}]},{"role":"assistant","content":"yes"},{"role":"user","content":[' ..
@@ -270,8 +269,6 @@ local function test_a_session_is_named_and_googles_models_are_marked_for_the_cac
   assert(has(whole, '{' .. MARK .. ',"image_url":{"url":"https://x.example/a.png"},"type":"image_url"}'), whole)
   local _, marks = whole:gsub('"cache_control"', "")
   assert(marks == 2, whole)
-  local _, summed = assert(Json.encode(assert(OpenRouter.provider.summary)(claude))):gsub('"cache_control"', "")
-  assert(summed == 1, tostring(summed))
   local gemma = assert(Json.encode(OpenRouter.provider.body({ model = "google/gemma-3-27b-it", effort = "low",
     system = "sys", where = "", tools = Json.array({}), messages = said, max_tokens = 5, stream = true })))
   assert(not has(gemma, "cache_control"), gemma)
@@ -649,6 +646,36 @@ local function test_a_session_whose_context_is_full_goes_on_after_two_failed_sum
   assert(has(messages_sent(sent, #sent), "replaced by this summary"))
 end
 
+local function test_a_summary_of_little_makes_room_for_a_long_prompt()
+  -- 12000 tokens, then a prompt that fits a context of 200000 only without them.
+  local s, sent = session_on({}, 200000, nil, nil, strict(200000, 0, "ok"))
+  assert(s:prompt(string.rep("word ", 9600)))
+  local ok, why = s:prompt(string.rep("word ", 149600))
+  assert(ok, why)
+  assert(#sent == 3 and has(messages_sent(sent, 2), "replaced by your summary"), tostring(#sent))
+end
+
+local function test_a_long_summary_is_not_summed_up_again_alone()
+  -- A summary of 12000 tokens, two short prompts, and one of 160000: a second would cover little but the first.
+  local s, sent = session_on({ streamed_text("first", 160000), streamed_text(string.rep("word ", 7200), 100),
+    streamed_text("second", 12000), streamed_text("third", 12010), streamed_text("fourth", 172000) }, 200000)
+  assert(s:prompt(string.rep("word ", 90000)))
+  assert(s:prompt("go") and #sent == 3)
+  assert(s:prompt("go on") and s:prompt(string.rep("word ", 96000)))
+  assert(#sent == 5 and not has(messages_sent(sent, 5), "replaced by your summary"), tostring(#sent))
+end
+
+local function test_a_summary_is_16000_tokens_where_the_context_has_the_room()
+  -- Of a context of 64000 tokens it is 8000 (below): more leaves the conversation too little.
+  for context, most in pairs({ [128000] = 16000, [1000000] = 16000, [96000] = 12000, [32000] = 8000 }) do
+    local s, sent = session_on({}, context, { agent_fixture.SAY }, agent_fixture.history(20, math.min(context, 200000) // 12),
+      strict(context, 0, "done"))
+    assert(s:prompt("go on"))
+    assert(has(messages_sent(sent, 1), "replaced by your summary") and sent[1]!["max_tokens"] == most,
+      tostring(context) .. " " .. tostring(sent[1]!["max_tokens"]))
+  end
+end
+
 local function test_a_summary_leaves_out_the_newest_steps_that_leave_it_no_room()
   -- 60000 tokens of 64000: a whole summary of them does not fit.
   local s, sent = session_on({}, 64000, { agent_fixture.SAY }, agent_fixture.history(20, 6000),
@@ -993,15 +1020,67 @@ local function test_a_models_context_is_its_largest_endpoints()
     asked[#asked + 1] = path
     return endpoints(64000)
   end
-  assert(OpenRouter.context("x/y:free", get) == 64000 and asked[1] == "/models/x/y:free/endpoints")
+  assert(assert(OpenRouter.context("x/y:free", get)).tokens == 64000 and asked[1] == "/models/x/y:free/endpoints")
   -- A suffix that says how a model is routed is no part of its name.
-  assert(OpenRouter.context("x/y:nitro", get) == 64000 and asked[2] == "/models/x/y/endpoints")
+  assert(assert(OpenRouter.context("x/y:nitro", get)).tokens == 64000 and asked[2] == "/models/x/y/endpoints")
   -- A name that is none is asked of no one, and a reply that says nothing gives nothing.
   assert(OpenRouter.context("x/../y?z", get) == nil and OpenRouter.context("openrouter/auto", get) == nil and #asked == 2)
   for _, said in ipairs({ "", "[]", "not json", '{"data":{"endpoints":[]}}', '{"data":{"endpoints":[{"context_length":0}]}}' }) do
     assert(OpenRouter.context("x/y", function(_: string): string? return said end) == nil, said)
   end
   assert(OpenRouter.context("x/y", function(_: string): string? return nil end) == nil)
+end
+
+--- What the API gives of a model of 1M tokens whose prices rise from each of `steps` on.
+local function priced(steps: {integer}): string
+  local overrides: mut {Json.Value} = { { utc_start = 1, prompt = "0.1" } }
+  for _, step in ipairs(steps) do
+    overrides[#overrides + 1] = { min_prompt_tokens = step, prompt = "0.5" }
+  end
+  return (assert(Json.encode({ data = { endpoints = Json.array({ { context_length = 1000000, pricing = { prompt = "0.1" } },
+    { context_length = 200000, pricing = { prompt = "0.1", overrides = Json.array(overrides) } } }) } })))
+end
+
+local function test_a_conversation_is_summed_up_before_its_model_costs_more()
+  local function step_of(steps: {integer}): integer?
+    local takes = assert(OpenRouter.context("x/y", function(_: string): string?
+      return priced(steps)
+    end))
+    assert(takes.tokens == 1000000)
+    return takes.price_step
+  end
+  local none: {integer} = {}
+  assert(step_of({ 100000 }) == 100000 and step_of({ 272000, 128000 }) == 128000 and step_of(none) == nil)
+  -- One too low to be worth a summary is passed over.
+  assert(step_of({ 32000, 256000 }) == 256000 and step_of({ 32000 }) == nil)
+  assert(OpenRouter.compact_at(1000000, 100000) == 90000 and OpenRouter.compact_at(1000000, 272000) == 150000)
+  assert(OpenRouter.compact_at(1000000) == 150000 and OpenRouter.compact_at(nil, 100000) == 90000)
+  assert(OpenRouter.compact_at(100000, 100000) == 60000)
+
+  -- 92000 tokens read, of a model that takes 1M: summed up where the prices rise at 100000, and not otherwise.
+  local function requests(steps: {integer}, replies: {string}): {string}
+    local bodies: mut {string} = {}
+    local s = Agent.new({ provider = OpenRouter.provider, model = "x/y", effort = "low", base_url = "https://or.test",
+      sign = function(): ({string: string}) | (nil, Failure)
+        return { authorization = "Bearer k" }
+      end, system = "sys",
+      cwd = "/", tools = {}, send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+        if url:sub(-10) == "/endpoints" then
+          return { status = 200, headers = {}, body = Stream.from_string(priced(steps)) }
+        end
+        local text = tostring(opts.body)
+        bodies[#bodies + 1] = text
+        return { status = 200, headers = {}, body = Stream.from_string(assert(replies[#bodies])) }
+      end })
+    assert(s:prompt(string.rep("word ", 72000)))
+    assert(s:prompt("and then?"))
+    return bodies
+  end
+  local first, second = streamed_text("first", 92000), streamed_text("second", 10)
+  local summed = requests({ 100000 }, { first, streamed_text("the summary", 900), second })
+  assert(#summed == 3 and has(summed[2]!, "replaced by your summary") and has(summed[3]!, "the summary"))
+  local whole = requests(none, { first, second })
+  assert(#whole == 2 and not has(whole[2]!, "replaced by your summary"))
 end
 
 local function test_a_summary_that_fails_or_is_cut_off_leaves_the_conversation_whole()
@@ -1043,6 +1122,39 @@ local function test_a_summary_names_the_tools_and_calls_none()
   local summary = assert(OpenRouter.provider.summary)
   local text = assert(Json.encode(summary(input)))
   assert(has(text, '"tool_choice":"none"') and has(text, '"name":"run"') and has(text, "replaced by your summary"), text)
+end
+
+local function test_a_request_for_a_summary_reads_the_conversation_from_the_cache()
+  local tools = assert(Json.decode_array('[{"name":"run","description":"d","input_schema":{"type":"object"}}]'))
+  local input: Provider.Input = { model = "anthropic/claude-sonnet-5.6", effort = "medium", system = "sys", where = "here",
+    tools = Json.array(tools), messages = assert(Json.decode_array('[{"role":"user","content":"hi"},{"role":"assistant",' ..
+        '"content":[{"type":"tool_use","id":"c1","name":"run","input":{}}]},{"role":"user","content":[' ..
+        '{"type":"tool_result","tool_use_id":"c1","content":"done"}]}]')), max_tokens = 9, stream = true,
+    session = "s" }
+  local reply, summary = OpenRouter.provider.body(input), assert(OpenRouter.provider.summary)(input)
+  -- The cache holds what the last request sent up to its mark: the request for a summary is that request, then the ask.
+  local sent, asked = assert(Json.array_of(reply["messages"])), assert(Json.array_of(summary["messages"]))
+  assert(#asked == #sent + 1 and has(assert(Json.encode(sent[#sent]!)), '"cache_control"'))
+  for i, m in ipairs(sent) do
+    assert(assert(Json.encode(asked[i]!)) == assert(Json.encode(m)), "message " .. tostring(i))
+  end
+  assert(assert(Json.encode(asked[#asked]!)) == assert(Json.encode({ role = "user", content = OpenRouter.SUMMARY_ASK })))
+  for k, v in pairs(reply) do
+    if k ~= "messages" then
+      assert(assert(Json.encode(summary[k]!)) == assert(Json.encode(v)), k)
+    end
+  end
+  assert(summary["tool_choice"] == "none" and reply["tool_choice"] == nil)
+  -- An older model drops its earlier thinking at the ask, so its cache is no use: a cheap summary, with no mark but the
+  -- system's.
+  for model, effort in pairs({ ["claude-haiku-4.5"] = "low", ["claude-sonnet-4.5"] = "low", ["claude-opus-4.1"] = "low",
+      ["claude-opus-4"] = "low", ["claude-3.5-haiku"] = "low", ["claude-opus-4.5"] = "medium",
+      ["claude-sonnet-4.6"] = "medium", ["claude-haiku-5.5:nitro"] = "medium" }) do
+    local body = assert(OpenRouter.provider.summary)({ ...input, model = "anthropic/" .. model })
+    local _, marks = assert(Json.encode(body)):gsub('"cache_control"', "")
+    assert(assert(Json.encode(body["reasoning"]!)) == '{"effort":"' .. effort .. '"}', model)
+    assert(marks == (if effort == "low" then 1 else 2 end), model .. " " .. tostring(marks))
+  end
 end
 
 local function long_input(): Provider.Input

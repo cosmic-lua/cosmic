@@ -2435,6 +2435,50 @@ local function numeric_bound(ctx: Ctx, e: Ast.Exp, what: string): integer
   return Operands.arithmetic_operand(ctx, e, t, "for " .. what)
 end
 
+--- Reports the loop `s` where what is written shows that it cannot count: a step of 0, at which Lua raises, a literal start
+--- past a literal limit, and a length counted up to 1 or less (`for i = #xs, 1 do`), or 1 counted down to a length, which runs
+--- its body for a list of one item or none alone.
+local function loop_counts(ctx: Ctx, s: Ast.ForNum)
+  local function number_of(e: Ast.Exp?): number?
+    if e == nil then return nil end
+    local at = peel(e)
+    if at.kind == "Unary" and at.op == "-" then
+      local by = number_of(at.operand)
+      return if by ~= nil then -by else nil end
+    end
+    return if at.kind == "Integer" or at.kind == "Float" then at.value else nil end
+  end
+  local function counts_length(e: Ast.Exp): boolean
+    local at = peel(e)
+    return at.kind == "Unary" and at.op == "#"
+  end
+  local step_node = s.step
+  local step = if step_node == nil then 1 else number_of(step_node) end
+  if step == nil then return end
+  if step_node ~= nil and step == 0 then
+    report(ctx, "loop_never_counts", step_node, "the step of this `for` is 0, and Lua raises \"'for' step is zero\"",
+      "write the step the loop counts by, or leave it out to count by 1", {})
+    return
+  end
+  local from, to = number_of(s.from), number_of(s.to)
+  local up = step > 0
+  local start, limit = text_of(ctx, s.from), text_of(ctx, s.to)
+  -- A length is 0 or more, so it never counts up to less.
+  local never = (from ~= nil and to ~= nil and (if up then from > to else from < to end)) or
+    (up and counts_length(s.from) and to ~= nil and to < 0)
+  local down = up and counts_length(s.from) and to ~= nil and to <= 1
+  local rising = not up and from == 1 and counts_length(s.to)
+  if not (never or down or rising) then return end
+  local name = s.var.name
+  -- The same step the other way; a step of 1 is left out.
+  local by = if step == -1 then "" elseif up then ", -" .. tostring(step) else ", " .. tostring(-step) end
+  local other = "to count " .. (if up then "down" else "up" end) .. " write `for " .. name .. " = " .. start .. ", " .. limit .. by .. " do`"
+  report(ctx, "loop_never_counts", s.from, "this `for` counts " .. (if up then "up" else "down" end) .. " from " ..
+      quoted(start) .. " to " .. quoted(limit) .. ", so its body " .. (if never then "never runs" else
+        "runs only where " .. quoted(if down then start else limit end) .. " is at most " .. (if down then limit else start end) end),
+    other .. (if never then "" else ", or test the length with an `if`" end), {})
+end
+
 local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   local from = numeric_bound(ctx, s.from, "start")
   local _ = numeric_bound(ctx, s.to, "limit")
@@ -2443,6 +2487,7 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   if step_node ~= nil then
     step = numeric_bound(ctx, step_node, "step")
   end
+  loop_counts(ctx, s)
   ctx.vars[s.var.id] = if from == 1 and step == 1 then ctx.store.integer else ctx.store.number end
   if Writes.counts_up(s) then
     ctx.positive[s.var.id] = true
@@ -2882,8 +2927,12 @@ end
 --- where the ends of the arms, and of the path that took none, meet.
 local function if_statement(ctx: Ctx, s: Ast.If)
   local ends: mut {Flow.State} = {}
+  local failed: mut {string: boolean} = {}
+  local live = ctx.flow.live
   for _, arm in ipairs(s.arms) do
+    local told, reached = #ctx.errors, ctx.flow.live or not live
     local _ = condition(ctx, arm.cond)
+    Operators.arm_repeats(ctx, arm.cond, failed, reached, #ctx.errors > told)
     local yes, no = edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
     local waiting: mut {Ast.Node} = {}
@@ -3140,6 +3189,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
+    said_operands = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type

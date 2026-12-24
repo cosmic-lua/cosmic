@@ -422,7 +422,6 @@ verb.spec = {
   name = "hash",
   guide = "hashing bytes",
   tests = { "cmd.cosmic.hash_test", "cmd.cosmic.hash_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`hash` prints digests, and exits 0 when all is well, 1 when a `check` fails, 2 for a command line it refused, 5 for a file, a listed one too, or a sums file it could not read, or a write that failed.",

@@ -349,7 +349,6 @@ verb.spec = {
   name = "acme",
   guide = "more quick tools",
   tests = { "cmd.cosmic.acme_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`acme` prints a key or a chain when no file is named, and nothing after; it exits 0 when it wrote, 2 when it refuses its command line, 5 when the server or a challenge refused an issue, a request failed, or a file could not be read, used or written.",
