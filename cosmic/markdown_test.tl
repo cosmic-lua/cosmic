@@ -251,6 +251,30 @@ local function test_line_breaks_and_a_nul_are_read_alike_wherever_they_stand()
   assert(Html.raw(Markdown.inline("a\r\nb\0")) == "a\nb\u{FFFD}")
 end
 
+local function test_a_list_is_loose_by_a_blank_line_between_blocks_of_an_item_alone()
+  assert(render("- a\n  - b\n\n    c\n- d") ==
+      "<ul>\n<li>a\n<ul>\n<li><p>b</p>\n<p>c</p></li>\n</ul></li>\n<li>d</li>\n</ul>\n")
+  has(render("- a\n  - b\n\n  c"), "<li><p>a</p>")
+  has(render("- a\n  - b\n\n- c"), "<li><p>a</p>")
+end
+
+local function test_a_tab_after_a_quotes_mark_is_counted_from_the_lines_start()
+  assert(render(">\t\tfoo") == "<blockquote>\n<pre><code>  foo\n</code></pre>\n</blockquote>\n")
+  assert(render("> >\t  foo") == "<blockquote>\n<blockquote>\n<p>foo</p>\n</blockquote>\n</blockquote>\n")
+  assert(render("> - a\n> \t- b") == render("> - a\n>   - b"))
+  has(render("> \t\tfoo"), "<code>  foo\n")
+end
+
+local function test_an_autolink_in_a_link_is_its_text()
+  assert(render("[a <https://x.com> b](/y)") ==
+      '<p><a href="/y" rel="noopener noreferrer">a https://x.com b</a></p>\n')
+end
+
+local function test_a_block_that_the_text_leaves_open_ends_with_its_last_line()
+  assert(render("```\na\n") == "<pre><code>a\n</code></pre>\n")
+  assert(render("```\na\n\n") == "<pre><code>a\n\n</code></pre>\n")
+end
+
 local function test_list_from_zero()
   assert(render("0. a\n1. b") == '<ol start="0">\n<li>a</li>\n<li>b</li>\n</ol>\n')
 end

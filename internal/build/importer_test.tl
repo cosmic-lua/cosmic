@@ -1065,12 +1065,13 @@ local function test_image_hash_leaves_out_teal_under_core()
 end
 
 --- A rebuild lays the artifact out with the running tool's own
---- internal/build/artifact.tl, so an edit to it boots, as one to the launcher does.
+--- internal/build/artifact.tl and layout, so an edit to either boots, as one to the launcher does.
 local function test_image_hash_covers_the_artifact_layout()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-image-artifact-"))
-  for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "bin" }) do
+  for _, dir in ipairs({ "internal/build", "internal/cosmic", "core", "cosmic", "cmd/cosmic", "bin" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
   end
+  assert(Fs.write(root .. "/internal/cosmic/artifact_layout.tl", "return {}\n"))
   assert(Fs.write(root .. "/internal/build/artifact.tl", "return {}\n"))
   assert(Fs.write(root .. "/internal/build/launcher.tl", "return {}\n"))
   local image = image_hash_of(root)
@@ -1079,6 +1080,9 @@ local function test_image_hash_covers_the_artifact_layout()
   assert(moved ~= image, "an edit to internal/build/artifact.tl did not move the core's hash")
   assert(Fs.write(root .. "/internal/build/launcher.tl", "return { changed = true }\n"))
   assert(image_hash_of(root) ~= moved, "an edit to internal/build/launcher.tl did not move the core's hash")
+  local launched = image_hash_of(root)
+  assert(Fs.write(root .. "/internal/cosmic/artifact_layout.tl", "return { changed = true }\n"))
+  assert(image_hash_of(root) ~= launched, "an edit to internal/cosmic/artifact_layout.tl did not move the core's hash")
 end
 
 --- The identity a boot of the tree `handle` stages compiles by ([`code_identity.coded_of`]), of a tree that may hold no

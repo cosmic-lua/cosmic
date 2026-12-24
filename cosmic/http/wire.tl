@@ -419,21 +419,6 @@ local function refused(status: integer, why: string): (nil, wire.Refusal)
   return nil, { status = status, why = why }
 end
 
---- The comma-separated members of a header's value, trimmed, the
---- empty ones dropped.
-local function members(value: string): {string}
-  if not value:find(",", 1, true) then
-    local bare = Fields.trim(value)
-    return if bare == "" then {} else { bare } end
-  end
-  local out: mut {string} = {}
-  for member in value:gmatch("[^,]+") do
-    local bare = Fields.trim(member)
-    if bare ~= "" then out[#out + 1] = bare end
-  end
-  return out
-end
-
 --- The size a Content-Length's value names; nil and a Failure where it is
 --- empty or no digits, or is a list, or the joined values of a repeated
 --- header, whose sizes differ (RFC 9112 6.3).
@@ -442,7 +427,7 @@ local function content_length(value: string): (integer) | (nil, Failure)
   if #value <= 18 and value:find("^%d+$") ~= nil then
     return assert(math.tointeger(tonumber(value)))
   end
-  local lengths = members(value)
+  local lengths = Fields.members(value)
   if #lengths == 0 then return nil, Failure.new("Content-Length is empty") end
   local first = Fields.length_or_most(lengths[1])
   if first == nil then return nil, Failure.new("Content-Length is not digits") end
@@ -463,14 +448,15 @@ local record Target
   authority?: string
 end
 
---- Whether `value` is a Host value (RFC 9110 7.2): empty, or a name or
+--- Whether `value` is a Host value (RFC 9110 7.2), as a request's Host
+--- header and an HTTP/2 request's `:authority` are held to: empty, or a name or
 --- an IPv4 address, or an IPv6 address in brackets, then a port from 0
 --- to 65535 or not, as [`Url.parse`] reads an authority. A name holds
 --- letters, digits and `-._~!$&'()*+;=`: the reg-name of RFC 3986 less
 --- its comma, which is how two values join into one, and its percent
 --- escapes, which no name a server goes by needs, so that a proxy in
 --- front and the app cannot read one Host two ways.
-local function valid_host(value: string): boolean
+function wire.host(value: string): boolean
   if value == "" then return true end
   if value:find("[^%w%-._~!$&'()*+;=:%[%]]") then return false end
   -- A name or IPv4 address, and a port or not, is read here as Url.parse
@@ -513,12 +499,6 @@ local function target_parts(method: string, target: string): (Target) | (nil, Fa
   local mark = target:find("?", 1, true)
   if mark == nil then return { path = target, query = "" } end
   return { path = target:sub(1, mark - 1), query = target:sub(mark + 1) }
-end
-
---- Whether `value` is a Host value, as a request's Host header and an
---- HTTP/2 request's `:authority` are held to: see [`valid_host`].
-function wire.host(value: string): boolean
-  return valid_host(value)
 end
 
 --- The path and query of an HTTP/2 request's `:path` for `method`: a
@@ -615,20 +595,20 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (
   end
   local host = headers["host"]
   if host ~= nil and host ~= input.host then
-    if not valid_host(host) then return refused(400, "the Host is no host and port") end
+    if not wire.host(host) then return refused(400, "the Host is no host and port") end
     input.host = host
   end
   local close = version == "HTTP/1.0"
   local connection = headers["connection"]
   if connection ~= nil then
-    for _, option in ipairs(members(connection:lower())) do
+    for _, option in ipairs(Fields.members(connection:lower())) do
       if option == "close" then close = true end
     end
   end
   local expects_continue = false
   local expect = headers["expect"]
   if version == "HTTP/1.1" and expect ~= nil then
-    for _, expectation in ipairs(members(expect:lower())) do
+    for _, expectation in ipairs(Fields.members(expect:lower())) do
       if expectation ~= "100-continue" then
         return refused(417, "this server meets no expectation but 100-continue")
       end
@@ -638,7 +618,7 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (
   -- An absolute-form target names the host, and Host is replaced by it
   -- (RFC 9112 3.2.2).
   if authority ~= nil then
-    if not valid_host(authority) then
+    if not wire.host(authority) then
       return refused(400, "the target's host is no host and port")
     end
     headers["host"] = authority
@@ -816,14 +796,6 @@ function wire.request_head(method: string, target: string, lines: {wire.Line}): 
   wire.write_lines(out, lines)
   out[#out + 1] = "\r\n"
   return table.concat(out, "\r\n")
-end
-
---- The size a Content-Length value to write names, the rule its reader
---- holds to: nil for a list, for no digits, or for a size past 18 of
---- them.
-function wire.length_of(value: string | {string}): integer?
-  if not value is string then return nil end
-  return Fields.length(value)
 end
 
 --- Whether a reply of `status` carries no body: a 1xx, 204 or 304.
@@ -1275,7 +1247,7 @@ local function framed(p: StepParser, after: integer): wire.Event
         end
       end
     end
-    local codings = members(table.concat(te, ", "):lower())
+    local codings = Fields.members(table.concat(te, ", "):lower())
     if #codings ~= 1 or codings[1] ~= "chunked" then
       -- A coding before a last `chunked` alone is one a server could
       -- decode and does not (501); any other list frames no body.

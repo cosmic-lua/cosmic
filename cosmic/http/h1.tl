@@ -436,15 +436,6 @@ local function send_body(conn: Net.Conn, meter: Meter.Gauge, body: string | Stre
   sending.ended = true
 end
 
---- Whether `value`, a Connection header's, asks for the connection to be
---- closed.
-function H1.closes(value: string): boolean
-  for item in value:gmatch("[^,]+") do
-    if Fields.trim(item):lower() == "close" then return true end
-  end
-  return false
-end
-
 --- The response's headers as [`H1.Answer.headers`] says, and its first
 --- Location that is not empty.
 local function headers_of(response: wire.Parsed): {string:string}, string?
@@ -500,7 +491,7 @@ local function heard(e: Exchange, wrote: boolean, tasked: boolean): (H1.Answer) 
       local connection = response.headers["connection"]
       -- Nothing more can go over a connection that refused a write.
       e.keep = wrote and response.protocol == "HTTP/1.1" and not e.request.closing and
-        (connection == nil or not H1.closes(connection))
+        not Fields.lists(connection, "close")
       local headers, location = headers_of(response)
       local sending = e.sending
       local unsent: (function(): Failure?)? = nil
