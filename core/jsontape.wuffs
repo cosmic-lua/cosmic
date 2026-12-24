@@ -123,6 +123,8 @@ pub struct reader?(
         f_depth : base.u32[..= 1000],
         // The commas read in the innermost open container.
         f_count : base.u64,
+        // Where the last one is, in a text that may hold comments, whose commas are none.
+        f_comma : base.u64,
 
         // What escaped!, name! and number5! read, beside f_at: whether an escape; and a number's first word and digits.
         f_escaped : base.bool,
@@ -287,6 +289,9 @@ pub func reader.read!(src: roslice base.u8) base.status {
             }
             c = rest[0]
             if c == ',' {
+                if wide {
+                    this.f_comma = args.src.length() ~mod- rest.length()
+                }
                 rest = rest[1 ..]
                 count ~mod+= 1
                 first = false
@@ -415,6 +420,9 @@ pub func reader.read!(src: roslice base.u8) base.status {
                 if rest.length() > 0 {
                     // The comma after most values, passed at once.
                     if (rest[0] == ',') and (depth > 0) {
+                        if wide {
+                            this.f_comma = args.src.length() ~mod- rest.length()
+                        }
                         rest = rest[1 ..]
                         count ~mod+= 1
                         state = VALUE
@@ -440,6 +448,9 @@ pub func reader.read!(src: roslice base.u8) base.status {
                 if not first {
                     if not this.f_json5 {
                         status = "#trailing comma is not allowed"
+                        if wide and (this.f_comma <= args.src.length()) {
+                            rest = args.src[this.f_comma ..]
+                        }
                         break.token
                     }
                     // The comma before is counted, and no member follows it.
@@ -509,6 +520,9 @@ pub func reader.read!(src: roslice base.u8) base.status {
             if not first {
                 if not this.f_json5 {
                     status = "#trailing comma is not allowed"
+                    if wide and (this.f_comma <= args.src.length()) {
+                        rest = args.src[this.f_comma ..]
+                    }
                     break.token
                 }
                 first = true
@@ -701,6 +715,9 @@ pub func reader.read!(src: roslice base.u8) base.status {
                 if rest.length() > 0 {
                     // The comma after most values, passed at once.
                     if (rest[0] == ',') and (depth > 0) {
+                        if wide {
+                            this.f_comma = args.src.length() ~mod- rest.length()
+                        }
                         rest = rest[1 ..]
                         count ~mod+= 1
                         state = VALUE
@@ -729,6 +746,9 @@ pub func reader.read!(src: roslice base.u8) base.status {
             if rest.length() > 0 {
                 // The comma after most values, passed at once.
                 if (rest[0] == ',') and (depth > 0) {
+                    if wide {
+                        this.f_comma = args.src.length() ~mod- rest.length()
+                    }
                     rest = rest[1 ..]
                     count ~mod+= 1
                     state = VALUE

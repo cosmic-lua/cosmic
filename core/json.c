@@ -12,15 +12,13 @@
 #include "chars.h"
 #include "fail.h"
 #include "fault.h"
+#include "decimal.h"
 #include "guard.h"
 #include "lauxlib.h"
 #include "memory.h"
 #include "simd_text.h"
 #include "yyjson.h"
 
-/* Before the header: it makes the C of Wuffs that reads a float part of
- * this file. */
-#define WUFFS_CONFIG__MODULE__BASE__FLOATCONV
 /* The reader is not watched for the coverage of core/coverage.c, as no
  * library is: a mark for each of its blocks takes up to half as long again
  * over a text. */
@@ -51,8 +49,8 @@
 #define NUMBER_TYPE "cosmic.json.number"
 
 /* How many arrays and objects may nest when the caller names no limit,
- * and the most any caller may name: both walks below recurse once per
- * level, on the C stack. */
+ * and the most any caller may name: what writes a value recurses once
+ * per level, on the C stack. */
 #define DEFAULT_DEPTH 64
 #define MAX_DEPTH 1000
 
@@ -201,7 +199,8 @@ static void push_path (lua_State *L, const struct path *p) {
 
 /* A text is read by core/jsontape.wuffs, which writes its tokens on a tape of
  * bounded size, as often as the text needs; this file makes Lua values of
- * them as they come. So nothing but the values grows with the text, and
+ * them as they come. So nothing grows with the text but the values, and the
+ * keys of an object that is only checked and has more than SPANS_EACH; and
  * what is refused first in the text is what a refusal names. */
 
 /* How much of a value is made. */
@@ -508,36 +507,28 @@ static void push_raw_number (lua_State *L, const char *s, size_t n) {
   if (is_json_number(t, m)) {
     push_big_number(L, t, m);
   } else {
-    lua_pushnumber(L, strtod(t, NULL));
+    lua_pushnumber(L, cosmic_decimal_read(t, m));
   }
   lua_remove(L, -2);
 }
 
-/* The powers of ten that a double holds exactly. */
-static const double exact_powers[] = {
-  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
-  1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
-};
-
 /* The double nearest a DECIMAL token's number: its first word, its digits
- * and its text, which a Lua string holds, so that strtod stops. */
-static double nearest (uint64_t word, uint64_t digits, const char *text) {
-  if ((word & WUFFS_JSONTAPE__INEXACT) != 0) return strtod(text, NULL);
+ * and its text. */
+static inline double nearest (uint64_t word, uint64_t digits, const char *text, size_t n) {
+  if ((word & WUFFS_JSONTAPE__INEXACT) != 0) return cosmic_decimal_read(text, n);
   int32_t power = (int32_t)(uint32_t)(word >> 32);
   double f;
-  if (digits == 0) {
-    f = 0;
-  } else if (digits <= (uint64_t)1 << 53 && power >= -22 && power <= 22) {
-    /* Both are exact, so the one operation rounds once. */
-    f = power < 0 ? (double)digits / exact_powers[-power] : (double)digits * exact_powers[power];
-  } else if (power >= -307 && power <= 288) {
-    int64_t bits = wuffs_private_impl__parse_number_f64_eisel_lemire(digits, power);
-    if (bits < 0) return strtod(text, NULL);
-    memcpy(&f, &bits, sizeof f);
-  } else {
-    return strtod(text, NULL);
-  }
+  if (!cosmic_decimal_exact(digits, power, &f)) f = cosmic_decimal_scaled(digits, power);
   return (word & WUFFS_JSONTAPE__NEGATIVE) != 0 ? -f : f;
+}
+
+/* Whether a DECIMAL token's number is one that push_decimal_token pushes,
+ * of which nothing is made. */
+static bool decimal_fits (const struct reading *r, uint64_t word, uint64_t digits, size_t at, size_t n) {
+  if (r->big_numbers || r->layout.json5) return true;
+  /* 64 bits of digits times ten to the 288 are in range. */
+  if ((word & WUFFS_JSONTAPE__INEXACT) == 0 && (int32_t)(uint32_t)(word >> 32) <= 288) return true;
+  return isfinite(nearest(word, digits, bytes_at(r, at, n), n));
 }
 
 /* Pushes a DECIMAL token's number, whose text is the `n` bytes at `at`; or
@@ -551,7 +542,7 @@ static bool push_decimal_token (const struct reading *r, uint64_t word, uint64_t
     push_raw_number(r->L, text, n);
     return true;
   }
-  double f = nearest(word, digits, text);
+  double f = nearest(word, digits, text, n);
   if (isinf(f)) {
     if (r->big_numbers) {
       push_raw_number(r->L, text, n);
@@ -862,11 +853,11 @@ static bool read_value (const struct reading *r, enum keep keep, struct refusal 
           word += 2;
           break;
           case WUFFS_JSONTAPE__DECIMAL:
-          if (!push_decimal_token(r, first, word[1], (size_t)word[2], (size_t)word[3])) {
+          if (now == KEEP_NONE ? !decimal_fits(r, first, word[1], (size_t)word[2], (size_t)word[3])
+                               : !push_decimal_token(r, first, word[1], (size_t)word[2], (size_t)word[3])) {
             *refused = (struct refusal){past_range, (size_t)word[2], depth};
             return false;
           }
-          if (now == KEEP_NONE) lua_pop(L, 1);
           word += 4;
           break;
           case WUFFS_JSONTAPE__TEXT:
@@ -2870,7 +2861,7 @@ static int put_reading (struct encoding *e, struct reading *r) {
   wuffs_jsontape__reader__begin(&reader->tokens, (uint32_t)r->max_depth, r->options | WUFFS_JSONTAPE__NUMBERS);
   wuffs_base__slice_u8 text = wuffs_base__make_slice_u8((uint8_t *)r->text, r->len);
   while (wuffs_jsontape__reader__done(&reader->tokens) == 0) {
-    wuffs_base__status read = wuffs_jsontape__reader__read(&reader->tokens, text);
+    wuffs_base__status read = read_tape(&reader->tokens, text);
     if (!wuffs_base__status__is_ok(&read)) return refuse(e, "cannot format a text that changed");
     const uint64_t *word = reader->tokens.private_impl.f_f_tape;
     const uint64_t *end = word + wuffs_jsontape__reader__wrote(&reader->tokens);

@@ -44,7 +44,7 @@ local record json
   -- outside 1 to `depth_limit`. With `record`, the text is that line
   -- of a JSON Lines text: a failure names that line, its column
   -- counted from the text's start, whatever line ends the text holds;
-  -- one out of memory or holding no value names that line alone.
+  -- one holding no value names that line alone.
   -- Raises when `record` is negative. With `only`, the text is checked
   -- whole as `check` checks it, then only the values it selects are built (see
   -- [`Selection`]); what a step does not reach is left out, and an array

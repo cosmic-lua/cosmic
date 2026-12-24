@@ -148,6 +148,18 @@ local function test_a_large_text_is_refused_at_its_place()
   end
 end
 
+--- A selection, and `format`, go on at the next tape as `decode` does.
+local function test_a_selection_and_a_format_cross_tapes()
+  for before = FIRST_TAPE, FIRST_TAPE + 16 do
+    local text = "[" .. ("0,"):rep(before) .. '{"a":[1.50,{"b\\n":"c"},null],"d":{"e":[[]],"f":2}},18446744073709551616]'
+    assert(Json.format(text) == text)
+    local picked = Json.array_of(assert(Json.decode_array(text, { only = { { before + 1, "a", 2 }, { before + 1, "d", "f" } } }))[before + 1])
+    assert(picked == nil)
+    local row = Json.object_of(assert(Json.decode_array(text, { only = { { before + 1, "d", "f" } } }))[before + 1])
+    assert(row ~= nil and row["a"] == nil and Json.object_of(row["d"])!["f"] == 2)
+  end
+end
+
 --- Nothing the size of the text is held to check it.
 local function test_a_large_text_is_checked_in_little_memory()
   local text = "[" .. many(ROW, LARGE) .. "]"
@@ -241,6 +253,16 @@ local function fuzz_a_value_reads_the_same_at_the_end_of_a_tape(): Fuzz.Target
       for i, way in ipairs(WAYS) do
         local why = moved(input, FIRST_TAPE - #input % 40, way)
         if why ~= nil then return false, ("way %d: %s"):format(i, why) end
+      end
+      -- With one byte taken out or put in, it is refused after the tape as alone, unless the text around it lets it be.
+      local at = #input // 2 + 1
+      for _, broken in ipairs({ input:sub(1, at - 1) .. input:sub(at + 1), input:sub(1, at) .. "]" .. input:sub(at + 1) }) do
+        local alone = Json.decode(broken)
+        local long, trouble = Json.decode("[" .. ("0,"):rep(FIRST_TAPE) .. broken .. "]")
+        local short, trouble_short = Json.decode("[" .. ("0,"):rep(3) .. broken .. "]")
+        if (long == nil) ~= (short == nil) or (alone ~= nil and long == nil) then
+          return false, "one byte off: " .. tostring(trouble) .. " and " .. tostring(trouble_short)
+        end
       end
       return true, ""
     end,

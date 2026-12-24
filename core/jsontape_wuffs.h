@@ -1,7 +1,7 @@
 /* The C of core/jsontape.wuffs: do not edit it;
  * [`bin/wuffs-parsers`] writes it again.
  * wuffs-c 0.4.0-alpha.13
- * sha256 bb8eccd90c5699a348861519f4033196e6ef5f34b98344e7b114b47777fa6e8d */
+ * sha256 86709eb914109c8d1c27f0cacf1d650156ed77b8666dc6067ab863d94eef5c68 */
 
 #pragma clang system_header
 
@@ -213,6 +213,7 @@ struct wuffs_jsontape__reader__struct {
     uint32_t f_f_limit;
     uint32_t f_f_depth;
     uint64_t f_f_count;
+    uint64_t f_f_comma;
     bool f_f_escaped;
     uint64_t f_f_word;
     uint64_t f_f_digits;
@@ -768,6 +769,9 @@ wuffs_jsontape__reader__read (
       }
       v_c = v_rest.ptr[0u];
       if (v_c == 44u) {
+        if (v_wide) {
+          self->private_impl.f_f_comma = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_rest.len))));
+        }
         v_rest = wuffs_base__slice_u8__subslice_i(v_rest, 1u);
         v_count += 1u;
         v_first = false;
@@ -881,6 +885,9 @@ wuffs_jsontape__reader__read (
         v_state = 3u;
         if (((uint64_t)(v_rest.len)) > 0u) {
           if ((v_rest.ptr[0u] == 44u) && (v_depth > 0u)) {
+            if (v_wide) {
+              self->private_impl.f_f_comma = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_rest.len))));
+            }
             v_rest = wuffs_base__slice_u8__subslice_i(v_rest, 1u);
             v_count += 1u;
             v_state = 0u;
@@ -905,6 +912,9 @@ wuffs_jsontape__reader__read (
         if ( ! v_first) {
           if ( ! self->private_impl.f_f_json5) {
             v_status = wuffs_base__make_status(wuffs_jsontape__error__trailing_comma_is_not_allowed);
+            if (v_wide && (self->private_impl.f_f_comma <= ((uint64_t)(a_src.len)))) {
+              v_rest = wuffs_base__slice_u8__subslice_i(a_src, self->private_impl.f_f_comma);
+            }
             break;
           }
           v_first = true;
@@ -971,6 +981,9 @@ wuffs_jsontape__reader__read (
       if ( ! v_first) {
         if ( ! self->private_impl.f_f_json5) {
           v_status = wuffs_base__make_status(wuffs_jsontape__error__trailing_comma_is_not_allowed);
+          if (v_wide && (self->private_impl.f_f_comma <= ((uint64_t)(a_src.len)))) {
+            v_rest = wuffs_base__slice_u8__subslice_i(a_src, self->private_impl.f_f_comma);
+          }
           break;
         }
         v_first = true;
@@ -1139,6 +1152,9 @@ wuffs_jsontape__reader__read (
         v_state = 3u;
         if (((uint64_t)(v_rest.len)) > 0u) {
           if ((v_rest.ptr[0u] == 44u) && (v_depth > 0u)) {
+            if (v_wide) {
+              self->private_impl.f_f_comma = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_rest.len))));
+            }
             v_rest = wuffs_base__slice_u8__subslice_i(v_rest, 1u);
             v_count += 1u;
             v_state = 0u;
@@ -1166,6 +1182,9 @@ wuffs_jsontape__reader__read (
       v_state = 3u;
       if (((uint64_t)(v_rest.len)) > 0u) {
         if ((v_rest.ptr[0u] == 44u) && (v_depth > 0u)) {
+          if (v_wide) {
+            self->private_impl.f_f_comma = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_rest.len))));
+          }
           v_rest = wuffs_base__slice_u8__subslice_i(v_rest, 1u);
           v_count += 1u;
           v_state = 0u;

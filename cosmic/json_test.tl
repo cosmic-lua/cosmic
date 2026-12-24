@@ -278,6 +278,9 @@ local function test_the_first_fault_of_a_text_is_the_one_told()
   assert(decode_failure('{"a":1,"a":2,]'):match("duplicate key at line 1, column 8"))
   assert(decode_failure('["\xff",]'):match("line 1, column 3: invalid UTF%-8"))
   assert(decode_failure('[1 "\xff"]'):match("line 1, column 4: unexpected character, expected ',' or '%]'"))
+  assert(decode_failure("[1, # a, b\n #,\n]", { hash_comments = true }):match("line 1, column 3: trailing comma"), "not a comment's")
+  assert(decode_failure('{"a":1 , /*,*/ }', { hash_comments = true }):match("line 1, column 10: "), "RFC 8259 has no such comment")
+  assert(decode_failure('{"a":1 ,\n }'):match("line 1, column 8: trailing comma"))
   assert(decode_failure("//\xff\n1", { json5 = true }):match("line 1, column 3: invalid UTF%-8"), "a comment is UTF-8 too")
 end
 
@@ -321,6 +324,45 @@ local function test_check_finds_a_key_twice_among_many()
       assert(tostring(within):match("duplicate key at line 1, column " .. tostring(#deep + 3)), tostring(within))
     end
   end
+end
+
+--- Numbers that no table of powers settles: halfway between two floats, a tie going to the even one, or just past it;
+--- under the least normal float; at the end of the range.
+local function test_a_number_is_the_nearest_float()
+  local five: Json.DecodeOptions = { json5 = true }
+  local ways: {Json.DecodeOptions} = { {}, five }
+  -- Halfway between 0 and the least float, whose 750 digits are 2^-1075's.
+  local digits: {integer} = { 1 }
+  for _ = 1, 1075 do
+    local product: mut {integer} = {}
+    local carry = 0
+    for _, digit in ipairs(digits) do
+      carry = carry + (digit * 5)
+      product[#product + 1] = carry % 10
+      carry = carry // 10
+    end
+    if carry > 0 then product[#product + 1] = carry end
+    digits = product
+  end
+  local half = table.concat(digits):reverse()
+  for text, float in pairs({
+      ["9007199254740993.0"] = 9007199254740992.0,
+      ["9007199254740993." .. ("0"):rep(900) .. "1"] = 9007199254740994.0, ["9007199254740995.0"] = 9007199254740996.0,
+      ["8.5e22"] = 8.5e22, ["1e23"] = 1e23, ["1e300"] = 1e300, ["9e307"] = 9e307, ["1.7976931348623157e308"] = 1.7976931348623157e+308,
+      ["1.7976931348623158079e308"] = 1.7976931348623157e+308, ["5e-324"] = 5e-324, ["2.4703282292062327e-324"] = 0.0,
+      ["2.4703282292062328e-324"] = 5e-324, ["2.2250738585072011e-308"] = 2.225073858507201e-308,
+      ["1e-400"] = 0.0, [half .. "e-1075"] = 0.0, [half .. "1e-1076"] = 5e-324, [half .. ("0"):rep(900) .. "1e-1976"] = 5e-324,
+  }) do
+    for _, way in ipairs(ways) do
+      local value = decoded(text, way)
+      assert(value == float, ("%s is %s, not %.17g"):format(text:sub(1, 40), tostring(value), float))
+    end
+  end
+  assert(decoded("0x20000000000001000000", five) == 2.0 ^ 77 and decoded("0x20000000000001000001", five) == 2.0 ^ 77 + 2.0 ^ 25)
+  assert(decoded("0x1" .. ("0"):rep(256), five) == math.huge and decoded("1.7976931348623159e308", five) == math.huge)
+  assert(decode_failure("1.7976931348623159e308"):match("infinity") and decode_failure("[1e309]"):match("infinity"))
+  assert(Json.check("[1.7976931348623157e308]"))
+  assert(Json.check("[1e309]") == nil)
 end
 
 local function test_numbers_at_the_edges()
