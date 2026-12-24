@@ -165,10 +165,13 @@ enum rule {
   /* The call fails with EOPNOTSUPP, as on a file system that keeps no
    * extended attributes. */
   RULE_NO_ATTRIBUTES,
-  /* mmap, mprotect and memfd_create, which `jit` grants whole. */
+  /* mmap, mprotect and memfd_create, which `jit` grants whole but for
+   * reserved huge pages. */
   RULE_MMAP,
+  RULE_MMAP_JIT,
   RULE_MPROTECT,
   RULE_MEMFD,
+  RULE_MEMFD_JIT,
   /* clone: a thread only; any but one into a namespace; and, for a
    * program that builds a sandbox, one into the namespaces `nest` names. */
   RULE_CLONE_THREAD,
@@ -249,6 +252,12 @@ struct grant {
  * - open and openat with the access mode 3, which opens a file neither to
  *   read nor to write, so that Landlock asks no right for it.
  * - The never-allowed set (ptrace, bpf, io_uring, ...), which no table names.
+ *
+ * mmap with MAP_HUGETLB and memfd_create with MFD_HUGETLB fail with ENOMEM,
+ * whatever is promised, as where the host has set no huge pages aside, which
+ * a program falls back from: those are the whole host's, and a memory cgroup
+ * does not count them, so `limits.memory_bytes` would not hold them. The
+ * transparent ones madvise asks for are counted.
  *
  * `clone3` and `openat2` fail with ENOSYS: the filter cannot read the
  * structure they take, and a libc falls back to clone and openat.
@@ -436,8 +445,8 @@ static const struct grant fork_calls[] = {
 
 /* `jit`: memory that is executable and not a file's, and what makes it. */
 static const struct grant jit_calls[] = {
-  A(mmap), A(mprotect), A(pkey_mprotect), A(pkey_alloc), A(pkey_free),
-  A(memfd_create),
+  R(mmap, MMAP_JIT), A(mprotect), A(pkey_mprotect), A(pkey_alloc), A(pkey_free),
+  R(memfd_create, MEMFD_JIT),
 };
 
 /* `fattr`: a file's mode (never with a setuid or setgid bit),
@@ -477,6 +486,7 @@ static const struct grant fattr_calls[] = {
 #define RETURN_KILL_PROCESS 0x80000000u
 #define RETURN_ERRNO(number) (0x00050000u | (number))
 #define LINUX_EPERM 1u
+#define LINUX_ENOMEM 12u
 #define LINUX_ENOTTY 25u
 #define LINUX_ENOSYS 38u
 #define LINUX_EOPNOTSUPP 95u
@@ -490,7 +500,9 @@ static const struct grant fattr_calls[] = {
 #define PROT_EXEC_BIT 0x4u
 #define PROT_BTI_BIT 0x10u
 #define MAP_ANONYMOUS_BIT 0x20u
+#define MAP_HUGETLB_BIT 0x40000u
 #define MFD_NOEXEC_SEAL_BIT 0x8u
+#define MFD_HUGETLB_BIT 0x4u
 #define O_ACCMODE_BITS 0x3u
 #define O_CREAT_BIT 0x40u
 #define O_TRUNC_BIT 0x200u
@@ -622,6 +634,14 @@ static void finish (struct block *k, uint32_t denial) {
   }
 }
 
+/* Fails the call with ENOMEM where flags argument `n` asks for reserved
+ * huge pages by the bit `huge`. */
+static void no_huge_pages (struct block *k, uint32_t n, uint32_t huge) {
+  load(k, DATA_ARGUMENT(n) + DATA_LOW);
+  test(k, OP_ANY_SET, huge, JUMP_NEXT, JUMP_SKIP);
+  emit(k->b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_ENOMEM));
+}
+
 /* Allowed when the accumulator is one of `values`. */
 static void allow_one_of (struct block *k, const uint32_t *values, size_t count) {
   for (size_t i = 0; i < count; i++) test(k, OP_EQ, values[i], JUMP_ALLOW, JUMP_NEXT);
@@ -689,7 +709,12 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
   struct block k = { .b = b, .patch_count = 0 };
   uint32_t denial = RETURN_ERRNO(LINUX_EPERM);
   switch (rule) {
+    case RULE_MMAP_JIT:
+    no_huge_pages(&k, 3, MAP_HUGETLB_BIT);
+    test(&k, OP_ANY_SET, 0, JUMP_ALLOW, JUMP_ALLOW);
+    break;
     case RULE_MMAP:
+    no_huge_pages(&k, 3, MAP_HUGETLB_BIT);
     /* Executable only where it is a file's and not writable: never
      * W and X at once, never anonymous. */
     load(&k, DATA_ARGUMENT(2) + DATA_LOW);
@@ -719,7 +744,12 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
       test(&k, OP_ANY_SET, PROT_EXEC_BIT, JUMP_DENY, JUMP_ALLOW);
     }
     break;
+    case RULE_MEMFD_JIT:
+    no_huge_pages(&k, 1, MFD_HUGETLB_BIT);
+    test(&k, OP_ANY_SET, 0, JUMP_ALLOW, JUMP_ALLOW);
+    break;
     case RULE_MEMFD:
+    no_huge_pages(&k, 1, MFD_HUGETLB_BIT);
     /* A memfd no execveat can run: MFD_NOEXEC_SEAL. The seal does not
      * refuse to map it executable, and RULE_MMAP cannot tell a memfd
      * from a library, as a filter sees only a descriptor's number: one
