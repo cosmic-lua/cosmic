@@ -10,6 +10,7 @@
 --- (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.image")
+local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -42,6 +43,12 @@ local function said(name: string, why: Failure): string
   return name .. ": " .. (tostring(why):gsub("^image: ", ""))
 end
 
+--- The environment variable `name` as a count of at least 1, else nil.
+local function counted(name: string): integer?
+  local count = (Env.get(name) or ""):match("^[1-9]%d?%d?%d?$")
+  return if count == nil then nil else math.tointeger(tonumber(count)) end
+end
+
 local standard: verb.Io = {
   out = bare.out,
   err = bare.err,
@@ -53,10 +60,15 @@ local standard: verb.Io = {
   end,
   cells = function(): Image.TextOptions?
     if not Proc.draws(Fs.stdout.fd) then return nil end
-    local size, _ = sys.winsize(Fs.stdout.fd)
-    if size == nil or size.columns < 1 or size.rows < 1 then return {} end
+    -- As POSIX has it, these go before the terminal's own word. A program in a browser has no other.
+    local columns, rows = counted("COLUMNS"), counted("LINES")
+    if columns == nil or rows == nil then
+      local size, _ = sys.winsize(Fs.stdout.fd)
+      if size == nil or size.columns < 1 or size.rows < 1 then return {} end
+      columns, rows = size.columns, size.rows
+    end
     -- The picture's line and the prompt stay in sight with it.
-    return { columns = size.columns, rows = math.max(1, size.rows - 2) }
+    return { columns = columns, rows = math.max(1, rows - 2) }
   end,
 }
 

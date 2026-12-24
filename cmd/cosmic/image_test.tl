@@ -93,6 +93,8 @@ local function test_the_program_draws_in_the_terminals_that_can(tmp: string)
     local out = on_a_terminal(tmp, env)
     assert(out:sub(1, #line) == line and out:find("\27_Ga=T,f=100,q=2,c=10,m=0;", 1, true) ~= nil, out)
   end
+  local named = on_a_terminal(tmp, { TERM = "xterm-kitty", COLUMNS = "7", LINES = "20" })
+  assert(named:find(",c=7,", 1, true) ~= nil, named)
   local not_these: {{string: string}} = { { TERM = "xterm-256color" }, { TERM = "xterm-kitty", TMUX = "/tmp/tmux" },
     { TERM = "xterm-256color", TERM_PROGRAM = "WezTerm", STY = "1.x" }, { TERM = "dumb", TERM_PROGRAM = "WezTerm" }, { TERM = "xterm-kitty", ZELLIJ = "0" },
     { TERM = "xterm-256color", TERM_PROGRAM = "vscode", KONSOLE_VERSION = "250400" },
