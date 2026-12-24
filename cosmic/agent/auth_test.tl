@@ -4,6 +4,7 @@
 local agent_fixture = require("internal.build.agent_fixture")
 local Auth = require("cosmic.agent.auth")
 local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -21,13 +22,13 @@ local function test_federation_exchanges_the_identity_token()
   local function get(name: string): string? return env[name] end
   local bodies: mut {{string: Json.Value}} = {}
   local status = 200
-  local send = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
+  local send = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     assert(method == "POST" and url == "https://api.test/v1/oauth/token", url)
     local given = opts.body
     local decoded = assert(Json.decode_object(if given is string then given else "" end))
     bodies[#bodies + 1] = decoded
     local reply = assert(Json.encode({ access_token = "sk-ant-oat01-" .. tostring(#bodies), expires_in = 600 }))
-    return { status = status, headers = {}, body = reply }, ""
+    return { status = status, headers = {}, body = reply }
   end
   local now = 0
   Auth.now_ns = function(): integer return now end
@@ -45,16 +46,16 @@ local function test_federation_exchanges_the_identity_token()
   now = 2000 * 1000000000
   status = 401
   local refused, why = sign()
-  assert(refused == nil and why:find("federation: HTTP 401") ~= nil, why)
+  assert(refused == nil and tostring(why):find("federation: HTTP 401") ~= nil, why)
   env["ANTHROPIC_IDENTITY_TOKEN_FILE"] = dir .. "/none"
   local missing, missing_why = sign()
-  assert(missing == nil and missing_why:find("ANTHROPIC_IDENTITY_TOKEN_FILE") ~= nil, missing_why)
+  assert(missing == nil and tostring(missing_why):find("ANTHROPIC_IDENTITY_TOKEN_FILE") ~= nil, missing_why)
   Auth.now_ns = function(): integer return 0 end
   local partial, partial_why = Auth.from(function(name: string): string?
     if name == "ANTHROPIC_FEDERATION_RULE_ID" then return "fdrl_1" end
     return nil
   end, "https://api.test")
-  assert(partial == nil and partial_why:find("no credential") ~= nil)
+  assert(partial == nil and tostring(partial_why):find("no credential") ~= nil)
 end
 
 --- A secret is handed on byte for byte, one that is not UTF-8 too, and one that is not set stays so; the variables a

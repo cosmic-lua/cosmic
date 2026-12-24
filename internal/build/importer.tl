@@ -30,7 +30,7 @@ local type Markers = require("internal.build.markers")
 local Stamp = require("internal.build.stamp")
 local identities = require("internal.build.identity")
 -- The pipeline is required where a build in the new grammar asks for it: `cosmic boot` compiles what the tool requires at load
--- with the bootstrap release, whose checker reads the new checker's closure otherwise than the tree's does.
+-- with the bootstrap release, which reads the checker's closure otherwise than the tree's checker does.
 local type Pipeline = require("internal.build.pipeline")
 local Warm = require("internal.build.warm")
 -- A test worker loads it ahead of its fork all the same ([`internal.build.warm`]): each copy whose test compiles from source
@@ -63,7 +63,7 @@ local record importer
 
   --- Where the code that analyzes is read from (`read`: [`CodeHash.carried`] for the binary,
   --- [`CodeHash.staged`] for the tree, [`importer.tree_code`]), and `basis`, the runtime basis it runs on: Lua's pin and
-  --- patches and the declarations the new checker types a program with
+  --- patches and the declarations the checker types a program with
   --- ([`internal.build.identity`]'s [`Identities.runtime_basis`]).
   record Code
     basis: string
@@ -111,7 +111,7 @@ local record importer
     --- What the derive the compile began with parsed.
     parses: derivation.Parses
     --- Writes the rows the checker that compiled adds to the shipped catalog (`catalog` of the attached schema `schema`,
-    --- "" for the main one), after the extracted ones: the rule behind each code the new checker emits
+    --- "" for the main one), after the extracted ones: the rule behind each code the checker emits
     --- ([`internal.build.error_catalog`]). nil where the compile adds none.
     catalog?: Catalog
     --- The static files' compressions every checkout shares, for the write of the projection ([`Shared`]'s `statics`):
@@ -142,8 +142,11 @@ local record importer
     mut refused: boolean
     --- Whether a file checked alone was refused for a `require` of a module that is not there; a tree's compile says none.
     mut unfound?: boolean
-    --- Whether `cosmic fix` rewrites an error of a file checked alone ([`lang.rewrite`]); a tree's compile says none.
-    mut mendable?: boolean
+    --- How many errors a file checked alone has, how many of them are of its syntax, and how many errors of its types
+    --- `cosmic fix` rewrites ([`lang.rewrite`]); a tree's compile says none.
+    mut errors?: integer
+    mut syntax?: integer
+    mut mended?: integer
     ---
     --- With `roots_only`, a module that requires a refused one is left unchecked: the caller builds the tree again once
     --- the refused ones are mended, and has no use before then for what else is wrong.
@@ -551,7 +554,7 @@ local function offer_parses(db: Database, shared: importer.Shared?, identity: st
   return true, ""
 end
 
---- Parses every source no parse has seen, with the new checker's syntax tree ([`internal.build.parse_derive`]), in this
+--- Parses every source no parse has seen, with the checker's syntax tree ([`internal.build.parse_derive`]), in this
 --- process. Nothing here decides a row: which sources are fresh is [`internal.build.derivation`]'s to say and what each parses to
 --- is [`internal.build.parse_derive`]'s, both roots of the analyzer's identity. The rows land in hash order. `broken`, when given, lists what does not parse rather than stopping there.
 local function parse_new(handle: work.Handle, tally: importer.Parses, made: mut {Source},
@@ -849,7 +852,7 @@ local function remember(cache: Cache, tool: string, m: Module, key: string, ordi
   return true, ""
 end
 
---- What a compile with the new checker reads ([`internal.build.pipeline`]): the options, and the program, made when the first module
+--- What a compile with the checker reads ([`internal.build.pipeline`]): the options, and the program, made when the first module
 --- that no cache holds needs it.
 local record Reading
   root: string
@@ -1002,7 +1005,7 @@ local record Compiling
   mut needed?: {string:boolean}
   failed: mut {string:boolean}
   left: mut {string}
-  --- A run with the new checker reads every module and goes on past one it refuses, so that one refusal does not hide
+  --- A run with the checker reads every module and goes on past one it refuses, so that one refusal does not hide
   --- the rest of the tree: a refused module, a module that does not parse and each module that requires one are named
   --- in the result's `refused`, run no tests, and fail the run ([`internal.build.test`]).
   lenient: boolean
@@ -1029,7 +1032,7 @@ local record Compiling
   held_out: mut {string:boolean}
   mut order: {Module}
   mut keys: {string:plans.Keys}
-  --- What the new checker's compile is made over ([`internal.build.pipeline`]), read once the first module needs it. A module is
+  --- What the checker's compile is made over ([`internal.build.pipeline`]), read once the first module needs it. A module is
   --- keyed by its text, which holds its markers.
   reading: Reading
   hinting: Hinting
@@ -1969,11 +1972,10 @@ end
 --- entry of the compiles every checkout shares, and the verdict of a test
 --- keyed by it is kept apart from a test run without.
 ---
---- The checks are the calls of `__fact` that the new checker's code
+--- The checks are the calls of `__fact` that the checker's code
 --- generator writes at the reads a test narrowed ([`lang.fact_wraps`]) and the calls of
 --- `__cosmic_tc` at the typed parameters of a function, the values of a `return` and the
---- fields written ([`lang.boundary_checks`]), and not
---- the fork's `__cosmic_tc`: the Lua of the two differs, so their keys do. The key holds
+--- fields written ([`lang.boundary_checks`]). The key holds
 --- what the compile adds, so a list of checks that grows moves it and no entry compiled with fewer is used. A
 --- compile cached with the one never serves a request for the other,
 --- nor for none.
@@ -2024,7 +2026,7 @@ end
 --- fails still pays for each module once; a compile another tool
 --- made, or one no run has used lately, is dropped.
 ---
---- The tree is read, checked and written by the new checker ([`internal.build.pipeline`]) in this process, by the code `tool`
+--- The tree is read, checked and written by the checker ([`internal.build.pipeline`]) in this process, by the code `tool`
 --- names ([`code_identity.coded`]). `handle` is the working database the tree is staged in. `tool` is the identity of
 --- the code doing the compiling, which every key carries. `unjudged` is whether a module
 --- internal.build.syntax_contracts refuses is kept rather than refused: a stale tool rebuilding itself

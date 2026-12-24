@@ -1,4 +1,4 @@
---- Uses of a record's own fields, found through the type the new checker gave the value they are read from:
+--- Uses of a record's own fields, found through the type the checker gave the value they are read from:
 --- `w:add_file(...)` or `w.add_file` where `w` is a [`Zip.Writer`] is a use of `Writer.add_file` in [`cosmic.zip`],
 --- whatever `w` is called and however it was made. The port of build.receivers's `references`, which asked the fork's
 --- reporter for the types; this reads the type report of the driver ([`internal.build.driver`]) by the id of the node.

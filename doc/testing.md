@@ -135,13 +135,13 @@ stands on another checkout's pass.
   no worker is sandboxed.
 - `COSMIC_TEST_ON_CHECKED=0` keeps a run off the checked core (see `checked`
   below). `--mutate` sets it for the runs it starts.
-- The new checker is the tool's only one. [`internal.build.pipeline`] reads the
+- The checker is the tool's only one. [`internal.build.pipeline`] reads the
   tree, checks it against its markers and writes the Lua.
 
   A project outside cosmic's own holds no marker. There, every error
   refuses. Its globals are the declarations of the standard library the
   tool carries ([`internal.build.checker_declarations`]). A form of the old grammar
-  is refused with the new checker's words and fix.
+  is refused with the checker's words and fix.
 
   The checker also builds a lone file run (`cosmic --standalone`,
   `cosmic sandbox`) and a file run (`cosmic <file>`). `cosmic build`
@@ -965,7 +965,7 @@ harness's own hooks and the test met no violation of any kind. So a test
 that meets one runs in every checked run and reports it again. `--all`
 runs every test.
 
-The new checker keeps nil out of every declared type itself. It writes a
+The checker keeps nil out of every declared type itself. It writes a
 check at the entry of a function for each typed parameter
 ([`lang.boundary_checks`]). The check is a statement on the line of the
 `)` that ends the parameters, so no line moves and a tail call stays one.
@@ -1074,7 +1074,7 @@ test. Report it with the smallest program that shows it.
 - The tests that compare a module's bytecode with the binary's skip in a
   checked run (a TODO beside each).
 
-The new checker records the same reads in [`Check.Checked.narrowed`]: the
+The checker records the same reads in [`Check.Checked.narrowed`]: the
 offset of the read and the kinds of Lua value the checker took out.
 [`lang.check_programs`]'s `execute` wraps each in a check that raises
 `fact violated`, and runs the Lua [`lang.codegen`] writes. The flow's fuzz
