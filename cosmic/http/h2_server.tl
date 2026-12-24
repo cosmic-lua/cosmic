@@ -628,7 +628,7 @@ local function send_data(c: Link, x: Exchange, text: string, last: boolean): boo
     elseif x.reset or c.core.failed ~= nil then
       return false
     end
-    local piece = text:sub(at, at + room - 1)
+    local from = at
     at = at + room
     c.core.flow.send_window = c.core.flow.send_window - room
     x.flow.send_window = x.flow.send_window - room
@@ -638,7 +638,7 @@ local function send_data(c: Link, x: Exchange, text: string, last: boolean): boo
       short_afresh(c)
     end
     local ending = last and at > #text
-    enqueue(c.core, frame_bytes(H2.DATA, if ending then H2.END_STREAM else 0 end, x.id, piece))
+    h2_connection.send_body(c.core, x.id, text, from, at - 1, ending)
   until at > #text
   return true
 end

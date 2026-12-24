@@ -843,9 +843,12 @@ local function test_frames_read_back_as_written()
   local big = H2.frames(Stream.from_string(H2.frame({ type = 0, flags = 0, stream = 1, payload = ("x"):rep(16385) })))
   local got, why = big:next()
   assert(got == nil and why.code == H2.FRAME_SIZE_ERROR)
-  local cut_short = H2.frames(Stream.from_string(H2.frame(frames[1]!):sub(1, 10)))
-  local none, short = cut_short:next()
-  assert(none == nil and tostring(short):find("inside a frame", 1, true) ~= nil)
+  -- Within the payload, and between it and the head.
+  for _, kept in ipairs({ 10, 9 }) do
+    local cut_short = H2.frames(Stream.from_string(H2.frame(frames[1]!):sub(1, kept)))
+    local none, short = cut_short:next()
+    assert(none == nil and tostring(short):find("inside a frame", 1, true) ~= nil)
+  end
 end
 
 --- A task killed as it holds a client: the kill does not fail, and the
