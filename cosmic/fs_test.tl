@@ -39,6 +39,20 @@ local function test_stat_answers_a_failure_with_the_path_and_the_errno(tmp: stri
   assert(assert(Fs.stat(tmp .. "/present")).size == 2)
 end
 
+--- [`Fs.stat`] describes what a link leads to and [`Fs.lstat`] the link, one that leads nowhere too.
+local function test_lstat_describes_the_link_itself(tmp: string)
+  assert(Fs.write(tmp .. "/file", "xy"))
+  assert(Fs.symlink(tmp .. "/file", tmp .. "/link"))
+  assert(Fs.symlink(tmp .. "/nowhere", tmp .. "/dangling"))
+  assert(assert(Fs.stat(tmp .. "/link")).kind == "file")
+  assert(assert(Fs.lstat(tmp .. "/link")).kind == "link")
+  assert(assert(Fs.lstat(tmp .. "/file")).kind == "file")
+  assert(Fs.stat(tmp .. "/dangling") == nil)
+  assert(assert(Fs.lstat(tmp .. "/dangling")).kind == "link")
+  local st, why = Fs.lstat(tmp .. "/absent")
+  assert(st == nil and why.errno == sys.ENOENT and why.path == tmp .. "/absent", tostring(why))
+end
+
 local function test_list_and_absolute_answer_a_failure_with_the_path_and_the_errno(tmp: string)
   local names, list_why = Fs.list(tmp .. "/absent")
   assert(names == nil and list_why.errno == sys.ENOENT and list_why.path == tmp .. "/absent", tostring(list_why))

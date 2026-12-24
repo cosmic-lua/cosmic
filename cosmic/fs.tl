@@ -29,7 +29,7 @@
 --- errno 0, when the path is not within the directory.
 ---
 --- The syscall table itself is [`cosmic.sys`]. A call this module does not
---- wrap -- `lstat`, `chdir`, `pread` and others -- is there, and
+--- wrap -- `chdir`, `pread`, `umask` and others -- is there, and
 --- `cosmic docs cosmic.sys` lists every one.
 
 local Env = require("cosmic.env")
@@ -1024,9 +1024,19 @@ end
 
 --- Metadata for a path, or nil and a [`Failure`] that names `path`
 --- and the errno that says why (`why.errno == sys.ENOENT` where nothing
---- is there).
+--- is there). A link is followed: this describes what it leads to, and
+--- [`Fs.lstat`] the link itself.
 function Fs.stat(path: string): (sys.Stat) | (nil, Failure)
   local st, _, errno = sys.stat(path)
+  if st == nil then return nil, Failure.system(errno, path) end
+  return st
+end
+
+--- Metadata for a path as [`Fs.stat`] gives it, but of a link itself
+--- where `path` is one (`kind` is "link"), whether or not what it names
+--- is there.
+function Fs.lstat(path: string): (sys.Stat) | (nil, Failure)
+  local st, _, errno = sys.lstat(path)
   if st == nil then return nil, Failure.system(errno, path) end
   return st
 end
@@ -1074,7 +1084,8 @@ end
 --- Creates a directory and every missing directory above it, as
 --- `mkdir -p` does. Each directory it makes gets `mode` (less the
 --- umask, as `mkdir(2)` gives it) as it is made, so a private one is
---- never open to others for a moment; [`sys.mkdir`]'s default where nil.
+--- never open to others for a moment. Where nil it is 0755 less the umask;
+--- `mkdir -p` starts from 0777.
 --- A directory that is already there keeps its mode.
 function Fs.mkdirs(path: string, mode?: integer): (true) | (nil, Failure)
   path = unslashed(path)
