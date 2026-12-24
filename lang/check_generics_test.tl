@@ -248,6 +248,28 @@ local function test_a_function_literal_takes_its_parameter_types_from_the_instan
       "print(v)\n", "nil")
 end
 
+local function test_a_function_that_takes_any_stands_for_one_that_takes_a_type_and_gives_the_parameter_no_type()
+  local map = "local function map<T, U>(xs: {T}, f: function(T): U): {U}\n  local out: mut {U} = {}\n" ..
+    "  for i, x in ipairs(xs) do out[i] = f(x) end\n  return out\nend\n"
+  local show = "local function show(v: any): string return tostring(v) end\n"
+  stands(map .. show .. "print(map({ 1, 2 }, show)[2])\n", "2")
+  stands(show .. "local g: function(integer): string = show\nprint(g(3))\n", "3")
+  stands(show .. "local record R\n  show: function(integer): string\nend\nlocal r: R = { show = show }\nprint(r.show(3))\n", "3")
+  -- The other arguments give the type parameter its type, in whichever order they stand.
+  local keep = "local function keep<T>(xs: {T}, f: function(T): boolean): {T} return if #xs > 0 and f(xs[1]!) then xs else xs end end\n" ..
+    "local function after<T>(f: function(T): boolean, x: T): T return if f(x) then x else x end end\n" ..
+    "local function yes(v: any): boolean return v ~= nil end\n"
+  assert(type_of(keep .. "local ys = keep({ 1, 2 }, yes)\n", "ys") == "{integer}")
+  assert(type_of(keep .. "local y = after(yes, 2)\n", "y") == "integer")
+  assert(type_of(keep .. "local y = after(yes, \"a\")\n", "y") == "string")
+  -- Where nothing else gives it one, it is `any`.
+  stands("local function run<T>(f: function(T): string, make: function(): T): string return f(make()) end\n" .. show ..
+      "local function go(v: any): string return run(show, function(): any return v end) end\nprint(go(1))\n", "1")
+  -- What such a function answers is still held to the type wanted, and one that takes a type is none for callers that pass any.
+  refused("local function id(v: any): any return v end\nlocal g: function(integer): integer = id\nprint(g(1))\n", "any_use")
+  refused("local function len(s: string): integer return #s end\nlocal g: function(any): integer = len\nprint(g(1))\n", "any_use")
+end
+
 local function test_a_literal_that_gives_a_parameter_nothing_else_does_is_typed_alone()
   assert(type_of("local ys = identity({ 1, 2 })\n", "ys") == "mut {integer}")
   assert(type_of("local s = identity(\"a\")\n", "s") == "string")

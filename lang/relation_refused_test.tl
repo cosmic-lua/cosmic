@@ -262,8 +262,8 @@ local function test_a_function_over_a_type_does_not_stand_for_a_function_over_an
     "parameter 1")
   refused(w, nothing(w, { s.integer, s.string }), nothing(w, { s.integer, s.any }), "any_source", "parameter 2")
   assert(below(w, nothing(w, { s.any }), nothing(w, { s.any })))
-  -- and a function over any does not stand for one over a string: contravariance does not widen it
-  refused(w, nothing(w, { s.any }), nothing(w, { s.string }), "any_sink", "parameter 1")
+  -- while a function over any stands for one over a string, whose callers pass it strings
+  assert(below(w, nothing(w, { s.any }), nothing(w, { s.string })))
 end
 
 -- `test_a_function_index_serves_any`: a function that serves a field returns `any`, and `any` is no

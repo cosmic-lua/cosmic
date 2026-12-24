@@ -1343,6 +1343,13 @@ local function arity(j: Relation.Judge, why: boolean, f: Fn, g: Fn, i: integer):
   return r
 end
 
+--- Whether a parameter of the type `takes` takes what a caller passes as `passed`. One that is `any` takes every value, as
+--- it does in a call ([`Relation.Judge.accepts`]).
+local function parameter_takes(j: Relation.Judge, passed: Type, takes: Type, why: boolean): Relation.Refusal?
+  if takes.tag == "any" then return nil end
+  return rel(j, passed, takes, why)
+end
+
 --- Whether `f` accepts every argument list that callers of `g` pass, parameter by parameter.
 ---
 --- With `drop`, `f` may take fewer parameters than `g` passes: Lua drops the arguments past the last parameter, and
@@ -1362,7 +1369,7 @@ local function parameters_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean, d
         if g_may_omit and not f_may_omit then
           return arity(j, why, f, g, i)
         end
-        local r = rel(j, gt, ft, why)
+        local r = parameter_takes(j, gt, ft, why)
         if r ~= nil then
           if g_is_rest then
             return through(why, "rest", i, r)
@@ -1380,7 +1387,7 @@ local function parameters_below(j: Relation.Judge, f: Fn, g: Fn, why: boolean, d
     if f_rest == nil then
       return arity(j, why, f, g, widest + 1)
     end
-    local r = rel(j, g_rest, f_rest, why)
+    local r = parameter_takes(j, g_rest, f_rest, why)
     if r ~= nil then
       return through(why, "rest", widest + 1, r)
     end
