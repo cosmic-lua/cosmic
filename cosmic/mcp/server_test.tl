@@ -470,6 +470,42 @@ local function test_a_client_keeps_a_tool_list_for_the_servers_ttl()
   assert(session:close())
 end
 
+--- A server whose lists each have `count` items of 3 MiB, one a page.
+local function long(count: integer): Server.Instance
+  local pad = ("x"):rep(3 * 1024 * 1024)
+  local tools: mut {Server.ToolSpec} = {}
+  local resources: mut {Server.ResourceSpec} = {}
+  local templates: mut {Mcp.ResourceTemplate} = {}
+  local prompts: mut {Server.PromptSpec} = {}
+  local function read(_: Server.Call): ({Mcp.ResourceContents}) | (nil, Failure) return {} end
+  for i = 1, count do
+    local name = "n" .. tostring(i)
+    tools[i] = { tool = { name = name, description = pad, inputSchema = Mcp.object_schema({}) }, call = add }
+    resources[i] = { resource = { uri = "note://" .. name, name = name, description = pad }, read = read }
+    templates[i] = { uriTemplate = "note://" .. name .. "/{x}", name = name, description = pad }
+    prompts[i] = { prompt = { name = name, description = pad }, get = function(_: {string: string}, _: Server.Call): (Mcp.PromptResult) | (nil, Failure)
+      return { messages = {} }
+    end }
+  end
+  return Server.new{ info = { name = "long", version = "1" }, page_size = 1, tools = tools, resources = resources,
+    templates = templates, prompts = prompts }
+end
+
+--- A client refuses a list whose pages add up to more than 8 MiB, though each is a message it takes.
+local function test_a_client_reads_a_list_up_to_its_bytes()
+  local two, three = piped(long(2)), piped(long(3))
+  assert(#assert(two:tools()) == 2 and #assert(two:resources()) == 2)
+  assert(#assert(two:templates()) == 2 and #assert(two:prompts()) == 2)
+  local _, tools = three:tools()
+  local _, resources = three:resources()
+  local _, templates = three:templates()
+  local _, prompts = three:prompts()
+  assert(tostring(tools) == "mcp: tools/list answered more than 8388608 bytes", tostring(tools))
+  assert(tostring(resources) == "mcp: resources/list answered more than 8388608 bytes", tostring(resources))
+  assert(tostring(templates) == "mcp: resources/templates/list answered more than 8388608 bytes", tostring(templates))
+  assert(tostring(prompts) == "mcp: prompts/list answered more than 8388608 bytes", tostring(prompts))
+end
+
 --- A server of the tool `measure`, which returns `answer`, promising `promised` where given.
 local function promising(answer: Mcp.ToolResult, promised?: {string: Json.Value}): Server.Instance
   return Server.new{ info = { name = "m", version = "1" }, tools = { {
