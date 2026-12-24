@@ -183,47 +183,51 @@ end
 --- the two with any text, a [`cosmic.failure`] constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like)
 --- reads as its message, `Failure.within(why, $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` and
 --- `Failure.of_errno(errno, $MSG)` as their message, `refuse(...)` as its argument with the most text,
---- `($FORMAT):format(...)` as the format with each directive a [`HOLE`], and anything else (another call, a variable)
+--- `($FORMAT):format(...)` as the format with each directive a [`HOLE`], a call of a function that `said_by` knows as the
+--- value it returns, and anything else (another call, a variable)
 --- contributes nothing, a [`HOLE`] beside literal text. A message built entirely from such a case reduces to `""`,
 --- which nothing is cataloged for.
-local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
+local function static_text(node: Ast.Node?, said_by?: function(Ast.Name): Ast.Exp?): string
   if node == nil then
     return ""
   elseif (node.kind == "String") then
     -- The message as the source means it, an escape decoded.
     return node.value
   elseif (node.kind == "Binary") and node.op == ".." then
-    local left, right = static_text(chunk, node.left), static_text(chunk, node.right)
+    local left, right = static_text(node.left, said_by), static_text(node.right, said_by)
     return literal((if left == "" then HOLE else left end) .. (if right == "" then HOLE else right end))
   elseif (node.kind == "Binary") and node.op == "or" then
-    local first = static_text(chunk, node.left)
-    return if first ~= "" then first else static_text(chunk, node.right) end
+    local first = static_text(node.left, said_by)
+    return if first ~= "" then first else static_text(node.right, said_by) end
   elseif (node.kind == "Call") then
     local callee = node.callee
     if (callee.kind == "Name") and callee.text == "refuse" then
       -- A module's own `refuse` may take a place or a name beside the message, and [`Failure.refuser`]'s a path.
       local most = ""
       for _, given in ipairs(node.args) do
-        local text = static_text(chunk, given)
+        local text = static_text(given, said_by)
         if #text > #most then most = text end
       end
       return most
     elseif (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.text == "Failure" then
       if callee.name == "within" then
-        return static_text(chunk, node.args[2])
+        return static_text(node.args[2], said_by)
       elseif callee.name == "system" then
         -- `Failure.system(errno, path, $MSG)`: the errno's words where no message is given.
-        return static_text(chunk, node.args[3])
+        return static_text(node.args[3], said_by)
       elseif callee.name == "of_errno" then
-        return static_text(chunk, node.args[2])
+        return static_text(node.args[2], said_by)
       end
-      return static_text(chunk, node.args[1])
+      return static_text(node.args[1], said_by)
+    elseif (callee.kind == "Name") and said_by ~= nil then
+      -- Not through a second function, so that one that calls itself is read once.
+      return static_text(said_by(callee))
     end
   elseif (node.kind == "Paren") then
-    return static_text(chunk, node.inner)
+    return static_text(node.inner, said_by)
   elseif (node.kind == "MethodCall") and node.name == "format" then
     -- `%%` is the one directive that writes a character of its own.
-    local text = static_text(chunk, node.object):gsub("%%([-+ #0-9.]*)(.)", function(flags: string, letter: string): string
+    local text = static_text(node.object, said_by):gsub("%%([-+ #0-9.]*)(.)", function(flags: string, letter: string): string
       return if flags == "" and letter == "%" then "%" else HOLE end
     end)
     return literal(text)
@@ -508,16 +512,17 @@ end
 
 --- Every honest-return failure inside the function body `body` that carries literal text: `return nil, ...` (a value)
 --- and `return false, ...` (an effect) alike, then `return refuse(...)`, its text after `lead` (the `prefix: ` of the
---- chunk's [`Failure.refuser`], or ""). Searches the whole body, nested blocks included, but never crosses into a
+--- chunk's [`Failure.refuser`], or ""), each read through the functions `said_by` knows. Searches the whole body, nested blocks included, but never crosses into a
 --- function declared inside it.
-local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string, lead: string): {Analyzer.CatalogEntry}
+local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string, lead: string,
+                               said_by: function(Ast.Name): Ast.Exp?): {Analyzer.CatalogEntry}
   local out: mut {Analyzer.CatalogEntry} = {}
   local returns = returns_of(body)
   for _, which in ipairs({ "nil", "false", "refuse" }) do
     for _, stat in ipairs(returns) do
       local message = failure_message(stat, which)
       if message ~= nil then
-        local text = static_text(chunk, message)
+        local text = static_text(message, said_by)
         -- A handful of significant characters or better: enough to anchor an FTS match, so a mostly-interpolated
         -- message is left out rather than shipped as a near-universal false match.
         if #(text:gsub("%A", "")) >= 6 then
@@ -663,6 +668,25 @@ local function returned_types(rets: Ast.Rets?): {string}
   return out
 end
 
+--- What a call of a `local function` of `chunk` returns, by the name it is called by: its value, where its body has one
+--- `return`, of one value. Nil for any other name.
+local function said_in(chunk: Ast.Chunk, scoped: Scopes.Scoped): function(Ast.Name): Ast.Exp?
+  local bodies: mut {integer: Ast.Block} = {}
+  Ast.walk(chunk.body, function(node: Ast.Node): boolean
+    if (node.kind == "LocalFunction") then bodies[node.name.id] = node.fn.body end
+    return true
+  end)
+  return function(name: Ast.Name): Ast.Exp?
+    local id = scoped.resolved[name.id] or 0
+    local var, body = scoped.vars[id], bodies[id]
+    if var == nil or var.assigned or body == nil then return nil end
+    local returns = returns_of(body)
+    local only = returns[1]
+    if only == nil or #returns ~= 1 or #only.values ~= 1 then return nil end
+    return only.values[1]
+  end
+end
+
 --- Every catalog entry a chunk's own top-level functions carry, each paired with the literal text of every
 --- honest-return failure its own body returns, and those of the functions it returns ([`handed_by`]), each under the
 --- field of the type it declares where `docs` holds that field. A function nested in one and not returned has no
@@ -671,12 +695,13 @@ end
 local function catalog_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, docs: {Analyzer.DocEntry}, fake: boolean): {Analyzer.CatalogEntry}
   local out: mut {Analyzer.CatalogEntry} = {}
   local lead = refuser_lead(chunk)
+  local said_by = said_in(chunk, scoped)
   local documented: mut {string: boolean} = {}
   for _, entry in ipairs(docs) do
     documented[entry.source_symbol] = true
   end
   local function add(symbol: string, body: Ast.Block)
-    for _, entry in ipairs(catalog_in_body(chunk, body, symbol, lead)) do
+    for _, entry in ipairs(catalog_in_body(chunk, body, symbol, lead, said_by)) do
       out[#out + 1] = entry
     end
   end

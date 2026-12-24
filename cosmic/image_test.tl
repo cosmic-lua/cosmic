@@ -174,6 +174,53 @@ local function test_info_walks_past_a_jpegs_metadata()
   assert(tostring(err) == "image: the jpeg header is cut short or names no size", tostring(err))
 end
 
+--- `BASELINE` with an APP1 segment of `data` before the rest.
+local function with_app1(data: string): string
+  return BASELINE:sub(1, 2) .. "\255\225" .. string.pack(">I2", #data + 2) .. data .. BASELINE:sub(3)
+end
+
+--- EXIF in the byte order `order`, whose first directory, 4 bytes past the header, holds another entry and then `tag` as
+--- `kind`, `count` and `value`.
+local function exif(order: "<" | ">", value: integer, tag?: integer, kind?: integer, count?: integer): string
+  local magic = if order == "<" then "II\42\0" else "MM\0\42" end
+  return "Exif\0\0" .. magic .. string.pack(order .. "I4", 12) .. "\0\0\0\0" .. string.pack(order .. "I2", 2) ..
+    string.pack(order .. "I2I2I4I4", 0x10f, 2, 4, 0) ..
+    string.pack(order .. "I2I2I4I2I2", tag or 0x112, kind or 3, count or 1, value, 0) .. string.pack(order .. "I4", 0)
+end
+
+local function test_info_gives_the_orientation_a_jpegs_exif_names()
+  local orders: {"<" | ">"} = { "<", ">" }
+  for _, order in ipairs(orders) do
+    for value = 1, 8 do
+      local info = assert(Image.info(with_app1(exif(order, value))))
+      assert(info.orientation == value and info.width == 17 and info.height == 9, tostring(info.orientation))
+    end
+    -- The pixels stay as stored.
+    local turned = decoded(with_app1(exif(order, 6)))
+    assert(turned.width == 17 and turned.rgba == decoded(BASELINE).rgba)
+    for _, other in ipairs({ exif(order, 0), exif(order, 9), exif(order, 6, 0x113), exif(order, 6, 0x112, 4),
+        exif(order, 6, 0x112, 3, 2) }) do
+      assert(assert(Image.info(with_app1(other))).orientation == nil)
+    end
+    -- Cut anywhere before the entry's end, it names none.
+    local whole = exif(order, 6)
+    for n = 0, #whole - 5 do
+      local named = assert(Image.info(with_app1(whole:sub(1, n)))).orientation
+      assert(named == nil, ("%d bytes: %s"):format(n, tostring(named)))
+    end
+  end
+  -- An APP1 of XMP comes before or after it.
+  local xmp = "http://ns.adobe.com/xap/1.0/\0<x/>"
+  local both = with_app1(xmp)
+  both = both:sub(1, 2) .. with_app1(exif(">", 6)):sub(3, 2 + 4 + #exif(">", 6)) .. both:sub(3)
+  assert(assert(Image.info(both)).orientation == 6)
+  -- A directory past the end, and the largest offset.
+  for _, at in ipairs({ 200, 0xffffffff }) do
+    assert(assert(Image.info(with_app1("Exif\0\0II\42\0" .. string.pack("<I4", at)))).orientation == nil)
+  end
+  assert(assert(Image.info(BASELINE)).orientation == nil)
+end
+
 local function refusal(bytes: string, opts?: Image.DecodeOptions): string
   local image, err = Image.decode(bytes, opts)
   assert(image == nil)

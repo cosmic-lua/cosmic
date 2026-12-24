@@ -194,8 +194,10 @@ local class Socket
   mut close_written: boolean
   --- Internal: that frame went, whole.
   mut close_sent: boolean
-  --- Internal: the connection is closed.
+  --- Internal: the connection is closed, or a task is in its close, which may wait.
   mut closed: boolean
+  --- Internal: that close is over.
+  mut close_over: boolean
   --- Why each receive and send fails from now on; nil while the socket
   --- is open. After a receive that failed, nil says that a later one may
   --- still get a message.
@@ -212,6 +214,7 @@ local class Socket
     local _over <close> = Defer.new(function()
       -- A close may wait, and this task be killed there.
       if not over then local _, _ = self.conn:abort() end
+      self.close_over = true
       local codec = self.codec
       if codec ~= nil then codec:close() end
       local heard = self.heard
@@ -223,6 +226,17 @@ local class Socket
     if how == "cut" then return end
     local _, _ = self.conn:close()
     over = true
+  end
+
+  --- Internal: closes the connection as `shut` does, and waits until the task whose close went first is over with it. Nil
+  --- and why where this task is cancelled first.
+  function shut_whole(self): (true) | (nil, Failure)
+    self:shut()
+    while not self.close_over do
+      local ok, why = self:hearing():wait()
+      if not ok then return nil, why end
+    end
+    return true
   end
 
   --- Internal: has `n` bytes to take in `buf` from `at`, read as they
@@ -706,7 +720,8 @@ local class Socket
   --- go first, then the close frame. Then it waits as long as the socket's
   --- `timeout_ns` for the peer's close, dropping what comes before it (or
   --- for the task receiving to read it), and closes the connection. True
-  --- where it was already closed. Nil and a [`Failure`] where the close
+  --- where it was already closed, once a close that another task is in is
+  --- over. Nil and a [`Failure`] where the close
   --- frame could not be sent or the peer did not answer in time; the
   --- connection is closed all the same. A code no close frame may carry,
   --- and a bad reason, raise.
@@ -720,13 +735,13 @@ local class Socket
     if #reason > 123 or utf8.len(reason) == nil then
       error("websocket: a close's reason is UTF-8 of at most 123 bytes", 2)
     end
-    if self.closed then return true end
+    if self.closed then return self:shut_whole() end
     while not self.closed do
       -- Asked each time: the task whose close went first may be killed.
       if not self.sent_close then
         local ok, why = self:write_close(string.pack(">I2", code) .. reason)
         if not ok then
-          self:shut()
+          local _, _ = self:shut_whole()
           return nil, why
         end
       end
@@ -750,22 +765,24 @@ local class Socket
         end)
         local message, why = self:receive(left)
         if message == nil and (self.ended ~= nil or why.kind ~= "timeout") then
-          self:shut()
+          local over, cut = self:shut_whole()
           if not self.close_sent or why.kind == "timeout" or why.kind == "cancelled" then
             return nil, why
           end
+          if not over then return nil, cut end
           return true
         end
       end
     end
     local answered = self.closed
-    self:shut()
+    local over, cut = self:shut_whole()
     if not answered then
       return nil, Failure.timeout("websocket: the peer did not close in time")
     end
     if not self.close_sent then
       return nil, self.ended or failed("the connection is closed", 1006)
     end
+    if not over then return nil, cut end
     return true
   end
 end
@@ -920,7 +937,7 @@ local function socket_over(conn: Stream.Duplex, buffered: string, client: boolea
     -- Far past any string, and room for a frame's head above it.
     max_bytes = math.min(opts.max_message_bytes or DEFAULT_MESSAGE_BYTES, 1 << 62), timeout_ns = timeout_ns, deadline = nil,
     writing = false, turn = nil, reading = false, heard = nil, sent_close = false, closers = 0, hung_up = false, close_written = false, close_sent = false,
-    closed = false, ended = nil,
+    closed = false, close_over = false, ended = nil,
   }
   return ws
 end

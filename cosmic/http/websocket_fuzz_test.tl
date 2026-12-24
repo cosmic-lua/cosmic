@@ -489,6 +489,34 @@ local function test_a_close_returns_once_the_connection_is_closed()
   end
 end
 
+--- A close asked for while the task receiving is inside a slow close of the connection returns once that is over, by its
+--- end or by a kill of that task; one that is cancelled does not wait for it.
+local function test_a_close_waits_for_the_close_another_task_is_in()
+  local _time <close> = HeldClock.hold()
+  for _, how in ipairs({ "ends", "killed", "cancelled" }) do
+    local stream = peer("\x88\x80\0\0\0\0", { 6 })
+    local ws = WebSocket.over(stream, "server")
+    stream.ending = function() assert(Clock.sleep(Clock.ms(200))) end
+    Poll.run(function()
+      local reading = Poll.spawn(function() local _, _ = ws:receive() end)
+      assert(Clock.sleep(Clock.ms(50)))
+      assert(ws.closed and not stream.closed, how)
+      local closing = Poll.spawn(function()
+        local ok, why = ws:close()
+        if how == "cancelled" then
+          assert(ok == nil and why.kind == "cancelled" and not stream.closed, how)
+        else
+          assert(ok and stream.closed, how .. ": the close returned first")
+        end
+      end)
+      assert(Clock.sleep(Clock.ms(50)))
+      if how == "killed" then reading:kill() end
+      if how == "cancelled" then closing:cancel() end
+      assert(closing:join(Clock.seconds(1)))
+    end)
+  end
+end
+
 --- Where the close frame cannot be written, each of two closes says so.
 local function test_each_close_whose_frame_is_refused_fails()
   local _time <close> = HeldClock.hold()

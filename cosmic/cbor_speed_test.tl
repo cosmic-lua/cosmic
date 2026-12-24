@@ -40,8 +40,10 @@ local function encode_repeats(n: integer): function()
 end
 
 local function test_sorting_a_repeated_key_is_not_quadratic()
-  local ok, why = CpuTime.within(encode_repeats(2000), encode_repeats(8000), 8)
-  assert(ok, "four times the entries cost more than eight times the time: " .. why)
+  -- What it allocates makes the time noisy, so the limit is far from both: about 8 where it is not quadratic, 64 where
+  -- it is.
+  local ok, why = CpuTime.within(encode_repeats(1000), encode_repeats(8000), 24)
+  assert(ok, "eight times the entries cost more than 24 times the time: " .. why)
 end
 
 --- Decodes an array of 2^14 integers as the innermost of `levels` map keys, each inside the next.
