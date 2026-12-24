@@ -1,0 +1,10 @@
+file: src/lstrlib.c
+note: Where an integer with a width is written (patch/lua/83-format-width.txt).
+--- find
+        case 'o': case 'x': case 'X':
+          flags = L_FMTFLAGSX;
+--- replace
+        case 'o': case 'x': case 'X':
+          if ((nb = putwidth(L, arg, form, buff)) > 0) break;
+          flags = L_FMTFLAGSX;
+--- end
