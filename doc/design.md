@@ -165,7 +165,6 @@ kernel                               Linux; macOS
     c-ares, aws-lc                   vendored, patched (patch/)
     zstd, sha1dc                     vendored pristine
     regex                            the core's own C, a Pike VM
-    argon2                           intended
     syscall table                    C, one function per syscall
   cosmic binary
     modules in a sqlite database     the only module source
@@ -278,7 +277,7 @@ native, per target:
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
 - the core's own regex engine ([`cosmic.regex`]).
-- intended: argon2.
+- scrypt, its own C, for passwords ([`cosmic.password`]).
 - the syscall table, the database VFS and the entry.
 
 measured stripped on x86_64 musl: Lua 360 KB, SQLite with the flags
@@ -1344,8 +1343,7 @@ the build by name.
 vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
 extensions, Wuffs, zstd, c-ares, sha1dc, mimalloc, AWS-LC,
 Mozilla's CA bundle, the IANA time zone database's compiled
-`zoneinfo`, and tl. intended: argon2's reference implementation, built
-without threads. a library that needs a
+`zoneinfo`, and tl. a library that needs a
 configuration header gets a hand-written one under `core/`
 (`ares_config.h`). AWS-LC needs none:
 [`internal/build/vendor_libs.zig`] names its sources
@@ -2241,6 +2239,7 @@ with the status `proposed`.
 [`cosmic.json`]: ../cosmic/json.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
+[`cosmic.password`]: ../cosmic/password.tl
 [`cosmic.poll`]: ../cosmic/poll.tl
 [`cosmic.protobuf`]: ../cosmic/protobuf/init.tl
 [`cosmic.rand`]: ../cosmic/rand.tl

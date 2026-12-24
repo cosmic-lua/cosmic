@@ -41,7 +41,9 @@
 --- reservation: requests that wait on the run between asking and
 --- `failed` (reading a body, a network call) each see the count from
 --- before the others failed. Read the input first, then ask, check the
---- secret and record, with no wait in between.
+--- secret and record, with no wait in between. [`Password.verify`] waits:
+--- before it, record the failure, and reset the key once the password is
+--- right.
 ---
 --- Memory is bounded: a key holds at most `limit` times, and at most
 --- `max_keys` keys are kept. A new key that would pass `max_keys` first

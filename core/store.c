@@ -30,6 +30,7 @@
 #include "executable.h"
 #include "hash.h"
 #include "regex.h"
+#include "scrypt.h"
 #include "hpack.h"
 #include "chunks.h"
 #include "html.h"
@@ -290,6 +291,7 @@ static const struct raw_value {
   {"internal.cosmic.fields", cosmic_open_fields, 1},
   {"internal.cosmic.image", cosmic_open_image, 1},
   {"internal.cosmic.delta", cosmic_open_delta, 1},
+  {"internal.cosmic.scrypt", cosmic_open_scrypt, 1},
   {"internal.cosmic.hpack", cosmic_open_hpack, 1},
   {"internal.cosmic.lexer", cosmic_open_lexer, 1},
   {"internal.cosmic.steps", cosmic_open_steps, 1},

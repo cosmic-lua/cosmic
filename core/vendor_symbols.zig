@@ -317,6 +317,7 @@ pub const used = [_][]const u8{
     "OPENSSL_sk_value",
     "PEM_read_bio",
     "PEM_read_bio_PrivateKey",
+    "PKCS5_PBKDF2_HMAC",
     "RSA_bits",
     "RSA_free",
     "RSA_generate_key_ex",
