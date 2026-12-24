@@ -22,7 +22,6 @@ local record maintenance
     paths: {string}
     since_ns?: integer
     whole: boolean
-    restored?: string
     --- How long a file's trim waits at a lock another connection holds,
     --- its checkpoint's wait for readers included; ten seconds when nil.
     lock_wait_ns?: integer
@@ -48,13 +47,12 @@ local record maintenance
     version: integer
     files: mut {File}
     mut digest?: string
-    mut fresh?: integer
     warnings: mut {string}
   end
 end
 
 local class Database
-  --- Nil once closed, and for a database [`owned`] has none yet.
+  --- Nil once closed.
   mut db?: Sqlite.Handle
   mut transaction: boolean
 
@@ -67,7 +65,7 @@ local class Database
   end
 end
 
-local function owned(db?: Sqlite.Handle): Database
+local function owned(db: Sqlite.Handle): Database
   return { db = db, transaction = false }
 end
 
@@ -410,88 +408,6 @@ local function digest(paths: {string}, guard: Signal.Guard): string?, string
   return Codec.hex((assert(hasher:digest()))), ""
 end
 
---- Merge two ordered key cursors; memory holds at most one key from each.
-local function new_keys(db: Sqlite.Handle, restored: Sqlite.Handle?,
-                        name: string, guard: Signal.Guard): integer?, string
-  if restored == nil then return count(db, "SELECT count(*) FROM " .. quoted(name)) end
-  local there, there_why = count(restored,
-    "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1", { { text = name } })
-  if there == nil then return nil, there_why end
-  if there == 0 then return count(db, "SELECT count(*) FROM " .. quoted(name)) end
-  local opened, why = db:query("SELECT key FROM " .. quoted(name) .. " ORDER BY key")
-  if opened == nil then return nil, tostring(why) end
-  local live <close> = opened
-  local old_opened, old_why = restored:query("SELECT key FROM " .. quoted(name) .. " ORDER BY key")
-  if old_opened == nil then return nil, tostring(old_why) end
-  local old <close> = old_opened
-  local previous, previous_why = old:next()
-  if previous == nil then return nil, tostring(previous_why) end
-  local fresh = 0
-  for row in live:each() do
-    if guard:cancelled() ~= 0 then return nil, "cache maintenance interrupted" end
-    if row:kind(1) ~= "text" then return nil, "compile key is not text" end
-    local key = row:text(1)
-    while previous ~= false do
-      if previous:kind(1) ~= "text" then return nil, "restored compile key is not text" end
-      local old_key = previous:text(1)
-      if old_key >= key then break end
-      previous, previous_why = old:next()
-      if previous == nil then return nil, tostring(previous_why) end
-    end
-    if previous == false or previous:text(1) ~= key then fresh = fresh + 1 end
-  end
-  if live:failure() ~= nil then return nil, tostring(live:failure()) end
-  return fresh, ""
-end
-
-local function fresh_keys(path: string, restored: string, expected: {string:Shape},
-                          guard: Signal.Guard): integer?, string
-  local opened, why = Sqlite.open(path, { writable = true, create = false })
-  if opened == nil then return nil, tostring(why) end
-  local live <close> = owned(opened)
-  opened:busy_timeout(Clock.seconds(10))
-  local old <close> = owned(nil)
-  local st, stat_why, errno = sys.stat(restored)
-  if st ~= nil then
-    old.db, why = Sqlite.open(restored)
-    local old_db = old.db
-    if old_db == nil then return nil, tostring(why) end
-    old_db:busy_timeout(Clock.seconds(10))
-  elseif errno ~= sys.ENOENT then
-    return nil, stat_why
-  end
-  local old_db = old.db
-  for _, db in ipairs(if old_db ~= nil then { opened, old_db } else { opened } end) do
-    local tables, table_why = inspect(db, "compiles", expected)
-    if tables == nil then return nil, table_why end
-    for _, entry in ipairs(tables) do
-      if entry.name:match("^compiled_v%d+$") ~= nil and not entry.supported then
-        return nil, "cannot compare unknown compile format " .. entry.name
-      end
-    end
-  end
-  local names, names_why = opened:rows(
-    "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
-  if names == nil then return nil, tostring(names_why) end
-  local total = 0
-  for _, row in ipairs(names) do
-    if row:text(1):match("^compiled_v%d+$") then
-      local n, count_why = new_keys(opened, old.db, row:text(1), guard)
-      if n == nil then return nil, count_why end
-      total = total + n
-    end
-  end
-  if old.db ~= nil then
-    local closed, close_why = close(old)
-    if not closed then return nil, close_why end
-  end
-  local ready, ready_why = checkpoint(opened)
-  if not ready then return nil, ready_why end
-  local closed, close_why = close(live)
-  if not closed then return nil, close_why end
-  return total, ""
-end
-
 --- Maintains exactly the supplied files. Writers must remain quiescent through
 --- this operation and the caller's save; a transaction cannot enforce that lease.
 function maintenance.run(options: maintenance.Options): maintenance.Result
@@ -528,23 +444,14 @@ function maintenance.run(options: maintenance.Options): maintenance.Result
       report.warnings[#report.warnings + 1] = why
       complete = false
     end
-    local restored = options.restored
-    local first_path = paths[1]
-    if complete and restored ~= nil and first_path ~= nil then
-      report.fresh, why = fresh_keys(first_path, restored, expected, held)
-      if why ~= "" then
-        report.warnings[#report.warnings + 1] = why
-        complete = false
-      end
-    end
   end
   local signal, release_why = held:release()
   if signal == nil or signal ~= 0 then
-    report.digest, report.fresh = nil, nil
+    report.digest = nil
     report.warnings[#report.warnings + 1] = if signal == nil then release_why.message else "cache maintenance interrupted" end
     complete = false
   end
-  if not complete then report.digest, report.fresh = nil, nil end
+  if not complete then report.digest = nil end
   return { report = report, complete = complete }
 end
 

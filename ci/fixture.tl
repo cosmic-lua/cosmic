@@ -174,20 +174,6 @@ function Fixture.mkdir(path: string)
   assert(Fs.mkdirs(path))
 end
 
---- Waits until the file at `path` holds something, and says whether it does: false once `child`, which writes it to
---- say it has started, has ended without. It guesses at no time the child takes: the test's own limit ends a child
---- that hangs.
-function Fixture.appears(path: string, child: Child.Handle): boolean
-  while true do
-    -- Asked before the file is read, so that what a child wrote as it ended is seen.
-    local ended = assert(child:try_wait()).finished
-    local text, _ = Fs.read(path)
-    if text ~= nil and text ~= "" then return true end
-    if ended then return false end
-    assert(Clock.sleep(Clock.ms(2)))
-  end
-end
-
 function Fixture.read(path: string): string
   return (assert(Fs.read(path)))
 end

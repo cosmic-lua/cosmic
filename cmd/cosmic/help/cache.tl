@@ -64,10 +64,9 @@ local command: Flags.Command = {
       subcommands = {
         compiles = {
           about = "keep the compile and parse rows used since a time",
-          usage = "--since-ns N [--restored PATH] [--json] PATH",
+          usage = "--since-ns N [--json] PATH",
           spec = {
             ["--since-ns"] = since,
-            ["--restored"] = { value = "PATH", about = "compare retained compile keys with this snapshot" },
             ["--json"] = json,
           },
         },

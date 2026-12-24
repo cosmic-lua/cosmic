@@ -166,12 +166,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if whole == (since ~= nil) then
     return refuse(if family == "verdicts" then "give --since-ns or --whole" else "give --since-ns" end)
   end
-  local restored = parsed.values["--restored"]
-  if restored ~= nil and (restored:sub(1, 1) ~= "/" or restored:find("\0", 1, true) ~= nil) then
-    return refuse("restored is an absolute snapshot path")
-  end
   local options: maintenance.Options = {
-    family = family, paths = paths, since_ns = since, whole = whole, restored = restored,
+    family = family, paths = paths, since_ns = since, whole = whole,
   }
   local result = maintenance.run(options)
   local report, complete = result.report, result.complete
@@ -209,8 +205,6 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     local digest = report.digest
     if digest ~= nil then lines[#lines + 1] = "digest " .. digest end
-    local fresh = report.fresh
-    if fresh ~= nil then lines[#lines + 1] = "fresh " .. tostring(fresh) end
     code = bare.written(complain, to.out(table.concat(lines, "\n") .. "\n"))
   end
   if code ~= bare.ok then return code end

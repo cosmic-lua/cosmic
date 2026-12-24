@@ -1,12 +1,10 @@
 local CacheTrim = require("ci.cache_trim")
 local Child = require("cosmic.child")
 local Compiles = require("ci.compiles")
-local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
-local Signal = require("cosmic.signal")
 local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, timeout = 120 }
@@ -17,12 +15,11 @@ local record Count
 end
 
 --- A report as the driver prints it, each member already JSON text (the
---- members a test spoils are written as the spoilt text), `digest` and
---- `fresh` left out where nil.
+--- members a test spoils are written as the spoilt text), `digest` left
+--- out where nil.
 local record Parts
   mut version: string
   mut digest?: string
-  mut fresh?: string
   mut warnings: string
   mut files: {string}
 end
@@ -41,9 +38,8 @@ end
 local function text_of(parts: Parts): string
   local members: mut {string} = { '"version":' .. parts.version, '"warnings":' .. parts.warnings,
     '"files":[' .. table.concat(parts.files, ",") .. "]" }
-  local digest, fresh = parts.digest, parts.fresh
+  local digest = parts.digest
   if digest ~= nil then members[#members + 1] = '"digest":' .. digest end
-  if fresh ~= nil then members[#members + 1] = '"fresh":' .. fresh end
   return "{" .. table.concat(members, ",") .. "}"
 end
 
@@ -122,9 +118,6 @@ local function test_invalid_or_incomplete_reports_never_publish_save_keys(tmp: s
   bad.digest = Json.quote("bad")
   cases[#cases + 1] = bad
   bad = encoded(path)
-  bad.fresh = "1"
-  cases[#cases + 1] = bad
-  bad = encoded(path)
   bad.warnings = '["comparison incomplete"]'
   cases[#cases + 1] = bad
   for i, value in ipairs(cases) do
@@ -145,35 +138,6 @@ local function test_invalid_or_incomplete_reports_never_publish_save_keys(tmp: s
   assert(err:find("truncated", 1, true) ~= nil and not assert(Fs.status(tmp .. "/truncated")).exists)
 end
 
-local function test_snapshot_cleanup_and_output_errors_remain_best_effort(tmp: string)
-  local path, restored = tmp .. "/cache.db", tmp .. "/restored.db"
-  assert(Fs.write(restored, "owned"))
-  local seams = Seams.calls()
-  local original = seams.fs_status
-  seams.fs_status = function(name: string): (Fs.Status) | (nil, Failure)
-    if name == restored or name == tmp .. "/output" then
-      return nil, Failure.new("injected inaccessible path")
-    end
-    return original(name)
-  end
-  local request: CacheTrim.Request = { family = "compiles", paths = { path }, since_ns = 1,
-    whole = false, restored = restored }
-  local payload = text_of(encoded(path))
-  local tried = trying(request, { GITHUB_OUTPUT = tmp .. "/output" }, payload)
-  seams.fs_status = original
-  assert(tried.ok and tried.err:find("injected inaccessible path", 1, true) ~= nil, tried.err)
-  assert(assert(Fs.read(restored)) == "owned" and not assert(Fs.status(tmp .. "/output")).exists)
-  request.restored = nil
-  local append = seams.fs_append
-  seams.fs_append = function(name: string, _text: string, _mode?: integer): boolean, string
-    return false, name .. ": injected output failure"
-  end
-  tried = trying(request, { GITHUB_OUTPUT = tmp .. "/output" }, payload)
-  seams.fs_append = append
-  assert(tried.ok and tried.out:find("digest", 1, true) ~= nil, tried.out)
-  assert(tried.err == "diagnosticcompiles-trim: " .. tmp .. "/output: injected output failure\n", tried.err)
-end
-
 local function test_repeated_commands_do_not_mutate_the_cached_relaunch(tmp: string)
   local start = assert(Proc.relaunch())
   local before = table.concat(start.argv, "\0")
@@ -185,73 +149,17 @@ local function test_repeated_commands_do_not_mutate_the_cached_relaunch(tmp: str
   end
 end
 
-local function test_fresh_counts_require_a_complete_compile_comparison(tmp: string)
-  local path = tmp .. "/cache.db"
-  local request: CacheTrim.Request = { family = "compiles", paths = { path }, since_ns = 1,
-    whole = false, restored = tmp .. "/restored.db" }
-  local value = encoded(path)
-  value.digest, value.fresh = nil, "1"
-  local _, err = mocked(request, { GITHUB_OUTPUT = tmp .. "/output" }, text_of(value))
-  assert(err:find("unexpected fresh count", 1, true) ~= nil and not assert(Fs.status(tmp .. "/output")).exists)
-  request.family = "verdicts"
-  value.digest = Json.quote(string.rep("a", 64))
-  _, err = mocked(request, { GITHUB_OUTPUT = tmp .. "/output" }, text_of(value))
-  assert(err:find("unexpected fresh count", 1, true) ~= nil and not assert(Fs.status(tmp .. "/output")).exists)
-end
-
-local function test_snapshot_identity_failures_retain_snapshot_and_save_nothing(tmp: string)
-  local path, restored = tmp .. "/cache.db", tmp .. "/restored.db"
-  assert(Fs.write(restored, "owned"))
-  local seams = Seams.calls()
-  local absolute, status = seams.fs_absolute, seams.fs_status
-  seams.fs_absolute = function(name: string): string?, string
-    if name == path then return nil, "injected identity failure" end
-    return absolute(name)
-  end
-  seams.fs_status = function(name: string): (Fs.Status) | (nil, Failure)
-    if name == path then return nil, Failure.new("injected identity failure") end
-    return status(name)
-  end
-  local command = guarded({ "5", restored },
-    { COSMIC_BUILD_CACHE = path, GITHUB_OUTPUT = tmp .. "/output" })
-  seams.fs_absolute, seams.fs_status = absolute, status
-  assert(command.code == 0 and command.err:find("snapshot retained", 1, true) ~= nil, command.err)
-  assert(assert(Fs.read(restored)) == "owned" and not assert(Fs.status(tmp .. "/output")).exists)
-end
-
-local function test_failed_launch_cleans_snapshot_without_publishing(tmp: string)
-  local path, restored = tmp .. "/cache.db", tmp .. "/restored.db"
-  for _, suffix in ipairs({ "", "-wal", "-shm" }) do
-    assert(Fs.write(restored .. suffix, "owned"))
-  end
+local function test_a_failed_launch_publishes_nothing(tmp: string)
   local seams = Seams.calls()
   local original = seams.child_run
   seams.child_run = function(_argv: {string}, _options?: Child.Options): Child.Result?, string
     return nil, "injected start failure"
   end
-  local command = guarded({ "5", restored },
-    { COSMIC_BUILD_CACHE = path, GITHUB_OUTPUT = tmp .. "/output" })
+  local command = guarded({ "5" },
+    { COSMIC_BUILD_CACHE = tmp .. "/cache.db", GITHUB_OUTPUT = tmp .. "/output" })
   seams.child_run = original
   assert(command.code == 0 and command.err:find("injected start failure", 1, true) ~= nil, command.err)
-  for _, suffix in ipairs({ "", "-wal", "-shm" }) do
-    assert(not assert(Fs.status(restored .. suffix)).exists)
-  end
   assert(not assert(Fs.status(tmp .. "/output")).exists)
-end
-
-local function test_a_guard_failure_cleans_snapshot_without_raising(tmp: string)
-  local restored = tmp .. "/restored.db"
-  assert(Fs.write(restored, "owned"))
-  local seams = Seams.calls()
-  local original = seams.signal_guard
-  seams.signal_guard = function(): Signal.Guard?, string
-    return nil, "injected guard failure"
-  end
-  local command = guarded({ "5", restored },
-    { COSMIC_BUILD_CACHE = tmp .. "/cache.db", GITHUB_OUTPUT = tmp .. "/output" })
-  seams.signal_guard = original
-  assert(command.code == 0 and command.err:find("injected guard failure", 1, true) ~= nil, command.err)
-  assert(not assert(Fs.status(restored)).exists and not assert(Fs.status(tmp .. "/output")).exists)
 end
 
 local function test_report_file_order_must_match_the_whole_requested_set(tmp: string)
@@ -269,30 +177,23 @@ local function test_save_outputs_append_without_replacing_or_reading(tmp: string
   assert(Fs.write(target, prefix, 0x180))
   assert(Fs.symlink(target, link))
   local before = assert(Fs.stat(target))
-  local restored = tmp .. "/restored.db"
-  local request: CacheTrim.Request = { family = "compiles", paths = { path }, since_ns = 1,
-    whole = false, restored = restored }
-  assert(Fs.write(restored, "owned snapshot"))
-  local value = encoded(path)
-  value.fresh = "2"
-  local payload = text_of(value)
+  local request: CacheTrim.Request = { family = "compiles", paths = { path }, since_ns = 1, whole = false }
+  local payload = text_of(encoded(path))
   local seams = Seams.calls()
   local append = seams.fs_append
   local calls: Count = { value = 0 }
   seams.fs_append = function(name: string, text: string, mode?: integer): boolean, string
     calls.value = calls.value + 1
-    assert(assert(Fs.status(restored)).exists == false, "snapshot cleanup followed publication")
-    assert(name == link and text == "digest=" .. string.rep("a", 64) .. "\nfresh=2\n")
+    assert(name == link and text == "digest=" .. string.rep("a", 64) .. "\n")
     return append(name, text, mode)
   end
   local tried = trying(request, { GITHUB_OUTPUT = link }, payload)
   seams.fs_append = append
   assert(tried.ok and calls.value == 1 and tried.err == "diagnostic", tried.err)
-  assert(tried.out:find("2 compiles", 1, true), tried.out)
   local after = assert(Fs.stat(target))
   assert(before.ino == after.ino and before.mode == after.mode)
   assert(assert(Fs.readlink(link)) == target)
-  assert(assert(Fs.read(target)) == prefix .. "digest=" .. string.rep("a", 64) .. "\nfresh=2\n")
+  assert(assert(Fs.read(target)) == prefix .. "digest=" .. string.rep("a", 64) .. "\n")
 end
 
 local function test_partial_output_failure_keeps_the_report_and_does_not_retry(tmp: string)
