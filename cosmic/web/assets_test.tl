@@ -72,6 +72,29 @@ local function test_directory_reads_a_file_again_when_it_changes(tmp: string)
   assert(source:get("a.txt") == nil)
 end
 
+--- A program that serves any number of files holds the ones used last.
+local function test_directory_sources_hold_a_bounded_number_of_bytes(tmp: string)
+  local size = 4 * 1024 * 1024
+  local alive: mut {Assets.Asset: boolean} = setmetatable({}, { __mode = "k" })
+  assert(Fs.write(tmp .. "/hot.bin", "hot"))
+  local hot = assert(Assets.directory(tmp):get("hot.bin"))
+  for i = 1, 24 do
+    local dir = tmp .. "/" .. tostring(i)
+    assert(Fs.mkdirs(dir))
+    assert(Fs.write(dir .. "/f.bin", string.char(64 + i):rep(size)))
+    alive[assert(Assets.directory(dir):get("f.bin"))] = true
+    assert(assert(Assets.directory(tmp):get("hot.bin")) == hot, "a file in use is kept")
+  end
+  collectgarbage()
+  collectgarbage()
+  local bytes = 0
+  for asset in pairs(alive) do
+    bytes = bytes + asset.size
+  end
+  assert(bytes > 0 and bytes <= 64 * 1024 * 1024, tostring(bytes))
+  assert(assert(Assets.directory(tmp .. "/1"):get("f.bin")).data == ("A"):rep(size), "a dropped file is read again")
+end
+
 local function test_directory_refuses_a_link_out_of_the_root_and_a_directory(tmp: string)
   assert(Fs.mkdirs(tmp .. "/root/sub"))
   assert(Fs.write(tmp .. "/secret.txt", "TOPSECRET"))

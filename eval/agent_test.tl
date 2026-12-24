@@ -1160,7 +1160,7 @@ end
 local function test_a_portable_binary_is_copied_and_a_script_is_not(tmp: string)
   local database = "SQLite format 3\0"
   local head = "#!/bin/sh\n: the launcher\nexit 1\n"
-  local portable = head .. database .. "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 2, 48, 0, #head, #head, #database)
+  local portable = head .. database .. string.rep("d", 32) .. "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 3, 48, 0, #head, #head, #database)
   assert(Fs.write(tmp .. "/portable", portable))
   local copied = assert(Agent.freeze({ name = "p", path = tmp .. "/portable" }, tmp .. "/out"))
   assert(copied.note == nil and copied.tool.path == tmp .. "/out/p/tool/cosmic", copied.note)

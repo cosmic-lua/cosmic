@@ -3309,7 +3309,7 @@ end
 --- A guide that opens with front matter is a file for another program, so its page is the text as written, alone, to be
 --- kept in a file. The list of modules shows its description.
 local function test_a_guide_with_front_matter_is_printed_as_written(_: string)
-  local page = "---\nname: cosmic\ndescription: Writes programs. Use it for Teal.\n---\n\n# cosmic\n\nRead `Fs`.\n\n    code"
+  local page = "---\nname: cosmic\ndescription: >\n  Writes\n  programs. Use it for Teal.\n---\n\n# cosmic\n\nRead `Fs`.\n\n    code"
   local db = database({
     { "doc.guides.skill", "", "module", "", page, "doc/guides/skill.md", "1" },
     { "doc.guides.other", "", "module", "", "A guide.", "doc/guides/other.md", "1" },
@@ -3323,6 +3323,15 @@ local function test_a_guide_with_front_matter_is_printed_as_written(_: string)
     assert(summary.text == (if summary.module == "doc.guides.skill" then "Writes programs." else "A guide." end),
       summary.text)
   end
+end
+
+--- Front matter that is refused is not shown as prose: the list says why, for its writer to see.
+local function test_a_guide_with_refused_front_matter_says_why(_: string)
+  local page = "---\nname: x\ndescription: Use it: now.\n---\n\n# x\n"
+  local db = database({ { "doc.guides.skill", "", "module", "", page, "doc/guides/skill.md", "1" } }, {}, {})
+  local public = assert(docs.view({ db }, { true }))
+  local summary = assert(assert(Doc.index(public))[1])
+  assert(summary.text:find("^yaml: line 3, column 20: ") ~= nil, summary.text)
 end
 
 --- A binary carries a user guide as its own doc row, with no module

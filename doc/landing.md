@@ -83,6 +83,11 @@ other platforms, for a test that fails on one of them alone. read
 in its log how many tests ran (`tests passed in`): one that needs what the platform lacks does
 not run, and the run is green.
 
+To read whole public test sets of XML, tar and zip with cosmic and with
+Python, and compare the two, start `format-sets.yml` by hand:
+`gh workflow run format-sets.yml --ref <branch>`. `bin/cosmic test/format_sets/run.tl`
+does the same on your machine, and needs python3 and the network.
+
 to time a change on Linux or macOS runners, start `bench.yml` by hand: see
 [Performance](performance.md).
 
