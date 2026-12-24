@@ -829,8 +829,12 @@ local function searcher_for(stage_two, variables)
         end
         table.sort(all)
         for _, name in ipairs(all) do
-          -- A file found by a name the walk does not give it (`a//b.tl`) would be keyed as one that is not there.
-          if not digests[name] and sys.stat(root .. '/' .. name) then made = nil; return end
+          -- A file found by a name the walk does not give it, now or once it is made (`a//b.tl`), would be keyed as one
+          -- that is not there.
+          if name:find('//', 1, true) or not digests[name] and sys.stat(root .. '/' .. name) then
+            made = nil
+            return
+          end
         end
         if from then
           local loaded = {}
