@@ -84,7 +84,7 @@ local function test_every_arm_of_a_task_runs_before_the_next_task()
   for _, job in ipairs(Tree.jobs(o, function(job: Tree.Job): boolean return job.rep == 3 end)) do
     order[#order + 1] = job.arm.name .. job.task.name:sub(6, 6) .. tostring(job.rep)
   end
-  assert(table.concat(order, " ") == "ac1 bc1 bl1 al1 bc2 ac2 al2 bl2", table.concat(order, " "))
+  assert(table.concat(order, " ") == "ac1 bc1 bi1 ai1 bc2 ac2 ai2 bi2", table.concat(order, " "))
 end
 
 --- A world where a grade passes as `passes` says, and each run spends `cost`.
@@ -165,7 +165,7 @@ local function test_a_task_whose_grader_is_not_proved_leaves_every_arm(dir: stri
       "change", 1, true) ~= nil, table.concat(f.said, "\n"))
   assert(#f.asked == 4)
   for _, argv in ipairs(f.asked) do
-    assert(argv[#argv]!:find("Length", 1, true) ~= nil, argv[#argv])
+    assert(argv[#argv]!:find("ignores case", 1, true) ~= nil, argv[#argv])
   end
   local report = assert(Fs.read(dir .. "/report.md"))
   assert(report:find("- a: $0.1000", 1, true) ~= nil and report:find("- b: $0.1000", 1, true) ~= nil, report)
