@@ -155,7 +155,8 @@ local record McpClient
     --- `notifications/tools/list_changed` heard by [`Session.listen`]
     --- lets the kept list go at once. The session is one connection,
     --- so a list of either `cacheScope` is kept. The list kept is the
-    --- one each call returns: do not change it.
+    --- one each call returns: do not change it. This list and the ones
+    --- below fail past 10,000 items, 1,000 pages or 8 MiB.
     tools: function(Session): ({Mcp.Tool}) | (nil, Failure)
     --- Calls the tool `name` with `arguments`, as `opts` says. A tool that ran and
     --- failed is a result with `isError`; a call the server refused is
