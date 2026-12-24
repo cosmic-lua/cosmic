@@ -48,7 +48,7 @@ export class Verbs {
     if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
     this.terminal.named?.(['cosmic', ...words].join(' '));
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {draws: io.draws, env: {...io.env, PWD: io.cwd}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {typed: true, draws: io.draws, env: {...io.env, PWD: io.cwd}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program);
     const status = await program.done;
     this.terminal.named?.('');
@@ -63,7 +63,7 @@ export class Verbs {
       if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key, --exit-node');
       const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
         login: url => { io.out('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); io.out('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
-      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
+      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
     } else if (verb === 'down') { await tab.down(); io.out('The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n'); }
     else if (verb === 'logout') { await tab.logout(); io.out("The machine's key is erased here. Remove the machine from the tailnet's own list too.\n"); }
     else if (verb === 'status') {
@@ -81,14 +81,26 @@ export class Verbs {
     }
   }
 
+  /** Keeps the token that `git push` and `git pr` need, or forgets it. */
+  async token(clear, io) {
+    const {tab} = this;
+    if (clear) { await tab.secret('github', ''); io.out('Forgotten.\n'); return; }
+    io.out('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); io.out('\n\n');
+    const token = (await this.held(this.terminal.ask('GitHub token (github_pat_…): ', true))).trim();
+    if (!/^(github_pat_|gh[pous]_)\w{20,250}$/.test(token)) throw new Error('that is no GitHub token');
+    await tab.secret('github', token);
+    io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Only git in your terminal uses it, scripts you run there too, and with GitHub alone. Programs and agents never see it.\n`);
+  }
   async key(words, io) {
     const {tab} = this, [got, [id, ...more]] = options(words, {clear: false}), model = Object.hasOwn(MODELS, id ?? '') ? MODELS[id] : null;
     if (id === undefined && !got.clear) {
       const {models} = await tab.hello();
       for (const one of Object.keys(MODELS)) io.out(`${one}: ${models.includes(one) ? 'kept in this tab' : 'none'}\n`);
+      io.out(`github: ${(await this.kernel.cosmic('secret', {name: 'github'})).value ? 'kept in this tab' : 'none'}\n`);
       return;
     }
-    if (!model || more.length) throw new Error('cosmic key anthropic|openai|openrouter [--clear]; the key is asked for, so that no history holds it');
+    if (id === 'github' && !more.length) return this.token(got.clear, io);
+    if (!model || more.length) throw new Error('cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it');
     if (got.clear) { await tab.secret(id, ''); io.out('Forgotten.\n'); return; }
     const key = (await this.held(this.terminal.ask(`${model.name} key (${model.begins}): `, true))).trim();
     if (!model.key.test(key)) throw new Error(`that is no ${model.name} key; make one at ${model.keys}`);
