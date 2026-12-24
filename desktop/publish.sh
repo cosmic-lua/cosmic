@@ -1,17 +1,22 @@
 #!/bin/sh
 # Lays the page out in the folder $1, as gh-pages has it: index.html, and everything else in a folder named by what it
-# holds, so that a cache never mixes two versions. The version before stays, for a cached index.html.
+# holds, so that a cache never mixes two versions. `files.json` there lists every other file of the version with its
+# size. The version before stays, for a cached index.html.
 set -e
 web=$(cd "$(dirname "$0")/web" && pwd); cd "$1"
-version=$(cat "$web"/*.js "$web"/*.mjs "$web"/*.html "$web"/*.css "$web"/*.md "$web"/*.wasm "$web"/fonts/* | sha256sum | cut -c1-10)
+[ -f "$web/core.wasm" ] || { echo "programs.sh makes the programs first" >&2; exit 1; }
+# The names count too, since the parts of a program are told apart by theirs.
+version=$(cd "$web"; find . -type f ! -name '.*' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-10)
 before=$(sed -n 's/.*src="\([0-9a-f]\{10\}\)\/app.js".*/\1/p' index.html 2>/dev/null || true)
-for old in ??????????; do [ -d "$old" ] && [ "$old" != "$before" ] && [ "$old" != "$version" ] && [ -f "$old/app.js" ] && rm -r "$old"; done
+# The same version again leaves the one before as it is.
+[ "$before" = "$version" ] || for old in ??????????; do [ -d "$old" ] && [ "$old" != "$before" ] && [ "$old" != "$version" ] && [ -f "$old/app.js" ] && rm -r "$old"; done
 if [ ! -d "$version" ]; then
   # Whole, or not there: a run that is cut off leaves nothing that the next one takes for a version.
-  rm -rf making; mkdir making; cp -r "$web/fonts" making/
-  cp "$web"/*.js "$web"/*.mjs "$web"/frame.html "$web"/*.md "$web"/style.css "$web"/*.wasm making; chmod 644 making/*.*
+  rm -rf making; mkdir making; cp -r "$web/fonts" "$web/tabos" "$web/cosmic" making/
+  cp "$web"/*.js "$web"/*.mjs "$web"/frame.html "$web"/*.md "$web"/style.css "$web"/*.wasm making; chmod -R a+rX making
   rm making/sw.js making/sw-off.js
-  (cd making && find . -type f | sed 's|^\./||' | sort | sed 's/.*/"&"/' | paste -sd, | sed 's/.*/[&]/') > files.json && mv files.json making/
+  (cd making; find . -type f | LC_ALL=C sort | sed 's|^\./||' | while read -r name; do printf '%s"%s":%d' "$comma" "$name" "$(wc -c < "$name")"; comma=,; done | sed '1s/^/{/; $s/$/}/') > files.json
+  mv files.json making/
   mv making "$version"
 fi
 # What browsers ask for at the root alone. To end the service worker everywhere, publish sw-off.js as sw.js.

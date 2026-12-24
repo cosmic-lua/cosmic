@@ -1,7 +1,6 @@
 // What the word `cosmic` does in a terminal: a few verbs are the page's own work (the tailnet, the lock, the key), and every
 // other is cosmic itself, a program of its own.
-/** The model that `cosmic agent` asks where none is named. */
-const MODEL = 'anthropic/claude-sonnet-5.6';
+import {MODELS} from './kernel.js';
 
 /** Options of a command of the tab: `--name value`, `--name=value` for those in `takes`, and the words left. */
 function options(words, takes) {
@@ -40,17 +39,14 @@ export class Verbs {
       if (sure.trim() === 'yes') await tab.erase(); else io.out('Nothing was erased.\n');
       return;
     }
+    // Here the page keeps the keys, as no program in the tab is to read one.
+    if (verb === 'agent' && rest[0] === 'key') return this.key(rest.slice(1), io);
     if (verb === 'key') return this.key(rest, io);
-    if (verb === 'agent' && !(await tab.hello()).openrouter && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key openrouter` keeps one');
+    if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // An agent's sandbox here is the instance its snippets run in.
     if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
-    if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => /^(--(model|provider|help)(=|$)|-h$)/.test(word))) {
-      rest.splice(1, 0, '--model', MODEL);
-      if (io.terminal) io.err(`${MODEL} answers; --model names another.\n`, 'soft');
-    }
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
-    if (!this.kernel.loaded) { io.err('Loading cosmic, 17 MB, once…\n', 'soft'); await this.held(this.kernel.loading()); }
     this.terminal.named?.(['cosmic', ...words].join(' '));
     const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {draws: io.draws, env: {...io.env, PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program);
@@ -66,17 +62,18 @@ export class Verbs {
   async tailscale([verb, ...rest], io) {
     const {tab} = this;
     if (verb === 'up') {
-      const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': ''});
-      if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key');
-      const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'],
+      const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': '', 'exit-node': ''});
+      if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key, --exit-node');
+      const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
         login: url => { io.out('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); io.out('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
-      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n`);
+      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
     } else if (verb === 'down') { await tab.down(); io.out('The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n'); }
     else if (verb === 'logout') { await tab.logout(); io.out("The machine's key is erased here. Remove the machine from the tailnet's own list too.\n"); }
     else if (verb === 'status') {
       const me = await tab.status(), row = (address, name, user, os, state) => io.out(`${address.padEnd(16)} ${name.padEnd(24)} ${user.padEnd(24)} ${os.padEnd(8)} ${state}\n`);
       row(me.address, me.name, '', 'this tab', me.serving ? 'serves its files' : '');
-      for (const p of me.peers) row(p.address, p.dns.split('.')[0] || p.name, p.user, p.os, p.online ? 'online' : 'offline');
+      for (const p of me.peers) row(p.address, p.dns.split('.')[0] || p.name, p.user, p.os, (p.online ? 'online' : 'offline') + ({used: ', the exit node', offered: ', offers an exit node'}[p.exit] ?? ''));
+      if (me.exit_why) io.out(`The exit node ${me.exit} carries nothing: ${me.exit_why}\n`);
     } else if (verb === 'ping') {
       if (rest.length !== 1) throw new Error('ping NAME');
       io.out(`${rest[0]} answered in ${(await this.held(tab.ping(rest[0]))).ms.toFixed(1)} ms\n`);
@@ -88,12 +85,17 @@ export class Verbs {
   }
 
   async key(words, io) {
-    const {tab} = this, [got, [name, ...more]] = options(words, {clear: false});
-    if (name !== 'openrouter' || more.length) throw new Error('cosmic key openrouter [--clear]; the key is asked for, so that no history holds it');
-    if (got.clear) { await tab.secret('openrouter', ''); io.out('Forgotten.\n'); return; }
-    const key = (await this.held(this.terminal.ask('OpenRouter key (sk-or-…): ', true))).trim();
-    if (!/^sk-or-[\w-]{10,200}$/.test(key)) throw new Error('that is no OpenRouter key; make one at https://openrouter.ai/keys');
-    await tab.secret('openrouter', key);
-    io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Programs here never see it: the page adds it to requests for openrouter.ai.\n`);
+    const {tab} = this, [got, [id, ...more]] = options(words, {clear: false}), model = Object.hasOwn(MODELS, id ?? '') ? MODELS[id] : null;
+    if (id === undefined && !got.clear) {
+      const {models} = await tab.hello();
+      for (const one of Object.keys(MODELS)) io.out(`${one}: ${models.includes(one) ? 'kept in this tab' : 'none'}\n`);
+      return;
+    }
+    if (!model || more.length) throw new Error('cosmic key anthropic|openai|openrouter [--clear]; the key is asked for, so that no history holds it');
+    if (got.clear) { await tab.secret(id, ''); io.out('Forgotten.\n'); return; }
+    const key = (await this.held(this.terminal.ask(`${model.name} key (${model.begins}): `, true))).trim();
+    if (!model.key.test(key)) throw new Error(`that is no ${model.name} key; make one at ${model.keys}`);
+    await tab.secret(id, key);
+    io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Programs here never see it: the page adds it to requests for ${new URL(model.origin).hostname}.\n`);
   }
 }

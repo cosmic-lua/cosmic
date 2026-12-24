@@ -8,8 +8,16 @@ export function to64(bytes) {
   for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return btoa(text);
 }
-/** What a program holds in place of the OpenRouter key, which only this page puts in, for openrouter.ai alone. */
-export const KEPT_KEY = 'sk-or-v1-kept-by-this-tab';
+/** The companies whose models `cosmic agent` asks. A program holds `kept` in place of a key, in the variable `env`; only this
+ *  page puts the key in, in a request to `origin` for one of `paths` alone, with the `headers` that a browser must send. */
+export const MODELS = {
+  anthropic: {name: 'Anthropic', env: 'ANTHROPIC_API_KEY', kept: 'sk-ant-kept-by-this-tab', key: /^sk-ant-[\w-]{10,500}$/, begins: 'sk-ant-…', keys: 'https://platform.claude.com/settings/keys',
+    origin: 'https://api.anthropic.com', paths: /^\/v1\/(messages|models)$/, headers: {'anthropic-dangerous-direct-browser-access': 'true'}},
+  openai: {name: 'OpenAI', env: 'OPENAI_API_KEY', kept: 'sk-kept-by-this-tab', key: /^sk-(?!ant-|or-)[\w-]{10,500}$/, begins: 'sk-…', keys: 'https://platform.openai.com/api-keys',
+    origin: 'https://api.openai.com', paths: /^\/v1\/(responses|chat\/completions|models)$/},
+  openrouter: {name: 'OpenRouter', env: 'OPENROUTER_API_KEY', kept: 'sk-or-v1-kept-by-this-tab', key: /^sk-or-[\w-]{10,200}$/, begins: 'sk-or-…', keys: 'https://openrouter.ai/keys',
+    origin: 'https://openrouter.ai', paths: /^\/api\/v1\/(chat\/completions|responses|messages|models|generation)(\/|$)/},
+};
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20;
@@ -22,8 +30,8 @@ const joined = parts => {
 };
 
 export class Kernel {
-  /** `cosmic(what, more)` asks the tab's own program, and `loading` resolves to the module of the command line. */
-  constructor(cosmic, loading) { Object.assign(this, {cosmic, loading, suffix: '', conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
+  /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, suffix: '', conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -82,7 +90,7 @@ export class Kernel {
       kill: (status = 130) => {
         if (over) return;
         over = true; this.live.delete(program);
-        worker.terminate();
+        worker.terminate(); this.command.stop(worker);
         for (const close of closers.values()) close();
         for (const {program: child} of children.values()) child.kill();
         finish(status);
@@ -120,10 +128,11 @@ export class Kernel {
       } else if (kind === 'page' && parent) { on(bytes => parent({bytes}), () => {}); to({opened: true}); }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
-    Promise.all([this.loading(), this.home(), this.cosmic('hello')]).then(([module, files, {openrouter}]) => {
+    Promise.all([this.home(), this.cosmic('hello'), this.command.ready()]).then(async ([files, {models}]) => {
       if (over) return;
-      const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
-      worker.postMessage({module, args: ['cosmic', ...words], env, files});
+      const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...Object.fromEntries(models.map(id => [MODELS[id].env, MODELS[id].kept])), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
+      await this.command.start(worker, {args: ['cosmic', ...words], env, files});
+      if (over) return this.command.stop(worker);
       live = true;
       if (missed.length) worker.postMessage({changes: missed});
       for (const message of waiting) worker.postMessage(message);
@@ -138,15 +147,21 @@ export class Kernel {
     if (d !== undefined) return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
     return !host.includes('.') || /\.(ts\.net|local|internal|localhost)$/.test(host) || (this.suffix !== '' && host.endsWith('.' + this.suffix));
   }
-  /** Which way leads to `host`, a plain one: 'node', the tailnet, or 'browser', a public site. */
-  async route(host) { return this.own(host) || (await this.cosmic('lookup', {host})).address ? 'node' : 'browser'; }
+  /** Which way leads to `host`, a plain one: 'node', the tailnet and what its exit node carries, or 'browser', a public
+   *  site. An `agent` has the browser's way alone, exit node or not; so has openrouter.ai, whose key the page puts in. */
+  async route(host, agent = false) {
+    if (host === 'openrouter.ai') return 'browser';
+    if (this.own(host)) return 'node';
+    const {address, out} = await this.cosmic('lookup', {host});
+    return address || (out && !agent) ? 'node' : 'browser';
+  }
   /** Opens a program's connection. What a model's agent runs has the public web alone: a machine of the tailnet would
    *  take it for the person. */
   async connect(kind, rest, program, to, on) {
     const early = [];
     let write = bytes => early.push(bytes), close = () => { close = null; };
     on(bytes => write(bytes), () => close?.());
-    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = await this.route(host);
+    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = await this.route(host, program.agent);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
     if (close === null) return;
     if (program.agent && (kind === 'tcp' || way === 'node')) throw new Error('the agent does not reach the tailnet from this tab');
@@ -155,7 +170,7 @@ export class Kernel {
     for (const bytes of early.splice(0)) write(bytes);
   }
 
-  /** A connection to a machine of the tailnet, by the tab's node, which speaks TLS there where `tls` is set. */
+  /** A connection by the tab's node, to a machine of the tailnet or through its exit node, which speaks TLS there where `tls` is set. */
   tcp({host, port}, to, on, tls = false) {
     const early = [];
     let conn, closed = false, turn = Promise.resolve();
@@ -210,10 +225,13 @@ export class Kernel {
       const url = new URL(`https://${host.includes(':') ? `[${host}]` : host}:${port}${path}`), kept = new Headers();
       let secret = false;
       for (const [name, value] of headers) if (!OWN_HEADERS.test(name)) kept.append(name, value);
-      if (kept.get('authorization') === 'Bearer ' + KEPT_KEY) {
-        if (url.origin !== 'https://openrouter.ai' || /%2f|%5c/i.test(url.pathname) || !/^\/api\/v1\/(chat\/completions|responses|messages|models|generation)(\/|$)/.test(url.pathname)) throw new Error('the OpenRouter key goes to the models of openrouter.ai alone');
-        const {value} = await this.cosmic('secret', {name: 'openrouter'});
-        kept.set('authorization', 'Bearer ' + value); secret = true;
+      for (const [id, model] of Object.entries(MODELS)) {
+        const at = kept.get('authorization') === 'Bearer ' + model.kept ? 'authorization' : kept.get('x-api-key') === model.kept ? 'x-api-key' : null;
+        if (!at) continue;
+        if (url.origin !== model.origin || /%2f|%5c/i.test(url.pathname) || !model.paths.test(url.pathname)) throw new Error(`the ${model.name} key goes to the models of ${new URL(model.origin).hostname} alone`);
+        const {value} = await this.cosmic('secret', {name: id});
+        kept.set(at, at === 'authorization' ? 'Bearer ' + value : value); secret = true;
+        for (const [name, said] of Object.entries(model.headers ?? {})) kept.set(name, said);
       }
       const answer = await fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal,
         credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret || agent ? 'error' : 'follow'});

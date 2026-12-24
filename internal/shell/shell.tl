@@ -48,6 +48,8 @@ local record Session
   find: function(name: string, path: string): string?
   --- Whether files are marked as programs.
   marked: boolean
+  --- Whether `name`, typed with no words after it, is the page's: its `install` keeps the page, and a file's needs words.
+  alone: function(name: string): boolean
   --- The process's id, for `$$`.
   pid: integer
   jobs: mut {integer: Job}
@@ -1066,7 +1068,7 @@ local class Shell
       if body ~= nil then return self:call(body, argv) end
     end
     local builtin = self.builtins[name]
-    local applet = if builtin == nil then self.applet(name) else nil end
+    local applet = if builtin == nil and not (#argv == 1 and self.session.alone(name)) then self.applet(name) else nil end
     local command = Commands.new(name, Commands.after(argv, 1), { input = self:reads(), out = self:writes(1), err = self:writes(2) },
       self, if applet ~= nil then applet.usage else "" end)
     local status = 0

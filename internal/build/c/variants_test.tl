@@ -41,7 +41,7 @@ local function test_the_wasm_variant_is_wasm_zigs()
     count = count + 1
     assert(defines:find(flag, 1, true), "the wasm variant does not define " .. flag)
   end
-  assert(count == 4)
+  assert(count == 7)
 end
 
 local function test_the_checked_variant_has_the_checked_cores_defines()
@@ -110,7 +110,7 @@ end
 --- The core's own C is analyzed, and no test, header or vendored file.
 local function test_the_analyzed_files_are_the_cores_own()
   assert(c.analyzed("core/vfs.c") and c.analyzed("core/exec_mdwe.c"))
-  for _, path in ipairs({ "core/strnlen_test.c", "core/vfs.h", "core/darwin-compat/x.c", "vendor/lua/src/lapi.c",
+  for _, path in ipairs({ "core/strnlen_test.c", "core/vfs.h", "core/checked-libc/x.c", "vendor/lua/src/lapi.c",
       "test/portable/startup_hook.c" }) do
     assert(not c.analyzed(path), path)
   end

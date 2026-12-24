@@ -16,27 +16,35 @@ async function keep(page, used) {
   if (!version) return;
   const cache = await caches.open(KEEP + version);
   if (!await cache.match('/')) await whole(cache, version, page);
-  if (used) for (const name of await caches.keys()) if (name.startsWith(KEEP) && name !== KEEP + version && name !== KEEP + used) await caches.delete(name);
+  for (const name of await caches.keys()) if (name.startsWith(KEEP) && name !== KEEP + version && name !== KEEP + used) await caches.delete(name);
 }
 async function whole(cache, version, page) {
-  const list = await fetch(`/${version}/files.json`);
+  const list = await fetch(`/${version}/files.json`, {cache: 'no-cache'});
   if (!list.ok) throw new Error('no list of the files of ' + version);
-  for (const name of await list.json()) {
+  for (const [name, size] of Object.entries(await list.json())) {
     const url = `/${version}/${name}`;
-    if (!await cache.match(url)) await cache.add(url);
+    // What the browser has of it may have come broken, and what is kept here is never asked for again.
+    if (!await cache.match(url) && !await kept_whole(cache, url, size, 'default') && !await kept_whole(cache, url, size, 'reload')) throw new Error(url + ' did not load whole');
   }
   // The page last: it says that the rest is there.
   await cache.put('/', page);
+}
+async function kept_whole(cache, url, size, mode) {
+  const answer = await fetch(url, {cache: mode}).catch(() => null);
+  if (!answer?.ok || (await answer.clone().blob()).size !== size) return false;
+  await cache.put(url, answer);
+  return true;
 }
 /** The page of the newest version that is kept whole, or undefined. */
 async function kept() {
   for (const name of (await caches.keys()).reverse()) if (name.startsWith(KEEP)) { const page = await (await caches.open(name)).match('/'); if (page) return page; }
 }
+// A new version is kept when its page asks, once it has loaded, so that this takes the line from no start.
 async function page(event) {
   const old = await kept(), stop = new AbortController(), timer = old && setTimeout(() => stop.abort(), WAIT);
   try {
     const fresh = await fetch(event.request.url, {cache: 'no-cache', signal: stop.signal});
-    if (fresh.ok || !old) { if (fresh.ok) event.waitUntil(keep(fresh.clone()).catch(() => {})); return fresh; }
+    if (fresh.ok || !old) return fresh;
   } catch (error) { if (!old) throw error; } finally { clearTimeout(timer); }
   return old;
 }

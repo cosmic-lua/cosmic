@@ -67,6 +67,9 @@ export class Colors {
     Object.assign(this, {field, back, read, off: !read, shown: [], nodes: [], asking: false});
     back.setAttribute('aria-hidden', 'true');
     field.addEventListener('input', () => this.draw());
+    // A program's own change gives no event.
+    const change = field.setRangeText;
+    field.setRangeText = (...how) => { change.apply(field, how); this.draw(); };
     for (const what of ['scroll', 'keyup', 'select']) field.addEventListener(what, () => this.follow());
   }
   follow() { this.back.scrollTop = this.field.scrollTop; this.back.scrollLeft = this.field.scrollLeft; }

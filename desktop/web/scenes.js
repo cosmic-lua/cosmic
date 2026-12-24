@@ -11,6 +11,6 @@ export const SCENES = {
     files: ['stars.csv', 'notes.tl'], next: ['notes']},
   'a-tailnet-client': {title: 'cosmic, as a tailnet client', motd: 'There are other machines out here. Some are yours.\n\nType: cosmic tailscale up\n\nThen: machines\n\n',
     files: [], next: ['serve']},
-  'an-agent': {title: 'cosmic, as an agent', motd: 'There is someone here who writes programs. They need a key.\n\nType: cosmic key openrouter\n\nThen: cosmic agent chat\n\n',
+  'an-agent': {title: 'cosmic, as an agent', motd: 'There is someone here who writes programs. They need a key.\n\nType: cosmic key openrouter (or anthropic, or openai)\n\nThen: cosmic agent chat\n\n',
     files: ['stars.csv', 'sky.tl'], next: ['lock']},
 };

@@ -1,10 +1,10 @@
 // Runs one cosmic program of the terminal, as a process of its own: an instance with its own memory and a copy of the
 // tab's files. It ends when this worker does. The page opens its streams and keeps what it changes.
-import {Host} from './host.mjs';
+import {Host, PartedBytes} from './host.mjs';
 
 const streams = new Map(), kept = new Map(), encoder = new TextEncoder();
 const send = message => self.postMessage(message);
-let next = 0, host;
+let next = 0, host, database;
 
 function remote(url, stream) {
   // What the shell starts reads the files as the shell left them.
@@ -62,6 +62,7 @@ function changes() {
 self.onmessage = async ({data}) => {
   if (data.mark) return host.stdin.mark();
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
+  if (data.blob) return database.take(data.part, data.blob);
   if (data.changes) { for (const [name, bytes] of data.changes) take(name, bytes); return; }
   if (data.stream) {
     const stream = streams.get(data.stream);
@@ -70,11 +71,12 @@ self.onmessage = async ({data}) => {
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
-  const {module, args, env, files} = data, schemes = {};
+  const {module, database: {index, parts}, args: [name, ...words], env, files} = data, schemes = {};
   for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn']) schemes[name] = remote;
-  const at = {};
+  database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
+  const at = {'/cosmic.db': database};
   for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
-  host = new Host({args, env, files: at, schemes, out: (fd, bytes) => send({out: bytes.slice(), fd})});
+  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => send({out: bytes.slice(), fd})});
   host.parents(HERE); host.parents(HOME);
   for (const [name] of files) if (name.endsWith('/')) host.parents(inside(name));
   host.stdin.opened();

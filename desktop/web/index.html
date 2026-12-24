@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
 <title>cosmic</title>
@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="style.css">
 <main id="desk">
   <canvas id="sky" aria-hidden="true"></canvas>
+  <div id="roof" aria-hidden="true"></div>
   <section id="gate" hidden>
     <h1 id="title"></h1>
     <p id="note" role="alert"></p>

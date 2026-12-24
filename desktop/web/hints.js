@@ -6,7 +6,7 @@ export const MOTD = 'A small machine, somewhere in the dark.\n\nType help.\n\n';
 const NEXT = [
   ['files', /^ls\b/, 'Some of these run: cosmic sky.tl', now => now.files.has('sky.tl')],
   ['window', /^cosmic sky\.tl$/, 'You can look at it: open sky.svg'],
-  ['listen', /^cosmic key openrouter$/, 'It is listening now: cosmic agent ask "what can you see?"'],
+  ['listen', /^cosmic (agent )?key (anthropic|openai|openrouter)$/, 'It is listening now: cosmic agent ask "what can you see?"'],
   ['machines', /^cosmic tailscale up/, 'There they are: machines'],
 ];
 /**
@@ -27,6 +27,7 @@ const LATER = [
   ['serve', 'They can see you, too, if you let them.', 'cosmic tailscale serve on', /^cosmic tailscale serve/, now => now.up],
   ['notes', 'A program can keep one, too.', 'cosmic notes.tl Look up tonight; cosmic sql "SELECT * FROM note" notes.db', /\bnotes\.tl/, now => now.files.has('notes.tl')],
   ['install', 'This place can have a window of its own, and stay when the network goes.', 'install', /^install$/, now => now.offered],
+  ['sky', 'The sky goes higher than this window shows.', 'install', /^$/, now => now.barred],
   ['docs', 'Everything is written down somewhere.', 'cosmic docs "read a csv file"', /^cosmic docs/],
   ['stay', 'What you leave here is still here tomorrow. Anyone at this keyboard can read it, though.', 'cosmic lock', /^cosmic lock/, now => !now.locked],
 ];
@@ -45,7 +46,7 @@ export class Hints {
   }
   /** Whether it is time for a message: the hands have rested for 20 s, and each message waits longer than the last. */
   due(now = Date.now()) { return !this.seen.has('mute') && now - this.touched > MINUTE / 3 && now - this.said > Math.min(this.count + 1, 8) * MINUTE; }
-  /** The next message, as `wall` writes it, or ''. `now` has `router`, `up`, `locked`, `offered`, and the names of the `files`. */
+  /** The next message, as `wall` writes it, or ''. `now` has `router`, `up`, `locked`, `offered`, `barred`, and the names of the `files`. */
   message(now) {
     const found = this.later.find(([name, , , , when]) => !this.seen.has(name) && (!when || when(now)));
     if (!found) return '';

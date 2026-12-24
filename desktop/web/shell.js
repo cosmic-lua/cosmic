@@ -19,6 +19,9 @@ cosmic lock                     a lock that only your passkey opens
 
 files  machines  log            more windows
 `;
+/** HELP for a terminal of `columns`: where a line is too long for it, what a command does goes below the command. */
+const help = columns => HELP.split('\n').every(line => line.length <= columns) ? HELP
+  : HELP.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
 const HERE = '/home/tab';
 /** The commands that the shell leaves to this page. */
 const PAGE = ['cosmic', 'edit', 'files', 'guide', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
@@ -34,10 +37,12 @@ export class Shell {
       this.runs.clear(); this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream),
-        env: {COSMIC_SHELL_PAGE: PAGE.join(' '), COSMIC_SHELL_HELP: HELP, COLUMNS: String(columns), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
+        env: {COSMIC_SHELL_PAGE: PAGE.join(' '), COSMIC_SHELL_HELP: help(columns), COLUMNS: String(columns), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
           TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'},
       });
       terminal.attach(program);
+      const late = setTimeout(() => terminal.print('Loading cosmic, once…\n', 'soft'), 1000);
+      Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => clearTimeout(late));
       const status = await program.done;
       for (const run of this.runs.values()) run.stop();
       for (const answer of this.answers.values()) answer(null);

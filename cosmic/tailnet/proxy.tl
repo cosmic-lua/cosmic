@@ -26,7 +26,9 @@
 --- suffix), a Tailscale Service's name, or an address of the tailnet.
 --- [`Proxy.tailnet`] dials only those: the proxy carries nothing to the
 --- internet, so a browser that sends it everything reaches only the
---- tailnet. `GET /proxy.pac` asked of the proxy itself, not through it,
+--- tailnet. Told that its node has an exit node
+--- ([`Tailnet.Node.use_exit_node`]), it dials public hosts through that
+--- one too, and never by the machine's own network. `GET /proxy.pac` asked of the proxy itself, not through it,
 --- gets [`Options.pac`]: a PAC file that sends the tailnet's names and
 --- addresses to the proxy and the rest direct.
 --- `GET /status` gets [`Options.status`]: how the tailnet is reached
@@ -53,6 +55,7 @@
 --- its response told to close the connection.
 --- @public
 
+local Address = require("cosmic.relay.address")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
@@ -85,6 +88,15 @@ local record Proxy
     lookup: function(Node, name: string): string?
     --- Connects over the tailnet, as [`Tailnet.Node.dial`].
     dial: function(Node, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
+  end
+
+  --- What [`Proxy.tailnet`] dials beside the names its node's map holds.
+  record Reach
+    --- The tailnet's MagicDNS suffix ([`Proxy.suffix`]), "" while it is
+    --- not known.
+    suffix?: function(): string
+    --- Public hosts too, for a node that has an exit node.
+    exit?: boolean
   end
 
   --- How long each wait may last, in nanoseconds; a nil field takes its
@@ -159,6 +171,15 @@ local CHUNK <const> = 16384
 local REALM <const> = "cosmic tailscale proxy"
 local target <const> = Ip.authority
 local send <const> = Front.send
+--- What [`Proxy.tailnet`] says of an address that is neither the
+--- tailnet's, nor public, nor local, where its node has an exit node.
+local NOT_CARRIED <const> = "no exit node carries it"
+--- The `code` of that refusal, and the HTTP status that tells it to
+--- [`Proxy.through`], which no other answer of the proxy has.
+local NOT_CARRIED_CODE <const> = -421
+local NOT_CARRIED_STATUS <const> = 421
+--- An address no host has (RFC 5737), which [`Proxy.carries_out`] asks for.
+local NO_HOST <const> = "192.0.2.1"
 --- What a refusal of [`Proxy.tailnet`] says.
 local OUTSIDE <const> = "the proxy reaches the tailnet alone"
 --- The `code` of such a refusal ([`Proxy.is_outside`]): below 0, as no HTTP status is, so a dial that failed
@@ -178,6 +199,38 @@ local function on_tailnet(address: string): boolean
   return Ip.contains(TAILSCALE_V4, bytes) or (Ip.contains(TAILSCALE_V6, bytes) and not Ip.contains(VIA6, bytes))
 end
 
+--- The addresses of this machine and of the networks it is on.
+local LOCAL <const>: {Ip.Prefix} = (function(): {Ip.Prefix}
+  local out: mut {Ip.Prefix} = {}
+  for _, cidr in ipairs({
+      "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "::/127", "fe80::/10",
+      "fc00::/7",
+  }) do
+    out[#out + 1] = assert(Ip.prefix(cidr))
+  end
+  return out
+end)()
+
+--- Whether `host` is this machine's or its own network's to name: a
+--- loopback, link-local or private address, or a name of one label or
+--- under `localhost` or `local`. A number of one label (`134744072`) is
+--- not, as a resolver may read a public address in it.
+function Proxy.is_local(host: string): boolean
+  -- `fe80::1%eth0`: the zone is no part of the address.
+  local bytes = Packet.address((host:gsub("%%.*$", "")))
+  if bytes ~= nil then
+    for _, prefix in ipairs(LOCAL) do
+      if Ip.contains(prefix, bytes) then return true end
+    end
+    return false
+  end
+  local name = host:lower():gsub("%.+$", "")
+  if name:find(".", 1, true) ~= nil then
+    return name:find("%.localhost$") ~= nil or name:find("%.local$") ~= nil
+  end
+  return name:find("^%d+$") == nil and name:find("^0x%x*$") == nil and name:find(":", 1, true) == nil
+end
+
 -- TODO: subnet routes (a peer's advertised ranges, and their 4via6
 -- addresses) and names the tailnet's own DNS servers answer (split DNS)
 -- are refused; waits on [`cosmic.tailnet`] taking subnet routes and
@@ -187,9 +240,18 @@ end
 --- holds ([`Tailnet.Node.lookup`]) or a numeric address in Tailscale's
 --- ranges (100.64.0.0/10, fd7a:115c:a1e0::/48, but 4via6). Any other is refused
 --- with a [`Failure`] saying so ([`Proxy.is_outside`]), before a packet
---- is sent. A name under `suffix` ([`Proxy.suffix`]) that the map lacks
+--- is sent. A name under `reach.suffix` that the map lacks
 --- is no such refusal: the tailnet's to name, it is reached no other way.
-function Proxy.tailnet(node: Proxy.Node, suffix?: function(): string): Proxy.Dial
+---
+--- With `reach.exit` true, every other host is dialed through `node` as
+--- well, but this machine and its own network: a loopback, link-local or
+--- private address, a name of one label, or one under `localhost` or
+--- `local`. Those alone are then [`Proxy.is_outside`], so that no public
+--- host is reached around the exit node ([`Proxy.or_direct`]) while that
+--- one is away.
+function Proxy.tailnet(node: Proxy.Node, reach?: Proxy.Reach): Proxy.Dial
+  local suffix = if reach ~= nil then reach.suffix else nil end
+  local exit = reach ~= nil and reach.exit == true
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local address = node:lookup(host)
     if address == nil then
@@ -199,9 +261,15 @@ function Proxy.tailnet(node: Proxy.Node, suffix?: function(): string): Proxy.Dia
       if tail ~= "" and (name == tail or name:sub(-#tail - 1) == "." .. tail) then
         return nil, Failure.new("no node or service of the tailnet is named " .. host)
       end
+      if exit and not Proxy.is_local(name) then
+        return node:dial(host, port, { timeout_ns = timeout_ns })
+      end
       return nil, Failure.coded(host .. " is no name of the tailnet (" .. OUTSIDE .. ")", OUTSIDE_CODE)
     end
-    if not on_tailnet(address) then
+    if not on_tailnet(address) and not (exit and Address.refused(address, {}) == "") then
+      if exit and not Proxy.is_local(address) then
+        return nil, Failure.coded(address .. " is not public: " .. NOT_CARRIED, NOT_CARRIED_CODE)
+      end
       return nil, Failure.coded(address .. " is no address of the tailnet (" .. OUTSIDE .. ")", OUTSIDE_CODE)
     end
     return node:dial(address, port, { timeout_ns = timeout_ns })
@@ -298,6 +366,21 @@ function Proxy.pac(proxy: string, suffix: string): string
   lines[#lines + 1] = "  return \"DIRECT\";"
   lines[#lines + 1] = "}"
   return table.concat(lines, "\n") .. "\n"
+end
+
+--- A PAC file for the proxy at `proxy` of a node that has an exit node:
+--- every request goes to the proxy but those to `localhost`, to names
+--- under it or `local`, and to a loopback, link-local or private address
+--- written as a number.
+function Proxy.pac_all(proxy: string): string
+  return table.concat({
+    "function FindProxyForURL(url, host) {",
+    "  host = host.toLowerCase().replace(/\\.$/, \"\");",
+    "  if (/(^|\\.)localhost$|\\.local$/.test(host) || /^(127|10|169\\.254|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\.[0-9.]+$/.test(host) ||",
+    "    /^\\[?(::1\\]?$|fe[89ab][0-9a-f]:|(?!fd7a:115c:a1e0:)f[cd][0-9a-f]{2}:)/.test(host)) return \"DIRECT\";",
+    ("  return %q;"):format("PROXY " .. proxy),
+    "}",
+  }, "\n") .. "\n"
 end
 
 --- `text` with HTML's special characters escaped.
@@ -451,6 +534,9 @@ end
 local function failed(why: Failure): Front.Refusal
   local words = tostring(why)
   if Proxy.is_outside(why) then return Front.refusal(words, 403, "not_allowed") end
+  if why.kind == "library" and why.code == NOT_CARRIED_CODE then
+    return Front.refusal(words, NOT_CARRIED_STATUS, "not_allowed")
+  end
   if why.kind == "timeout" then return Front.unreached(words, Poll.TIMEOUT) end
   return Front.unreached(words, if why.errno ~= 0 then sys.errno_message(why.errno) else "" end)
 end
@@ -613,10 +699,28 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
       local said = if reason!:find(OUTSIDE, 1, true) ~= nil then reason! else host .. ": " .. OUTSIDE end
       return failed_by(Failure.coded(said, OUTSIDE_CODE))
     end
+    if status == tostring(NOT_CARRIED_STATUS) then
+      return failed_by(Failure.coded(reason!, NOT_CARRIED_CODE))
+    end
     if status ~= "200" then return failed_by(answered(status, reason!)) end
     conn:set_timeout(nil)
     return conn
   end
+end
+
+--- Whether `dial`, [`Proxy.tailnet`]'s or [`Proxy.through`]'s, has an
+--- exit node carry public hosts ([`Proxy.Reach.exit`]); nil and a
+--- [`Failure`] where it does not answer. It is asked for an address that
+--- no host has, and dials nothing.
+function Proxy.carries_out(dial: Proxy.Dial, timeout_ns: integer): (boolean) | (nil, Failure)
+  local conn, why = dial(NO_HOST, 9, timeout_ns)
+  if conn ~= nil then
+    local _, _ = conn:close()
+    return true
+  end
+  if Proxy.is_outside(why) then return false end
+  if why.kind == "library" and why.code == NOT_CARRIED_CODE then return true end
+  return nil, why
 end
 
 --- `dial`, and for a host it says is outside the tailnet, the machine's

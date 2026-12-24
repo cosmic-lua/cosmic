@@ -6,14 +6,14 @@ const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, en
 const el = (name, className) => Object.assign(document.createElement(name), {className});
 
 /** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
-const masked = text => text.replace(/(--[\w-]*(?:key|token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:"[^"\n]*"?|'[^'\n]*'?|[^\s;&|]+)/g, '$1…')
+const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
   .replace(/\b(tskey-|sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA)[\w-]{8,}/g, '$1…');
 
 export class Terminal {
   constructor(body, {close}) {
     Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
-    this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false});
+    this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' ', enterKeyHint: 'go'});
     this.input.setAttribute('autocorrect', 'off');
     const line = el('span', 'line'), back = el('span', 'colors');
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);
@@ -152,7 +152,7 @@ export class Terminal {
   name(files) {
     const {input} = this, at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
     const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/^-/, './-').replace(/[^\w.\/@%+=:,\u0080-\uffff-]|\s/g, '\\$&')).join(' ') + ' ';
-    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus(); this.hues.draw();
+    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus();
   }
   /** How many columns and rows show: a letter of the font is 0.6 of its size wide. */
   cells() {
@@ -214,7 +214,7 @@ export class Terminal {
     const {from, words: all} = got, word = line.slice(from);
     let same = all[0];
     for (const one of all) while (!one.startsWith(same)) same = same.slice(0, -1);
-    if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !same.endsWith('/') ? ' ' : '');
+    if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !/[/ ]$/.test(same) ? ' ' : '');
     else if (all.length > 1) { this.put(`${this.tail}${line}\n${all.join('  ')}\n`, ''); this.down(); }
   }
 }

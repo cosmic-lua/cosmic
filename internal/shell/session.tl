@@ -129,7 +129,7 @@ local function new(request: Session.Request): Shell
   for name, builtin in pairs(Builtins.table) do
     builtins[name] = builtin
   end
-  return Shells.new({ launch = Programs.launch, find = Programs.find, marked = not Programs.in_page(), pid = Proc.pid(), jobs = {}, last_job = 0, made = 0,
+  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Programs.in_page(), pid = Proc.pid(), jobs = {}, last_job = 0, made = 0,
     began = Clock.monotonic_ns(), history = {}, caught = {}, ended = false }, {
       builtins = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = { [0] = standard(0), [1] = standard(1), [2] = standard(2) }, interactive = request.interactive,
