@@ -62,17 +62,17 @@ end
 
 local function test_steps_capture_extended_codes_across_reset_and_reuse()
   local db = assert(memory())
-  assert(db:exec("CREATE TABLE t (n UNIQUE); INSERT INTO t VALUES (1)"))
-  local statement = assert(db:prepare("INSERT INTO t VALUES (?1)"))
+  assert(SqliteFixture.exec(db, "CREATE TABLE t (n UNIQUE); INSERT INTO t VALUES (1)"))
+  local statement = assert(SqliteFixture.prepare(db, "INSERT INTO t VALUES (?1)"))
   assert(statement:bind_all({ 1 }) == nil)
   local failed = statement:step_result()
   assert(failed is sqlite.ExecResult)
   assert(failed.code == 19 and failed.extended_code == 2067 and failed.reason ~= "")
   local reason = failed.reason
-  local _, _ = statement:reset()
+  local _, _ = SqliteFixture.reset(statement)
   assert(statement:bind_all({ 2 }) == nil)
   assert(statement:step_result() == "done")
-  assert(statement:reset())
+  assert(SqliteFixture.reset(statement))
   assert(statement:bind_all({ 2 }) == nil)
   local again = statement:step_result()
   assert(again is sqlite.ExecResult and again.code == 19 and again.extended_code == 2067)
@@ -83,8 +83,8 @@ end
 
 --- Leaves a statement of `db` that failed its step to the collector.
 local function drop_a_failed_statement(db: sqlite.Handle)
-  local dropped = assert(db:prepare("SELECT abs(-9223372036854775808)"))
-  local state, _ = dropped:step()
+  local dropped = assert(SqliteFixture.prepare(db, "SELECT abs(-9223372036854775808)"))
+  local state, _ = SqliteFixture.step(dropped)
   assert(state == nil)
 end
 
@@ -93,15 +93,15 @@ end
 --- that failed must run no finalizer before it reads why.
 local function test_a_dropped_statement_does_not_change_a_failure()
   local db = assert(memory())
-  assert(db:exec("CREATE TABLE t (n UNIQUE); INSERT INTO t VALUES (1)"))
-  local statement = assert(db:prepare("INSERT INTO t VALUES (?1)"))
+  assert(SqliteFixture.exec(db, "CREATE TABLE t (n UNIQUE); INSERT INTO t VALUES (1)"))
+  local statement = assert(SqliteFixture.prepare(db, "INSERT INTO t VALUES (?1)"))
   for _ = 1, 100 do
     assert(statement:bind_all({ 1 }) == nil)
     drop_a_failed_statement(db)
     local failed = statement:step_result()
     assert(failed is sqlite.ExecResult and failed.extended_code == 2067)
     assert(failed.reason == "UNIQUE constraint failed: t.n", failed.reason)
-    local _, _ = statement:reset()
+    local _, _ = SqliteFixture.reset(statement)
   end
   statement:finalize()
   collectgarbage("collect")
@@ -124,7 +124,7 @@ end
 local function test_corrupt_and_not_database_have_codes_independent_of_text(tmp: string)
   local path = tmp .. "/cache.db"
   local db = assert(open(path, { writable = true }))
-  assert(db:exec("CREATE TABLE t (n)"))
+  assert(SqliteFixture.exec(db, "CREATE TABLE t (n)"))
   assert(db:close())
   local bytes = assert(Fs.read(path))
   assert(Fs.write(path, bytes:sub(1, 100) .. "\0" .. bytes:sub(102)))
@@ -140,15 +140,15 @@ end
 local function test_busy_and_locked_are_distinct_and_no_operation_is_retried(tmp: string)
   local path = tmp .. "/db"
   local first = assert(open(path, { writable = true }))
-  assert(first:exec("CREATE TABLE t (n); INSERT INTO t VALUES (1); BEGIN IMMEDIATE"))
+  assert(SqliteFixture.exec(first, "CREATE TABLE t (n); INSERT INTO t VALUES (1); BEGIN IMMEDIATE"))
   local second = assert(open(path, { writable = true }))
   second:busy_timeout(0)
   local inserted, busy = Sqlite.borrowed(second):run("INSERT INTO t VALUES (2)")
   assert(not inserted and busy.code == Sqlite.BUSY and busy.kind == "library")
-  assert(first:exec("ROLLBACK"))
+  assert(SqliteFixture.exec(first, "ROLLBACK"))
   local rows = assert(Sqlite.borrowed(first):rows("SELECT count(*) FROM t"))
   assert(first_row(rows):integer(1) == 1)
-  local reader = assert(first:prepare("SELECT * FROM t"))
+  local reader = assert(SqliteFixture.prepare(first, "SELECT * FROM t"))
   assert(reader:step_result() == "row")
   local dropped, locked = Sqlite.borrowed(first):run("DROP TABLE t")
   assert(not dropped and locked.code == Sqlite.LOCKED and locked.kind == "library")
@@ -158,13 +158,13 @@ end
 
 local function test_a_value_past_the_length_limit_is_refused_by_position()
   local db = assert(memory())
-  local statement = assert(db:prepare("SELECT ?1"))
+  local statement = assert(SqliteFixture.prepare(db, "SELECT ?1"))
   local old = db:limit("length", 50)
   local at, why, code = statement:bind_all({ string.rep("z", 100) })
   assert(at == 1 and code == 18 and why == ": string or blob too big", why)
   statement:finalize()
   db:limit("length", old)
-  assert(db:exec("SELECT 1"))
+  assert(SqliteFixture.exec(db, "SELECT 1"))
   assert(db:close())
 end
 
@@ -177,10 +177,10 @@ local function test_typed_sql_validation_keeps_existing_shapes_unchanged(tmp: st
     assert(none == nil and refused.code == Sqlite.MISUSE and refused.message ~= "", sql)
   end
   for _, sql in ipairs({ "", "SELECT 1; SELECT 2", "SELECT 1\0" }) do
-    local accepted, _ = pcall(db.prepare_result, db, sql)
-    assert(not accepted)
+    local outcome = db:prepare_result(sql)
+    assert(outcome is sqlite.PrepareResult and outcome.code == Sqlite.MISUSE and outcome.reason ~= "", sql)
   end
-  local statement = assert(db:prepare("SELECT 1"))
+  local statement = assert(SqliteFixture.prepare(db, "SELECT 1"))
   statement:finalize()
   local stepped, _ = pcall(statement.step_result, statement)
   local bound, _ = pcall(statement.bind_all, statement, {})

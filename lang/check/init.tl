@@ -1606,7 +1606,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       if not base.mut then
         report(ctx, "view_written", target, subject(ctx, target.object) .. " is a view " .. tq(ctx, base) .. ", so " ..
             subject(ctx, target) .. " cannot be assigned", Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)),
-          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
+          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object),
+          Writes.view_cause(ctx, target.object, "mut " .. show(ctx, base)))
       end
       return value, true
     elseif read.tag ~= "invalid" then
@@ -1637,7 +1638,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
           report(ctx, "view_written", target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, target) ..
               " cannot be assigned",
             Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)) .. read_out(ctx, target, base),
-            { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
+            { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object),
+            Writes.view_cause(ctx, target.object, "mut " .. show(ctx, base)))
         else
           -- The values say whether the write may leave a hole, which is an `array_hole` beside this error: see below.
           pending[#pending + 1] = { target = target, at = at, owner = owner, base = base, view = true, integral = integral }
@@ -1657,7 +1659,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         report(ctx, "view_written", target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, target) ..
             " cannot be assigned",
           Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)) .. read_out(ctx, target, base),
-          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
+          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object),
+          Writes.view_cause(ctx, target.object, "mut " .. show(ctx, base)))
       end
       return base.value, true
     elseif (base.tag == "named") and (base.decl.kind == "record" or base.decl.kind == "class") then
@@ -1879,7 +1882,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
           " cannot be assigned", Naming.declare_mut(ctx, p.target.object, destination, destination ~= plain) .. read_out(ctx, p.target, base),
-        { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
+        { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end,
+        Writes.view_cause(ctx, p.target.object, destination))
     end
     if not leaves_no_hole(p) then
       Writes.report_hole(ctx, vals, p, Tests.element_shown(ctx, p.target, p.base))
