@@ -132,7 +132,7 @@ verb.spec = {
     end
     local read_line: (function(ask: string): (LineEditor.Answer) | (nil, Failure))?
     -- In a page the line is typed in a field of the page's own, and there is no state of a terminal to change.
-    if keyed and Proc.tty(Fs.stdout.fd) and Env.read("TERM") ~= "dumb" and has_modes(Fs.stdin.fd) then
+    if keyed and Proc.tty(Fs.stdout.fd) and Env.get("TERM") ~= "dumb" and has_modes(Fs.stdin.fd) then
       local history: LineEditor.History = { lines = {}, ahead = "" }
       read_line = function(ask: string): (LineEditor.Answer) | (nil, Failure)
         return LineEditor.read(Fs.stdin.fd, Fs.stdout.fd, ask, paint, history)
