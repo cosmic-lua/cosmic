@@ -30,7 +30,6 @@ local Unentered = require("ci.unentered")
 local RefCaches = require("ci.ref_caches")
 local Verdicts = require("ci.verdicts")
 local ZigCopy = require("ci.zig_copy")
-local ZigMirrors = require("ci.zig_mirrors")
 local ZigRestat = require("ci.zig_restat")
 
 --- Each command: what it does and takes, for `driver.tl --help`, and
@@ -116,8 +115,6 @@ local commands: {string:Command} = {
     usage = "", handler = Images.publish_command },
   ["zig-copy"] = { about = "publish this project's copy of the zig release bin/zig.pin names, where there is none yet",
     usage = "", handler = ZigCopy.command },
-  ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
-    usage = "", handler = ZigMirrors.command },
   ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
     usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
   ["hand-over"] = { about = "merge main into this branch, check it, run its tests, and with --title and --body push it and open its pull request, ready for a train",

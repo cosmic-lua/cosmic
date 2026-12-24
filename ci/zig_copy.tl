@@ -1,7 +1,7 @@
---- What zig-mirrors.yml's `copy` job does (`driver.tl zig-copy`): it
+--- What zig-copy.yml's `copy` job does (`driver.tl zig-copy`): it
 --- publishes the tarballs of the zig release bin/zig.pin names as this
 --- repository's release `zig-<version>`, which internal/build/zig_fetch.tl
---- asks before zig's mirrors. One that is there already is only held to
+--- asks before ziglang.org. One that is there already is only held to
 --- the pin: this repository's published releases are immutable.
 ---
 --- Each tarball is taken from ziglang.org and held to the pin's sha256

@@ -58,30 +58,10 @@ local function test_a_raise_during_install_leaves_no_scratch_directory(tmp: stri
   assert(support.descriptors() == before, "a descriptor of the scratch stayed open")
 end
 
-local function test_sources_try_the_copy_then_a_few_shuffled_mirrors_then_ziglang_org()
-  local mirrors = { "https://a", "https://b", "https://c", "https://d", "https://e", "https://f" }
-  -- Swapping each place from the last down with the first rotates the
-  -- list left by one: b c d e f a.
-  local urls = ZigFetch.sources("0.16.0", "zig.tar.xz", mirrors, function(_: integer): integer
-    return 1
-  end)
-  local copy = "https://github.com/cosmic-lua/cosmic/releases/download/zig-0.16.0/zig.tar.xz"
-  local want = {
-    copy,
-    "https://b/zig.tar.xz?source=cosmic",
-    "https://c/zig.tar.xz?source=cosmic",
-    "https://d/zig.tar.xz?source=cosmic",
-    "https://e/zig.tar.xz?source=cosmic",
-    "https://ziglang.org/download/0.16.0/zig.tar.xz",
-  }
-  assert(table.concat(urls, " ") == table.concat(want, " "), table.concat(urls, " "))
-  -- Picking each place itself leaves the list as it was.
-  local kept = ZigFetch.sources("0.16.0", "zig.tar.xz", mirrors, function(n: integer): integer
-    return n
-  end)
-  assert(kept[2] == "https://a/zig.tar.xz?source=cosmic", kept[2])
-  local few = ZigFetch.sources("0.16.0", "zig.tar.xz", { "https://m" })
-  assert(#few == 3 and few[1] == copy and few[2] == "https://m/zig.tar.xz?source=cosmic")
+local function test_sources_try_the_copy_then_ziglang_org()
+  assert(table.concat(ZigFetch.sources("0.16.0", "zig.tar.xz"), " ") ==
+      "https://github.com/cosmic-lua/cosmic/releases/download/zig-0.16.0/zig.tar.xz " ..
+      "https://ziglang.org/download/0.16.0/zig.tar.xz")
 end
 
 --- What one scripted download returns: why it failed, nothing once it
@@ -314,7 +294,7 @@ local function test_limits_preserve_native_nanoseconds()
   assert(options.connect_timeout_ns == Clock.ms(1500) + 1 and options.low_speed_ns == Clock.ms(1500))
   assert(options.timeout_ns == Clock.ms(7) + 1)
   assert(options.low_speed_bytes == 1024)
-  assert(options.roots == "mozilla", "a mirror's certificate may come from any CA Mozilla trusts")
+  assert(options.roots == "mozilla", "a download trusts every root Mozilla does")
   local brief = ZigFetch.limits(1, 1024, 1, 2)
   assert(brief.connect_timeout_ns == 1 and brief.low_speed_ns == 1 and brief.timeout_ns == 2)
 end

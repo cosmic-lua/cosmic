@@ -194,10 +194,9 @@ cosmic runs that file standalone to fetch zig into a cache, verify it,
 and exec it. the fetch is [`internal/build/zig_fetch.tl`]'s, run standalone in
 turn on a cache miss. so what downloads and unpacks stays out of the
 import closure of internal/build/zig.tl, which the C checks require. the fetch
-tries this project's own copy of the release first, then a few of zig's
-community mirrors, as zig asks automated downloaders to, then
-ziglang.org, retrying in rounds. the sha256 is what is trusted, so any
-of them will do.
+tries this project's own copy of the release first, then
+ziglang.org, retrying in rounds. the sha256 is what is trusted, so
+either will do.
 `build.zig` compares `builtin.zig_version` against the pin at
 comptime and refuses any other version by name. the `.zon` manifest's
 minimum-version field is not enforced for a root package, and nothing
