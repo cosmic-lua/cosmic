@@ -366,6 +366,13 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   -- This cosmic's launcher and cores, with the file's database.
   if rebase then
+    -- Its launcher is under no digest but the whole file's, so damage to it
+    -- would be copied under a digest written anew.
+    local own, _ = artifact.trusted_file(true)
+    if own ~= nil then
+      local sound, own_damage = artifact.intact(own.bytes!)
+      if sound == nil then return fail("this cosmic: " .. own_damage) end
+    end
     local split, split_trouble = artifact.split(bytes)
     if split == nil then return fail(path .. ": " .. split_trouble) end
     local found, found_trouble = embed.portable.prefix()

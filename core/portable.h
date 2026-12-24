@@ -45,7 +45,7 @@
  * Nothing at startup reads the digest ahead of the trailer: a start checks the
  * core it runs, and hashing the whole file would cost more than the start.
  * The verbs that copy a program or list what it holds check it (cosmic pack,
- * cosmic bom), so damage to a database or another system's core is found
+ * cosmic bom FILE), so damage to a database or another system's core is found
  * there.
  *
  * A host program is the same pieces with no launcher and one raw core, the

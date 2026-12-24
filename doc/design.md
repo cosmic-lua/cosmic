@@ -753,10 +753,13 @@ key and the launcher's environment hold them. a raw entry's two are
 equal. a reader of version 3 refuses versions 1 and 2 by name.
 
 a start never reads the digest of the whole file: it would cost more
-than the start. `cosmic pack` and `cosmic bom` check it before they
-copy a file or list what it holds, so a damaged database or a damaged
-core of another system is refused there and not copied on. it finds
-damage, not a forger, who can write the digest too.
+than the start. `cosmic pack` and `cosmic bom <file>` check it before
+they copy a file or list what it holds, so a damaged database or a
+damaged core of another system is refused there and not copied on.
+`cosmic build` and [`Store.host_program`] copy parts of the program
+that runs without it: `cosmic pack` with no file tells whether that
+program is whole. the digest finds damage, not a forger, who can write
+the digest too.
 
 the launcher retains an open descriptor before executing the selected
 core. startup validates the complete manifest and trailer against

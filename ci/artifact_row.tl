@@ -66,6 +66,11 @@ end
 --- `released_as` row, which names the release the bytes are.
 function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, release?: string): string
   local parts = ArtifactRow.apart(bytes)
+  -- A digest written over damage would hide it.
+  local body = #parts.head + #parts.database
+  local closing = digest_length(parts.version)
+  assert(closing == 0 or bytes:sub(body + 1, body + closing) == Hash.sha256(bytes:sub(1, body)),
+    "the artifact's bytes do not match the digest it carries")
   assert(Fs.write(scratch, parts.database))
   local db = assert(Sqlite.open(scratch, { writable = true }))
   if built_from == nil then
@@ -90,8 +95,8 @@ function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, r
     database:sub(97)
   local trailer = parts.magic .. string.pack(">I4I4I8I8I8I8", parts.version, parts.length,
     parts.manifest_offset, parts.manifest_length, #parts.head, #database)
-  local body = parts.head .. database
-  return body .. (if digest_length(parts.version) > 0 then Hash.sha256(body) else "" end) .. trailer
+  local rewritten = parts.head .. database
+  return rewritten .. (if closing > 0 then Hash.sha256(rewritten) else "" end) .. trailer
 end
 
 return ArtifactRow

@@ -216,6 +216,27 @@ local function test_a_damaged_file_is_not_copied(tmp: string)
   end
 end
 
+--- `--rebase` copies the running cosmic's launcher, which only the digest
+--- of that whole file covers: a cosmic with a damaged one refuses, where it
+--- would write the damage under a digest that names it. The one here is a
+--- host program, which starts with no shell.
+local function test_a_damaged_cosmic_does_not_rebase(tmp: string)
+  local prefix = assert(artifact.trusted_prefix())
+  local core = assert(artifact.trusted_core())
+  local here = assert(artifact.system_of(prefix, core.target_id, core.configuration_id))
+  local portable = assert(artifact.program(prefix, assert(Store.own_database())))
+  local tool = assert(pack.repack(portable, {}, { "launcher" }, here)).bytes
+  -- In the launcher's comments, so it runs as before.
+  local at = assert(tool:find("trust boundary", 1, true))
+  assert(Fs.write(tmp .. "/cosmic", tool:sub(1, at - 1) .. "T" .. tool:sub(at + 1), 0x1ed))
+  assert(Fs.write(tmp .. "/p", portable_program()))
+  local r = assert(Child.run({ tmp .. "/cosmic", "pack", tmp .. "/p", "-o", tmp .. "/copy", "--rebase" },
+    { cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) }))
+  assert(r.code == 5 and (r.stderr or ""):find("this cosmic: the file is damaged", 1, true) ~= nil,
+    tostring(r.code) .. " " .. (r.stderr or ""))
+  assert(not Fs.status(tmp .. "/copy")!.exists)
+end
+
 --- A host program keeps running its own core unless --arch names another,
 --- and is copied as it is where nothing changes.
 local function test_a_host_program_keeps_its_own_core()

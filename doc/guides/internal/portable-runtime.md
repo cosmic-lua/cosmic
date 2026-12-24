@@ -5,7 +5,7 @@
 Cosmic ships one file that starts on every supported host. An ordinary release
 artifact contains a POSIX shell launcher, three release cores stored zstd
 compressed, the decoder stub that restores each, a manifest, a SQLite database,
-and a fixed trailer. A checked artifact adds one configuration-2 core for its
+a digest and a fixed trailer. A checked artifact adds one configuration-2 core for its
 build host, stored raw. This guide follows those bytes from
 the build graph to a running program. [The design](../../design.md) defines the
 format and trust rules; this guide explains where the implementation enforces
@@ -126,7 +126,7 @@ No start reads the digest. A start checks the core it runs against the manifest,
 and a hash of the whole file would cost more than the start does. So a program
 runs with damage to its database or to another system's core, and nothing says so.
 [`artifact.intact`] checks the digest for the verbs that copy a file or list what it
-holds: `cosmic pack` and `cosmic bom` refuse a damaged one, with its
+holds: `cosmic pack` and `cosmic bom <file>` refuse a damaged one, with its
 name and `the file is damaged: its bytes do not match the digest it carries`. The
 digest finds damage, not intent: whoever can change the file can write its
 digest too.

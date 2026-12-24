@@ -194,6 +194,13 @@ local function test_a_version_3_trailer_is_carried_through_a_rewrite(tmp: string
   assert(ArtifactRow.meta(rewritten, tmp .. "/c.db")["built_from"] == "/elsewhere")
 end
 
+--- A digest written anew over damaged bytes would hide the damage, so the rewrite refuses them.
+local function test_a_damaged_artifact_is_not_rewritten(tmp: string)
+  local bytes = Fixture.synthetic(tmp .. "/a.db", "/a")
+  local ok, why = pcall(ArtifactRow.with, "T" .. bytes:sub(2), tmp .. "/b.db", nil)
+  assert(not ok and tostring(why):find("do not match the digest", 1, true) ~= nil, tostring(why))
+end
+
 --- What a child wrote as it ended is seen; one that ends without writing is told, and not waited for.
 local function test_a_wait_for_a_childs_file_ends_with_the_child(tmp: string)
   for _, writes in ipairs({ true, false }) do

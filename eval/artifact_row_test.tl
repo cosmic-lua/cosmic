@@ -34,6 +34,10 @@ local function test_a_rewrite_sets_or_removes_built_from(tmp: string)
     assert(rows["built_from"] == "/elsewhere" and rows["boot_hash"] == "kept")
     assert(ArtifactRow.apart(moved).version == version and ArtifactRow.apart(moved).head == ArtifactRow.apart(bytes).head)
     assert(version == 2 or moved:sub(-80, -49) == Hash.sha256(moved:sub(1, -81)), "the digest is not of the new bytes")
+    if version > 2 then
+      local changed = "T" .. bytes:sub(2)
+      Test.raises(function() local _ = ArtifactRow.with(changed, tmp .. "/d.db", nil) end, "do not match the digest")
+    end
     local none = ArtifactRow.with(bytes, tmp .. "/c.db", nil)
     assert(ArtifactRow.meta(none, tmp .. "/m.db")["built_from"] == nil)
   end
