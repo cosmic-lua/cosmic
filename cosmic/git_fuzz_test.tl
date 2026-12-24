@@ -487,8 +487,8 @@ local function fuzz_every_call_is_total_over_a_damaged_repository(tmp: string): 
 end
 
 --- Path parts that sort around each other in a tree: `a-b` and `a.b`
---- before `a/`, `a0` after it. No two differ in case alone: a disk of
---- macOS's holds such a pair as one file.
+--- before `a/`, `a0` after it. No two differ in case alone: most
+--- Macs' disks hold such a pair as one file.
 local PARTS <const> = { "a", "b", "a-b", "a.b", "a0", "C", "a b", "\xc3\xa9" }
 
 --- A set of files as [`Fuzz.pack`] fields, a path then its bytes; a path
