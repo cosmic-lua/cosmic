@@ -88,16 +88,10 @@ local tree_marker <const> = "\0tree"
 --- [`Proc.executable`] returned is keyed nowhere, only that it returned
 --- (internal.build.declared_key's `program_answer`).
 ---
---- Nothing here can see a test break either rule. CI enforces both by
---- moving its checkout, before it builds the tool it runs, to
---- a path the commit and the leg choose, new for each commit
---- (ci/place_tree.tl) -- but on the gating runs of a leg
---- whose unsandboxed workers' keys hold the tree's path (internal.build.declared_key's
---- [`Spec.tree`]), where the leg alone chooses it and the scheduled run
---- moves it. That catches a test that breaks one
---- only on a run that runs the test: every run while CI stands only on
---- what it runs itself, and once it stands on shared verdicts, only a
---- run where the test's key changed.
+--- Nothing here can see a test break either rule. CI moves its checkout,
+--- before it builds the tool it runs, to a path with a space
+--- (.github/scripts/place-tree.sh), which catches a test that such a
+--- path breaks, on a run that runs the test.
 function key_parts.tree_name(path: string, tree: string, output?: string): string
   if ("/" .. path .. "/"):find("/%.%./") ~= nil then return path end
   -- The build directory, outside the tree, by the name a declaration

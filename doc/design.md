@@ -1279,9 +1279,9 @@ list above:
   `COSMIC_TEST_SANDBOX=0`) sees the tree where it is, rather than at
   /tree. so its key holds the tree's path whole
   ([`internal/build/declared_key.tl`]'s [`Spec.tree`]). CI moves its checkout,
-  and the tool with it, to a path that a hash of the commit and the
-  leg chooses ([`ci/place_tree.tl`]). so a test that breaks
-  the rule fails a run that meets a path it breaks on.
+  and the tool with it, to a path with a space
+  ([`.github/scripts/place-tree.sh`]), other than /tree and a user's
+  own. so a test that breaks the rule fails where one of them breaks it.
 - *a stat's times and inode*, by rule ([`internal/build/test_key.tl`], above
   `declared_of`). a key holds a file of the tree by its contents. so a
   test must not depend on the times, inode, device, link count or
@@ -2164,7 +2164,7 @@ with the status `proposed`.
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
-[`ci/place_tree.tl`]: ../ci/place_tree.tl
+[`.github/scripts/place-tree.sh`]: ../.github/scripts/place-tree.sh
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
 [`core/bzip2.c`]: ../core/bzip2.c

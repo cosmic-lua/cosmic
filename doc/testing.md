@@ -237,7 +237,7 @@ scheduled run that runs out of time still keeps the verdicts it reached,
 and the next run stands on them.
 
 A test must not depend on where the tree is. CI moves the checkout to
-a path chosen by the commit and the leg to catch one that does.
+a path with a space to catch one that such a path breaks.
 
 ### sandboxed and unsandboxed runs
 

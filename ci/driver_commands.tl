@@ -19,7 +19,6 @@ local Images = require("ci.images")
 local Islands = require("ci.islands")
 local Jobs = require("ci.jobs")
 local Orchestration = require("ci.orchestration")
-local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
 local PrereleaseNext = require("ci.prerelease_next")
 local ProbeBranches = require("ci.probe_branches")
@@ -82,8 +81,6 @@ local commands: {string:Command} = {
     usage = "", handler = Jobs.command },
   ["find-jobs"] = { about = "choose the commits of a failed train that this run of find.yml tests, from its branch's last commit",
     usage = "", handler = Find.command },
-  ["place-tree"] = { about = "move the checkout to the path this commit and leg choose, or back",
-    usage = "[--name | --restore]", spec = PlaceTree.spec(), options = PlaceTree.command },
   ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in cosmic's grammar, each alone, and compile the seed's stdlib files",
     usage = "[ROOT]", handler = Islands.command },
   platform = { about = "run one phase of this worker's platform job",

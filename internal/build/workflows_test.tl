@@ -1423,11 +1423,11 @@ local function cache_names(): Action
   return read_as(ACTION, CACHE_NAMES, (assert(Fs.read(CACHE_NAMES .. "/action.yml"))))
 end
 
---- A job that moves its tree (`driver.tl place-tree`, ci/place_tree.tl)
+--- A job that moves its tree (.github/scripts/place-tree.sh)
 --- moves it once, after the driver's bootstrap, and puts it back once,
 --- after its last other step that runs the CI driver, only where the
 --- bootstrap succeeded (the move came after it) and before checkout's
---- post step: place-tree keeps the tree
+--- post step: the script keeps the tree
 --- one directory deep, as deep as the workspace, so actions/cache's
 --- paths relative to the workspace resolve with it moved and nothing
 --- puts it back for a save. What a cache step names while it is moved
@@ -1444,8 +1444,8 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
       for i, step in ipairs(steps) do
         local run = step.run
         if run is string then
-          if run:match("cosmic%-ci place%-tree%s*$") ~= nil then moves[#moves + 1] = i end
-          if run:find("cosmic-ci place-tree --restore", 1, true) ~= nil then
+          if run:match("/place%-tree%.sh%s*$") ~= nil then moves[#moves + 1] = i end
+          if run:find("/place-tree.sh --restore", 1, true) ~= nil then
             backs[#backs + 1] = i
           elseif run:find("cosmic-driver ", 1, true) ~= nil then
             last_driver = i
@@ -1500,7 +1500,7 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
   assert(last_setup.id == "driver" and last_setup.uses == DRIVER, "leg-setup ends otherwise than with the driver")
   local teardown_steps = local_action(LEG_TEARDOWN).runs.steps
   local last = assert(teardown_steps[#teardown_steps])
-  assert((last.run or ""):find("cosmic-ci place-tree --restore", 1, true) ~= nil and
+  assert((last.run or ""):find("/place-tree.sh --restore", 1, true) ~= nil and
       last["if"] == "always() && inputs.setup == 'success'", "leg-teardown puts the tree back otherwise")
   assert(step_named(teardown_steps, "say again what failed")["if"] ==
       "always() && inputs.status != 'success' && inputs.setup == 'success'",
@@ -1957,7 +1957,7 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
         assert(step.uses == LEG_SETUP and step["if"] == nil, job .. " does not always set its leg up")
         set_up = true
       end
-      if step.id == "compiles-restore" or step.name == "move the tree to a path of its own" then
+      if step.id == "compiles-restore" or (step.run or ""):find("/place-tree.sh", 1, true) ~= nil then
         assert(set_up, job .. " names its caches after restoring them or moving the tree")
       end
     end
@@ -3034,7 +3034,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(map_of(base.env)["PR_BASE_REF"] == "${{ github.base_ref }}", "the base step is not told the branch a pull request is for")
   -- Both fetch from origin with the checkout's credentials, which git finds only at the checkout's own path
   -- (actions/checkout's `includeIf.gitdir`), so they run before the tree moves.
-  local _, moved = step_running(steps, "cosmic-ci place-tree")
+  local _, moved = step_running(steps, "/place-tree.sh")
   local _, based = step_running(steps, "cosmic-ci ceilings-base")
   local _, listed = step_running(steps, "cosmic-ci changed-paths")
   local parsers, held = step_running(steps, "wuffs-parsers.sh \"$BASE\"")
