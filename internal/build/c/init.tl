@@ -615,15 +615,39 @@ end
 --- What the memo keeps of a run the analyzer passed: a run that found something is run again, so it says so again.
 local analyzed_clean <const> = "analyzed 1"
 
+--- The modules that decide what a kept pass of the analyzer means: this one, which writes clang's command line and reads
+--- its report ([`analysis`]), and [`internal.build.c.inputs`], which writes down all that clang reads. A pass is clang's own
+--- word on that text, so an edit to a module they load leaves it standing: such an edit can only change what the
+--- key says ([`check_memo.own_salt`]). The exception is a fault in what starts clang that has it read another file than
+--- its words name (a wrong working directory): where one was there and is mended, raise the salt's version.
+local analysis_code <const>: {string} = { "internal.build.c", "internal.build.c.inputs" }
+
+--- The files that must be as they were where main's checks ran for its passes of the analyzer to stand here
+--- ([`internal.build.landed`]), beside what each run read: `analysis_code`, what chooses the files analyzed, and the compiler.
+local analysis_files <const>: {string} = {
+  "internal/build/c/init.tl", "internal/build/c/inputs.tl", "internal/build/fix/init.tl", "bin/zig.pin",
+}
+
 --- What the memo keeps of a tree whose every file passed where main's checks ran ([`internal.build.landed`]), under the
 --- keys of all its dumps: that they pass, and nothing of what each defines and refers to.
 local landed_clean <const> = "landed 1"
 
+--- Whether `report`, a property list clang's analyzer wrote, says that it found nothing.
+function c.reports_nothing(report: string): boolean
+  return report:find("<key>diagnostics</key>%s*<array>%s*</array>") ~= nil and report:find("</plist>%s*$") ~= nil
+end
+
 --- What a run of the analyzer over `file` under `variant` came to: a finding for each warning it reports (every one fails, as
---- `-analyzer-werror` and `-Werror` make it), or, where clang failed and named no line, why.
-local function analysis(file: string, variant: string, result: Child.Result?, trouble: string): c.Outcome
+--- `-analyzer-werror` and `-Werror` make it), or, where clang failed and named no line, why. It passes only where the
+--- report clang wrote to the file `report` says it found nothing, as well as its exit: a kept pass outlives changes to
+--- what starts a program and reads its exit.
+local function analysis(file: string, variant: string, result: Child.Result?, trouble: string, report: string): c.Outcome
   if result == nil then return { file = file, trouble = trouble } end
-  if result.ok then return { file = file, findings = {} } end
+  if result.ok then
+    local said, _ = Fs.read(report)
+    if said ~= nil and c.reports_nothing(said) then return { file = file, findings = {} } end
+    return { file = file, trouble = "the analyzer ended well, but wrote no report that it found nothing" }
+  end
   local err = tostring(result.stderr or "")
   local findings: mut {rules.Finding} = {}
   for line in err:gmatch("[^\n]+") do
@@ -728,9 +752,11 @@ end
 --- Settles in `results` the compiles of `jobs` left to run (those with a key in `keys`) that passed where main's checks ran
 --- ([`internal.build.landed`]), as [`c.check`] says, keeping each in `store`; `reads` is what each compile could read.
 --- `every` holds the keys of the dumps of the whole tree; nil where the run is not over it, or a dump has no key, and
---- then no dump is settled.
+--- then no dump is settled. `passed_keys` holds the key each run of the analyzer is kept under when it is taken from main:
+--- one of this check's whole code and its core, as a dump's, since it is no verdict clang gave here, and a run that
+--- checks as CI does must not find it.
 local function settle_landed(store: Sqlite.Handle, landed: function(): landed_base.Base?, jobs: {c.Job}, files: {string},
-                             keys: mut {integer: string}, reads: {integer: {string}},
+                             keys: mut {integer: string}, passed_keys: {integer: string}, reads: {integer: {string}},
                              results: mut {integer: c.Outcome}, every: string?)
   local dumps_due = false
   for j in pairs(keys) do
@@ -752,21 +778,21 @@ local function settle_landed(store: Sqlite.Handle, landed: function(): landed_ba
   end
   if next(keys) == nil then return end
   local base = landed()
-  if base == nil or not base:runs({ "internal.build.c" }) then return end
-  -- The compiler; what every file is held to beside its own reads is the core's declarations, which `runs` compares. A
-  -- header taken out can have another found in its place, or be what a probe (`__has_include`) found.
-  if not base:all({ "bin/zig.pin" }) or not base:keeps({ "%.[ch]$", "^core/", "^vendor/" }) then
+  -- A header taken out can have another found in its place, or be what a probe (`__has_include`) found.
+  if base == nil or not base:all(analysis_files) or not base:keeps({ "%.[ch]$", "^core/", "^vendor/" }) then
     return
   end
-  local same_tree = every ~= nil
+  -- A dump is judged by the rules and what they load; what every file is held to beside its own reads is the core's
+  -- declarations, which `runs` compares too.
+  local same_tree = every ~= nil and dumps_due and base:runs({ "internal.build.c" })
   for j, job in ipairs(jobs) do
     local read = reads[j]
     local same = read ~= nil and base:all(read)
     if job.analyze ~= true then
       if not same then same_tree = false end
     elseif same then
-      local key = keys[j]
-      if key ~= nil then
+      local key = passed_keys[j]
+      if keys[j] ~= nil and key ~= nil then
         check_memo.put(store, "c", key, analyzed_clean)
         settle(j)
       end
@@ -869,6 +895,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   -- The key each compile's outcome is kept under, for those whose inputs can be known and that the memo lacks; those it
   -- holds are settled here.
   local keys: mut {integer: string} = {}
+  local passed_keys: mut {integer: string} = {}
   -- The files each compile that has a key could read, and the key of every dump but one that has none (`unkeyed`).
   local read_by: mut {integer: {string}} = {}
   local dump_keys: mut {string} = {}
@@ -877,6 +904,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   if store ~= nil and install ~= nil then
     local prepared, _ = check_memo.prepare(store, "c")
     stored = prepared
+    -- In the transaction the other began.
+    if stored then local _, _ = check_memo.prepare(store, "analysis", true) end
   end
   if store ~= nil and stored then
     local salt = check_memo.salt(root, { "internal/build/c/init.tl", "internal/build/c/rules.tl", "internal/build/c/tree.tl", "internal/build/c/inputs.tl",
@@ -885,6 +914,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     -- at any path, and the checkouts of a host share it.
     local place = if cwd == root then "." else root .. "\0" .. cwd end
     local context = place .. "\0" .. tostring(limit or dump_limit) .. "\0" .. declared_text(declared)
+    local analysis_salt = check_memo.own_salt(analysis_code, "analysis 1")
     local readers: mut {integer: inputs.Reader} = {}
     local first_reader: inputs.Reader? = nil
     for j, job in ipairs(jobs) do
@@ -903,18 +933,22 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         unkeyed = true
       else
         read_by[j] = read_files
-        local key = check_memo.key(salt, "c", context .. "\0" .. read)
-        if job.analyze ~= true then dump_keys[#dump_keys + 1] = key end
-        local text = check_memo.get(store, "c", key)
         local findings, unit: mut {rules.Finding}?, rules.Unit?
         if job.analyze == true then
+          local key = check_memo.key(analysis_salt, "c", place .. "\0" .. read)
+          local passed_key = check_memo.key(salt, "c", context .. "\0" .. read)
+          passed_keys[j] = passed_key
           -- Only a run the analyzer passed is kept.
-          if text == analyzed_clean then
+          if check_memo.get(store, "analysis", key) == analyzed_clean or
+              check_memo.get(store, "c", passed_key) == analyzed_clean then
             results[j] = { file = file, findings = {} }
           else
             keys[j] = key
           end
         else
+          local key = check_memo.key(salt, "c", context .. "\0" .. read)
+          dump_keys[#dump_keys + 1] = key
+          local text = check_memo.get(store, "c", key)
           if text ~= nil then
             findings, unit = decoded(file, text)
           end
@@ -929,7 +963,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     end
   end
   if store ~= nil and landed ~= nil and cwd == root and next(keys) ~= nil then
-    settle_landed(store, landed, jobs, files, keys, read_by, results,
+    settle_landed(store, landed, jobs, files, keys, passed_keys, read_by, results,
       if unkeyed or not whole(cwd, files) then nil else table.concat(dump_keys, "\0") end)
   end
   local function compile(policy?: Sandbox.Policy)
@@ -945,6 +979,9 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         end
       end
     end
+    local function report_of(j: integer): string
+      return deps .. "/analysis-" .. tostring(j) .. ".plist"
+    end
     local function path_of(j: integer): string
       return absolute(nth(files, nth(jobs, j).file))
     end
@@ -956,7 +993,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       local job = nth(jobs, j)
       return Child.start(
         command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
-          deps .. "/analysis-" .. tostring(j) .. ".plist", warned), { timeout_ns = Child.FOREVER,
+          report_of(j), warned), { timeout_ns = Child.FOREVER,
             cwd = cwd, env = if policy == nil then env else nil end, policy = policy, stdout = "capture", stderr = "capture",
             capture_limit = limit or dump_limit, ends_with_parent = in_copy,
           })
@@ -1036,10 +1073,11 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
           local job = nth(jobs, finished)
           local made, unit: c.Outcome, rules.Unit?
           if job.analyze == true then
-            made = analysis(nth(files, job.file), nth(c.variants, job.variant).name, result, wait_trouble)
+            made = analysis(nth(files, job.file), nth(c.variants, job.variant).name, result, wait_trouble,
+              report_of(finished))
             local made_key = keys[finished]
             if store ~= nil and made_key ~= nil and made.findings ~= nil and #assert(made.findings) == 0 then
-              check_memo.put(store, "c", made_key, analyzed_clean)
+              check_memo.put(store, "analysis", made_key, analyzed_clean)
             end
           else
             made, unit = outcome(root, nth(files, job.file), result, wait_trouble, declared, limit or dump_limit)
@@ -1129,11 +1167,9 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   local is_whole = whole(cwd, files)
   if store ~= nil and stored then
     -- Only a run over every file may say which rows are no longer wanted.
-    if is_whole and compiled then
-      check_memo.finish(store, "c")
-    else
-      check_memo.finish(store, "c", true)
-    end
+    local partial = not (is_whole and compiled)
+    check_memo.finish(store, "analysis", partial, true)
+    check_memo.finish(store, "c", partial)
   end
   if not compiled then error(trouble, 0) end
   -- A file's outcome is the first variant's, with the findings of the
