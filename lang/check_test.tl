@@ -625,14 +625,19 @@ local CASES <const>: {Case} = {
     msg = "`c` is variable 3 of a `for`", fix = "name no more variables than the iterator answers",
   },
   {
-    code = "iterator_variables", at = { line = 2, column = 8 },
+    code = "list_loop", at = { line = 2, column = 13 },
     source = "local xs: {string} = {}\nfor i, s in xs do\n  print(i, s)\nend\n",
-    msg = "`s` is variable 2 of a `for` over a list", fix = "write `for s in list do`, or `for i, s in ipairs(list) do`",
+    msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for i, s in ipairs(xs) do`",
+  },
+  {
+    code = "list_loop", at = { line = 2, column = 10 },
+    source = "local xs: {string} = {}\nfor s in xs do\n  print(s:upper())\nend\n",
+    msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for _, s in ipairs(xs) do`, as `cosmic fix` does",
   },
   {
     code = "not_callable", at = { line = 2, column = 10 },
     source = "local m: {string: integer} = {}\nfor k in m do\n  print(k)\nend\n",
-    msg = "`m` is `{string: integer}`, which is no iterator function", fix = "iterate a list with `for x in list do`",
+    msg = "`m` is `{string: integer}`, which is no iterator function", fix = "iterate a list with `ipairs(...)`",
   },
   {
     code = "pattern_malformed", at = { line = 1, column = 24 }, source = "local x = (\"abc\"):find(\"a)\")\nprint(x)\n",
@@ -2078,9 +2083,8 @@ local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_
   -- a loop over the local as a list reads it as `ipairs` does, and lets it out no more
   local looped = "local out: mut {string} = {}\nlocal ys: mut {string} = {}\n"
   assert(holes(calls .. looped .. "for _, s in ipairs(out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "")
-  assert(holes(calls .. looped .. "for s in out do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "")
-  assert(holes(calls .. escapes .. "for s in out do\n  keep[1] = out\nend\nout[#out + 1] = text(1)\n") == "array_hole")
-  assert(holes(calls .. looped .. "for s in (out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. escapes .. "for _, s in ipairs(out) do\n  keep[1] = out\nend\nout[#out + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. looped .. "for _, s in ipairs((out)) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "array_hole")
   -- one let out after the write, and outside any loop that holds it, is not yet out when the write runs
   assert(holes(calls .. escapes .. "out[#out + 1] = text(1)\nkeep[1] = out\n") == "")
   -- a read of the table by the code of the statement reaches it in the call that may shorten it
@@ -3270,8 +3274,8 @@ local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_param
   local function loop(over: string): string
     return "for x in " .. over .. " do\n  print(x)\nend\n"
   end
-  for source in { count .. loop("count, 3, 0"),
-      loop("coroutine.wrap(function() coroutine.yield(1) end)"), loop("(\"a b\"):gmatch(\"%a\")") } do
+  for _, source in ipairs({ count .. loop("count, 3, 0"),
+      loop("coroutine.wrap(function() coroutine.yield(1) end)"), loop("(\"a b\"):gmatch(\"%a\")") }) do
     assert(codes_of(source) == "", codes_of(source) .. " in\n" .. source)
   end
   for source, msg in pairs({

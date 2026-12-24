@@ -1856,6 +1856,11 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
     for _, target in ipairs(Sandbox.connects(policy)) do
       grants[#grants + 1] = { connect = target }
     end
+    -- The relay of the server's own sandbox makes a credential's requests, through the session's; the agent, which
+    -- starts it, holds the value.
+    for _, held_back in ipairs(Sandbox.credentials(policy)) do
+      grants[#grants + 1] = { connect = held_back.host .. ":443" }
+    end
     for _, profile in ipairs(Sandbox.profiles(policy)) do
       grants[#grants + 1] = { profile = profile }
     end

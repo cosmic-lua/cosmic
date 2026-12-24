@@ -15,7 +15,9 @@
 --- A program is named by its absolute path, and one in the session's working directory, which the tools write, is
 --- not run. A server with a `command` runs under a sandbox by default: the "system" profile, a /tmp of its own and its own
 --- program, merged with the `policy` given ([`PolicyJson.decode`]'s fields: grants, connect, env, ...).
---- So it reaches no file of the user's, no host and no key of the environment but those its policy names. `"sandbox":
+--- So it reaches no file of the user's, no host and no key of the environment but those its policy names. One that
+--- calls a service with a key needs no key of its own: with `{"credential": "GH_TOKEN", "host": "api.github.com"}` among
+--- its grants it holds a placeholder, and the key goes to that host alone ([`Sandbox.Credential`]). `"sandbox":
 --- "off"` runs it with the agent's rights and its whole environment, the API key too: only for a server the user
 --- trusts as the agent itself. A server with a `url` is reached over Streamable HTTP from the agent. A name is
 --- lower-case letters, digits and `_`, from a letter. `description` says what the server is for, which the model
