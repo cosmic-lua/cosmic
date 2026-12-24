@@ -214,7 +214,7 @@ local function test_a_refused_lookup_keeps_its_errno()
     local conn, lost = Net.dial("dial.example.test", 80, { resolve = { servers = servers, complete = complete },
       timeout_ns = Clock.seconds(20) })
     assert(conn == nil and lost.kind == "other" and lost.errno == 0, tostring(lost))
-    assert(lost.message:find("Connection refused", 1, true) ~= nil, tostring(lost))
+    assert(lost.message:find("^dial%.example%.test:80: the name server could not be asked %(.*Connection refused%)$") ~= nil, tostring(lost))
   end
 end
 

@@ -1578,6 +1578,14 @@ local function events_of(fds: {integer}, masks: {integer}, wait: integer?, askin
   return {}
 end
 
+--- `why`, a lookup's failure, as a dial says it. That of a system call
+--- is of the name server, not of the host, which nothing reached: it
+--- gives no errno, and its words do not end as a refusal by the host does.
+local function unasked(why: Failure): Failure
+  if why.errno == 0 then return why end
+  return Failure.new("the name server could not be asked (" .. why.message .. ")")
+end
+
 --- Connects to `port` at each address `left` gives, the next started once
 --- `delay_ns` passes with no attempt made or as one fails, at most
 --- [`ATTEMPTS_MOST`] of them waited on together until one is made -- RFC
@@ -1630,8 +1638,9 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
       asking:step(asked_fds, asked_events)
       asked_fds, asked_events = nil, nil
       left:learn()
-      local why = asking.trouble
-      if why ~= nil and left.asking == nil and left.taken == 0 and left:count() == 0 then
+      local unfound = asking.trouble
+      if unfound ~= nil and left.asking == nil and left.taken == 0 and left:count() == 0 then
+        local why = unasked(unfound)
         return { trouble = why.message, kind = why.kind }
       end
     end
@@ -1850,9 +1859,7 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   local where = Ip.authority(host, port)
   local found, unfound = targets(host, opts, budget)
   if found == nil then
-    -- An errno would read as the answer of the host, which nothing reached.
-    if unfound.errno ~= 0 then unfound = Failure.new(unfound.message) end
-    return nil, Failure.within(unfound, where)
+    return nil, Failure.within(unasked(unfound), where)
   end
   local left <close> = found
   if opts.public_only == true then
