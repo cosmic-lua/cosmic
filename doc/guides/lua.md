@@ -7,9 +7,10 @@ Lua. This page has the rules that a program written from a knowledge of
 Lua meets first. `cosmic docs language` has the whole set, and
 `cosmic docs <code>` explains the code an error names.
 
-Valid Lua that cosmic takes, and that Lua runs to its end, gives here
-what Lua gives, or raises an error. It never gives another value in
-silence.
+Where cosmic takes a program that Lua runs to its end, the program gives
+what it gives in Lua, or raises an error. Two things about how a program
+is run differ: `print` writes the items of a table, and a file that
+returns a function `main` has it called.
 
 ## types on what a function takes and returns
 
@@ -38,8 +39,8 @@ print(port_of("port=443")! + 1)
 
 `{T}` is an array and `{K: V}` a map. Both are for reading: declare one
 that the program writes `mut`. A field that is assigned after the value
-is made is `mut` too. Every element that is read by an index may be nil,
-but not in a loop over `ipairs` or `for i = 1, #xs`.
+is made is declared `mut` too. An element that is read by an index may be
+nil. In a loop over `ipairs` the value is there.
 An array has no holes: append with `out[#out + 1] = x`, and use a map
 `{integer: T}` where the keys come in another order.
 
@@ -99,8 +100,9 @@ hits	2
 
 - `c and a or b` is `if c then a else b end`, which is an expression.
 - `..` takes strings: `"n=" .. tostring(n)`.
-- A condition is a boolean or an optional. A number and a string are
-  always true in Lua, so write the test: `#xs > 0`, `s ~= ""`.
+- A condition is a boolean or a value that may be nil. A number and a
+  string are always true in Lua, so write the test: `#xs > 0`,
+  `s ~= ""`. Of a `boolean?`, write which: `b == true`.
 - `and` mixed with `or` has parentheses.
 - A row of several values is a record type, `{name: string, n: integer}`.
 - A call takes no types: `local q: Queue<integer> = Queue.new()`, not
@@ -118,13 +120,14 @@ n=2 many
 
 ## what else Lua has and cosmic has not
 
-- Integer `+`, `-`, `*` and `//` raise an error where Lua wraps.
+- Integer arithmetic raises an error where Lua wraps.
   [`cosmic.number`] has the functions that wrap on purpose.
 - There is no `io` and no `os`: see [`cosmic.fs`], [`cosmic.time`] and
   [`cosmic.child`].
 - There is no `goto`: write `continue`. There are no globals, no long
-  comments and no call without parentheses (`f "x"`).
-- `match`, `is`, `as`, `mut` and `continue` are not names of variables.
+  comments and no call of a bare string (`f "x"`).
+- `match`, `is`, `as`, `mut`, `continue`, `global`, `asserts` and
+  `userdata` are not names of variables.
 
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.fs`]: ../../cosmic/fs.tl

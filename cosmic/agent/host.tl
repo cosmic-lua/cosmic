@@ -504,6 +504,11 @@ function Host.docs(query: string): string
   local Store = require("cosmic.store")
   local view, why = Docs.view(Store.databases())
   if view == nil then return "host: docs: " .. tostring(why) end
+  if #words == 1 then
+    -- A guide is asked for by its name, whatever else the word finds.
+    local guide = Docs.guide(view, query:match("%S+") or "")
+    if guide is string then return guide end
+  end
   if bare then
     local brief, brief_why = Docs.brief(view, words)
     if brief == nil then return "host: docs: " .. tostring(brief_why) end

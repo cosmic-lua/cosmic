@@ -24,7 +24,7 @@ Host (cosmic.agent.host) and each cosmic.* module by its name in capitals (Fs, J
 The checker refuses, so write (print(Host.docs("lua")) shows what else differs from Lua):
 - A local that is or may become nil (a page cursor) is optional: `local cursor: string? = nil`, `local page: integer? = 1`; test it with `if cursor ~= nil then`. A local of a plain type is never compared with nil.
 - `xs[i]` and `m[k]` may be nil: loop with ipairs, or take one with `xs[i]!`.
-- A table that is written is `mut`, and so is a field: `local out: mut {string} = {}`, `mut n: integer`. An array grows at its end: `out[#out + 1] = x`, not `out[i] = x`.
+- A table that is written is `mut`, and so is a field: `local out: mut {string} = {}`, `mut n: integer`. An array grows at its end: `out[#out + 1] = x`.
 - A row of several fields is a local record, not a tuple: `local type Row = {n: integer, path: string}`, then `local rows: mut {Row} = {}`.
 - A local function declares its parameters and results: `local function f(x: integer): string`.
 - A class holds its methods, and its value is a typed literal, with no setmetatable: `local class C mut n: integer function add(self, k: integer) self.n = self.n + k end end`, then `local c: C = { n = 0 }`.
