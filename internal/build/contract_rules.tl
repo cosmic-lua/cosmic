@@ -48,6 +48,9 @@ local casts: {string: string} = {
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
   ["cmd/cosmic/dispatch.tl:run_projected"] =
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
+  ["internal/build/repl.tl:Session:enter"] =
+    "the names of an entry are globals of its chunk, which an `__index` reads, and Teal has no `setmetatable`: the two chunks " ..
+    "of Lua that do it are written in the module, each beside the type it has",
   ["cosmic/time.tl:make_zone"] =
     "Teal's metatable record has no __metatable, which Lua reads; rawset takes a map",
 

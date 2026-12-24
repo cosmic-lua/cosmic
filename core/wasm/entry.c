@@ -170,6 +170,7 @@ int main (int argc, char **argv) {
   if (!hosted) return finish(cosmic_run_main(running.L, argc, argv));
   if (!cosmic_prepare_main(running.L, argc, argv)) return finish(cosmic_main_status());
   running.thread = lua_newthread(running.L);
+  cosmic_surface_set_main(running.thread);
   lua_pushcfunction(running.thread, cosmic_call_main);
   return go_on();
 }

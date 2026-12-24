@@ -1,0 +1,34 @@
+--- `cosmic repl [file]`: a prompt for Teal. Each entry is type checked against all that came before it, as if the
+--- session were one file, and then runs; the values of an expression are printed.
+---
+--- - A `local` keeps its value and its type for the entries after it, and so does a type.
+--- - A module of the standard library needs no `require`: `Json.encode({ 1 })` reads [`cosmic.json`]. A module of the
+---   working directory is required by its name, as a file there requires it.
+--- - An entry that is not whole (`for i = 1, 3 do`) goes on with the next line. An empty line gives it up.
+--- - An entry the checker refuses does not run, and one that raises declares nothing. The session goes on.
+--- - `:names` lists what the session declared, `:help` says this, and `:quit` ends it, as the end of the input does.
+---
+--- `file` is a Teal file to begin with: what its top level declares is in scope at the first prompt.
+---
+--- The prompt is printed where the input is a terminal, or with `--prompt`. Without one, the entries are read
+--- from a pipe and only the values are printed: `echo '1 + 1' | cosmic repl`.
+---
+--- It exits 0 at the end of the input, whatever its entries did. Exit 4 is a `file` the checker refused, 5 a file it
+--- cannot read or that raised, 2 a line it refused.
+--- @public
+
+local Flags = require("cosmic.flags")
+
+local command: Flags.Command = {
+  about = "a prompt for Teal, checked entry by entry",
+  usage = "[--prompt] [file.tl]",
+  spec = {
+    ["--prompt"] = { about = "print the prompt, though the input is no terminal" },
+  },
+  examples = {
+    { line = "", about = "a prompt with the standard library at hand" },
+    { line = "setup.tl", about = "begin with what a file declares" },
+  },
+}
+
+return command

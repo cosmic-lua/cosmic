@@ -44,6 +44,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
@@ -425,6 +426,16 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
+  if Pages.here() then
+    -- The page runs it as an instance of its own, with memory and files of its own, so nothing holds it besides.
+    local talk, output = Pages.run({ table.unpack(argv, 2) })
+    if talk == nil then return nil, Failure.within(output, "worker: starting it") end
+    local page_lines = Stream.lines(talk)
+    set.writer, set.lines, set.output = talk, page_lines, output
+    set.held, set.held_commands, set.held_modules, set.read_only = opts.policy, commands, modules, {}
+    set.started = set.started + 1
+    return page_lines
+  end
   local ask = if base ~= nil and policy ~= nil then base.ask_connect else nil end
   set.asking = 0
   local handle, why = Child.start(argv, { cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = "stream",

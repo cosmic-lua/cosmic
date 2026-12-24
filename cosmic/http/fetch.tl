@@ -21,6 +21,7 @@ local H1 = require("cosmic.http.h1")
 local type H2 = require("cosmic.http.h2")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.http.proxy")
 local Scripts = require("cosmic.http.script")
@@ -614,6 +615,9 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   local parts = hop.parts
   local host = parts.host
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
+  if Pages.here() and opts.dial == nil and opts.via == nil and opts.script == nil then
+    return Pages.connect(("%s:%s:%d"):format(if parts.scheme == "https" then "tls" else "tcp" end, host, port))
+  end
   local client: Tls.Client? = nil
   if parts.scheme == "https" then
     local made, unmade = tls_client(opts, hop.first, protocol)
