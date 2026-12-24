@@ -2100,7 +2100,8 @@ local function store_file(c: Config, path: string, write: function(string): (tru
     local _, _ = sys.unlink(staged)
     return nil, Failure.system(errno, path)
   end
-  return true
+  -- What `write` made sure of is the name `staged`.
+  return Fs.sync_dir(Fs.dirname(path))
 end
 
 --- Takes `path`'s lock as git does: creates `path.lock`, which no
@@ -2720,9 +2721,14 @@ local record Batch
   mut bytes: integer
 end
 
+local function new_batch(): Batch
+  return { objects = {}, held = {}, bytes = 0 }
+end
+
 --- The fewest objects of a batch that go in a pack: fewer are loose, two syncs each.
 local PACK_FROM <const> = 32
---- The most bytes a batch holds before it is put in the store.
+--- The most bytes a batch holds before it is put in the store. A `git repack -d` or `git prune` that runs before the
+--- index names those objects can take them out, as with a large `git add`.
 local BATCH_BYTES <const> = 32 << 20
 --- The most bytes of an object that waits in a batch: the write of a larger one costs more than its syncs.
 local BATCH_OBJECT <const> = 512 << 10
@@ -3106,6 +3112,8 @@ local class Repository is Git.Repo
   object_dirs: {string}
   --- The packs of each object directory, read when first needed.
   mut packs?: {Pack}
+  --- The paths of the indexes `packs` was listed from, joined.
+  mut listed?: string
   --- What [`peek_object`] finds objects by while `packs` is nil, and how
   --- many times it has looked.
   mut names?: {PackIndex.Names}
@@ -3125,28 +3133,50 @@ local class Repository is Git.Repo
     if packs ~= nil then return packs end
     self.names = nil
     local found: mut {Pack} = {}
-    for _, dir in ipairs(self.object_dirs) do
-      local names, _ = sys.readdir(dir .. "/pack")
-      if names ~= nil then
-        local sorted: mut {string} = {}
-        for name in pairs(names) do
-          if name:find("%.idx$") then sorted[#sorted + 1] = name end
-        end
-        table.sort(sorted)
-        for _, name in ipairs(sorted) do
-          -- A pack whose index cannot be read is skipped, as git skips
-          -- it: the other packs and the loose objects still read.
-          local p, trouble = load_pack(dir .. "/pack/" .. name)
-          if p ~= nil then
-            found[#found + 1] = p
-          elseif self.pack_trouble == nil then
-            self.pack_trouble = trouble
-          end
-        end
+    local paths = self:pack_indexes()
+    for _, path in ipairs(paths) do
+      -- A pack whose index cannot be read is skipped, as git skips
+      -- it: the other packs and the loose objects still read.
+      local p, trouble = load_pack(path)
+      if p ~= nil then
+        found[#found + 1] = p
+      elseif self.pack_trouble == nil then
+        self.pack_trouble = trouble
       end
     end
     self.packs = found
+    self.listed = table.concat(paths, "\0")
     return found
+  end
+
+  --- The paths of the index of each pack in the store now.
+  function pack_indexes(self): {string}
+    local paths: mut {string} = {}
+    for _, dir in ipairs(self.object_dirs) do
+      local names, _ = sys.readdir(dir .. "/pack")
+      local sorted: mut {string} = {}
+      for name in pairs(names or {}) do
+        if name:find("%.idx$") then sorted[#sorted + 1] = name end
+      end
+      table.sort(sorted)
+      for _, name in ipairs(sorted) do
+        paths[#paths + 1] = dir .. "/pack/" .. name
+      end
+    end
+    return paths
+  end
+
+  --- Forgets the packs listed where others are in the store now, as another program or another [`Repo`] may have added
+  --- one: whether it did.
+  function forget_moved_packs(self): boolean
+    if self.packs == nil or table.concat(self:pack_indexes(), "\0") == self.listed then
+      return false
+    end
+    self.packs = nil
+    self.pack_trouble = nil
+    self.cache = {}
+    self.cached = 0
+    return true
   end
 
   --- The object `oid` as the first pack that names it holds it, read with
@@ -3159,19 +3189,10 @@ local class Repository is Git.Repo
     local names = self.names
     if names == nil then
       local found: mut {PackIndex.Names} = {}
-      for _, dir in ipairs(self.object_dirs) do
-        local listed, _ = sys.readdir(dir .. "/pack")
-        local sorted: mut {string} = {}
-        for name in pairs(listed or {}) do
-          if name:find("%.idx$") then sorted[#sorted + 1] = name end
-        end
-        table.sort(sorted)
-        for _, name in ipairs(sorted) do
-          local path = dir .. "/pack/" .. name
-          local idx, _ = Fs.read(path)
-          local pack = if idx ~= nil then (PackIndex.names(idx, path)) else nil end
-          if pack ~= nil then found[#found + 1] = pack end
-        end
+      for _, path in ipairs(self:pack_indexes()) do
+        local idx, _ = Fs.read(path)
+        local pack = if idx ~= nil then (PackIndex.names(idx, path)) else nil end
+        if pack ~= nil then found[#found + 1] = pack end
       end
       self.names = found
       names = found
@@ -3322,6 +3343,11 @@ local class Repository is Git.Repo
   end
 
   function has(self, oid: string): boolean
+    return self:holds(oid) or (self:forget_moved_packs() and self:holds(oid))
+  end
+
+  --- What [`has`] says from the packs listed before, for a writer: an object of a newer pack is only stored twice.
+  function holds(self, oid: string): boolean
     if not is_oid(oid) then return false end
     for _, dir in ipairs(self.object_dirs) do
       local st, _ = sys.lstat(dir .. "/" .. oid:sub(1, 2) .. "/" .. oid:sub(3))
@@ -3357,7 +3383,7 @@ local class Repository is Git.Repo
   function write_object(self, kind: Git.Kind, data: string, batch?: Batch): (string) | (nil, Failure)
     local oid, ntrouble = name_of(kind, data)
     if oid == nil then return nil, ntrouble end
-    if (batch ~= nil and batch.held[oid] ~= nil) or self:has(oid) then return oid end
+    if (batch ~= nil and batch.held[oid] ~= nil) or self:holds(oid) then return oid end
     if batch == nil or #data > BATCH_OBJECT then
       local ok, trouble = self:write_loose(oid, kind, data)
       if not ok then return nil, trouble end
@@ -3413,9 +3439,19 @@ local class Repository is Git.Repo
       return true
     end)
     if stored == nil then return nil, trouble end
+    if stored == false then
+      -- Another program's, or one whose index does not read: that would leave the objects out of reach.
+      for _, object in ipairs(objects) do
+        if not self:holds(object.oid) then
+          local ok, wtrouble = self:write_loose(object.oid, object.kind, object.data)
+          if not ok then return nil, wtrouble end
+        end
+      end
+    end
     return true
   end
 
+  --- Writes an object that is not in the store there, as a file of its own.
   function write_loose(self, oid: string, kind: Git.Kind, data: string): (true) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/" .. oid:sub(1, 2)
     local made, mtrouble = shared_dirs(self.config, dir)
@@ -3510,6 +3546,7 @@ local class Repository is Git.Repo
         end
       end
     end
+    local _ = self:forget_moved_packs()
     local packs = self:list_packs()
     local even = prefix:sub(1, (#prefix // 2) * 2)
     local raw_low = raw_of(even .. string.rep("0", 40 - #even))
@@ -4550,7 +4587,7 @@ local class Repository is Git.Repo
     local put: mut {string:Entry} = {}
     local known: {string:Entry} = written or {}
     local dirs: RealDirs = { top = self.worktree, known = {} }
-    local batch: Batch = { objects = {}, held = {}, bytes = 0 }
+    local batch = new_batch()
     local function indexed(path: string): boolean
       return by_path[path] ~= nil or unmerged[path] ~= nil
     end
@@ -4711,7 +4748,7 @@ local class Repository is Git.Repo
         node.files[leaf] = { mode = mode, oid = e.oid }
       end
     end
-    local batch: Batch = { objects = {}, held = {}, bytes = 0 }
+    local batch = new_batch()
     local function write(node: Node): (string) | (nil, Failure)
       local keys: mut {string} = {}
       local bytes: mut {string:string} = {}
@@ -8122,7 +8159,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   end
   local repo: Repository = {
     gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config, local_config = repo_config,
-    object_dirs = object_dirs, packs = nil, names = nil, peeks = 0, shallow_cache = nil, cache = {}, cached = 0, pack_trouble = nil,
+    object_dirs = object_dirs, packs = nil, listed = nil, names = nil, peeks = 0, shallow_cache = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo
 end

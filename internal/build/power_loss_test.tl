@@ -10,6 +10,7 @@ local Fuzz = require("cosmic.fuzz")
 local Git = require("cosmic.git")
 local Store = require("cosmic.tailnet.store")
 local type Http = require("cosmic.http")
+local Rand = require("cosmic.rand")
 local git_fixture = require("internal.build.git_fixture")
 
 --- The bytes a loss of power draws from: 0 keeps the most.
@@ -156,6 +157,32 @@ local function fuzz_git_large_add(tmp: string): Fuzz.Target
       end)
     end,
   })
+end
+
+--- The power goes as a large `add` returns, on a disk that keeps no more than it must: each object is there.
+local function test_a_large_add_is_synced(tmp: string)
+  local live = tmp .. "/live"
+  git_fixture.empty(live)
+  local names: mut {string} = {}
+  for i = 1, 33 do
+    names[i] = "f" .. tostring(i)
+    assert(Fs.write(live .. "/" .. names[i]!, ("text %d\n"):format(i)))
+  end
+  local disk <close> = Disk.record(live)
+  assert(assert(Git.open(live)):add(names))
+  local rng = Rand.new(7)
+  for i = 1, 20 do
+    local left = ("%s/left%d"):format(tmp, i)
+    disk:after_power_loss(left, disk:count(), {
+      int = function(_self: Fuzz.Source, min: integer, max: integer): integer
+        return rng:int(min, max)
+      end,
+    })
+    local repo = assert(Git.open(left))
+    for n = 1, 33 do
+      assert(repo:read(git_fixture.blob_oid(("text %d\n"):format(n))))
+    end
+  end
 end
 
 --- Asks for a certificate in `dir` from a CA that is not there: why it came to nothing.

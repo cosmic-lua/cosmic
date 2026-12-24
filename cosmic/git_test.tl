@@ -182,6 +182,15 @@ local function test_an_added_file_keeps_its_stat_data(tmp: string)
   assert(fields[10] == 6, "size " .. tostring(fields[10]))
 end
 
+--- The files of `root`'s packs whose names match `ending`.
+local function pack_files(root: string, ending: string): {string}
+  local out: mut {string} = {}
+  for _, name in ipairs(assert(Fs.walk(root .. "/.git/objects/pack"))) do
+    if name:find(ending) ~= nil then out[#out + 1] = root .. "/.git/objects/pack/" .. name end
+  end
+  return out
+end
+
 --- The new objects of a large `add` and a large tree go in the store as one pack each, and those of a small one as loose
 --- objects; what is there already is not stored again.
 local function test_a_large_add_makes_one_pack(tmp: string)
@@ -225,6 +234,59 @@ local function test_a_large_add_makes_one_pack(tmp: string)
   for i = 1, 40 do
     assert(assert(repo:read(files[names[i]!]!.oid)).data == "other " .. tostring(i) .. "\n")
   end
+  local seen = 0
+  -- What a reader of the pack makes of it is the index that stands beside it.
+  for _, path in ipairs(pack_files(root, "%.pack$")) do
+    empty(tmp .. "/other", "main")
+    local pack = assert(Fs.read(path))
+    -- The pack of the trees names blobs that are not there.
+    local taken = assert(Git.open(tmp .. "/other")):index_pack(pack)
+    if taken ~= nil then
+      local index = (Fs.basename(path):gsub("pack$", "idx"))
+      assert(assert(Fs.read(tmp .. "/other/.git/objects/pack/" .. index)) ==
+          assert(Fs.read((path:gsub("pack$", "idx")))))
+      seen = seen + 1
+    end
+  end
+  assert(seen == 1)
+end
+
+--- A pack of the same objects whose index does not read is no reason to leave them out.
+local function test_a_large_add_beside_its_own_damaged_pack(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local names: mut {string} = {}
+  for i = 1, 40 do
+    names[i] = "f" .. tostring(i)
+    put(root, names[i]!, "text " .. tostring(i) .. "\n")
+  end
+  assert(assert(Git.open(root)):add(names))
+  local index = pack_files(root, "%.idx$")[1]!
+  assert(Fs.write(index, ""))
+  assert(Fs.remove(root .. "/.git/index"))
+  local repo = assert(Git.open(root))
+  assert(repo:add(names))
+  for i = 1, 40 do
+    assert(assert(repo:read(GitFixture.blob_oid("text " .. tostring(i) .. "\n"))).kind == "blob")
+  end
+end
+
+--- A repository opened before another one's large `add` sees the objects at once.
+local function test_the_pack_of_another_add_is_seen(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local before, too = assert(Git.open(root)), assert(Git.open(root))
+  local names: mut {string} = {}
+  for i = 1, 40 do
+    names[i] = "f" .. tostring(i)
+    put(root, names[i]!, "text " .. tostring(i) .. "\n")
+  end
+  local first, second = GitFixture.blob_oid("text 1\n"), GitFixture.blob_oid("text 2\n")
+  -- Lists the packs, of which there is none.
+  assert(not too:has(first) and before:rev(second:sub(1, 12)) == nil)
+  assert(assert(Git.open(root)):add(names))
+  assert(before:rev(second:sub(1, 12)) == second)
+  assert(too:has(first))
 end
 
 --- Status writes back the stat data of a file it found holds what the index records, as git status does, so the next
