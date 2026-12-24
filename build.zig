@@ -107,6 +107,7 @@ const core_sources = [_][]const u8{
     "cipher.c",
     "coverage.c",
     "compress.c",
+    "deflate.c",
     "crypto.c",
     "csv.c",
     "delta.c",

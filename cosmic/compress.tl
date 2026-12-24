@@ -140,9 +140,9 @@ local record Compress
 
   --- How [`Compress.encode`] and [`Compress.encoder`] compress.
   record EncodeOptions
-    --- How hard to compress, by the format's own scale: 0 to 10 for
-    --- "raw", "zlib" and "gzip" (default 6, miniz's); 1 to 19 for
-    --- "zstd" (default 3, the `zstd` command's). A level out of range
+    --- How hard to compress, by the format's own scale: 1 to 9 for
+    --- "raw", "zlib" and "gzip" (default 6, as the `gzip` command's);
+    --- 1 to 19 for "zstd" (default 3, the `zstd` command's). A level out of range
     --- raises.
     level?: integer
   end
@@ -173,7 +173,7 @@ end
 
 -- Each format's lowest and highest level.
 local levels <const>: {string: Range} = {
-  raw = { low = 0, high = 10 }, zlib = { low = 0, high = 10 }, gzip = { low = 0, high = 10 },
+  raw = { low = 1, high = 9 }, zlib = { low = 1, high = 9 }, gzip = { low = 1, high = 9 },
   zstd = { low = 1, high = 19 },
 }
 

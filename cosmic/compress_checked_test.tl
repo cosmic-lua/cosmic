@@ -1,56 +1,16 @@
 --- What the compress library does where the checked core's instruments
---- reach it: an encoder that fails ends its stream, and a refused allocation in the middle of a decode leaves its stream
+--- reach it: a refused allocation in the middle of a decode leaves its stream
 --- finished. Another core has neither instrument, so this module requires
 --- `checked`.
 
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
-local type Failure = require("cosmic.failure")
-local raw_compress = require("internal.cosmic.compress")
 local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true, requires = { "checked" } }
 
 local function gzip_decoder(): Compress.Stream return (assert(Compress.decoder("gzip"))) end
-
---- A deflate call miniz refuses fails the stream, in `update` and in
---- `finish`: a `finish` that answered with what it had would give out a
---- stream with no final block.
-local function test_a_deflate_call_that_miniz_refuses_fails_the_stream()
-  local formats: {Compress.EncodeFormat} = { "raw", "zlib", "gzip" }
-  for _, format in ipairs(formats) do
-    for _, call in ipairs({ "update", "finish" }) do
-      local enc = assert(Compress.encoder(format))
-      assert(enc:update("hello, cosmic!"))
-      testing.fail_at("tdefl_compress")
-      local out, trouble: string?, Failure?
-      if call == "update" then
-        out, trouble = enc:update("more")
-      else
-        out, trouble = enc:finish()
-      end
-      local at = format .. ":" .. call
-      assert(not testing.fail_at(), at .. ": the fault fired")
-      assert(out == nil and tostring(trouble):find("compress: the deflate encoder failed", 1, true) ~= nil,
-        at .. ": " .. tostring(trouble))
-      local again, why = pcall(function() local _, _ = enc:finish() end)
-      assert(not again and tostring(why):find("finished", 1, true) ~= nil, at .. ": " .. tostring(why))
-    end
-  end
-end
-
---- A flush miniz refuses fails the stream as well: what it gave out
---- would lack the end that a reader of the message waits for.
-local function test_a_flush_that_miniz_refuses_fails_the_stream()
-  local enc = assert(raw_compress.deflater("raw"))
-  assert(enc:update("hello, cosmic!"))
-  testing.fail_at("tdefl_compress")
-  local out, trouble = enc:flush()
-  assert(not testing.fail_at(), "the fault fired")
-  assert(out == nil and tostring(trouble):find("the deflate encoder failed", 1, true) ~= nil, tostring(trouble))
-  Test.raises(function() local _, _ = enc:flush() end, "finished")
-end
 
 local function test_a_raise_inside_update_leaves_the_stream_finished()
   local input = string.rep("the quick brown fox ", 5000)
