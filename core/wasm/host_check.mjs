@@ -296,6 +296,8 @@ async function parts() {
       const bytes = new PartedBytes({...index, url: 'none'}, blobs, text => said.push(Buffer.from(text)));
       const host = new Host({args: ['page', '--database', '/bin/page', ...words], env, files: {'/bin/page': bytes}, schemes: {echo}, out: (_, part) => said.push(part)});
       host.parents('/data/');
+      host.stdin.opened();
+      setTimeout(() => { host.stdin.push(Buffer.from('later')); host.stdin.end(); }, 300);
       const status = await host.run(bare);
       return [status, Buffer.concat(said).toString()];
     };
@@ -303,9 +305,12 @@ async function parts() {
     assert.deepEqual(await run({PWD: '/none'}), [7, output(1)]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['family']), [0, `exit 3, child read 300000 in /data
 by a child
+child read 5 in /data
+exit 3, a long output 300000 0
 stopped true
 child's lock false
 child's lock true
+unlinked false, a terminal false
 mode 100750 through held
 `]);
     const [status, said] = await run({}, 0);

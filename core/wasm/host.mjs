@@ -34,17 +34,17 @@ const refuse = errno => { throw new Refusal(errno); };
  *  program writes; whoever feeds it calls `opened`, `push`, `end` and `fail`. */
 class Stream {
   constructor(host) { Object.assign(this, {host, kind: 'stream', chunks: [], unread: 0, marks: 0, open: false, ended: false, failed: 0}); }
-  opened() { this.open = true; this.host.changed(); }
+  opened() { this.open = true; this.host.shared.changed(); }
   push(bytes) {
     if (this.ended || bytes.length === 0) return;
     this.chunks.push(bytes);
     this.unread += bytes.length;
     if (this.unread > UNREAD_MOST) { this.fail('more than 64 MB unread'); this.handler?.close(); }
-    this.host.changed();
+    this.host.shared.changed();
   }
-  end() { this.ended = true; this.host.changed(); }
+  end() { this.ended = true; this.host.shared.changed(); }
   /** Ends what is read once, as Ctrl-D does at a terminal; what comes after it is there to read. */
-  mark() { this.chunks.push(new Uint8Array()); this.marks++; this.host.changed(); }
+  mark() { this.chunks.push(new Uint8Array()); this.marks++; this.host.shared.changed(); }
   fail(message) {
     if (this.ended) return;
     this.failed = this.open ? E.CONNRESET : E.CONNREFUSED;
@@ -79,6 +79,13 @@ class Stream {
   close() { this.ended = true; this.chunks = []; this.unread = 0; this.handler?.close(); }
 }
 
+function joined(parts) {
+  const whole = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) { whole.set(part, at); at += part.length; }
+  return whole;
+}
+
 function webSocket(url, stream) {
   const mark = url.indexOf('#');
   const socket = new WebSocket(mark < 0 ? url : url.slice(0, mark), mark < 0 ? [] : url.slice(mark + 1).split(','));
@@ -91,8 +98,10 @@ function webSocket(url, stream) {
   return {write: bytes => socket.send(bytes), close: () => socket.close(), unsent: () => socket.bufferedAmount};
 }
 
-/** One end of a pipe between two programs. `users` counts the descriptors of each side; what is written to a pipe that
- *  none reads is refused, and what is read of one that none writes ends. */
+/** One end of a pipe between two programs, closed with its last descriptor (`holders`): what is written to a pipe that none
+ *  reads is refused, and what is read of one that none writes ends. A program that waits for room is told of none past
+ *  `PIPE_MOST`, but a write is taken past it: most programs write with no wait, and their reader runs only while they
+ *  wait. */
 class PipeEnd {
   constructor(shared, pipe, side) { Object.assign(this, {shared, pipe, side, kind: 'stream', open: true, failed: 0, holders: 0}); }
   get unread() { return this.pipe.unread; }
@@ -117,7 +126,7 @@ class PipeEnd {
   write(bytes) {
     if (this.side !== 'writer') refuse(E.BADF);
     if (this.ended) refuse(E.PIPE);
-    if (!this.writable()) refuse(E.AGAIN);
+    if (this.unread > UNREAD_MOST) refuse(E.AGAIN);
     if (bytes.length > 0) this.pipe.chunks.push(bytes);
     this.pipe.unread += bytes.length;
     this.shared.changed();
@@ -129,7 +138,7 @@ class PipeEnd {
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Map(), mounts: [], inodes: 1, pipe: null}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Map(), mounts: [], inodes: 1, pipe: null, lives: new Set()}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
   /** What `pid` names of `parent`'s children: one, a group for a number below -1, any for -1. */
   of(parent, pid) {
@@ -699,14 +708,14 @@ export class Host {
     if (open.node) open.node.users++;
     this.descriptors.set(fd, open);
   }
-  /** Closes `fd`, and what it names with its last descriptor. */
-  release(fd) {
+  /** Closes `fd`, and what it names with its last descriptor. With `keeps`, the process's locks of the file stay. */
+  release(fd, keeps = false) {
     const open = this.descriptors.get(fd) ?? refuse(E.BADF);
     this.descriptors.delete(fd);
     if (--open.holders === 0 && open.kind === 'stream') open.close();
     if (!open.node) return;
     // A process lets go of its locks of a file with any descriptor of it, and flock(2)'s goes with the last one.
-    this.unlock(open.node, lock => lock.owner === this.pid || (lock.owner === open && open.holders === 0));
+    this.unlock(open.node, lock => (!keeps && lock.owner === this.pid) || (lock.owner === open && open.holders === 0));
     open.node.users--;
     this.unused(open.node);
   }
@@ -755,6 +764,8 @@ export class Host {
       return (await this.live()).code;
     } finally {
       for (const {host} of [...this.shared.table.values()]) if (host !== this) host?.stop(9);
+      // Each closes what it has open before the page may close its files.
+      await Promise.all(this.shared.lives);
       for (const {store} of this.mounts) {
         try { store.commit?.(); } catch { throw new Error('the last bytes written to private files could not be kept: the storage refused them'); }
       }
@@ -781,8 +792,11 @@ export class Host {
     return end;
   }
   over({code, signal}) {
-    for (const fd of [...this.descriptors.keys()]) this.release(fd);
-    this.shared.ended(this.shared.table.get(this.pid), code, signal);
+    try {
+      for (const fd of [...this.descriptors.keys()]) this.release(fd);
+    } finally {
+      this.shared.ended(this.shared.table.get(this.pid), code, signal);
+    }
   }
   async instance(module) {
     const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: this.calls()});
@@ -855,7 +869,9 @@ export class Host {
     host.root = Math.max(2, ...given.keys()) + 1;
     host.hold(host.root, {kind: 'dir', path: '/'});
     this.shared.table.set(pid, {pid, group, parent: this.pid, bound, host, status: null});
-    host.live().catch(error => this.out(2, encoder.encode(`${args[0]}: ${error.stack ?? error}\n`)));
+    const life = host.live().catch(error => this.out(2, encoder.encode(`${args[0]}: ${error.stack ?? error}\n`)))
+      .finally(() => this.shared.lives.delete(life));
+    this.shared.lives.add(life);
     return pid;
   }
 
@@ -869,9 +885,9 @@ export class Host {
       const parts = [], file = says('');
       let asked = false;
       return Object.assign(file, {
-        write(bytes) { parts.push(...bytes); return bytes.length; },
+        write(bytes) { parts.push(bytes); return bytes.length; },
         read(into) {
-          if (!asked) { asked = true; file.chunk = encoder.encode(act(Uint8Array.from(parts))); }
+          if (!asked) { asked = true; file.chunk = encoder.encode(act(joined(parts))); }
           const part = file.chunk.subarray(0, into.length);
           into.set(part);
           file.chunk = file.chunk.subarray(part.length);
@@ -884,6 +900,8 @@ export class Host {
       case 'making': this.making = number(0); return says('');
       case 'chmod': {
         const open = this.descriptors.get(number(0)) ?? refuse(E.BADF), node = open.node ?? this.nodes.get(open.path);
+        // One opened for this alone is closed here: a chmod(2) lets go of no lock, as a close does.
+        if (words[2] === 'close') this.release(number(0), true);
         if (!node) return says('');
         node.mode = number(1);
         if (node.bytes) node.store.chmod?.(node.bytes, node.mode);
@@ -932,7 +950,8 @@ export class Host {
       }
       case 'lock': case 'flock': {
         const open = this.descriptors.get(number(0)) ?? refuse(E.BADF), start = number(2), length = number(3);
-        if (open.node) this.lock(open.node, name === 'lock' ? this.pid : open, words[1], start, length === 0 ? Infinity : start + length);
+        const node = open.node ?? this.nodes.get(open.path);
+        if (node) this.lock(node, name === 'lock' ? this.pid : open, words[1], start, length === 0 ? Infinity : start + length);
         return says('');
       }
       default: return refuse(E.NOENT);
@@ -986,6 +1005,15 @@ export class Host {
     if (from.kind !== 'dir') refuse(E.NOTDIR);
     // As WASI has it, a path is under its directory whether a slash begins it or not.
     return this.resolve(from.path, './' + this.text(at, length), follow);
+  }
+  /** The path of a name that is to be taken away or put in place, a link itself rather than what it leads to: with a slash
+   *  after it, it is a directory's. */
+  named(fd, at, length) {
+    const text = this.text(at, length), bare = text.replace(/\/+$/, ''), from = this.descriptors.get(fd) ?? refuse(E.BADF);
+    if (bare === text || bare === '') return this.path(fd, at, length);
+    const path = this.resolve(from.path, './' + bare, false), node = this.nodes.get(path);
+    if (node && node.kind !== 'dir') refuse(E.NOTDIR);
+    return path;
   }
   found(path) { return this.nodes.get(path) ?? refuse(E.NOENT); }
   /** Refuses a path whose directory is not there. */
@@ -1091,7 +1119,7 @@ export class Host {
         this.view.setUint8(at, KIND[open.kind]);
         this.view.setUint16(at + 2, open.kind === 'stream' ? 4 : open.flags ?? 0, true);
         // No seek or tell of a device, which is how wasi-libc knows a terminal.
-        u64(at + 8, open.kind === 'device' ? 0x1fffffdb : 0x1fffffff);
+        u64(at + 8, open.kind === 'device' && open.number ? 0x1fffffdb : 0x1fffffff);
         u64(at + 16, 0x1fffffff);
       },
       fd_fdstat_set_flags: (fd, flags) => { (this.descriptors.get(fd) ?? refuse(E.BADF)).flags = flags; },
@@ -1175,7 +1203,7 @@ export class Host {
         if ((how & 2) && node && node.kind !== 'dir') refuse(E.NOTDIR);
         node ??= this.make(path, 'file');
         this.making = undefined;
-        if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', path, flags}));
+        if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, flags}));
         if (node.kind === 'device') return u32(at, this.descriptor({kind: 'device', node, flags}));
         if (how & 8) node.bytes.resize(0);
         u32(at, this.descriptor({kind: 'file', node, at: 0, flags}));
@@ -1187,20 +1215,20 @@ export class Host {
         this.make(path, 'dir');
       },
       path_remove_directory: (fd, name, length) => {
-        const path = this.path(fd, name, length), node = this.found(path);
+        const path = this.named(fd, name, length), node = this.found(path);
         if (node.kind !== 'dir') refuse(E.NOTDIR);
         if (path === '/' || this.mounts.some(mount => mount.path === path)) refuse(E.INVAL);
         if (this.children(path).length > 0) refuse(E.NOTEMPTY);
         this.drop(path, node);
       },
       path_unlink_file: (fd, name, length) => {
-        const path = this.path(fd, name, length), node = this.found(path);
+        const path = this.named(fd, name, length), node = this.found(path);
         if (node.kind === 'dir') refuse(E.ISDIR);
         if (node.bytes instanceof PartedBytes) refuse(E.ROFS);
         this.drop(path, node);
       },
       path_rename: (fd, name, length, other, to, size) => {
-        const from = this.path(fd, name, length), into = this.path(other, to, size), node = this.found(from), old = this.nodes.get(into);
+        const from = this.named(fd, name, length), into = this.named(other, to, size), node = this.found(from), old = this.nodes.get(into);
         if (from === into) return;
         this.place(into);
         if (node.bytes instanceof PartedBytes || old?.bytes instanceof PartedBytes) refuse(E.ROFS);

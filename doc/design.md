@@ -216,7 +216,8 @@ That host has processes too. A program asks it for one by the files under
 `ENOSYS` and the module needs no import of its own. A child is another
 instance of the core in the same worker, on another cosmic database, and it
 shares its parent's files, pipes and locks. Only one runs at a time: a
-child runs while the others wait, so nothing stops one that computes. A
+child runs while the others wait, so nothing stops one that computes, and
+a wait in C, as SQLite's for a lock, lets no other run. A
 file has the mode it was given, as Linux keeps one for root, and nobody is
 held to it. A start with a sandbox, other credentials or a terminal is
 refused.

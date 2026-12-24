@@ -2014,6 +2014,15 @@ COSMIC_SYSCALL(flock, 3) {
   /* Asked without waiting, and again after each sleep, so the wait
    * can end at a deadline or a caught signal, which a blocking
    * flock could not. */
+#if defined(__wasi__)
+  /* In a page the holder runs only while this program gives the thread
+   * back, which a sleep here does not: no wait brings the lock. */
+  if (timeout < 0) {
+    if (flock(fd, operation | LOCK_NB) == 0) return cosmic_ok(L);
+    return cosmic_fail_effect(L, errno == EWOULDBLOCK ? EDEADLK : errno);
+  }
+  timeout = 0;
+#endif
   int64_t deadline = cosmic_deadline_ms(timeout);
   int64_t pause = 1;
   for (;;) {

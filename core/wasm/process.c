@@ -89,8 +89,12 @@ int fchmodat (int dir, const char *name, mode_t mode, int flags) {
   (void)flags;
   int fd = (openat)(dir, name, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return -1;
-  int result = fchmod(fd, mode), number = errno;
-  close(fd);
+  /* The host closes it too: a close here would let go of this process's
+   * locks of the file. */
+  char what[48];
+  snprintf(what, sizeof what, "chmod:%d:%u:close", fd, (unsigned)(mode & 07777));
+  int result = tell(what), number = errno;
+  if (result != 0) close(fd);
   errno = number;
   return result;
 }
