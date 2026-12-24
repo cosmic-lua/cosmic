@@ -110,47 +110,6 @@ local MAX_FILENAME <const> = 255
 
 local TRUNCATED <const> = "multipart: the body ended before the closing boundary"
 
---- The body of a part. What it asks of its parser (the generation it is on, its state and failure, the bytes of the part it
---- hands out, and failing it) it asks through the functions the parser gave it: the parser is no type of this record, whose
---- class stands above the parser's, which makes it.
-local class BodyReader is Stream.Reader
-  generation: integer
-  mut finished: boolean
-  parsed_generation: function(): integer
-  state: function(): string
-  failure: function(): Failure?
-  take: function(max: integer): (string) | (nil, Failure)
-  fail: function(why: Failure): nil, Failure
-
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if max_bytes ~= nil and max_bytes < 1 then
-      error("multipart: a part body reads at least one byte", 2)
-    end
-    if self.finished then return false end
-    if self.parsed_generation() ~= self.generation then
-      return nil, Failure.new("multipart: `next` went past the part")
-    end
-    local state = self.state()
-    local failed = self.failure()
-    if state == "failed" and failed ~= nil then return nil, failed end
-    if state == "done" then return nil, Failure.new("multipart: the parser was closed") end
-    local chunk, why = self.take(max_bytes or CHUNK)
-    if chunk == nil then
-      return self.fail(why)
-    end
-    if chunk == "" then
-      self.finished = true
-      return false
-    end
-    return chunk
-  end
-
-  function close(self): (true) | (nil, Failure)
-    self.finished = true
-    return true
-  end
-end
-
 local function fail(p: Parser, why: Failure): nil, Failure
   p.state = "failed"
   p.failure = why
@@ -448,6 +407,41 @@ local function drain(p: Parser): (true) | (nil, Failure)
   return true
 end
 
+--- The body of a part of `parser`, read while the parser is on it.
+local class BodyReader is Stream.Reader
+  generation: integer
+  mut finished: boolean
+  parser: Parser
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if max_bytes ~= nil and max_bytes < 1 then
+      error("multipart: a part body reads at least one byte", 2)
+    end
+    if self.finished then return false end
+    local parser = self.parser
+    if parser.generation ~= self.generation then
+      return nil, Failure.new("multipart: `next` went past the part")
+    end
+    local failed = parser.failure
+    if parser.state == "failed" and failed ~= nil then return nil, failed end
+    if parser.state == "done" then return nil, Failure.new("multipart: the parser was closed") end
+    local chunk, why = take(parser, max_bytes or CHUNK)
+    if chunk == nil then
+      return fail(parser, why)
+    end
+    if chunk == "" then
+      self.finished = true
+      return false
+    end
+    return chunk
+  end
+
+  function close(self): (true) | (nil, Failure)
+    self.finished = true
+    return true
+  end
+end
+
 --- What the parser is in: "start" (nothing read), "headers" (a delimiter is
 --- consumed up to its line end), "body" (inside a part), "delimited" (a
 --- part's end delimiter is at `at` of the buffer), "done" (after the
@@ -498,14 +492,7 @@ local class Parser is Multipart.Reader
     if self.count > self.max_parts then
       return fail(self, Failure.new("multipart: more than max_parts parts"))
     end
-    local body: BodyReader = {
-      generation = self.generation + 1, finished = false,
-      parsed_generation = function(): integer return self.generation end,
-      state = function(): string return self.state end,
-      failure = function(): Failure? return self.failure end,
-      take = function(max: integer): (string) | (nil, Failure) return take(self, max) end,
-      fail = function(reason: Failure): nil, Failure return fail(self, reason) end, skip = nil,
-    }
+    local body: BodyReader = { generation = self.generation + 1, finished = false, parser = self, skip = nil }
     local part, bad = read_part_headers(self, body)
     if part == nil then return fail(self, bad) end
     self.state = "body"

@@ -340,12 +340,14 @@ local function test_a_webp_that_makes_no_sense_is_refused()
   local outside = webp(vp8x(2, 17, 9) .. anmf(2, 0, 17, 9, lossless))
   assert(refusal(outside) == "image: corrupt WebP (a frame outside of its canvas)", refusal(outside))
   local other = "image: corrupt WebP (a frame of another size than its header names)"
-  assert(refusal(webp(vp8x(0, 18, 9) .. lossless)) == other)
+  for _, width in ipairs({ 16, 18 }) do
+    assert(refusal(webp(vp8x(0, width, 9) .. lossless)) == other)
+  end
   assert(refusal(webp(vp8x(2, 17, 9) .. anmf(0, 0, 16, 9, lossless))) == other)
   local empty = webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, "") .. anmf(0, 0, 17, 9, lossless))
-  assert(refusal(empty) == "image: corrupt WebP (its first frame holds no image)")
+  assert(refusal(empty) == "image: corrupt WebP (a frame that holds no image)")
   -- Nor does a frame take the image or the alpha that stands beside it.
-  assert(refusal(webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, "") .. lossless)) == "image: corrupt WebP (its first frame holds no image)")
+  assert(refusal(webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, "") .. lossless)) == "image: corrupt WebP (a frame that holds no image)")
   local over = webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, lossless:sub(1, 8)) .. lossless:sub(9))
   assert(refusal(over) == "image: truncated WebP")
   local alpha = image_fixture.riff("ALPH", "\0" .. string.rep("\7", 153))
@@ -369,6 +371,201 @@ local function test_a_webp_that_makes_no_sense_is_refused()
     for n = 30, #whole - 2 do
       assert(refusal(whole:sub(1, n)) == "image: truncated WebP", ("%d bytes: %s"):format(n, refusal(whole:sub(1, n))))
     end
+  end
+end
+
+--- What [`Image.frames`] gives, all of it.
+local record Shown
+  --- The canvas after each frame, and how long each is shown.
+  rgba: {string}
+  times: {integer}
+  --- Why there is no more, or "" at the end.
+  why: string
+end
+
+local function frames_of(bytes: string): Shown
+  local frames <close> = assert(Image.frames(bytes))
+  local shown: mut {string} = {}
+  local times: mut {integer} = {}
+  while true do
+    local frame, why = frames:next()
+    if frame == nil then
+      local again, same = frames:next()
+      assert(again == nil and tostring(same) == tostring(why))
+      return { rgba = shown, times = times, why = tostring(why) }
+    end
+    if frame == false then
+      assert(frames:next() == false)
+      return { rgba = shown, times = times, why = "" }
+    end
+    assert(frame.image.width == frames.width and frame.image.height == frames.height)
+    shown[#shown + 1] = frame.image.rgba
+    times[#times + 1] = frame.duration_ns
+  end
+end
+
+--- Holds `bytes` to the frames `want`, each of `ms` milliseconds.
+local function assert_frames(bytes: string, want: {string}, ms: integer)
+  local shown = frames_of(bytes)
+  assert(shown.why == "", shown.why)
+  assert(#shown.rgba == #want, ("%d frames"):format(#shown.rgba))
+  for i, rgba in ipairs(want) do
+    assert(shown.rgba[i] == rgba, ("frame %d: %s"):format(i, Codec.hex(assert(shown.rgba[i]))))
+    assert(shown.times[i] == ms * 1000000, tostring(shown.times[i]))
+  end
+end
+
+local CLEAR <const> = "\0\0\0\0"
+
+local function test_a_gifs_frames_are_drawn_one_over_the_other()
+  local function row(colours: {integer}): string
+    local out: mut {string} = {}
+    for _, n in ipairs(colours) do
+      out[#out + 1] = if n < 0 then CLEAR else gif_colour(n) end
+    end
+    return table.concat(out)
+  end
+  local bytes = gif_header(3, 1) .. gif_frame(0, 0, 3, 1, "\1\2\3") ..
+    -- Kept; its clear pixel shows what is under it.
+    gif_frame(0, 0, 2, 1, "\9\4", 9, false, 1) ..
+    -- Taken off for what was there before it, twice over.
+    gif_frame(1, 0, 2, 1, "\5\6", nil, false, 3) .. gif_frame(0, 0, 1, 1, "\7", nil, false, 3) ..
+    -- Cleared, and only its own place.
+    gif_frame(2, 0, 1, 1, "\8", nil, false, 2) .. gif_frame(0, 0, 1, 1, "\10")
+  local want: {string} = {
+    row({ 1, 2, 3 }), row({ 1, 4, 3 }), row({ 1, 5, 6 }), row({ 7, 4, 3 }), row({ 1, 4, 8 }), row({ 10, 4, -1 }),
+  }
+  assert_frames(bytes .. ";", want, 100)
+  -- A place that is cleared or taken off is within rows and columns.
+  local square = gif_header(4, 4) .. gif_frame(0, 0, 4, 4, string.rep("\1", 16)) ..
+    gif_frame(1, 2, 2, 1, "\2\3", nil, false, 2) .. gif_frame(3, 3, 1, 1, "\4", nil, false, 3) .. gif_frame(0, 1, 1, 1, "\5")
+  local ones, cleared = row({ 1, 1, 1, 1 }), row({ 1, -1, -1, 1 })
+  assert_frames(square .. ";", {
+    ones .. ones .. ones .. ones, ones .. ones .. row({ 1, 2, 3, 1 }) .. ones,
+    ones .. ones .. cleared .. row({ 1, 1, 1, 4 }), ones .. row({ 5, 1, 1, 1 }) .. cleared .. ones,
+  }, 100)
+  -- With no end, the frames that are whole are given first.
+  local shown = frames_of(bytes)
+  assert(#shown.rgba == 6 and shown.why == "image: truncated GIF", shown.why)
+  shown = frames_of(gif_header(3, 1) .. ";")
+  assert(#shown.rgba == 0 and shown.why == "image: corrupt GIF (end of data)", shown.why)
+end
+
+--- A frame of [`animated_png`].
+local record Drawn
+  left: integer
+  --- What is done after it: 0 it is kept, 1 cleared, 2 taken off.
+  disposal: integer
+  --- 0 where it takes the place of what is there, 1 where it is blended.
+  blend: integer
+  rgba: string
+end
+
+--- An animated PNG, 2 by 1, of `frames` after its still image `row`, which
+--- is the first of them where it has a `still` control.
+local function animated_png(row: string, still: boolean, frames: {Drawn}): string
+  local parts: mut {string} = {
+    PNG_MAGIC, chunk("IHDR", string.pack(">I4I4BBBBB", 2, 1, 8, 6, 0, 0, 0)), chunk("acTL", string.pack(">I4I4", 5, 0)),
+  }
+  local sequence = 0
+  local function control(left: integer, width: integer, disposal: integer, blend: integer)
+    local made = chunk("fcTL", string.pack(">I4I4I4I4I4I2I2BB", sequence, width, 1, left, 0, 1, 4, disposal, blend))
+    parts[#parts + 1] = made
+    sequence = sequence + 1
+  end
+  if still then control(0, 2, 0, 0) end
+  local data = chunk("IDAT", assert(Compress.encode("zlib", "\0" .. row)))
+  parts[#parts + 1] = data
+  for _, frame in ipairs(frames) do
+    control(frame.left, #frame.rgba // 4, frame.disposal, frame.blend)
+    local more = chunk("fdAT", string.pack(">I4", sequence) .. assert(Compress.encode("zlib", "\0" .. frame.rgba)))
+    parts[#parts + 1] = more
+    sequence = sequence + 1
+  end
+  return table.concat(parts) .. chunk("IEND", "")
+end
+
+local function test_a_pngs_frames_are_drawn_one_over_the_other()
+  local red, half, blue = "\255\0\0\255", "\0\0\255\128", "\0\0\255\255"
+  local bytes = animated_png(red .. red, true, {
+    { left = 0, disposal = 2, blend = 1, rgba = half },
+    { left = 0, disposal = 1, blend = 0, rgba = half },
+    { left = 1, disposal = 0, blend = 0, rgba = blue },
+    { left = 0, disposal = 0, blend = 1, rgba = CLEAR .. CLEAR },
+  })
+  local shown = frames_of(bytes)
+  local mixed = assert(shown.rgba[2]):sub(1, 4)
+  assert(mixed == "\127\0\128\255", Codec.hex(mixed))
+  assert_frames(bytes, { red .. red, mixed .. red, half .. red, CLEAR .. blue, CLEAR .. blue }, 250)
+  -- A still image without a control is no frame.
+  assert_frames(animated_png(red .. red, false, { { left = 1, disposal = 0, blend = 1, rgba = half } }), { CLEAR .. half }, 250)
+end
+
+local function test_a_webps_frames_are_drawn_one_over_the_other()
+  local lossless, clear = WEBP_LOSSLESS:sub(13), WEBP_LOSSLESS_ALPHA:sub(31)
+  local under, over = decoded(WEBP_LOSSLESS).rgba, decoded(WEBP_LOSSLESS_ALPHA).rgba
+  local head = vp8x(0x12, 17, 9) .. image_fixture.riff("ANIM", "\9\9\9\9\0\0")
+  -- The two are one gradient, so the clear one over the whole one changes
+  -- no pixel by more than the rounding, and in its place it shows itself.
+  local bytes = webp(head .. anmf(0, 0, 17, 9, lossless) .. anmf(0, 0, 17, 9, clear, 1) ..
+      anmf(0, 0, 17, 9, clear, 2) .. image_fixture.riff("what", "\1\2\3") .. anmf(0, 0, 17, 9, lossless, 2))
+  local shown = frames_of(bytes)
+  assert(#shown.rgba == 4 and shown.why == "" and shown.times[4] == 100000000, shown.why)
+  assert(shown.rgba[1] == under and shown.rgba[3] == over and shown.rgba[4] == under)
+  assert_gradient({ width = 17, height = 9, rgba = assert(shown.rgba[2]) }, 1, false)
+  -- Cleared before the next, whose clear pixels then show nothing.
+  shown = frames_of(webp(head .. anmf(0, 0, 17, 9, lossless, 1) .. anmf(0, 0, 17, 9, clear)))
+  assert_gradient({ width = 17, height = 9, rgba = assert(shown.rgba[2]) }, 255, true)
+  -- A frame lies at its place on the canvas.
+  shown = frames_of(webp(vp8x(2, 19, 9) .. anmf(2, 0, 17, 9, lossless)))
+  assert(assert(shown.rgba[1]):sub(1, 76) == CLEAR .. CLEAR .. under:sub(1, 68))
+  -- And only its place is cleared, in rows and columns.
+  shown = frames_of(webp(vp8x(2, 21, 13) .. anmf(2, 4, 17, 9, lossless, 1) .. anmf(4, 0, 17, 9, lossless, 2)))
+  local want: mut {string} = {}
+  for y = 0, 12 do
+    local on = y < 9
+    want[#want + 1] = if on then string.rep(CLEAR, 4) .. under:sub(y * 68 + 1, y * 68 + 68) else string.rep(CLEAR, 21) end
+  end
+  assert(shown.rgba[2] == table.concat(want))
+  -- What follows the end that the header names is no part of the image.
+  shown = frames_of(bytes .. "ANMF\255\255\255\255")
+  assert(#shown.rgba == 4 and shown.why == "", shown.why)
+  -- Cut in the last frame, and between two.
+  local last = 24 + #lossless
+  for _, cut in ipairs({ 2, last - 8, last - 1, last }) do
+    shown = frames_of(bytes:sub(1, #bytes - cut))
+    assert(#shown.rgba == 3 and shown.why == "image: truncated WebP", ("%d: %s"):format(cut, shown.why))
+  end
+  shown = frames_of(webp(head .. anmf(0, 0, 17, 9, lossless) .. anmf(2, 0, 17, 9, lossless)))
+  assert(#shown.rgba == 1 and shown.why == "image: corrupt WebP (a frame outside of its canvas)", shown.why)
+end
+
+local function test_a_still_image_is_one_frame()
+  local made = png({ width = 2, height = 1, depth = 8, colour = 0, rows = "\0\7\200" })
+  for _, bytes in ipairs({ made, BASELINE, WEBP_LOSSY, WEBP_LOSSY_ALPHA, WEBP_LOSSLESS_ALPHA }) do
+    assert_frames(bytes, { decoded(bytes).rgba }, 0)
+  end
+end
+
+local function test_frames_are_refused_as_an_image_is()
+  local flat = WEBP_LOSSY:sub(1, 28) .. "\0\0" .. WEBP_LOSSY:sub(31)
+  for _, case in ipairs({ "", "<svg/>", "GIF89a", WEBP_LOSSY:sub(1, 20), flat, gif_header(0, 2) .. ";" }) do
+    local frames, why = Image.frames(case)
+    assert(frames == nil and tostring(why) == refusal(case), tostring(why))
+  end
+  for _, bytes in ipairs({ BASELINE, WEBP_LOSSY }) do
+    local frames, why = Image.frames(bytes, { max_pixels = 152 })
+    assert(frames == nil and tostring(why) == "image: 17 x 9 is over the limit of 152 pixels", tostring(why))
+  end
+  assert(Test.raises(function() local _, _ = Image.frames(BASELINE, { max_pixels = 0 }) end))
+end
+
+local function test_closed_frames_give_no_more()
+  for _, bytes in ipairs({ BASELINE, WEBP_LOSSY }) do
+    local frames = assert(Image.frames(bytes))
+    frames:__close()
+    local frame, why = frames:next()
+    assert(frame == nil and tostring(why) == "image: the frames are closed")
   end
 end
 

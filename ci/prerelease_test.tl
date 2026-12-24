@@ -284,10 +284,11 @@ local lane_systems <const>: {string:string} = { ["alpine-x86_64"] = "linux-x86_6
   ["linux-x86_64"] = "linux-x86_64", ["macos-aarch64"] = "macos-arm64" }
 
 --- The bytes standing in for the host program of `system` packed from `released`: its head marked with the system,
---- and a host trailer over its database. Stage reads them as data alone.
+--- and its database, digest and host trailer. Stage reads them as data alone.
 local function host_bytes(system: string, released: string): string
   local mark = "host program of " .. system
-  return mark .. released:sub(#mark + 1, -49) .. "CosmicH1" .. released:sub(-40)
+  local body = mark .. released:sub(#mark + 1, -81)
+  return body .. Hash.sha256(body) .. "CosmicH1" .. released:sub(-40)
 end
 
 --- The tool the lanes agree on, of the products under `p`: linux-x86_64's without its checkout row.
