@@ -382,16 +382,24 @@ local function shown_examples(root: string, db: Build, library: string?): {strin
   local paths = build_paths.resolve(root)
   local memo, _ = Sqlite.open(paths.translate_check, { writable = true })
   local kept: example_checks.Kept? = nil
+  local held: Sqlite.Handle? = nil
   if memo ~= nil and library ~= nil then
     local salt, _ = example_checks.salt(db, library)
     local core, _ = tree_checked.core_digest()
     local prepared, _ = check_memo.prepare(memo, "example")
     if salt ~= nil and core ~= nil and prepared then
-      kept = { memo = memo, salt = Hash.hex_sha256(salt .. "\0" .. core) }
+      held = memo
+      kept = example_checks.kept_in(memo, Hash.hex_sha256(salt .. "\0" .. core))
     end
   end
+  if kept ~= nil then
+    local _ = example_checks.fan(function(): Build?
+      local projection, _ = Sqlite.open(paths.projection, { schema = build_schema.Build })
+      return projection
+    end, root, nil, kept)
+  end
   local lines = example_checks.run(db, root, nil, kept)
-  if kept ~= nil then check_memo.finish(kept.memo, "example") end
+  if held ~= nil then check_memo.finish(held, "example") end
   if memo ~= nil then
     local _, _ = memo:close()
   end
