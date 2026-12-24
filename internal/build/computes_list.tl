@@ -19,6 +19,7 @@ end
 
 local raw <const>: {string: boolean} = {
   ["internal.cosmic.bigint"] = true,
+  ["internal.cosmic.chunks"] = true,
   ["internal.cosmic.compress"] = true,
   ["internal.cosmic.csv"] = true,
   ["internal.cosmic.errnos"] = true,
