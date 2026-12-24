@@ -67,7 +67,8 @@ const on = {
   async up() {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
-    const suffix = (s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.');
+    // One label alone would be a whole part of the public's names, such as com.
+    const suffix = (s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.').replace(/^[^.]*$/, '');
     if (suffix !== kernel.suffix) { kernel.suffix = suffix; tab.secret('suffix', suffix).catch(() => {}); }
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
@@ -105,8 +106,9 @@ async function join(control, key, name, auth_key) {
 const tab = {
   hello: () => cosmic('hello'), status: () => cosmic('status'),
   async up({exit, ...how}) {
+    if (exit === '') { await cosmic('exit', {name: ''}); refresh('machines'); }
     const me = await this.join(how);
-    if (exit === undefined) return me;
+    if (!exit) return me;
     await cosmic('exit', {name: exit}); refresh('machines');
     return cosmic('status');
   },
@@ -130,7 +132,13 @@ const tab = {
     }
     return done;
   },
-  down: () => cosmic('down'), logout: () => cosmic('leave').then(() => on.down({why: ''})),
+  down: () => cosmic('down'), async logout() {
+    await cosmic('leave'); on.down({why: ''});
+    // The next tailnet may be another's: it hears nothing of the sites of this one, and has its own names.
+    later.length = 0; kernel.suffix = ''; await cosmic('secret', {name: 'suffix', value: ''});
+    for (const w of [...windows.values()]) if (w.key.startsWith('site ') && !w.past?.at(-1)?.url.startsWith('tab:')) w.node.querySelector('.close').click();
+    await keepShape();
+  },
   ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
   locked: () => !!keep.lock,
   lock: () => change(async () => {
@@ -343,33 +351,45 @@ async function desktop(key) {
   // After the command line has loaded, so that nothing is loaded twice.
   loading().then(kept).catch(error => note(error.message));
 }
+/** Whether a link's question waits for its answer, or for the tailnet. */
+let asking = false;
 /** Asks whether to join the tailnet that a link brought a key for: whoever made the link may be anyone. */
 async function invite() {
+  // Whoever opened this page may change its address: the question on the screen stays the one that is answered.
+  if (asking) { try { invitation(); } catch { /* It is dropped all the same. */ } return note('A second link was not used: one is being answered.'); }
   const was = await cosmic('hello'), w = show('invitation', 'Join a tailnet?', 520, 360);
   const say = (...words) => { w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))); };
   let link;
   try { link = invitation(); } catch (error) { return say(`The link that opened this page cannot be used: ${error.message}.`); }
   if (!link) return;
-  if (was.control || joining) return say(`This tab is a machine of ${new URL(was.control || TAILSCALE).host} already. The link that opened this page was not used.`, 'To use it, type `cosmic tailscale logout`, then open the link again.');
+  if (joining && !was.control) return say('This tab is joining a tailnet already. The link that opened this page was not used.');
+  if (was.control) return say(`This tab is a machine of ${new URL(was.control).host} already. The link that opened this page was not used.`, 'To use it, type `cosmic tailscale logout`, then open the link again.');
   const host = new URL(link.server ?? TAILSCALE).host;
   say(`The link that opened this page wants to add this tab to the tailnet, a private network, that ${host} controls.`,
     ...(link.server && link.server !== TAILSCALE ? [] : ['That is Tailscale itself. The link does not say whose tailnet it is.']),
     'Its owner and its machines will see this tab as a machine named "cosmic", and the names you open there lead where its owner says. They do not see your files unless you serve them.',
     'Join only if you know who gave you the link.');
-  const no = el('button', 'Do not join', {className: 'main', onclick: () => { link = null; w.node.querySelector('.close').click(); }});
-  // Not at once: a click that was on its way when the page opened is no answer.
+  const no = el('button', 'Do not join', {className: 'main', onclick: () => { w.node.querySelector('.close').click(); }});
+  // Not at once: a click that was on its way when the page came to the front is no answer.
   const yes = el('button', `Join ${host}`, {disabled: true}), tools = el('div', null, {className: 'answers'});
-  setTimeout(() => { yes.disabled = false; }, 1000);
+  const over = new AbortController(), {signal} = over;
+  let timer;
+  const settle = () => { clearTimeout(timer); yes.disabled = true; if (!document.hidden && document.hasFocus()) timer = setTimeout(() => { yes.disabled = false; }, 1000); };
+  addEventListener('focus', settle, {signal}); addEventListener('blur', settle, {signal}); document.addEventListener('visibilitychange', settle, {signal});
+  asking = true; settle();
   yes.onclick = async () => {
     const {key, server = TAILSCALE, control} = link; link = null;
     const clean = error => String(error.message).replaceAll(key, 'the key');
-    say(`Joining ${host}…`);
+    over.abort(); clearTimeout(timer);
+    say(`Joining ${host}… To close this window gives it up.`);
+    w.gone = () => { asking = false; tab.down().catch(() => {}); };
     try {
       const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, login: url => { say(`${host} wants more than the key: sign in and approve this tab.`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
-      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); open('machines');
+      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); if (windows.get('invitation') === w) open('machines');
     } catch (error) { say(`The tab did not join: ${clean(error)}`); }
+    asking = false; w.gone = undefined;
   };
-  w.gone = () => { link = null; };
+  w.gone = () => { link = null; asking = false; over.abort(); clearTimeout(timer); };
   tools.append(no, yes); w.body.append(tools); no.focus();
 }
 $('over').onclick = () => {
@@ -518,9 +538,10 @@ function machines() {
     try {
       const s = await cosmic('status');
       const rows = s.peers.map(p => [p.dns.split('.')[0] || p.name, `${p.address}  ${p.os}  ${p.user}`, !p.online,
-        ...(p.exit === 'used' ? [['Stop as exit', () => leaveBy('')]] : p.exit === 'offered' && p.online ? [['Use as exit', () => leaveBy(p.dns.replace(/\.$/, '') || p.name)]] : []),
+        ...(p.exit === 'used' ? [['Stop as exit', () => leaveBy()]] : p.exit === 'offered' && p.online ? [['Use as exit', () => leaveBy(p)]] : []),
         ...(p.online ? [['Open', () => browse((p.dns || p.name).replace(/\.$/, ''))]] : [])]);
       const services = s.services.map(one => [one.name, 'a site of the tailnet', false, ['Open', () => browse(`https://${one.dns}/`)]]);
+      if (s.exit && !s.peers.some(p => p.exit === 'used')) rows.unshift([s.exit, `the exit node, which carries nothing: ${s.exit_why}`, true, ['Stop as exit', () => leaveBy()]]);
       table(w.body, [...services, ...rows], 'No other machine is visible to this tab.');
     } catch {
       w.body.replaceChildren(el('p', 'This tab can be a machine on your Tailscale network: it then opens the sites of your other machines, and they can open the files here.', {className: 'empty'}),
@@ -530,8 +551,15 @@ function machines() {
   w.draw();
   const timer = setInterval(w.draw, 5000); w.gone = () => clearInterval(timer);
 }
-/** Has the machine `name` carry what goes to the internet, or none. */
-function leaveBy(name) { type(`cosmic tailscale up --exit-node=${name}`); }
+/** Has a machine carry what goes to the internet, or none. */
+function leaveBy(machine) {
+  type(`cosmic tailscale up --exit-node=${machine ? exitWord(machine) : ''}`);
+}
+/** What a machine is called in a line that a shell reads: the control server wrote its name, which may be no name at all. */
+function exitWord({dns, address}) {
+  const name = dns.replace(/\.$/, '');
+  return /^[a-z\d-]+(\.[a-z\d-]+)*$/i.test(name) ? name : address.replace(/[^\da-f.:]/gi, '');
+}
 function files() {
   const w = show('files', 'Files', 420, 300);
   w.draw = async () => {
@@ -680,8 +708,9 @@ async function read(url, {method, headers, body, from, page, at} = {}) {
 async function typed(text, init) {
   if (/^(\w+:\/\/|tab:)/.test(text)) return read(text, init);
   const {services, exit} = await cosmic('status'), host = text.trim().split(/[/:?#]/, 1)[0].toLowerCase();
-  // A public site, which an exit node carries, is https as well.
-  const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) || (exit && host.includes('.') && !(await cosmic('lookup', {host})).address) ? 'https://' : 'http://';
+  // A public site, which an exit node carries: https, and never less because that machine did not reach it.
+  if (exit && host.includes('.') && !(await cosmic('lookup', {host})).address) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
+  const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
   try { return await read(first + text.trim(), init); } catch (error) {
     // Nothing listens there. What else fails, such as a certificate, is not a reason to go on without TLS.
     if (!/cannot dial/.test(error.message)) throw error;
@@ -793,8 +822,8 @@ function browse(url, from) {
 }
 
 async function land() {
-  sky($('sky'));
-  if (!await hold()) return splash('Open in another tab', ELSEWHERE, 'Load again', () => location.reload());
+  // Tried again, not loaded again: a link's key, which is held in this page alone, would be lost.
+  if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', begin);
   // What a change of the lock, or an erasing, left when it was cut off.
   const [store] = await stores();
   keep.pool = store?.whole ? store.name : 'tab-os'; keep.lock = JSON.parse(store?.whole && store.lock || 'null');
@@ -811,7 +840,8 @@ async function land() {
   }
   await desktop();
 }
-land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), true));
+function begin() { land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), true)); }
+sky($('sky')); begin();
 
 dropping({
   ready: () => Boolean(hints) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
@@ -820,4 +850,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {cosmic, browse, open, kernel, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {exit_word: exitWord, cosmic, browse, open, kernel, front: () => shellWindow().terminal};

@@ -13,6 +13,9 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await p.screenshot({path:'/tmp/w/d/ask.png'});await press(no);await p.waitForTimeout(2500);
  const nowhere=async()=>p.evaluate(async key=>{const s=JSON.stringify([location.href,document.documentElement.outerHTML,{...localStorage},history.state,(await tab.cosmic('secret',{name:'desk'})).value]);return !s.includes(key)},AUTH);
  assert(await nowhere());assert.match(await t.who(),/^ \|/);
+ // One question at a time, and none answered by a click that was on its way.
+ await p.evaluate(k=>{location.hash='auth-key='+k},AUTH);await join.waitFor();await p.evaluate(h=>{location.hash=h},`#auth-key=${AUTH}&login-server=https://evil.example`);await p.waitForTimeout(1300);
+ assert(!(await said()).includes('evil'));assert.equal(p.url(),base);assert(!await join.isDisabled());await p.evaluate(()=>dispatchEvent(new Event('focus')));assert(await join.isDisabled());await press(no);
  // What is no such link.
  for(const [hash,why] of [['#auth-key=a b','its key is no key'],[`#auth-key=${AUTH}&login-server=http://evil.example`,'no https address'],[`#auth-key=${AUTH}&login-server=https://a.example/x`,'no https address'],[`#x&auth-key=${AUTH}&control-key=1`,'is no key']]){
   await p.evaluate(h=>{location.hash=h},hash);await p.waitForTimeout(300);assert((await said()).includes(why),hash+': '+await said());assert.equal(p.url(),base);await shut();await p.waitForTimeout(100);}
@@ -40,7 +43,12 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await p.evaluate(()=>{tab.browse('example.com/three')});const frame=()=>p.frames().filter(f=>f.parentFrame()).at(-1);
  await p.waitForTimeout(2500);await p.screenshot({path:'/tmp/w/d/site.png'});assert.match(await frame().evaluate(()=>document.body.innerText),/public page of example\.com\/three script ran/);await p.screenshot({path:'/tmp/w/d/site.png'});
  await frame().evaluate(()=>document.getElementById('a').click());await p.waitForTimeout(2500);await p.screenshot({path:'/tmp/w/d/site.png'});assert.match(await frame().evaluate(()=>document.body.innerText),/other\.example\.com\/two/);assert.equal(t.ctx.pages().length,1);
- // Kept over a reload, and ended.
- await p.reload();await t.idle();await p.waitForFunction(()=>who.classList.contains('up'),null,{timeout:40000});assert.match(await t.run('cosmic fetch '+site),/the public page of example\.com\/one/);
+ // A name that a shell would read more in is not typed.
+ for(const [dns,want] of [['gopeer.x;echo INJECTED','100.64.0.1'],['gopeer.tailnet.test.','gopeer.tailnet.test']])assert.equal(await p.evaluate(([dns,address])=>tab.exit_word({dns,address}),[dns,'100.64.0.1']),want);
+ // Kept over a reload, with no other way meanwhile, and ended.
+ await p.reload();await t.idle();for(let i=0;i<5;i++)assert.equal(await p.evaluate(()=>tab.kernel.route('example.com')),'node');await p.waitForFunction(()=>who.classList.contains('up'),null,{timeout:40000});assert.match(await t.run('cosmic fetch '+site),/the public page of example\.com\/one/);
  await t.run('cosmic tailscale up --exit-node=');assert.match(await t.run('cosmic fetch '+site),/did not reach it/);
+ // What was open on this tailnet is not asked of the next.
+ await p.evaluate(()=>{tab.browse('http://gopeer/secret-path')});await p.waitForTimeout(1500);await t.run('cosmic tailscale logout');
+ assert.equal(await p.evaluate(async()=>[document.querySelectorAll('.window iframe').length,tab.kernel.suffix,(await tab.cosmic('secret',{name:'suffix'})).value,(await tab.cosmic('secret',{name:'desk'})).value.includes('gopeer/secret')].join()),'0,,,false');
  await t.ctx.close();console.log('all well')})().catch(e=>{console.log(e);process.exit(1)});

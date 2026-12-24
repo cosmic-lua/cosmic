@@ -111,7 +111,10 @@ local class Desk
   function online(self): (Tailnet.Node) | (nil, Failure)
     local node = self.node
     if node == nil or not self.up then
-      return nil, Failure.new("this tab is not on a tailnet yet")
+      local out = self:way_out()
+      if out == "" then return nil, Failure.new("this tab is not on a tailnet yet") end
+      return nil, Failure.new("this tab is not on its tailnet yet, whose exit node " .. out ..
+          " carries every site: `cosmic tailscale up --exit-node=` ends that")
     end
     return node
   end
@@ -130,7 +133,8 @@ local class Desk
       public = read
     end
     local auth = ask["auth_key"]
-    local exit = words((self.keys:read("tab.exit")))
+    -- By its address, which stays with the machine: another may take its name.
+    local exit = words((self.keys:read("tab.exit_at")))
     local node = Tailnet.new{ hostname = name, state = self.keys, control_url = control, control_key = public,
       auth_key = if auth is string then auth else "" end, derp_http = control:find("^http://") ~= nil,
       exit_node = if exit ~= "" then exit else nil end,
@@ -163,14 +167,31 @@ local class Desk
   end
 
   --- Has the machine `name` carry what goes to the internet, now and at the next join; "" for none.
+  --- To have none takes no tailnet, which may not come back.
   function exit(self, name: string): (Ask) | (nil, Failure)
     local node, why = self:online()
-    if node == nil then return nil, why end
-    local ok, why2 = node:use_exit_node(if name ~= "" then name else nil end)
-    if ok == nil then return nil, why2 end
-    local kept, why3 = self.keys:write("tab.exit", name)
-    if kept == nil then return nil, why3 end
+    local address = ""
+    if node ~= nil then
+      local ok, why2 = node:use_exit_node(if name ~= "" then name else nil end)
+      if ok == nil then return nil, why2 end
+      address = if name ~= "" then node:lookup(name) or name else "" end
+    elseif name ~= "" then
+      return nil, why
+    elseif self.node ~= nil then
+      local _, _ = self.node!:use_exit_node(nil)
+    end
+    for key, value in pairs({ ["tab.exit"] = name, ["tab.exit_at"] = address }) do
+      local kept, why3 = self.keys:write(key, value)
+      if kept == nil then return nil, why3 end
+    end
     return {}
+  end
+
+  --- The machine that carries what the tailnet does not have, "" for none: also while it is away, or this tab is not on
+  --- its tailnet yet, so that nothing goes another way meanwhile.
+  function way_out(self): string
+    if words((self.keys:read("tab.down"))) ~= "" then return "" end
+    return words((self.keys:read("tab.exit")))
   end
 
   --- Tells the page once a node whose key had expired is approved again.
@@ -496,9 +517,10 @@ local class Desk
     elseif what == "lookup" then
       -- A numeric address is of the tailnet where a machine there has it.
       local host, node = ask["host"], self.node
-      if not (host is string) or node == nil or not self.up then return { address = "" } end
-      -- Whether an exit node takes what the tailnet does not have, also while that machine is away.
-      local out = words((self.keys:read("tab.exit"))) ~= ""
+      local out = self:way_out() ~= ""
+      if not (host is string) or node == nil or not self.up then
+        return { address = "", out = out }
+      end
       local address = node:lookup(host) or ""
       if address == host then
         local who = node:whois(host)

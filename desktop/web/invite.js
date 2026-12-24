@@ -1,7 +1,8 @@
 // A link that brings a key to join a tailnet with:
 //   https://use.cosmic.as/#auth-key=KEY&login-server=https://headscale.example.com&control-key=mkey:…
-// What follows the # is sent to no server. It leaves the address bar before anything else of the page runs, is held here
-// alone, and is given once. The browser's own history may still hold it: a key for a link lives short and serves once.
+// What follows the # is sent to no server. It leaves the address bar before anything else of the page runs, and is given
+// once. The browser itself may still hold it, in its history and in what it tells this page of its own loading: a key for
+// a link lives short and serves once.
 let held = null;
 function take() {
   if (!/[#&]auth-key=/.test(location.hash)) return;

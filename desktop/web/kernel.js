@@ -139,9 +139,10 @@ export class Kernel {
   /** Which way leads to `host`, a plain one: 'node', the tailnet and what its exit node carries, or 'browser', a public
    *  site. An `agent` has the browser's way alone, exit node or not; so has openrouter.ai, whose key the page puts in. */
   async route(host, agent = false) {
+    if (host === 'openrouter.ai') return 'browser';
     if (this.own(host)) return 'node';
     const {address, out} = await this.cosmic('lookup', {host});
-    return address || (out && !agent && host !== 'openrouter.ai') ? 'node' : 'browser';
+    return address || (out && !agent) ? 'node' : 'browser';
   }
   /** Opens a program's connection. What a model's agent runs has the public web alone: a machine of the tailnet would
    *  take it for the person. */
