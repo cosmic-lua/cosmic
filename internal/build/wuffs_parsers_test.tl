@@ -1,6 +1,7 @@
 --- Proves each core/*_wuffs.h was made from the Wuffs source beside it, by
 --- the version of the compiler vendor/wuffs is, so that an edit of a source,
---- or a version bump, whose C was not made again cannot pass unseen.
+--- or a version bump, whose C was not made again cannot pass unseen. That the
+--- C is what the compiler makes is CI's to hold, which has Go (.github/scripts/wuffs-parsers.sh).
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")

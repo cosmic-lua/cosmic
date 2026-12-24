@@ -1,8 +1,0 @@
-file: lib/xmlparse.c
-note: with EXPAT_ENTROPY_DEBUG, EXPAT_ACCOUNTING_DEBUG, EXPAT_ENTITY_DEBUG or EXPAT_MALLOC_DEBUG set, expat writes its hash salt and the text it parses to stderr. cosmic.xml only computes: the environment does not steer it, and what it parses reaches no descriptor.
---- find
-  const char *const valueOrNull = getenv(variableName);
---- replace
-  const char *const valueOrNull = NULL; /* cosmic: the environment sets no debug level */
-  (void)variableName;
---- end

@@ -357,6 +357,18 @@
           env: {BASE: "${{ steps.ceilings-base.outputs.sha }}"},
           run: "echo \"COSMIC_CEILINGS_BASE=$BASE\" >> \"$GITHUB_ENV\"",
         },
+        # The C of the core's Wuffs parsers, where the commit changed one, its
+        # C or the pin of Wuffs since that base, is what the compiler makes
+        # (doc/c.md). Here, on the host, whose image has the Go that needs;
+        # no build runs the compiler.
+        {
+          name: "hold the Wuffs parsers to their compiler",
+          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && steps.ceilings-base.outputs.sha != ''",
+          "working-directory": ".",
+          shell: "sh",
+          env: {BASE: "${{ steps.ceilings-base.outputs.sha }}"},
+          run: "sh .github/scripts/wuffs-parsers.sh \"$BASE\"",
+        },
         # On a pull request and a train, what the commit changed since
         # that base, whose tree a train held to the check: the
         # check lays out only these and makes every check spanning files

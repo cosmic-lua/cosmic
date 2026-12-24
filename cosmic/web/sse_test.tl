@@ -609,12 +609,15 @@ local function test_the_budget_is_half_the_connections_unless_the_app_says()
   local app = hub_app(hub)
   local seen: integer? = nil
   local seen_per_client: integer? = nil
-  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, limits = { connections = 10 },
+  local ok, why = Web.serve(app, { server = {
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    limits = { connections = 10 },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       seen = app.stream_limit
       seen_per_client = app.client_stream_limit
       server:stop()
-    end })
+    end,
+  } })
   assert(ok, why)
   assert(seen == 5 and seen_per_client == 1)
   assert(hub_app(hub, nil, { max_streams = 3 }).stream_limit == 3)
@@ -623,7 +626,9 @@ end
 --- Serves `app` with a grace of `grace_ns`, and calls `fn` with the address and the server.
 local function serving(app: Web.App, grace_ns: integer, fn: function(host: string, server: Net.Server))
   local failure: string? = nil
-  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, grace_ns = grace_ns,
+  local ok, why = Web.serve(app, { server = {
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    grace_ns = grace_ns,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local ran, trouble = pcall(function()
         local addresses_1 = assert(addresses[1], "expected addresses[1]")
@@ -631,7 +636,8 @@ local function serving(app: Web.App, grace_ns: integer, fn: function(host: strin
       end)
       if not ran then failure = tostring(trouble) end
       server:stop()
-    end })
+    end,
+  } })
   local failure_value = failure
   if failure_value ~= nil then error(failure_value, 0) end
   assert(ok, why)
@@ -776,8 +782,11 @@ local function test_a_quiet_stream_with_heartbeats_outlives_the_servers_timeouts
   local hub = Sse.new_hub({})
   local app = hub_app(hub, { heartbeat_ns = Clock.ms(25), retry_ms = 100 })
   local failure: string? = nil
-  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) },
-    timeout_ns = Clock.ms(100), idle_ns = Clock.ms(100), grace_ns = Clock.seconds(1),
+  local ok, why = Web.serve(app, { server = {
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    timeout_ns = Clock.ms(100),
+    idle_ns = Clock.ms(100),
+    grace_ns = Clock.seconds(1),
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local ran, trouble = pcall(function()
         local addresses_1 = assert(addresses[1], "expected addresses[1]")
@@ -795,7 +804,8 @@ local function test_a_quiet_stream_with_heartbeats_outlives_the_servers_timeouts
       end)
       if not ran then failure = tostring(trouble) end
       server:stop()
-    end })
+    end,
+  } })
   local failure_value = failure
   if failure_value ~= nil then error(failure_value, 0) end
   assert(ok, why)
