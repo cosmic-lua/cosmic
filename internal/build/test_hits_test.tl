@@ -10,8 +10,10 @@ local raw_text = require("internal.cosmic.text")
 local TestHits = require("internal.build.test_hits")
 
 --- A run that has taken nothing yet, its modules' texts `texts`, and `unowned` not its own.
-local function run_of(texts: {string:string}, unowned?: {string:{integer:boolean}}): test_state.Taking
-  return { hits = {}, unowned = unowned or {}, identities = texts, folded = {}, unplaced = {} }
+local function run_of(texts: {string:string}, unowned?: {string:{integer:boolean}},
+                      most?: integer): test_state.Taking
+  return { hits = {}, unowned = unowned or {}, identities = texts, folded = {}, unplaced = {},
+    extents = {}, held = 0, most = most or TestHits.most_lines }
 end
 
 --- `hits`, each module's lines as text, as a report's are read.
@@ -22,6 +24,25 @@ local function read(hits: {string:string}): {string:worker.Lines}
     out[path] = { runs = runs, largest = assert(largest, runs), count = assert(count, runs) }
   end
   return out
+end
+
+--- The reports of a run name no more lines together than it may hold: what would take it past them is not folded or
+--- spelled, and the test it is of is not whole. The same lines again are none more.
+local function test_the_lines_all_reports_name_together_are_bounded()
+  local run = run_of({ ["a"] = "0123abcd" }, nil, 100)
+  local function none(path: string): {integer}?, string
+    error("the instructions of " .. path .. " were asked for")
+  end
+  assert(TestHits.take(run, read({ ["a"] = "1+59" }), none, {}).whole)
+  assert(TestHits.take(run, read({ ["a"] = "1+58" }), none, {}).whole and run.held == 60, tostring(run.held))
+  assert(TestHits.take(run, read({ ["made/up"] = "1+39" }), none, {}).whole and run.held == 100, tostring(run.held))
+  for i = 1, 20 do
+    local taken = TestHits.take(run, read({ ["many/" .. tostring(i)] = "1+1048575" }), none, {})
+    assert(not taken.whole and taken.rows[1] == "", "report " .. tostring(i) .. " was taken")
+    assert(run.hits["many/" .. tostring(i)] == nil, "report " .. tostring(i) .. " was spelled out")
+  end
+  local said = TestHits.unplaced_errors(run.unplaced)
+  assert(#said == 20 and said[1]:find("name more than 100 lines together", 1, true) ~= nil, said[1])
 end
 
 --- No module's instructions, where none is numbered by instruction.

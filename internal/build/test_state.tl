@@ -197,6 +197,16 @@ local record test_state
     folded: mut {worker.Lines:FoldedLines}
     --- Why the hits of a module could not be placed at its lines, by path.
     unplaced: mut {string:string}
+    --- What bounds how many lines `hits` holds of each path, and of all together, `held`: at most `most`.
+    extents: mut {string:Extent}
+    mut held: integer
+    most: integer
+  end
+
+  --- How many lines a run's `hits` can hold of one path: no more than were folded, and none past the last.
+  record Extent
+    folded: integer
+    last: integer
   end
 
   --- One module's lines, folded into a run's hits.

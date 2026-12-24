@@ -28,7 +28,13 @@ local record TestHits
   --- and what its lines are numbered in), the second its lines as the row writes them. The value is what folding them
   --- left in `stale` for the path, or "" where it left nothing.
   type Folded = mut {string: mut {string: string}}
+
+  --- The most lines the reports of one run may name together ([`TestHits.take`]).
+  most_lines: integer
 end
+
+--- Over twice the lines of every file of cosmic's own tree, and some 100 MB of the runner's memory.
+TestHits.most_lines = 1 << 22
 
 --- How many hexadecimal digits of a module's source hash a row of hits
 --- names its text by: two texts of one module that share a prefix this long
@@ -420,6 +426,17 @@ function TestHits.credit_hits(handle: Sqlite.Handle, credited: TestHits.Credited
   return key, ""
 end
 
+--- Whether `run` may hold `count` more lines of `path`, none past `last`, and counts them where it may. The lines a
+--- path has are counted from above, without a look at which it had: no more than were folded, and none past the last.
+local function room(run: State.Taking, path: string, count: integer, last: integer): boolean
+  local was = run.extents[path] or { folded = 0, last = 0 }
+  local now: State.Extent = { folded = was.folded + count, last = math.max(was.last, last) }
+  local held = run.held - math.min(was.folded, was.last) + math.min(now.folded, now.last)
+  if held > run.most then return false end
+  run.extents[path], run.held = now, held
+  return true
+end
+
 --- `lines`, those a worker reported of the module `path`, folded into the run's hits.
 ---
 --- A worker of a pure store reports an imported module's lines as its instructions' ordinals ([`lua_tail.numbered`]),
@@ -430,25 +447,40 @@ end
 --- row names the lines placed. An ordinal that has no line is dropped, never put on a wrong one: the module is named
 --- in the run's `unplaced`, with why, and the lines are not `whole`. Only a module of the run is placed: a chunk a
 --- test numbers itself names none, and its lines are kept as no module's are.
+---
+--- Lines that could take the run past the most it may hold are not folded or spelled, and are said as those not placed.
 local function fold(run: State.Taking, path: string, lines: worker.Lines,
                     lines_of: function(string): {integer}?, string, code?: string): State.FoldedLines
+  local at: {integer}? = nil
+  local why = ""
+  -- A module's instructions are on no more lines than there are of them.
+  local last = lines.largest
+  if lines.largest > lua_tail.ordinal_base and run.identities[path] ~= nil then
+    local found, trouble = lines_of(path)
+    at, why = found or {}, trouble
+    last = #at
+  end
+  if not room(run, path, lines.count, last) then
+    if run.unplaced[path] == nil then
+      run.unplaced[path] = "the tests of this run name more than " .. tostring(run.most) .. " lines together"
+    end
+    return { row = "", packed = "", whole = false }
+  end
   local into = run.hits[path] or {}
   run.hits[path] = into
   local named = run.identities[path] or "-"
   local whole = true
   local row = ""
-  if lines.largest <= lua_tail.ordinal_base or run.identities[path] == nil then
+  if at == nil then
     local _ = raw_text.add_runs(into, lines.runs)
     row = runs_line(named, path, lines.runs)
   else
     local base = lua_tail.ordinal_base
-    local found, why = lines_of(path)
-    local at = found or {}
     local missed = raw_text.add_runs(into, lines.runs, base, at)
     if missed ~= nil then
       whole = false
       if run.unplaced[path] == nil then
-        run.unplaced[path] = if found == nil then why else "instruction " .. tostring(missed - base) ..
+        run.unplaced[path] = if why ~= "" then why else "instruction " .. tostring(missed - base) ..
             " is past the module's " .. tostring(#at) end
       end
     end

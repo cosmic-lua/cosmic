@@ -1149,10 +1149,8 @@ end
 
 --- The most lines the hits of one report name together ([`worker.decode`] refuses one that names more): some twenty
 --- times what the test of cosmic's own that names the most does, 56,628. A run of lines is a few bytes however long it
---- is, and the runner spells out each at some 25 bytes, so the size of a report bounds nothing.
--- TODO: bound what the reports of one run name together too, once a run knows the last line each path can have (a
--- module's, by its text and its bytecode, and a C file's, by the core's own list): a line past it, or of a path that
--- is neither, would then be dropped before it is spelled, where today each report adds up to 26 MB to the runner.
+--- is, and the runner spells out each at some 25 bytes, so the size of a report bounds nothing. What the reports of
+--- one run name together is bounded where they are folded ([`internal.build.test_hits`]'s `most_lines`).
 local most_lines <const> = 1 << 20
 
 --- The `load-hit` lines of a forking worker's load, spelled once before its copies fork: every copy reports the same
@@ -2825,6 +2823,9 @@ local purge_delay_ms <const> = 10
 function worker.run(argv: {string}): integer
   -- Not a failure where it cannot be set (macOS's malloc keeps its own): a worker runs as well at 0.
   local _, _ = sys.purge_delay(purge_delay_ms)
+  -- A run started with `nohup` ignores SIGHUP, as each process it starts then does. A test finds the signal as any
+  -- other run has it.
+  local _, _ = sys.disposition(sys.SIGHUP, "default")
   local root, module_path, name, tmp = argv[3], argv[4], argv[5], argv[6]
   local children_path = argv[7]
   local expected_needs = argv[8] or ""

@@ -457,6 +457,23 @@ local function test_an_unsettled_row_is_read_again_at_the_epoch(tmp: string)
   assert(work.close(handle))
 end
 
+--- A file dated centuries from now, or before the epoch, stages as any other: an integer of nanoseconds holds no such
+--- date.
+local function test_a_file_dated_centuries_away_is_staged(tmp: string)
+  local path = tmp .. "/probe.tl"
+  assert(Fs.write(path, "return 1\n"))
+  local handle = assert(work.open(tmp))
+  for _, seconds in ipairs({ 10413792000, -10413792000 }) do
+    assert(Fs.set_mtime(path, seconds, 0))
+    if assert(Fs.stat(path)).mtime ~= seconds then
+      Test.skip("this file system holds no such date")
+    end
+    assert(work.stage(handle, { own = false }))
+    assert(staged_bytes(handle.db, "probe.tl") == "return 1\n")
+  end
+  assert(work.close(handle))
+end
+
 --- Whether a read of `tmp`'s working database that writes nothing ([`work.settled_read`]) finds it standing as the
 --- tree does, and why not.
 local function settled(tmp: string): boolean, string

@@ -32,6 +32,23 @@ local function test_a_hung_or_exiting_test_fails_alone(tmp: string)
   fixture.hung_runs(tmp, nil, false)
 end
 
+--- A run whose starter ignores SIGHUP, as `nohup` does, gives its tests the signal as any other run does.
+local function test_a_run_that_ignores_a_hangup_gives_its_tests_the_signals_default(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/hangup_test.tl", [[
+local sys = require("cosmic.sys")
+local function test_a_hangup_ends_a_process()
+  assert(sys.disposition(sys.SIGHUP) == "default")
+end
+]]))
+  local was = assert(sys.disposition(sys.SIGHUP, "ignore"))
+  local output = tmp .. "/run.out"
+  local result = invoke(root, output, {}, environment())
+  assert(sys.disposition(sys.SIGHUP, if was == "ignore" then "ignore" else "default" end))
+  assert(result.ok, assert(Fs.read(output)))
+end
+
 --- An unsandboxed worker still running keeps what it left running
 --- after the process that started it ended, which the runner adopts,
 --- while another worker ends. `late` is orphaned to the runner from a
