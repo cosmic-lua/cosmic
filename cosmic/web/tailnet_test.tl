@@ -126,6 +126,31 @@ local function test_a_host_of_another_site_is_refused_for_an_identified_peer()
   assert(strict:get("/", { peer = will, headers = { host = "wiki.example.com" } }).status == 403)
 end
 
+--- `trusted_hosts` hold for the identity too: a middleware within
+--- [`Web.tailnet`] does not see a request made to another host.
+local function test_an_untrusted_host_gets_no_identity()
+  local seen = new_seen()
+  local ran: mut {string} = {}
+  local function noting(inner: Web.Handler): Web.Handler
+    return function(req: Web.Request): Web.Response
+      ran[#ran + 1] = req.host or ""
+      return inner(req)
+    end
+  end
+  local client = Web.test_client(Web.app{
+    trusted_hosts = { "app.example.com" },
+    middleware = { Web.tailnet{ whois = stand_in(seen), hosts = { "wiki.example.com" } }, noting },
+    routes = { Web.get("/", function(_: Web.Request): Web.Response return Web.text("in") end) },
+  })
+  local will = Net.tcp("100.64.0.2", 50123)
+  for _, host in ipairs({ "evil.example", "wiki.example.com", "laptop", "100.64.0.1" }) do
+    assert(client:get("/", { peer = will, headers = { host = host } }).status == 403, host)
+  end
+  assert(#ran == 0, "no middleware within ran")
+  assert(client:get("/", { peer = will, headers = { host = "app.example.com:8080" } }).status == 200)
+  assert(#ran == 1)
+end
+
 --- An unsafe request an identified peer's browser sends from another
 --- origin or site is refused; one from this origin, or from no browser, goes on.
 local function test_a_cross_site_post_does_not_borrow_the_identity()
