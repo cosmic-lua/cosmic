@@ -265,10 +265,8 @@ case "${1-}" in
     die "the sandbox verb runs any program, a file standalone among them, which this script cannot hold to ci/bootstrap-files.txt, so it is refused here"
     ;;
   check)
-    # `check --standalone <file>...` type-checks files as `--standalone
-    # --check` does below, on a release that has the verb.
-    # TODO: drop `--standalone --check` once ci/cosmic-driver.pin names a
-    # release that has `cosmic check`, which refuses it.
+    # `check --standalone <file>...` type-checks files without running
+    # them (as check-islands asks), held to the list all the same.
     case " $* " in
       *" --standalone "*)
         for word in "$@"; do
@@ -281,15 +279,8 @@ case "${1-}" in
     esac
     ;;
   --standalone)
-    # `--standalone --check <file>` type-checks the file without running
-    # it (as check-islands asks), held to the list all the same.
-    if [ "${2-}" = --check ]; then
-      [ "$#" -ge 3 ] && [ -n "$3" ] || die "--standalone --check names no file"
-      check_listed "$3"
-    else
-      [ "$#" -ge 2 ] && [ -n "$2" ] || die "--standalone names no file"
-      check_listed "$2"
-    fi
+    [ "$#" -ge 2 ] && [ -n "$2" ] || die "--standalone names no file"
+    check_listed "$2"
     ;;
   *.tl)
     if [ "${COSMIC_STANDALONE-}" = 1 ]; then

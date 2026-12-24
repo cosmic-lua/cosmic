@@ -769,18 +769,15 @@ local function test_standalone_runs_only_the_files_the_list_names(tmp: string)
     out, ok = ran(tmp, wrapper, cosmic, { "--standalone", file })
     assert(ok and out == "ran\n" .. physical(tmp) .. "\n--standalone\n" .. file .. "\n", file .. ": " .. out)
   end
-  -- `--standalone --check <file>` is held to the list by the file, from inside the checkout too.
-  out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/internal/build/listed.tl" })
-  assert(ok and out == "ran\n" .. physical(root) .. "\n--standalone\n--check\n" .. root .. "/internal/build/listed.tl\n", out)
-  out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/internal/build/unlisted.tl" })
-  assert(not ok and out == refusal, out)
-  -- So is each file of `check --standalone`, the spelling of a later release.
+  -- Each file of `check --standalone` is held to the list, from inside the checkout too.
   out, ok = ran(root, wrapper, cosmic, { "check", "--standalone", root .. "/internal/build/listed.tl" })
   assert(ok and out:find("\ncheck\n--standalone\n", 1, true) ~= nil, out)
+  out, ok = ran(root, wrapper, cosmic, { "check", "--standalone", root .. "/internal/build/unlisted.tl" })
+  assert(not ok and out == refusal, out)
   out, ok = ran(root, wrapper, cosmic, { "check", "--standalone", root .. "/internal/build/listed.tl", root .. "/internal/build/unlisted.tl" })
   assert(not ok and out:find("unlisted.tl is not in ci/bootstrap-files.txt", 1, true) ~= nil, out)
-  out, ok = ran(tmp, wrapper, cosmic, { "--standalone", "--check" })
-  assert(not ok and out == "bin/cosmic-bootstrap: --standalone --check names no file\n", out)
+  out, ok = ran(tmp, wrapper, cosmic, { "--standalone" })
+  assert(not ok and out == "bin/cosmic-bootstrap: --standalone names no file\n", out)
   -- With no list at all, the checkout's files are refused rather than let by.
   assert(Fs.remove(root .. "/ci/bootstrap-files.txt"))
   out, ok = ran(tmp, wrapper, cosmic, { "--standalone", root .. "/internal/build/listed.tl" })
