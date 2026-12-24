@@ -29,16 +29,16 @@ local function test_a_released_statement_is_the_next_one_of_its_sql()
   local connection: raw_sqlite.Handle = db.connection
   local statement = statement_of(connection:prepare_cached_result("SELECT ?1"))
   assert(statement:bind_all({ 7 }) == nil)
-  assert(statement:step() == "row" and statement:integer(0) == 7)
+  assert(statement:step_result() == "row" and statement:integer(0) == 7)
   statement:release()
   local again = statement_of(connection:prepare_cached_result("SELECT ?1"))
-  assert(again:step() == "row" and again:kind(0) == "null", "the binding was cleared")
+  assert(again:step_result() == "row" and again:kind(0) == "null", "the binding was cleared")
   again:release()
   -- A statement prepared another way is finalized by release, and a second release does nothing.
   local plain = statement_of(connection:prepare_result("SELECT 1"))
   plain:release()
   plain:release()
-  local called, _ = pcall(plain.step, plain)
+  local called, _ = pcall(plain.step_result, plain)
   assert(not called, "a released plain statement is finalized")
   assert(db:close())
 end
@@ -50,8 +50,8 @@ local function test_a_cached_prepare_refuses_what_a_plain_one_refuses()
   local connection: raw_sqlite.Handle = db.connection
   local one = statement_of(connection:prepare_cached_result("SELECT 1"))
   one:release()
-  local called, why = pcall(connection.prepare_cached_result, connection, "SELECT 1; SELECT 2")
-  assert(not called and tostring(why):find("more than one statement", 1, true) ~= nil, tostring(why))
+  local two = connection:prepare_cached_result("SELECT 1; SELECT 2")
+  assert(two is raw_sqlite.PrepareResult and two.reason == "SQL contains more than one statement")
   assert(db:close())
 end
 

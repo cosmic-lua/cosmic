@@ -28,7 +28,6 @@
 ---     local id = assert(Rand.uuid())
 
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Number = require("cosmic.number")
 local sys = require("cosmic.sys")
@@ -320,17 +319,16 @@ function Rand.uuid_of(bytes: string, version?: integer): string
   if #bytes ~= 16 then
     error(("rand: uuid_of: bytes is of length %d, not 16"):format(#bytes), 2)
   end
+  local high, low = string.unpack(">i8i8", bytes)
   if version ~= nil then
     if version < 1 or version > 8 then
       error(("rand: uuid_of: version %d is not 1 through 8"):format(version), 2)
     end
-    local marked = (assert(bytes:byte(7), "sixteen bytes were given") & 0x0f) | (version << 4)
-    local variant = (assert(bytes:byte(9), "sixteen bytes were given") & 0x3f) | 0x80
-    bytes = bytes:sub(1, 6) .. string.char(marked) .. bytes:sub(8, 8) .. string.char(variant) .. bytes:sub(10)
+    high = (high & ~0xf000) | (version << 12)
+    low = (low & 0x3fffffffffffffff) | math.mininteger
   end
-  local hex = Codec.hex(bytes)
-  return hex:sub(1, 8) .. "-" .. hex:sub(9, 12) .. "-" .. hex:sub(13, 16) .. "-" ..
-    hex:sub(17, 20) .. "-" .. hex:sub(21, 32)
+  return ("%08x-%04x-%04x-%04x-%012x"):format(high >> 32, (high >> 16) & 0xffff, high & 0xffff,
+    low >> 48, low & 0xffffffffffff)
 end
 
 --- A function that draws UUIDs as [`Rand.uuid`] does, from `entropy`

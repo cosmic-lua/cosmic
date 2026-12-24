@@ -118,7 +118,7 @@ end
 --- shown is told that (`narrowing_dropped`), with the assignment as the second place. `rewrite` is the one rewrite of
 --- `node` that puts it right ([`Codes.Rewrite`]), where there is one.
 function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: string, shown?: {string},
-                       other?: Scopes.Place, rewrite?: Codes.Rewrite)
+                       other?: Scopes.Place, rewrite?: Codes.Rewrite, cause?: string)
   if ctx.quiet > 0 then
     ctx.muted = ctx.muted + 1
     return
@@ -144,7 +144,7 @@ function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: s
   local place = Lexer.span(tokens, first, last)
   table.insert(ctx.errors, {
     filename = ctx.filename, code = code, msg = msg, fix = fix, y = place.y, x = place.x, offset = place.offset, length = place.length,
-    other = other, types = shown or {}, argument = ctx.argument, rewrite = rewrite,
+    other = other, types = shown or {}, argument = ctx.argument, rewrite = rewrite, cause = cause,
   })
 end
 

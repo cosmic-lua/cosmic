@@ -4,6 +4,7 @@
  * sha256 523dd130f695976a6adea5c818f516163a330ec7dd5370364301a903ff268347 */
 
 #pragma clang system_header
+#pragma clang attribute push(__attribute__((no_sanitize("coverage"))), apply_to = function)
 
 #define WUFFS_IMPLEMENTATION
 #define WUFFS_CONFIG__STATIC_FUNCTIONS
@@ -656,3 +657,5 @@ wuffs_protobuf__reader__field (
 // ¡ WUFFS MONOLITHIC RELEASE DISCARDS EVERYTHING BELOW.
 
 #endif  // WUFFS_INCLUDE_GUARD__PROTOBUF
+
+#pragma clang attribute pop

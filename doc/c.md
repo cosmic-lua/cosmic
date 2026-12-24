@@ -43,7 +43,12 @@ values.
   allocates nothing.
 - `core/NAME_wuffs.h` is the C the compiler makes of it. Do not edit it.
 - `core/NAME.c` ([`core/json.c`] for `jsontape`) includes that header, sizes the buffers and makes the Lua
-  values. Limits, and what a failure means, stay in Teal.
+  values. Limits, and what a failure means, stay in Teal. Coverage watches
+  no function of a parser, but it watches what is inlined into this file:
+  call a method that loops over many bytes through a function declared
+  `PARSER_CALL` ([`core/wuffs.h`]) where a measurement shows a gain. The
+  marks take up to a third of the time over HTML, and nothing that shows in
+  [`core/chunks.wuffs`] and [`core/protobuf.wuffs`].
 
 After an edit of a `.wuffs` file, run
 [`bin/wuffs-parsers`] with Go on `PATH`, and
@@ -144,6 +149,7 @@ file on it. [`doc/contributing.md`] lists the rest of the checks.
 [`.github/scripts/wuffs-parsers.sh`]: ../.github/scripts/wuffs-parsers.sh
 [`core/allocation_test.tl`]: ../core/allocation_test.tl
 [`core/check.h`]: ../core/check.h
+[`core/chunks.wuffs`]: ../core/chunks.wuffs
 [`core/delta.wuffs`]: ../core/delta.wuffs
 [`core/fail.h`]: ../core/fail.h
 [`core/guard.h`]: ../core/guard.h
@@ -152,6 +158,7 @@ file on it. [`doc/contributing.md`] lists the rest of the checks.
 [`core/store.c`]: ../core/store.c
 [`core/syscalls.h`]: ../core/syscalls.h
 [`core/vendor_symbols.zig`]: ../core/vendor_symbols.zig
+[`core/wuffs.h`]: ../core/wuffs.h
 [`doc/contributing.md`]: contributing.md
 [`internal/build/c/layout.tl`]: ../internal/build/c/layout.tl
 [`internal/build/c/rules.tl`]: ../internal/build/c/rules.tl
