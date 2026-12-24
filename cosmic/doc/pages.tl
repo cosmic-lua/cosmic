@@ -562,7 +562,7 @@ function Pages.render(view: View, entry: Entry): ({string}) | (nil, Failure)
       entry.kind == "enum") then
     local members, members_trouble = across(view,
       function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
-        return members_of(db, public, entry.module)
+        return members_of(db, public, entry.module, entry.source_symbol)
       end, entry_module)
     if members == nil then
       return nil, members_trouble

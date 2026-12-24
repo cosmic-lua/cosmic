@@ -27,7 +27,11 @@ local record Examples
   type Example = Example
   type Piece = Piece
   type HeadPiece = HeadPiece
+  --- What [`Examples.entries_of`] reads of a row `d` of `docs`, in its order.
   columns: string
+  --- [`Examples.columns`] with no examples counted, each 0: the count is a search of the examples for each row, which a
+  --- list of members that shows none need not pay.
+  member_columns: string
   EXAMPLES_SHOWN: integer
 end
 
@@ -70,16 +74,18 @@ local EXAMPLE_BOUNDARY_SQL =
 -- overwrites it on every path that renders `entry.uses` -- see
 -- [`entries_of`] -- so this column is a placeholder, not a correlated
 -- `uses` subquery run for every row of every listing or search.
-local columns: string =
+local uncounted <const> =
   "d.module, d.symbol, d.source_symbol, d.exported, d.kind, d.signature, " ..
   "d.text, d.file, d.line, " ..
-  "0, " ..
+  "0, "
+local columns: string = uncounted ..
   "CASE WHEN d.symbol = '' THEN 0 ELSE (SELECT count(*) FROM examples_fts " ..
   "JOIN examples e ON e.id = examples_fts.rowid " ..
   "WHERE e.module = d.module AND examples_fts MATCH " ..
   "('\"' || replace(replace(d.source_symbol, '.', ' '), ':', ' ') || '\"') " ..
   "AND " .. EXAMPLE_BOUNDARY_SQL .. ") END"
 Examples.columns = columns
+Examples.member_columns = uncounted .. "0"
 
 function Examples.entries_of(rows: Sqlite.Rows): mut {Entry}
   local out: mut {Entry} = {}
