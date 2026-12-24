@@ -4768,12 +4768,9 @@ end
 --- and `/dev/tty`, which it is not otherwise given.
 --- Nil and a [`Failure`] where the pty cannot be opened, its size cannot
 --- be set or the start fails. A `pty.rows` or `pty.columns` that is not given with
---- the other, or is not in 0..65535, raises before a pty opens.
---- @param argv the program and its arguments, as [`Child.start`] takes them
---- @param opts the start's options, naming none of the pty's streams
---- @param pty the pty's streams and size
---- @return the child and the master, or nil
---- @return a [`Failure`], when there is none
+--- the other, or is not in 0..65535, raises before a pty opens. `argv` is the
+--- program and its arguments, as [`Child.start`] takes them. `opts` is the start's
+--- options, naming none of the pty's streams.
 function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (PtyStart) | (nil, Failure)
   validate(argv, opts)
   local streams: mut {integer:boolean} = {}

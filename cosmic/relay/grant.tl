@@ -103,7 +103,6 @@ end
 --- removed), or nil and a [`Failure`] that says why. A name is labels
 --- of letters, digits and inner hyphens, 63 bytes at most each and 253
 --- in all, whose last is no number.
---- @param text string The name
 function Grant.name(text: string): (string) | (nil, Failure)
   if type(text) ~= "string" then return nil, Failure.new("a host name is text") end
   if text:sub(-1) == "." then
@@ -137,7 +136,6 @@ end
 
 --- A decimal port from 1 to 65535 with no leading zero, or nil and a
 --- [`Failure`] that says why.
---- @param text string The port's text
 function Grant.port(text: string): (integer) | (nil, Failure)
   if type(text) ~= "string" then return nil, Failure.new("a port is text") end
   local why = "port is not a decimal number from 1 to 65535 without leading zeros"
@@ -161,7 +159,6 @@ end
 --- why: the host a name, an IPv4 address, an IPv6 address in brackets or
 --- "*", then ":" and a port or "*" (see the module's header). The Failure names the first thing wrong,
 --- without the target.
---- @param text string The target, `host:port`
 function Grant.parse(text: string): (Grant.Target) | (nil, Failure)
   if type(text) ~= "string" then return nil, Failure.new("a target is text") end
   local host, at = text:match("^(.+):([^:]+)$")
@@ -213,7 +210,6 @@ local MAX_TAILNET_NAME <const> = 256
 --- `alice@github`), then ":" and a port or "*". False for a text that is
 --- neither kind (`tag:443` is a host named `tag`), so the caller reads it
 --- as a [`Grant.parse`] target instead.
---- @param text string The target
 function Grant.tailnet(text: string): (Grant.Tailnet | false) | (nil, Failure)
   if type(text) ~= "string" then return false end
   -- A host named `tag` or `user` (`tag:443`) is a name, for Grant.parse:

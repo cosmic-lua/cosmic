@@ -100,8 +100,6 @@ local MAX_COOKIES <const> = 100
 --- with an empty name is skipped, a value in double quotes loses them, and
 --- nothing is percent-decoded. At most 100 cookies and 8 KiB of the header
 --- are read. It never raises.
---- @param header string | nil The header's value
---- @return {string:string} The cookies
 function Cookies.parse(header: string?): {string:string}
   local out: mut {string:string} = {}
   if header == nil or header == "" then return out end
@@ -154,12 +152,8 @@ end
 --- `__Secure-` lacks `Secure`, `SameSite=None` or `Partitioned` lack
 --- `Secure`, or the line is over 4096 bytes. Attributes come in a fixed
 --- order: `Path`, `Max-Age`, `Expires`, `Domain`, `Secure`, `HttpOnly`,
---- [`SameSite`], `Partitioned`.
---- @param name string The cookie's name
---- @param value string The value: cookie-octets only; escape other text
---- @param attrs Cookies.Attributes | nil The attributes
---- @return string | nil The line
---- @return Failure Why none
+--- [`SameSite`], `Partitioned`. `value` is the value: cookie-octets only; escape other
+--- text.
 function Cookies.format(name: string, value: string, attrs?: Cookies.Attributes): (string) | (nil, Failure)
   local a: Cookies.Attributes = attrs or {}
   if not Fields.token(name) then
@@ -230,10 +224,6 @@ end
 --- first. Its `path`, `domain`, `secure` and `partitioned` must be those
 --- the cookie was set with, or the browser keeps it. Nil and a Failure as
 --- [`Cookies.format`].
---- @param name string The cookie's name
---- @param attrs Cookies.Attributes | nil The attributes it was set with
---- @return string | nil The line
---- @return Failure Why none
 function Cookies.expire(name: string, attrs?: Cookies.Attributes): (string) | (nil, Failure)
   local given: Cookies.Attributes = attrs or {}
   local a: Cookies.Attributes = { path = given.path, domain = given.domain, http_only = given.http_only,
@@ -244,13 +234,8 @@ end
 
 --- Appends the line [`Cookies.format`] makes to `res` as a `Set-Cookie`
 --- header, after any already there (a second cookie keeps the first).
---- Nil and a Failure as `format` fails, with `res` unchanged.
---- @param res Types.Response The response
---- @param name string The cookie's name
---- @param value string The value
---- @param attrs Cookies.Attributes | nil The attributes
---- @return true | nil Whether the cookie was added
---- @return Failure Why not
+--- Nil and a Failure as `format` fails, with `res` unchanged. Returns
+--- true | nil Whether the cookie was added.
 function Cookies.set(res: Types.Response, name: string, value: string,
                      attrs?: Cookies.Attributes): (true) | (nil, Failure)
   local line, why = Cookies.format(name, value, attrs)
@@ -263,10 +248,7 @@ end
 --- cookie jar and nothing else: it is lenient (an attribute it does not
 --- know is skipped, a date it cannot read is nil) where a browser's
 --- parsing is stricter in places. Nil and a Failure for a line with no
---- `name=value`.
---- @param line string The header's value
---- @return Cookies.Parsed | nil The parts
---- @return Failure Why none
+--- `name=value`. `line` is the header's value.
 function Cookies.parse_set_cookie(line: string): (Cookies.Parsed) | (nil, Failure)
   local first, rest = line:match("^([^;]*)(.*)$")
   if first == nil or rest == nil then

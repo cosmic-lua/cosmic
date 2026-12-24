@@ -92,8 +92,6 @@ end
 --- listed in both. "*" and "null" are left out, and so is any origin that
 --- only the [`allow_origin`] predicate admits: list those in `trusted_origins`
 --- by hand.
---- @param opts Cors.Options The config
---- @return {string} The origins
 function Cors.trusted(opts: Cors.Options): {string}
   local out: mut {string} = {}
   for _, each in ipairs(opts.allow_origins or {}) do
@@ -105,8 +103,6 @@ end
 
 --- Builds the middleware: see this module's description. Raises, naming the
 --- field, for a config that cannot work.
---- @param opts Cors.Options What to allow
---- @return Types.Middleware The middleware
 function Cors.middleware(opts: Cors.Options): Types.Middleware
   if type(opts) ~= "table" then error("cors: Cors.middleware takes the options", 2) end
   local origins = Origin.set(opts.allow_origins, "cors: allow_origins", { null = true, any = true })

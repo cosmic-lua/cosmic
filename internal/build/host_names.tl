@@ -176,8 +176,6 @@ table.sort(host_names.names)
 --- that is not one of `system_names`, an `env:` whose name is not a
 --- variable's (letters, digits and `_`, not first a digit), a `cpu:` that
 --- is not features of lower case, digits and `_` joined by `+`.
---- @param name a requirement as written
---- @return its table name and argument, or nil and why it is refused
 function host_names.parse(name: string): host_names.Spec?, string
   local base, argument = name:match("^([^:]*):(.*)$")
   if base == nil then base, argument = name, nil end
@@ -228,8 +226,6 @@ function host_names.parse(name: string): host_names.Spec?, string
 end
 
 --- The class of a requirement, or nil where `name` is refused.
---- @param name a requirement as written
---- @return its class, or nil and why it is refused
 function host_names.class(name: string): host_names.Class?, string
   local spec, why = host_names.parse(name)
   if spec == nil then return nil, why end
@@ -243,9 +239,8 @@ end
 --- digits and `_`) but is not one of them is left out and returned apart:
 --- a leg may promise a name newer than the cosmic it starts, which no
 --- module of that cosmic's tree can require. Any other name [`parse`]
---- refuses, and one written twice, is refused.
---- @param text the variable's value
---- @return the names the table knows and those left out, or nil and the rule one breaks
+--- refuses, and one written twice, is refused. `text` is the variable's value. Returns
+--- the names the table knows and those left out, or nil and the rule one breaks.
 function host_names.read_promises(text: string): host_names.Promises?, string
   local out: mut {string} = {}
   local unknown: mut {string} = {}
@@ -274,9 +269,7 @@ end
 
 --- Whether a leg that promises `promises` promises `name`: the same name,
 --- or, of Landlock, a version at least as high as the one asked for.
---- @param promises the names a leg promises ([`read_promises`])
---- @param name a requirement as a module writes it
---- @return whether the leg promises it
+--- `name` is a requirement as a module writes it.
 function host_names.promised(promises: {string}, name: string): boolean
   local asked, _ = host_names.parse(name)
   for _, given in ipairs(promises) do
@@ -316,10 +309,8 @@ end
 --- not the profile "system" and the variable PATH in `env` (the worker runs
 --- what its own search list finds), or an `env:` names a variable `env`
 --- does not pass (the worker would not see it) or one the runner gives
---- every worker itself (`runner_given`), which no run lacks.
---- @param declared the names a policy's `requires` holds
---- @param inputs the rest of the policy
---- @return true, or false and why
+--- every worker itself (`runner_given`), which no run lacks. `declared` is the names
+--- a policy's `requires` holds. Returns true, or false and why.
 function host_names.check(declared: {string}, inputs: host_names.Inputs): boolean, string
   local seen: mut {string:boolean} = {}
   for _, name in ipairs(declared) do

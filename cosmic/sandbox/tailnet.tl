@@ -72,9 +72,6 @@ end
 --- (100.64.0.0/10, fd7a:115c:a1e0::/48), whatever else the status holds.
 --- A target that names no peer grants nothing here; [`tailnet.policy`]
 --- refuses it.
---- @param connect {string} A policy's `connect` targets
---- @param status TsStatus.Status The node's status
---- @return {string} The targets the relay is given
 function tailnet.resolved(connect: {string}, status: TsStatus.Status): {string}
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -156,10 +153,8 @@ end
 --- the host's network) go through the relay as any target does, and so
 --- does `*`, for whatever host is asked for by it.
 --- An address of Tailscale's ranges, or a name under the suffix, that is
---- no peer's is [`tailnet.stray`]'s.
---- @param connect {string} The targets
---- @param status TsStatus.Status The node's status
---- @return {string} The targets routed, in canonical text
+--- no peer's is [`tailnet.stray`]'s. Returns the targets routed, in
+--- canonical text.
 function tailnet.routed(connect: {string}, status: TsStatus.Status): {string}
   local out: mut {string} = {}
   for _, text in ipairs(connect) do
@@ -199,9 +194,6 @@ end
 --- first. Nil for this node's own, for a name outside the suffix, whatever
 --- peer has it (a node shared from another tailnet is reached by its
 --- address), and for any other.
---- @param status TsStatus.Status The node's status
---- @param host string A numeric address or a name
---- @return string|nil The address
 function tailnet.peer_address(status: TsStatus.Status, host: string): string?
   local bytes = Address.parse(host)
   local wanted = plain_name(host)
@@ -235,9 +227,6 @@ end
 --- does not show. A start given a node refuses them, rather than have the
 --- relay send them to the host's network, where that range may be a
 --- carrier's, and whatever answers the name is no peer.
---- @param connect {string} The targets
---- @param status TsStatus.Status The node's status
---- @return {string} The targets no peer has, in canonical text
 function tailnet.stray(connect: {string}, status: TsStatus.Status): {string}
   local out: mut {string} = {}
   for _, text in ipairs(connect) do
@@ -254,10 +243,6 @@ end
 --- Whether `routed` ([`tailnet.routed`]'s) holds `host` at `port`, `host`
 --- as the relay asks for it: a numeric address, which a target names
 --- literally, or a name, in any case, with a final dot or not.
---- @param routed {string} The routed targets
---- @param host string The host asked for
---- @param port integer The port asked for
---- @return boolean Whether the target is routed
 function tailnet.routes(routed: {string}, host: string, port: integer): boolean
   if Address.parse(host) ~= nil then return Address.granted(host, port, routed) end
   local name = plain_name(host)

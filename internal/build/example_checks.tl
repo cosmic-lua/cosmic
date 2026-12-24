@@ -301,8 +301,8 @@ end
 
 --- Every public example's rendered source, compiled as it is copied.
 --- A name the text lacks that its file declares as a helper is said to
---- be one too long to carry.
---- @param root the tree, whose example files are read for that
+--- be one too long to carry. `root` is the tree, whose example files
+--- are read for that.
 local function examples(db: Build, options: function(): Pipeline.Options?, string, root: string,
                         kept?: example_checks.Kept): mut {string}
   local rows, trouble = db:rows(
@@ -581,8 +581,8 @@ end
 --- require the tree's own modules, which the reader these are shown to,
 --- one with the binary alone, does not have. The tree compiles and runs
 --- them as its tests. The findings are those the markers of an example do not hold, and the markers that hold
---- none.
---- @param kept where given, the memo of each example's and guide's findings: one whose key it holds is not compiled
+--- none. `kept` is where given, the memo of each example's and guide's findings: one whose key it holds is not
+--- compiled.
 function example_checks.run(db: Build, root: string, guides?: {string}, kept?: example_checks.Kept): {string}
   -- The standard library's declarations are read once, and only for an example no key holds.
   local made: Pipeline.Options? = nil

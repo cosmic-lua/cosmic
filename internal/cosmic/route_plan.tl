@@ -106,8 +106,6 @@ end
 --- Why a start does not take the node of `status`, which is not running:
 --- it lists no peer and has no suffix yet, so its peers' names would pass
 --- for the host network's. "" where it is running.
---- @param status TsStatus.Status The node's status
---- @return string Why the node is not taken, "" where it is
 function RoutePlan.unready(status: TsStatus.Status): string
   if status.backend_state == "Running" then return "" end
   return "the tailnet node is not running (its state is " .. shown(status.backend_state) .. "): bring it up first"
@@ -117,9 +115,6 @@ end
 --- ([`Child.Options.tailnet_suffix`]) does not take the node of `status`: it
 --- has another suffix, or none. "" where it has the pinned one (in any
 --- case, with a final dot or not), or where `pinned` is nil.
---- @param status TsStatus.Status The node's status
---- @param pinned string|nil The suffix the start pins
---- @return string Why the node is not taken, "" where it is
 function RoutePlan.unpinned(status: TsStatus.Status, pinned: string?): string
   if pinned == nil then return "" end
   local wanted, had = plain_name(pinned), plain_name(status.magic_dns_suffix)
@@ -141,8 +136,6 @@ end
 
 --- `status` as a source that gives it each time it is asked, for a start
 --- that reads its node once.
---- @param status TsStatus.Status The status read
---- @return TsStatus.Source The source
 function RoutePlan.read(status: TsStatus.Status): TsStatus.Source
   local source: Read = { held = status }
   return source
@@ -169,11 +162,8 @@ end
 --- targets resolved ([`cosmic.sandbox.tailnet`]'s `policy`). A target the
 --- caller routes is no tailnet node's, whatever its address. Nil and why
 --- where a route names no target of `connect`, or a target is an address or
---- a name of the tailnet's that no peer has.
---- @param connect {string} The policy's targets
---- @param given RoutePlan.Given Where connections go
---- @return RoutePlan.Plan|nil The plan
---- @return string Why there is none, "" otherwise
+--- a name of the tailnet's that no peer has. `given` is where connections
+--- go. Returns why there is none, "" otherwise.
 function RoutePlan.of(connect: {string}, given: RoutePlan.Given): RoutePlan.Plan?, string
   local own_list, own_trouble = own_routes(connect, given.routes)
   if own_list == nil then return nil, own_trouble end

@@ -113,10 +113,6 @@ end
 --- at least once even when `min` equals `max`. Raises when `min` is
 --- greater than `max`. It is the sampler of [`Source:int`], exported so a
 --- caller with another bit source (the operating system's entropy) shares it.
---- @param draw function The source of 64 random bits
---- @param min integer The least value
---- @param max integer The greatest value
---- @return integer The value
 function Rand.uniform(draw: function(): integer, min: integer, max: integer): integer
   if min > max then
     error(("rand: int(%d, %d): min is greater than max"):format(min, max), 2)
@@ -228,10 +224,6 @@ end
 --- It is the sampler of [`Source:normal`], exported so a caller with
 --- another bit source (the operating system's entropy) shares it. Its
 --- value goes through the target's `log`.
---- @param draw function The source of 64 random bits
---- @param mean number The mean, 0 when nil
---- @param stddev number The standard deviation, 1 when nil
---- @return number The value
 function Rand.normal(draw: function(): integer, mean?: number, stddev?: number): number
   local m, sd = mean or 0.0, stddev or 1.0
   check_normal("normal", 2, m, sd)
@@ -247,10 +239,6 @@ end
 --- shares it. Its value goes through the target's `log` and, for a shape
 --- below 1, `pow`. A shape far below 1 can underflow a draw to 0, and a
 --- large `shape * scale` can overflow one to infinity.
---- @param draw function The source of 64 random bits
---- @param shape number The shape
---- @param scale number The scale, 1 when nil
---- @return number The value
 function Rand.gamma(draw: function(): integer, shape: number, scale?: number): number
   local k, theta = shape, scale or 1.0
   check_gamma("gamma", 2, k, theta)
@@ -259,8 +247,6 @@ end
 
 --- A source drawing the sequence `seed` names. Every integer is a
 --- distinct seed, zero and negative ones included.
---- @param seed integer The seed
---- @return Source A fresh source
 function Rand.new(seed: integer): Rand.Source
   local st: mut {integer} = { table.unpack(sys.rand_seed(seed)) }
   local function draw(): integer return sys.rand_bits(st) end
@@ -311,10 +297,8 @@ end
 --- `count` bytes from the operating system's entropy source
 --- (`getentropy`, as `/dev/urandom` serves), fit for a key, token or
 --- nonce: unlike a [`Source`], never the same twice and never replayable.
---- Raises when `count` is negative or past 1 MiB.
---- @param count integer How many bytes
---- @return string | nil The bytes
---- @return Failure Why none were drawn
+--- Raises when `count` is negative or past 1 MiB. Returns why none were
+--- drawn.
 function Rand.entropy(count: integer): (string) | (nil, Failure)
   local bytes, trouble = sys.entropy(count)
   if bytes == nil then
@@ -331,9 +315,7 @@ end
 --- kept, so sixteen bytes of a seeded [`Source`] give an identifier a
 --- test can replay, and the first sixteen of a hash a name-based one.
 --- Raises when `bytes` is not sixteen bytes or `version` is out of range.
---- @param bytes string The sixteen bytes
---- @param version integer The version to mark the bytes with, none when nil
---- @return string The text
+--- `version` is the version to mark the bytes with, none when nil.
 function Rand.uuid_of(bytes: string, version?: integer): string
   if #bytes ~= 16 then
     error(("rand: uuid_of: bytes is of length %d, not 16"):format(#bytes), 2)
@@ -363,9 +345,6 @@ end
 --- returns a string of another length, the draw returns nil and says so.
 --- An error it raises is not caught. A version 7 draw reads the clock
 --- first, and asks for no bytes when it refuses the reading.
---- @param entropy function The source of bytes
---- @param now_ns function The wall clock, in nanoseconds
---- @return function The function that draws
 function Rand.uuid_maker(
     entropy?: function(count: integer): (string) | (nil, Failure),
     now_ns?: function(): integer
@@ -430,9 +409,6 @@ local draw_uuid = Rand.uuid_maker()
 ---
 --- Nil and a [`Failure`] when the entropy source fails or, for version 7, the
 --- clock reads before 1970. Raises when `version` is neither 4 nor 7.
---- @param version integer 4 or 7; 4 when nil
---- @return string | nil The UUID
---- @return Failure Why none was drawn
 function Rand.uuid(version?: integer): (string) | (nil, Failure)
   if version ~= nil and version ~= 4 and version ~= 7 then
     error(("rand: uuid(%d): the version is 4 or 7"):format(version), 2)

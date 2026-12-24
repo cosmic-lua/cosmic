@@ -362,10 +362,7 @@ local function skip(entry: string): boolean
 end
 
 --- Every Teal source under `root`, as paths relative to it. Declaration files count: their links and notes are read like
---- any other source's.
---- @param root string
---- @return {string}|nil
---- @return string Error message on failure
+--- any other source's. Returns error message on failure.
 local function sources(root: string): {string}?, string
   local files, trouble = Fs.walk(root, { skip = skip })
   if files == nil then
@@ -510,12 +507,10 @@ end
 --- back as a syntax error.
 ---
 --- Only a failure to walk a directory fails outright. Any other path
---- the verb will not take is one refusal among those named.
---- @param root string The tree to cover when no path was named
---- @param paths {string} The paths named on the command line
---- @return fix.Chosen|nil The files to fix and the paths refused
---- @return string Error message on failure
---- @param standing what `root` is to the running tool ([`tree.standing`])
+--- the verb will not take is one refusal among those named. `root` is the
+--- tree to cover when no path was named. `paths` are the paths named on
+--- the command line. `standing` is what `root` is to the running tool
+--- ([`tree.standing`]).
 function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix.Chosen?, string
   local own = standing.own
   if #paths == 0 then
@@ -786,13 +781,8 @@ end
 --- `widened` saying why; as it does for a path outside `root`. Where
 --- every such path is part of what checks C files alone ([`c_check_path`],
 --- and what only [`internal.build.c`] requires), it lays out every C file and
---- only the other files named, `c_widened` saying why.
---- @param root string The tree's root, the working directory
---- @param every fix.Chosen The whole tree's files
---- @param changed {string} The paths named
---- @param databases {Sqlite.Handle} The program's own
---- ([`Store.databases()`]), which name its modules' requires
---- @return fix.Chosen
+--- only the other files named, `c_widened` saying why. `databases` is the
+--- program's own ([`Store.databases()`]), which name its modules' requires.
 function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
                       databases: {Sqlite.Handle}): fix.Chosen
   local function widened(why: string): fix.Chosen
@@ -1395,15 +1385,12 @@ end
 --- prefixed with its file: a test, an example or a declaration file
 --- offers nothing to compare, nor does a file outside `root`. The module
 --- a file declares is read off its path under `root`, as the build names
---- it (`a/b.tl` and `a/b/init.tl` are both `a.b`).
---- @param root string The tree the files are in
---- @param files {string} The files a fix covered
---- @param databases {Sqlite.Handle} Where the standard library's docs are
---- read, in search order: fix's `run` hands it [`Store.databases()`]
---- @param ready? {string: {near.Candidate}} Each file's candidates
+--- it (`a/b.tl` and `a/b/init.tl` are both `a.b`). `databases` is where the
+--- standard library's docs are read, in search order: fix's `run` hands it
+--- [`Store.databases()`]. `ready` is each file's candidates
 --- ([`FixRead.candidates_from`]), where a parse made already found them; a file
---- missing here is read and parsed again
---- @return {string} One line per note, `file:line: message`
+--- missing here is read and parsed again. Returns one line per note,
+--- `file:line: message`.
 function fix.notes(root: string, files: {string}, databases: {Sqlite.Handle},
                    ready?: {string: {near.Candidate}}): {string}
   -- Each file's path is resolved, so the root must be too: on macOS a
@@ -1529,8 +1516,8 @@ local record Fix
   mut links_unbuilt?: string
 end
 
---- Makes the `--rename` the command line asks for ([`internal.build.fix.rename`]), before the run lays out and builds the tree.
---- @return integer | nil The exit code when the rename is refused, else nil
+--- Makes the `--rename` the command line asks for ([`internal.build.fix.rename`]), before the run lays out and builds
+--- the tree. Returns the exit code when the rename is refused, else nil.
 local function rename_first(ctx: Fix): integer?
   local Rename = require("internal.build.fix.rename")
   local old, new = Rename.parse(assert(ctx.rename))
@@ -1561,7 +1548,7 @@ local function start_projects(ctx: Fix)
 end
 
 --- Chooses the files the run covers, narrowing them for `--changed`.
---- @return integer | nil The exit code when the choice fails, else nil
+--- Returns the exit code when the choice fails, else nil.
 local function choose_files(ctx: Fix): integer?
   local root = assert(ctx.root)
   local paths = assert(ctx.paths)
@@ -2667,8 +2654,8 @@ local function unbuilt_cause(why: string, refused: {string}): string
   return table.concat(shown, ", ") .. more .. " refused; why above"
 end
 
---- Says each failure, finding and change, then the summary.
---- @return integer The exit code: 0 when nothing is left to fix
+--- Says each failure, finding and change, then the summary. Returns the
+--- exit code: 0 when nothing is left to fix.
 local function report(ctx: Fix): integer
   local link_only = assert(ctx.link_only)
   local linked_out = assert(ctx.linked_out)
@@ -2861,10 +2848,9 @@ local function stages(ctx: Fix): function(name: string?)
 end
 
 --- `cosmic fix [path...]`, or `cosmic check [path...]` where `checking`. Each phase above does one part, in
---- order, and the first to return an exit code ends the run.
---- @param asked what the command line asks
---- @param checking whether the run writes nothing, and fails on what a fix would write
---- @return integer The exit code: 0 when nothing is left to fix
+--- order, and the first to return an exit code ends the run. `asked` is what the command line asks.
+--- `checking` is whether the run writes nothing, and fails on what a fix would write. Returns the exit
+--- code: 0 when nothing is left to fix.
 local function fix_verb(asked: fix.Asked, checking: boolean): integer
   voice.verb = if checking then "check" else "fix" end
   local root, root_trouble = Fs.absolute(".")

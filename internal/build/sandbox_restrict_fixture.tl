@@ -68,9 +68,6 @@ local _, _, _, _, _, _, _ = Child, Net, Store.alone, Fs, reads, writes, limit
 --- Runs `chunk`, after `PRELUDE`, in a child of this program, and returns
 --- what it printed. Skips the test where the child reports `skip=` and
 --- why, which it does where this host's kernel gives no Landlock.
---- @param chunk the Teal source the child runs
---- @param opts how the child starts
---- @return what it said
 function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restrict_fixture.Options): sandbox_restrict_fixture.Said
   local env: mut {string:string} = {}
   for name, value in pairs(Test.environment()) do

@@ -1102,13 +1102,11 @@ end
 --- statement read-only against the files, or the database [`sql.source`]
 --- names where there is none, prints its rows, and returns the exit code: 0
 --- when it ran (no rows is not a failure), 5 when a file, the database or
---- the statement failed, 2 for a command line it cannot read.
---- @param argv the command line, `sql` at slot 1
---- @param root the directory whose build directory holds the databases; the working
----   directory when nil
---- @param output where rows, complaints and the summary go; stdout and
----   stderr when nil
---- @param stdin standard input for a file `-`; the process's own ([`bare.stdin`]) when nil
+--- the statement failed, 2 for a command line it cannot read. `argv` is the command line,
+--- `sql` at slot 1. `root` is the directory whose build directory holds the databases; the
+--- working directory when nil. `output` is where rows, complaints and the summary go;
+--- stdout and stderr when nil. `stdin`: standard input for a file `-`; the process's own
+--- ([`bare.stdin`]) when nil.
 function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bare.Stdin): integer
   local started = Clock.monotonic_ns()
   local to = output or standard

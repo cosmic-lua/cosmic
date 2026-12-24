@@ -517,8 +517,8 @@ local POSITIONAL_WINDOW <const> = 1 << 20
 ---
 ---     local bytes = Fs.positional_string("hello")
 ---     print(bytes.sub(2, 3), bytes.read_at(4, 10)) -- el  o
---- @param s string The bytes
---- @return Fs.Positional Reads of them
+---
+--- Returns reads of them.
 function Fs.positional_string(s: string): Fs.Positional
   local closed = false
   local failure: Failure? = nil
@@ -563,10 +563,6 @@ end
 ---     local bytes = Fs.positional(file.fd, assert(Fs.stat(path)).size, path)
 ---     local magic = bytes.sub(1, 4)
 ---     if bytes.failed() ~= nil then return nil, bytes.failed() end
---- @param fd integer An open descriptor of the file
---- @param size integer How many of its bytes to read
---- @param what string What failures name the file as: its path
---- @return Fs.Positional Reads of it
 function Fs.positional(fd: integer, size: integer, what: string): Fs.Positional
   local window = ""
   local start = 1
@@ -1557,11 +1553,8 @@ end
 ---
 ---     local file = assert(Fs.open_read(path))
 ---     local magic = assert(Fs.take_at(file.fd, 4, 0, path))
---- @param fd integer An open descriptor of the file
---- @param count integer How many bytes to read
---- @param offset integer Where to read from, 0 for the first byte
---- @param what string What a failure names the file as: its path
---- @return string The bytes
+---
+--- `fd` is an open descriptor of the file.
 function Fs.take_at(fd: integer, count: integer, offset: integer, what: string): (string) | (nil, Failure)
   local parts: mut {string} = {}
   local got = 0

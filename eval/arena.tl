@@ -183,8 +183,8 @@ local function complain(message: string)
   local _, _ = Fs.put(Fs.stderr, "arena: " .. message .. "\n")
 end
 
---- @param argv the words after the script's path
---- @param program this script's own path
+--- `argv` is the words after the script's path. `program` is this
+--- script's own path.
 local function run(argv: {string}, program: string): integer
   local task, binary, dir = argv[1], argv[2], argv[3]
   if task == nil or binary == nil or dir == nil or argv[4] ~= nil then

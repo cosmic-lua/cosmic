@@ -236,12 +236,10 @@ end
 
 --- Compiles a template to the source of a Teal module that exports
 --- `render`, requiring [`cosmic.html`] and [`cosmic.template.slots`] in an `html` template (in a `text` one the second alone, where
---- it has an `{{if}}` or a `{{with}}`), the record's module (for its types alone, unless a stage reads it), and each stage's.
---- @param src string The template source
---- @param name string The template's name (its file), which heads each reason
---- @param opts? Template.Options Dialects other than the built-in ones
---- @return string|nil The module source, with line N the template's line N
---- @return Failure The reason, as `name:line:col: ...`, when the template is refused
+--- it has an `{{if}}` or a `{{with}}`), the record's module (for its types alone, unless a stage reads it), and each
+--- stage's. `name` is the template's name (its file), which heads each reason. `opts`: dialects other than the
+--- built-in ones. Returns the module source, with line N the template's line N, then the reason, as `name:line:col:
+--- ...`, when the template is refused.
 function Template.compile(src: string, name: string, opts?: Template.Options): (string) | (nil, Failure)
   local registry = if opts ~= nil and opts.dialects ~= nil then opts.dialects else dialect.registry end
   local template, why = parse.parse(src, name, registry)
@@ -267,10 +265,7 @@ end
 --- `.tmpl`. Called where nothing lowered it (a template that is no literal, or a chunk no build read), it gives `src`
 --- as it is where `src` has no `{{`, and raises otherwise. A build follows the `require`s a file is written with, so the
 --- file requires the module of each stage of the template: with `local _ = require("site.fmt")`, where nothing else
---- reads it.
---- @param src Template.Source The template, a string literal
---- @param data? any The value the template reads, as dot and as `$`; none where the template has no slot
---- @return string The text
+--- reads it. `data` is the value the template reads, as dot and as `$`; none where the template has no slot.
 function Template.text(src: Template.Source, data?: any): string
   local _ = data
   if src is Template.Filled then return src.text end
@@ -282,9 +277,6 @@ end
 --- What a lowered call that takes a template is given in place of its template: `render` given `data`. The checker
 --- types `render`'s parameter from `data`, which is how a template's fields are checked; the lowering puts the
 --- function where the template was, so the call keeps its lines.
---- @param render function The template, lowered
---- @param data T The value the template reads
---- @return Template.Filled The text
 --- @entry the call a lowered template becomes
 function Template.fill<T>(render: function(d: T): string, data: T): Template.Filled
   return { text = render(data) }
@@ -293,13 +285,9 @@ end
 --- The source of a function literal, `function(d): string ... end`, that makes what `src`, a template given to
 --- [`Template.text`] (`mode` `text`, the default) or [`cosmic.template.html`]'s `html` (`mode` `html`), makes of its
 --- dot, with line N of the template on line N of the source. An `html` template is checked as a `.tmpl` is, its slots placed by the
---- markup around them, with the attributes of htmx read.
---- @param src string The template
---- @param name string What its reasons are headed with: the file and the line of the call
---- @param mode? string `text` or `html`
---- @param modules? {string: boolean} The modules a stage may name, where not any: those the call's file requires
---- @return string|nil The function literal
---- @return Failure The reason, as `name:line:col: ...`, when the template is refused
+--- markup around them, with the attributes of htmx read. `name` is what its reasons are headed with: the file and the
+--- line of the call. `modules` are the modules a stage may name, where not any: those the call's file requires.
+--- Returns the reason, as `name:line:col: ...`, when the template is refused.
 function Template.inline(src: string, name: string, mode?: string, modules?: {string: boolean}): (string) | (nil, Failure)
   local template, why = parse.inline(src, name, mode, modules)
   if template == nil then

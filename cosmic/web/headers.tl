@@ -147,8 +147,6 @@ end
 
 --- Builds the middleware: see this module's description. Raises, naming the
 --- field, for an option that cannot work.
---- @param opts Headers.Options | nil What to send
---- @return Types.Middleware The middleware
 function Headers.middleware(opts?: Headers.Options): Types.Middleware
   opts = opts or {}
   local fixed: mut {Header} = {}

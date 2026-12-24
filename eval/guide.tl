@@ -144,8 +144,8 @@ local function record(binary: string, words: {string}, tidy: string, env: {strin
   return string.format("exit %d %.1f s: %s %s", Child.shell_status(ran), seconds, name, table.concat(words, " ")), ""
 end
 
---- @param argv the words after the script's path
---- @param program this script's own path
+--- `argv` is the words after the script's path. `program` is this
+--- script's own path.
 local function run(argv: {string}, program: string): integer
   local given, out_given = argv[1], argv[2]
   if given == nil or out_given == nil or argv[3] ~= nil then

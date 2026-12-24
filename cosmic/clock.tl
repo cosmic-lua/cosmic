@@ -164,8 +164,6 @@ end
 --- first, or the system's reason where it refused the sleep. Raises when `ns` is negative or not an integer.
 ---
 ---     assert(Clock.sleep(Clock.ms(250)))
---- @param ns integer The nanoseconds to wait
---- @return true Once they have passed
 function Clock.sleep(ns: integer): (true) | (nil, Failure)
   if math.type(ns) ~= "integer" or ns < 0 then
     error("clock: Clock.sleep takes a whole number of nanoseconds, 0 or more", 2)

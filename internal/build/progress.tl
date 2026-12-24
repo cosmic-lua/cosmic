@@ -75,10 +75,9 @@ local function say_to_stderr(verb: string, detail: string)
 end
 
 --- A phase that began now, said as `verb: what <done>/<total> <unit>s,
---- <elapsed>[; <detail>]`, `unit` a noun made plural by an `s`.
---- @param options where it says its lines and reads the time, by
----   default stderr, as [`internal.build.logger`]'s `summary` writes it, and the
----   monotonic clock
+--- <elapsed>[; <detail>]`, `unit` a noun made plural by an `s`. `options` is
+--- where it says its lines and reads the time, by default stderr, as
+--- [`internal.build.logger`]'s `summary` writes it, and the monotonic clock.
 function progress.phase(verb: string, what: string, unit: string,
                         options?: progress.Options): progress.Phase
   local say = say_to_stderr

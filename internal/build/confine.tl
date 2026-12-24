@@ -347,10 +347,8 @@ end
 --- network namespace with no loopback address up (EADDRNOTAVAIL) is one
 --- too, but not under `own_namespace`. There, any failure but a refusal
 --- says nothing of a child's namespace, so loopback is taken as permitted.
---- Elsewhere, such a failure cannot tell, so it raises.
---- @param kind the socket's, "TCP" or "UDP"
---- @param why the failure
---- @param own_namespace as [`confine.loopback_available`]'s
+--- Elsewhere, such a failure cannot tell, so it raises. `kind` is the
+--- socket's, "TCP" or "UDP".
 function confine.loopback_refused(kind: string, why: string, errno: integer, own_namespace: boolean): boolean
   if errno == sys.EPERM or errno == sys.EACCES or errno == sys.EAFNOSUPPORT or
       errno == sys.EPROTONOSUPPORT or errno == sys.ENOSYS then
@@ -365,11 +363,10 @@ end
 --- 127.0.0.1 at a port the kernel chooses, and a UDP socket bound the
 --- same way. Both are tried, since a host may refuse one kind alone, and
 --- the name [`internal.build.host_requires`] checks is the pair
---- ([`confine.loopback_refused`]).
---- @param own_namespace whether what would use loopback is a child of this
---- process in a network namespace of its own, whose loopback is up: only
---- what the child inherits (a seccomp filter, a security module, a
---- Landlock ruleset) may then refuse it
+--- ([`confine.loopback_refused`]). `own_namespace` is whether what would
+--- use loopback is a child of this process in a network namespace of its
+--- own, whose loopback is up: only what the child inherits (a seccomp
+--- filter, a security module, a Landlock ruleset) may then refuse it.
 function confine.loopback_available(own_namespace?: boolean): boolean, string
   local own = own_namespace == true
   local listener, why, errno = listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 1)
@@ -507,8 +504,6 @@ end
 --- only two deep -- core/sandbox_root.c's `map_ids`) finds the host refused
 --- it. Such a test skips only where the platform could give the sandbox
 --- ([`sandbox_platform`]); the skip ends the test.
---- @param text what the run printed
---- @return the reason, a single line
 function confine.unsandboxed_reason(text: string): string
   local why = text:match("no worker can be sandboxed here[^\n(]*[^\n( ]") or
     text:match("[^\n]*unsandboxed[^\n]*") or text

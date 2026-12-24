@@ -82,7 +82,6 @@ end
 --- gathered is discarded. This is what keeps a caller other than the
 --- one that opened the window from ending or corrupting it. The hits are
 --- the caller's own: a [`Tally`] it may add lines to in place.
---- @param session Session The value the matching `start` returned
 function Coverage.stop(session: Coverage.Session): (Coverage.Tally) | (nil, Failure)
   local active_session = active.session
   if active_session == nil or session ~= active_session then
@@ -97,7 +96,6 @@ end
 --- what C hits are counted out of. Every core cosmic ships and tests with is
 --- built with native coverage; for one that is not (a test
 --- fixture's) it returns an empty table, and its hits never name a C file.
---- @return Hits Every observable C line, each true
 function Coverage.native_lines(): Coverage.Hits
   return native.lines()
 end
@@ -105,7 +103,6 @@ end
 --- Every one of the core's own C functions, by the line it begins on --
 --- a function was entered when a hit names that line -- and its name.
 --- Empty in a core without native coverage.
---- @return {Function} Every C function of the core
 function Coverage.native_functions(): {Coverage.Function}
   return native.functions()
 end
@@ -115,7 +112,6 @@ end
 --- `directory` as it exits: one file a process, each line a repository
 --- path, a tab, and a line number. A program never sees how: the core
 --- carries the directory to each process itself.
---- @param directory string Where each process writes its lines
 function Coverage.children(directory: string)
   native.children(directory)
 end

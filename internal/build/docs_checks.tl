@@ -175,9 +175,10 @@ end
 ---   prose, and an example's source is a program of its own. A member
 ---   inherited from a `internal.cosmic` type is shown without a
 ---   location, so no internal file is named for one.
---- @param exempt what to let stand; defaults to the tree's own
---- @param files where given, the files whose modules alone are judged, by their paths from the root (a narrowed
----   `cosmic fix <paths>`): an exemption of another module's is not reported as stale
+---
+--- `exempt` is what to let stand; defaults to the tree's own. `files` is where given, the files whose modules
+--- alone are judged, by their paths from the root (a narrowed `cosmic fix <paths>`): an exemption of another
+--- module's is not reported as stale.
 function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {string: boolean}): {string}
   local excused = (exempt and exempt.undocumented) or undocumented
   local kept = (exempt and exempt.surfaces) or surfaces
@@ -454,17 +455,16 @@ end
 --- `cosmic help <verb>` naming no verb, and a `Module.symbol` ([`Fs.read`])
 --- of a public module that resolves to no symbol. Read in a public
 --- module's docs (its own and its symbols'), in each user guide, and in
---- every text `cosmic help` prints.
---- @param help what `cosmic help` prints, by what asks for it (see
----   [`internal.build.help_source`]' `texts`); none by default
---- @param verbs the words `cosmic help <verb>` takes; defaults to the
----   verbs dispatch provides ([`internal.build.help_source`]' `verbs`)
---- @param allowed the references left dangling on purpose, by the text
----   between the backticks, with the reason; defaults to the tree's own,
----   and one that now resolves is reported as stale
---- @param files where given, the files (by their path under the tree's
----   root) whose docs are read, and nothing else: no help text, and no
----   stale reference left to dangle, which only every file can tell
+--- every text `cosmic help` prints. `help` is what `cosmic help` prints, by
+--- what asks for it (see [`internal.build.help_source`]' `texts`); none by
+--- default. `verbs` are the words `cosmic help <verb>` takes; defaults to
+--- the verbs dispatch provides ([`internal.build.help_source`]' `verbs`).
+--- `allowed` is the references left dangling on purpose, by the text
+--- between the backticks, with the reason; defaults to the tree's own, and
+--- one that now resolves is reported as stale. `files` is where given, the
+--- files (by their path under the tree's root) whose docs are read, and
+--- nothing else: no help text, and no stale reference left to dangle, which
+--- only every file can tell.
 function docs_checks.references(db: Build, help?: {string: string},
                                 verbs?: {string}, allowed?: {string: string},
                                 files?: {string: boolean}): {string}
@@ -650,8 +650,8 @@ local SEARCHES: {docs_checks.Search} = {
 
 --- Each search in words that does not find what a person means by it among its first three answers over the projection
 --- `db`, with the answers it gives and where each is: a word added to a doc comment there may be what moved the
---- symbol meant below them.
---- @param wanted the searches and what each must find; defaults to those of the standard library
+--- symbol meant below them. `wanted` is the searches and what each must find; defaults to those of the standard
+--- library.
 function docs_checks.searches(db: Build, wanted?: {docs_checks.Search}): {string}
   local view, view_trouble = docs.view({ db }, { true })
   if view == nil then

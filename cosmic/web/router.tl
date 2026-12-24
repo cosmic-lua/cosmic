@@ -78,8 +78,8 @@ end
 --- absolute path, a malformed escape, a segment of `..`, and an escaped
 --- "/" or NUL ([`Url.segments`]). Empty and "." segments are dropped, which
 --- `changed` says; the escapes of a segment are written again as
---- [`Url.escape`] writes them, which `changed` does not count.
---- @param path string The request's path as sent
+--- [`Url.escape`] writes them, which `changed` does not count. `path` is
+--- the request's path as sent.
 function Router.canonical(path: string): (Router.Canon) | (nil, Failure)
   -- A path that is canonical as it is, as nearly every one is: of bytes [`Url.escape`] leaves alone, with no segment
   -- empty or starting with ".".
@@ -584,12 +584,9 @@ end
 --- specific node takes others alone (`POST /files` beside `GET
 --- /files/*r`) the lookup goes on to the next node that has the method, and
 --- ends in 405 (or the automatic OPTIONS) only where none does, with the
---- `Allow` of the most specific node the path reached.
---- @param router Types.Router The router, or a mount's
---- @param method string The request's method
---- @param segments {string} The canonical path's segments
---- @param trailing boolean Whether the path ends in "/" after a segment
---- @return Types.Outcome What to do
+--- `Allow` of the most specific node the path reached. `router` is the
+--- router, or a mount's. `trailing` is whether the path ends in "/" after a
+--- segment.
 function Router.lookup(router: Types.Router, method: string, segments: {string}, trailing: boolean,
                        from?: integer): Types.Outcome
   local state: Walk = { method = method }
@@ -638,9 +635,6 @@ end
 
 --- The outcome of `OPTIONS *`, which names no resource: 204 with every
 --- method the app handles. Any other method is a bad request.
---- @param router Types.Router The router
---- @param method string The request's method
---- @return Types.Outcome What to do
 function Router.star(router: Types.Router, method: string): Types.Outcome
   if method == "OPTIONS" then
     return { kind = "options", allow = allow_of(router.verbs), handler = router.miss, mount_path = "" }
@@ -655,11 +649,8 @@ end
 --- route under a mount's prefix, or one whose full path (a mount's prefix
 --- and its pattern) starts with the reserved `/_web/` (unless `served` is
 --- false: an app without the built-in files leaves the prefix to its routes).
---- @param routes {Types.Route} The routes
---- @param terminal Types.Handler Handles a request no route takes
---- @param policy TrailingSlash | nil "redirect" (default) or "strict"
---- @param served boolean | nil Whether cosmic.web serves `/_web/` (default true)
---- @return Types.Router The router
+--- `terminal`: handles a request no route takes. `policy`: "redirect" (default)
+--- or "strict". `served` is whether cosmic.web serves `/_web/` (default true).
 function Router.build(routes: {Types.Route}, terminal: Types.Handler, policy?: Types.TrailingSlash,
                       served?: boolean): Types.Router
   local ctx: Router.Context = {

@@ -96,13 +96,11 @@ local function port_of(text: string): integer?
 end
 
 --- Reads exactly what `reader` decides from `conn`, as the relay's reply to
---- one step: the bytes fed until it is no longer `more`.
---- @param conn the connection to the relay
---- @param relay its name, for what is said of it
---- @param feed feeds the next bytes to a reader, and returns its status, how
---- many bytes it took and why it refused
---- @return the bytes read beyond what the reader took, or nil
---- @return why it refused or the connection failed, when nil
+--- one step: the bytes fed until it is no longer `more`. `relay` is its
+--- name, for what is said of it. `feed`: feeds the next bytes to a reader,
+--- and returns its status, how many bytes it took and why it refused.
+--- Returns the bytes read beyond what the reader took, or nil, then why it
+--- refused or the connection failed, when nil.
 local function answered(conn: Net.Conn, relay: string, feed: function(string): string, integer, string?): string?, string
   while true do
     local data, why = conn:read(CHUNK)
@@ -410,10 +408,8 @@ local function run_in(args: {string}, io: sandbox_connect.Io): integer
 end
 
 --- Runs the client for `args`, the words after `connect` on the command
---- line, and returns its exit status.
---- @param args the host and the port
---- @param io the environment, descriptors and complaints; the process's own when nil
---- @return the exit status
+--- line, and returns its exit status. `io` is the environment, descriptors and
+--- complaints; the process's own when nil.
 function sandbox_connect.run(args: {string}, io?: sandbox_connect.Io): integer
   local here = io or standard_io(0, 1)
   local exit_status: integer = bare.undone

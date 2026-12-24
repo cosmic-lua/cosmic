@@ -1680,10 +1680,9 @@ end
 ---
 --- The walk goes where `cosmic fix` looks for links, too
 --- ([`link_files.skipper`]): what only that walk reaches (doc/'s prose,
---- `.claude/`) is staged into `linked` alone.
---- @param standing what `root` is to the running tool, which the handle
----   keeps. Whether it is cosmic's own tree decides which files are the
----   tool's sources, and so is a part of what a stage reads.
+--- `.claude/`) is staged into `linked` alone. `standing` is what `root` is to the running tool, which the
+--- handle keeps. Whether it is cosmic's own tree decides which files are the tool's sources, and so is a
+--- part of what a stage reads.
 function work.stage(handle: work.Handle, standing: tree.Standing): work.Staged?, string
   handle.standing = standing
   return staging(handle.db, handle.root, standing.own, handle)
@@ -1695,8 +1694,8 @@ end
 --- the write lock ([`cmd/cosmic/dispatch.tl`]): what that run last committed, where it stands as the tree does, is what a
 --- stage of its own would leave, so the run need not wait for the lock to know whether its projection holds. The
 --- database is opened as [`work.tool_read_unwritten`] opens it. Nil and why where it is missing, of another
---- schema, or a stage would write any row; the caller closes the database.
---- @param standing what `root` is to the running tool ([`work.stage`])
+--- schema, or a stage would write any row; the caller closes the database. `standing` is what `root` is to the
+--- running tool ([`work.stage`]).
 function work.settled_read(root: string, standing: tree.Standing): Database?, string
   local directory, _ = build_paths.optional(root)
   if directory == nil then return nil, "no build directory" end

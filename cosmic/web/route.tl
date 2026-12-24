@@ -45,13 +45,8 @@ end
 --- a trailing slash (but for "/"): `/items/:id` matches one segment, named
 --- `id`; `/static/*path` matches the rest, possibly nothing. A segment is
 --- all literal or all parameter. Registration errors are raised when the
---- routes are compiled, naming the pattern.
---- @param methods string | {string} A method, or several, in capitals
---- @param pattern string The pattern
---- @param handler Types.Handles Handles a request: a plain handler, or a typed one ([`Web.typed`]), whose input
----   the route reads before it runs
---- @param opts RouteOptions | nil Its name and middleware
---- @return Types.Route The route
+--- routes are compiled, naming the pattern. `methods` is a method, or several, in capitals. `handler`: handles
+--- a request: a plain handler, or a typed one ([`Web.typed`]), whose input the route reads before it runs.
 function Route.route(methods: string | {string}, pattern: string, handler: Types.Handles,
                      opts?: Types.RouteOptions): Types.Route
   local route = made(3, methods, pattern, handler, opts)
@@ -100,10 +95,6 @@ end
 --- the app that is served: a part that two apps serve is a module that returns
 --- its routes and middleware, which each app mounts, and what each app's
 --- lifespan must start and stop for it.
---- @param prefix string The prefix, "/api"
---- @param routes {Types.Route} The routes below it
---- @param opts MountOptions | nil Its name and middleware
---- @return Types.Route The mount
 function Route.mount(prefix: string, routes: {Types.Route}, opts?: Types.MountOptions): Types.Route
   return { methods = {}, pattern = prefix, routes = routes, name = (opts and opts.name) or "",
     middleware = (opts and opts.middleware) or {}, reverse = opts and opts.reverse }
@@ -111,11 +102,8 @@ end
 
 --- Everything under `prefix` goes to `handler`, which reads the rest of the
 --- path from `req.segments`, after those of `req.mount_path`. `opts.reverse`
---- resolves `url_for` of the mount's name.
---- @param prefix string The prefix, "/legacy"
---- @param handler Types.Handler Handles every request below the prefix
---- @param opts MountOptions | nil Its name, middleware and resolver
---- @return Types.Route The mount
+--- resolves `url_for` of the mount's name. `handler`: handles every request
+--- below the prefix. `opts` is its name, middleware and resolver.
 function Route.mount_handler(prefix: string, handler: Types.Handler, opts?: Types.MountOptions): Types.Route
   return { methods = {}, pattern = prefix, fallback = handler, name = (opts and opts.name) or "",
     middleware = (opts and opts.middleware) or {}, reverse = opts and opts.reverse }

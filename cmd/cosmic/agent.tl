@@ -2119,9 +2119,8 @@ end
 --- `cosmic agent <subcommand> ...`: runs it and returns the exit code:
 --- 0 ok, 1 a turn that was stopped or spent its budget, 2 a command line
 --- it refuses, 5 a request that failed, a session it cannot start or
---- output that was lost.
---- @param argv the command line, `agent` at slot 1
---- @param io where it reads and writes; the process's own when nil
+--- output that was lost. `argv` is the command line, `agent` at slot 1.
+--- `io` is where it reads and writes; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("agent", Verb, argv, function(read: verb_spec.Read): integer

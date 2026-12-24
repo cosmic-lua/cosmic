@@ -90,38 +90,28 @@ end
 ---
 ---     local limit = assert(Number.integer("20")) -- 20
 ---     local none, why = Number.integer("1e2") -- nil, and why
---- @param text string The digits to read
---- @param base integer | nil The radix, 2 to 36; 10 when nil
---- @return integer | nil The value, or nil
---- @return Failure | nil Why there is none: kind "parse", at line 1 of
---- the text and the byte at fault where there is one
+---
+--- Returns why there is none: kind "parse", at line 1 of the text and the
+--- byte at fault where there is one.
 function Number.integer(text: string, base?: integer): (integer) | (nil, Failure)
   return read(text, radix_of(base))
 end
 
 --- `a + b` with only its low 64 bits kept, as two's complement: a sum past
 --- `math.maxinteger` or `math.mininteger` goes on from the other end.
---- @param a integer The first
---- @param b integer The second
---- @return integer The low 64 bits of the sum
 function Number.wrapping_add(a: integer, b: integer): integer
   return raw.wrapping_add(a, b)
 end
 
 --- `a - b` for clocks and counters that start again from their least value: the
 --- distance is right across the restart. Wraps as [`Number.wrapping_add`] does.
---- @param a integer The first
---- @param b integer The second
---- @return integer The low 64 bits of the difference
+--- Returns the low 64 bits of the difference.
 function Number.wrapping_sub(a: integer, b: integer): integer
   return raw.wrapping_sub(a, b)
 end
 
 --- `a * b` as FNV, splitmix64 and other hashes define it, modulo 2^64. The
 --- high half of the 128-bit product is lost, with no error.
---- @param a integer The first
---- @param b integer The second
---- @return integer The low 64 bits of the product
 function Number.wrapping_mul(a: integer, b: integer): integer
   return raw.wrapping_mul(a, b)
 end

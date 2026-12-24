@@ -450,9 +450,8 @@ end
 ---
 ---     local r = Stream.from_string("abcdef", 4)
 ---     assert(r:read() == "abcd" and r:read() == "ef" and r:read() == false)
---- @param s the bytes it reads
---- @param chunk the most bytes a read returns, at least 1; none for no limit
---- @return the reader
+---
+--- `chunk` is the most bytes a read returns, at least 1; none for no limit.
 function Stream.from_string(s: string, chunk?: integer): Stream.Reader
   if chunk ~= nil and chunk < 1 then
     error("stream: from_string's chunk is " .. tostring(chunk) .. ", not at least 1", 2)

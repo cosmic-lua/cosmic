@@ -278,8 +278,8 @@ function Result.git_head(repo: string): string?
   return head
 end
 
---- @param argv the words after the script's path
---- @param program this script's own path
+--- `argv` is the words after the script's path. `program` is this
+--- script's own path.
 local function run(argv: {string}, program: string): integer
   local arena: string? = nil
   local grade: Result.Grade = {}

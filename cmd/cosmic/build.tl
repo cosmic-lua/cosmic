@@ -90,10 +90,8 @@ end
 --- among them, does not keep the programs that do not need it from being written: they are, the
 --- refusals and the programs not made are named, the earlier executable of each such program is removed
 --- (it would run old code), and the exit status is [`exit_status.uncompiled`]. In cosmic's own tree it prints
---- the tool ([`run_own`]).
---- @param asked the line, as Flags.dispatch read it
---- @param at the tree's root, the working directory by default
---- @param carried the `built_from` the tool carries, as [`tree.standing`] takes it
+--- the tool ([`run_own`]). `asked` is the line, as Flags.dispatch read it. `at` is the tree's root, the working
+--- directory by default. `carried` is the `built_from` the tool carries, as [`tree.standing`] takes it.
 local function run(asked: verb_spec.Read, at?: string, carried?: string): integer
   local started = Clock.monotonic_ns()
   local parsed, argv = asked.line, asked.argv

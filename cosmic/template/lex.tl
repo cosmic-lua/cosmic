@@ -170,11 +170,8 @@ end
 local record Lex
 end
 
---- Cuts `src` into items. `name` heads each message.
---- @param src string The template source
---- @param name string The template's name, for messages
---- @return types.Lexed|nil The items and the line count
---- @return Failure The reason, as `name:line:col: ...`, on failure
+--- Cuts `src` into items. `name` heads each message. `name` is the
+--- template's name, for messages. Returns the items and the line count.
 function Lex.lex(src: string, name: string): (types.Lexed) | (nil, Failure)
   local items: mut {types.Item} = {}
   local cur: Cursor = { pos = 1, line = 1, start = 1 }

@@ -149,10 +149,9 @@ local function json_line(todo: todos.Todo): string
 end
 
 --- The overlay folder `argv` names (`--overlay DIR` or `--overlay=DIR`, anywhere), or else `$TODO_DIR`,
---- and `argv` without it. An empty `--overlay ""` or `$TODO_DIR` turns the overlay off.
---- @param argv the command line
---- @return the folder ("" for none), or nil where nothing names one
---- @return the command line with the option taken out
+--- and `argv` without it. An empty `--overlay ""` or `$TODO_DIR` turns the overlay off. Returns the
+--- folder ("" for none), or nil where nothing names one, then the command line with the option taken
+--- out.
 local function overlay_of(argv: {string}): string?, {string}
   local kept: mut {string} = {}
   local folder: string? = nil
@@ -179,11 +178,10 @@ end
 --- commit first, then its summary on stderr. Where another run holds
 --- the working database's write lock, or the check of the tool went on
 --- unchecked ([`reboot.unchecked`]), it lists what is committed there
---- (`read`), staging nothing and waiting for none.
---- @param argv the command line, re-entered if this binary embeds a
----   stale copy of [`cmd.cosmic.todos`] itself -- see [`internal.build.reboot.stale_exit`]
---- @param at the tree, the working directory by default
---- @param seen how a test has the check see the running tool ([`reboot.Seen`])
+--- (`read`), staging nothing and waiting for none. `argv` is the command line, re-entered
+--- if this binary embeds a stale copy of [`cmd.cosmic.todos`] itself -- see
+--- [`internal.build.reboot.stale_exit`]. `at` is the tree, the working directory by
+--- default. `seen` is how a test has the check see the running tool ([`reboot.Seen`]).
 function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local started = Clock.monotonic_ns()
   local found_root, root_trouble = Fs.absolute(at or ".")
@@ -336,7 +334,6 @@ end
 --- words are the command's own, so `cosmic todos promote --help` is `promote`'s help, which
 --- [`internal.build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which this
 --- verb runs, and for a line that names no command.
---- @param argv the command line, the verb first
 local function command_slot(argv: {string}): integer?
   local slot = 2
   while argv[slot] ~= nil do

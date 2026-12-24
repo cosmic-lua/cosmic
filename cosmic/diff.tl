@@ -326,10 +326,8 @@ end
 ---
 ---     local hunks = Diff.lines("one\ntwo\n", "one\n2\n")
 ---     -- hunks[1].lines: " one", "-two", "+2"
---- @param old string The text before
---- @param new string The text after
---- @param opts? Diff.Options Context lines and search cost
---- @return {Diff.Hunk} The hunks in order of position
+---
+--- `opts`: context lines and search cost. Returns the hunks in order of position.
 function Diff.lines(old: string, new: string, opts?: Diff.Options): {Diff.Hunk}
   local context = (opts and opts.context) or DEFAULT_CONTEXT
   local cost = (opts and opts.cost) or DEFAULT_COST
@@ -464,9 +462,6 @@ end
 ---
 ---     local text = Diff.unified(Diff.lines("a\n", "b\n"))
 ---     -- "--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n"
---- @param hunks {Diff.Hunk} What [`Diff.lines`] returned
---- @param names? Diff.Names The two file names
---- @return string The diff, every line ending in `\n`
 function Diff.unified(hunks: {Diff.Hunk}, names?: Diff.Names): string
   if #hunks == 0 then return "" end
   local out: mut {string} = {
@@ -488,8 +483,8 @@ end
 ---
 ---     local back = Diff.reverse(Diff.lines("a\n", "b\n"))
 ---     -- one hunk: -1 +1, lines "-b", "+a"
---- @param hunks {Diff.Hunk} What [`Diff.lines`] or [`Diff.parse`] returned
---- @return {Diff.Hunk} The reversed hunks, in the same order
+---
+--- Returns the reversed hunks, in the same order.
 function Diff.reverse(hunks: {Diff.Hunk}): {Diff.Hunk}
   local out: mut {Diff.Hunk} = {}
   for _, h in ipairs(hunks) do
@@ -596,10 +591,8 @@ end
 ---
 ---     local files = assert(Diff.parse("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\n+y\n", { strip = 1 }))
 ---     -- files[1].new_name == "f", files[1].hunks[1].lines: "-x", "+y"
---- @param text string The patch
---- @param opts? Diff.ParseOptions Path components to drop
---- @return {Diff.Entry} The files in order
---- @return Failure Where the patch is wrong, with its line
+---
+--- `opts`: path components to drop.
 function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (nil, Failure)
   local strip = (opts and opts.strip) or 0
   if strip < 0 then error("diff: strip is " .. tostring(strip) .. ", below 0", 2) end
@@ -818,10 +811,9 @@ end
 ---
 ---     local result = Diff.apply("a\nb\nc\n", Diff.lines("a\nb\nc\n", "a\nB\nc\n"))
 ---     -- result.text == "a\nB\nc\n"; result.placed[1].offset == 0
---- @param old string The text before
---- @param hunks {Diff.Hunk} What [`Diff.lines`] or [`Diff.parse`] gave, in order of position
---- @param opts? Diff.ApplyOptions Fuzz and reverse
---- @return Diff.Applied The new text, or what was placed and what was not
+---
+--- `hunks` is what [`Diff.lines`] or [`Diff.parse`] gave, in order of position. Returns the new text, or what was
+--- placed and what was not.
 function Diff.apply(old: string, hunks: {Diff.Hunk}, opts?: Diff.ApplyOptions): Diff.Applied
   local max_fuzz = (opts and opts.fuzz) or 0
   if max_fuzz < 0 then error("diff: fuzz is " .. tostring(max_fuzz) .. ", below 0", 2) end

@@ -603,12 +603,9 @@ end
 local record Parse
 end
 
---- Parses a template.
---- @param src string The template source
---- @param name string The template's name, for messages
---- @param registry {string: types.Def} The dialects `{{use}}` may name
---- @return types.Template|nil The template
---- @return Failure The reason, as `name:line:col: ...`, on failure
+--- Parses a template. `name` is the template's name, for messages.
+--- `registry` is the dialects `{{use}}` may name. Returns the reason,
+--- as `name:line:col: ...`, on failure.
 function Parse.parse(src: string, name: string, registry: {string: types.Def}): (types.Template) | (nil, Failure)
   local lexed, lerr = lex.lex(src, name)
   if lexed == nil then

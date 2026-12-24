@@ -16,11 +16,6 @@ end
 --- where the time passed first. A place whose descriptor is negative, or that
 --- asks for no events, is not waited on, and has 0. Nil and a Failure
 --- where the wait failed, of kind "cancelled" once the task is cancelled.
---- @param fds {integer} The descriptors
---- @param events {integer} The `sys.POLL*` events asked of each
---- @param ms integer|nil The most milliseconds to wait
---- @return {integer}|nil The events each had
---- @return Failure The failure
 function Turn.wait(fds: {integer}, events: {integer}, ms?: integer): ({integer}) | (nil, Failure)
   local had: mut {integer} = {}
   local watched: mut {integer} = {}

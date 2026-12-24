@@ -105,10 +105,9 @@ local shell_special <const> = "|&;<>()$`*?[]{}~"
 --- The words of one command line of a `sh` block, as a POSIX shell
 --- splits them: spaces apart, `'...'` literal, `"..."` with `\` before
 --- `"`, `\`, `$` or a backquote, and `\` before any one character
---- outside quotes. A `#` that begins a word ends the line.
---- @return Split | nil nil for an unclosed quote or a character
----   from `shell_special` outside quotes
---- @return string why
+--- outside quotes. A `#` that begins a word ends the line. Returns
+--- split | nil nil for an unclosed quote or a character from
+--- `shell_special` outside quotes.
 local function words_of(line: string): Split?, string
   local words: mut {string} = {}
   local word: string? = nil
@@ -177,10 +176,9 @@ end
 
 --- The commands of a `sh` block: a blank line or a comment is none,
 --- and every other line runs `cosmic`. A comment `# exits <n>` after a
---- command is the status it exits with, 0 where it has none.
---- @return {Command} | nil nil for a line [`words_of`] refuses, or one
----   that runs anything but `cosmic`
---- @return string why, naming the doc line
+--- command is the status it exits with, 0 where it has none. Returns
+--- nil for a line [`words_of`] refuses, or one that runs anything but
+--- `cosmic`, then why, naming the doc line.
 local function commands_of(b: Block): {Command}?, string
   local commands: mut {Command} = {}
   local at = b.line
@@ -213,11 +211,10 @@ end
 
 --- Turns the block sequence into the [`Item`] list `render` walks: one
 --- entry per skip comment or per example, in the order examples become
---- runnable functions.
---- @return {Item} | nil nil on a grammar error -- an `output` or
----   `continue` with nothing open to attach to, or a
----   `file=` block no entry block ever claims
---- @return string why, naming the source line the block sits at
+--- runnable functions. Returns nil on a grammar error -- an `output` or
+--- `continue` with nothing open to attach to, or a `file=` block no
+--- entry block ever claims, then why, naming the source line the block
+--- sits at.
 local function to_items(blocks: {Block}): {Item}?, string
   local items: mut {Item} = {}
   local pending_files: mut {generate.FileWrite} = {}
@@ -332,9 +329,8 @@ end
 --- The Teal and Lua examples a doc's blocks make, as [`Entry`] values,
 --- skips and `sh` blocks left out:
 --- what [`from_blocks`] turns into functions, without the wrapping, so a
---- check can hold each to compiling on its own.
---- @return {generate.Entry} | nil nil on the grammar error [`from_blocks`] names
---- @return string why
+--- check can hold each to compiling on its own. Returns nil on the grammar error
+--- [`from_blocks`] names.
 function generate.entries(blocks: {Block}): {generate.Entry}?, string
   local items, trouble = to_items(blocks)
   if items == nil then
@@ -353,9 +349,7 @@ function generate.entries(blocks: {Block}): {generate.Entry}?, string
 end
 
 --- The files of each example of a doc that has any, whatever the example runs, in the order written: where two are of one
---- path the last stands, as it does where the example runs.
---- @return {{generate.FileWrite}} | nil nil on the grammar error [`from_blocks`] names
---- @return string why
+--- path the last stands, as it does where the example runs. Returns nil on the grammar error [`from_blocks`] names.
 function generate.projects(blocks: {Block}): {{generate.FileWrite}}?, string
   local items, trouble = to_items(blocks)
   if items == nil then
@@ -523,13 +517,12 @@ end
 ---
 --- A doc's `policy` block ([`internal.build.doctest.markdown`]) becomes the module's
 --- top-level `policy` call ([`cosmic.test`]), which the build reads as it
---- does a test module's. A second is refused.
---- @param file string the doc's own path, named in a generated
----   assertion's failure message and in the header comment; never
----   prefixed onto an error this function itself returns -- the caller
----   already does that for every module, doc-derived or not
---- @param prose the doc's prose ([`generate.prose`]), written first as
----   the module's own documentation; "" or absent for none
+--- does a test module's. A second is refused. `file` is the doc's own path, named in
+--- a generated assertion's failure message and in the header comment; never prefixed
+--- onto an error this function itself returns -- the caller already does that for
+--- every module, doc-derived or not. `prose` is the doc's prose
+--- ([`generate.prose`]), written first as the module's own documentation; "" or
+--- absent for none.
 function generate.from_blocks(blocks: {Block}, file: string, prose?: string): string?, string
   local items, trouble = to_items(blocks)
   if items == nil then

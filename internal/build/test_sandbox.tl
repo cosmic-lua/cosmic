@@ -517,9 +517,6 @@ end
 --- a host `caches` or a private `noexec` scratch, and a `reads`
 --- or `host` path that is a directory (or a socket) here. The paths are
 --- those `reads` came to, the worker's.
---- @param effective what the module declares
---- @param reads the host paths the plan binds
---- @return why, "" for none
 local function why_shared_scratch(effective: test_inputs.Effective, reads: {string}): string
   if effective.system == true then
     return "it declares `system`, which gives it the system's directories"

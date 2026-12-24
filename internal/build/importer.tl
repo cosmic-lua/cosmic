@@ -679,18 +679,13 @@ end
 --- row has no file and is Lua, so it is neither dropped nor parsed
 --- here; the plan carries it. What no input refers to any more is
 --- dropped, so the tables describe this tree and nothing older.
---- Both compile entry points do this once before planning modules.
---- @param shared the parses every checkout shares, or nil for none: a
----   source another checkout parsed with the analyzer this one runs is
----   taken from them rather than
----   parsed, and every parse made here is offered them. This borrows the
----   cache; a compile entry point or the caller must finish it.
---- @param broken where a source that does not parse is listed, rather
----   than stopping the derive, or nil to stop
---- @param outcome set to `refused` where the derive stops on what the tree holds, not on the host: a template that does
----   not compile, two files of one import path, a source that does not parse (where `broken` is nil), a directory
----   reserved to cosmic's own tree
---- @return what it parsed and took, or nil and why it could not
+--- Both compile entry points do this once before planning modules. `shared` is the parses every checkout shares, or
+--- nil for none: a source another checkout parsed with the analyzer this one runs is taken from them rather than
+--- parsed, and every parse made here is offered them. This borrows the cache; a compile entry point or the caller
+--- must finish it. `broken` is where a source that does not parse is listed, rather than stopping the derive, or nil
+--- to stop. `outcome`: set to `refused` where the derive stops on what the tree holds, not on the host: a template
+--- that does not compile, two files of one import path, a source that does not parse (where `broken` is nil), a
+--- directory reserved to cosmic's own tree. Returns what it parsed and took, or nil and why it could not.
 function importer.derive(handle: work.Handle, shared?: importer.Shared,
                          broken?: mut {derivation.Broken}, outcome?: importer.Outcome): importer.Parses?, string
   local db = handle.db
@@ -978,8 +973,8 @@ function importer.due(early: importer.Early?, now_ns: integer, patience: integer
 end
 
 --- An [`importer.Outcome`] that says a refusal ahead of the report on standard error, as the run's other lines are said:
---- what a verb that builds the tree on purpose hands its compile.
---- @param roots_only whether what requires a refused module is left unchecked ([`importer.Outcome`])
+--- what a verb that builds the tree on purpose hands its compile. `roots_only` is whether what requires a refused
+--- module is left unchecked ([`importer.Outcome`]).
 function importer.telling(roots_only?: boolean): importer.Outcome
   return { refused = false, tell = function(line: string) log:complain(line) end, roots_only = roots_only }
 end
@@ -2028,31 +2023,22 @@ end
 --- made, or one no run has used lately, is dropped.
 ---
 --- The tree is read, checked and written by the new checker ([`internal.build.pipeline`]) in this process, by the code `tool`
---- names ([`code_identity.coded`]).
---- @param handle the working database the tree is staged in
---- @param tool the identity of the code doing the compiling, which
----   every key carries
---- @param unjudged whether a module internal.build.syntax_contracts refuses is kept
----   rather than refused: a stale tool rebuilding itself ([`internal.build.reboot`])
----   judges the tree by its own, older rules and exemptions, so it
----   leaves the last word to the tool it builds, which re-enters the
----   command. A compile the old rules refuse is kept only for this run's
----   database, never reused, so the next run compiles and judges the
----   module again; one they pass is cached as any other, since a change
----   to the rules themselves moves the tool's identity, and with it every key.
---- @param shared the compiles and parses every checkout shares, or nil
----   for none: a module whose key misses here is taken from them rather
----   than compiled, and every compile made here but a refused one is
----   offered them, as its derive takes and offers parses
----   ([`importer.derive`]). Finished before this returns, whatever it
----   returns, with whatever an earlier derive given them offered.
---- @param outcome set to `refused` where the compile returns nothing for a refusal of the source: an import cycle, a
----   global, a misplaced [`Test.policy`]; not for a trouble of the host
---- @param checks whether the compiled Lua checks a value against its declared
----   kind: each read of a place a test narrowed is wrapped in a call of `__fact` ([`lang.fact_wraps`]), and each function
----   with typed parameters checks them ([`lang.boundary_checks`]). It keys every
----   compile by [`importer.checked_tool`], so no cache shares an entry between the two.
---- @param wanted with `checks`, what says which modules need them; every module has them without it
+--- names ([`code_identity.coded`]). `handle` is the working database the tree is staged in. `tool` is the identity of
+--- the code doing the compiling, which every key carries. `unjudged` is whether a module
+--- internal.build.syntax_contracts refuses is kept rather than refused: a stale tool rebuilding itself
+--- ([`internal.build.reboot`]) judges the tree by its own, older rules and exemptions, so it leaves the last word to
+--- the tool it builds, which re-enters the command. A compile the old rules refuse is kept only for this run's
+--- database, never reused, so the next run compiles and judges the module again; one they pass is cached as any
+--- other, since a change to the rules themselves moves the tool's identity, and with it every key. `shared` is the
+--- compiles and parses every checkout shares, or nil for none: a module whose key misses here is taken from them
+--- rather than compiled, and every compile made here but a refused one is offered them, as its derive takes and
+--- offers parses ([`importer.derive`]). Finished before this returns, whatever it returns, with whatever an earlier
+--- derive given them offered. `outcome`: set to `refused` where the compile returns nothing for a refusal of the
+--- source: an import cycle, a global, a misplaced [`Test.policy`]; not for a trouble of the host. `checks` is whether
+--- the compiled Lua checks a value against its declared kind: each read of a place a test narrowed is wrapped in a
+--- call of `__fact` ([`lang.fact_wraps`]), and each function with typed parameters checks them
+--- ([`lang.boundary_checks`]). It keys every compile by [`importer.checked_tool`], so no cache shares an entry
+--- between the two. `wanted`: with `checks`, what says which modules need them; every module has them without it.
 function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
                           shared?: importer.Shared, checks?: boolean, again?: boolean,
                           outcome?: importer.Outcome, wanted?: importer.Wanted): importer.Result?, string

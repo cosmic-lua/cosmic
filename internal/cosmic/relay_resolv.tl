@@ -235,10 +235,8 @@ end
 --- TCP port, 53 for every server resolv.conf names, and a link-local
 --- one with the interface it is reached on. With none configured, the
 --- resolver's default, 127.0.0.1 at 53. Nil and why where they cannot be
---- listed: the system's words where the configuration cannot be read.
---- @param resolv_conf string|nil A resolv.conf to read in place of the system's
---- @return {Endpoint}|nil The servers
---- @return string Why there are none, "" otherwise
+--- listed: the system's words where the configuration cannot be read. Returns
+--- why there are none, "" otherwise.
 function resolv.nameservers(resolv_conf?: string): {resolv.Endpoint}?, string
   local listed, trouble = raw.nameservers(resolv_conf)
   if listed == nil then return nil, trouble end
@@ -296,17 +294,13 @@ end
 --- to `request.timeout_ns`; anywhere else it holds the thread, and a
 --- signal an open [`Signal.guard`] catches ends it. The lookup, and every
 --- socket c-ares holds for it, is closed however the call ends, a task
---- cancelled in its wait included.
---- @param name string The host name or numeric address
---- @param request resolv.Request What to ask
---- @return {raw_socket.Resolved}|nil Every address, at least one
---- @return string What went wrong, when there are none: [`Poll.TIMEOUT`]
---- where the time ran out, "interrupted" where a guard caught a signal,
---- [`Poll.CANCELLED`] for a task cancelled, "name not found", "name has no
---- address", "name server failed", "Invalid argument", or the system's
---- words ("Connection refused" where every server refuses); a
---- `complete` lookup that one family failed says which first: "the IPv6
---- lookup: name server failed"
+--- cancelled in its wait included. `name` is the host name or numeric address.
+--- Returns every address, at least one, then what went wrong, when there are none:
+--- [`Poll.TIMEOUT`] where the time ran out, "interrupted" where a guard caught a
+--- signal, [`Poll.CANCELLED`] for a task cancelled, "name not found", "name has no
+--- address", "name server failed", "Invalid argument", or the system's words
+--- ("Connection refused" where every server refuses); a `complete` lookup that one
+--- family failed says which first: "the IPv6 lookup: name server failed".
 function resolv.lookup(name: string, request: resolv.Request): {raw_socket.Resolved}?, string
   local timeout_ns = request.timeout_ns
   local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, request.hosts,
@@ -343,14 +337,9 @@ end
 --- Asks for the records of type `record_type` that `name` has, as
 --- [`resolv.lookup`] runs its lookup, and returns the whole response,
 --- the bytes of a DNS message. `request.hosts` and `request.complete` do
---- not apply.
---- @param name string The name
---- @param record_type integer The type, 1 to 65535
---- @param request resolv.Request What to ask
---- @return string|nil The response
---- @return string What went wrong, when there is none, as
---- [`resolv.lookup`] says it; "name has no record of that type" in place
---- of "name has no address"
+--- not apply. `record_type` is the type, 1 to 65535. Returns what went
+--- wrong, when there is none, as [`resolv.lookup`] says it; "name has no
+--- record of that type" in place of "name has no address".
 function resolv.records(name: string, record_type: integer, request: resolv.Request): string?, string
   local timeout_ns = request.timeout_ns
   local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, nil, nil,

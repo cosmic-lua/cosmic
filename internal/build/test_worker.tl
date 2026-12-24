@@ -2783,8 +2783,6 @@ local purge_delay_ms <const> = 10
 --- else fails even if a finalizer ends the process after the report was
 --- written.
 ---
---- @param argv `cosmic test --worker <root> <module> <test> <tmp> <children>
---- <needs> [--sandboxed] --store <store> <closure>... --tree <tree>...`:
 ---
 --- - `children` is a directory, not yet there, to collect the coverage
 ---   of the processes the test starts in.
@@ -2821,7 +2819,8 @@ local purge_delay_ms <const> = 10
 --- no grant left at the store ([`internal.build.test_hold`]). That is a
 --- sandboxed worker whose module does not declare `tool`, so what the
 --- program would run, the tool's own modules, which no key of the test
---- holds, is none of its test's ([`Hold`]).
+--- holds, is none of its test's ([`Hold`]). `argv`: `cosmic test --worker <root> <module> <test> <tmp>
+--- <children> <needs> [--sandboxed] --store <store> <closure>... --tree <tree>...`:.
 function worker.run(argv: {string}): integer
   -- Not a failure where it cannot be set (macOS's malloc keeps its own): a worker runs as well at 0.
   local _, _ = sys.purge_delay(purge_delay_ms)

@@ -292,8 +292,8 @@ local function complain(message: string)
   local _, _ = Fs.put(Fs.stderr, "eval/summarize: " .. message .. "\n")
 end
 
---- @param argv the words after the script's path
---- @param program this script's own path
+--- `argv` is the words after the script's path. `program` is this
+--- script's own path.
 local function run(argv: {string}, program: string): integer
   local transcript = argv[1]
   if transcript == nil or argv[2] ~= nil then

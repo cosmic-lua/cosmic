@@ -13,8 +13,8 @@
 --- it, and it needs [`internal.build.test_hold`] alone, where dispatch's `-e` would
 --- load the checker to type a chunk.
 
---- Runs the command line and returns its exit code.
---- @param argv the command line, the verb at slot 1
+--- Runs the command line and returns its exit code. `argv` is the
+--- command line, the verb at slot 1.
 local function main(argv: {string}): integer
   local mode = argv[2]
   if argv[1] == "test" and (mode == "--worker" or mode == "--worker-no-tool") then

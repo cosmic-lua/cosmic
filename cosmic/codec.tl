@@ -45,9 +45,8 @@ end
 --- Failure of `why` under the module's name.
 local refuse <const> = Failure.refuser("codec")
 
---- Bytes as lowercase hexadecimal, two digits per byte.
---- @param s string The bytes to encode
---- @return string Twice as many hex digits
+--- Bytes as lowercase hexadecimal, two digits per byte. Returns twice
+--- as many hex digits.
 function Codec.hex(s: string): string
   return raw.hex(s)
 end
@@ -55,7 +54,6 @@ end
 --- The bytes hexadecimal text spells, reading either case. Returns
 --- nil and a Failure for an odd number of digits or a character that
 --- is not a hex digit.
---- @param s string The hex text
 function Codec.unhex(s: string): (string) | (nil, Failure)
   local bytes, at = raw.unhex(s)
   if bytes ~= nil then
@@ -91,8 +89,6 @@ end
 
 --- Bytes as base64 in the standard alphabet (`A-Z a-z 0-9 + /`),
 --- `=`-padded to a multiple of four characters, with no line breaks.
---- @param s string The bytes to encode
---- @return string The base64 text
 function Codec.base64(s: string): string
   return raw.base64(s, false, true)
 end
@@ -102,7 +98,6 @@ end
 --- outside the alphabet (whitespace and line breaks included), `=`
 --- anywhere but the last one or two places, or a last character whose
 --- unused bits are not zero.
---- @param s string The base64 text
 function Codec.unbase64(s: string): (string) | (nil, Failure)
   return decode(s, false, true, false, "base64")
 end
@@ -110,16 +105,14 @@ end
 --- The bytes standard, padded base64 spells when broken into lines, as
 --- MIME (RFC 2045) writes an email attachment and PEM a key: every CR and
 --- LF is skipped, and the rest is as strict as [`Codec.unbase64`]. Any
---- other whitespace refuses it.
---- @param s string The base64 text, in lines
+--- other whitespace refuses it. `s` is the base64 text, in lines.
 function Codec.unbase64_lines(s: string): (string) | (nil, Failure)
   return decode(s, false, true, true, "base64")
 end
 
 --- Bytes as unpadded base64 in the URL- and filename-safe alphabet
 --- (`-` and `_` in place of `+` and `/`), the form JSON Web Tokens use.
---- @param s string The bytes to encode
---- @return string The base64url text, without `=` padding
+--- Returns the base64url text, without `=` padding.
 function Codec.base64url(s: string): string
   return raw.base64(s, true, false)
 end
@@ -128,7 +121,6 @@ end
 --- and refuses `=` padding: returns nil and a Failure for a length
 --- that leaves one character over, a character outside the alphabet,
 --- or a last character whose unused bits are not zero.
---- @param s string The base64url text
 function Codec.unbase64url(s: string): (string) | (nil, Failure)
   return decode(s, true, false, false, "base64url")
 end

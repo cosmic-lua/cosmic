@@ -2686,8 +2686,8 @@ function Grader.grade(name: string, dir: string, testdata: string,
   return 0
 end
 
---- @param argv the words after the script's path
---- @param program this script's own path
+--- `argv` is the words after the script's path. `program` is this
+--- script's own path.
 function Grader.run(argv: {string}, program: string): integer
   local name, dir = argv[1], argv[2]
   if name == nil or TASKS[name] == nil or dir == nil or argv[3] ~= nil then

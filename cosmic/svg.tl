@@ -57,8 +57,6 @@ local NAME <const> = "^[%a_][%w_.:-]*$"
 --- `x` as text: an integer below 1e15 with no point, else the fewest
 --- digits (of 15 to 17, as C's `%g` writes them) that read back as `x`.
 --- Raises for a number that is not finite.
---- @param x number The number
---- @return string The text
 function Svg.num(x: number): string
   if x ~= x or x == math.huge or x == -math.huge then
     error("svg: " .. tostring(x) .. " is no number an attribute can hold", 2)
@@ -77,9 +75,6 @@ end
 --- [`Svg.num`] writes it, a string as it is. For path data and
 --- transforms: `Svg.f("M{} {} L{} {}", x, y, x + 10, y)`. Raises when
 --- the count of values is not the count of `{}`.
---- @param pattern string The text, with a `{}` for each value
---- @param ... Svg.Value The values
---- @return string The text
 function Svg.f(pattern: string, ...: Svg.Value): string
   local args = table.pack(...)
   local _, holes = pattern:gsub("{}", "")
@@ -98,10 +93,6 @@ end
 
 --- The element `name` with `attrs` and the nodes of `...` in it. Raises
 --- for a name that is no XML name.
---- @param name string The element's name
---- @param attrs {string: Svg.Value} | nil Its attributes
---- @param ... Svg.Node What it holds
---- @return Svg.Node The element
 function Svg.el(name: string, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.Node
   if name:find(NAME) == nil then
     error("svg: " .. string.format("%q", name) .. " is no element name", 2)
@@ -118,8 +109,6 @@ function Svg.el(name: string, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.N
 end
 
 --- The nodes of `list` as one node, written one after another.
---- @param list {Svg.Node} The nodes
---- @return Svg.Node The group
 function Svg.all(list: {Svg.Node}): Svg.Node
   local kids: mut {Svg.Node} = {}
   for _, kid in ipairs(list) do
@@ -130,15 +119,11 @@ end
 
 --- A group of nothing: what an element is given where there is nothing
 --- to draw.
---- @return Svg.Node The group
 function Svg.none(): Svg.Node
   return Svg.all({})
 end
 
 --- `f` of each of `list` and its place in it (from 1), as [`Svg.all`].
---- @param list {T} The values
---- @param f function(T, integer): Svg.Node What each is drawn as
---- @return Svg.Node The group
 function Svg.map<T>(list: {T}, f: function(T, integer): Svg.Node): Svg.Node
   local out: mut {Svg.Node} = {}
   for i, v in ipairs(list) do
@@ -148,19 +133,13 @@ function Svg.map<T>(list: {T}, f: function(T, integer): Svg.Node): Svg.Node
   return Svg.all(out)
 end
 
---- A `<g>` with `attrs` around `...`.
---- @param attrs {string: Svg.Value} | nil Its attributes
---- @param ... Svg.Node What it holds
---- @return Svg.Node The group element
+--- A `<g>` with `attrs` around `...`. Returns the group element.
 function Svg.g(attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.Node
   return Svg.el("g", attrs, ...)
 end
 
---- `...` moved by (x, y): a `<g transform="translate(x y)">`.
---- @param x number Right
---- @param y number Down
---- @param ... Svg.Node What it moves
---- @return Svg.Node The group element
+--- `...` moved by (x, y): a `<g transform="translate(x y)">`. Returns
+--- the group element.
 function Svg.translate(x: number, y: number, ...: Svg.Node): Svg.Node
   return Svg.el("g", { transform = Svg.f("translate({} {})", x, y) }, ...)
 end
@@ -179,65 +158,38 @@ end
 
 --- A `<rect>` at (x, y), `w` by `h`, with `more` attributes (`fill`,
 --- `rx`, ...).
---- @param x number Left
---- @param y number Top
---- @param w number Width
---- @param h number Height
---- @param more {string: Svg.Value} | nil More attributes
---- @return Svg.Node The element
 function Svg.rect(x: number, y: number, w: number, h: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("rect", merged({ x = x, y = y, width = w, height = h }, more))
 end
 
 --- A `<circle>` about (cx, cy) of radius `r`, with `more` attributes.
---- @param cx number Centre, across
---- @param cy number Centre, down
---- @param r number Radius
---- @param more {string: Svg.Value} | nil More attributes
---- @return Svg.Node The element
+--- `cx`: centre, across. `cy`: centre, down.
 function Svg.circle(cx: number, cy: number, r: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("circle", merged({ cx = cx, cy = cy, r = r }, more))
 end
 
 --- An `<ellipse>`: a circle stretched, `rx` across and `ry` down from
---- its middle (cx, cy), with `more` attributes.
---- @param cx number Middle, left to right
---- @param cy number Middle, top to bottom
---- @param rx number Half its width
---- @param ry number Half its height
---- @param more {string: Svg.Value} | nil More attributes
---- @return Svg.Node The element
+--- its middle (cx, cy), with `more` attributes. `cx`: middle, left to
+--- right. `cy`: middle, top to bottom.
 function Svg.ellipse(cx: number, cy: number, rx: number, ry: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("ellipse", merged({ cx = cx, cy = cy, rx = rx, ry = ry }, more))
 end
 
 --- A `<line>` from (x1, y1) to (x2, y2), with `more` attributes
---- (`stroke`, ...).
---- @param x1 number Start, across
---- @param y1 number Start, down
---- @param x2 number End, across
---- @param y2 number End, down
---- @param more {string: Svg.Value} | nil More attributes
---- @return Svg.Node The element
+--- (`stroke`, ...). `x1`: start, across. `y1`: start, down. `x2`: end,
+--- across. `y2`: end, down.
 function Svg.line(x1: number, y1: number, x2: number, y2: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("line", merged({ x1 = x1, y1 = y1, x2 = x2, y2 = y2 }, more))
 end
 
 --- A `<path>` along `d` (path data, as [`Svg.f`] makes it), with `more`
 --- attributes.
---- @param d string The path data
---- @param more {string: Svg.Value} | nil More attributes
---- @return Svg.Node The element
 function Svg.path(d: string, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("path", merged({ d = d }, more))
 end
 
---- A `<text>` at (x, y) saying `words`, with `more` attributes.
---- @param x number Across
---- @param y number Down, to the baseline
---- @param words string What it says
---- @param more {string: Svg.Value} | nil More attributes
---- @return Svg.Node The element
+--- A `<text>` at (x, y) saying `words`, with `more` attributes. `y`:
+--- down, to the baseline.
 function Svg.text(x: number, y: number, words: string, more?: {string: Svg.Value}): Svg.Node
   local node = Svg.el("text", merged({ x = x, y = y }, more))
   node.text = words
@@ -247,11 +199,6 @@ end
 --- The `<svg>` element of a picture `width` by `height`, its `viewBox`
 --- the same, with `attrs` (over these, a `viewBox` of its own say) and
 --- `...` in it.
---- @param width number Its width
---- @param height number Its height
---- @param attrs {string: Svg.Value} | nil More attributes
---- @param ... Svg.Node What it holds
---- @return Svg.Node The element
 function Svg.svg(width: number, height: number, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.Node
   local base: {string: Svg.Value} = { xmlns = "http://www.w3.org/2000/svg", width = width, height = height,
     viewBox = Svg.f("0 0 {} {}", width, height) }
@@ -322,8 +269,6 @@ end
 
 --- `node` written as text. Raises for a name that is no XML name, a
 --- number that is not finite, or a group given text or attributes.
---- @param node Svg.Node The node
---- @return string The text
 function Svg.render(node: Svg.Node): string
   local out: mut {string} = {}
   write(node, out)
@@ -333,8 +278,6 @@ end
 --- `node` written as text, as HTML a page can hold: an `<svg>` element in
 --- HTML is SVG, and every text and value in it was escaped (what names
 --- do is the program's, as the module says).
---- @param node Svg.Node The node
---- @return Html.SafeHtml The markup
 function Svg.html(node: Svg.Node): Html.SafeHtml
   return Html.trust(Svg.render(node))
 end

@@ -113,9 +113,8 @@ end
 --- `trouble`, the reason a file run's build failed, with a line saying `--standalone` where the file it names is not the
 --- file run and the file run requires no module of the project: `--standalone` finds only `cosmic.*` modules, so
 --- it is the way to run such a file past a refused file beside it, and no way for one that requires a project module,
---- directly or through another. A file that does not parse gets no hint.
---- @param file the path named on the command line
---- @param name the module of that file
+--- directly or through another. A file that does not parse gets no hint. `file` is the path named on the command
+--- line.
 local function with_standalone_hint(trouble: string, file: string, name: string): string
   local culprit = trouble:match("^([^:\n]+):")
   if culprit == nil or not (culprit:match("%.tl$") ~= nil or culprit:match("%.tmpl$") ~= nil) then
@@ -206,7 +205,7 @@ end
 --- ([`reboot.settled`]), and the projection that run left is the one a build would write again. Nil where any of
 --- that does not hold, or cannot be read: the run then waits for the lock, as ever. The projection is attached as
 --- [`run_projected`] attaches it, so a build that publishes another meanwhile is one the locked run meets too.
---- @param standing what the tree is to the running tool ([`tree.standing`])
+--- `standing` is what the tree is to the running tool ([`tree.standing`]).
 local function run_unlocked(file: string, argv: {string}, tree_root: Root, name: string,
                             standing: tree_type.Standing): integer?
   local build_paths = require("internal.build.paths")
@@ -244,10 +243,8 @@ end
 --- called the same way, through that field. What the function returns
 --- is the exit code as a built program's is -- see internal/build/exit_status.tl: nil
 --- is 0, and anything but a whole number from 0 to 255, or text naming
---- one, exits 2. No function at all is 0.
---- @param file the path named on the command line
---- @param argv the whole command line, `file` at slot 1; the file sees only
----   what follows it, as its own `argv`
+--- one, exits 2. No function at all is 0. `argv` is the whole command line, `file` at
+--- slot 1; the file sees only what follows it, as its own `argv`.
 local function run(file: string, argv: {string}): integer
   local Clock = require("cosmic.clock")
   local clock = require("internal.build.clock")
@@ -391,8 +388,8 @@ end
 --- stages nothing and writes no build directory. nil where the file runs in its tree, which then reads, checks and
 --- reports it as ever. The run is still a source run of the module the file is: [`Proc.relaunch`] names the file as
 --- its `script`. A tool built from a checkout holds itself
---- to it first, as the tree run does ([`reboot.checkout_exit`]); a release is built from none.
---- @param argv the whole command line, the file at slot 1
+--- to it first, as the tree run does ([`reboot.checkout_exit`]); a release is built from none. `argv` is the whole
+--- command line, the file at slot 1.
 local function run_alone(file: string, argv: {string}): integer?
   local Fs = require("cosmic.fs")
   local standalone = require("internal.build.standalone")
@@ -458,9 +455,7 @@ end
 --- of it writes `<dir>/<pid>.prof` (`cosmic help profile`). The core reads the variable as it starts, before any
 --- Lua runs, so this process starts the tool again with it set, and exits as that child does (128 plus the signal
 --- that ended it); one that has it set already runs the command. 2 for a line it refuses, 5 where it cannot start
---- the child.
---- @param argv the command line, `--profile` at slot 1
---- @param main what runs the command where the variable is set already
+--- the child. `argv` is the command line, `--profile` at slot 1.
 local function profiled(argv: {string}, main: function({string}): integer): integer
   local dir = argv[2]
   if dir == nil or dir == "" or dir:sub(1, 1) == "-" or argv[3] == nil then
@@ -521,8 +516,8 @@ local function asks_help(argv: {string}): boolean
   return word ~= nil and (second == "--help" or second == "-h") and spec_of(word) ~= nil
 end
 
---- Runs the command line and returns its exit code.
---- @param argv the command line, the verb at slot 1
+--- Runs the command line and returns its exit code. `argv` is the
+--- command line, the verb at slot 1.
 function Dispatch.main(argv: {string}): integer
   local word = argv[1]
   if word == "--profile" then
