@@ -1281,7 +1281,7 @@ function Agent.parse(argv: {string}): Agent.Options?, string
     most = most + (t.usd or 0) * #tools * got.integers["--reps"]!
   end
   if most > Agent.SEARCH_ROUND_USD + 1e-9 then
-    return nil, ("the search tasks could spend $%.2f, and a round's may spend $%.2f: ask for fewer tasks or --reps"):format(
+    return nil, ("the limits of the search runs come to $%.2f, over a round's $%.2f: ask for fewer tasks or --reps"):format(
       most, Agent.SEARCH_ROUND_USD)
   end
   for _, t in ipairs(tasks) do

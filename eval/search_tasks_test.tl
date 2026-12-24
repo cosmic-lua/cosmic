@@ -41,13 +41,13 @@ local function test_all_leaves_the_search_tasks_out()
   assert(#options.tasks == #Agent.tasks)
 end
 
---- What a round's search runs may spend together is known before the first, and holds.
+--- The limits of a round's search runs are added up before the first.
 local function test_a_round_of_search_tasks_that_could_spend_too_much_is_refused()
   local fits = math.tointeger(Agent.SEARCH_ROUND_USD // (2 * Agent.SEARCH_RUN_USD))!
   local options, why = parsed("search-ledger", fits)
   assert(options ~= nil, why)
   local refused, because = parsed("search-ledger", fits + 1)
-  assert(refused == nil and because:find("could spend", 1, true) ~= nil, because)
+  assert(refused == nil and because:find("over a round's", 1, true) ~= nil, because)
 end
 
 local function test_a_search_task_that_is_not_there_is_refused()
