@@ -10,6 +10,10 @@ export function to64(bytes) {
 }
 /** What a program holds in place of the OpenRouter key, which only this page puts in, for openrouter.ai alone. */
 export const KEPT_KEY = 'sk-or-v1-kept-by-this-tab';
+/** What `git` holds in place of the GitHub token. The page puts the token in for api.github.com alone, where the shell of a
+ *  terminal started `git`: one that a program or an agent starts reads public repositories, and pushes nothing. */
+const KEPT_TOKEN = 'github-token-kept-by-this-tab';
+const TOKEN_FOR = [['GET', /^\/repos\/[\w.-]+\/[\w.-]+(\/(git|commits|pulls)(\/|$)|$)/], ['POST', /^\/repos\/[\w.-]+\/[\w.-]+\/(git\/(blobs|trees|commits|refs)|pulls)$/], ['PATCH', /^\/repos\/[\w.-]+\/[\w.-]+\/git\/refs\/heads\/./]];
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20;
@@ -67,12 +71,13 @@ export class Kernel {
 
   /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream of a program that started it.
    *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
+   *  `typed`: the shell of a terminal starts it, for the person.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, parent, serve, env: own = {}, agent = false, draws}) {
+  start(words, {out, parent, serve, env: own = {}, agent = false, typed = false, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
-    const missed = [];
-    const program = {
+    const missed = [], git = typed && !agent && words[0] === 'git';
+    const program = {git,
       words, shell: !!serve, agent: agent || words.slice(0, 4).includes('agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
@@ -120,9 +125,9 @@ export class Kernel {
       } else if (kind === 'page' && parent) { on(bytes => parent({bytes}), () => {}); to({opened: true}); }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
-    Promise.all([this.loading(), this.home(), this.cosmic('hello')]).then(([module, files, {openrouter}]) => {
+    Promise.all([this.loading(), this.home(), this.cosmic('hello'), git ? this.cosmic('secret', {name: 'github'}) : {}]).then(([module, files, {openrouter}, {value: token}]) => {
       if (over) return;
-      const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
+      const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...(token ? {GITHUB_TOKEN: KEPT_TOKEN} : {}), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
       worker.postMessage({module, args: ['cosmic', ...words], env, files});
       live = true;
       if (missed.length) worker.postMessage({changes: missed});
@@ -151,7 +156,7 @@ export class Kernel {
     if (close === null) return;
     if (program.agent && (kind === 'tcp' || way === 'node')) throw new Error('the agent does not reach the tailnet from this tab');
     const then = (writes, closes) => { write = writes; close = closes; };
-    if (kind === 'tls' && way === 'browser') this.browser({host, port, agent: program.agent}, to, then); else this.tcp({host, port}, to, then, kind === 'tls');
+    if (kind === 'tls' && way === 'browser') this.browser({host, port, agent: program.agent, git: program.git}, to, then); else this.tcp({host, port}, to, then, kind === 'tls');
     for (const bytes of early.splice(0)) write(bytes);
   }
 
@@ -203,7 +208,7 @@ export class Kernel {
     on(bytes => { try { take(bytes); } catch (error) { sent = true; to({why: error.message}); } }, () => stop.abort());
     to({opened: true});
   }
-  async fetched({host, port, agent}, {method, path, headers}, body, to, signal) {
+  async fetched({host, port, agent, git}, {method, path, headers}, body, to, signal) {
     try {
       // A path that does not begin as one would go on with the host's name.
       if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
@@ -215,6 +220,13 @@ export class Kernel {
         const {value} = await this.cosmic('secret', {name: 'openrouter'});
         kept.set('authorization', 'Bearer ' + value); secret = true;
       }
+      if (kept.get('authorization') === 'Bearer ' + KEPT_TOKEN) {
+        if (!git || url.origin !== 'https://api.github.com' || /%2f|%5c|%2e/i.test(url.pathname) || !TOKEN_FOR.some(([how, where]) => how === method && where.test(url.pathname))) throw new Error('the GitHub token goes to the repositories of api.github.com alone, for `git`');
+        const {value} = await this.cosmic('secret', {name: 'github'});
+        kept.set('authorization', 'Bearer ' + value); secret = true;
+      }
+      // GitHub takes the version of its API that it answers with anyway, and not every browser may name it.
+      if (url.origin === 'https://api.github.com') kept.delete('x-github-api-version');
       const answer = await fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal,
         credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret || agent ? 'error' : 'follow'});
       let text = `HTTP/1.1 ${answer.status} ${answer.statusText || 'OK'}\r\nconnection: close\r\n`;

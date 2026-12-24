@@ -52,7 +52,7 @@ export class Verbs {
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
     if (!this.kernel.loaded) { io.err('Loading cosmic, 17 MB, once…\n', 'soft'); await this.held(this.kernel.loading()); }
     this.terminal.named?.(['cosmic', ...words].join(' '));
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {draws: io.draws, env: {...io.env, PWD: io.cwd}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {typed: true, draws: io.draws, env: {...io.env, PWD: io.cwd}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program);
     const status = await program.done;
     this.terminal.named?.('');
@@ -84,9 +84,20 @@ export class Verbs {
     }
   }
 
+  /** Keeps the token that `git push` and `git pr` need, or forgets it. */
+  async token(clear, io) {
+    const {tab} = this;
+    if (clear) { await tab.secret('github', ''); io.out('Forgotten.\n'); return; }
+    io.out('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); io.out('\n\n');
+    const token = (await this.held(this.terminal.ask('GitHub token (github_pat_…): ', true))).trim();
+    if (!/^(github_pat_|gh[pous]_)\w{20,250}$/.test(token)) throw new Error('that is no GitHub token');
+    await tab.secret('github', token);
+    io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Only git in your terminal uses it, scripts you run there too, and with GitHub alone. Programs and agents never see it.\n`);
+  }
   async key(words, io) {
     const {tab} = this, [got, [name, ...more]] = options(words, {clear: false});
-    if (name !== 'openrouter' || more.length) throw new Error('cosmic key openrouter [--clear]; the key is asked for, so that no history holds it');
+    if (name === 'github' && !more.length) return this.token(got.clear, io);
+    if (name !== 'openrouter' || more.length) throw new Error('cosmic key openrouter|github [--clear]; the key is asked for, so that no history holds it');
     if (got.clear) { await tab.secret('openrouter', ''); io.out('Forgotten.\n'); return; }
     const key = (await this.held(this.terminal.ask('OpenRouter key (sk-or-…): ', true))).trim();
     if (!/^sk-or-[\w-]{10,200}$/.test(key)) throw new Error('that is no OpenRouter key; make one at https://openrouter.ai/keys');
