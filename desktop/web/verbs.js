@@ -49,10 +49,10 @@ export class Verbs {
 
   /** A command that the tab's program reads: what it asks the page to do first, and then what it says. */
   async asked(words, io) {
-    const {tab, terminal} = this, ask = {words, cwd: io.cwd}, held = more => this.held(tab.command({...ask, ...more}), tab.cancel);
+    const {tab, terminal} = this, ask = {words, cwd: io.cwd}, held = more => this.held(tab.command({...ask, ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
     let got = await held({});
     if (got.seal) await this.quietly(async () => {
-      await this.seal(io);
+      await this.seal(io, got.begins);
       if (!got.question) return;
       if (got.link) { terminal.print(got.before); terminal.link(got.link); terminal.print('\n\n'); }
       ask.typed = (await this.held(terminal.ask(got.question, true))).trim();
@@ -64,8 +64,9 @@ export class Verbs {
 
   /** Does `work`, which asks for a key: what is typed ahead of the question is not shown, and goes to nothing else. */
   async quietly(work) { this.terminal.hush(true); try { return await work(); } finally { this.terminal.hush(false); } }
-  /** Offers a passkey before the first secret is kept, so that it is written open only for whoever says so, once. */
-  async seal(io) {
+  /** Offers a passkey before the first secret is kept, so that it is written open only for whoever says so, once. `begins` is
+   *  how the key does that is asked for next, if one is. */
+  async seal(io, begins) {
     // Drawn at once, as the questions are: what goes by the shell would come after them.
     const {tab} = this, say = text => this.terminal.print(text);
     if (!io.terminal) return;
@@ -75,7 +76,7 @@ export class Verbs {
       if (/^no?$/i.test(said)) { await tab.leave_open(); say('`cosmic lock` does it later.\n\n'); break; }
       ask = 'Enter makes a passkey, n goes on without: ';
       // Anything else is no answer. A key that came already is for the next question.
-      if (!/^(y|yes)?$/i.test(said)) { if (/^\S{12,}$/.test(said)) early = said; continue; }
+      if (!/^(y|yes)?$/i.test(said)) { if (begins && /^\S{12,}$/.test(said) && said.startsWith(begins)) early = said; continue; }
       if (!tab.unsealed()) break;
       say('Your browser asks twice: to make a passkey, then to use it.\n');
       try { await this.held(tab.lock(), tab.unask); say('Sealed. Your passkey opens this tab the next time you load the page.\n\n'); } catch (error) { if (error.stopped) throw error; say(`It is not sealed: ${error.message}\n\n`); }

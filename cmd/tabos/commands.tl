@@ -43,6 +43,8 @@ local record Answer
   link?: string
   --- What it asks for, hidden.
   question?: string
+  --- How what it asks for begins.
+  begins?: string
   --- What it joins with: the `name`, `control`, `key`, `auth` and `exit` that were given. After any of these it asks `again`.
   join?: {string: string}
   --- What of the page's own ends with the tailnet: `down` or `logout`.
@@ -240,16 +242,16 @@ local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   end
   if not asked.again then
     if company ~= nil then
-      return { text = "", seal = true, question = company.name .. " key (" .. company.begins .. "…): " }
+      return { text = "", seal = true, question = company.name .. " key (" .. company.begins .. "…): ", begins = company.begins }
     end
-    return { text = "", seal = true, question = "GitHub token (github_pat_…): ", link = "https://github.com/settings/personal-access-tokens/new",
+    return { text = "", seal = true, question = "GitHub token (github_pat_…): ", begins = "g", link = "https://github.com/settings/personal-access-tokens/new",
       before = "Make a token for the repositories you choose, with \"Contents\" and \"Pull requests\", read and write:\n\n  " }
   end
   if company ~= nil then
     if not key_of(company, asked.typed) then
       return nil, Failure.new("that is no " .. company.name .. " key; make one at " .. company.keys)
     end
-  elseif not (is_key(asked.typed, "github_pat_", 20, 250) or (asked.typed:find("^gh[pous]_") ~= nil and is_key(asked.typed, asked.typed:sub(1, 4), 20, 250))) then
+  elseif asked.typed:find("-", 1, true) ~= nil or not (is_key(asked.typed, "github_pat_", 20, 250) or (asked.typed:find("^gh[pous]_") ~= nil and is_key(asked.typed, asked.typed:sub(1, 4), 20, 250))) then
     return nil, Failure.new("that is no GitHub token")
   end
   local ok, why = desk.write("secret." .. id, asked.typed)

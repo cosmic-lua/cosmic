@@ -220,7 +220,7 @@ local class Desk
       tunneled = function(): boolean return self.tunnel:carries_all() end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true })
     if got == nil then return nil, why end
     local out: mut {string: Json.Value} = { text = got.text, seal = got.seal == true, before = got.before or "", link = got.link or "",
-      question = got.question or "", ends = got.ends or "" }
+      question = got.question or "", begins = got.begins or "", ends = got.ends or "" }
     if got.join ~= nil then
       local join: mut {string: Json.Value} = {}
       for name, value in pairs(got.join) do
