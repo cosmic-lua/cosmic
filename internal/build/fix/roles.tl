@@ -20,7 +20,7 @@ local record Roles
   enum Role
     -- an operator, keyword, name, literal or any token that is spaced from both neighbours
     "word"
-    -- `,`: tight before
+    -- `,`, and a `;` that is kept: tight before
     "comma"
     -- `:` of a declaration, a parameter or a return list: tight before
     "colon"
@@ -92,6 +92,8 @@ end
 --- others.
 local TEXT_ROLES <const>: {string: Roles.Role} = {
   [","] = "comma", [":"] = "colon", ["?"] = "question", ["."] = "dot", ["("] = "call_open", [")"] = "paren_close",
+  -- A `;` that is kept closes on the statement before it, as a comma does on its item.
+  [";"] = "comma",
   -- The `!` of `e!` closes on `e`, as a call's `)` does.
   ["!"] = "paren_close",
 }
