@@ -18,8 +18,8 @@ function options(words, takes) {
 
 const TOKEN = /^(github_pat_|gh[pous]_)\w{20,250}$/;
 export class Verbs {
-  /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. */
-  constructor(terminal, kernel, tab) { Object.assign(this, {terminal, kernel, tab, stop: null}); }
+  /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
+  constructor(terminal, kernel, tab, agent) { Object.assign(this, {terminal, kernel, tab, agent, stop: null}); }
   /** Waits for `promise`, or fails once Ctrl-C is pressed. */
   held(promise, undo) {
     return new Promise((done, fail) => {
@@ -32,6 +32,7 @@ export class Verbs {
    *  is typed, `io.cwd` and `io.env` are what the shell gives it, and `io.begun` takes the program once it is started. */
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
+    if (this.agent && /^(tailscale|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.tailscale(rest, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
@@ -46,15 +47,16 @@ export class Verbs {
     if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // An agent's sandbox here is the instance its snippets run in.
-    if (verb === 'agent' && /^(ask|chat)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
+    if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
     this.terminal.named?.(['cosmic', ...words].join(' '));
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {typed: true, draws: io.draws, env: {...io.env, PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
-    io.begun(program);
+    const own = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') ? tab.agent() : null;
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, env: {...io.env, PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
     if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));
     let status;
-    try { status = await program.done; } finally { if (typed) this.terminal.hues.by(null); }
+    try { status = await program.done; } finally { own?.end(); if (typed) this.terminal.hues.by(null); }
     this.terminal.named?.('');
     await this.kernel.saving;
     return status;
@@ -65,7 +67,7 @@ export class Verbs {
     if (verb === 'up') {
       const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': '', 'exit-node': ''});
       if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key, --exit-node');
-      if (!(await tab.hello()).control) await this.seal(io);
+      if (!(await tab.hello()).control) await this.quietly(() => this.seal(io));
       const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
         login: url => { this.terminal.print('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); this.terminal.print('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
       io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
@@ -86,6 +88,8 @@ export class Verbs {
     }
   }
 
+  /** Does `work`, which asks for a key: what is typed ahead of the question is not shown, and goes to nothing else. */
+  async quietly(work) { this.terminal.hush(true); try { return await work(); } finally { this.terminal.hush(false); } }
   /** Offers a passkey before the first secret is kept, so that it is written open only for whoever says so, once. `key` is the
    *  form of the key that is asked for next. */
   async seal(io, key) {
@@ -109,9 +113,11 @@ export class Verbs {
   async token(clear, io) {
     const {tab} = this;
     if (clear) { await tab.secret('github', ''); io.out('Forgotten.\n'); return; }
-    await this.seal(io, TOKEN);
-    this.terminal.print('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); this.terminal.print('\n\n');
-    const token = (await this.held(this.terminal.ask('GitHub token (github_pat_…): ', true))).trim();
+    const token = await this.quietly(async () => {
+      await this.seal(io, TOKEN);
+      this.terminal.print('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); this.terminal.print('\n\n');
+      return (await this.held(this.terminal.ask('GitHub token (github_pat_…): ', true))).trim();
+    });
     if (!TOKEN.test(token)) throw new Error('that is no GitHub token');
     await tab.secret('github', token);
     io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Only git in your terminal uses it, scripts you run there too, and with GitHub alone. Programs and agents never see it.\n`);
@@ -127,8 +133,7 @@ export class Verbs {
     if (id === 'github' && !more.length) return this.token(got.clear, io);
     if (!model || more.length) throw new Error('cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it');
     if (got.clear) { await tab.secret(id, ''); io.out('Forgotten.\n'); return; }
-    await this.seal(io, model.key);
-    const key = (await this.held(this.terminal.ask(`${model.name} key (${model.begins}): `, true))).trim();
+    const key = await this.quietly(async () => { await this.seal(io, model.key); return (await this.held(this.terminal.ask(`${model.name} key (${model.begins}): `, true))).trim(); });
     if (!model.key.test(key)) throw new Error(`that is no ${model.name} key; make one at ${model.keys}`);
     await tab.secret(id, key);
     io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Programs here never see it: the page adds it to requests for ${new URL(model.origin).hostname}.\n`);

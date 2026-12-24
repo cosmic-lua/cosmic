@@ -127,6 +127,8 @@ local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small m
 -- The addresses that read as a sentence, such as use.cosmic.as/a-database: the same desktop and the same files, with
 -- other first words. publish.sh reads the names here.
 local SCENES <const>: {string: Scene} = {
+  -- The plain address, with a store that ends with the browser's tab (app.js).
+  ["a-fresh-start"] = { title = PLAIN.title, first = PLAIN.first, motd = PLAIN.motd },
   ["a-terminal"] = { title = "cosmic, as a terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" },
   ["a-database"] = { title = "cosmic, as a database", first = "sql",
     motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\n' },

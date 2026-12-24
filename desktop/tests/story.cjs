@@ -24,8 +24,13 @@ await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes
 await t.p.reload();await t.idle();await t.p.waitForSelector('img.heaven');assert.equal(await lit(),1);
 // Nothing in the file runs or is asked for, and one that is damaged changes nothing.
 const asked=[];t.p.on('request',q=>asked.push(q.url()));
-await t.p.evaluate(()=>tab.write('sky.svg',new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="52" onload="parent.pwned=1"><script>parent.pwned=1;fetch("http://localhost:8090/evil")</script><image href="http://localhost:8090/evil.png" width="9" height="9"/><foreignObject width="9" height="9"><iframe xmlns="http://www.w3.org/1999/xhtml" src="http://localhost:8090/evil"/></foreignObject><rect width="96" height="52" fill="navy"/></svg>')));
+await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="52" onload="parent.pwned=1"><script>parent.pwned=1;fetch("http://localhost:8090/evil")</script><image href="http://localhost:8090/evil.png" width="9" height="9"/><foreignObject width="9" height="9"><iframe xmlns="http://www.w3.org/1999/xhtml" src="http://localhost:8090/evil"/></foreignObject><rect width="96" height="52" fill="navy"/></svg>')));
 await t.p.waitForTimeout(1500);assert.equal(await t.p.evaluate(()=>self.pwned),undefined);assert(!asked.some(url=>/evil/.test(url)),asked.join(' '));assert.equal(await lit(),1);
-await t.p.evaluate(()=>tab.write('sky.svg',new TextEncoder().encode('<svg')));await t.p.waitForTimeout(500);assert.equal(await lit(),1);
+await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg')));await t.p.waitForTimeout(500);assert.equal(await lit(),1);
 await t.run('rm sky.svg');await t.p.waitForFunction(()=>!document.querySelector('img.heaven'),null,{timeout:4000});
+// A fresh start has files of its own, for as long as the browser's tab is there, and changes nothing of these.
+await t.run('echo mine > mine.txt');const other=await t.ctx.newPage();other.setDefaultTimeout(6000);const ls=async()=>{await other.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle);return other.evaluate(async()=>(await tab.cosmic('files')).files.map(file=>file.path).filter(path=>!path.startsWith('.')).sort().join(' '))};
+await other.goto('http://localhost:8090/a-fresh-start');assert.equal(await ls(),'lost.tl notes.tl sky.tl stars.csv');await other.evaluate(()=>tab.kernel.write('x.txt',new Uint8Array(1)));await other.reload();assert(/x\.txt/.test(await ls()),'a reload keeps it');
+await other.close();const again=await t.ctx.newPage();await again.goto('http://localhost:8090/a-fresh-start');await again.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle);assert(!await again.evaluate(async()=>(await tab.cosmic('files')).files.some(file=>file.path==='x.txt')),'another tab begins anew');
+assert(/mine/.test(await t.run('cat mine.txt; ls')));
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log('FAIL',e.message);process.exit(1)});
