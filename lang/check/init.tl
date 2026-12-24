@@ -2029,7 +2029,8 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     local ok = #s.values == 0 or (info ~= nil and (info.export ~= nil or info.value ~= nil))
     if not ok then
       report(ctx, "export_not_declared", s, "this module returns " .. subject(ctx, s.values[1]) .. ", which no declaration describes", -- checked: index_may_be_nil
-        "return a record, class, interface or enum of the module, or a local declared with its type")
+        "return a record, class, interface or enum of the module, or a local declared with its type" ..
+          (if ctx.input.entry == true then "; a file run sets its exit code with `return function(argv: {string}): integer`" else "" end))
     end
     return
   end

@@ -276,7 +276,7 @@ local function test_add_and_between_json()
   assert(offset:find('"epoch": 1772951400', 1, true), offset)
 end
 
---- An empty zone name is a refusal here, not the raise Time.zone makes of one.
+--- An empty zone name is refused, and the option is named.
 local function test_an_empty_zone_is_refused_by_name()
   local ran = run({ "now", "--zone", "" })
   assert(ran.code == 2 and ran.out == "", ran.out)
