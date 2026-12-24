@@ -70,6 +70,9 @@ local record shared
     take: function(Held, timeout_ns?: integer): boolean
     --- Connects through the node, found again where its process ended.
     reach: function(Held, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    --- Whether the process it goes through has an exit node carry public
+    --- hosts now ([`Proxy.carries_out`]); nil where that does not answer.
+    carries: function(Held): boolean?
     --- Lets the node go, ending one started here.
     close: function(Held)
     --- Whether another process runs the node.
@@ -514,6 +517,13 @@ local class Hold is shared.Held
     return assert(self.dial)(host, port, timeout_ns)
   end
 
+  function carries(self): boolean?
+    local dial = self.dial
+    if dial == nil or not self.borrowed then return false end
+    local carries, _ = Proxy.carries_out(dial, Clock.seconds(3))
+    return carries
+  end
+
   function close(self)
     local task = self.taking
     if task ~= nil then
@@ -541,6 +551,28 @@ function shared.hold(of: shared.Node, err: function(line: string),
   return hold
 end
 
+--- Dials through `hold` for a program whose other connections go out by
+--- the machine's own network ([`Proxy.or_direct`]). Once a node has had an
+--- exit node carry its public hosts, one that has none leaves them
+--- unreached: the process that ran the first has ended, or was started
+--- again without.
+function shared.way(hold: shared.Held): Proxy.Dial
+  return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    local conn, why = hold:reach(host, port, timeout_ns)
+    if not Proxy.is_local(host) then
+      if conn ~= nil or not Proxy.is_outside(why) then
+        -- Another process may hold the node since it was found.
+        if not hold.carried and hold:carries() ~= false then hold.carried = true end
+      elseif hold.carried and hold:carries() ~= true then
+        return nil, Failure.new(host .. ": the proxy that reached the internet through an exit node has ended: " ..
+            "start it again")
+      end
+    end
+    if conn == nil then return nil, why end
+    return conn
+  end
+end
+
 --- Runs `argv`, `argv[1]` the program's path, with the proxy's variables
 --- until it ends: its status, 128 and the signal's number where one
 --- ended it. The node is the one a process already runs, or one started
@@ -560,9 +592,7 @@ function shared.run(of: shared.Node, argv: {string}, err: function(line: string)
   Poll.within(function()
     local working = Poll.spawn(function()
       if hold:take() then
-        status = shared.launch(Proxy.keep_carried(function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-          return hold:reach(host, port, timeout_ns)
-        end, function(): boolean return hold.carried end), argv, err, function(started: Child.Handle)
+        status = shared.launch(shared.way(hold), argv, err, function(started: Child.Handle)
           child = started
         end)
       elseif guard:count() == 0 then

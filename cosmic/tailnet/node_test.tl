@@ -90,6 +90,8 @@ local record Known
   --- The port of its peerapi, for a node control lets be an exit node;
   --- nil for any other.
   mut exit_port?: integer
+  --- Whether that peerapi serves IPv6 alone.
+  mut exit_v6?: boolean
 end
 
 --- The tags `hostinfo` asks for, sorted and joined.
@@ -362,7 +364,7 @@ local function node_json(n: Known, hide_home?: boolean, hide_expiry?: boolean): 
   if exit_port ~= nil then
     fields["AllowedIPs"] = { ("100.64.0.%d/32"):format(n.id), ("fd7a:115c:a1e0::%d/128"):format(n.id), "0.0.0.0/0", "::/0" }
     fields["Hostinfo"] = { Hostname = n.hostname, OS = "linux", Services = {
-      { Proto = "peerapi4", Port = exit_port }, { Proto = "peerapi6", Port = exit_port } } }
+      { Proto = if n.exit_v6 == true then "none" else "peerapi4" end, Port = exit_port }, { Proto = "peerapi6", Port = exit_port } } }
   end
   if n.no_hybrid or #n.attributes > 0 then
     local caps = Json.object_of(fields["CapMap"]) or {}
@@ -1750,7 +1752,7 @@ local function exit_node(world: World): Out
   local function output(packet: string)
     local _ = device:send(packet)
   end
-  local made: Out = { device = device, near = assert(Netstack.new({ addresses = { "100.64.0.1" }, output = output })),
+  local made: Out = { device = device, near = assert(Netstack.new({ addresses = { "100.64.0.1", "fd7a:115c:a1e0::1" }, output = output })),
     far = assert(Netstack.new({ addresses = { PUBLIC }, output = output })), asked = {} }
   out = made
   world.socks[home.key] = { world = world, public = home.key, peers = {}, derp = 0, derp_maps = 0, closed = false,
@@ -1774,7 +1776,7 @@ local function test_an_exit_node_carries_the_internet()
     eventually(function(): boolean
       return laptop:lookup("home") ~= nil
     end, "the exit node's name")
-    assert(out.device:set_peer(known_as(world, "laptop").key, { allowed_ips = { "100.64.0.2/32" } }))
+    assert(out.device:set_peer(known_as(world, "laptop").key, { allowed_ips = { "100.64.0.2/32", "fd7a:115c:a1e0::2/128" } }))
 
     local _, none = laptop:dial("site.test", 80, { timeout_ns = WAIT })
     assert(none!.message:find("no node of the tailnet", 1, true) ~= nil, tostring(none))
@@ -1794,8 +1796,12 @@ local function test_an_exit_node_carries_the_internet()
         while true do
           local conn = site:accept()
           if conn == nil then return end
-          local held <close> = conn
-          assert(held:write("a public site"))
+          local _ = Poll.spawn(function()
+            local held <close> = conn
+            assert(held:write("a public site"))
+            -- Open until the client leaves, as a browser's is.
+            while held:read() is string do end
+          end)
         end
       end),
     }
@@ -1838,7 +1844,28 @@ local function test_an_exit_node_carries_the_internet()
     changed(world)
     eventually(function(): boolean return laptop:lookup("attic") ~= nil end, "the new name")
     assert(assert(laptop:exit_node()).hostname == "attic")
+    local through <close> = assert(laptop:dial(PUBLIC, 80, { timeout_ns = WAIT }))
+    assert(through:read() == "a public site")
+    local other: Known = { ...home, id = 9, key = TailKey.generate().public.bytes, hostname = "home" }
+    world.known[#world.known + 1] = other
+    changed(world)
+    eventually(function(): boolean return laptop:lookup("home") == "100.64.0.9" end, "the name taken")
+    assert(assert(laptop:exit_node()).hostname == "attic")
+    assert(through:write("more"))
+    -- Chosen instead, it ends the connection that the first carried.
+    assert(laptop:use_exit_node("home"))
+    local _, moved = through:write("more")
+    assert(moved!.message:find("carries it no more", 1, true) ~= nil, tostring(moved))
+    assert(laptop:use_exit_node("attic"))
+    -- Peers dropped at this node's own expiry stay dropped until a map.
+    laptop:drop_peers()
+    assert(laptop:use_exit_node("attic") and next(laptop.configured) == nil)
+    world.known[#world.known] = nil
     home.hostname = "home"
+    home.exit_v6 = true
+    changed(world)
+    eventually(function(): boolean return laptop:lookup("home") == "100.64.0.1" end, "the name back")
+    assert(#assert(laptop:lookup_out(assert(laptop.stack), "site.test", WAIT)) == 2)
 
     -- An expired key carries nothing, and what went through it is reset.
     local open <close> = assert(laptop:dial(PUBLIC, 80, { timeout_ns = WAIT }))
@@ -1860,7 +1887,7 @@ local function test_an_exit_node_carries_the_internet()
     changed(world)
     eventually(function(): boolean return #assert(laptop:status()).health == 1 end, "the lost exit node in the health")
     local _, lost = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
-    assert(lost!.message:find("home is no exit node", 1, true) ~= nil, tostring(lost))
+    assert(lost!.message:find("attic is no exit node", 1, true) ~= nil, tostring(lost))
     known_as(world, "home").exit_port = 4000
     changed(world)
     eventually(function(): boolean return #assert(laptop:status()).health == 0 end, "the exit node back")

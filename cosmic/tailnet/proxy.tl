@@ -215,8 +215,9 @@ end)()
 --- loopback, link-local or private address, or a name of one label or
 --- under `localhost` or `local`. A number of one label (`134744072`) is
 --- not, as a resolver may read a public address in it.
-local function is_local(host: string): boolean
-  local bytes = Packet.address(host)
+function Proxy.is_local(host: string): boolean
+  -- `fe80::1%eth0`: the zone is no part of the address.
+  local bytes = Packet.address((host:gsub("%%.*$", "")))
   if bytes ~= nil then
     for _, prefix in ipairs(LOCAL) do
       if Ip.contains(prefix, bytes) then return true end
@@ -260,13 +261,13 @@ function Proxy.tailnet(node: Proxy.Node, reach?: Proxy.Reach): Proxy.Dial
       if tail ~= "" and (name == tail or name:sub(-#tail - 1) == "." .. tail) then
         return nil, Failure.new("no node or service of the tailnet is named " .. host)
       end
-      if exit and not is_local(name) then
+      if exit and not Proxy.is_local(name) then
         return node:dial(host, port, { timeout_ns = timeout_ns })
       end
       return nil, Failure.coded(host .. " is no name of the tailnet (" .. OUTSIDE .. ")", OUTSIDE_CODE)
     end
     if not on_tailnet(address) and not (exit and Address.refused(address, {}) == "") then
-      if exit and not is_local(address) then
+      if exit and not Proxy.is_local(address) then
         return nil, Failure.coded(address .. " is not public: " .. NOT_CARRIED, NOT_CARRIED_CODE)
       end
       return nil, Failure.coded(address .. " is no address of the tailnet (" .. OUTSIDE .. ")", OUTSIDE_CODE)
@@ -720,22 +721,6 @@ function Proxy.carries_out(dial: Proxy.Dial, timeout_ns: integer): (boolean) | (
   if Proxy.is_outside(why) then return false end
   if why.kind == "library" and why.code == NOT_CARRIED_CODE then return true end
   return nil, why
-end
-
---- `dial`, for a program whose public hosts an exit node carries: while
---- `carried` holds, a refusal of a public host is no [`Proxy.is_outside`],
---- though the node now dialed through has no exit node, so that
---- [`Proxy.or_direct`] reaches none around it.
-function Proxy.keep_carried(dial: Proxy.Dial, carried: function(): boolean): Proxy.Dial
-  return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-    local conn, why = dial(host, port, timeout_ns)
-    if conn ~= nil then return conn end
-    if Proxy.is_outside(why) and carried() and not is_local(host) then
-      return nil, Failure.new(host .. ": the proxy that reached the internet through an exit node has ended: " ..
-          "start it again, and then this program")
-    end
-    return nil, why
-  end
 end
 
 --- `dial`, and for a host it says is outside the tailnet, the machine's

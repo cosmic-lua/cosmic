@@ -731,9 +731,9 @@ local class Node is WebTailnet.Node
   --- Internal: its stable id, once a map had a peer of that name: the
   --- choice stays with that machine, whoever has the name later.
   mut exit_id: string
-  --- Internal: the node key of the exit node now carrying traffic; ""
-  --- for none.
-  mut exit_key: string
+  --- Internal: the exit node now carrying traffic, by its stable id, or
+  --- its node key where it has none; "" for none.
+  mut carrier: string
   --- Internal: whether [`drop_peers`] has run since the last map.
   mut peerless: boolean
   --- Internal: the WireGuard configuration of each peer set, by node key.
@@ -1859,7 +1859,11 @@ local class Node is WebTailnet.Node
     if device == nil or sock == nil then return end
     local version = self.version
     local out = if self.exit_name ~= "" then self:exit_peer() else nil end
-    local out_key = ""
+    local carrier = if out == nil then "" elseif out.stable_id ~= "" then out.stable_id else out.key end
+    -- Before the peers change, so that the next exit node hears nothing
+    -- of what went through the last.
+    if self.carrier ~= carrier then self:reset_carried() end
+    local carries = false
     local wanted: mut {string: boolean} = {}
     local peers: mut {SockPeer} = {}
     local past: mut {string: boolean} = {}
@@ -1886,7 +1890,7 @@ local class Node is WebTailnet.Node
         local allowed: mut {string} = routable(p)
         if out ~= nil and p.key == out.key then
           table.move(Exit.PREFIXES, 1, #Exit.PREFIXES, #allowed + 1, allowed)
-          out_key = p.key
+          carries = true
         end
         local signature = table.concat(allowed, ",") .. (if hybrid then " hybrid" else "" end)
         wanted[p.key] = true
@@ -1926,14 +1930,7 @@ local class Node is WebTailnet.Node
       device:restarted(public)
     end
     self.lapsed = past
-    local stack = self.stack
-    if self.exit_key ~= "" and self.exit_key ~= out_key and stack ~= nil then
-      -- Another exit node is no place for what was said through the last.
-      stack:reset_to(function(address: string): boolean
-        return self.by_address[address] == nil and not tailscale_address(address)
-      end, "tailnet: the exit node it went through carries it no more")
-    end
-    self.exit_key = out_key
+    if carries then self.carrier = carrier else self:reset_carried() end
     if soonest == nil then
       self.peer_expiry = nil
     else
@@ -2659,7 +2656,7 @@ local class Node is WebTailnet.Node
         if p.stable_id == self.exit_id then n = p end
       end
       if n == nil then
-        return nil, Failure.new("tailnet: the exit node " .. name .. " is gone from the tailnet")
+        return nil, Failure.new("tailnet: the exit node " .. name .. " is gone from the tailnet: choose one again")
       end
     else
       local address = self:lookup(name)
@@ -2669,11 +2666,11 @@ local class Node is WebTailnet.Node
     if n == nil or map == nil or n.id == map.self.id then
       return nil, Failure.new("tailnet: no peer is named " .. name .. ", the exit node")
     end
-    self.exit_id = n.stable_id
     if not Exit.offers(n) then
       return nil, Failure.new("tailnet: " .. name .. " is no exit node: run `tailscale set --advertise-exit-node` " ..
           "on it, then allow it in the tailnet's admin console")
     end
+    self.exit_id = n.stable_id
     return n
   end
 
@@ -2686,6 +2683,16 @@ local class Node is WebTailnet.Node
       return nil, Failure.new("tailnet: the node key of the exit node " .. self.exit_name .. " has expired")
     end
     return n
+  end
+
+  --- Internal: resets each connection that the exit node carried.
+  function reset_carried(self)
+    local stack = self.stack
+    if self.carrier == "" or stack == nil then return end
+    self.carrier = ""
+    stack:reset_to(function(address: string): boolean
+      return self.by_address[address] == nil and not tailscale_address(address)
+    end, "tailnet: the exit node it went through carries it no more")
   end
 
   --- Reaches the internet through the peer `name`, an exit node of the
@@ -2996,7 +3003,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = filter, answers = NodeFilter.renew(filter, {}), exit_name = opts.exit_node or "", exit_id = "", exit_key = "", peerless = false, configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
+    device = nil, sock = nil, filter = filter, answers = NodeFilter.renew(filter, {}), exit_name = opts.exit_node or "", exit_id = "", carrier = "", peerless = false, configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, made_key = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tags = {}, mapped = false, expired_why = "",

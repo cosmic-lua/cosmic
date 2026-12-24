@@ -146,7 +146,8 @@ local function maker(farm: Farm, far: integer): shared.Make
     farm.made = farm.made + 1
     local node: Joined = {
       lookup = function(_: Joined, name: string): string?
-        return if name:find("%.ts%.net$") ~= nil then "100.64.0.1" else nil end
+        return if name:find("%.ts%.net$") ~= nil then "100.64.0.1" elseif name == "nas.corp.test" then "192.168.1.5"
+          elseif name == "192.0.2.1" then name else nil end
       end,
       dial = function(_: Joined, _: string, _: integer): (Net.Conn) | (nil, Failure)
         return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = WAIT })
@@ -216,8 +217,9 @@ local function test_two_commands_share_a_node(tmp: string)
   end)
 end
 
---- A command that shares a node with an exit node knows it, and once that
---- node's process has ended still does, though its own node has none.
+--- A command that shares a node learns that it has an exit node, though it
+--- was started again with one meanwhile; once that process has ended too,
+--- its own node leaves public hosts unreached, never sends them direct.
 local function test_a_shared_exit_node_is_remembered(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local farm: Farm = { ready = true, broken = false, made = 0, closed = 0 }
@@ -225,24 +227,46 @@ local function test_a_shared_exit_node_is_remembered(tmp: string)
     local quiet = function(_: string) end
     local of: shared.Node = { hostname = "laptop", state = tmp .. "/state" }
     local near = maker(farm, far)(of, quiet)
-    local listener = assert(shared.listen(of.state!))
-    local serving = Poll.spawn(function()
-      while true do
-        local conn, _ = listener:accept()
-        if conn == nil then return end
-        local _ = Poll.spawn(function()
-          local held <close> = conn
-          Proxy.serve(held, { dial = Proxy.tailnet(near, { exit = true }) })
-        end)
+    local function holder(exit: boolean): function()
+      local listener = assert(shared.listen(of.state!))
+      local serving = Poll.spawn(function()
+        while true do
+          local conn, _ = listener:accept()
+          if conn == nil then return end
+          local _ = Poll.spawn(function()
+            local held <close> = conn
+            Proxy.serve(held, { dial = Proxy.tailnet(near, { exit = exit }) })
+          end)
+        end
+      end)
+      return function()
+        assert(listener:close())
+        assert(serving:join(WAIT))
       end
-    end)
+    end
+    local direct: mut {string} = {}
+    local stop = holder(false)
     local hold = shared.hold(of, quiet, maker(farm, far))
     assert(hold:take(), hold.why)
-    assert(hold.borrowed and hold.carried)
-    assert(assert(hold:reach("example.com", 80, WAIT)):close())
-    assert(listener:close())
-    assert(serving:join(WAIT))
-    assert(greeting(hold) == "hello\n" and not hold.borrowed and hold.carried)
+    local dial = Proxy.or_direct(shared.way(hold), function(host: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+      direct[#direct + 1] = host
+      return nil, Failure.new("direct")
+    end)
+    local _, _ = dial("example.com", 80, WAIT)
+    assert(hold.borrowed and not hold.carried and #direct == 1)
+    stop()
+    stop = holder(true)
+    assert(assert(dial("example.com", 80, WAIT)):close())
+    assert(hold.borrowed and hold.carried and #direct == 1)
+    -- Local by its address alone, so it is the machine's to reach.
+    local _, _ = dial("nas.corp.test", 80, WAIT)
+    assert(direct[2] == "nas.corp.test")
+    stop()
+    assert(greeting(hold) == "hello\n" and not hold.borrowed)
+    local _, ended = dial("example.com", 80, WAIT)
+    assert(ended!.message:find("has ended", 1, true) ~= nil and #direct == 2, tostring(ended))
+    local _, _ = dial("localhost", 80, WAIT)
+    assert(direct[3] == "localhost")
     hold:close()
   end)
 end

@@ -210,6 +210,7 @@ function verb.firefox_settings(shown: string, out: boolean): string
     lines[#lines + 1] = ('user_pref("network.proxy.no_proxies_on", %q);'):format("localhost, .localhost, .local, 127.0.0.0/8, " ..
         table.concat(PRIVATE, ", "))
     lines[#lines + 1] = 'user_pref("network.proxy.failover_direct", false);'
+    lines[#lines + 1] = 'user_pref("network.proxy.allow_bypass", false);'
     lines[#lines + 1] = 'user_pref("media.peerconnection.ice.proxy_only", true);'
     proxy = table.concat(lines, "\n")
   end
@@ -248,7 +249,8 @@ end
 --- where it could not start or failed. In a task that is cancelled, it
 --- ends the program and returns.
 function verb.show(plan: verb.Plan, url: string, err: function(line: string))
-  local profile = assert(plan.profile)
+  -- A browser still open keeps the ways out it was started with.
+  local profile = assert(plan.profile) .. (if plan.exit_node ~= nil then "-exit" else "" end)
   local made, made_why = Fs.mkdirs(profile, 448)
   -- An app `open` starts runs in `/`, not here, so its profile's path is whole.
   local whole, whole_why = Fs.absolute(profile)

@@ -284,32 +284,11 @@ local function test_an_exit_node_leaves_only_local_addresses_outside()
     local _, why = dial(address, 443, WAIT)
     assert(not Proxy.is_outside(why!), address)
   end
-  for _, address in ipairs({ "127.0.0.1", "10.1.2.3", "::1", "fe80::1", "fd00::1", "169.254.169.254" }) do
+  for _, address in ipairs({ "127.0.0.1", "10.1.2.3", "::1", "fe80::1", "fe80::1%eth0", "fd00::1", "169.254.169.254" }) do
     local _, why = dial(address, 443, WAIT)
     assert(Proxy.is_outside(why!), address)
   end
   assert(Proxy.carries_out(dial, WAIT) == true and Proxy.carries_out(Proxy.tailnet(numeric), WAIT) == false)
-end
-
---- Once an exit node has carried a program's public hosts, a node with
---- none does not send them to the machine's own network.
-local function test_a_lost_exit_node_leaves_no_public_host_direct()
-  local stub: Stub = { dialed = {} }
-  local carried = false
-  local direct: mut {string} = {}
-  local dial = Proxy.or_direct(Proxy.keep_carried(Proxy.tailnet(stub), function(): boolean
-    return carried
-  end),
-    function(host: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
-      direct[#direct + 1] = host
-      return nil, Failure.new("direct")
-    end)
-  local _, _ = dial("example.com", 443, WAIT)
-  carried = true
-  local _, why = dial("example.com", 443, WAIT)
-  assert(why!.message:find("has ended", 1, true) ~= nil, tostring(why))
-  local _, _ = dial("localhost", 443, WAIT)
-  assert(table.concat(direct, " ") == "example.com localhost", table.concat(direct, " "))
 end
 
 local function test_a_pac_with_an_exit_node_keeps_private_addresses_direct()
