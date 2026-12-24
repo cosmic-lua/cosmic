@@ -95,6 +95,27 @@ local function test_an_image_of_too_many_bytes_is_sent_as_a_jpeg()
   assert(Attachment.check({ sent }))
 end
 
+--- What is sent is never more bytes than the file, where that can go as it is.
+local function test_an_image_that_would_grow_is_sent_as_it_is()
+  -- A JPEG of so low a quality that a new one is larger.
+  local noise = { width = 2600, height = 400, rgba = assert(Rand.entropy(1 << 20)):rep(4):sub(1, 2600 * 400 * 4) }
+  local poor = assert(Image.encode(noise, { format = "jpeg", quality = 5 }))
+  assert(assert(Attachment.new(poor)).data == poor)
+  -- The same picture as a PNG is far over what any JPEG of it is.
+  local sent = assert(Attachment.new(assert(Image.encode(noise))))
+  assert(sent.media_type == "image/jpeg" and assert(Image.info(sent.data)).width == 2576)
+  -- One pixel's width over the most the API takes goes smaller, whatever its bytes.
+  local long = assert(Image.encode(picture(8001, 1)))
+  local shorter = assert(Attachment.new(long))
+  assert(assert(Image.info(shorter.data)).width == 2576)
+end
+
+local function test_a_damaged_image_past_the_limit_says_so()
+  local bytes = assert(Image.encode({ width = 1200, height = 1200, rgba = assert(Rand.entropy(1 << 20)):rep(6):sub(1, 1200 * 1200 * 4) }))
+  local none, why = Attachment.new(bytes:sub(1, #bytes - 100000))
+  assert(none == nil and has(tostring(why), "can not be made smaller: image: "), why)
+end
+
 local function test_an_image_file_over_32_mib_is_refused()
   local none, why = Attachment.new(PNG .. string.rep("x", 32 * 1024 * 1024), "image")
   assert(none == nil and tostring(why) == "the image is more than 32 MiB: make it smaller", why)

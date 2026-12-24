@@ -92,7 +92,8 @@ local record Serve
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
--- The media a session holds at most, in base64, and room for the prompt's words and the JSON around them.
+-- The media a session holds at most, in base64, and room for the prompt's words, the JSON around them and an image
+-- that is made smaller.
 Serve.MAX_COMMAND = Attachment.SESSION_MAX + 8 * 1024 * 1024
 Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
@@ -158,7 +159,7 @@ button:disabled { opacity: .5; cursor: default; }
 [hidden] { display: none !important; }
 ]==]
 
-local SCRIPT <const> = '"use strict";\nconst SESSION_MAX = ' .. tostring(Attachment.SESSION_MAX) .. [==[;
+local SCRIPT <const> = '"use strict";\nconst FILES_MAX = ' .. tostring(Serve.MAX_COMMAND - (1024 * 1024)) .. [==[;
 const $ = (id) => document.getElementById(id);
 const log = $("log"), form = $("form"), box = $("text"), send = $("send"), abort = $("abort");
 const files = $("files");
@@ -336,9 +337,10 @@ async function submit() {
   const picked = Array.from(files.files);
   const body = { type: busy ? "steer" : "prompt", text };
   if (picked.length > 0) {
-    // The session holds each file to its limits: this only keeps the page from reading what no command takes.
+    // The session holds each file to its limits, once a large image is made smaller: this only keeps the page
+    // from sending what no command takes, with room for the words.
     const size = picked.reduce((sum, f) => sum + Math.ceil(f.size / 3) * 4, 0);
-    if (size > SESSION_MAX) { add("bad", "the files are more than a session takes: send fewer or smaller ones"); return; }
+    if (size > FILES_MAX) { add("bad", "the files are more than one prompt takes here, 23 MiB: send fewer or smaller ones"); return; }
     if (busy) body.type = "follow_up";
     body.attachments = await Promise.all(picked.map(base64));
   }

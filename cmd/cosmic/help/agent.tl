@@ -19,7 +19,7 @@
 ---   words, else all of standard input. A word `-` stands for standard
 ---   input (`cat log | cosmic agent ask 'why does this fail:' -`).
 ---   `--image path` sends an image (PNG, JPEG, GIF or WebP, up to 32 MiB)
----   with it, a side over 2576 pixels made that long; repeat it for more, up to 20
+---   with it, a large one made smaller first; repeat it for more, up to 20
 ---   (`cosmic agent ask --image shot.png 'what is wrong here?'`).
 ---   `--audio path` sends a sound (WAV, MP3, M4A, Ogg or FLAC, up to
 ---   10 MiB) the same way, to a model that hears it, with `--provider openrouter`: the Claude
@@ -96,7 +96,8 @@
 ---
 --- - `{"type":"prompt","text":"..."}` runs a turn. `"attachments"`, a
 ---   list of files, each its bytes in base64, adds images and sounds, as
----   `ask --image` and `--audio` do, with their limits. `follow_up`
+---   `ask --image` and `--audio` do, with their limits (and, sent to
+---   `serve`, at most 23 MiB of files in one command). `follow_up`
 ---   takes them too, and `steer` takes none.
 --- - `steer` goes to the model after the running tool, and skips the
 ---   calls after it.
@@ -248,7 +249,7 @@ local function serve_spec(): mut {string: Flags.Option}
 end
 
 local ask_spec = session_spec()
-ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 32 MiB) with the prompt; " ..
+ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 32 MiB; a large one is made smaller) with the prompt; " ..
     "may be repeated, up to 20" }
 ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound (WAV, MP3, M4A, Ogg or FLAC, up to 10 MiB) with the prompt, to a model that hears; " ..
     "needs --provider openrouter; may be repeated, up to 5" }

@@ -9,11 +9,14 @@
 ---     assert(agent:prompt("what is wrong with this page?", { shot }))
 ---
 --- The kind is found by the bytes ([`Mime.sniff`]), not by the name. An
---- image is PNG, JPEG, GIF or WebP, and at most 32 MiB. A side longer than
---- 2576 pixels is made that long: Claude reads no more of it, so nothing is
---- lost, and what is sent is smaller. Small text in a very long picture is
---- lost either way: cut it in parts. What is sent is at most 3.75 MiB (5
---- MiB in base64, the most every provider takes for one); a prompt takes at
+--- image is PNG, JPEG, GIF or WebP, and at most 32 MiB; what is sent of it
+--- is at most 3.75 MiB (5 MiB in base64, the most every provider takes for
+--- one). One with a side over 2576 pixels, or over 3.75 MiB, is sent with
+--- no side over 2576, as a PNG or a JPEG, where that is fewer bytes: Claude
+--- reads no more pixels than that, so it sees the same. Of an animation
+--- that sends the first frame, and it takes an image of at most 67108864
+--- pixels, and memory as [`Image.decode`] does. Small text in a very long
+--- picture can not be read either way: cut it in parts. A prompt takes at
 --- most 20 images and 20 MiB of them as they are sent. A sound is WAV, MP3,
 --- M4A, Ogg (Opus or Vorbis) or FLAC, and at most 10 MiB; it is sent as it
 --- is, and some models refuse a format. A prompt takes at most 5 sounds and
@@ -124,10 +127,12 @@ local function not_of(kind?: Attachment.Kind): string
   return "neither an image (PNG, JPEG, GIF or WebP) nor audio (WAV, MP3, M4A, Ogg or FLAC)"
 end
 
---- The most pixels of a side that are sent. The Claude models from 4.7 on read this many and make a larger image
---- smaller themselves, older ones and other providers' read fewer. A request with over 20 images is refused where
---- one has a side over 3000.
+--- The most pixels of a side that are sent. The Claude models from 4.7 on read this many, and make a larger image
+--- smaller themselves; the older ones read 1568. Small text is lost at 1568, so it is this for all of them.
 local SIDE <const> = 2576
+
+--- The most pixels of a side that the Messages API takes.
+local MAX_SIDE <const> = 8000
 
 --- The most bytes an image's file may be, which is made smaller before it is sent.
 local MAX_FILE <const> = 32 * 1024 * 1024
@@ -138,30 +143,33 @@ local function too_big(limits: Attachment.Limits): Failure
       limits.size .. "): make it smaller")
 end
 
---- `item` as it is sent: with no side over `SIDE`, and within its limit, where making it smaller does that. A
---- photo stays a JPEG, and else it is a PNG, which keeps text sharp, or a JPEG where that is past the limit.
---- Bytes that do not decode are left for the provider to judge.
-local function shrunk(item: Attachment.Item): Attachment.Item
+--- `item` as it is sent, and why it could not be made smaller, where it could not be read. Where it is large, it is
+--- the first of these that is fewer bytes than the file, or, for a file that can not be sent, than the limit: a
+--- PNG, which keeps text sharp; a JPEG with the colour of each pixel; and a plain JPEG, the only one for a photo
+--- that is a JPEG already. Else it stays as it is.
+local function shrunk(item: Attachment.Item): (Attachment.Item, Failure?)
   local most = Attachment.LIMITS.image.max_bytes
-  local info = Image.info(item.data)
-  if info == nil then return item end
+  local info, info_why = Image.info(item.data)
+  if info == nil then return item, info_why end
   local longest = math.max(info.width, info.height)
-  if longest <= SIDE and #item.data <= most then return item end
-  local whole = Image.decode(item.data)
-  if whole == nil or longest == 0 then return item end
+  if longest <= SIDE and #item.data <= most then return item, nil end
+  local whole, why = Image.decode(item.data)
+  if whole == nil then return item, why end
   local scale = math.min(1.0, SIDE / longest)
-  local small = Image.resize(whole, math.max(1, math.floor((whole.width * scale) + 0.5)),
+  local small, small_why = Image.resize(whole, math.max(1, math.floor((whole.width * scale) + 0.5)),
     math.max(1, math.floor((whole.height * scale) + 0.5)))
-  if small == nil then return item end
-  if info.format ~= "jpeg" then
-    local png = Image.encode(small)
-    if png ~= nil and #png <= most then
-      return { kind = "image", media_type = "image/png", data = png }
+  if small == nil then return item, small_why end
+  local room = if longest <= MAX_SIDE then math.min(most, #item.data - 1) else most end
+  local ways: {Image.EncodeOptions} = { { format = "png" }, { format = "jpeg", quality = 95 }, { format = "jpeg" } }
+  for i = if info.format == "jpeg" then #ways else 1 end, #ways do
+    local way = assert(ways[i])
+    local data, data_why = Image.encode(small, way)
+    if data == nil then return item, data_why end
+    if #data <= room then
+      return { kind = "image", media_type = if way.format == "png" then "image/png" else "image/jpeg" end, data = data }, nil
     end
   end
-  local jpeg = Image.encode(small, { format = "jpeg" })
-  if jpeg == nil then return item end
-  return { kind = "image", media_type = "image/jpeg", data = jpeg }
+  return item, nil
 end
 
 --- The attachment `data` is, or nil and why: its media type is read from its bytes. Where `kind` is given, an
@@ -183,7 +191,11 @@ function Attachment.new(data: string, kind?: Attachment.Kind): (Attachment.Item)
     if #data > MAX_FILE then
       return nil, Failure.new("the image is more than 32 MiB: make it smaller")
     end
-    item = shrunk(item)
+    local why: Failure? = nil
+    item, why = shrunk(item)
+    if why ~= nil and #item.data > limits.max_bytes then
+      return nil, Failure.new("the image is more than " .. limits.size .. ", and it can not be made smaller: " .. tostring(why))
+    end
   end
   if #item.data > limits.max_bytes then
     return nil, too_big(limits)
