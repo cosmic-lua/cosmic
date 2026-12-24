@@ -4,9 +4,7 @@ local record string_list_fixture
 end
 
 --- Whether `got` and `want` hold the same strings in the same order.
---- @param got the list under test
---- @param want the list it should be
---- @return whether they are equal
+--- `got` is the list under test. Returns whether they are equal.
 function string_list_fixture.same(got: {string}, want: {string}): boolean
   if #got ~= #want then return false end
   for i = 1, #want do

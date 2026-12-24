@@ -56,8 +56,6 @@ end
 --- database `build` (`build.db`) holds them: the projection has no
 --- declarations. A fixture of the CI driver is left out
 --- ([`tree_build.fixture_requirements`] has those).
---- @param build the working database
---- @return the names a module declares, for each that declares any
 function tree_build.requirements(build: Sqlite.Handle): {string:{string}}?, string
   return requirements_of(build, function(module: string): boolean
     return not fixture_module(module)
@@ -66,8 +64,6 @@ end
 
 --- The requirements each fixture of the CI driver (ci/fixtures/) declares, as [`tree_build.requirements`] reads the
 --- tree's: by the module's path, from the working database `build`.
---- @param build the working database
---- @return the names a fixture declares, for each that declares any
 function tree_build.fixture_requirements(build: Sqlite.Handle): {string:{string}}?, string
   return requirements_of(build, fixture_module)
 end
@@ -78,9 +74,7 @@ end
 --- of bin/zig its worker cannot make, where the requirement skips it, naming the fix. A fixture of the CI driver
 --- (ci/fixtures/) is left out: its worker runs unsandboxed and starts the candidate's bin/zig, which installs zig, and
 --- its project holds no bin/zig.pin, so `pinned_zig` would skip it on every leg and leave the contract without what it
---- writes (the format decoder).
---- @param build the working database
---- @return the findings, or nil and why the declarations cannot be read
+--- writes (the format decoder). Returns the findings, or nil and why the declarations cannot be read.
 function tree_build.unguarded_zig(build: Sqlite.Handle): {string}?, string
   local rows, trouble = build:rows(
     "SELECT DISTINCT i.path FROM test_inputs t JOIN inputs i ON i.source_hash = t.source_hash " ..
@@ -102,8 +96,6 @@ end
 --- the ones whose key holds the launcher, as the working database `build`
 --- (`build.db`) holds their declarations. Every other worker runs
 --- sealed ([`internal.build.test_key`]'s `seals`).
---- @param build the working database
---- @return the module paths, as a set
 function tree_build.unsealed(build: Sqlite.Handle): {string:boolean}?, string
   local rows, trouble = build:rows(
     "SELECT DISTINCT i.path FROM test_inputs t JOIN inputs i ON i.source_hash = t.source_hash " ..
@@ -163,9 +155,6 @@ launcher_allowed["internal.build.workflows_test"] = "reads COSMIC_PORTABLE_CACHE
 --- build, skip in both). A call to Proc.relaunch is no finding: a
 --- sealed worker's description is the sealed start's, the same
 --- under either artifact.
---- @param db the tree's projection
---- @param unsealed the modules whose workers run unsealed ([`unsealed`])
---- @param excused the modules that may, with the reason of each
 function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
                                   excused?: {string: string}): {string}
   local rows, trouble = db:rows(
@@ -218,9 +207,8 @@ local CAPABILITIES <const>: Shape.Typed<Capabilities> = Shape.record_of("Capabil
 
 --- The requirements each CI leg promises, as ci/capabilities.json
 --- under `root` lists them. The file is JSON, read alone, so the check
---- needs no module of `ci/`.
---- @param root the tree's root
---- @return the names a leg promises, by the leg's name
+--- needs no module of `ci/`. Returns the names a leg promises, by the
+--- leg's name.
 function tree_build.legs(root: string): {string:{string}}?, string
   local path = root .. "/ci/capabilities.json"
   local text, read_trouble = Fs.read(path)
@@ -265,10 +253,9 @@ end
 --- [`internal.build.host_names`] refuses, and a module requiring a name no leg
 --- promises, which would be n/a or skipped on every leg and run nowhere
 --- in CI, with no held run to fail for it. An `os:` name is no finding,
---- nor `portable`, which the portable suite promises.
---- @param declared the requirements each test module declares
---- @param legs the names each CI leg promises
---- @return the findings, none when every declared name is promised
+--- nor `portable`, which the portable suite promises. `declared` is the
+--- requirements each test module declares. Returns the findings, none when
+--- every declared name is promised.
 function tree_build.promises(declared: {string:{string}}, legs: {string:{string}}): {string}
   local out: mut {string} = {}
   local leg_names: mut {string} = {}
@@ -294,10 +281,8 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
 end
 
 --- The test modules of `declared` that require `root` and that `script`, the text of .github/scripts/root-tests.sh,
---- does not run, one line each: no other run of CI has a root worker, so such a module would run nowhere.
---- @param declared the requirements each test module declares
---- @param script the script's text
---- @return the findings, none when the script names every such module
+--- does not run, one line each: no other run of CI has a root worker, so such a module would run nowhere. Returns
+--- the findings, none when the script names every such module.
 function tree_build.unrun_as_root(declared: {string:{string}}, script: string): {string}
   local out: mut {string} = {}
   for module, names in pairs(declared) do
@@ -329,11 +314,7 @@ end
 --- against what runs them, one line a finding. An `env:` name is set by the driver, not promised by a leg: one that
 --- ci/orchestration.tl (`driver`, its text) names on no line of code is a finding, as the driver never sets it and
 --- the fixture would be n/a on every leg. Every other name is held to the legs' promises as
---- [`tree_build.promises`] holds a test module's.
---- @param declared the requirements each fixture declares
---- @param legs the names each CI leg promises
---- @param driver the text of ci/orchestration.tl
---- @return the findings, none when every name is set or promised
+--- [`tree_build.promises`] holds a test module's. Returns the findings, none when every name is set or promised.
 function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:{string}}, driver: string): {string}
   local out: mut {string} = {}
   local rest: mut {string:mut {string}} = {}

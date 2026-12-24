@@ -1029,12 +1029,11 @@ end
 --- Whether a worker of `m`'s tests can read the compiler's identity,
 --- which it reads from the running tool ([`declared_key.reads_compiler`]):
 --- not one given the whole projection, which carries its own and is
---- keyed by its contents; nor one whose closure holds a reader only by
---- what `lua` adds to it ([`test_inputs.compiler_sought`]).
+--- keyed by its contents; nor one whose closure holds no reader, which
+--- what `lua` adds to it never is.
 local function reads_compiler(rec: Recording, m: Module): boolean
   if rec.stores[m.path] == nil then return false end
-  return declared_key.reads_compiler(test_inputs.compiler_sought(rec.closures[m.path] or {},
-    rec.effective[m.path].lua)) -- checked: nil_not_allowed
+  return declared_key.reads_compiler(rec.closures[m.path] or {})
 end
 
 --- Whether a worker of `m`'s tests is given the digest of the core's inputs

@@ -145,11 +145,9 @@ end
 --- The table for the always-on dialect and the dialects `names` in
 --- `registry`, or nil and why when a name is unknown or two of the named
 --- dialects give one attribute different rules. A named dialect may override
---- the always-on one, as `htmx` does for `hx-vals`.
---- @param names {string} The dialects a template uses, in order
---- @param registry {string: types.Def} Where their data is found by name
---- @return Dialect.Table|nil The merged rules
---- @return Failure The reason, on failure
+--- the always-on one, as `htmx` does for `hx-vals`. `names` are the dialects
+--- a template uses, in order. `registry` is where their data is found by
+--- name.
 function Dialect.resolve(names: {string}, registry: {string: types.Def}): (Dialect.Table) | (nil, Failure)
   local defs: mut {types.Def} = { base }
   for _, name in ipairs(names) do

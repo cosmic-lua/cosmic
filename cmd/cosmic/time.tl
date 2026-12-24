@@ -315,10 +315,6 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local function zone_of(name: string, needed: boolean): Time.Zone?
     local text = parsed.values[name]
     if text == nil then return if needed then local_zone() else Time.UTC end end
-    if text == "" then
-      complain(name .. ": the zone name is empty")
-      return nil
-    end
     local zone, why = Time.zone(text)
     if zone == nil then
       complain(name .. ": " .. plain(tostring(why)))
@@ -460,9 +456,8 @@ end
 
 --- `cosmic time [subcommand] ...`: prints what it is asked and returns the
 --- exit code: 0 done, 1 an `add` with no result, 2 a command line or an input it
---- cannot read, 5 a failed write.
---- @param argv the command line, `time` at slot 1
---- @param io where the text is written and the clock read; the process's own when nil
+--- cannot read, 5 a failed write. `argv` is the command line, `time` at slot 1. `io`
+--- is where the text is written and the clock read; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("time", Verb, argv, function(read: verb_spec.Read): integer

@@ -72,7 +72,6 @@ local devices <const>: {string:string} = {
 --- its own for it, which takes CAP_SETUID, CAP_SETGID and CAP_SETFCAP in
 --- effect ([`confine.may_map_ids`]). Where it lacks them every start would
 --- fail, so a run there runs its workers unsandboxed ([`internal.build.test_sandbox_probe`]).
---- @return why, "" for nothing
 function test_policy.unmet(): string
   if sys.getuid() ~= 0 or confine.may_map_ids() then return "" end
   return "this process is root without CAP_SETUID, CAP_SETGID and CAP_SETFCAP in effect, " ..
@@ -142,7 +141,6 @@ end
 --- has, as text, whatever its module declares. A change to either is a
 --- change to what every worker is held to, so it names the runtime the key holds ([`internal.build.test_key`]'s `runtime_of`); what
 --- a module declares is in its key already, by `effective`.
---- @return the text
 function test_policy.common(): string
   return "isolate file\npromises " .. table.concat(worker_promises(false, false), " ")
 end
@@ -160,9 +158,6 @@ end
 --- `plan` ([`test_sandbox.plan`]). It has no `set_env`: the worker's
 --- environment is whole only once what starts it is added
 --- ([`worker.invocation`]).
---- @param plan the worker's paths
---- @param effective what its module declares
---- @return the policy
 function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effective): Sandbox.Policy
   local policy = shape(effective)
   local at = plan.at
@@ -204,9 +199,8 @@ end
 --- grants, tmp's directory where `isolate` is not "file", and the sandbox's
 --- /proc as one more under "file", and adds the two grants a sealed start
 --- makes, the core and the database. It does not count the binds of live
---- caps, which a start adds after.
---- @param policy the policy of a worker
---- @return why, "" for nothing; the policy's merge trouble where it does not merge
+--- caps, which a start adds after. Returns why, "" for nothing; the policy's merge
+--- trouble where it does not merge.
 function test_policy.held(policy: Sandbox.Policy): string
   local merged, why = Sandbox.union(policy)
   if merged == nil then return tostring(why) end
@@ -214,9 +208,8 @@ function test_policy.held(policy: Sandbox.Policy): string
 end
 
 --- [`test_policy.held`] of a policy [`Sandbox.union`] has merged already: the runner merges a worker's policy once
---- for this and [`internal.build.test_hold`]'s `of_merged` both.
---- @param merged the policy of a worker as [`Sandbox.union`] returned it: an unmerged one's profiles are not counted
---- @return why, "" for nothing
+--- for this and [`internal.build.test_hold`]'s `of_merged` both. `merged` is the policy of a worker as
+--- [`Sandbox.union`] returned it: an unmerged one's profiles are not counted. Returns why, "" for nothing.
 function test_policy.held_merged(merged: Sandbox.Policy): string
   local setup = merged.setup or {}
   local file = false

@@ -1091,8 +1091,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
 end
 
 --- `cosmic archive list|extract|create ...`: returns the exit code, as [`run_read`] says.
---- @param argv the command line, `archive` at slot 1
---- @param io where the text is read and written; the process's own when nil
+--- `argv` is the command line, `archive` at slot 1. `io` is where the text is read and
+--- written; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("archive", Verb, argv, function(read: verb_spec.Read): integer

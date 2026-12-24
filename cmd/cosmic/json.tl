@@ -367,9 +367,9 @@ end
 --- `cosmic json [options] [<path>] [<file>|-]`: prints the value at the
 --- path, and returns the exit code: 0 found, 1 the path is not there
 --- (or `--keys` was asked of a scalar), 2 a command line it refused, 5 a
---- file, a text or a write it could not use.
---- @param argv the command line, `json` at slot 1
---- @param io where the text is read and written; the process's own when nil
+--- file, a text or a write it could not use. `argv` is the command line,
+--- `json` at slot 1. `io` is where the text is read and written; the
+--- process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("json", to.err)

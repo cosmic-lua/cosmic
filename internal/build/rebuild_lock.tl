@@ -63,6 +63,7 @@ local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local file_time = require("internal.build.file_time")
 local log = require("internal.build.logger").log
 
 --- The lock's descriptor and SQLite handle, each nil once let go or
@@ -151,7 +152,7 @@ local elapsed = rebuild_lock.elapsed
 local function held_for(path: string): string?
   local st, _ = sys.stat(path)
   if st == nil then return nil end
-  local held_ns = Clock.now_ns() - (st.mtime * Clock.seconds(1) + st.mtime_ns)
+  local held_ns = Clock.now_ns() - file_time.ns(st.mtime, st.mtime_ns)
   if held_ns < 0 then return nil end
   return elapsed(held_ns)
 end

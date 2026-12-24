@@ -60,8 +60,8 @@ end
 --- itself, so a test of a line that may hold one of these refuses it first.
 ---
 ---     local parsed, why = Flags.parse(Testing.words("add 'two words'"), 2, spec)
---- @param line the line, with no newline
---- @return its words, in order; none for a blank line
+---
+--- Returns its words, in order; none for a blank line.
 function Testing.words(line: string): {string}
   local words: mut {string} = {}
   local rest = line

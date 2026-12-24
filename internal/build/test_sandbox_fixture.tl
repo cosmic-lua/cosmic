@@ -34,20 +34,16 @@ local record test_sandbox_fixture
 end
 
 --- Runs `cosmic test --all` on `root` with `env`, returning what it
---- printed and whether it passed.
---- @param root the suite's tree, which the run starts in
---- @param output the file the run's output is written to
---- @param env the run's environment
+--- printed and whether it passed. `root` is the suite's tree, which the
+--- run starts in. `output` is the file the run's output is written to.
 function test_sandbox_fixture.run(root: string, output: string, env: {string:string}): test_sandbox_fixture.Run
   local ran = nested_test_fixture.run({ "--all" }, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) })
   return { text = ran.text, ok = ran.result.ok }
 end
 
 --- Runs `cosmic test` on `root` with the sandbox off (`COSMIC_TEST_SANDBOX=0`) and the environment this program has
---- besides what `extra` sets, returning what it printed and its exit status.
---- @param root the suite's tree, which the run starts in
---- @param extra variables to set on top of the environment
---- @param args the arguments after `test`, none by default
+--- besides what `extra` sets, returning what it printed and its exit status. `root` is the suite's tree, which the
+--- run starts in. `args` are the arguments after `test`, none by default.
 function test_sandbox_fixture.unsandboxed(root: string, extra: {string:string}, args?: {string}): test_sandbox_fixture.Unsandboxed
   local ran = nested_test_fixture.run(args or {}, { cwd = root, unset = { "COSMIC_CI_REQUIRE_SANDBOX" },
     set = extra, timeout_ns = Clock.seconds(60) })
@@ -56,10 +52,8 @@ end
 
 --- Writes `root`/suite/host_test.tl, whose one test grants the host path
 --- `path` to read and fails with what it read of `product`/given.txt and
---- `product`/sibling.txt, `read|<given>|<sibling>|end`.
---- @param root the suite's tree
---- @param product the host directory the test reads two files of
---- @param path the path its policy grants
+--- `product`/sibling.txt, `read|<given>|<sibling>|end`. `product` is the
+--- host directory the test reads two files of.
 function test_sandbox_fixture.host_test(root: string, product: string, path: string)
   assert(Fs.write(root .. "/suite/host_test.tl", [[
 local Fs = require("cosmic.fs")
@@ -79,9 +73,7 @@ end
 --- internal/build/test_sandbox_fake.tl at bin/probe for its tests to start, which
 --- declare it -- not this program, which would take `tool` -- in the
 --- tree, since a sandboxed worker has a /tmp of its own over this
---- test's.
---- @param tmp the test's directory, where the fake is built
---- @param root the suite's tree
+--- test's. `tmp` is the test's directory, where the fake is built.
 function test_sandbox_fixture.suite_tree(tmp: string, root: string)
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.mkdirs(root .. "/bin"))
@@ -92,10 +84,8 @@ end
 --- and a suite of one test that declares a file of the tree and the fake
 --- and fails with what it and a process it starts see, `seen|<cwd>|<tmp>|
 --- <data>|<secret>|<hidden exists>|<declared var>|<undeclared var>|<child>|<TMPDIR>|
---- <HOME>|<XDG_DATA_HOME>|<XDG_CACHE_HOME>|<Fs.data_dir("x")>|end`.
---- @param tmp the test's directory
---- @param root the suite's tree
---- @param hidden a directory outside the tree
+--- <HOME>|<XDG_DATA_HOME>|<XDG_CACHE_HOME>|<Fs.data_dir("x")>|end`. `tmp` is the
+--- test's directory.
 function test_sandbox_fixture.view_suite(tmp: string, root: string, hidden: string)
   test_sandbox_fixture.suite_tree(tmp, root)
   assert(Fs.mkdirs(hidden))
@@ -149,7 +139,6 @@ end
 
 --- Runs `words` after this program, past its launcher, and returns whether it exited 0, and what it wrote to stdout and
 --- stderr.
---- @param words the program's arguments
 function test_sandbox_fixture.run_words(words: {string}): test_sandbox_fixture.Words
   local started = Test.cosmic(words, { stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(30) })

@@ -38,7 +38,7 @@ end
 --- One socket's compressor and decompressor.
 local class Codec
   agreed: Agreed
-  --- Between messages, where `send_kept`: a third of a megabyte.
+  --- Between messages, where `send_kept`: about 280 KB.
   mut deflater?: raw.Stream
   --- What compressed the last message, until [`sent`] says that it went.
   mut unsent?: raw.Stream
@@ -61,12 +61,10 @@ local class Codec
     end
     local body, why = deflater:update(data)
     if body == nil then return nil, why end
-    local rest, rest_why = deflater:flush()
-    if rest == nil then return nil, rest_why end
-    body = body .. rest
+    body = body .. deflater:flush()
     if self.agreed.send_kept then self.unsent = deflater else free(deflater) end
-    assert(body:sub(-#TAIL) == TAIL, "a flush ends with an empty stored block")
-    return body:sub(1, -#TAIL - 1)
+    assert(body!:sub(-#TAIL) == TAIL, "a flush ends with an empty stored block")
+    return body!:sub(1, -#TAIL - 1)
   end
 
   --- The message packed last is written: the next may refer to it.

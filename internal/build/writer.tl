@@ -92,7 +92,7 @@ local function projected_signature(path: string, key?: string): string
 end
 
 --- What names the core whose `deflate` made a row of `deflated`: its image
---- ([`internal.build.identity`]'s `image_hash`), which holds the zlib it links, so a
+--- ([`internal.build.identity`]'s `image_hash`), which holds its compressor, so a
 --- core whose compressor moved never serves another's bytes.
 local deflating_core <const> =
   "coalesce((SELECT lower(hex(value)) FROM meta WHERE key = 'image_hash'), '')"
@@ -563,9 +563,9 @@ local function pending_links(handle: work.Handle, given: link_index.Library?, by
 end
 
 --- The signature of `result`'s projection as the writer whose identity
---- is `binary` would write it -- see [`signature_sql`].
---- @param library in a project, the standard library its links may
---- name, in place of the running binary's ([`link_index.running`])
+--- is `binary` would write it -- see [`signature_sql`]. `library`: in a
+--- project, the standard library its links may name, in place of the
+--- running binary's ([`link_index.running`]).
 function writer.signature(handle: work.Handle, result: importer.Result,
                           binary: string, library?: link_index.Library): string?, string
   local pending, trouble = pending_links(handle, library, binary)
@@ -1275,9 +1275,8 @@ end
 --- the tool built from it, and holds the bytes a boot writes, which a
 --- rebuild by a stale tool lands on only while it records the writer
 --- and the compiler, never the tool, that wrote it. Nil and why where
---- the read fails.
---- @param compiler the compiler identity a build in this process
---- compiles under ([`rebuild.compiled_by`])
+--- the read fails. `compiler` is the compiler identity a build in this
+--- process compiles under ([`rebuild.compiled_by`]).
 function writer.other_code(db: Sqlite.Handle, compiler: string): string?, string
   -- "" for a row it lacks, a value no identity is.
   local function value(key: string): string
@@ -1429,18 +1428,14 @@ end
 --- open until this call; a repeat write of an ended run is valid only while
 --- its result still matches the working rows. `tree_code` says this process
 --- runs the tree's own code
---- though its fingerprint is not the tree's (`running`).
---- @param library in a project, the standard library its links may
---- name, in place of the running binary's ([`link_index.running`])
---- @param reader the verb of a lookup's build ([`rebuild.here`]), which
---- waits for no run holding the rebuild lock: where one does, it leaves
---- the projection there as it is, says so once
---- ([`rebuild_lock.try_hold`]), and returns true
---- @param lean for a stale tool's rebuild whose writer is not the tree's ([`internal.build.reboot`]): the tool it
---- writes builds itself again at once with the tree's writer, so this write holds only what that tool runs on, its
---- code, declarations and meta, and leaves out what a reader asks for (the docs, uses, links, examples, catalog,
---- bill of materials, roots and places). It is signed apart ([`lean_signature`]) and marked ([`writer.lean_key`]),
---- so no write takes it for a whole one.
+--- though its fingerprint is not the tree's (`running`). `library`: in a project, the standard library its links
+--- may name, in place of the running binary's ([`link_index.running`]). `reader` is the verb of a lookup's build
+--- ([`rebuild.here`]), which waits for no run holding the rebuild lock: where one does, it leaves the projection
+--- there as it is, says so once ([`rebuild_lock.try_hold`]), and returns true. `lean`: for a stale tool's rebuild
+--- whose writer is not the tree's ([`internal.build.reboot`]): the tool it writes builds itself again at once with
+--- the tree's writer, so this write holds only what that tool runs on, its code, declarations and meta, and leaves
+--- out what a reader asks for (the docs, uses, links, examples, catalog, bill of materials, roots and places). It
+--- is signed apart ([`lean_signature`]) and marked ([`writer.lean_key`]), so no write takes it for a whole one.
 function writer.write_result(handle: work.Handle, out: string,
                              result: importer.Result, tree_code?: boolean,
                              library?: link_index.Library, reader?: string, lean?: boolean): boolean, string

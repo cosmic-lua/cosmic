@@ -244,6 +244,55 @@ local function test_a_row_one_checkout_wrote_stands_in_another_of_the_same_code(
   end
 end
 
+--- A row of a kind whose key names its own code stands in a checkout of any code, beside the rows of the others.
+local function test_a_row_that_names_its_own_code_stands_under_any(tmp: string)
+  local path = tmp .. "/checks.db"
+  local function run(code: string, work: function(db: Sqlite.Handle))
+    assert(check_memo.share(path, { code = code }))
+    local db = assert(Sqlite.memory())
+    assert(check_memo.prepare(db, "c"))
+    assert(check_memo.prepare(db, "analysis", true))
+    work(db)
+    check_memo.finish(db, "analysis", false, true)
+    check_memo.finish(db, "c")
+    assert(not check_memo.share(nil))
+    assert(db:close())
+  end
+  run("a", function(db: Sqlite.Handle)
+    check_memo.put(db, "analysis", "one", "passed")
+    check_memo.put(db, "c", "one", "clean")
+  end)
+  run("b", function(db: Sqlite.Handle)
+    assert(check_memo.get(db, "analysis", "one") == "passed", "a row that names its own code was not taken")
+    assert(check_memo.get(db, "c", "one") == nil, "a row stood under code that did not earn it")
+  end)
+end
+
+--- A salt of a module's own code moves with its bytecode and the version, not with what it loads, and one of a module
+--- with no bytecode is one no other is.
+local function test_a_salt_of_its_own_code_moves_with_no_other_module()
+  local edited = ""
+  local reads: check_memo.Reads = {
+    requires = function(name: string): ({string}) | (nil, Failure)
+      return if name == "one" then { "two" } else {} end
+    end,
+    bytecode = function(name: string): (string) | (nil, Failure)
+      if name == "none" then return nil, Failure.new("no module 'none' in the binary") end
+      return "the bytecode of " .. name .. (if name == edited then ", edited" else "" end)
+    end,
+    holds = function(_: string): (boolean) | (nil, Failure) return true end,
+    source = function(_: string): (string) | (nil, Failure) return nil, Failure.new("no source") end,
+  }
+  local base = check_memo.own_salt({ "one" }, "v", reads)
+  assert(check_memo.own_salt({ "one" }, "w", reads) ~= base, "another version left the salt as it was")
+  edited = "two"
+  assert(check_memo.own_salt({ "one" }, "v", reads) == base, "an edit to a module it loads moved the salt")
+  edited = "one"
+  assert(check_memo.own_salt({ "one" }, "v", reads) ~= base, "an edit to the module left the salt as it was")
+  assert(check_memo.own_salt({ "none" }, "v", reads) ~= check_memo.own_salt({ "none" }, "v", reads),
+    "code that cannot be named gave a salt that matches")
+end
+
 --- A row a checkout takes from its own memo is not written to the shared file: the tool that made it may have been
 --- of other code than the one the file would hold it under. A row it took from the file is, and stays there.
 local function test_a_row_answered_by_the_checkouts_own_memo_is_not_shared(tmp: string)

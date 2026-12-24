@@ -85,13 +85,9 @@ end
 --- The smallest failing draws found from `draws`, which must fail, and
 --- how many candidates were checked. At most `max_tries` proposals are
 --- considered, including cache hits, bounding work on repetitive traces.
---- @param draws {Draw} Draws whose input fails
---- @param fails Fails Whether a candidate's input still fails
---- @param max_tries integer The most candidates to check
---- @param expired function Whether the time to shrink in is over, asked
---- before each check; a shrink given none has only `max_tries`
---- @return Shrunk The simplest failing draws found, and how many
---- candidates were checked
+--- `fails` is whether a candidate's input still fails. `expired` is
+--- whether the time to shrink in is over, asked before each check; a
+--- shrink given none has only `max_tries`.
 function Shrink.shrink(draws: {Shrink.Draw}, fails: Shrink.Fails,
                        max_tries: integer, expired?: function(): boolean): Shrink.Shrunk
   local search: Search = { best = draws, tries = 0, proposals = 0, cached = 0, improvements = 0, expired = false }

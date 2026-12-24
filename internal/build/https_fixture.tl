@@ -12,8 +12,8 @@ end
 
 --- Serves b.pem on 127.0.0.1, each request answered by `handle`, while
 --- `body` runs, in a task of the server's run, with the server's https
---- origin: a URL with no path and no slash at its end.
---- @param opts how the server takes a handshake, as [`Tls.certs`] does
+--- origin: a URL with no path and no slash at its end. `opts` is how
+--- the server takes a handshake, as [`Tls.certs`] does.
 function https_fixture.serving(handle: function(Server.Request): Server.Reply, body: function(origin: string),
                                opts?: Tls.CertsOptions)
   local troubles = assert(Server.serving({

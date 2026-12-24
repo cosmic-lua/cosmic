@@ -242,12 +242,6 @@ end
 --- artifact or database runs only a tree's `--boot`, so its path and
 --- `words` would start no program, and a caller that can do the work in
 --- this process does it here.
---- @param words the words after the program (and a source run's script)
---- @param env the child's environment before the relaunch's is added; nil for this process's
---- @param fds the child's descriptors before the relaunch's are added
---- @param script false to leave a source run's script out
---- @param held true for the command of a start under a policy
---- @return the command line, environment, descriptors and directory to start the child with
 function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {integer:integer | string},
                                script?: boolean, held?: boolean): ({string}, {string:string}?, {integer:integer | string}, string?) | (nil, Failure)
   if held == true and env ~= nil then

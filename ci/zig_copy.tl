@@ -154,8 +154,9 @@ function ZigCopy.context(env: {string:string}): ZigCopy.Context
     download = function(url: string, path: string, sha256: string): string
       -- As internal/build/zig_fetch.tl fetches from ziglang.org: its
       -- server may offer no hybrid ML-KEM key exchange, and the pin's
-      -- sha256 is what is trusted.
-      local done, why = Http.download(url, path, { timeout_ns = Clock.minutes(15), classical = true,
+      -- sha256 is what is trusted. A tarball took about 10 minutes
+      -- there (2026-12-23); three at this limit fit the job's 90.
+      local done, why = Http.download(url, path, { timeout_ns = Clock.minutes(25), classical = true,
         roots = "mozilla", digests = { ["sha256"] = sha256 } })
       if done == true then return "" end
       return tostring(why)

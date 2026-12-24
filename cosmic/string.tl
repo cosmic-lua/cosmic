@@ -15,9 +15,6 @@ end
 --- empty pieces included: n separators make n + 1 pieces, so
 --- `split("a,", ",")` is `{ "a", "" }` and `split("", ",")` is `{ "" }`.
 --- An empty separator raises.
---- @param text string The text to split
---- @param separator string The plain text between pieces
---- @return {string} The pieces
 function String.split(text: string, separator: string): {string}
   if separator == "" then
     error("string: split's separator is empty", 2)
@@ -38,8 +35,6 @@ end
 --- `split(text, "\n")` returns, so text ending in "\n" has an empty last
 --- line, as "a\n" gives "a" and then "", and "" has one empty line. A "\r"
 --- before the "\n" stays on its line.
---- @param text string The text to read
---- @return function(): string? The next line, or nil after the last
 function String.lines(text: string): function(): string?
   return (text .. "\n"):gmatch("([^\n]*)\n")
 end
@@ -47,8 +42,6 @@ end
 --- `text` without the whitespace at either end: the ASCII bytes `%s`
 --- matches (space, "\t", "\n", "\v", "\f", "\r"), never a multibyte
 --- space such as U+00A0.
---- @param text string The text to trim
---- @return string The trimmed text
 function String.trim(text: string): string
   local from = text:find("%S")
   if from == nil then return "" end
@@ -60,17 +53,13 @@ function String.trim(text: string): string
 end
 
 --- Whether `text` begins with `prefix`; every text begins with "".
---- @param text string The text to test
---- @param prefix string The plain text it may begin with
---- @return boolean True when it does
+--- Returns true when it does.
 function String.starts_with(text: string, prefix: string): boolean
   return text:sub(1, #prefix) == prefix
 end
 
---- Whether `text` ends with `suffix`; every text ends with "".
---- @param text string The text to test
---- @param suffix string The plain text it may end with
---- @return boolean True when it does
+--- Whether `text` ends with `suffix`; every text ends with "". Returns
+--- true when it does.
 function String.ends_with(text: string, suffix: string): boolean
   return suffix == "" or text:sub(-#suffix) == suffix
 end
@@ -78,9 +67,6 @@ end
 --- Whether `part` occurs in `text`; every text contains "". `part` is
 --- plain text, as `text:find(part, 1, true) ~= nil` reads it, and this
 --- returns a boolean that a condition and `assert` take as it is.
---- @param text string The text to search
---- @param part string The plain text it may contain
---- @return boolean True when it does
 function String.contains(text: string, part: string): boolean
   return text:find(part, 1, true) ~= nil
 end
@@ -92,9 +78,6 @@ end
 --- blaming its caller, so a length check that was missed fails where the
 --- read is. A negative index is refused rather than counted from the end,
 --- and so is 0.
---- @param text string The bytes to read
---- @param index integer The position, 1 to `#text`
---- @return integer The byte, 0 to 255
 function String.byte_at(text: string, index: integer): integer
   local byte = if index >= 1 then text:byte(index) else nil end
   if byte == nil then
@@ -112,10 +95,8 @@ end
 --- valid UTF-8. The cut backs up past the continuation bytes (0x80 to
 --- 0xBF) after it, so it may keep fewer than `most`, and in text that
 --- is not UTF-8 it may drop the byte before a stray one. A negative
---- `most` raises.
---- @param text string The UTF-8 text to cut
---- @param most integer The most bytes to keep, 0 or more
---- @return string The text, or its start up to a character's end
+--- `most` raises. `most` is the most bytes to keep, 0 or more. Returns
+--- the text, or its start up to a character's end.
 function String.cut(text: string, most: integer): string
   if most < 0 then error(("string: cut(%d) keeps a negative count of bytes"):format(most), 2) end
   if #text <= most then return text end
@@ -129,8 +110,6 @@ end
 --- sequence, an overlong form, a surrogate or past U+10FFFF) is one
 --- U+FFFD. What a program ran and wrote, or a database
 --- cell, so goes where only UTF-8 may: JSON, a terminal, an API.
---- @param text string Any bytes
---- @return string The bytes as UTF-8
 function String.as_utf8(text: string): string
   -- `utf8.len` names the first byte that begins no whole character, so each valid run is one `sub`.
   local whole, first = utf8.len(text)
@@ -158,10 +137,6 @@ end
 --- noun is `several` unless `n` is 1, and `several` is `singular` with an
 --- `s` when not given. Only 1 takes the singular, so "0 entries" and
 --- "-1 entries" are plural.
---- @param n integer The count to write
---- @param singular string The noun for one
---- @param several string | nil The noun for any other count; `singular` and an "s" when nil
---- @return string The count, a space and the noun
 function String.counted(n: integer, singular: string, several?: string): string
   return tostring(n) .. " " .. (if n == 1 then singular else several or (singular .. "s") end)
 end
@@ -170,9 +145,9 @@ end
 --- and b", "a, b and c". "" for no words.
 ---
 ---     String.listed({ "tar", "zip", "xz" }, "or")  -- => "tar, zip or xz"
---- @param words {string} The words, in the order to write them
---- @param conjunction string | nil What stands before the last; "and" when nil
---- @return string The list
+---
+--- `words` are the words, in the order to write them. `conjunction` is what
+--- stands before the last; "and" when nil.
 function String.listed(words: {string}, conjunction?: string): string
   local last = words[#words]
   if last == nil or #words == 1 then return last or "" end

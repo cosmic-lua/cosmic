@@ -25,9 +25,8 @@ local function refused(why: string): integer
 end
 
 --- Answers `argv[1]` (the key "" with no arguments, then "*" for any
---- key the table lacks) from the table beside this copy.
---- @param argv {string} The command line past the program's own name
---- @return integer The exit status
+--- key the table lacks) from the table beside this copy. `argv` is the
+--- command line past the program's own name. Returns the exit status.
 local function main(argv: {string}): integer
   local self, _ = Proc.executable()
   if self == nil then return refused("this program cannot find its own path") end

@@ -932,6 +932,15 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
   end
 end
 
+--- The list shows no more than 100 bytes of a module's first sentence, so that the whole list stays short.
+local function test_the_list_cuts_a_long_first_sentence()
+  local long = "A sentence" .. (" that goes on"):rep(20) .. "."
+  local db = database({ { "flat", "", "module", "", long, "flat.tl", "1" } }, {})
+  local line = assert(assert(Doc.answer(view({ db }), {})).lines[1])
+  assert(line:find("A sentence that goes on", 1, true) ~= nil and line:find("…", 1, true) ~= nil, line)
+  assert(#line <= #"flat" + 2 + 100 + #"…", line)
+end
+
 --- A mark the index cannot judge is left off: a member of a package whose row holds no source may say `--- @public`
 --- for all the index knows, so it is not called private.
 local function test_the_index_leaves_off_a_mark_it_cannot_judge()

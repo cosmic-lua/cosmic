@@ -6,12 +6,11 @@
 #include <string.h>
 
 #include "check.h"
+#include "deflate.h"
 #include "fail.h"
-#include "fault.h"
 #include "lauxlib.h"
 #include "memory.h"
 #include "meta.h"
-#include "miniz.h"
 #include "unzstd.h"
 #include "words.h"
 #include "wuffs.h"
@@ -40,6 +39,10 @@
  * --ultra. 20 to 22 ask for far more memory to write and to read. */
 #define MAX_ZSTD_LEVEL 19
 #define DEFAULT_ZSTD_LEVEL 3
+
+/* The deflate encoder's levels: those the `gzip` command takes. */
+#define MAX_DEFLATE_LEVEL 9
+#define DEFAULT_DEFLATE_LEVEL 6
 
 /* The most output one library call is offered at a time, and the size of
  * the scratch buffer a stream owns for it. The library writes there and
@@ -170,11 +173,10 @@ struct stream {
   unsigned long long zmade; /* zstd: the bytes the current frame has decoded to */
 
   /* Encoder state. */
-  tdefl_compressor *tdefl;
-  size_t window; /* deflate: how far back a match reaches, at most */
+  cosmic_deflater *deflater;
   ZSTD_CCtx *zc;
   int wrote_header;
-  uint32_t enc_crc;
+  uint32_t enc_sum; /* zlib: the input's Adler-32; gzip: its CRC-32 */
   uint32_t enc_isize;
 };
 
@@ -225,16 +227,16 @@ static struct stream *checked_stream (lua_State *L) {
  * mark again. */
 static void begin (struct stream *s) { s->finished = 1; }
 
-/* A deflate compressor (about 300 KB) and an inflater (about 110 KB), each kept
+/* A deflate compressor (about 280 KB) and an inflater (about 110 KB), each kept
  * for the next stream to reuse: making one for each small body (a zip
  * writer's or reader's file) cost most of its time in the allocation.
  * One of each is kept; another is freed. Taken and given back
  * atomically, since threads may compress at once. */
-static void *spare_tdefl = NULL;
+static void *spare_deflater = NULL;
 static void *spare_dec = NULL;
 
 /* The spare `slot` holds, or `size` new bytes; NULL on failure. The
- * caller sets it up whole (tdefl_init, [`start_decoder`]). */
+ * caller sets it up whole (core/deflate.h, [`start_decoder`]). */
 static void *take_spare (void **slot, size_t size) {
 #ifdef COSMIC_CHECKED
   /* The checked core keeps no spare: its heap counts each stream's block
@@ -259,16 +261,14 @@ static void give_spare (void **slot, void *p) {
 #endif
 }
 
-static tdefl_compressor *take_tdefl (void) {
-  return take_spare(&spare_tdefl, sizeof(tdefl_compressor));
+static cosmic_deflater *take_deflater (void) {
+  return take_spare(&spare_deflater, cosmic_deflater_size());
 }
-
-static void give_tdefl (tdefl_compressor *d) { give_spare(&spare_tdefl, d); }
 
 /* Frees the codec's own state; `rest` stays for the caller to read. */
 static void release (struct stream *s) {
-  give_tdefl(s->tdefl);
-  s->tdefl = NULL;
+  give_spare(&spare_deflater, s->deflater);
+  s->deflater = NULL;
   if (s->dec != NULL) {
     cosmic_free(s->dec->work);
     if (s->op == OP_INFLATE) {
@@ -329,6 +329,25 @@ static uint32_t crc32_add (uint32_t crc, const void *p, size_t n) {
   }
   return wuffs_crc32__ieee_hasher__update_u32(
       hasher, wuffs_base__make_slice_u8((uint8_t *)p, n));
+}
+
+/* The Adler-32 of `p[0..n)` after bytes whose Adler-32 is `sum`, which is
+ * 1 before any. Wuffs' hasher starts from nothing alone, so the
+ * two sums are joined: each half of the second lacks what the first left. */
+static uint32_t adler32_add (uint32_t sum, const void *p, size_t n) {
+  _Alignas(16) unsigned char room[64];
+  wuffs_adler32__hasher *hasher = (wuffs_adler32__hasher *)(void *)room;
+  if (sizeof__wuffs_adler32__hasher() > sizeof room) abort();
+  wuffs_base__status started = wuffs_adler32__hasher__initialize(
+      hasher, sizeof__wuffs_adler32__hasher(), WUFFS_VERSION, 0);
+  if (started.repr != NULL) abort();
+  uint32_t next = wuffs_adler32__hasher__update_u32(
+      hasher, wuffs_base__make_slice_u8((uint8_t *)p, n));
+  const uint64_t prime = 65521;
+  uint64_t before = (sum & 0xffff) + prime - 1; /* less the 1 `next` began at */
+  uint64_t low = ((next & 0xffff) + before) % prime;
+  uint64_t high = ((sum >> 16) + (next >> 16) + (n % prime) * (before % prime)) % prime;
+  return (uint32_t)(high << 16 | low);
 }
 
 /* Starts `s`'s decoder on a new member. The struct's arrays stay as the
@@ -884,23 +903,19 @@ static int inflater (lua_State *L) {
 static int deflater (lua_State *L) {
   stream_format fmt =
       (stream_format)luaL_checkoption(L, 1, NULL, format_names);
-  lua_Integer level = luaL_optinteger(L, 2, MZ_DEFAULT_LEVEL);
-  luaL_argcheck(L, level >= 0 && level <= 10, 2, "level must be 0 to 10");
+  lua_Integer level = luaL_optinteger(L, 2, DEFAULT_DEFLATE_LEVEL);
+  luaL_argcheck(L, level >= 1 && level <= MAX_DEFLATE_LEVEL, 2,
+                "level must be 1 to 9");
   lua_Integer bits = luaL_optinteger(L, 3, 15);
   luaL_argcheck(L, bits >= 9 && bits <= 15, 3, "window_bits must be 9 to 15");
   struct stream *s = new_stream(L, OP_DEFLATE);
   s->format = fmt;
-  s->window = (size_t)1 << bits;
-  s->tdefl = take_tdefl();
-  if (s->tdefl == NULL) {
+  s->deflater = take_deflater();
+  if (s->deflater == NULL) {
     return cosmic_failure(L, "compress: out of memory");
   }
-  /* Raw deflate for gzip too: its header and trailer are written by
-   * hand, around a plain deflate body. */
-  int window_bits = fmt == FMT_ZLIB ? 15 : -15;
-  mz_uint flags = tdefl_create_comp_flags_from_zip_params(
-      (int)level, window_bits, MZ_DEFAULT_STRATEGY);
-  tdefl_init(s->tdefl, NULL, NULL, (int)flags);
+  cosmic_deflate_start(s->deflater, (int)level, (int)bits);
+  s->enc_sum = fmt == FMT_ZLIB ? 1 : 0;
   return 1;
 }
 
@@ -993,50 +1008,27 @@ static int zstd_encoder (lua_State *L) {
 
 /* ---- encoder ---- */
 
-/* Holds the matches of the next tdefl_compress of `s`, given at most
- * `len` bytes, to `s`'s window, and returns how many of them to give it.
- * miniz's own window is fixed at 32 KiB, but a match reaches no further
- * back than `m_dict_size`, which grows by one for each byte a call codes:
- * the bytes it is given, and those looked ahead at before, fewer than
- * TDEFL_MAX_MATCH_LEN. A flush is given no bytes, and codes only those
- * looked ahead at, so it needs no hold of its own. (miniz's faster path
- * for level 1 looks 4096 bytes ahead; miniz.h compiles it out.) */
-static size_t hold_window (struct stream *s, size_t len) {
-  if (s->window == TDEFL_LZ_DICT_SIZE) return len;
-  size_t piece = s->window / 8;
-  mz_uint reach = (mz_uint)(s->window - piece - TDEFL_MAX_MATCH_LEN);
-  if (s->tdefl->m_dict_size > reach) s->tdefl->m_dict_size = reach;
-  return len < piece ? len : piece;
+/* Appends a piece of a deflate stream to a luaL_Buffer. */
+static bool add_piece (void *out, const void *data, size_t len) {
+  luaL_addlstring(out, data, len);
+  return true;
 }
 
-/* Compresses `data` (which may be empty, to flush) with `flush`,
- * appending to `out`: every byte is taken, and with TDEFL_FINISH the
- * stream is closed. Returns NULL, or why it failed. */
-static const char *deflate_chunk (struct stream *s, const unsigned char *data,
-                                  size_t len, tdefl_flush flush,
-                                  luaL_Buffer *out) {
-  unsigned char buffer[8192];
-  size_t in_pos = 0;
-  for (;;) {
-    size_t in_size = hold_window(s, len - in_pos);
-    size_t out_size = sizeof buffer;
-    /* A fault takes the encoder away, which miniz answers as a call it
-     * cannot take. */
-    tdefl_compressor *encoder = COSMIC_FAULT("tdefl_compress") ? NULL : s->tdefl;
-    tdefl_status status = tdefl_compress(encoder, data + in_pos, &in_size,
-                                         buffer, &out_size, flush);
-    in_pos += in_size;
-    luaL_addlstring(out, (const char *)buffer, out_size);
-    if (status == TDEFL_STATUS_DONE) return NULL;
-    /* A call miniz cannot take: it wrote nothing, so the stream has no
-     * end. */
-    if (status != TDEFL_STATUS_OKAY) return "the deflate encoder failed";
-    /* Under TDEFL_FINISH, OKAY means more to come even with room left:
-     * a block of buffered codes can be flushed as the lookahead drains,
-     * and the call that gives out its last bytes comes before the final
-     * block, so only DONE ends the stream. */
-    if (flush != TDEFL_FINISH && in_pos >= len && out_size < sizeof buffer) return NULL;
+/* Compresses the `len` bytes at `data`, appending to `out` the stream's
+ * header where it is due, and what is ready. */
+static void deflate_chunk (struct stream *s, const void *data, size_t len,
+                           cosmic_deflate_mode mode, luaL_Buffer *out) {
+  static const char gzip_header[10] = {0x1f, (char)0x8b, 8, 0, 0, 0, 0, 0, 0, (char)255};
+  static const char zlib_header[2] = {0x78, (char)0x9c};
+  if (!s->wrote_header) {
+    if (s->format == FMT_GZIP) luaL_addlstring(out, gzip_header, sizeof gzip_header);
+    if (s->format == FMT_ZLIB) luaL_addlstring(out, zlib_header, sizeof zlib_header);
+    s->wrote_header = 1;
   }
+  if (s->format == FMT_GZIP) s->enc_sum = crc32_add(s->enc_sum, data, len);
+  if (s->format == FMT_ZLIB) s->enc_sum = adler32_add(s->enc_sum, data, len);
+  s->enc_isize += (uint32_t)len;
+  cosmic_deflate_write(s->deflater, data, len, mode, add_piece, out);
 }
 
 /* Compresses `data` with `mode`, appending to `out`: every byte is
@@ -1063,15 +1055,6 @@ static const char *zstd_chunk (struct stream *s, const unsigned char *data,
   }
 }
 
-static void gzip_write_header (struct stream *s, luaL_Buffer *out) {
-  static const unsigned char header[10] = {
-    0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255,
-  };
-  if (s->format != FMT_GZIP || s->wrote_header) return;
-  luaL_addlstring(out, (const char *)header, sizeof header);
-  s->wrote_header = 1;
-}
-
 static void push_u32le (luaL_Buffer *out, uint32_t v) {
   unsigned char b[4] = {(unsigned char)(v), (unsigned char)(v >> 8),
     (unsigned char)(v >> 16), (unsigned char)(v >> 24)};
@@ -1092,11 +1075,7 @@ static int stream_update (lua_State *L) {
   luaL_buffinit(L, &out);
 
   if (s->op == OP_DEFLATE) {
-    gzip_write_header(s, &out);
-    s->enc_crc = crc32_add(s->enc_crc, data, len);
-    s->enc_isize += (uint32_t)len;
-    const char *why = deflate_chunk(s, data, len, TDEFL_NO_FLUSH, &out);
-    if (why != NULL) return fail(L, s, &out, why);
+    deflate_chunk(s, data, len, COSMIC_DEFLATE_MORE, &out);
     luaL_pushresult(&out);
     s->finished = 0;
     return 1;
@@ -1157,21 +1136,19 @@ static int stream_finish (lua_State *L) {
   luaL_buffinit(L, &out);
 
   if (s->op == OP_DEFLATE) {
-    gzip_write_header(s, &out);
-    /* An empty string, not NULL: deflate_chunk adds its offset to it. */
-    const char *why =
-        deflate_chunk(s, (const unsigned char *)"", 0, TDEFL_FINISH, &out);
-    if (why != NULL) return fail(L, s, &out, why);
+    deflate_chunk(s, "", 0, COSMIC_DEFLATE_FINISH, &out);
     if (s->format == FMT_GZIP) {
-      push_u32le(&out, s->enc_crc);
+      push_u32le(&out, s->enc_sum);
       push_u32le(&out, s->enc_isize);
+    } else if (s->format == FMT_ZLIB) {
+      push_u32le(&out, __builtin_bswap32(s->enc_sum)); /* big-endian */
     }
     release(s);
     luaL_pushresult(&out);
     return 1;
   }
   if (s->op == OP_ZSTD_ENCODE) {
-    /* An empty string, not NULL, as for deflate_chunk above. */
+    /* An empty string, not NULL: zstd adds its offset to it. */
     const char *why =
         zstd_chunk(s, (const unsigned char *)"", 0, ZSTD_e_end, &out);
     if (why != NULL) return fail(L, s, &out, why);
@@ -1197,43 +1174,15 @@ static int stream_finish (lua_State *L) {
   return 1;
 }
 
-/* Gives out everything `s`'s deflater holds back, ending at a byte's edge
- * with an empty stored block (00 00 ff ff). A call that drains a block
- * written while the lookahead was compressed does nothing else, so a call
- * that leaves room in `buffer` may still leave input behind and the last
- * block unwritten. Only a call that starts with nothing to drain and ends
- * with nothing held wrote that block. Where the last block itself had to
- * be drained, more empty blocks follow it, and decode to nothing.
- * Returns NULL, or why it failed, as deflate_chunk does. */
-static const char *deflate_sync (struct stream *s, luaL_Buffer *out) {
-  unsigned char buffer[8192];
-  tdefl_compressor *d = s->tdefl;
-  for (;;) {
-    int fresh = d->m_output_flush_remaining == 0;
-    size_t in_size = 0;
-    size_t out_size = sizeof buffer;
-    /* A fault takes the encoder away, as in deflate_chunk; an empty
-     * string, not NULL, as in stream_finish. */
-    tdefl_compressor *encoder = COSMIC_FAULT("tdefl_compress") ? NULL : d;
-    tdefl_status status = tdefl_compress(encoder, "", &in_size, buffer,
-                                         &out_size, TDEFL_SYNC_FLUSH);
-    luaL_addlstring(out, (const char *)buffer, out_size);
-    if (status != TDEFL_STATUS_OKAY) return "the deflate encoder failed";
-    if (fresh && d->m_output_flush_remaining == 0 && d->m_lookahead_size == 0) {
-      return NULL;
-    }
-  }
-}
-
+/* Gives out everything the deflater holds back, ending at a byte's edge
+ * with an empty stored block (00 00 ff ff). */
 static int stream_flush (lua_State *L) {
   struct stream *s = checked_stream(L);
   luaL_argcheck(L, s->op == OP_DEFLATE, 1, "only a deflater is flushed");
   begin(s);
   luaL_Buffer out;
   luaL_buffinit(L, &out);
-  gzip_write_header(s, &out);
-  const char *why = deflate_sync(s, &out);
-  if (why != NULL) return fail(L, s, &out, why);
+  deflate_chunk(s, "", 0, COSMIC_DEFLATE_FLUSH, &out);
   luaL_pushresult(&out);
   s->finished = 0;
   return 1;
@@ -1304,26 +1253,20 @@ static const luaL_Reg module[] = {
 
 /* ---- one-shot raw deflate, for bytes C keeps rather than Lua ---- */
 
-/* tdefl's output callback: appends a piece of the stream to a `bytes`. */
-static mz_bool put_bytes (const void *data, int len, void *user) {
-  return bytes_append(user, data, (size_t)len) == 0;
+/* Appends a piece of a deflate stream to a `bytes`. */
+static bool put_bytes (void *out, const void *data, size_t len) {
+  return bytes_append(out, data, len) == 0;
 }
 
 unsigned char *cosmic_deflate_raw (const void *data, size_t len,
                                    size_t *out_len) {
-  tdefl_compressor *d = take_tdefl();
+  cosmic_deflater *d = take_deflater();
   if (d == NULL) return NULL;
   struct bytes out = {NULL, 0, 0};
-  mz_uint flags = tdefl_create_comp_flags_from_zip_params(
-      MZ_DEFAULT_LEVEL, -15, MZ_DEFAULT_STRATEGY);
-  tdefl_status status = tdefl_init(d, put_bytes, &out, (int)flags);
-  if (status == TDEFL_STATUS_OKAY) {
-    status = tdefl_compress_buffer(d, data, len, TDEFL_FINISH);
-  }
-  give_tdefl(d);
-  /* Even no input ends in a final block, so a finished stream is never
-   * empty and `out.p` is never NULL beside it. */
-  if (status != TDEFL_STATUS_DONE || out.p == NULL) {
+  cosmic_deflate_start(d, DEFAULT_DEFLATE_LEVEL, 15);
+  bool whole = cosmic_deflate_write(d, data, len, COSMIC_DEFLATE_FINISH, put_bytes, &out);
+  give_spare(&spare_deflater, d);
+  if (!whole) {
     cosmic_free(out.p);
     return NULL;
   }

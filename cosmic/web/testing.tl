@@ -523,8 +523,6 @@ end
 --- its first request (and its cleanup when closed), runs each call in a
 --- [`Poll.run`] unless the caller is in one, and fails a call whose reply
 --- the server would refuse with a 500.
---- @param app Types.App The app
---- @return Testing.Client The client
 function Testing.test_client(app: Types.App): Testing.Client
   local client: InProcess = { app = app, jar = {}, attrs = {}, scheme = "http", started = false, shutdown = nil }
   return client
@@ -533,8 +531,6 @@ end
 --- Runs `fn` with a client of `app` in one [`Poll.run`], the lifespan
 --- started before it and cleaned up after it, so a handler that waits and
 --- a resource the lifespan opens both work for every call `fn` makes.
---- @param app Types.App The app
---- @param fn function(client: Testing.Client) The test
 function Testing.with_client(app: Types.App, fn: function(client: Testing.Client))
   local client <close> = Testing.test_client(app) -- checked: close_not_closable
   -- In the run, as Web.serve runs it: the lifespan may wait on Poll.
@@ -743,9 +739,6 @@ end
 --- it cannot be called in a task, and a test using it declares
 --- `Test.policy{ loopback = { "127.0.0.1" } }`. `opts` is what else
 --- [`Web.serve`] is given.
---- @param app Types.App The app
---- @param fn function(client: Testing.Loopback) The test
---- @param opts Testing.ServerOptions | nil The server's options
 function Testing.with_server(app: Types.App, fn: function(client: Testing.Loopback), opts?: Testing.ServerOptions)
   -- Why the test or its connection failed, if either did.
   local failures: mut {string} = {}

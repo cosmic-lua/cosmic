@@ -8,8 +8,6 @@ local record policy_merge_fixture
 end
 
 --- The merged policy of `...`, which must merge.
---- @param ... the policies to merge
---- @return the merge
 function policy_merge_fixture.merged(...: Sandbox.Policy): Sandbox.Policy
   local out, why = Sandbox.union(...)
   assert(out ~= nil, why)

@@ -268,13 +268,10 @@ end
 --- Asks the starter at the far end of `channel` (a descriptor) for a
 --- connection to `host` at `port`, as [`Route.Dial`] says. The
 --- connection, which carries the target's bytes once the starter has
---- answered, or nil and why. In a task of [`Poll.run`].
---- @param channel integer The relay's end of the channel
---- @param host string The target's host: a name or a numeric address
---- @param port integer The target's port
---- @param timeout_ns integer The longest the whole ask may take
---- @return raw.Socket|nil The relay's end, nonblocking, to make a connection of
---- @return string Why there is none, "" otherwise
+--- answered, or nil and why. In a task of [`Poll.run`]. `host` is the target's
+--- host: a name or a numeric address. `timeout_ns` is the longest the whole ask
+--- may take. Returns the relay's end, nonblocking, to make a connection of, or
+--- nil and why there is none, "" otherwise.
 function Route.ask(channel: integer, host: string, port: integer, timeout_ns: integer): raw.Socket?, string
   local told, why = asked(channel, "", host, port, Clock.monotonic_ns() + timeout_ns)
   if told == nil then return nil, why end
@@ -288,13 +285,9 @@ end
 --- Asks the starter at the far end of `channel` (a descriptor) whether the
 --- program may connect to `host` at `port`, which no grant matches, as
 --- [`Route.Decide`] says. In a task of [`Poll.run`], whose cancel ends the
---- wait.
---- @param channel integer The relay's end of the channel
---- @param host string The target's host: a name or a numeric address
---- @param port integer The target's port
---- @param timeout_ns integer|nil The longest to wait for the answer; nil for the most a starter lets one take, five minutes
---- @return Route.Approval|nil What the yes opens, nil for a no and where no answer came
---- @return string Why there is none, "" otherwise
+--- wait. `host` is the target's host: a name or a numeric address. `timeout_ns` is the longest to wait for the
+--- answer; nil for the most a starter lets one take, five minutes. Returns what the yes opens, nil for a no and where
+--- no answer came; the second value is why there is none, "" otherwise.
 function Route.approval(channel: integer, host: string, port: integer, timeout_ns?: integer): Route.Approval?, string
   local told, why = asked(channel, "ask ", host, port, Clock.monotonic_ns() + (timeout_ns or MOST_ASK_NS))
   if told == nil then return nil, why end
@@ -443,12 +436,9 @@ end
 --- holds none of those requests back: while 64 calls of it wait, a further
 --- failure is not told, and none is once the channel has ended. A question
 --- about a target no grant matches counts as a request while `decide` thinks,
---- which is cancelled when the serving ends. In a task of [`Poll.run`].
---- @param channel integer The starter's end of the channel
---- @param dial Route.Dial What makes each connection
---- @param idle_ns integer|nil How long a connection may pass no byte either way; nil for five minutes
---- @param failed Route.Failed|nil Told why each dial that made no connection did not
---- @param decide Route.Decide|nil Answers the relay's questions; nil to refuse each
+--- which is cancelled when the serving ends. In a task of [`Poll.run`]. `idle_ns` is how long a
+--- connection may pass no byte either way; nil for five minutes. `failed`: told why each dial that
+--- made no connection did not.
 function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, failed?: Route.Failed,
                      decide?: Route.Decide)
   local busy = 0
