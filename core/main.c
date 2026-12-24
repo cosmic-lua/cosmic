@@ -326,68 +326,83 @@ static int failed (lua_State *L) {
   return 1;
 }
 
-/* What the entry hands the Lua side of running main, through one light
- * userdata, which pushing never allocates: everything it needs, and the
- * exit status it sets. */
-struct entry {
-  const char *main_name;
+/* The one main module a process runs: its name, its command line, and
+ * the exit status it came to. */
+static struct {
+  char name[256];
   int argc;
   char **argv;
   int status;
-};
+} entry;
+
+/* The main function has returned: its result is on top. */
+static int main_returned (lua_State *L, int status, lua_KContext context) {
+  (void)status;
+  (void)context;
+  int asked = cosmic_tostatus(L, -1);
+  if (asked < 0) {
+    complain("the main function returned no exit status from 0 to 255",
+             entry.name);
+    asked = 2;
+  }
+  entry.status = asked;
+  return 0;
+}
 
 /* Requires the main module, whose top level gets the words after the
  * program's name as its `...`, calls what it returns with the command line
  * as a table whose slot 0 is the program's own name, and stores the
- * exit status that call returned (`cosmic_tostatus`) in `entry->status`,
+ * exit status that call returned (`cosmic_tostatus`) in `entry`,
  * refusing one that is not. Every step here can raise -- building the
  * command line on memory, if on nothing else -- so it runs under
- * lua_pcall, and a raise is an uncaught error like any other. */
+ * lua_pcallk, and a raise is an uncaught error like any other. */
 static int enter_main (lua_State *L) {
-  struct entry *entry = lua_touserdata(L, 1);
-  lua_createtable(L, entry->argc, 1);
-  for (int i = 0; i < entry->argc; i++) {
-    lua_pushstring(L, entry->argv[i]);
+  lua_createtable(L, entry.argc, 1);
+  for (int i = 0; i < entry.argc; i++) {
+    lua_pushstring(L, entry.argv[i]);
     lua_seti(L, -2, i);
   }
   lua_pushcfunction(L, cosmic_store_give_words);
-  lua_pushstring(L, entry->main_name);
+  lua_pushstring(L, entry.name);
   lua_pushvalue(L, -3);
   lua_call(L, 2, 0);
   lua_getglobal(L, "require");
-  lua_pushstring(L, entry->main_name);
+  lua_pushstring(L, entry.name);
   lua_call(L, 1, 1);
   if (!lua_isfunction(L, -1)) {
-    entry->status =
-        complain("the main module is not a function", entry->main_name);
+    entry.status = complain("the main module is not a function", entry.name);
     return 0;
   }
   lua_insert(L, -2);
-  lua_call(L, 1, 1);
-  int status = cosmic_tostatus(L, -1);
-  if (status < 0) {
-    complain("the main function returned no exit status from 0 to 255",
-             entry->main_name);
-    status = 2;
-  }
-  entry->status = status;
+  lua_callk(L, 1, 1, 0, main_returned);
+  return main_returned(L, LUA_OK, 0);
+}
+
+static int main_ended (lua_State *L, int status, lua_KContext context) {
+  (void)context;
+  if (status != LUA_OK && status != LUA_YIELD) entry.status = failed(L);
   return 0;
 }
 
-int cosmic_run_main (lua_State *L, int argc, char **argv) {
-  char main_name[256];
-  if (!cosmic_store_meta(L, "main", main_name, sizeof main_name) ||
-      main_name[0] == '\0') {
-    return complain("the database names no main module", NULL);
-  }
-
-  struct entry entry = {main_name, argc, argv, 0};
+int cosmic_call_main (lua_State *L) {
   lua_pushcfunction(L, note_raised);
   lua_pushcfunction(L, enter_main);
-  lua_pushlightuserdata(L, &entry);
-  if (lua_pcall(L, 1, 0, -3) != LUA_OK) {
-    return failed(L);
-  }
+  return main_ended(L, lua_pcallk(L, 0, 0, -2, 0, main_ended), 0);
+}
+
+bool cosmic_prepare_main (lua_State *L, int argc, char **argv) {
+  entry.argc = argc;
+  entry.argv = argv;
+  entry.status = 0;
+  if (cosmic_store_meta(L, "main", entry.name, sizeof entry.name) && entry.name[0] != '\0') return true;
+  entry.status = complain("the database names no main module", NULL);
+  return false;
+}
+
+int cosmic_main_status (void) { return entry.status; }
+
+int cosmic_run_main (lua_State *L, int argc, char **argv) {
+  if (cosmic_prepare_main(L, argc, argv)) cosmic_call_main(L);
   return entry.status;
 }
 
