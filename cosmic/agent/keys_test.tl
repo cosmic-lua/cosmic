@@ -28,6 +28,12 @@ local function test_a_key_is_kept_for_its_user_alone_and_forgotten(tmp: string)
   keys = assert(Keys.read(path))
   assert(keys["openai"] == nil and keys["anthropic"] == CLAUDE)
 
+  -- Through a link, the file it leads to is changed, and the link stays.
+  local link = tmp .. "/link.json"
+  assert(Fs.symlink(path, link))
+  assert(Keys.keep(link, "anthropic"))
+  assert(next(assert(Keys.read(path))) == nil and Fs.readlink(link) == path)
+
   assert(Fs.write(path, '{"openai":"x"}', 0x1a4))
   local none, why = Keys.read(path)
   assert(none == nil and tostring(why):find("may be read by others", 1, true) ~= nil, tostring(why))

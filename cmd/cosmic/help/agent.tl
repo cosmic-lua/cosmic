@@ -51,7 +51,7 @@
 ---   `openrouter`, for runs whose environment sets none. It asks for the
 ---   key and does not show it, or reads a line of standard input. The key
 ---   goes to `~/.config/cosmic/agent-keys.json`, which you alone can read
----   and the tools cannot. `--clear` forgets it. With no provider it says
+---   and the sandboxed tools cannot. `--clear` forgets it. With no provider it says
 ---   which keys are set.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `show` prints a kept session as Markdown: the newest in this

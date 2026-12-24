@@ -2,7 +2,7 @@
 --- OpenAI as a [`cosmic.agent.provider`]: its models, those of Codex too, through its Responses API. Use it with
 --- `cosmic agent --model sol`, or `astra`, `terra` or `luna` (the latest of each, [`OpenAI.MODELS`]), or with a model as
 --- OpenAI names it (`--model gpt-6.2-sol`; https://developers.openai.com/api/docs/models lists them). A model must take
---- function tools.
+--- function tools and a reasoning effort: gpt-5 or later.
 ---
 --- It signs with OPENAI_API_KEY, a key of https://platform.openai.com/api-keys, sent as a bearer token and never kept or
 --- shown. OPENAI_BASE_URL, where set, replaces https://api.openai.com/v1.
@@ -109,19 +109,29 @@ local function item_of(block: {string: Json.Value}, phase?: Json.Value): {string
   return nil
 end
 
---- The conversation as the items of a request to `model`.
-local function items_of(messages: {Json.Value}, model: string): mut {Json.Value}
+--- Whether `details`, a message's `reasoning_details`, are of this provider ([`message`]): one of them names a block.
+--- OpenRouter's, of a model by the same name, name none.
+local function ours(details: {Json.Value}): boolean
+  for _, it in ipairs(details) do
+    if Json.integer_of((Json.object_of(it) or NO_INPUT)["block"]) ~= nil then return true end
+  end
+  return false
+end
+
+--- The conversation as the items of a request to `model`; its reasoning left out where `drops_thinking`.
+local function items_of(messages: {Json.Value}, model: string, drops_thinking: boolean): mut {Json.Value}
   local out: mut {Json.Value} = {}
   for _, each in ipairs(messages) do
     local message = Json.object_of(each) or NO_INPUT
     local blocks = blocks_of(message["content"])
     if message["role"] == "assistant" then
       -- What the model that is asked wrote goes back in the order it came, its reasoning among it ([`message`]).
-      local order = if message["reasoning_model"] == model then Json.array_of(message["reasoning_details"]) else nil end
+      local details = if message["reasoning_model"] == model then Json.array_of(message["reasoning_details"]) else nil end
+      local order = if details ~= nil and ours(details) then details else nil end
       for _, it in ipairs(order or {}) do
         local detail = Json.object_of(it) or NO_INPUT
         local at = Json.integer_of(detail["block"])
-        local item: Json.Value? = if at == nil then it else item_of(Json.object_of(blocks[at]) or NO_INPUT, detail["phase"]) end
+        local item: Json.Value? = if at == nil then (if drops_thinking then nil else it end) else item_of(Json.object_of(blocks[at]) or NO_INPUT, detail["phase"]) end
         if item ~= nil then out[#out + 1] = item end
       end
       if order == nil then
@@ -165,7 +175,7 @@ end
 
 --- The body of a request for `input`, with `ask`, where one is given, as the user's words after the conversation.
 local function body_of(input: Provider.Input, ask?: string): {string: Json.Value}
-  local items = items_of(input.messages, input.model)
+  local items = items_of(input.messages, input.model, input.drops_thinking == true)
   if ask ~= nil then items[#items + 1] = { type = "message", role = "user", content = ask } end
   local between = if input.system ~= "" and input.where ~= "" then "\n\n" else "" end
   local out: mut {string: Json.Value} = {
@@ -281,14 +291,15 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local order: mut {Json.Value} = {}
   -- How many of `order` stand before the last block: reasoning that nothing follows is refused when it is sent back.
   local followed = 0
-  local calls, refused, reasoned = false, false, false
+  -- `told`: whether `order` says more than the blocks do.
+  local calls, refused, told = false, false, false
   for at = 0, last do
     local item = items[at] or NO_INPUT
     local kind = item["type"]
     local before = #content
     if kind == "reasoning" and item["encrypted_content"] is string then
       order[#order + 1] = item
-      reasoned = true
+      told = true
     elseif kind == "message" then
       local text, refusal = words_of(item)
       refused = refused or refusal
@@ -314,19 +325,23 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     if #content > before then
       local place: mut {string: Json.Value} = { block = #content }
       local phase = item["phase"]
-      if phase is string then place["phase"] = phase end
+      if phase is string then
+        place["phase"] = phase
+        told = true
+      end
       order[#order + 1] = place
       followed = #order
     end
   end
   local details = Json.object_of(response["incomplete_details"]) or NO_INPUT
-  local cut = if response["status"] == "incomplete" then details["reason"] else nil end
-  local stop = if cut == "content_filter" or refused then "refusal" elseif cut ~= nil then "max_tokens"
+  local cut = if response["status"] ~= "incomplete" then nil elseif details["reason"] == "content_filter" then "refusal"
+    else "max_tokens" end
+  local stop = if refused then "refusal" elseif cut ~= nil then cut
     elseif calls then "tool_use" else "end_turn" end
   local out: mut {string: Json.Value} = { type = "message", role = "assistant", content = Json.array(content),
     stop_reason = stop, usage = usage }
   if next(bad) ~= nil then out["bad_calls"] = bad end
-  if (reasoned or #content > 1) and followed > 0 then
+  if told and followed > 0 then
     for at = #order, followed + 1, -1 do
       table.remove(order, at)
     end
@@ -362,6 +377,7 @@ OpenAI.provider = {
   betas = "",
   warms = false,
   diagnoses = false,
+  refuses_thinking = "invalid_encrypted_content",
   reports_cost = false,
   takes_audio = false,
   -- The API does not say what a model takes. The least of those that reason takes over twice what a summary waits for.
