@@ -118,7 +118,7 @@ local INDEX <const> = [==[<!doctype html>
 <button id="send" type="submit">Send</button>
 <button id="abort" type="button" hidden>Stop</button>
 <label>Attach <input id="files" type="file" multiple
-  accept="image/png,image/jpeg,image/gif,image/webp,audio/wav,audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,audio/flac"></label>
+  accept="image/png,image/jpeg,image/gif,image/webp,audio/wav,audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,audio/flac,.m4a,.mp4,.ogg,.oga,.opus,.flac"></label>
 <span id="cost"></span>
 </div>
 </form>

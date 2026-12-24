@@ -32,7 +32,7 @@ local function test_the_first_bytes_say_what_an_attachment_is()
   local none, why = Attachment.new("hello")
   assert(none == nil and has(why, "neither an image") and has(why, "nor audio"), why)
   local aac, aac_why = Attachment.new("\255\241\80\128rest", "audio")
-  assert(aac == nil and has(aac_why, "not audio") and has(aac_why, "none of WAV, MP3, M4A, Ogg or FLAC"), aac_why)
+  assert(aac == nil and has(aac_why, "not audio") and has(aac_why, "none of WAV, MP3, M4A, Ogg (Opus or Vorbis) or FLAC"), aac_why)
 end
 
 local function test_a_kind_asked_for_refuses_the_other()
@@ -51,6 +51,19 @@ local function test_one_that_is_too_big_is_refused()
   -- An image as big as a sound may be is still too big.
   local wide, wide_why = Attachment.new(PNG .. string.rep("x", Attachment.LIMITS.image.max_bytes + 10))
   assert(wide == nil and has(wide_why, "image"), wide_why)
+end
+
+local function test_an_mp4_past_the_limit_is_too_big_not_no_sound()
+  -- Its tracks are told past the limit, where the read ends.
+  local path = agent_fixture.scratch() .. "/long.m4a"
+  assert(Fs.write(path, "\0\0\0\16ftypisom\0\0\0\0" .. string.rep("x", Attachment.LIMITS.audio.max_bytes) ..
+      "hdlr\0\0\0\0\0\0\0\0soun"))
+  local long, why = Attachment.from_file(path, "audio")
+  assert(long == nil and has(why, "10 MiB") and not has(why, "not audio"), why)
+  local any, any_why = Attachment.from_file(path)
+  assert(any == nil and any_why == why, any_why)
+  local shot, shot_why = Attachment.from_file(path, "image")
+  assert(shot == nil and has(shot_why, "not an image"), shot_why)
 end
 
 local function test_a_file_is_read_with_its_path_in_the_error()

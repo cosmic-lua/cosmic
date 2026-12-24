@@ -8,12 +8,11 @@
 ---     local shot = assert(Attachment.from_file("screenshot.png"))
 ---     assert(agent:prompt("what is wrong with this page?", { shot }))
 ---
---- The kind is found by the first bytes ([`Mime.sniff`]), not by the
---- name. An image is PNG, JPEG, GIF or WebP, and at most 3.75 MiB (5 MiB
+--- The kind is found by the bytes ([`Mime.sniff`]), not by the name. An image is PNG, JPEG, GIF or WebP, and at most 3.75 MiB (5 MiB
 --- in base64, the most the Messages API takes for one); a prompt takes at
 --- most 20 images and 20 MiB of them. A sound is WAV, MP3, M4A,
 --- Ogg (Opus or Vorbis) or FLAC, and at most 10 MiB; it is sent as it is,
---- and not each model takes each format. A prompt takes at most 5 sounds and 20 MiB of them
+--- and some models refuse a format. A prompt takes at most 5 sounds and 20 MiB of them
 --- ([`Attachment.LIMITS`]).
 ---
 --- The conversation keeps an image as the Messages API writes it, a
@@ -92,7 +91,7 @@ Attachment.LIMITS = {
     size = "3.75 MiB, which is 5 MiB in base64, the API's most",
     convert = "it is none of PNG, JPEG, GIF or WebP (convert it, for example to PNG)" },
   audio = { max_bytes = 10 * 1024 * 1024, max_count = 5, max_total = 20 * 1024 * 1024, noun = "clip",
-    size = "10 MiB", convert = "it is none of WAV, MP3, M4A, Ogg or FLAC (convert it, for example with `ffmpeg -i in.wma out.mp3`)" },
+    size = "10 MiB", convert = "it is none of WAV, MP3, M4A, Ogg (Opus or Vorbis) or FLAC (convert it, for example with `ffmpeg -i in.wma out.mp3`)" },
 }
 
 --- The kind of each media type an attachment may be.
@@ -118,18 +117,28 @@ local function not_of(kind?: Attachment.Kind): string
   return "neither an image (PNG, JPEG, GIF or WebP) nor audio (WAV, MP3, M4A, Ogg or FLAC)"
 end
 
---- The attachment `data` is, or nil and why: its media type is read from its first bytes. Where `kind` is given, an
+--- What a file past `limits` is refused with.
+local function too_big(limits: Attachment.Limits): string
+  return "the " .. limits.noun .. " is more than " .. String.counted(limits.max_bytes, "byte") .. " (" ..
+    limits.size .. "): make it smaller"
+end
+
+--- The attachment `data` is, or nil and why: its media type is read from its bytes. Where `kind` is given, an
 --- attachment of the other kind is refused.
 function Attachment.new(data: string, kind?: Attachment.Kind): Attachment.Item?, string
   local sniffed = Mime.sniff(data)
   local found = if sniffed ~= nil then KINDS[sniffed] else nil end
+  -- What an MP4 file holds may be told at its end, which a file cut at the limit lacks.
+  local sound = Attachment.LIMITS.audio
+  if sniffed == nil and kind ~= "image" and #data > sound.max_bytes and data:sub(5, 8) == "ftyp" then
+    return nil, too_big(sound)
+  end
   if sniffed == nil or found == nil or (kind ~= nil and found ~= kind) then
     return nil, not_of(kind)
   end
   local limits = limits_of(found)
   if #data > limits.max_bytes then
-    return nil, "the " .. limits.noun .. " is more than " .. String.counted(limits.max_bytes, "byte") .. " (" ..
-      limits.size .. "): make it smaller"
+    return nil, too_big(limits)
   end
   return { kind = found, media_type = sniffed, data = data }, ""
 end

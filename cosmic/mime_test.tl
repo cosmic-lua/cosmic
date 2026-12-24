@@ -107,6 +107,9 @@ local function test_sniff_tells_sound_from_video_in_ogg_and_mp4()
   end
   assert(Mime.sniff(ogg("OpusHead\1\2")) == "audio/ogg" and Mime.sniff(ogg("\1vorbis\0")) == "audio/ogg")
   assert(Mime.sniff(ogg("\128theora\3")) == nil and Mime.sniff("OggS") == nil)
+  -- A video is one whichever stream comes first.
+  assert(Mime.sniff(ogg("\1vorbis\0") .. ogg("\128theora\3")) == nil)
+  assert(Mime.sniff(ogg("OpusHead\1") .. "OggS\0\0later pages") == "audio/ogg")
   local function mp4(brand: string, ...: string): string
     local out: mut {string} = { "\0\0\0\16ftyp" .. brand .. "\0\0\0\0" }
     for _, kind in ipairs({ ... }) do
@@ -128,6 +131,7 @@ local function test_sniff_names_a_type_by_its_first_bytes_not_its_name()
   assert(Mime.sniff("RIFF\0\0\0\0WEBPVP8 ") == "image/webp")
   assert(Mime.sniff("RIFF\0\0\0\0WAVEfmt ") == "audio/wav")
   assert(Mime.sniff("ID3\4\0") == "audio/mpeg")
+  assert(Mime.sniff("ID3\4\0\0\0\0\1\0" .. string.rep("\0", 128) .. "fLaC") == "audio/flac")
   -- A bare MPEG-1 layer 3 frame is MP3; ADTS AAC (layer 0) and the reserved version are not.
   assert(Mime.sniff("\255\251\144\0") == "audio/mpeg")
   assert(Mime.sniff("\255\241\80\128") == nil and Mime.sniff("\255\234\0\0") == nil)

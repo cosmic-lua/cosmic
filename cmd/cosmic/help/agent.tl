@@ -21,8 +21,8 @@
 ---   `--image path` sends an image (PNG, JPEG, GIF or WebP, up to 3.75 MiB)
 ---   with it; repeat it for more, up to 20
 ---   (`cosmic agent ask --image shot.png 'what is wrong here?'`).
----   `--audio path` sends a sound (WAV, MP3, M4A, Ogg or FLAC, up to 10 MiB) the same way,
----   to a model that hears it, with `--provider openrouter`: the Claude
+---   `--audio path` sends a sound (WAV, MP3, M4A, Ogg or FLAC, up to
+---   10 MiB) the same way, to a model that hears it, with `--provider openrouter`: the Claude
 ---   API takes no audio.
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits

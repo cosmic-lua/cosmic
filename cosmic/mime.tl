@@ -59,11 +59,29 @@ function Mime.of(path: string): string
   return (if ext ~= nil then TYPES[ext] else nil end) or "application/octet-stream"
 end
 
---- The words that begin the first packet of an Ogg file of sound: Opus, Vorbis.
-local OGG_SOUNDS <const>: {string} = { "OpusHead", "\1vorbis" }
+--- Whether each stream that the Ogg file `data` begins with is Opus or Vorbis: a video holds a stream of pictures too,
+--- first or not.
+local function ogg_sound(data: string): boolean
+  local sound = false
+  local at = 1
+  -- Each stream's first page, which has the flag 2 and holds one packet, comes ahead of every other page.
+  while data:sub(at, at + 3) == "OggS" and ((data:byte(at + 5) or 0) & 2) ~= 0 do
+    local segments = data:byte(at + 26) or 0
+    local packet = at + 27 + segments
+    if data:sub(packet, packet + 7) ~= "OpusHead" and data:sub(packet, packet + 6) ~= "\1vorbis" then
+      return false
+    end
+    sound = true
+    at = packet
+    for i = 1, segments do
+      at = at + (data:byte(packet - i) or 0)
+    end
+  end
+  return sound
+end
 
---- Whether `data`, a whole MP4 file, says that it holds sound and no pictures. Its brand may say so (`M4A`, `M4B`). A
---- phone's recording often has the brand of a video, so where it does not, the kinds of its tracks are read.
+--- Whether `data`, a whole MP4 file, is of sound alone. The brand of an M4A file (`M4A`, `M4B`) is trusted. For any
+--- other brand the kinds of the tracks are read, since a phone's recording often has the brand of a video.
 local function mp4_sound(data: string): boolean
   local brand = data:sub(9, 12)
   if brand == "M4A " or brand == "M4B " then return true end
@@ -95,14 +113,15 @@ function Mime.sniff(data: string): string?
     if form == "WEBP" then return "image/webp" end
     if form == "WAVE" then return "audio/wav" end
   end
-  if data:sub(1, 3) == "ID3" then return "audio/mpeg" end
+  if data:sub(1, 3) == "ID3" then
+    -- Some programs put this tag, 10 bytes and a length of four 7-bit bytes, ahead of FLAC too.
+    local a, b, c, d = data:byte(7, 10)
+    local tag = ((a or 0) << 21) | ((b or 0) << 14) | ((c or 0) << 7) | (d or 0)
+    return if data:sub(11 + tag, 14 + tag) == "fLaC" then "audio/flac" else "audio/mpeg" end
+  end
   if data:sub(1, 4) == "fLaC" then return "audio/flac" end
   if data:sub(1, 4) == "OggS" then
-    -- The first page holds one packet: 27 bytes and one length stand ahead of it.
-    for _, word in ipairs(OGG_SOUNDS) do
-      if data:sub(29, 28 + #word) == word then return "audio/ogg" end
-    end
-    return nil
+    return if ogg_sound(data) then "audio/ogg" else nil end
   end
   if data:sub(5, 8) == "ftyp" then return if mp4_sound(data) then "audio/mp4" else nil end end
   -- A frame without a tag starts with eleven set bits, then a version (not the reserved 1) and a layer
