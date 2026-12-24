@@ -561,8 +561,9 @@ end
 --- proportion. A pixel counts by its alpha, so a transparent one leaves no
 --- rim of its colour. Nil and a Failure where memory runs out. While it
 --- works it may take as much as the two pictures again, and about 50 bytes
---- for each pixel of the old and of the new width. Raises where a side is
---- less than 1 or more than 2147483647, or `pixels.rgba` is not of its size.
+--- for each pixel of a row, the old and the new, or of a column where the
+--- rows are far longer. Raises where a side is less than 1 or more than
+--- 2147483647, or `pixels.rgba` is not of its size.
 ---
 ---     -- At most 1024 pixels a side, and no larger than it is.
 ---     local photo = assert(Image.decode(bytes))

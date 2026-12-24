@@ -124,10 +124,11 @@ static unsigned char *resized_aside (const unsigned char *rgba, size_t w, size_t
 
 unsigned char *cosmic_resized (const unsigned char *rgba, size_t w, size_t h, size_t new_w, size_t new_h) {
   if (w == 0 || h == 0 || new_w == 0 || new_h == 0 || new_w > (SIZE_MAX - 1) / 4 / new_h) return NULL;
-  /* The work is about w * new_h. On its side it is h * new_w, and the lesser
-   * of the two is never far over the larger picture's pixels. A picture that
-   * keeps its proportion has both alike, and stays as it is. */
-  if (w * new_h / 2 > h * new_w) return resized_aside(rgba, w, h, new_w, new_h);
+  /* The work is about w * new_h, and h * new_w on its side. Only where the
+   * first is over both pictures' pixels too, as for one long row made
+   * square, is it worth to turn them. */
+  size_t work = w * new_h / 2;
+  if (work > h * new_w && work > w * h && work > new_w * new_h) return resized_aside(rgba, w, h, new_w, new_h);
 
   size_t most = most_weights(w, new_w);
   if (new_w > SIZE_MAX / sizeof(float) / most) return NULL;

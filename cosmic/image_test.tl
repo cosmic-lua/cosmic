@@ -720,9 +720,10 @@ local function test_a_resized_picture_keeps_its_colours()
 end
 
 --- One line of millions of pixels, either way: no sum loses the small part
---- each has, and the work does not grow by the line's length for each row.
+--- each has. A line read once for each row made of it takes 20 s, which is
+--- over a test's time.
 local function test_a_long_line_resizes_to_its_colour()
-  local long = 5000000
+  local long = 8000000
   for _, size in ipairs({ { long, 1 }, { 1, long } }) do
     local line = plain(assert(size[1]), assert(size[2]), "\255\20\30\255")
     for _, side in ipairs({ 1, 200 }) do
