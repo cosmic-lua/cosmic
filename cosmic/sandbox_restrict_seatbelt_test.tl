@@ -393,11 +393,10 @@ end
 local function copy_ps(path: string)
   local program = assert(Fs.read("/bin/ps"))
   assert(Fs.write(path, program, tonumber("755", 8)))
-  local plain = assert(Child.run({ path, "-p", tostring(Proc.pid()) }, {
-    timeout_ns = Child.FOREVER, stdout = "null", stderr = "null" }))
-  if plain.ok then return end
-  -- A new file: the kernel remembers what it refused of the old one.
-  assert(Fs.remove(path))
+  local plain, _ = Child.run({ path, "-p", tostring(Proc.pid()) }, {
+    timeout_ns = Child.FOREVER, stdout = "null", stderr = "null" })
+  if plain ~= nil and plain.ok then return end
+  -- The write puts a new file there: the kernel remembers what it refused of the old one.
   assert(Fs.write(path, program, tonumber("755", 8)))
   local signed = assert(Child.run({ "/usr/bin/codesign", "--force", "--sign", "-", path }, {
     timeout_ns = Child.FOREVER, stdout = "null", stderr = "capture" }))
