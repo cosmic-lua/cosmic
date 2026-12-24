@@ -1621,7 +1621,7 @@ fn wasmCore(b: *std.Build, sources: Sources, trees: []const u8) *std.Build.Step.
     for (core_sources) |name| {
         if (wasm.keeps(name)) paths.append(b.allocator, b.fmt("core/{s}", .{name})) catch @panic("OOM");
     }
-    paths.appendSlice(b.allocator, &.{ "core/testing.c", "core/coverage_map_empty.c", "core/wasm/entry.c", "core/wasm/memory.c", "core/wasm/system.c" }) catch @panic("OOM");
+    paths.appendSlice(b.allocator, &.{ "core/testing.c", "core/coverage_map_empty.c", "core/wasm/entry.c", "core/wasm/memory.c", "core/wasm/seal.c", "core/wasm/system.c" }) catch @panic("OOM");
     sources.own.add(mod, paths.items, &own_c);
     mod.addAssemblyFile(b.path("core/wasm/longjmp.s"));
     identify(b, mod, wasm.target, configuration);
@@ -1639,6 +1639,7 @@ fn wasmCore(b: *std.Build, sources: Sources, trees: []const u8) *std.Build.Step.
     // and what a host in a page starts and resumes it by.
     mod.export_symbol_names = &.{
         "cosmic_wasm_program", "cosmic_wasm_start",  "cosmic_wasm_resume", "cosmic_wasm_waiting",
+        "cosmic_wasm_sealed",  "cosmic_wasm_seal",   "cosmic_wasm_open",
     };
     return exe;
 }
