@@ -1253,21 +1253,27 @@ end
 --- the wait.
 local class WaitersState is Poll.Waiters
   outside: string
-  set: mut {Poll.Notifier: boolean}
+  --- In the order they began to wait, which is the order they are woken in.
+  queue: mut {Poll.Notifier}
 
   function wait(self, timeout_ns?: integer): (true) | (nil, Failure)
     if timeout_ns == 0 then return nil, Failure.of_words(Poll.TIMEOUT) end
     if not Poll.in_task() then return nil, Failure.new(self.outside) end
     local notifier = Poll.notifier()
-    self.set[notifier] = true
+    self.queue[#self.queue + 1] = notifier
     local ok, why = notifier:wait(timeout_ns)
-    self.set[notifier] = nil
+    for i, waiting in ipairs(self.queue) do
+      if waiting == notifier then
+        table.remove(self.queue, i)
+        break
+      end
+    end
     if ok == nil then return nil, why end
     return true
   end
 
   function wake(self)
-    for notifier in pairs(self.set) do
+    for _, notifier in ipairs(self.queue) do
       notifier:notify_all()
     end
   end
@@ -1276,7 +1282,7 @@ end
 --- No tasks waiting yet, as [`Poll.Waiters`] says. A wait outside a task
 --- fails with the message `outside`, which says what the caller cannot do there.
 function Poll.waiters(outside: string): Poll.Waiters
-  local made: WaitersState = { outside = outside, set = {} }
+  local made: WaitersState = { outside = outside, queue = {} }
   return made
 end
 
