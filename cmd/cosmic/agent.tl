@@ -797,6 +797,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   -- The policy and the MCP servers before a new session's row, so a refused one leaves none.
   local policy, policy_why = policy_of(r, got, here)
   if policy == nil then return refused(tostring(policy_why)) end
+  local held_to = if policy == false then nil else policy end
   local servers, servers_why = mcp_servers(r, got)
   if servers == nil then return refused(servers_why, bare.undone) end
   if r.mark ~= nil then
@@ -854,10 +855,10 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     provider = chosen.provider, cwd = here, tools = tools,
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, skipped),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
-    sandbox = if policy == false then nil else { policy } end, commands = commands, modules = modules,
+    sandbox = if held_to == nil then nil else { held_to } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new(nil, { timeout_ns = Child.FOREVER,
       ask_connect = ask_connect_of(r, got) }) end,
-    mcp = AgentMcp.new(servers, here, policy, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here, held_to, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
