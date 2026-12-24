@@ -1,0 +1,15 @@
+local record R 
+ x: integer 
+ end 
+ local enum E 
+ "a" 
+ end 
+ a 
+ , 
+ a 
+ = 
+ a 
+ as {string}? ( "s" 
+ ) [1] 
+ = 
+ a

@@ -1311,7 +1311,7 @@ local function loop_body(body: Ast.Block): Output, boolean
   return out, labelled
 end
 
---- Whether the value of `s` ends in an expression, so that a line that begins with `(` after it would continue it.
+--- Whether the value of `s` ends in an expression, so that a `(` after it would continue it.
 local function ends_in_expression(s: Ast.Stat): boolean
   if (s.kind == "Local") then
     return #s.values > 0
@@ -1327,6 +1327,9 @@ local function ends_in_expression(s: Ast.Stat): boolean
     return true
   elseif s.kind == "Import" then
     -- `local T = require("m")` ends in a call.
+    return true
+  elseif s.kind == "Enum" then
+    -- An integer enum used as a value ends in a call ([`integer_enum_table`]); any other writes nothing.
     return true
   elseif s.kind == "Class" then
     -- Without a method the last thing written is `C.__index = C`; a method ends in `end`.
@@ -1359,14 +1362,15 @@ block = function(b: Ast.Block): Output -- checked: not_assigned
   local written: Ast.Stat? = nil
   for i, child in ipairs(children) do
     add_child(out, child.out, space, G.indent)
-    -- A statement ends with a `;` where the next begins a line with `(`, which would continue it.
+    -- A statement ends with a `;` where the next begins with `(`, which would continue it. The two may stand on one
+    -- line of the source and on two of the Lua, where the end of the first is not written on its line: a type, which
+    -- writes nothing, or a `)` on a line of its own.
     if #child.out.parts > 0 then
       written = child.stat
     end
     local following = stats[i + 1]
     local ends = following ~= nil and written ~= nil and ends_in_expression(written) and
-      G.tokens.text[base_of(following).first] == "(" and
-      line_of(base_of(following).first) > Lexer.yend(G.tokens, base_of(written).last)
+      G.tokens.text[base_of(following).first] == "("
     if ends then
       put(out, ";")
       space = " "
