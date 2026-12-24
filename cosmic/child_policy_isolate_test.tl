@@ -249,6 +249,9 @@ local function test_tmp_under_isolate_file_is_a_tmpfs_of_the_sandboxs_own(tmp: s
   assert(held ~= nil, mounts.said)
   assert(held.fstype == "tmpfs" and held.options:find("noexec", 1, true) ~= nil, held.options)
   assert(held.super:find("size=262144k", 1, true), held.super)
+  local sized = ChildPolicy.under(at.probe, { ...policy, limits = { tmp_bytes = 65536 } }, at.work,
+    { "cat", "/proc/self/mountinfo" })
+  assert(assert(mount_at(sized.said, "/tmp"), sized.said).super:find("size=64k", 1, true), sized.said)
   local used = ChildPolicy.under(at.probe, policy, at.work,
     { "tmp-use" })
   assert(used.code == 0 and used.said:find("^TMPDIR=/tmp\nx\n") ~= nil and used.said:find("\nn\n") ~= nil,

@@ -218,7 +218,6 @@ const cares_sources = [_][]const u8{
 /// compiles when it changes.
 pub const ConfigHeaders = struct {
     ares: std.Build.LazyPath,
-    expat: std.Build.LazyPath,
     darwin_compat: std.Build.LazyPath,
     /// The checked core's libc headers on Linux (see [`harden`]).
     checked_libc: std.Build.LazyPath,
@@ -227,7 +226,6 @@ pub const ConfigHeaders = struct {
 fn configHeaders(b: *std.Build) ConfigHeaders {
     return .{
         .ares = configFile(b, "core/ares_config.h"),
-        .expat = configFile(b, "core/expat_config.h"),
         .darwin_compat = darwinCompat(b).path(b, "darwin-compat"),
         .checked_libc = checkedLibc(b).path(b, "checked-libc"),
     };
@@ -277,7 +275,6 @@ pub const Sources = struct {
     cares: std.Build.LazyPath,
     yyjson: std.Build.LazyPath,
     simdutf: std.Build.LazyPath,
-    expat: std.Build.LazyPath,
     /// SHA-1 with collision detection, for cosmic.hash's sha1dc.
     sha1dc: std.Build.LazyPath,
     /// mimalloc, the Linux cores' malloc ([`vendorLibraries`]).
@@ -303,7 +300,6 @@ pub fn sourcesOf(b: *std.Build, trees: []const u8) Sources {
         .cares = patched(b, trees, "cares"),
         .yyjson = patched(b, trees, "yyjson"),
         .simdutf = patched(b, trees, "simdutf"),
-        .expat = patched(b, trees, "expat"),
         .sha1dc = patched(b, trees, "sha1dc"),
         .mimalloc = patched(b, trees, "mimalloc"),
         .aws_lc = patched(b, trees, "aws-lc"),
@@ -393,7 +389,6 @@ pub fn vendorLibraries(
     const cares = sources.cares;
     const yyjson = sources.yyjson;
     const simdutf = sources.simdutf;
-    const expat = sources.expat;
     const sha1dc = sources.sha1dc;
 
     // The libraries' compiles run beside one another; the longest are
@@ -541,27 +536,6 @@ pub fn vendorLibraries(
             "-DSIMDUTF_FEATURE_DETECT_ENCODING=0",
             "-DSIMDUTF_IMPLEMENTATION_WESTMERE=0",
         },
-    });
-
-    // expat reads XML for cosmic.xml. core/expat_config.h stands in for
-    // the configuration header its own build would generate, on this
-    // library's include path alone.
-    // Its hash salt comes from arc4random_buf on macOS, which cannot
-    // fail, and from getentropy on Linux, whose musl has no arc4random.
-    // -fno-strict-aliasing as expat's own build sets it since 2.11.0:
-    // it has strict-aliasing violations the compiler does not flag, which
-    // -O2 can miscompile.
-    const expat_lib = expat.path(b, "lib");
-    vendorPart(b, &libraries, configuration, target, "expat", &.{ config.expat, expat_lib }).addCSourceFiles(.{
-        .root = expat_lib,
-        .files = &.{
-            "xmlparse.c",
-            "xmlrole.c",
-            "xmltok.c",
-            "xcs.c",
-            if (target_record.query.os_tag == .macos) "random_arc4random_buf.c" else "random_getentropy.c",
-        },
-        .flags = &.{ "-std=c11", "-fno-strict-aliasing", debug_dir },
     });
 
     // LUA_USE_LINUX and LUA_USE_MACOSX both drag in LUA_USE_DLOPEN (and
@@ -916,7 +890,7 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
-    "sqlite", "sqlite-ext", "yyjson", "simdutf",    "expat",         "lua",        "miniz",    "sha1dc",
+    "sqlite", "sqlite-ext", "yyjson", "simdutf",    "lua",           "miniz",      "sha1dc",
     "wuffs",  "zstd",       "cares",  "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc",
 };
 

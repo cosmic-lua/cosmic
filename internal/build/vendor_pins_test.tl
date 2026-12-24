@@ -37,7 +37,7 @@ local function test_each_signer_has_its_key()
       assert(assert(Fs.status("vendor/keys/" .. pin.signer .. ".gpg")).exists, name)
     end
   end
-  assert(wanted["3176EF7DB2367F1FCA4F306B1F9B0E909AF37285.gpg"] == true, "expat names its signer")
+  assert(wanted["4EF4AC63455FC9F4545D9B7DEF8FE99528B52FFD.gpg"] == true, "zstd names its signer")
   local files = assert(Fs.list("vendor/keys"))
   for _, file in ipairs(files) do
     assert(wanted[file] == true, file .. " is no PIN's signer")

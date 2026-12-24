@@ -23,14 +23,14 @@ function Example.serve()
       return function() print("lifespan: closed") end
     end,
   }
-  assert(Web.serve(app, {
+  assert(Web.serve(app, { server = {
     listeners = { Net.tcp("127.0.0.1", 0) },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       print("listening")
       server:stop()
     end,
     on_stop = function(_server: Net.Server) print("stopping", app:stopping()) end,
-  }))
+  } }))
 end
 
 --- [`Web.with_server`] serves an app on the loopback and hands a client of

@@ -828,7 +828,7 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
     },
   }
   local got: mut {string} = {}
-  assert(Web.serve(app, {
+  assert(Web.serve(app, { server = {
     listening = { assert(wiki:listen(80)) },
     on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
@@ -860,7 +860,7 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
         wiki:close()
       end)
     end,
-  }))
+  } }))
   assert(got[1] == "false", got[1])
   -- wiki came up first, so control numbered it 1.
   assert(got[2] == "100.64.0.2 fd7a:115c:a1e0::2", got[2])
@@ -890,7 +890,7 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
     },
   }
   local got: mut {string} = {}
-  assert(Web.serve(app, {
+  assert(Web.serve(app, { server = {
     listening = { assert(wiki:listen(80)) },
     on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
@@ -932,7 +932,7 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
         wiki:close()
       end)
     end,
-  }))
+  } }))
   assert(got[1] == "HTTP/1.1 200 Connection established", got[1])
   assert(got[2] == "alice@example.com alice-laptop.example.ts.net", got[2])
   assert(names == "alice-laptop wiki", names)
@@ -984,7 +984,7 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
     pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
   })
   assert(not certs.classical)
-  assert(Web.serve(app, {
+  assert(Web.serve(app, { server = {
     listening = { assert(wiki:listen(443)), assert(wiki:listen_funnel(443)) },
     tls = certs,
     on_ready = function(_: {Net.Address}, server: Net.Server)
@@ -1016,7 +1016,7 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
         server:stop()
       end)
     end,
-  }))
+  } }))
   assert(got[1] == "TLSv1.3 X25519MLKEM768", got[1])
   assert(#ca_classical > 0)
   for _, c in ipairs(ca_classical) do
@@ -1056,7 +1056,7 @@ local function test_a_serve_says_how_to_turn_https_certificates_on()
       return function() wiki:close() end
     end,
   }
-  local ok, why = Web.serve(app, { listening = { assert(wiki:listen(443)) }, tls = wiki:certs({ dir = "/nowhere", ca_classical = true }) })
+  local ok, why = Web.serve(app, { server = { listening = { assert(wiki:listen(443)) }, tls = wiki:certs({ dir = "/nowhere", ca_classical = true }) } })
   assert(ok == nil and why.message:find("HTTPS Certificates", 1, true) ~= nil, tostring(why))
   -- A node not up says to bring it up first.
   local loaded, unloaded = Tailnet.new(options(world, "idle", 1)):certs({ dir = "/nowhere", ca_classical = true }):load()
@@ -3045,7 +3045,7 @@ local function test_one_server_hosts_two_services_with_caps_apart()
     end,
   }
   local got: mut {string: string} = {}
-  assert(Web.serve(app, {
+  assert(Web.serve(app, { server = {
     listening = { assert(host:listen_service("svc:miles", 80)), assert(host:listen_service("svc:tv", 80)) },
     on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
@@ -3062,7 +3062,7 @@ local function test_one_server_hosts_two_services_with_caps_apart()
         server:stop()
       end)
     end,
-  }))
+  } }))
   assert(got["miles"] == "caps=example.com/cap/miles", got["miles"])
   assert(got["tv"] == "caps=example.com/cap/tv", got["tv"])
 end

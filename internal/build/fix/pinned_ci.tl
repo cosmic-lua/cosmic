@@ -4,7 +4,7 @@
 --- (.github/scripts/cosmic-driver.sh), since the release refuses cosmic's own tree as a project. A change in the tree
 --- breaks it there: a stdlib API it uses, or a file of ci/bootstrap-files.txt the release runs standalone. So the run
 --- stages `ci/` the same way and runs `check-islands` (ci/islands.tl) on the release, fetched and verified by its digest
---- the first time: it checks the bootstrap's files, and the release's own `fix --check` of the staged `ci/`.
+--- the first time: it checks the bootstrap's files, and the release's own `check` of the staged `ci/`.
 ---
 --- It starts before the tree's own checks and runs beside them, with a build base of its own; [`PinnedCi.finish`] waits
 --- for it. `COSMIC_BOOTSTRAP` is left out of the release's environment: it names another host in place of the pin's,
@@ -157,10 +157,8 @@ local function said(text: string): {string}
   local first: mut {string} = {}
   local links: mut {string} = {}
   for read in text:gmatch("[^\n]+") do
-    -- The release's run speaks as `fix`, and as `check` once its pin has that verb ([`internal.build.fix_voice`]).
-    local verb = read:match("^(%l+): ")
-    local own = verb == "fix" or verb == "check"
-    local rest = if own then read:match("^%l+: FAIL  (.*)$") else nil end
+    local own = read:sub(1, 7) == "check: "
+    local rest = if own then read:match("^check: FAIL  (.*)$") else nil end
     local line = rest or read
     local noise = (rest == nil and own) or line:find("; fix that first)", 1, true) ~= nil
     if not noise then

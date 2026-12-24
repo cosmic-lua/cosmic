@@ -240,6 +240,8 @@ local command: Flags.Command = {
     ["--cpu-seconds"] = { value = "n", about = "the CPU seconds a process may spend", integer = { min = 1 } },
     ["--processes"] = { value = "n", about = "the most processes and threads of the whole sandbox",
       integer = { min = 1 } },
+    ["--tmp-bytes"] = { value = "n", about = "the size of the /tmp of its own that --tmp makes with --isolate file",
+      integer = { min = 1 } },
     ["--user"] = { value = "uid[:gid]", about = "run it as this user and group (a root caller's choice)" },
     ["--fd"] = { value = "n", about = "hand it descriptor n, as the same number (0 to 2 are always its own)",
       integer = { min = 3, max = 255 } },

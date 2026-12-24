@@ -184,6 +184,50 @@ local function test_a_write_a_signal_ended_part_way_ends_the_stdin_stream()
   assert(released == sys.SIGTERM)
 end
 
+--- A write of one task holds the stream: another's raises while it goes, and once its task is killed with a part of
+--- it written every later write fails.
+local function test_a_write_whose_task_is_killed_part_way_ends_the_stdin_stream()
+  local h <close> = idle()
+  local stdin = assert(h.stdin_stream)
+  Poll.run(function()
+    local task = Poll.spawn(function() local _, _ = stdin:write(("x"):rep(1 << 20)) end)
+    assert(Clock.sleep(0))
+    Test.raises(function() local _, _ = stdin:write("y") end, "already being written")
+    task:kill()
+    local ok, why = stdin:write("y")
+    assert(not ok and why.message:find("part way", 1, true) ~= nil, tostring(why))
+    local again, same = stdin:write("z")
+    assert(not again and same == why, tostring(same))
+  end)
+end
+
+--- A write killed before any of it went leaves the stream whole.
+local function test_a_write_killed_with_nothing_written_leaves_the_stdin_stream()
+  local h <close> = start('assert(require("cosmic.clock").sleep(require("cosmic.clock").ms(300))) ' ..
+      'local Fs, all = require("cosmic.fs"), "" ' ..
+      'while true do local got = assert(Fs.take(0, 65536)) if got == "" then break end all = all .. got end ' ..
+      'assert(all:find("^x+y$"))',
+    { timeout_ns = Clock.seconds(20), stdin = "stream" })
+  local stdin = assert(h.stdin_stream)
+  -- So small a write goes whole or not at all.
+  local piece = ("x"):rep(512)
+  Poll.run(function()
+    local wrote = 0
+    local task = Poll.spawn(function()
+      while stdin:write(piece) do
+        wrote = wrote + 1
+      end
+    end)
+    assert(Clock.sleep(0))
+    assert(wrote > 0)
+    task:kill()
+    assert(stdin:write("y"))
+    assert(stdin:close())
+  end)
+  local ended = assert(h:wait())
+  assert(ended.ok, tostring(ended.signal))
+end
+
 local function test_invalid_bounds_and_sink_mapping_consume_nothing()
   local h <close> = start('assert(require("cosmic.fs").put(1, "safe"))')
   local out = Stream.collect()
