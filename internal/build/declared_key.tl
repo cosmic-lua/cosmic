@@ -1213,9 +1213,7 @@ function declared_key.compute(digests: declared_key.Digests, -- checked: not_ass
   local started = monotonic_ns()
   -- All but the test's name is its module's, and the same for each of
   -- its tests: digested once, while a snapshot holds.
-  -- Per host too: a lookup under another host's key (internal/build/test_key.tl's
-  -- `lookup`) asks for the same module's inputs under it.
-  -- And per program: a key with the program's modules left out ([`program_parts`]) holds another.
+  -- Per host too, which `spec` names. And per program: a key with the program's modules left out ([`program_parts`]) holds another.
   local inputs = once(digests, "m\0" .. spec.group .. "\0" .. spec.host .. "\0" .. tostring(spec.cpu) .. "\0" ..
       tostring(spec.program), function(): string
         return inputs_of(digests, spec)
