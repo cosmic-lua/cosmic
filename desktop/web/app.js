@@ -10,6 +10,7 @@ import {SCENES} from './scenes.js';
 import {COSMIC, TAB, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
+import {phone} from './phone.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -875,7 +876,7 @@ async function land() {
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), true)).finally(() => { landing = null; }); }
-sky($('sky')); begin();
+sky($('sky')); phone($('desk')); begin();
 
 dropping({
   ready: () => Boolean(hints) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
