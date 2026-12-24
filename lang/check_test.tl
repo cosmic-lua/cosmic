@@ -145,7 +145,7 @@ local CASES <const>: {Case} = {
   {
     code = "insert_position", at = { line = 2, column = 18 },
     source = "local xs: mut {integer} = {}\ntable.insert(xs, 0, 5)\nprint(#xs)\n",
-    msg = "`table.insert` takes a position from 1, and raises at `0`", fix = "write `table.insert(xs, 1, 5)` to put the value first",
+    msg = "`table.insert` takes a position from 1, and raises at `0`", fix = "write the position `1` to put the value first",
   },
   {
     code = "float_key", source = "local xs: mut {integer} = {}\nlocal i: number = 1.5\nlocal v = xs[i]\n", at = { line = 3, column = 14 },

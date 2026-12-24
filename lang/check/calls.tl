@@ -1498,7 +1498,7 @@ local function insert_position(ctx: Ctx, node: Ast.Node, callee: string, args: {
   end
   if below_one then
     report(ctx, "insert_position", at, "`table.insert` takes a position from 1, and raises at " .. subject(ctx, at),
-      "write `table.insert(" .. text_of(ctx, args[1]!) .. ", 1, " .. text_of(ctx, args[3]!) .. ")` to put the value first", {})
+      "write the position `1` to put the value first", {})
   end
 end
 
