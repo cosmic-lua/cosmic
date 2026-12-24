@@ -147,10 +147,6 @@ static int record_control (sqlite3_file *file, int op, void *arg) {
   return real(file)->pMethods->xFileControl(real(file), op, arg);
 }
 
-static int record_sector (sqlite3_file *file) {
-  return real(file)->pMethods->xSectorSize(real(file));
-}
-
 static int record_traits (sqlite3_file *file) {
   return real(file)->pMethods->xDeviceCharacteristics(real(file));
 }
@@ -184,7 +180,6 @@ static const sqlite3_io_methods record_methods = {
   .xUnlock = record_unlock,
   .xCheckReservedLock = record_reserved,
   .xFileControl = record_control,
-  .xSectorSize = record_sector,
   .xDeviceCharacteristics = record_traits,
   .xShmMap = record_shm_map,
   .xShmLock = record_shm_lock,
@@ -239,22 +234,6 @@ static int record_full_pathname (sqlite3_vfs *vfs, const char *name, int room, c
   return base_vfs(vfs)->xFullPathname(base_vfs(vfs), name, room, out);
 }
 
-static int record_randomness (sqlite3_vfs *vfs, int amount, char *out) {
-  return base_vfs(vfs)->xRandomness(base_vfs(vfs), amount, out);
-}
-
-static int record_sleep (sqlite3_vfs *vfs, int micros) {
-  return base_vfs(vfs)->xSleep(base_vfs(vfs), micros);
-}
-
-static int record_time (sqlite3_vfs *vfs, sqlite3_int64 *out) {
-  return base_vfs(vfs)->xCurrentTimeInt64(base_vfs(vfs), out);
-}
-
-static int record_last_error (sqlite3_vfs *vfs, int room, char *out) {
-  return base_vfs(vfs)->xGetLastError(base_vfs(vfs), room, out);
-}
-
 /* record_databases(on): the databases opened from here are noted, or no
  * file is any more. One left open works on, and is not noted. */
 static int record_databases (lua_State *L) {
@@ -276,10 +255,10 @@ static int record_databases (lua_State *L) {
       .xDelete = record_delete,
       .xAccess = record_access,
       .xFullPathname = record_full_pathname,
-      .xRandomness = record_randomness,
-      .xSleep = record_sleep,
-      .xGetLastError = record_last_error,
-      .xCurrentTimeInt64 = record_time,
+      /* SQLite's own, which read nothing of the VFS they are handed. */
+      .xRandomness = base->xRandomness,
+      .xSleep = base->xSleep,
+      .xCurrentTimeInt64 = base->xCurrentTimeInt64,
     };
     rc = sqlite3_vfs_register(&vfs, 1);
   } else {
