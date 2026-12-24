@@ -11,6 +11,8 @@ local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Seed = require("internal.build.seed")
+local fanout = require("internal.build.compile_fanout")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 Test.policy{ grants = {
@@ -165,6 +167,52 @@ local function test_the_seed_names_each_file_that_decides_a_module(tmp: string)
     assert(named[file] == true, file .. " is not named")
   end
   assert(named["both.tl"] == nil, "a file nothing asked for is named")
+end
+
+--- What copies of the process compile ahead is what the process compiles itself, from the same files, and a module the
+--- compiler refuses is refused when it is asked for.
+local function test_modules_compiled_ahead_are_those_compiled_when_asked_for(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/lang"))
+  for _, file in ipairs({ "lang/prelude.d.tl", "lang/stdlib.d.tl" }) do
+    assert(Fs.write(tmp .. "/" .. file, (assert(Fs.read(file)))))
+  end
+  local names: mut {string} = { "refused" }
+  local top = "local refused = require(\"refused\")\nlocal all: mut {integer} = { refused }\n"
+  assert(Fs.write(tmp .. "/refused.tl", "return 1 +\n"))
+  for index = 1, 60 do
+    local name = "each" .. tostring(index)
+    names[#names + 1] = name
+    assert(Fs.write(tmp .. "/" .. name .. ".tl", "local n: integer = " .. tostring(index) .. "\nreturn n\n"))
+    top = top .. "all[#all + 1] = require(\"" .. name .. "\")\n"
+  end
+  names[#names + 1] = "top"
+  assert(Fs.write(tmp .. "/top.tl", top .. "return all\n"))
+  local function files_of(program: Seed.Program): string
+    local seen: mut {string: boolean} = {}
+    local files: mut {string} = {}
+    for _, file in ipairs(program.reads()) do
+      if seen[file] ~= true then files[#files + 1] = file end
+      seen[file] = true
+    end
+    table.sort(files)
+    return table.concat(files, "\n")
+  end
+  fanout.meminfo = "MemAvailable: 67108864 kB\n"
+  local before = fanout.ended_well
+  local ahead, plain = Seed.program(tmp, {}), Seed.program(tmp, {})
+  ahead.ahead("top")
+  fanout.meminfo = nil
+  assert(sys.cpu_count() < 2 or fanout.ended_well - before >= 2, "no copy compiled")
+  for _, name in ipairs(names) do
+    local made, made_why = ahead.module(name)
+    local own, own_why = plain.module(name)
+    assert((made == nil) == (own == nil) and made_why == own_why, name .. ": " .. made_why .. " / " .. own_why)
+    if made ~= nil and own ~= nil then
+      assert(made.code == own.code and made.file == own.file, name)
+    end
+  end
+  assert(ahead.module("refused") == nil, "a module that does not parse was made")
+  assert(files_of(ahead) == files_of(plain), files_of(ahead))
 end
 
 --- The seed holds the two files of the globals to the line that says they are the language's, and a declaration it is asked

@@ -235,8 +235,10 @@ enum {
   STAGE_SHIFT = 16,
 };
 
-/* A grant's letters, in the order the plan lists them: "rwxcu". */
-enum { GRANT_READ = 1, GRANT_WRITE = 2, GRANT_EXECUTE = 4, GRANT_CREATE = 8, GRANT_UNIX = 16 };
+/* A grant's letters, in the order the plan lists them: "rwxcu". A start's
+ * own grant may have "n" too: the path is a real one, reached through no
+ * link, or the start fails. */
+enum { GRANT_READ = 1, GRANT_WRITE = 2, GRANT_EXECUTE = 4, GRANT_CREATE = 8, GRANT_UNIX = 16, GRANT_NAMED = 32 };
 #endif
 
 rlim_t check_limit (lua_State *L, int index);

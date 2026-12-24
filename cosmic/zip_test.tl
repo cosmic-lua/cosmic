@@ -421,6 +421,21 @@ local function test_bytes_between_the_directory_and_its_end_record_are_refused()
   assert(reader == nil and tostring(why):find("does not end at its end record", 1, true) ~= nil, tostring(why))
 end
 
+--- The last end record's offset leads to the first archive's directory, and its size to the second's: Go's reader lists
+--- `a.txt`, and Python's and Java's list `b.txt`.
+local function test_an_archive_that_readers_list_differently_is_refused()
+  local function one(path: string): string
+    local c = Stream.collect()
+    local w = Zip.writer(c)
+    assert(w:add_file(path, "body", { method = "store" }))
+    assert(w:close())
+    return c:result()
+  end
+  local first, second = one("a.txt"), one("b.txt")
+  local reader, why = Zip.open_string(first:sub(1, #first - 22) .. second)
+  assert(reader == nil and tostring(why):find("`zip -A` may correct its offsets", 1, true) ~= nil, tostring(why))
+end
+
 local function test_a_nul_byte_in_an_entry_name_is_refused()
   local c = Stream.collect()
   local w = Zip.writer(c)
@@ -946,6 +961,49 @@ local function test_a_dos_date_no_calendar_has_is_clamped()
   -- month and a leap day.
   assert(mtime_of(2020, 2, 29, 0, 0, 0) == unix(2020, 2, 29, 0, 0, 0))
   assert(mtime_of(2107, 12, 31, 23, 59, 58) == 4354819198)
+end
+
+--- A UTC time in an extra field stands before the DOS fields, and one that is cut short, not set or of no use does not.
+local function test_an_extra_field_gives_the_time_in_utc()
+  local c = Stream.collect()
+  local w = Zip.writer(c)
+  assert(w:add_file("f", "x", { method = "store", mtime = 1700000000 }))
+  assert(w:close())
+  local raw = c:result()
+  local header = (assert(raw:find("PK\1\2", 1, true)))
+  local tail = (assert(raw:find("PK\5\6", 1, true)))
+  local function mtime_of(extra: string): integer
+    local directory = patch(raw:sub(header, tail - 1), 31, le16(#extra)) .. extra
+    local all = raw:sub(1, header - 1) .. directory .. patch(raw:sub(tail), 13, le32(#directory))
+    return Array.at(entries_of(assert(Zip.open_string(all))), 1).mtime
+  end
+  local function field(id: integer, data: string): string
+    return le16(id) .. le16(#data) .. data
+  end
+  local function ntfs(tag: integer, ticks: integer): string
+    return field(0x000A, le32(0) .. le16(tag) .. le16(24) .. string.pack("<i8i8i8", ticks, 1, 1))
+  end
+  local dos = 1700000000
+  local extended = field(0x5455, "\1" .. le32(1234567891))
+  assert(mtime_of(extended) == 1234567891)
+  assert(mtime_of(field(0xCAFE, "abc") .. extended) == 1234567891, "after another field")
+  assert(mtime_of(field(0x5455, "\1\255\255\255\127")) == 0x7FFFFFFF, "the last")
+  assert(mtime_of(field(0x000D, le32(5) .. le32(1234567892) .. le32(0))) == 1234567892, "PKWARE's")
+  assert(mtime_of(field(0x5855, le32(5) .. le32(1234567892))) == 1234567892, "the second of its two")
+  assert(mtime_of(ntfs(1, 116444736000000000 + 12345678939999999)) == 1234567893, "whole seconds")
+  assert(mtime_of(ntfs(1, 116444736000000000 - 1)) == -1, "before 1970")
+  -- None of these gives a time.
+  assert(mtime_of(field(0x5455, "\2" .. le32(5))) == dos, "only the last access")
+  assert(mtime_of(field(0x5455, "\1\0\0\0\128")) == dos, "before 1970, or after 2038")
+  assert(mtime_of(field(0x5855, le32(5) .. "\255\255\255\255")) == dos, "as above")
+  assert(mtime_of(field(0x5455, "\1abc")) == dos, "four bytes")
+  assert(mtime_of(field(0x5455, "")) == dos, "no bytes")
+  assert(mtime_of(field(0x5855, le32(5))) == dos, "only half")
+  assert(mtime_of(ntfs(2, 116444736000000000)) == dos, "another attribute")
+  assert(mtime_of(ntfs(1, 0)) == dos and mtime_of(ntfs(1, -1)) == dos and mtime_of(ntfs(1, math.maxinteger)) == dos)
+  assert(mtime_of(ntfs(1, 0) .. extended) == 1234567891, "the first that gives one")
+  assert(mtime_of(le16(0x5455) .. le16(9) .. "\1" .. le32(5)) == dos, "past the end")
+  assert(mtime_of("\85\84\5") == dos, "no whole field")
 end
 
 --- Entries of one archive, the days going back and forth, each keep their own.

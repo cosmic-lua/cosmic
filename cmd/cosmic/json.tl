@@ -69,8 +69,6 @@ local record verb
   end
 end
 
-local spec = Verb.spec or {}
-
 --- What is said where a word that begins with `$` may have been meant as a file, not a path: a lone one that is no
 --- valid path, or one that left standard input to read, which failed.
 local DOLLAR_FILE <const> = "a file whose name begins with $ is written ./name, or follows --"
@@ -90,10 +88,9 @@ local function plain(why: string): string
   return (why:gsub("^json: ", ""))
 end
 
---- What `argv` asks for, or nil and why it is refused.
-local function arguments(argv: {string}): verb.Request?, string
-  local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then return nil, tostring(trouble) end
+--- What the line `read` asks for, or nil and why it is refused.
+local function arguments(read: verb_spec.Read): verb.Request?, string
+  local parsed, argv = read.line, read.argv
   local modes: mut {string} = {}
   for _, name in ipairs({ "exists", "keys", "type", "flat" }) do
     if parsed.set["--" .. name] == true then modes[#modes + 1] = "--" .. name end
@@ -364,19 +361,13 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
   return bare.ok
 end
 
---- `cosmic json [options] [<path>] [<file>|-]`: prints the value at the
---- path, and returns the exit code: 0 found, 1 the path is not there
---- (or `--keys` was asked of a scalar), 2 a command line it refused, 5 a
---- file, a text or a write it could not use. `argv` is the command line,
---- `json` at slot 1. `io` is where the text is read and written; the
---- process's own when nil.
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the line Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("json", to.err)
   local function written(ok: boolean, why: string): integer
     return bare.written(complain, ok, why)
   end
-  local parsed, trouble = arguments(argv)
+  local parsed, trouble = arguments(read)
   if parsed == nil then
     return Flags.refuser(Verb, "cosmic json", complain)(trouble)
   end
@@ -484,13 +475,27 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return written(to.out(encoded .. "\n"))
 end
 
+--- `cosmic json [options] [<path>] [<file>|-]`: prints the value at the
+--- path, and returns the exit code: 0 found, 1 the path is not there
+--- (or `--keys` was asked of a scalar), 2 a command line it refused, 5 a
+--- file, a text or a write it could not use. `argv` is the command line,
+--- `json` at slot 1. `io` is where the text is read and written; the
+--- process's own when nil.
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("json", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `json` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads a document it
 --- is given, never the tree, so never stale-checked either.
 verb.spec = {
   name = "json",
   guide = "a quick question about a JSON file",
   tests = { "cmd.cosmic.json_test", "cmd.cosmic.json_tool_test", "cmd.cosmic.json_query_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`json` prints its value and nothing after, for a pipe, and exits 0 when it found the path, 1 when the path is not there, 2 for a command line it refused, 5 for a file or a text it could not read, or a write that failed.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/json_test.tl)",

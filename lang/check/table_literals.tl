@@ -777,6 +777,22 @@ function TableLiterals.reach_fix(ctx: Ctx, decl: Decl, function_name: string): s
   return function_name
 end
 
+--- The fields of `n` that the literal `e` may give and does not.
+function TableLiterals.fields_left(ctx: Ctx, e: Ast.Table, n: Named): {string}
+  local given: mut {string: boolean} = {}
+  for _, item in ipairs(e.items) do
+    local name = TableLiterals.item_name(item)
+    if name ~= nil then given[name] = true end
+  end
+  local left: mut {string} = {}
+  for _, name in ipairs(names_of(ctx, n)) do
+    if given[name] == nil and TableLiterals.plain_field(ctx, n, name) ~= nil then
+      left[#left + 1] = name
+    end
+  end
+  return left
+end
+
 --- A literal checked against a record or a class: each field given once and none the declaration lacks, every field
 --- that is not omittable given (a class names every field), each value checked against its field. A literal of a
 --- class of this module is noted for the code generator, which writes the class literal; the table of a class of
@@ -824,11 +840,17 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
       if field == nil then
         local close = nearest(name, names_of(ctx, n))
         local advised = Refusals.advised(n.decl, name)
-        local told = if Naming.fixed(ctx, n.decl.module) then Naming.members_told(ctx, n, name, close) else nil end
+        local fixed = Naming.fixed(ctx, n.decl.module)
+        -- With no name near it, the fields it may mean are told, which are those the literal does not give: `timeout` for
+        -- `timeout_ms`, `retry` for `retries`.
+        local told = if fixed then Naming.members_told(ctx, n, name, close) elseif close == "" then
+          Naming.members_told(ctx, n, name, close, TableLiterals.fields_left(ctx, e, n)) else nil end
         local written = if close ~= "" then "write " .. quoted(close) .. (if told ~= nil then "; " else ", or " end) else "" end
+        local declare = "declare " .. quoted(name) .. " in " .. owner
         report(ctx, "literal_unknown", item, owner .. " has no field " .. quoted(name) ..
             (if close ~= "" then ", nearest " .. quoted(close) else "" end),
-          if advised ~= nil then advised else written .. (told or ("declare " .. quoted(name) .. " in " .. owner)) end)
+          if advised ~= nil then advised else written .. (if told == nil then declare elseif fixed then told else
+            told .. "; write one of them, or " .. declare end) end)
       elseif value ~= nil then
         given[name] = true
         local want = put_in(ctx, n, field.type)

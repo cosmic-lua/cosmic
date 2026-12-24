@@ -63,3 +63,11 @@ local function test_function_entries_are_observable_lines()
   end
   assert(entered, "hashing entered no function of core/crypto.c")
 end
+
+--- No function of a parser written in Wuffs has a mark of its own (core/wuffs.h). One inlined into the core's own C does,
+--- which this does not see.
+local function test_no_function_of_a_wuffs_parser_is_watched()
+  for _, f in ipairs(Coverage.native_functions()) do
+    assert(f.path:match("_wuffs%.h$") == nil, f.path .. ": " .. f.name .. " is watched")
+  end
+end

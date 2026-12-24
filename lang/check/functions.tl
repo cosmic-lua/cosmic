@@ -21,6 +21,7 @@ local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
 local subject = Context.subject
+local text_of = Context.text_of
 local tq = Context.tq
 local unknown_lists = Names.unknown_lists
 
@@ -33,7 +34,7 @@ end
 local rtype_base = Functions.rtype_base
 
 --- The return alternatives a written return list stands for, from the types the lowering gave its items.
-local function alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
+function Functions.alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
   local alts: mut {Alt} = {}
   for l, list in ipairs(rets.lists) do
     local alt: Alt = { items = {} }
@@ -58,6 +59,7 @@ local function alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
   end
   return alts
 end
+local alts_of_rets = Functions.alts_of_rets
 
 --- The one function type of `expected`, or nil: the type itself, or the function of an optional.
 local function expected_function(ctx: Ctx, expected: Type?): Fn?
@@ -129,6 +131,29 @@ local function may_end(alts: {Alt}): boolean
     end
   end
   return false
+end
+
+--- A value that the first condition of `at` reads, and the members of it that reach the end of the function, whose last
+--- statement `at` is: `v` and `C`, where the branches for `A` and `B` return. Nil where `at` is no `if`, has an `else`, or every
+--- member may reach the end.
+local function left_out(ctx: Ctx, at: Ast.Node): string?, Type?
+  if at.kind ~= "If" or at.else_body ~= nil then return nil, nil end
+  local place, left: string?, Type? = nil, nil
+  local first = at.arms[1]
+  if first == nil then return nil, nil end
+  local _ = Ast.any(first.cond, function(n: Ast.Node): boolean
+    if n.kind ~= "Name" and n.kind ~= "Field" then return false end
+    local key = Context.path_key(ctx, n)
+    local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
+    -- A value whose tests left one or more of its members, not one that a test showed to be nil or not.
+    if fact ~= nil and fact.type.tag ~= "never" and fact.type.tag ~= "nil" and
+        ctx.store:non_nil(fact.type) ~= ctx.store:non_nil(fact.declared) then
+      place, left = text_of(ctx, n), fact.type
+      return true
+    end
+    return false
+  end)
+  return place, left
 end
 
 --- The type of the place `key` in `f`: what it was narrowed to, else `declared`.
@@ -322,9 +347,10 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
             "function answers")
       else
         local lists = lists_text(ctx, alts)
+        local place, left = left_out(ctx, at)
         report(ctx, "missing_return", at, "control can reach the end of this function, which answers " .. lists .. ", with no " ..
-            "`return`",
-          "end every path with a `return` of " .. lists .. " (or `error(...)`), or declare the function without a return list",
+            "`return`" .. (if place ~= nil and left ~= nil then ": there " .. quoted(place) .. " may be " .. tq(ctx, left) else "" end),
+          (if place ~= nil and left ~= nil then "return where " .. quoted(place) .. " is " .. tq(ctx, left) .. ", or " else "" end) .. "end every path with a `return` of " .. lists .. " (or `error(...)`), or declare the function without a return list",
           { lists })
       end
     elseif narrows ~= nil then

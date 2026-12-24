@@ -102,8 +102,8 @@ local RULES <const>: {Rule} = {
 --- Codes of the lexer and the parser (but for the scopes' `unknown_variable`): the text is not the language.
 local SYNTAX <const>: {string: boolean} = {
   label_or_goto = true, long_comment = true, unterminated_long_comment = true, digit_separator = true,
-  hex_float = true, malformed_number = true, unterminated_string = true, unterminated_long_string = true,
-  long_string_ended = true,
+  hex_float = true, hex_wraps = true, malformed_number = true, unterminated_string = true,
+  unterminated_long_string = true, long_string_ended = true,
   bad_escape = true, stray_byte = true, invalid_utf8 = true, semicolon = true, reserved_word = true, nil_union = true,
   method_in_record = true, continue_outside_loop = true, break_outside_loop = true, continue_skips_local = true,
   unclosed = true, expected_token = true, expected_name = true, expected_expression = true, expected_type = true,

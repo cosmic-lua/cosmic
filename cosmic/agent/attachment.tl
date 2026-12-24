@@ -9,12 +9,18 @@
 ---     assert(agent:prompt("what is wrong with this page?", { shot }))
 ---
 --- The kind is found by the bytes ([`Mime.sniff`]), not by the name. An
---- image is PNG, JPEG, GIF or WebP, and at most 3.75 MiB (5 MiB in
---- base64, the most the Messages API takes for one); a prompt takes at
---- most 20 images and 20 MiB of them. A sound is WAV, MP3, M4A, Ogg (Opus
---- or Vorbis) or FLAC, and at most 10 MiB; it is sent as it is, and some
---- models refuse a format. A prompt takes at most 5 sounds and 20 MiB of
---- them ([`Attachment.LIMITS`]).
+--- image is PNG, JPEG, GIF or WebP, and at most 32 MiB; what is sent of it
+--- is at most 3.75 MiB (5 MiB in base64, the most every provider takes for
+--- one). One with a side over 2576 pixels, or over 3.75 MiB, is sent with
+--- no side over 2576, as a PNG or a JPEG, where that is fewer bytes: Claude
+--- reads no more pixels than that, so it sees the same. Of an animation
+--- that sends the first frame, and it takes an image of at most 67108864
+--- pixels, and memory as [`Image.decode`] does. Small text in a very long
+--- picture can not be read either way: cut it in parts. A prompt takes at
+--- most 20 images and 20 MiB of them as they are sent. A sound is WAV, MP3,
+--- M4A, Ogg (Opus or Vorbis) or FLAC, and at most 10 MiB; it is sent as it
+--- is, and some models refuse a format. A prompt takes at most 5 sounds and
+--- 20 MiB of them ([`Attachment.LIMITS`]).
 ---
 --- The conversation keeps an image as the Messages API writes it, a
 --- block of type `image` with its bytes in base64, and a sound as a block
@@ -32,6 +38,7 @@
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Mime = require("cosmic.mime")
 local String = require("cosmic.string")
@@ -50,7 +57,8 @@ local record Attachment
     --- `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `audio/wav`, `audio/mpeg`, `audio/mp4`, `audio/ogg`
     --- or `audio/flac`.
     media_type: string
-    --- The file's bytes, as they are (not base64).
+    --- The bytes to send (not base64): the file's, or those of a large
+    --- image made smaller.
     data: string
   end
 
@@ -119,14 +127,58 @@ local function not_of(kind?: Attachment.Kind): string
   return "neither an image (PNG, JPEG, GIF or WebP) nor audio (WAV, MP3, M4A, Ogg or FLAC)"
 end
 
+--- The most pixels of a side that are sent. The Claude models from 4.7 on read this many, and make a larger image
+--- smaller themselves; the older ones read 1568. Small text is lost at 1568, so it is this for all of them.
+local SIDE <const> = 2576
+
+--- The most pixels of a side that the Messages API takes; 3000 where a request carries over 20 images.
+local MAX_SIDE <const> = 8000
+
+--- The most bytes an image's file may be, which is made smaller before it is sent.
+local MAX_FILE <const> = 32 * 1024 * 1024
+
 --- What a file past `limits` is refused with.
 local function too_big(limits: Attachment.Limits): Failure
   return Failure.new("the " .. limits.noun .. " is more than " .. String.counted(limits.max_bytes, "byte") .. " (" ..
       limits.size .. "): make it smaller")
 end
 
+--- `item` as it is sent, and why it could not be made smaller, where it could not be read. A large one is made
+--- smaller where that is fewer bytes than the file, and else it stays as it is; one that can not be sent as it is
+--- may take all that the limit allows. A photo that is a JPEG is a JPEG again. Any other is a PNG, which keeps text
+--- sharp and what is transparent, or a JPEG with the colour of each pixel. A plain JPEG, or one of a picture that is
+--- not opaque, which is then over white, is only for a file that can not be sent as it is.
+local function shrunk(item: Attachment.Item): (Attachment.Item, Failure?)
+  local most = Attachment.LIMITS.image.max_bytes
+  local info, info_why = Image.info(item.data)
+  if info == nil then return item, info_why end
+  local longest = math.max(info.width, info.height)
+  if longest <= SIDE and #item.data <= most then return item, nil end
+  local whole, why = Image.decode(item.data)
+  if whole == nil then return item, why end
+  local scale = math.min(1.0, SIDE / longest)
+  local small, small_why = Image.resize(whole, math.max(1, math.floor((whole.width * scale) + 0.5)),
+    math.max(1, math.floor((whole.height * scale) + 0.5)))
+  if small == nil then return item, small_why end
+  local forced = longest > MAX_SIDE or #item.data > most
+  local room = if forced then most else #item.data - 1 end
+  if info.format ~= "jpeg" then
+    local png, png_why = Image.encode(small)
+    if png == nil then return item, png_why end
+    if #png <= room then return { kind = "image", media_type = "image/png", data = png }, nil end
+    -- The kind of a PNG's pixels: 6 has an alpha, which one that is all opaque is written without.
+    if not forced and png:byte(26) == 6 then return item, nil end
+  end
+  for _, quality in ipairs(if info.format == "jpeg" then { 85 } elseif forced then { 95, 85 } else { 95 } end) do
+    local jpeg, jpeg_why = Image.encode(small, { format = "jpeg", quality = quality })
+    if jpeg == nil then return item, jpeg_why end
+    if #jpeg <= room then return { kind = "image", media_type = "image/jpeg", data = jpeg }, nil end
+  end
+  return item, nil
+end
+
 --- The attachment `data` is, or nil and why: its media type is read from its bytes. Where `kind` is given, an
---- attachment of the other kind is refused.
+--- attachment of the other kind is refused. A large image is made smaller, as the module says.
 function Attachment.new(data: string, kind?: Attachment.Kind): (Attachment.Item) | (nil, Failure)
   local sniffed = Mime.sniff(data)
   local found = if sniffed ~= nil then KINDS[sniffed] else nil end
@@ -139,16 +191,26 @@ function Attachment.new(data: string, kind?: Attachment.Kind): (Attachment.Item)
     return nil, Failure.new(not_of(kind))
   end
   local limits = limits_of(found)
-  if #data > limits.max_bytes then
+  local item: Attachment.Item = { kind = found, media_type = sniffed, data = data }
+  if found == "image" then
+    if #data > MAX_FILE then
+      return nil, Failure.new("the image is more than 32 MiB: make it smaller")
+    end
+    local why: Failure? = nil
+    item, why = shrunk(item)
+    if why ~= nil and #item.data > limits.max_bytes then
+      return nil, Failure.new("the image is more than " .. limits.size .. ", and it can not be made smaller: " .. tostring(why))
+    end
+  end
+  if #item.data > limits.max_bytes then
     return nil, too_big(limits)
   end
-  return { kind = found, media_type = sniffed, data = data }
+  return item
 end
 
 --- The attachment the file at `path` is, or nil and why, as [`Attachment.new`] reads its bytes.
 function Attachment.from_file(path: string, kind?: Attachment.Kind): (Attachment.Item) | (nil, Failure)
-  local most = if kind ~= nil then limits_of(kind).max_bytes
-    else math.max(Attachment.LIMITS.image.max_bytes, Attachment.LIMITS.audio.max_bytes) end
+  local most = if kind == "audio" then Attachment.LIMITS.audio.max_bytes else MAX_FILE end
   -- One byte past the most tells a file that is too big without reading all of it.
   local data, why = Fs.read(path, most + 1)
   if data == nil then return nil, why end

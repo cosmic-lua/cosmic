@@ -11,7 +11,11 @@
 --- Opening an archive reads its directory and no entry's body. It refuses
 --- entries that together claim more bytes than lie before the directory, as
 --- many entries over one body do, so reading every entry takes work in
---- proportion to the file and to what comes out of it. A symlink's target is
+--- proportion to the file and to what comes out of it. It refuses an archive
+--- whose offsets do not count from the start of the file, as when bytes were put
+--- ahead of it later: some readers follow the offsets and others correct them, so
+--- they could be made to list different files. [`WriterOptions`]' `offset` writes
+--- one that has bytes ahead of it, and `zip -A` can correct one. A symlink's target is
 --- read as a walk reaches the entry, and one that cannot be read fails the walk there.
 
 local Failure = require("cosmic.failure")
@@ -35,7 +39,9 @@ local record Zip
   --- given as `linkpath`), or "other" for a symlink whose body is
   --- encrypted or has a method that is not read; its `mode` comes from the
   --- external attributes of an entry made by a Unix zip tool; and its
-  --- `mtime` is read from the DOS date and time as UTC, to two seconds.
+  --- `mtime` is the UTC time that an extra field gives (Info-ZIP's,
+  --- PKWARE's or NTFS's; a 32-bit one only to 2038). Without one it is the DOS date and time read as UTC, to two
+  --- seconds, which most tools write in their local time.
   interface Entry is Stream.ArchiveEntry
     --- As [`Stream.ArchiveEntry.path`].
     path: string
@@ -265,6 +271,54 @@ local function dos_to_unix(date: integer, clock: integer): integer
   end
   return last_dos.midnight + math.min((clock >> 11) & 0x1F, 23) * 3600 +
     math.min((clock >> 5) & 0x3F, 59) * 60 + math.min((clock & 0x1F) * 2, 59)
+end
+
+--- The ids of the extra fields that hold a UTC time: Info-ZIP's "extended
+--- timestamp" and the "Unix" field before it, PKWARE's "UNIX", which starts
+--- as that one does, and NTFS's.
+local EXTENDED_TIME <const> = 0x5455
+local UNIX_TIMES <const> = 0x5855
+local PKWARE_UNIX <const> = 0x000D
+local NTFS_TIMES <const> = 0x000A
+--- The seconds from 1601-01-01, where an NTFS time starts, to 1970-01-01.
+local NTFS_EPOCH <const> = 11644473600
+
+--- The modification time that a field of a central directory entry's extra
+--- field gives, in Unix epoch seconds: `size` bytes of `extra` at `at`, of
+--- kind `id`. Nil for a field of another kind, one cut short, and a time that
+--- is not set or that is past the last a DOS date holds. Nil also for a 32-bit
+--- time with its top bit set, which some tools mean as one before 1970 and
+--- others as one after 2038: the DOS date stands instead.
+local function utc_time(extra: string, id: integer, at: integer, size: integer): integer?
+  if id == EXTENDED_TIME and size >= 5 and (extra:byte(at)! & 1) == 1 then
+    local epoch = string.unpack("<i4", extra, at + 1)
+    if epoch >= 0 then return epoch end
+  elseif (id == UNIX_TIMES or id == PKWARE_UNIX) and size >= 8 then
+    local epoch = string.unpack("<i4", extra, at + 4) -- after the time of the last access
+    if epoch >= 0 then return epoch end
+  elseif id == NTFS_TIMES and size >= 32 then
+    -- Four bytes that are reserved, then attributes, of which tag 1 is the
+    -- times. 7-Zip, WinRAR and WinZip write that one first, and alone.
+    local tag, length, ticks = string.unpack("<I2I2i8", extra, at + 4)
+    if tag ~= 1 or length < 24 or ticks <= 0 then return nil end
+    local epoch = ticks // 10000000 - NTFS_EPOCH
+    if epoch <= DOS_LAST then return epoch end
+  end
+  return nil
+end
+
+--- The first UTC modification time in a central directory entry's extra
+--- field, or nil.
+local function extra_time(extra: string): integer?
+  local at = 1
+  while at + 3 <= #extra do
+    local id, size = string.unpack("<I2I2", extra, at)
+    if size > #extra - at - 3 then return nil end
+    local found = utc_time(extra, id, at + 4, size)
+    if found ~= nil then return found end
+    at = at + 4 + size
+  end
+  return nil
 end
 
 --- The DOS date [`unix_to_dos`] made last, and its midnight: the entries written to an archive mostly share a date too.
@@ -679,6 +733,8 @@ local function next_record(c: Cursor, bare?: boolean):
     end
   end
   if bare == true then return CHECKED end
+  local mtime: integer? = nil
+  if extra_len > 0 then mtime = extra_time(buf:sub(name_end + 1, name_end + extra_len)) end
   local entry: ReadEntry = {
     path = buf:sub(name_start, name_end),
     kind = kind,
@@ -689,7 +745,7 @@ local function next_record(c: Cursor, bare?: boolean):
     encrypted = (flags & 1) ~= 0,
     crc32 = crc,
     mode = mode,
-    mtime = dos_to_unix(mdate_dos, mtime_dos),
+    mtime = mtime or dos_to_unix(mdate_dos, mtime_dos),
     linkpath = "",
     offset = local_offset,
     bytes = c.bytes,
@@ -833,7 +889,8 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
   -- Some readers look for the directory at its stated offset, others at its size ahead of the end record.
   if cd_offset + cd_size ~= cd_limit then
     return refuse("central directory (offset " .. tostring(cd_offset) .. ", " ..
-        String.counted(cd_size, "byte") .. ") does not end at its end record, at " .. tostring(cd_limit))
+        String.counted(cd_size, "byte") .. ") does not end at its end record, at " .. tostring(cd_limit) ..
+        ": where bytes were put ahead of the archive, `zip -A` may correct its offsets")
   end
   if total < 0 or total > cd_size // 46 then
     return refuse(String.counted(total, "entry", "entries") .. " cannot fit a " .. tostring(cd_size) ..

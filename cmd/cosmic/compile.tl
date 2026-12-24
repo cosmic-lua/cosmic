@@ -53,7 +53,7 @@ local record verb
   end
 end
 
-local spec = Verb.spec or {}
+local standard: verb.Io = { out = bare.out, err = bare.err }
 
 --- What a command line asks for.
 local record Request
@@ -140,21 +140,9 @@ local function located(path: string, e: Grammar.Problem): string
   return line
 end
 
---- Runs the command line `argv`, `compile` at slot 1, and returns the
---- exit code. `streams` is where it writes: what a test stands in for.
-function verb.run(argv: {string}, streams?: verb.Io): integer
-  local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then
-    return Flags.refuser(Verb, "cosmic compile", bare.complainer("compile", (streams or { out = bare.out, err = bare.err }).err))(tostring(trouble))
-  end
-  return verb.run_parsed(parsed, streams)
-end
-
---- Runs the line `line` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
---- `line` is the line's options and words. `streams` are the streams to use, the
---- process's own by default. Returns the exit code.
-function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
-  local to = streams or { out = bare.out, err = bare.err }
+--- Runs the line Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
+  local line = read.line
   local complain = bare.complainer("compile", to.err)
   local refuse = Flags.refuser(Verb, "cosmic compile", complain)
   local request, trouble = arguments(line)
@@ -186,11 +174,11 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
     -- "-" is standard input, compiled as the module stdin at the root and named so in each message.
     local path = if given == "-" then "stdin.tl" else given end
     local text, why = bare.input(given, to.stdin or bare.stdin, function(file: string): string?, string
-      local read, read_why = Fs.read(file)
-      if read == nil then
+      local found, read_why = Fs.read(file)
+      if found == nil then
         return nil, said(file, tostring(read_why)) .. ": check the path, which is read from this directory"
       end
-      return read, ""
+      return found, ""
     end)
     if text == nil then
       complain(why)
@@ -358,6 +346,16 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
   return bare.ok
 end
 
+--- Runs the command line `argv`, `compile` at slot 1, and returns the
+--- exit code. `streams` is where it writes: what a test stands in for.
+function verb.run(argv: {string}, streams?: verb.Io): integer
+  local to = streams or standard
+  return verb_spec.run("compile", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `compile` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads the files it
 --- is given and the binary's own modules, never the tree: never
 --- stale-checked.
@@ -365,8 +363,7 @@ verb.spec = {
   name = "compile",
   guide = "more quick tools",
   tests = { "cmd.cosmic.compile_test", "cmd.cosmic.compile_grammar_test", "cmd.cosmic.compile_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
-  parsed = function(read: verb_spec.Read): integer return verb.run_parsed(read.line) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`compile` prints the Lua of one file, or writes one .lua per file under `-o`, and exits 0 when the Lua is written, 4 for a syntax error or a `.d.tl` whose text a build refuses, 2 for a command line it refused, 5 for a file it could not read or write.",
   passthrough = "its output is the Lua asked for, so its exit status is the verdict (cmd/cosmic/compile_test.tl)",

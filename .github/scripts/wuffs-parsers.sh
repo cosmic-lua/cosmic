@@ -3,7 +3,7 @@
 # version, and fails where core/*_wuffs.h holds other C
 # (internal/build/wuffs_parsers.tl), whitespace outside its strings aside:
 # the header is laid out as the core's C is, by cosmic, which this does not
-# run. What stands ahead of the compiler's C is
+# run. What stands ahead of the compiler's C, and the pragma after it, is
 # internal/build/wuffs_parsers_test.tl's to hold.
 #
 #     wuffs-parsers.sh [BASE]
@@ -30,7 +30,8 @@ for source in core/*.wuffs; do
   name=$(basename "$source" .wuffs)
   go run "github.com/google/wuffs/cmd/wuffs-c@v$version" gen -package_name "$name" "$source" > "$work/raw"
   sed 's|^#include "./wuffs-base.c"$|#include "wuffs.h"|' "$work/raw" > "$work/made"
-  sed -n '/^#ifndef WUFFS_INCLUDE_GUARD__/,$p' "core/${name}_wuffs.h" > "$work/kept"
+  sed -n -e '/^#pragma clang attribute pop$/d' -e '/^#ifndef WUFFS_INCLUDE_GUARD__/,$p' \
+    "core/${name}_wuffs.h" > "$work/kept"
   for file in made kept; do
     grep -o '"[^"]*"' "$work/$file" > "$work/$file-strings" || :
   done

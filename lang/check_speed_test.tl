@@ -228,9 +228,9 @@ local FORMS <const>: {string: function(n: integer): string} = {
   ["an if expression of many arms"] = function(n: integer): string
     local arms: mut {string} = {}
     for i = 1, n * 50 do
-      arms[i] = (if i == 1 then "if" else "elseif" end) .. " b then " .. tostring(i)
+      arms[i] = (if i == 1 then "if" else "elseif" end) .. " n == " .. tostring(i) .. " then " .. tostring(i)
     end
-    return "local b: boolean = true\nlocal x: integer = " .. table.concat(arms, " ") .. " else 0 end\n"
+    return "local n: integer = 1\nlocal x: integer = " .. table.concat(arms, " ") .. " else 0 end\n"
   end,
   ["a function of many parameters called with all of them"] = function(n: integer): string
     local params: mut {string} = {}

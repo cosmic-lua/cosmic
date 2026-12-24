@@ -162,8 +162,7 @@ local class Guard is Innermost.Held
   function wait(self, timeout_ns?: integer): (integer) | (nil, Failure)
     if not Poll.in_task() then error("signal: g:wait waits in a task of Poll.run", 2) end
     Poll.checked_ns(timeout_ns, "signal", "timeout_ns", 2)
-    local deadline: integer?
-    if timeout_ns ~= nil then deadline = Clock.monotonic_ns() + timeout_ns end
+    local deadline = Clock.deadline(timeout_ns)
     while true do
       -- Asked before each wait and after each wake, never from the
       -- pipe's bytes: another task waiting on it may have drained it.
@@ -223,8 +222,7 @@ local class Watch
   function wait(self, timeout_ns?: integer): (integer) | (nil, Failure)
     if not Poll.in_task() then error("signal: w:wait waits in a task of Poll.run", 2) end
     Poll.checked_ns(timeout_ns, "signal", "timeout_ns", 2)
-    local deadline: integer?
-    if timeout_ns ~= nil then deadline = Clock.monotonic_ns() + timeout_ns end
+    local deadline = Clock.deadline(timeout_ns)
     while true do
       if self._closed then return nil, Failure.new("signal: the watch is closed") end
       -- Asked before each wait and after each wake, never from the

@@ -4,6 +4,7 @@ local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Types = require("lang.types")
 local Context = require("lang.check.context")
+local Flow = require("lang.flow")
 local Naming = require("lang.check.naming")
 local Refusals = require("lang.check.refusals")
 local LibraryNames = require("internal.cosmic.library_names")
@@ -192,6 +193,52 @@ function Names.name_value(ctx: Ctx, node: Ast.Name): Type
   return made
 end
 
+--- Whether a value of type `t` may be the text `value`.
+function Names.holds_text(ctx: Ctx, t: Type, value: string): boolean
+  for _, m in ipairs(members_of(ctx.store, t)) do
+    if m.tag == "string" then return true end
+    local body = if m.tag == "named" and m.decl.kind == "enum" then m.decl.body else nil end
+    if body ~= nil then
+      for _, v in ipairs(body.values) do
+        if v == value then return true end
+      end
+    end
+  end
+  return false
+end
+
+--- The fix for the test `test` of a place against the text `node`, where the left operand of the `and` or `or` it stands in tests
+--- the same place against another text: `k ~= "a" or k ~= "b"` is always true, and `and` is meant. Nil for any other test, and
+--- where the place never holds the text `value` of `node`.
+function Names.other_operator(ctx: Ctx, test: Ast.Binary, node: Ast.Node, value: string): string?
+  local joining = ctx.joining
+  if joining == nil or peel(joining.right) ~= test or (joining.op == "or") ~= (test.op == "~=") then
+    return nil
+  end
+  local place = if peel(test.left) == node then test.right else test.left end
+  local left = peel(joining.left)
+  -- The last operand of a longer chain stands beside this one.
+  if left.kind == "Binary" and left.op == joining.op then left = peel(left.right) end
+  if left.kind ~= "Binary" or left.op ~= test.op then return nil end
+  local tested, against = left.left, left.right
+  if peel(tested).kind == "String" then tested, against = against, tested end
+  local text = Context.full_text(ctx, place)
+  if peel(against).kind ~= "String" or Context.full_text(ctx, tested) ~= text then return nil end
+  local key = Context.path_key(ctx, place)
+  local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
+  local from = ctx.joining_from
+  if key == nil or fact == nil or from == nil then return nil end
+  -- What the place may be before the first of the two tests.
+  local before = Flow.fact(from, key)
+  if not Names.holds_text(ctx, if before ~= nil then before.type else fact.declared end, value) then
+    return nil
+  end
+  local other = if joining.op == "or" then "and" else "or" end
+  return "write " .. quoted(other) .. " in place of this " .. quoted(joining.op) .. ": " .. quoted(text) .. " is " ..
+    (if joining.op == "or" then "never both texts, so one of the two tests is always true" else "one text, so the two tests are " ..
+        "never both true" end)
+end
+
 --- A string whose contents are `value`, written as `node`: an enum member where an enum is expected and it is one.
 function Names.string_value(ctx: Ctx, node: Ast.Node, value: string, expected: Type?): Type
   local store = ctx.store
@@ -230,12 +277,14 @@ function Names.string_value(ctx: Ctx, node: Ast.Node, value: string, expected: T
   end
   local test = ctx.comparing
   local always = ""
+  local fix = "write " .. listed(shown)
   if test ~= nil and (peel(test.left) == node or peel(test.right) == node) then
     always = ", so the test is always " .. (if test.op == "==" then "false" else "true" end)
+    fix = Names.other_operator(ctx, test, node, value) or fix
   end
   report(ctx, "enum_member", node, quoted(string.format("%q", value)) .. " is not a member of " .. tq(ctx, expected) ..
       (if close ~= "" then ", nearest " .. quoted(string.format("%q", close)) else "" end) .. always,
-    "write " .. listed(shown), { show(ctx, expected) })
+    fix, { show(ctx, expected) })
   return ctx.invalid
 end
 local string_value = Names.string_value

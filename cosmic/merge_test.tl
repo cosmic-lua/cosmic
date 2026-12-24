@@ -50,6 +50,39 @@ local function test_changes_that_only_touch_do_not_clash()
   assert(merged.conflicts == 0 and merged.text == "a\nB\nnew\nc\n", merged.text)
 end
 
+--- A diff may put one more or one less of two equal lines at either: the two sides' edits are held to one place, or an edit
+--- of both would be made twice and a line of one side lost.
+local function test_an_edit_among_equal_lines_is_at_one_place_on_both_sides()
+  local cases: {{string}} = {
+    -- Both sides drop one of the last two lines: it goes once.
+    { "d\nc\na\nc\nc\n", "a\nc\n", "d\nc\na\nc\n", "a\nc\n" },
+    -- One side adds a line, and the other makes the line before it the same as that line: both stay.
+    { "a\nc\n", "a\nc\nc\n", "c\nc\n", "c\nc\nc\n" },
+    { "b\n\n\n\n", "c\n\n\n", "b\n\n\n", "c\n\n" },
+  }
+  for _, case in ipairs(cases) do
+    local base, ours, theirs, want = assert(case[1]), assert(case[2]), assert(case[3]), assert(case[4])
+    for _, merged in ipairs({ Merge.three(base, ours, theirs), Merge.three(base, theirs, ours) }) do
+      assert(merged.conflicts == 0 and merged.text == want, ("%q"):format(merged.text))
+    end
+  end
+end
+
+--- An added run of many lines that slides down a line, meets the next change and joins it, at each line of the base: a
+--- slide that copied the run would spend the square of the lines, and not end within a test's time.
+local function test_changes_that_join_one_after_another_are_merged_in_time_linear_in_them()
+  local run: mut {string} = {}
+  local spaced: mut {string} = {}
+  for i = 1, 40000 do
+    run[i] = ("u%d\n"):format(i)
+    spaced[i] = ("u%d\nx\n"):format(i)
+  end
+  local lines = table.concat(run)
+  local base, ours = "g\nh\n" .. lines, "h\ng\nh\n" .. lines .. table.concat(spaced)
+  local merged = Merge.three(base, ours, base)
+  assert(merged.conflicts == 0 and merged.text == ours)
+end
+
 local function test_a_change_inside_a_deleted_run_clashes()
   local merged = Merge.three("a\nb\nc\nd\n", "a\nd\n", "a\nb\nC\nd\n")
   assert(merged.conflicts == 1)

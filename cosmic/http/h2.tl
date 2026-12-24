@@ -325,12 +325,14 @@ local CONNECTION_WINDOW <const> = 16 * 1024 * 1024
 local DEFAULT_LIST_BYTES <const> = 256 * 1024
 --- Below this many bytes, a DATA frame's piece is held in `small`.
 local SMALL_CHUNK <const> = 4096
---- The least and the most one write sends of a queue that holds some of
---- a body: less while the server takes it slowly, since what a write
---- sends counts for [`Request.low_speed_bytes`] once all of it went, and
---- more once it does not, since small writes make a fast upload slower.
-local PIECE <const> = 16 * 1024
-local MOST_PIECE <const> = 64 * 1024
+--- The most one write sends of a queue that holds some of a body moves
+--- between these: less while the server takes it slowly, since what a
+--- write sends counts for [`Request.low_speed_bytes`] once all of it
+--- went, and more once it does not, since small writes make a fast upload
+--- slower. A write takes whole strings of the queue, but for one longer
+--- than that, so it may send less.
+local PIECE <const> = START_FRAME_SIZE + HEAD_BYTES
+local MOST_PIECE <const> = 4 * PIECE
 --- A write that takes this long is a slow one.
 local SLOW_WRITE_NS <const> = Clock.ms(10)
 --- How long [`Connection.close`] waits for what was queued to be written.
@@ -358,41 +360,61 @@ local class FrameReader is H2.Frames
   mut pending: mut {string}
   mut pending_bytes: integer
   mut max: integer
+  --- The head read of the frame whose payload is not yet whole: its length, -1 where none is.
+  mut length: integer
+  mut kind: integer
+  mut flags: integer
+  mut stream: integer
 
   --- Joins what is pending onto what is left of `buffer`.
   function join(self)
-    if #self.pending == 0 then return end
-    self.buffer = self.buffer:sub(self.at) .. table.concat(self.pending)
+    local pending = self.pending
+    if #pending == 0 then return end
+    self.buffer = if #pending == 1 and self.at > #self.buffer then pending[1]! else self.buffer:sub(self.at) .. table.concat(pending) end
     self.at = 1
     self.pending, self.pending_bytes = {}, 0
   end
 
+  --- Takes the next `n` bytes, which are held. Those of `pending` are joined once, and what the last of it holds past
+  --- them is left where it is.
+  function take(self, n: integer): string
+    local buffer, at, pending = self.buffer, self.at, self.pending
+    if #pending == 0 then
+      self.at = at + n
+      return buffer:sub(at, at + n - 1)
+    end
+    -- A frame is taken as soon as it is whole, so it ends in the last of `pending`.
+    local last = pending[#pending]!
+    local past = #buffer - at + 1 + self.pending_bytes - n
+    pending[#pending] = if past == 0 then last else last:sub(1, #last - past) end
+    self.buffer, self.at = last, #last - past + 1
+    self.pending, self.pending_bytes = {}, 0
+    return buffer:sub(at) .. table.concat(pending)
+  end
+
   function next(self): (H2.Frame | false) | (nil, Failure)
-    local need = HEAD_BYTES
-    local length = -1
     while true do
       local held = #self.buffer - self.at + 1 + self.pending_bytes
-      if length < 0 and held >= HEAD_BYTES then
+      if self.length < 0 and held >= HEAD_BYTES then
         self:join()
-        length = string.unpack(">I3", self.buffer, self.at)
+        local length, kind, flags, stream = string.unpack(">I3BBI4", self.buffer, self.at)
         if length > self.max then
           return nil, Failure.coded("h2: a frame of " .. String.counted(length, "byte") .. " is past the most, " .. tostring(self.max),
             H2.FRAME_SIZE_ERROR)
         end
-        need = HEAD_BYTES + length
+        self.kind, self.flags, self.stream, self.length = kind, flags, stream & MOST_STREAM, length
+        self.at = self.at + HEAD_BYTES
+        held = held - HEAD_BYTES
       end
-      if held >= need and length >= 0 then
-        self:join()
-        local at = self.at
-        local kind, flags, stream = string.unpack(">BBI4", self.buffer, at + 3)
-        local payload = self.buffer:sub(at + HEAD_BYTES, at + HEAD_BYTES + length - 1)
-        self.at = at + need
-        return { type = kind, flags = flags, stream = stream & MOST_STREAM, payload = payload }
+      if self.length >= 0 and held >= self.length then
+        local payload = self:take(self.length)
+        self.length = -1
+        return { type = self.kind, flags = self.flags, stream = self.stream, payload = payload }
       end
       local chunk, why = self.reader:read()
       if chunk == nil then return nil, why end
       if chunk == false then
-        if held == 0 then return false end
+        if held == 0 and self.length < 0 then return false end
         return nil, Failure.new("h2: the connection ended inside a frame")
       end
       self.pending[#self.pending + 1] = chunk
@@ -408,7 +430,8 @@ end
 --- The frames `reader` gives, each with a payload of at most `max_size`
 --- bytes (16384 when nil, the size every peer starts with).
 function H2.frames(reader: Stream.Reader, max_size?: integer): H2.Frames
-  local f: FrameReader = { reader = reader, buffer = "", at = 1, pending = {}, pending_bytes = 0, max = max_size or START_FRAME_SIZE }
+  local f: FrameReader = { reader = reader, buffer = "", at = 1, pending = {}, pending_bytes = 0, max = max_size or START_FRAME_SIZE,
+    length = -1, kind = 0, flags = 0, stream = 0 }
   return f
 end
 
@@ -621,21 +644,41 @@ local function run_writer(c: Connection)
       local ok, _ = c.core.wake_writer:wait()
       if not ok then break end
     else
-      local data, loaded = table.concat(c.core.queue), c.loaded
+      local queue, loaded = c.core.queue, c.loaded
       c.core.queue, c.core.queued, c.loaded = {}, 0, {}
       local ok, why: (true)?, Failure? = true, nil
-      local at, n = 1, 1
-      while ok and at <= #data do
-        local piece = if #loaded == 0 then data else data:sub(at, at + most - 1) end
+      -- `first` is the first string of `queue` not yet written whole, from its byte `from` on.
+      local first, from, sent, n = 1, 1, 0, 1
+      while ok and first <= #queue do
+        local text = queue[first]!
+        local piece: string
+        if #loaded > 0 and #text - from >= most then
+          piece = text:sub(from, from + most - 1)
+          from = from + most
+        else
+          local last, size = first, #text - from + 1
+          while last < #queue and (#loaded == 0 or size + #queue[last + 1]! <= most) do
+            last = last + 1
+            size = size + #queue[last]!
+          end
+          if from > 1 then queue[first] = text:sub(from) end
+          piece = if last == first then queue[first]! else table.concat(queue, "", first, last) end
+          first, from = last + 1, 1
+        end
         local began = Clock.monotonic_ns()
         ok, why = c.writer:write(piece)
-        if #loaded > 0 and #piece >= PIECE then
-          most = if Clock.monotonic_ns() - began < SLOW_WRITE_NS then MOST_PIECE else PIECE end
+        if #loaded > 0 then
+          if Clock.monotonic_ns() - began >= SLOW_WRITE_NS then
+            most = PIECE
+          elseif #piece >= PIECE // 2 then
+            -- A smaller write says little by being fast. Of two pieces of whole strings, one is at least this long.
+            most = MOST_PIECE
+          end
         end
+        sent = sent + #piece
         if ok then
-          n = credit(c, loaded, n, at + #piece - 1)
+          n = credit(c, loaded, n, sent)
         end
-        at = at + #piece
       end
       c.core.room:notify_all()
       if not ok then
@@ -758,12 +801,12 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
         end
       end
       local n = math.min(#pending - at + 1, room)
-      local piece = pending:sub(at, at + n - 1)
+      local from = at
       at = at + n
       c.core.flow.send_window = c.core.flow.send_window - n
       x.flow.send_window = x.flow.send_window - n
       local last = at > #pending and drained
-      enqueue(c.core, frame_bytes(H2.DATA, if last then H2.END_STREAM else 0 end, x.id, piece))
+      h2_connection.send_data_frame(c.core, x.id, pending, from, at - 1, last)
       c.core.owed = c.core.owed + 1
       x.meter:queue(n)
       c.loaded[#c.loaded + 1] = { exchange = x, last = last, from = c.core.queued - n, bytes = n, counted = 0 }
@@ -938,7 +981,7 @@ local class Connection is h2_connection.Role<H2.Exchange>
   function request(self, request: H2.Request): (ResponseReader) | (nil, Failure)
     local fields, why = request_fields(request)
     if fields == nil then return nil, why end
-    local deadline = if request.timeout_ns ~= nil then Clock.monotonic_ns() + request.timeout_ns else nil end
+    local deadline = Clock.deadline(request.timeout_ns)
     while true do
       -- Before the connection's failure: a request after GOAWAY was not
       -- sent, and can go on a new connection.
@@ -999,7 +1042,7 @@ local class Connection is h2_connection.Role<H2.Exchange>
     local payload = string.pack(">I8", self.pings_sent)
     self.answered[payload] = false
     enqueue(self.core, frame_bytes(H2.PING, 0, 0, payload))
-    local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+    local deadline = Clock.deadline(timeout_ns)
     while self.answered[payload] ~= true do
       local gone = self.core.failed
       if gone ~= nil then

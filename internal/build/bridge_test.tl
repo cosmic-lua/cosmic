@@ -92,7 +92,7 @@ return {
       ["internal.build.late_b"] = "return {}",
     }
     local reads = { "lang/stdlib.d.tl" }
-    return { reads = function() return reads end, module = function(name)
+    return { ahead = function() end, reads = function() return reads end, module = function(name)
       count = count + 1
       reads[#reads + 1] = name:gsub("%.", "/") .. ".d.tl"
       reads[#reads + 1] = name:gsub("%.", "/") .. ".tl"
