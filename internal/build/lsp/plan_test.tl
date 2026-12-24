@@ -129,7 +129,7 @@ end
 
 --- A refusal each grammar words its own way is the one the checker words: a `global` in a program is no declaration there
 --- but a syntax error ([`lang.parser`]).
-local function test_a_global_in_a_program_is_a_syntax_error_of_the_new_parser()
+local function test_a_global_in_a_program_is_a_syntax_error_of_the_parser()
   local planned = syntax_read.plan_of("g.tl", "global G_X: integer\nreturn {}\n", "g", "module", false, false)
   assert(planned.plan == nil and planned.halted)
   assert(#planned.refusals == 1, said(planned))
@@ -157,8 +157,8 @@ local function test_a_standard_library_module_of_cosmics_own_tree_carries_its_st
   assert(assert(outside.plan).stub == nil)
 end
 
---- A `require` given a string in place of its arguments is a call the fork's parser reads and the new one refuses.
-local function test_a_require_with_no_parentheses_is_a_syntax_error_of_the_new_parser()
+--- A `require` given a string in place of its arguments is a call the fork's parser reads and cosmic's refuses.
+local function test_a_require_with_no_parentheses_is_a_syntax_error_of_the_parser()
   local planned = syntax_read.plan_of("r.tl", 'local a = require "a"\nreturn a\n', "r", "module", false, false)
   assert(planned.plan == nil and planned.halted)
   assert(said(planned):find("string_call", 1, true) ~= nil, said(planned))

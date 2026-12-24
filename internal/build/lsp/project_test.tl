@@ -185,7 +185,7 @@ local function test_a_module_in_the_grammar_on_disk_is_staged_and_read()
   assert(ran.tally.database_stubs == 1, tostring(ran.tally.database_stubs))
 end
 
---- An open module that was edited has its stub made here from the new parser (the scratch database's row): the fork's cannot
+--- An open module that was edited has its stub made here from cosmic's parser (the scratch database's row): the fork's cannot
 --- read the module, and serves it whole.
 local function test_an_open_module_in_the_grammar_is_served_as_a_stub_made_here()
   local root = project()

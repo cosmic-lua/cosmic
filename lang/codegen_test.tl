@@ -1,4 +1,4 @@
---- The code generator ([`lang.codegen`]). Each case is a program in cosmic's grammar of the checker and the Lua the generator
+--- The code generator ([`lang.codegen`]). Each case is a program in cosmic's grammar and the Lua the generator
 --- writes of it, line for line. The cases are the constructs that are respellings and layout, the statements
 --- and expressions of Lua, and the places the generator puts a line break or an indent. A case of a meaning or a new
 --- construct (`class`, a test of a type) is run or refused instead.

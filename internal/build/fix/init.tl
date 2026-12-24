@@ -2064,7 +2064,7 @@ end
 --- writes the layout of a file that is not laid out and lists it as changed. `cosmic check` writes nothing and fails on the
 --- files that are not laid out, naming them ([`internal.build.fix.laid`] holds what a file laid out costs a later run). A file the
 --- formatter refuses is never written, and is told with the reason: a failure of a plain run and of a check.
---- A file the new parser does not read fails in the new parser's words, with its fix.
+--- A file the parser does not read fails in the parser's words, with its fix.
 --- What it read joins the run's failures and changes ([`fix.read_teal`]).
 local function lay_out_teal(ctx: Fix)
   local read = fix.read_teal({
@@ -2798,7 +2798,7 @@ local function report(ctx: Fix): integer
   -- build in the same words: the line is said once. The build's refusal
   -- comes before the links, whose failures it may be the cause of.
   if unbuilt ~= nil and failed[plain(unbuilt)] ~= true then
-    -- The checker's refusal lists every file it refused, one per line, among them a file the new parser could not
+    -- The checker's refusal lists every file it refused, one per line, among them a file the parser could not
     -- read, whose line the file's own check said already.
     local rest = ""
     for line in (unbuilt .. "\n"):gmatch("(.-)\n") do
