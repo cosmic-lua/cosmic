@@ -101,6 +101,7 @@ local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Attachment = require("cosmic.agent.attachment")
+local Ip = require("internal.cosmic.ip")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
@@ -1527,8 +1528,7 @@ local function target_of(url: string): string?
   local parts, _ = Url.parse(url)
   if parts == nil or parts.host == "" then return nil end
   local port = parts.port or (if parts.scheme == "http" then 80 else 443 end)
-  local host = if parts.host:find(":", 1, true) then "[" .. parts.host .. "]" else parts.host end
-  return host .. ":" .. tostring(port)
+  return Ip.authority(parts.host, port)
 end
 
 --- The variables the relay of a `connect` sets for its program, which
