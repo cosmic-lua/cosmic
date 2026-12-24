@@ -483,6 +483,10 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       leaf = " (" .. quoted(disp(r.sub)) .. " and " .. quoted(disp(r.super)) ..
         " are two types, and a type argument the declaration both reads and writes (by a `mut` field, a `mut` " ..
         "collection or a map's key) must be the same: " .. quoted(gm) .. " is no " .. quoted(wm) .. ")"
+    elseif code == "loop_fills" then
+      local second = if r.sub.tag == "fn" then r.sub.params[2] else nil end
+      leaf = " (a `for` over " .. quoted(disp(r.super)) .. " passes each value back as a second argument, and " .. quoted(disp(r.sub)) ..
+        " takes " .. (if second ~= nil then quoted(disp(second.type)) else "another type" end) .. " there)"
     elseif (r.sub ~= got or r.super ~= want) and not (code == "not_listed" and (r.sub.tag == "named") and
         Types.inferred_record(r.sub.decl)) then
       leaf = " (" .. quoted(disp(r.sub)) .. " is not below " .. quoted(disp(r.super)) .. ")"
@@ -630,6 +634,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       fix = "pass a record made with the value the field has now (`{ " .. r.field.name .. " = ... }`)" ..
         (if own then ", or declare `mut " .. r.field.name .. "` in " .. quoted(record) .. " and write the literal against it" ..
             example else ", or work the value out in a local and write the literal after it" end)
+    elseif code == "loop_fills" then
+      fix = "pass a function of your own that calls it with the arguments you mean (`function() return " .. text_of(ctx, e) .. "() end`)"
     elseif code == "may_return" then
       fix = "declare the function `: never` and end it with `error`, or pass a function that returns"
     end
@@ -642,7 +648,7 @@ local refused = Refusals.refused
 --- Whether the checker sees the parameter list of the function `node` writes or names: a function literal, or a
 --- `local function` that nothing assigns. The type of a variable, field, parameter or return of function type is what
 --- was declared, which may leave out parameters the value takes ([`Relation.subtype_known`]).
-local function knows_parameters(ctx: Ctx, node: Ast.Node): boolean
+function Refusals.knows_parameters(ctx: Ctx, node: Ast.Node): boolean
   if ctx.no_drop then
     return false
   end
@@ -660,6 +666,7 @@ local function knows_parameters(ctx: Ctx, node: Ast.Node): boolean
   end
   return false
 end
+local knows_parameters = Refusals.knows_parameters
 
 --- Whether the value of `node`, of type `got`, may stand where `want` is wanted, reporting it where not.
 function Refusals.expect(ctx: Ctx, node: Ast.Node, got: Type, want: Type, where: string, named?: string): boolean

@@ -2362,7 +2362,7 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
     report(ctx, "any_use", callee_node, quoted(callee) .. " is untrusted data (`any`) and is called",
       "validate it with a [`cosmic.shape`] validator, and call the checked function", { "any" })
     unchecked_arguments(ctx, args)
-    return unknown_lists(ctx)
+    return { { items = {}, tail = Context.kept(ctx, callee_node, first) } }
   end
   if cands == nil and nilable(first) and first.tag ~= "nil" then
     report(ctx, "nil_not_allowed", callee_node, quoted(callee) .. " is " .. tq(ctx, first) .. ", so it may be nil, and it is called",

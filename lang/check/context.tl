@@ -345,6 +345,8 @@ local record Ctx
   --- The overloads the callee last found, and the node that found them.
   mut cands: {Type}?
   mut cand_node: Ast.Node?
+  --- The statement after the one that the walk of a block is at, as that one begins.
+  mut after: Ast.Stat?
   --- The `or` that has an `and` for its left operand, by the id of the `and`.
   ternaries: mut {integer: Ast.Binary}
   --- The `and` and `or` operators that were refused, by id: what holds one as a condition says nothing more of it, where

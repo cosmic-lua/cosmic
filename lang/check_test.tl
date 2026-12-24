@@ -842,6 +842,14 @@ local function test_a_view_held_by_a_field_is_told_the_whole_declaration_of_the_
   local nested = first_error("local record In\n  xs: {string}\nend\nlocal record Out\n  ins: {In}\nend\n" ..
       "local function f(o: Out)\n  for _, i in ipairs(o.ins) do i.xs[1] = \"a\" end\nend\n", "view_written").fix
   assert(has(nested, "declare the field `xs: mut {string}` in `In`"), nested)
+  -- A call's declared result, a method's and `!` lead to the field as a local does.
+  local room = "local class M\n  function get(self): (Room) | (nil, string) return nil, \"\" end\nend\n" ..
+    "local function mk(): Room return { xs = {} } end\nlocal function f(u: Room?, m: M)\n  "
+  for _, object in ipairs({ "u!", "mk()", "m:get()!" }) do
+    local through = first_error("local record Room\n  xs: {string}\nend\n" .. room .. object .. ".xs[1] = \"a\"\nend\n",
+      "view_written").fix
+    assert(through == "declare the field `xs: mut {string}` in `Room`", object .. ": " .. through)
+  end
   -- what it says to write is taken
   for _, field in ipairs({ "items: mut {string}", "items: mut {string}?" }) do
     local r = Programs.run("local record Room\n  " .. field .. "\nend\nlocal function f(r: Room)\n" ..
@@ -3236,6 +3244,20 @@ local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_param
     assert(#r.before == 0 and #r.errors == 1 and Array.at(r.errors, 1).msg:find(msg, 1, true) ~= nil,
       Programs.codes(r) .. " in\n" .. source)
   end
+  -- What a type leaves out of an iterator's parameters is not filled: the function is not below the type, or the loop over
+  -- the type is refused.
+  local each = "local function each(f: function(): integer?)\n  " .. loop("f") .. "end\n"
+  for source, code in pairs({
+      [texts .. each .. "each(texts)\n"] = "not_assignable",
+      [texts .. each .. "each(function(a?: string, b?: string): integer? return texts(a, b) end)\n"] = "not_assignable",
+      [texts .. each .. "each(function(): integer? return texts() end)\n"] = "",
+      [each .. "each(function(_s?: string, _last?: integer): integer? return nil end)\n"] = "",
+      [each .. "each(function(...: string): integer? local _ = ... return nil end)\n"] = "not_assignable",
+      ["local function over(f: function(string): integer?)\n  " .. loop("f, \"a\"") .. "end\nprint(over)\n"] = "arity",
+      ["local function own(_s: string): integer?\n  return nil\nend\n" .. loop("own, \"a\"")] = "",
+  }) do
+    assert(codes_of(source) == code, codes_of(source) .. " in\n" .. source)
+  end
   -- The fix names a type that takes the value the loop names too, and says nothing of a parameter the program may not own.
   local step = "local function step(_s: string, last: string): integer?\n  return if last == \"b\" then nil else 1 end\nend\n"
   local named = Array.at(Programs.run(step .. loop("step, \"a\", \"b\"")).errors, 1).fix
@@ -3726,6 +3748,11 @@ local function test_a_marked_expression_keeps_its_type_for_what_uses_it()
       { code = "and_ternary", value = "c and nil or nil", wrong = as_integer, after = "nil_not_allowed" },
       { code = "condition_type", value = "b and s or n", wrong = as_string, after = "not_assignable" },
       { code = "any_use", value = "v and s or \"d\"", wrong = as_integer, after = "not_assignable" },
+      { code = "any_use", value = "v.x", wrong = as_integer, after = "any_use" },
+      { code = "any_use", value = "v[1]", wrong = as_integer, after = "any_use" },
+      { code = "any_use", value = "v()", wrong = as_integer, after = "any_use" },
+      { code = "any_use", value = "v:m()", wrong = as_integer, after = "any_use" },
+      { code = "setmetatable_call", value = "setmetatable({ a = n }, {})", wrong = as_integer, after = "not_assignable" },
       { code = "or_mix", value = "c or s", wrong = as_string, after = "not_assignable" },
       { code = "or_mix", value = "o or n", wrong = as_string, after = "not_assignable" },
       { code = "or_mix", value = "c and (n > 1) and s", wrong = as_integer, after = "not_assignable" },

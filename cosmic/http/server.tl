@@ -434,6 +434,12 @@ local function spec_error(field: string, wanted: string): never
   error("http: spec." .. field .. " must be " .. wanted, 4)
 end
 
+--- `v` as a table, or nil when it is none.
+local function table_of(v: any): {any: any}? -- declared: key_type
+  if v is {any: any} then return v end -- declared: key_type
+  return nil
+end
+
 --- Raises, naming the field, where `spec` is no [`Server.ServeSpec`]; an
 --- address [`Net.serve`] checks itself. Raises in a task too, where no
 --- server can run. `serving` where it is
@@ -474,13 +480,15 @@ local function checked_spec(spec: any, serving: boolean)
     end
   end
   local listeners = spec.listeners -- checked: any_use
-  if not (listeners == nil and (listening or serving)) and (not listeners is {any} or (#listeners == 0 and not listening)) then
+  local listed = table_of(listeners)
+  if not (listeners == nil and (listening or serving)) and (listed == nil or (#listed == 0 and not listening)) then
     spec_error("listeners", "a list of one address or more, where `listening` gives none")
   end
   if type(spec.handle) ~= "function" then spec_error("handle", "a function of a request") end -- checked: any_use
-  local limits = spec.limits -- checked: any_use
-  if limits ~= nil then
-    if not limits is {any: any} then -- declared: key_type
+  local given = spec.limits -- checked: any_use
+  if given ~= nil then
+    local limits = table_of(given)
+    if limits == nil then
       spec_error("limits", "a table")
     else
       for key, value in pairs(limits) do
@@ -655,9 +663,10 @@ local function reply_trouble(reply: any): (true) | (nil, Failure)
   if not (status is integer and (status == 101 or status >= 200) and status <= 999) then
     return nil, Failure.new("the reply's status must be an integer from 200 to 999, or 101 with upgrade")
   end
-  local headers = reply.headers -- checked: any_use
-  if headers ~= nil then
-    if not headers is {any: any} then -- declared: key_type
+  local given = reply.headers -- checked: any_use
+  if given ~= nil then
+    local headers = table_of(given)
+    if headers == nil then
       return nil, Failure.new("the reply's headers must be a table")
     end
     for name, value in pairs(headers) do
@@ -684,8 +693,9 @@ local function reply_trouble(reply: any): (true) | (nil, Failure)
     end
   end
   local body = reply.body -- checked: any_use
+  local reader = table_of(body)
   if body ~= nil and not body is string and
-      not (body is {any: any} and type(body.read) == "function" and type(body.close) == "function") then -- declared: key_type
+      not (reader ~= nil and type(reader.read) == "function" and type(reader.close) == "function") then
     return nil, Failure.new("the reply's body must be nil, a string or a Stream.Reader")
   end
   local length, close = reply.length, reply.close -- checked: any_use*2

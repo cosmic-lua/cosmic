@@ -81,6 +81,33 @@ local function test_a_map_field_with_a_non_string_key_or_a_comment_has_no_rewrit
   assert(commented > 0 and #comment == 0, tostring(commented) .. " errors, " .. tostring(#comment) .. " rewrites")
 end
 
+--- A `<close>` local that may be nil and that the next statement tests is opened under a name of its own.
+local function test_a_close_local_tested_after_it_is_opened_under_a_name_of_its_own()
+  local head = "local class G\n  n: integer\n  function __close(self) print(self.n) end\nend\n" ..
+    "local function open(n: integer): (G) | (nil, string)\n  if n < 0 then return nil, \"low\" end\n  local g: G = { n = n }\n  return g\nend\n"
+  local function edited(body: string): string
+    return head .. "local function f(n: integer): (integer) | (nil, string)\n" .. body .. "  return n\nend\nprint(f(1))\n"
+  end
+  local text, told = rewritten(edited("  local g <close>, why = open(n)\n  if g == nil then error(why) end\n  print(g.n)\n"))
+  assert(text == edited("  local g_opened, why = open(n)\n  if g_opened == nil then error(why) end\n  local g <close> = g_opened\n" ..
+      "  print(g.n)\n"), text)
+  assert(#told == 1 and assert(told[1]):find("\n", 1, true) == nil, table.concat(told, "|"))
+  local looped = rewritten(edited("  for i = 1, n do\n    local g <close> = open(i)\n\n    if g == nil then\n      continue\n    end\n    print(g.n)\n  end\n"))
+  assert(looped == edited("  for i = 1, n do\n    local g_opened = open(i)\n\n    if g_opened == nil then\n      continue\n    end\n" ..
+      "    local g <close> = g_opened\n    print(g.n)\n  end\n"), looped)
+  for _, body in ipairs({
+      "  local g <close>, why = open(n)\n  print(why)\n  if g == nil then error(\"\") end\n",
+      "  local g <close>, why = open(n)\n  if g == nil then print(why) end\n",
+      "  local g <close>, why = open(n)\n  if g ~= nil then print(why) return 1 end\n",
+      "  local g <close>, why = open(n)\n  if g == nil then print(g) error(why) end\n",
+      "  local g <close>, why = open(n) -- a comment\n  if g == nil then error(why) end\n",
+      "  local g_opened = 1\n  local g <close>, why = open(g_opened)\n  if g == nil then error(why) end\n",
+  }) do
+    local edits, errors = edits_of(edited(body))
+    assert(errors > 0 and #edits == 0, body .. ": " .. tostring(#edits) .. " rewrites of " .. tostring(errors) .. " errors")
+  end
+end
+
 local function test_a_mixed_or_in_a_condition_tests_the_optional_rhs()
   local source = "local function f(a: boolean, s: string?)\n  if a or s then print(1) end\nend\n"
   local text, told = rewritten(source)

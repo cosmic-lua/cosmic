@@ -126,6 +126,8 @@ local record Relation
   ---   `narrows_missing` and `narrows_other`: the target narrows an argument and the source
   ---   narrows none, or another, or by `asserts` where the other is `is`. `invariant_narrows`:
   ---   the types of two `v is T` declarations are two types, since the false edge removes T.
+  ---   `loop_fills`: a `for` over the target would pass a value that the source answers to the second parameter of the
+  ---   source, which the target leaves out and which does not take it.
   enum Code
     "mismatch"
     "nominal"
@@ -153,6 +155,7 @@ local record Relation
     "narrows_missing"
     "narrows_other"
     "invariant_narrows"
+    "loop_fills"
   end
 
   --- A part of a type a refusal went into. `argument_in` is a type argument a declaration passes in (a parameter of
@@ -1500,6 +1503,28 @@ local function hooks_of(j: Relation.Judge): Generics.Hooks
   }
 end
 
+--- The refusal where a `for` over `g` would give the function `f` behind it a value that `f` does not take. The loop passes the
+--- first value of each pass back as the second argument, and holds it to the parameters that `g` shows ([`lang.check`]).
+--- `f` may have an optional parameter there that `g` leaves out. A `g` whose first parameter takes no nil is let pass:
+--- a loop has to name a state for it, and the checker refuses that loop.
+local function loop_fills(j: Relation.Judge, f: Fn, g: Fn, why: boolean): Relation.Refusal?
+  local taken = slot(f, 2)
+  if taken == nil or taken.tag == "any" or slot(g, 2) ~= nil then return nil end
+  local state, omittable = slot(g, 1)
+  if state ~= nil and not omittable and rel(j, j.store:atom("nil"), state, false) ~= nil then
+    return nil
+  end
+  for _, alt in ipairs(f.rets) do
+    local first = alt.items[1] or alt.tail
+    if first ~= nil and first.tag ~= "nil" then
+      if rel(j, j.store:non_nil(first), taken, false) ~= nil then
+        return leaf(j, why, "loop_fills", f, g)
+      end
+    end
+  end
+  return nil
+end
+
 --- The generic function `a` where the function type `b` is wanted: `a` with its type parameters taken from what `b` is
 --- called with and returns, below `b`. Each parameter of `a` is solved from the parameter of `b` in its place (the value
 --- `b` passes is the one `a` takes), else from the values `b` returns, and has to meet its bounds.
@@ -1583,7 +1608,7 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
   if r ~= nil then
     return r
   end
-  return returns_below(j, instance, b, why)
+  return loop_fills(j, instance, b, why) or returns_below(j, instance, b, why)
 end
 
 local function from_fn(j: Relation.Judge, a: Fn, b: Type, why: boolean): Relation.Refusal?
@@ -1599,7 +1624,7 @@ local function from_fn(j: Relation.Judge, a: Fn, b: Type, why: boolean): Relatio
   if r ~= nil then
     return r
   end
-  return returns_below(j, a, b, why)
+  return loop_fills(j, a, b, why) or returns_below(j, a, b, why)
 end
 
 --- A variable is below what one of its bounds is below: `T is A & B` has the fields of both, and is below each.
@@ -1926,7 +1951,7 @@ local function known_below(j: Relation.Judge, a: Type, b: Type): boolean
   end
   for _, m in ipairs(targets) do
     if m.tag == "fn" and #m.tparams == 0 and parameters_below(j, a, m, false, true) == nil and
-        returns_below(j, a, m, false) == nil then
+        loop_fills(j, a, m, false) == nil and returns_below(j, a, m, false) == nil then
       return true
     end
   end
