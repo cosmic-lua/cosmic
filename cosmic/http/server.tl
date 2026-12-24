@@ -1776,8 +1776,8 @@ end
 --- weak, and adds `Accept-Encoding` to `Vary`, merged into the one the
 --- handler wrote; a body that compressed no smaller is sent as it was,
 --- and so is a Reader past the 32 that are compressed at once, HEAD or
---- GET and whatever the client refused. One counts until it ends: a
---- Reader that waits for events is best `no-transform`.
+--- GET, even where the client refused identity. One counts until it
+--- ends: a Reader that waits for events is best `no-transform`.
 --- A reply is left alone, and gets no `Vary`, where it has a
 --- `Content-Encoding`, a `Content-Range` or the status 206 (so a range
 --- from [`Server.range`] is of the bytes the handler gave), no body, a
