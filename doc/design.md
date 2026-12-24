@@ -1450,7 +1450,7 @@ it:
 the Lua standard library's declarations are not in the checker. they
 are [`lang/stdlib.d.tl`], the typing the checker takes without proof.
 [`lang/prelude.d.tl`] holds the names of the language itself (`any`,
-`thread`, `userdata`). both are written in the new grammar from tl's
+`thread`, `userdata`). both are written in cosmic's grammar from tl's
 declarations. the tl license travels in the bill of materials, as
 [`internal/build/bom/tl.pin`]. auditing or changing one is an edit of that file
 and touches no checker logic. the binary carries both as rows of

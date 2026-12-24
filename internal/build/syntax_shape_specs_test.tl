@@ -1,4 +1,4 @@
---- [`internal.build.syntax_shape_specs`] over small projects in the new grammar: the spec a compile splices into
+--- [`internal.build.syntax_shape_specs`] over small projects in cosmic's grammar: the spec a compile splices into
 --- [`Shape.record_of`], and what it refuses, by field.
 local Node = require("internal.build.syntax_node")
 local ShapeSpecs = require("internal.build.syntax_shape_specs")

@@ -6,7 +6,7 @@
 --- `require` may use), [`Driver.standard`] (the `cosmic.*` modules, each its source or its stub, from wherever the
 --- host keeps them) and [`Driver.stubs`] (modules whose text is given, left unchecked). The *global* sources, the
 --- declaration files of the standard library, are lowered first and declare the globals every module may use; the
---- text of the standard library is [`lang/stdlib.d.tl`], in the new grammar like the rest of the globals. A source is read as
+--- text of the standard library is [`lang/stdlib.d.tl`], in cosmic's grammar like the rest of the globals. A source is read as
 --- written.
 ---
 --- A module is lexed, parsed and scoped when first asked for, lowered ([`lang.declarations`]) after what it requires
@@ -26,7 +26,7 @@
 --- is refused, with the same words as the check of the tree. A module that did not parse is refused for that alone.
 ---
 --- Its callers are [`internal.build.tree_checks`], `cosmic compile` ([`internal.build.compile_grammar`]) and the pipeline of the
---- new checker ([`internal.build.pipeline`]), which the build's own compile calls ([`internal.build.importer`]).
+--- checker ([`internal.build.pipeline`]), which the build's own compile calls ([`internal.build.importer`]).
 local Ast = require("lang.ast")
 local TestNames = require("internal.build.test_names")
 local Ceilings = require("internal.build.ceilings")

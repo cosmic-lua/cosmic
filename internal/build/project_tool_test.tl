@@ -1,5 +1,5 @@
---- A project written in the new grammar (`mut`, a class, function fields called as `queue:push(word)`, `T?`) with a template
---- and an example, as the tool runs it: the project of testdata/projects/new_grammar. It is tested, its coverage is counted
+--- A project written in cosmic's grammar (`mut`, a class, function fields called as `queue:push(word)`, `T?`) with a template
+--- and an example, as the tool runs it: the project of testdata/projects/current_forms. It is tested, its coverage is counted
 --- from the syntax tree, a planted error is refused with the checker's fix, and the words speak of no pin: a project has no
 --- ceilings to raise. `cosmic build` of the same project is in cmd/cosmic/embed_tool_test.tl.
 local Child = require("cosmic.child")
@@ -14,7 +14,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 --- A copy of the fixture under `tmp`, a tree of its own for the run `name`.
 local function copy_of(tmp: string, name: string): string
   local root = tmp .. "/" .. name
-  assert(Fs.copy_tree("testdata/projects/new_grammar", root))
+  assert(Fs.copy_tree("testdata/projects/current_forms", root))
   return root
 end
 
@@ -60,7 +60,7 @@ local function refusal(result: Child.Result, text: string, words: {string})
       text:find("rather than raise", 1, true) == nil and text:find("the TODO of", 1, true) == nil, text)
 end
 
-local function test_a_project_in_the_new_grammar_is_tested_and_its_coverage_counted(tmp: string)
+local function test_a_project_in_the_grammar_is_tested_and_its_coverage_counted(tmp: string)
   local result, text = tested(copy_of(tmp, "new"), tmp)
   assert(result.ok and text:find("test: 4 tests passed in 3 modules", 1, true) ~= nil, text)
   -- the coverage step read every module through the checker's tree: it names lines, and fails on none
@@ -71,7 +71,7 @@ local function test_a_project_in_the_new_grammar_is_tested_and_its_coverage_coun
 end
 
 --- `cosmic check` reads and checks the project and writes none of it, and passes on a project that is laid out.
-local function test_a_project_in_the_new_grammar_is_checked_by_fix(tmp: string)
+local function test_a_project_in_the_grammar_is_checked_by_fix(tmp: string)
   local result, text = checked(copy_of(tmp, "fix_new"), tmp)
   assert(result.ok, text)
   assert(text:find("check: 7 Teal + 1 template files, 0 to fix, ", 1, true) ~= nil, text)

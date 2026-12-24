@@ -1,4 +1,4 @@
---- A queue of words, in the new grammar.
+--- A queue of words, in cosmic's grammar.
 local record Queue
   --- The words waiting, first in line first. The queue changes them in place.
   items: mut {string}

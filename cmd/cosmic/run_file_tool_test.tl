@@ -230,7 +230,7 @@ end
 
 --- The file run with the checker: a broken sibling it does not reach is left out in the checker's words, one it reaches
 --- stops the run with them, and a file that is whole runs.
-local function test_a_file_run_with_the_new_checker_is_told_a_refusal_in_its_words(tmp: string)
+local function test_a_file_run_with_the_checker_is_told_a_refusal_in_its_words(tmp: string)
   local root = tree_of(tmp, "new", { ["good.tl"] = 'print("ok")\n', ["bad.tl"] = TYPE_ERROR,
     ["other.tl"] = 'local b = require("bad")\nprint(b)\n' })
   local result = run_new_in(root, "good.tl")

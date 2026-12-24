@@ -29,7 +29,7 @@ local CodeWalk = require("internal.build.code_walk")
 local type Markers = require("internal.build.markers")
 local Stamp = require("internal.build.stamp")
 local identities = require("internal.build.identity")
--- The pipeline is required where a build in the new grammar asks for it: `cosmic boot` compiles what the tool requires at load
+-- The pipeline is required where a build in cosmic's grammar asks for it: `cosmic boot` compiles what the tool requires at load
 -- with the bootstrap release, which reads the checker's closure otherwise than the tree's checker does.
 local type Pipeline = require("internal.build.pipeline")
 local Warm = require("internal.build.warm")

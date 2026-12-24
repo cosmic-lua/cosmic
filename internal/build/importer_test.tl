@@ -1148,7 +1148,7 @@ end
 --- The declarations the checker types a program against, [`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`], are carried as
 --- text, so an edit to one moves what every compile is a function of and the tool's boot hash, but not the core's image: no
 --- boot compiles them.
-local function test_compile_identity_follows_the_new_checkers_declarations()
+local function test_compile_identity_follows_the_checkers_declarations()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-identity-new-declarations-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang", "patch/lua", "vendor/lua", "bin" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))

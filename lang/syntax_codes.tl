@@ -90,7 +90,7 @@ local record SyntaxCodes
     "close_repeated"
     -- a comma with nothing after it in a list of parameters
     "trailing_comma"
-    -- `match v do | T x then ... end`, a statement that was in the grammar
+    -- `match v do | T x then ... end`, a statement that was in cosmic's grammar
     "match_statement"
     -- `obj:goto()`, a method call by a word Lua 5.5 reserves
     "reserved_method"
@@ -442,7 +442,7 @@ SyntaxCodes.parser = {
   },
   {
     code = "bad_attribute", rule = LEFT_OUT,
-    why = "an attribute other than `<const>` and `<close>` (`<total>`) has no form in the new grammar, so the program is " ..
+    why = "an attribute other than `<const>` and `<close>` (`<total>`) has no form in cosmic's grammar, so the program is " ..
       "not one",
     fix = "write `<const>` for a local that is not reassigned or `<close>` for one that is closed at the end of its block",
   },

@@ -10,7 +10,7 @@
 --- a `require` of another file given is resolved from it. A `.d.tl` file given is a declaration file:
 --- its `global` declarations are the globals of every file, which is how the standard library reaches
 --- the checker, and it has no Lua. A `cosmic.*` module no file given is the module of is a binding the
---- new checker cannot declare: it is typed `invalid` and reported (`unchecked_binding`), as the tree
+--- checker cannot declare: it is typed `invalid` and reported (`unchecked_binding`), as the tree
 --- check does. Any other `require` of a module not given is `require_unknown`.
 ---
 --- A SYNTAX ERROR (the lexer's or the parser's, among them each form the grammar cuts) stops the run

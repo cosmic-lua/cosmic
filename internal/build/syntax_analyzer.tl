@@ -6,7 +6,7 @@
 ---
 --- A declaration's doc comment is on the node ([`Ast.Binding`], [`Ast.Function`], [`Ast.FieldDecl`], [`Ast.Method`],
 --- [`Ast.EnumValue`]) as the parser attached it, and the source of a signature or an example is read off the lines by
---- the places of the tokens. What the new grammar changes of the rows, each deliberately:
+--- the places of the tokens. What the grammar changes of the rows, each deliberately:
 ---
 --- - A class is documented as a record, and a method it declares is the `method`
 ---   row `Class:name`, as `function Class:name()` was: its signature is the head as written, with `self` as its

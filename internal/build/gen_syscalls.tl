@@ -181,7 +181,7 @@ local function teal_type(text: string): string
   for piece in text:gmatch("[^|]+") do
     parts[#parts + 1] = piece
   end
-  -- A type that may be nil is written with `?`, as the new grammar has it.
+  -- A type that may be nil is written with `?`, as the grammar has it.
   local first = parts[1]
   if #parts == 2 and parts[2] == "nil" and first ~= nil then
     return first .. "?"

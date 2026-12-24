@@ -2,7 +2,7 @@
 --- against: which files are modules, how the standard library's declarations reach the checker, which bindings of C are typed.
 ---
 --- The globals are the declarations of the Lua standard library ([`lang/stdlib.d.tl`]) and the prelude ([`lang/prelude.d.tl`]),
---- both in the new grammar, less the names cosmic's runtime withholds ([`internal.build.withheld`]). A source is read as written.
+--- both in cosmic's grammar, less the names cosmic's runtime withholds ([`internal.build.withheld`]). A source is read as written.
 local CheckerDeclarations = require("internal.build.checker_declarations")
 local Driver = require("internal.build.driver")
 local Fs = require("cosmic.fs")

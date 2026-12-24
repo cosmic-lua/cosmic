@@ -140,7 +140,7 @@ local record links
 
   --- How [`links.check`] and [`links.rewrite`] read a file named `name`, of `kind`
   --- ([`internal.build.link_files.kind_of`]): its comments in blocks, and what it
-  --- declares. Teal is read off the new grammar's tree
+  --- declares. Teal is read off the grammar's tree
   --- ([`internal.build.syntax_links`]).
   record Reader
     blocks: function(kind: string, source: string, name: string): {link_text.Block}

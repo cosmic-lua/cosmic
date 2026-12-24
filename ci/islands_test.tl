@@ -9,7 +9,7 @@ local Test = require("cosmic.test")
 -- The check starts the running driver again, as build_paths_test does.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
---- A checkout at `tmp` holding the files `files` (path to text), with ci/islands.txt empty and a pin. 
+--- A checkout at `tmp` holding the files `files` (path to text), with a pin.
 local function checkout(tmp: string, given: {string:string}): string
   local root = tmp .. "/checkout"
   assert(Fs.mkdirs(root .. "/ci"))
@@ -17,7 +17,6 @@ local function checkout(tmp: string, given: {string:string}): string
   for path, text in pairs(given) do
     files[path] = text
   end
-  files["ci/islands.txt"] = "# nothing is listed\n"
   files["ci/cosmic-driver.pin"] = "0123456789abcdef0123456789abcdef01234567\nurl\ndigest\n"
   for path, text in pairs(files) do
     assert(Fs.mkdirs(root .. "/" .. (path:match("^(.*)/[^/]*$") or "")))
@@ -42,7 +41,7 @@ local function test_the_resolver_of_the_build_directory_must_be_listed(tmp: stri
   assert(Islands.files(root) ~= nil)
 end
 
---- A clean script passes and a script the new grammar refuses fails by name, with the compiler's complaint: a syntax
+--- A clean script passes and a script the grammar refuses fails by name, with the compiler's complaint: a syntax
 --- error and a type error. A script is checked, not run, however it behaves when run.
 local function test_a_script_is_checked_and_not_run(tmp: string)
   local marker = tmp .. "/ran"
@@ -66,7 +65,7 @@ local function test_a_script_is_checked_and_not_run(tmp: string)
   assert(assert(Fs.status(marker)).exists == false, "a script was run")
 end
 
---- A script the new grammar's checker refuses and the fork's would let by is the point of the check: a write to a
+--- A script the grammar's checker refuses and the fork's would let by is the point of the check: a write to a
 --- view.
 local function test_a_write_to_a_view_is_a_complaint(tmp: string)
   local root = checkout(tmp, {
@@ -173,14 +172,12 @@ local function test_the_command_fails_for_a_refused_script_a_stale_entry_and_a_m
   assert(Fs.write(root .. "/internal/build/zig.tl", "return\n  =\n"))
   assert(Islands.verdict(root) == 1)
   assert(Fs.write(root .. "/internal/build/zig.tl", clean()))
-  assert(Fs.write(root .. "/ci/islands.txt", "internal/build/zig.tl\n"))
-  assert(Islands.verdict(root) == 1)
-  assert(Fs.write(root .. "/ci/islands.txt", "\n"))
   assert(Fs.write(root .. "/ci/bootstrap-files.txt", "internal/build/zig.tl\ninternal/build/paths.tl\ninternal/build/gone.tl\n"))
   assert(Islands.verdict(root) == 1)
   assert(Fs.remove(root .. "/ci/bootstrap-files.txt"))
   assert(Islands.verdict(root) == 1)
-  assert(Fs.remove(root .. "/ci/islands.txt"))
+  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "internal/build/zig.tl\ninternal/build/paths.tl\n"))
+  assert(Fs.remove(root .. "/ci/cosmic-driver.pin"))
   assert(Islands.verdict(root) == 2)
 end
 
