@@ -55,6 +55,7 @@
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Regex = require("cosmic.regex")
+local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
 
 local record JsonSchema
@@ -1289,6 +1290,82 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
   end
   local compiled: Compiled = { build = build }
   return compiled
+end
+
+--- The schema of `node`.
+local function schema_of(node: Shape.Node): {string: Json.Value}
+  local out: mut {string: Json.Value} = {}
+  local kind = node.kind
+  local of = node.of
+  if node.about ~= nil then out["description"] = node.about end
+  if kind == "one_of" then
+    local values: mut {Json.Value} = {}
+    for _, value in ipairs(node.values or {}) do
+      values[#values + 1] = value
+    end
+    out["type"], out["enum"] = "string", Json.array(values)
+  elseif kind == "list" then
+    out["type"] = "array"
+    if of ~= nil then out["items"] = schema_of(of) end
+  elseif kind == "map" then
+    out["type"] = "object"
+    if of ~= nil then out["additionalProperties"] = schema_of(of) end
+  elseif kind == "union" then
+    local arms: mut {Json.Value} = {}
+    for _, arm in ipairs(node.arms or {}) do
+      arms[#arms + 1] = schema_of(arm)
+    end
+    out["oneOf"] = Json.array(arms)
+  elseif kind == "record" then
+    local properties: mut {string: Json.Value} = {}
+    local names: mut {string} = {}
+    for name, field in pairs(node.fields or {}) do
+      properties[name] = schema_of(field)
+      if not field.optional then names[#names + 1] = name end
+    end
+    table.sort(names)
+    local required: mut {Json.Value} = {}
+    for _, name in ipairs(names) do
+      required[#required + 1] = name
+    end
+    out["type"], out["properties"], out["additionalProperties"] = "object", properties, false
+    if #required > 0 then out["required"] = Json.array(required) end
+  elseif kind ~= "any" then
+    out["type"] = kind
+  end
+  return out
+end
+
+--- `schema` with the keywords of `limits` added. `named` where the keys are the names of fields.
+local function limited(schema: {string: Json.Value}, limits: {string: Json.Value}, named: boolean, at: string): {string: Json.Value}
+  local out: mut {string: Json.Value} = {}
+  for key, value in pairs(schema) do
+    out[key] = value
+  end
+  for key, limit in pairs(limits) do
+    local held, more = Json.object_of(schema[key]), Json.object_of(limit)
+    if schema[key] == nil then
+      if named then
+        error("jsonschema: limits: " .. at .. key .. " is no field of the record", 0)
+      end
+      out[key] = limit
+    elseif held ~= nil and more ~= nil then
+      out[key] = limited(held, more, key == "properties" or false, at .. key .. ".")
+    else
+      error("jsonschema: limits: the record decides " .. at .. key, 0)
+    end
+  end
+  return out
+end
+
+--- The schema of what the record `node` describes ([`Shape.Typed`]'s `node`): a field's type, its doc comment as
+--- `description`, a field that is not optional in `required`, and no other key taken. `limits` adds keywords to a
+--- field by its name (`{ text = { minLength = 1 } }`), inside `items` and `properties` too. It raises for a name that
+--- is no field, and for a keyword the record already decides (`type`).
+function JsonSchema.of(node: Shape.Node, limits?: {string: Json.Value}): {string: Json.Value}
+  local schema = schema_of(node)
+  if limits == nil then return schema end
+  return limited(schema, { properties = limits }, false, "")
 end
 
 return JsonSchema

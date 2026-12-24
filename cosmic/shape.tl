@@ -145,6 +145,8 @@ local record Shape
     --- For "union", the field that tells each of `arms`: a value is the one whose field it holds, and one that holds
     --- none or two is refused.
     by?: {string}
+    --- What the doc comment of the field says, for a field of a record the calling module declares.
+    about?: string
   end
 
   --- What a [`Miss`] is about, named as [`cosmic.web`] names the error of a form's field: "required" for a missing value,
@@ -1038,6 +1040,7 @@ local function strict_node(node: Shape.Node): Shape.Node
   return {
     kind = node.kind, optional = node.optional, of = if of ~= nil then strict_node(of) else nil end, fields = fields,
     strict = if node.kind == "record" then true else node.strict end, values = node.values, arms = arms, by = node.by,
+    about = node.about,
   }
 end
 
