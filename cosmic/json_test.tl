@@ -1765,6 +1765,14 @@ local function bench_encode_small(b: Bench.B)
   end
 end
 
+local function bench_to_value_1000_records(b: Bench.B)
+  local value = records()
+  b.reset()
+  for _ = 1, b.n do
+    assert(Json.to_value(value) ~= nil)
+  end
+end
+
 --- An object of 41 members whose member `user` is one of 41 too, as a tweet is: each step of a Json.get
 --- classifies the table it steps into.
 local function tweet(): Json.Value
@@ -1853,6 +1861,17 @@ end
 local function bench_get_shallow(b: Bench.B) getting(b, { "k7" }) end
 local function bench_get_user_name(b: Bench.B) getting(b, { "user", "name" }) end
 local function bench_get_user_tags_3(b: Bench.B) getting(b, { "user", "tags", 3 }) end
+
+--- Each of 1000 records asked for by its place, as a program does that keeps no row.
+local function bench_get_a_name_of_each_record(b: Bench.B)
+  local value = records()
+  b.reset()
+  for _ = 1, b.n do
+    for i = 1, 1000 do
+      if Json.get(value, { i, "name" }) == nil then error("a record has no name") end
+    end
+  end
+end
 
 local function bench_members_41_keys_decoded(b: Bench.B)
   local members_of = assert(Json.to_object(decoded(tweet_record_text())!))

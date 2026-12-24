@@ -28,6 +28,7 @@ local raw <const>: {string: boolean} = {
   ["internal.cosmic.json"] = true,
   ["internal.cosmic.protobuf"] = true,
   ["internal.cosmic.regex"] = true,
+  ["internal.cosmic.tags"] = true,
   ["internal.cosmic.text"] = true,
   ["internal.cosmic.xml"] = true,
 }

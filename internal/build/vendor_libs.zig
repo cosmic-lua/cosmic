@@ -247,6 +247,13 @@ fn simdText(b: *std.Build) std.Build.LazyPath {
     return copies.addCopyFile(b.path("core/simd_text.cpp"), "core/simd_text.cpp");
 }
 
+/// The copy of core/shortest.c to compile, beside its header.
+fn shortest(b: *std.Build) std.Build.LazyPath {
+    const copies = b.addWriteFiles();
+    _ = copies.addCopyFile(b.path("core/shortest.h"), "core/shortest.h");
+    return copies.addCopyFile(b.path("core/shortest.c"), "core/shortest.c");
+}
+
 /// core/checked-libc/, copied: libc's headers for the checked core, with
 /// glibc's nonnull arguments and its fortified copies. What is in them, and
 /// when to add to them, is at the checked core in build.zig's `build`.
@@ -489,7 +496,8 @@ pub fn vendorLibraries(
     // JSON Pointer and Patch. The non-standard extensions stay, for
     // the JSON5 a caller asks for by name; every other read is RFC 8259.
     const yyjson_src = yyjson.path(b, "src");
-    vendorPart(b, &libraries, configuration, target, "yyjson", &.{yyjson_src}).addCSourceFiles(.{
+    const yyjson_mod = vendorPart(b, &libraries, configuration, target, "yyjson", &.{yyjson_src});
+    yyjson_mod.addCSourceFiles(.{
         .root = yyjson_src,
         .files = &.{"yyjson.c"},
         .flags = &.{
@@ -500,6 +508,10 @@ pub fn vendorLibraries(
             "-DYYJSON_DISABLE_UTILS=1",
         },
     });
+    // core/shortest.c gives a float's digits by it, to core/json.c and to
+    // Lua: it is compiled here, so that LTO joins all three. `cosmic check`
+    // holds it to the warnings of the core's own C.
+    yyjson_mod.addCSourceFile(.{ .file = shortest(b), .flags = &.{ "-std=c11", debug_dir } });
 
     // simdutf encodes and decodes base64 for cosmic.codec (core/text.c
     // falls back to its own decoder for what simdutf refuses, which names
@@ -567,7 +579,9 @@ pub fn vendorLibraries(
     // core/bytes.h, which string.find's plain search scans with
     // (patch/lua/34-find-byte-include.txt), and core/simd_text.h, whose
     // simdutf count utf8.len takes (patch/lua/38-utf8-len-simdutf-include.txt),
-    // with core/chars.h, which it includes, each from a copy in the cache,
+    // with core/chars.h, which it includes, and core/shortest.h, whose
+    // digits a float's text is written with
+    // (patch/lua/78-float-text-shortest-include.txt), each from a copy in the cache,
     // as a config header is: the tree's own path would be named in the
     // checked core's debug information.
     const lua_mod = vendorPart(b, &libraries, configuration, target, "lua", &.{
@@ -575,6 +589,7 @@ pub fn vendorLibraries(
         configFile(b, "core/bytes.h"),
         configFile(b, "core/simd_text.h"),
         configFile(b, "core/chars.h"),
+        configFile(b, "core/shortest.h"),
     });
     // A release core without LTO (macOS: zig's Mach-O linker cannot do
     // it) compiles Lua as one file that includes the others, as Lua's

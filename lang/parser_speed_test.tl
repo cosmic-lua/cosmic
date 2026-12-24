@@ -24,10 +24,7 @@ local function count(xs: {integer}, skip: integer?): integer
   return n
 end
 local noun = if count({ 1, 2 }) == 1 then "item" else "items" end
-match fetch(noun) do
-  | string body then print(body)
-  | Failure why then print("failed: " .. why)
-end
+if noun is string then print(noun) elseif noun is Failure then print("failed: " .. noun) end
 ]]
 
 local function test_parsing_costs_a_small_multiple_of_walking_its_tree()
@@ -89,12 +86,6 @@ local function test_four_times_a_record_costs_about_four_times_as_much()
       fields[i] = "f" .. tostring(i) .. ": integer\n"
     end
     return "local record R\n" .. table.concat(fields) .. "end"
-  end)
-end
-
-local function test_four_times_a_match_costs_about_four_times_as_much()
-  four_times("a match", function(n: integer): string
-    return "match f() do\n" .. ("| (A | B) v then g(v)\n"):rep(n * 15) .. "end"
   end)
 end
 

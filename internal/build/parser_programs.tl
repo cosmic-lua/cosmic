@@ -230,7 +230,7 @@ local function gen_declaration(src: Fuzz.Source, depth: integer, out: mut {strin
 end
 
 local function gen_statement(src: Fuzz.Source, depth: integer, loop: boolean, out: mut {string})
-  local k = src:int(1, if depth > 0 then 17 else 4 end)
+  local k = src:int(1, if depth > 0 then 16 else 4 end)
   if k == 1 then
     add(out, "local", name(src))
     if src:int(1, 3) == 1 then
@@ -292,14 +292,7 @@ local function gen_statement(src: Fuzz.Source, depth: integer, loop: boolean, ou
     add(out, "function", "R", ".", "m", "(", "a", ")", "\n")
     Gen.block(src, depth - 1, false, out)
     add(out, "end")
-  elseif k == 13 then
-    add(out, "match", "f", "(", ")", "do", "\n")
-    for _ = 1, src:int(1, 2) do
-      add(out, "|", "(", Fuzz.pick(src, TYPES), "|", "true", ")", "v", "then", "\n")
-      Gen.block(src, depth - 1, loop, out)
-    end
-    add(out, "end")
-  elseif k == 14 and loop then
+  elseif k == 13 and loop then
     add(out, if src:int(1, 2) == 1 then "break" else "continue" end)
   else
     gen_declaration(src, depth, out)

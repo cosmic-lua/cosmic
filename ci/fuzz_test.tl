@@ -95,7 +95,7 @@ local function outputs(): {string}
 end
 
 local function test_failure_matches_the_shell_it_replaced()
-  local prefix = "\nThe shrunk inputs are the run's fuzz-inputs-7 artifact;" ..
+  local prefix = "\nThe inputs are in the run's artifact whose name begins fuzz-inputs-7;" ..
     " once fixed, keep each in testdata/fuzz/<property>/ as its report says." ..
     "\n\n~~~~\n"
   for n, output in ipairs(outputs()) do
@@ -223,16 +223,19 @@ local function test_execute_runs_the_checked_core_on_every_property(tmp: string)
   assert(assert(summary[2]):find("~~~~\ntest: FAIL ./build/a_fuzz_test.tl\n\n", 1, true))
 end
 
-local function test_execute_leaves_the_seconds_a_job_names_alone(tmp: string)
+local function test_execute_takes_the_seconds_and_the_tests_a_job_names(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
   fake_checkout(root, "0")
   assert(Fs.mkdirs(temp))
   local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
-  local status = Fuzz.execute({ root = root, temp = temp, env = { FUZZ_SECONDS = "7" }, log = log_fd,
+  local status = Fuzz.execute({ root = root, temp = temp, selectors = { "core", "lang/a_fuzz_test.tl" },
+    env = { FUZZ_SECONDS = "7" }, log = log_fd,
     summarize = function(_text: string) end })
   assert(Descriptor.close(log_fd))
   assert(status == 0)
-  assert(read(temp .. "/fuzz.out"):find(temp .. "/fuzz 7 3600\n", 1, true), read(temp .. "/fuzz.out"))
+  local out = read(temp .. "/fuzz.out")
+  assert(out:find(temp .. "/fuzz 7 3600\n", 1, true), out)
+  assert(out:find("args: test --fuzz-deep core lang/a_fuzz_test.tl\n", 1, true), out)
 end
 
 local function test_execute_passes_and_says_so_briefly(tmp: string)
@@ -334,5 +337,5 @@ local function test_driver_commands_read_the_environment(tmp: string)
   assert((fuzz.stdout or ""):find("env: 11 2 0 1200 ", 1, true), fuzz.stdout)
   local text = read(summary)
   assert(text:sub(1, #Fuzz.header("11", "2")) == Fuzz.header("11", "2"))
-  assert(text:find("fuzz-inputs-11 artifact", 1, true), text)
+  assert(text:find("fuzz-inputs-11;", 1, true), text)
 end

@@ -39,10 +39,7 @@ local function count(xs: {integer}, skip: integer?): integer
   return n
 end
 local noun = if count({ 1, 2 }) == 1 then "item" else "items" end
-match fetch(noun) do
-  | string body then print(body)
-  | Failure why then print("failed: " .. why)
-end
+if noun is string then print(noun) elseif noun is Failure then print("failed: " .. noun) end
 local t = {
   a = 1,
   b = f(x,
@@ -110,9 +107,6 @@ local FORMS <const>: {string: function(n: integer): string} = {
     end
     return "local record R\n" .. table.concat(fields) .. "end\n"
   end,
-  ["a match"] = function(n: integer): string
-    return "match f() do\n" .. ("| (A | B) v then g(v)\n"):rep(n * 15) .. "end\n"
-  end,
   ["blocks on one line"] = function(n: integer): string
     return ("if a then b() end if c then d() else e() end for i = 1, 2 do f() end\n"):rep(n * 10)
   end,
@@ -155,7 +149,7 @@ local function test_four_times_the_blocks_cost_about_four_times_as_much()
 end
 
 local function test_four_times_the_entries_cost_about_four_times_as_much()
-  scales({ "a table", "a match", "an elseif chain", "a record" })
+  scales({ "a table", "an elseif chain", "a record" })
 end
 
 local function test_four_times_the_operators_arguments_and_comments_cost_about_four_times_as_much()

@@ -14,7 +14,7 @@
 --- declaration, so the value of `local x = x` is the outer `x`. A `local
 --- function`, a record, a class and the other type declarations see their own
 --- name. A parameter is visible in the whole body, the control variables of a
---- `for` in its body, a `match` binding in its arm, and the locals of a
+--- `for` in its body, and the locals of a
 --- `repeat` body in its `until`. Type parameters are visible in the
 --- declaration or function that declares them.
 ---
@@ -64,7 +64,6 @@ local record Scopes
     "function"
     "param"
     "loop"
-    "pattern"
     "typeparam"
     "record"
     "interface"
@@ -526,7 +525,7 @@ end
 -- Declarations ---------------------------------------------------------------
 
 local SPACES <const>: {Scopes.Kind: Scopes.Space} = {
-  ["local"] = "value", ["function"] = "value", param = "value", loop = "value", pattern = "value",
+  ["local"] = "value", ["function"] = "value", param = "value", loop = "value",
   typeparam = "type", record = "both", interface = "type", class = "both", enum = "type", integer_enum = "both",
   alias = "type", import = "both",
 }
@@ -543,7 +542,7 @@ local LUA_51 <const>: {string: string} = {
 
 local KIND_WORDS <const>: {Scopes.Kind: string} = {
   ["local"] = "variable", ["function"] = "function", param = "parameter", loop = "loop variable",
-  pattern = "match binding", typeparam = "type parameter", record = "record", interface = "interface",
+  typeparam = "type parameter", record = "record", interface = "interface",
   class = "class", enum = "enum", integer_enum = "integer enum", alias = "type", import = "imported module",
 }
 
@@ -573,7 +572,7 @@ local function shadowed(token: integer, name: string, kind: Scopes.Kind, prior: 
   local msg = word .. " " .. quoted(name) .. " shadows the " .. KIND_WORDS[prior.kind] .. " " .. quoted(name) .. -- checked: nil_not_allowed*2
     " declared at " .. shown(prior.declared)
   local assignable = kind == "local" and not prior.readonly and prior.depth == #S.frames and
-    (prior.kind == "local" or prior.kind == "param" or prior.kind == "pattern")
+    (prior.kind == "local" or prior.kind == "param")
   local fix: string
   if kind == "typeparam" then
     fix = "rename the type parameter: it hides the " .. KIND_WORDS[prior.kind] .. " " .. quoted(name) .. -- checked: nil_not_allowed
@@ -1329,23 +1328,6 @@ local function stat_if(s: Ast.If)
   end
 end
 
-local function stat_match(s: Ast.Match)
-  exp(s.scrutinee)
-  for _, arm in ipairs(s.arms) do
-    open(arm.body.close)
-    local pat = arm.pat
-    if pat ~= nil then
-      ty(pat.type)
-      local name = pat.name
-      if name ~= nil then
-        declare(name, "pattern", name.first, true, nil, false)
-      end
-    end
-    stats(arm.body.stats)
-    close()
-  end
-end
-
 local function stat_for_num(s: Ast.ForNum)
   exp(s.from)
   exp(s.to)
@@ -1412,8 +1394,6 @@ stat = function(s: Ast.Stat)
     stat_for_num(s)
   elseif (s.kind == "ForIn") then
     stat_for_in(s)
-  elseif (s.kind == "Match") then
-    stat_match(s)
   elseif KINDS[s.kind] ~= nil then
     typedecl(s, false)
   end

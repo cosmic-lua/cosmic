@@ -104,7 +104,7 @@ local current = Places.current
 
 --- The kinds of binding a place may be.
 local PLACE_KINDS <const>: {Scopes.Kind: boolean} = {
-  ["local"] = true, ["function"] = true, param = true, loop = true, pattern = true,
+  ["local"] = true, ["function"] = true, param = true, loop = true,
 }
 Places.PLACE_KINDS = PLACE_KINDS
 
