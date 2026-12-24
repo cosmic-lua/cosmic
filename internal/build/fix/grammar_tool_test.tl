@@ -21,7 +21,7 @@ end
 
 --- A project the checker refuses fails a check and a fix in the checker's words (a code and its fix); fixed,
 --- it passes.
-local function test_a_tree_the_new_checker_refuses_fails_in_its_words(tmp: string)
+local function test_a_tree_the_checker_refuses_fails_in_its_words(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/a.tl", 'local x: integer = "no"\n\nreturn x\n'))
@@ -46,7 +46,7 @@ end
 
 --- An `assert(...)` that passes on a second value is not wrapped in parentheses: the checker refuses it, and the refusal
 --- is the run's failure, in its own words; `cosmic fix` writes nothing.
-local function test_a_spilling_assert_is_refused_by_the_new_checker_and_left_as_written(tmp: string)
+local function test_a_spilling_assert_is_refused_by_the_checker_and_left_as_written(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
   local source = 'local function read(): (string?, string)\n  return "7", ""\nend\n' ..
@@ -166,9 +166,9 @@ local function test_a_declaration_file_is_laid_out_by_a_fix_and_linking_leaves_a
   assert(again.ok and repeated:find("not laid out", 1, true) == nil and repeated:find("would fix", 1, true) == nil, repeated)
 end
 
---- A link of a file in the new grammar is checked against the project and a plain span is linked in place, byte for byte
+--- A link of a file in cosmic's grammar is checked against the project and a plain span is linked in place, byte for byte
 --- with the rest of the file as it was: the new tree's positions are the file's own.
-local function test_the_links_of_a_file_in_the_new_grammar_are_checked_and_written_in_place(tmp: string)
+local function test_the_links_of_a_file_in_the_grammar_are_checked_and_written_in_place(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/other.tl", OTHER))

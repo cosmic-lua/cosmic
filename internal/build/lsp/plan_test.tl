@@ -7,7 +7,7 @@ local syntax_read = require("internal.build.lsp.syntax_read")
 
 Test.policy{}
 
---- A module in the new grammar: a record with a `mut` field and an optional one, a class, a `mut` collection, an optional
+--- A module in cosmic's grammar: a record with a `mut` field and an optional one, a class, a `mut` collection, an optional
 --- parameter, and two requires.
 local NEW <const> = table.concat({
   'local Fs = require("cosmic.fs")',
@@ -60,7 +60,7 @@ local function test_a_module_is_planned()
   assert(required(planned) == "cosmic.fs@1:20 cosmic.json@2:27", required(planned))
 end
 
-local function test_a_text_the_new_checker_does_not_parse_is_refused_with_the_parsers_words()
+local function test_a_text_the_checker_does_not_parse_is_refused_with_the_parsers_words()
   local planned = syntax_read.plan_of("bad.tl", "local x: = 1\nreturn x\n", "bad", "module", false, false)
   assert(planned.plan == nil and planned.halted, "a text that does not parse has a plan")
   assert(#planned.refusals == 1, said(planned))

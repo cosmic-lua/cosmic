@@ -98,7 +98,7 @@ local function command(tmp: string): {string}, string
 end
 
 --- Synthetic candidates keep their selected physical output layout. The resolver is a script the pinned release runs
---- in the new grammar, as it is in the tree.
+--- in cosmic's grammar, as it is in the tree.
 local function build_resolver(root: string)
   assert(Fs.mkdirs(root .. "/internal/build"))
   assert(Fs.write(root .. "/internal/build/paths.tl", "local record Paths\n  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n  print(assert(argv[1]) .. \"/o\")\n  return 0\nend\nreturn Paths\n"))

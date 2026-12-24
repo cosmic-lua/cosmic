@@ -55,7 +55,6 @@ local function test_a_declaration_file_is_a_tool_file_and_no_module_of_the_tree(
       { { text = file } }))
     return assert(rows[1]):integer(1)
   end
-  -- the fork compiles every declaration file of the tree and reads Teal, not the new grammar these are written in
   for _, file in ipairs({ "lang/prelude.d.tl", "lang/stdlib.d.tl" }) do
     assert(count("files", file) == 0, file .. " is an input")
     assert(count("tool", file) == 1, file .. " is no tool file")

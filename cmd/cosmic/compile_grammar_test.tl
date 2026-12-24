@@ -93,7 +93,7 @@ local function test_a_file_compiled_alone_keeps_the_require_of_an_import_it_neve
 end
 
 --- The forms the grammar adds are written as the Lua they mean.
-local function test_the_forms_of_the_new_grammar_run_as_what_they_mean(tmp: string)
+local function test_the_forms_of_the_grammar_run_as_what_they_mean(tmp: string)
   local text = table.concat({
     "local enum Color",
     "  \"red\"",
@@ -126,14 +126,14 @@ local function test_a_syntax_error_is_refused_naming_the_file_and_line_and_write
   assert(not assert(Fs.status(tmp .. "/out/good.lua")).exists and not assert(Fs.status(tmp .. "/out/bad.lua")).exists)
 end
 
---- Teal's `T | nil` is a form the new grammar cuts, and the refusal says what to write.
+--- Teal's `T | nil` is a form the grammar cuts, and the refusal says what to write.
 local function test_a_form_the_grammar_cuts_is_a_syntax_error(tmp: string)
   local ran = run({ file(tmp, "cut.tl", "local x: string | nil = nil\nreturn x\n") })
   assert(ran.code == 4 and ran.out == "", ran.out)
   assert(ran.err:find("cut.tl:1:", 1, true) and ran.err:find("(nil_union)", 1, true), ran.err)
 end
 
---- A text in the fork's forms is a syntax error, and one in the grammar's compiles.
+--- A text in the fork's forms is a syntax error, and one in cosmic's grammar compiles.
 local function test_a_text_in_the_forks_forms_is_a_syntax_error(tmp: string)
   local new_only = file(tmp, "new.tl", "for i = 1, 2 do\n  if i == 1 then continue end\nend\nreturn 1\n")
   local teal_only = file(tmp, "teal.tl", "local x: string | nil = nil\nreturn x\n")

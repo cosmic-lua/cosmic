@@ -1,4 +1,4 @@
---- Programs of the new grammar for the properties of the parser ([`lang.parser`]) and of the code that reads its trees: a
+--- Programs of the grammar for the properties of the parser ([`lang.parser`]) and of the code that reads its trees: a
 --- program drawn from the grammar (the tokens it is written in, or joined by spaces), the same with a few tokens
 --- deleted, repeated, swapped or replaced, any run of tokens of the grammar's vocabulary, and any bytes. Every generator
 --- draws from a [`Fuzz.Source`], so a failing input shrinks.

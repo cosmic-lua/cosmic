@@ -1,9 +1,9 @@
 --- The soundness property of the flow of [`lang.check`], over the programs of [`internal.build.check_draws`] (locals and record
 --- fields of `integer?`, `if`/`elseif`/`else` on nil tests, `and`/`or`, the four loops with `break` and `continue`, function
---- literals, early exits), put in the new grammar by [`lang.check_drawn`] and checked; a program the checker takes is written
+--- literals, early exits), put in cosmic's grammar by [`lang.check_drawn`] and checked; a program the checker takes is written
 --- as Lua and run with every read of a narrowed place checked ([`Programs.execute`]), and must run to its end, or to an
 --- `assert` that failed, with no `fact violated` and no nil operand. A program the checker refuses is not run: most of the
---- draws are refused, for the narrowing of a field the new grammar declares `mut` is not one. `FUZZ_SEED` and `FUZZ_ITERS`
+--- draws are refused, for the narrowing of a field the grammar declares `mut` is not one. `FUZZ_SEED` and `FUZZ_ITERS`
 --- pick the inputs (cosmic/fuzz.tl). A few draws run by default so that the test fits a few seconds; the nightly fuzz
 --- workflow draws from a seed of its own.
 ---
@@ -90,7 +90,7 @@ end
 local function fuzz_a_program_the_flow_takes_does_not_fail_at_a_narrowed_read(): Fuzz.Target
   return Fuzz.target({
     name = "flow sound",
-    -- Half the default: a draw is a program of the generator of the fork's shapes, put in the new grammar, checked and run.
+    -- Half the default: a draw is a program of the generator of the fork's shapes, put in cosmic's grammar, checked and run.
     iters = iterations(32),
     gen = drawn.well_formed,
     check = check_program,
@@ -100,7 +100,7 @@ local function fuzz_a_program_the_flow_takes_does_not_fail_at_a_narrowed_read():
 end
 
 --- The programs whose narrowing must stay refused, and some that must keep running, that the soundness property found once
---- (`testdata/fuzz/checker-sound`), in the new grammar and checked: refused, or run to its end or to a failed `assert`. The
+--- (`testdata/fuzz/checker-sound`), in cosmic's grammar and checked: refused, or run to its end or to a failed `assert`. The
 --- programs are not drawn again.
 local function fuzz_the_corpus_of_programs_found_unsound_is_refused_or_runs_clean(): Fuzz.Target
   return Fuzz.target({
@@ -112,7 +112,7 @@ local function fuzz_the_corpus_of_programs_found_unsound_is_refused_or_runs_clea
   })
 end
 
--- programs of the new grammar --------------------------------------------------------------------------------------
+-- programs of the grammar --------------------------------------------------------------------------------------
 
 --- What a statement being drawn can name: the locals of type `integer?` in scope, and those a guard around the point (or a
 --- test that ended the block) says are not nil, a bias towards the reads the checker must decide, not a claim that they are
@@ -388,7 +388,7 @@ gen_block = function(g: Gen, scope: Scope, n: integer)
   end
 end
 
---- A program of the new grammar over locals of type `integer?`: tests, assignments, loops, closures and exits.
+--- A program of the grammar over locals of type `integer?`: tests, assignments, loops, closures and exits.
 local function gen_locals(src: Fuzz.Source): string
   local g: Gen = { src = src, lines = {}, id = 0, fuel = 40, depth = 0, asked = 0, in_loop = false, fixed = false }
   local scope: Scope = { vars = { "a", "b" }, focus = {}, stale = {} }
@@ -417,7 +417,7 @@ local function gen_locals(src: Fuzz.Source): string
   }, "\n")
 end
 
---- A program of the new grammar over fixed optional fields: records `r` and `s` whose paths `r.a` and `r.leaf.n` are places
+--- A program of the grammar over fixed optional fields: records `r` and `s` whose paths `r.a` and `r.leaf.n` are places
 --- a test narrows, until an assignment of the record replaces what the test was about. The statements are those over locals,
 --- and the paths are drawn as the locals are, tested, read, copied and assigned around.
 local function gen_fixed(src: Fuzz.Source): string

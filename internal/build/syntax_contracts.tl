@@ -13,7 +13,7 @@
 --- fallible functions. A trailing `T...` is the last result with the list marked variadic.
 ---
 --- **A failure as a value.** A function that returns its value alone or a [`cosmic.failure`] record (`(T) | (nil,
---- Failure)`, or `(true) | (false, Failure)` for an effect) is the failure convention of the new grammar. The failure is
+--- Failure)`, or `(true) | (false, Failure)` for an effect) is the failure convention of the grammar. The failure is
 --- read alike beside lists of any other shape (`(T, U) | (nil, Failure)`, `(true) | (false) | (nil, Failure)`) and with
 --- values after its record (`(T) | (nil, Failure, boolean)`). A call of one that stands alone ignores the failure, and
 --- rule 1 refuses it. A value read alone from `(T) | (nil, Failure)` is `T?`, whose nil is the failure: the checker holds

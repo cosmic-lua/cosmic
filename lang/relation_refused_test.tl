@@ -1,8 +1,7 @@
---- The programs the fork accepts and the checker refuses, as relation questions. The comment of each
---- test names the test of internal/build/teal_test.tl that pins the hole, and the test states the types
+--- The programs stock Teal accepts and the checker refuses, as relation questions. A test states the types
 --- of the program (the declarations, the annotations and the types of the values it passes) and
 --- the verdict of [`lang.relation`]. A test holds what is relation: a type that stands where another is
---- wanted. What is flow (a narrowing the fork loses at a join), an expression (`as`, `rawset`, a call
+--- wanted. What is flow (a narrowing lost at a join), an expression (`as`, `rawset`, a call
 --- of a union) or a declaration (interface agreement, an overload set) is another piece's.
 local Programs = require("lang.relation_programs")
 local Test = require("cosmic.test")
@@ -19,8 +18,8 @@ local refused = Programs.refused
 
 -- never -------------------------------------------------------------------------------------------
 
--- `test_a_never_function_is_a_subtype_of_any_function`: `fail: function(string): never` stands for
--- a function of its parameters, and `print`, which may return, does not stand for one that does not.
+-- `fail: function(string): never` stands for a function of its parameters, and `print`, which
+-- may return, does not stand for one that does not.
 local function test_a_never_function_stands_for_a_function_of_its_parameters_and_a_returning_one_does_not_stand_for_it()
   local w = world()
   local s = w.store
@@ -33,8 +32,8 @@ local function test_a_never_function_stands_for_a_function_of_its_parameters_and
   refused(w, func(w, { s.string }, { s.integer }), fail, "may_return", "alternative 1")
 end
 
--- `test_a_record_function_agrees_with_its_field_on_never`: the function that fills a field declared
--- `: never` may not return, and a function that never returns fills a field that may.
+-- The function that fills a field declared `: never` may not return, and a function that never
+-- returns fills a field that may.
 local function test_a_function_that_may_return_does_not_fill_a_never_field()
   local w = world()
   local s = w.store
@@ -44,9 +43,8 @@ local function test_a_function_that_may_return_does_not_fill_a_never_field()
   assert(below(w, die, nothing(w, why)))
 end
 
--- `test_a_poly_function_is_never_only_when_every_overload_is`: an overload set is not a type of
--- the store, so what it holds is a question per overload: each is a function type, and one that may
--- return is not below `function(string): never`.
+-- An overload set is not a type of the store, so what it holds is a question per overload: each
+-- is a function type, and one that may return is not below `function(string): never`.
 local function test_an_overload_that_may_return_is_not_a_never_function()
   local w = world()
   local s = w.store
@@ -55,10 +53,10 @@ local function test_an_overload_that_may_return_is_not_a_never_function()
   refused(w, func(w, { s.string }, { s.string }), never_string, "may_return", "alternative 1")
 end
 
--- `test_never_agrees_when_nested`: a function that never returns is below one that may in a
--- covariant place (a view, a map's value, a union, a return) and in no place a program writes
--- through (a `mut` collection, a generic's argument, a record's field), where the old checker
--- refused both directions because `never` was a flag. A parameter swaps the direction.
+-- A function that never returns is below one that may in a covariant place (a view, a map's
+-- value, a union, a return) and in no place a program writes through (a `mut` collection, a
+-- generic's argument, a record's field), where the old checker refused both directions because
+-- `never` was a flag. A parameter swaps the direction.
 local function test_a_never_function_is_below_a_returning_one_only_where_the_place_is_covariant()
   local w = world()
   local s = w.store
@@ -108,9 +106,9 @@ local function test_a_never_function_is_below_a_returning_one_only_where_the_pla
   refused(w, func(w, {}, { quiet }), func(w, {}, { loud }), "nominal", "alternative 1 > item 1")
 end
 
--- `test_never_agrees_in_a_callback_parameter`: a function that takes a callback that never returns
--- does not stand for one that takes a callback that may, since it would run after the call that
--- returned. The other direction is sound and accepted.
+-- A function that takes a callback that never returns does not stand for one that takes a
+-- callback that may, since it would run after the call that returned. The other direction is
+-- sound and accepted.
 local function test_a_function_over_a_never_callback_is_not_a_function_over_a_returning_one()
   local w = world()
   local s = w.store
@@ -122,9 +120,9 @@ local function test_a_function_over_a_never_callback_is_not_a_function_over_a_re
   assert(below(w, takes_returning, takes_never))
 end
 
--- `test_as_and_is_forge_a_never_function`: `P` and `Q` are records, one whose `die` never returns.
--- A `Q` is no `P` whichever way the cast says, and `print`, which returns, is no `function(): never`.
--- (`v is function(): never` on an `any` and the cast `as` are the expression and flow pieces'.)
+-- `P` and `Q` are records, one whose `die` never returns. A `Q` is no `P` whichever way the cast
+-- says, and `print`, which returns, is no `function(): never`. (`v is function(): never` on an
+-- `any` and the cast `as` are the expression and flow pieces'.)
 local function test_a_record_whose_function_may_return_is_not_one_whose_function_does_not()
   local w = world()
   local s = w.store
@@ -136,11 +134,11 @@ local function test_a_record_whose_function_may_return_is_not_one_whose_function
   refused(w, s.any, quiet, "any_source")
 end
 
--- `test_a_generic_cannot_write_a_returning_function_into_a_never_container`: `put<T>(t: {T}, v: T)`,
--- `table.insert`, a copy that returns its argument, a generic record, a map, and the callback that
--- takes the container's element. Each writes a function that may return into a container of ones
--- that do not, and each needs the container to stand for `mut {function(): string}`, which is
--- invariant, or the record to stand for another, which is nominal.
+-- `put<T>(t: {T}, v: T)`, `table.insert`, a copy that returns its argument, a generic record, a
+-- map, and the callback that takes the container's element. Each writes a function that may
+-- return into a container of ones that do not, and each needs the container to stand for
+-- `mut {function(): string}`, which is invariant, or the record to stand for another, which is
+-- nominal.
 local function test_a_container_of_never_functions_is_not_a_container_of_returning_ones()
   local w = world()
   local s = w.store
@@ -203,11 +201,10 @@ local function test_a_function_that_gives_a_wider_type_is_no_function_giving_a_n
     "alternative 1 > item 2")
 end
 
--- `test_a_field_function_takes_a_narrower_receiver`, `test_only_a_record_receiver_of_a_field_function_is_exempt`
--- and `test_a_narrower_receiver_is_taken_wherever_fields_are_compared`: `Reader` is an interface
--- with `read: function(Reader, integer): string` and `Mine` a record that lists it. The old checker
--- took a function over `Mine` for the interface's field (and for a literal's, an assignment's and
--- an inferred table's); a receiver is an ordinary parameter now, so none of them stands.
+-- `Reader` is an interface with `read: function(Reader, integer): string` and `Mine` a record
+-- that lists it. The old checker took a function over `Mine` for the interface's field (and for
+-- a literal's, an assignment's and an inferred table's); a receiver is an ordinary parameter
+-- now, so none of them stands.
 local function test_a_receiver_is_an_ordinary_parameter()
   local w = world()
   local s = w.store
@@ -232,9 +229,8 @@ local function test_a_receiver_is_an_ordinary_parameter()
     "alternative 1 > item 1")
 end
 
--- `test_a_callback_field_with_a_record_parameter_is_the_known_limit`: `Opts.cb: function(Event)` took a
--- function over a `KeyEvent`, a record that lists `Event`, and `Opts.cb2: function(KeyEvent)` did not take
--- one over a `MouseEvent`, which does not.
+-- `Opts.cb: function(Event)` took a function over a `KeyEvent`, a record that lists `Event`, and
+-- `Opts.cb2: function(KeyEvent)` did not take one over a `MouseEvent`, which does not.
 local function test_a_callback_over_a_record_is_no_callback_over_its_interface()
   local w = world()
   local event, key, mouse = named(w, "Event"), named(w, "KeyEvent"), named(w, "MouseEvent")
@@ -245,10 +241,9 @@ end
 
 -- any ----------------------------------------------------------------------------------------------
 
--- `test_an_any_parameter_takes_any_parameter`: a function over `string` and `integer` stood for
--- `function(any...): any...` (and for what `coroutine.create` takes, and a `__call`), because the
--- old checker took `any` for the unchecked type in every place. A function stands for one over `any`
--- only if it takes `any`.
+-- A function over `string` and `integer` stood for `function(any...): any...` (and for what
+-- `coroutine.create` takes, and a `__call`), because the old checker took `any` for the
+-- unchecked type in every place. A function stands for one over `any` only if it takes `any`.
 local function test_a_function_over_a_type_does_not_stand_for_a_function_over_any()
   local w = world()
   local s = w.store
@@ -266,8 +261,8 @@ local function test_a_function_over_a_type_does_not_stand_for_a_function_over_an
   assert(below(w, nothing(w, { s.any }), nothing(w, { s.string })))
 end
 
--- `test_a_function_index_serves_any`: a function that serves a field returns `any`, and `any` is no
--- `string` (the metatable that held it is gone with the metatables; the function type is the question).
+-- A function that serves a field returns `any`, and `any` is no `string` (the metatable that
+-- held it is gone with the metatables; the function type is the question).
 local function test_a_function_that_answers_any_is_no_function_answering_a_type()
   local w = world()
   local s = w.store
@@ -281,8 +276,8 @@ local function test_a_function_that_answers_any_is_no_function_answering_a_type(
     "alternative 1 > item 1")
 end
 
--- `test_an_untyped_value_is_told_the_check_and_the_cast`: what [`Json.decode`] returns is `any` (with a
--- nil that `any` absorbs), and it is no record, no integer, no array.
+-- What [`Json.decode`] returns is `any` (with a nil that `any` absorbs), and it is no record, no
+-- integer, no array.
 local function test_untrusted_data_is_no_type_a_program_can_name()
   local w = world()
   local s = w.store
@@ -295,8 +290,8 @@ local function test_untrusted_data_is_no_type_a_program_can_name()
   assert(w.judge:accepts(named(w, "Node"), s.any))
 end
 
--- `test_rawset_refuses_a_record`: a record whose fields share a type is no map of that type, so
--- `rawset(r, ...)` and a function over `{string: T}` take no record.
+-- A record whose fields share a type is no map of that type, so `rawset(r, ...)` and a function
+-- over `{string: T}` take no record.
 local function test_a_record_is_no_map_of_its_fields_even_where_they_share_a_type()
   local w = world()
   local s = w.store
@@ -311,11 +306,8 @@ end
 
 -- nil ---------------------------------------------------------------------------------------------
 
--- `test_a_literal_nil_is_refused_for_a_parameter_that_does_not_take_it`,
--- `test_an_argument_that_may_be_nil_is_refused_for_any_parameter`,
--- `test_a_table_argument_that_may_be_nil_is_refused`, `test_a_numeric_for_bound_that_may_be_nil_is_refused`
--- and `test_a_varargs_element_that_may_be_nil_is_refused`: nil, and a type that may be nil, is
--- no `string`, no `integer`, no `{string}`, and no element of a rest parameter `string`.
+-- Nil, and a type that may be nil, is no `string`, no `integer`, no `{string}`, and no element
+-- of a rest parameter `string`.
 local function test_nil_and_a_type_that_may_be_nil_stand_for_no_type_that_admits_none()
   local w = world()
   local s = w.store
@@ -349,8 +341,8 @@ local function test_nil_and_a_type_that_may_be_nil_stand_for_no_type_that_admits
   refused(w, s:array(s.string), s:array(s.any), "any_sink", "element")
 end
 
--- `test_an_optional_field_admits_nil` and `test_an_optional_interface_field`: a field `name?: string`
--- has the type `string?`: nil is below it, a number is not, and a read is not a `string`.
+-- A field `name?: string` has the type `string?`: nil is below it, a number is not, and a read
+-- is not a `string`.
 local function test_an_optional_field_is_a_union_with_nil()
   local w = world()
   local s = w.store
@@ -370,7 +362,7 @@ local function test_an_optional_field_is_a_union_with_nil()
   refused(w, s:named(named_interface), s:named(dog), "nominal")
 end
 
--- `test_a_gsub_replacement_takes_strings`: a replacement over `integer` is no replacement over strings.
+-- A replacement over `integer` is no replacement over strings.
 local function test_a_replacement_over_integers_is_no_replacement_over_strings()
   local w = world()
   local s = w.store

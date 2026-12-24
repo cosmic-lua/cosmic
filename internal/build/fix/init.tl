@@ -350,9 +350,9 @@ local function checked_alone(root: string, own: boolean, path: string): boolean
   return not identity.is_input(relative, false)
 end
 
---- The fixture of forms the new grammar refuses on purpose (a project written in them is refused in the checker's words,
+--- The fixture of forms the grammar refuses on purpose (a project written in them is refused in the checker's words,
 --- [`internal.build.project_grammar_tool_test`]): never a file to read.
-local refused_on_purpose <const>: string = "testdata/projects/fork_only"
+local refused_on_purpose <const>: string = "testdata/projects/removed_forms"
 
 local function skip(entry: string): boolean
   local first = entry:match("^([^/]+)") or entry

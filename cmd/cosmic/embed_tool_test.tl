@@ -1369,10 +1369,10 @@ local function test_a_programs_own_guides_stand_in_for_the_projects(tmp: string)
   assert(eggs == "doc.guides.later=The project's later., doc.guides.start=The project's start.", eggs)
 end
 
---- A project written in the new grammar (`mut`, a class, `T?`) builds, and the program it makes runs.
-local function test_a_project_in_the_new_grammar_becomes_an_executable_with_the_new_checker(tmp: string)
+--- A project written in cosmic's grammar (`mut`, a class, `T?`) builds, and the program it makes runs.
+local function test_a_project_in_the_grammar_becomes_an_executable_with_the_checker(tmp: string)
   local root = tmp .. "/new"
-  assert(Fs.copy_tree("testdata/projects/new_grammar", root))
+  assert(Fs.copy_tree("testdata/projects/current_forms", root))
   local names, trouble = embed.tree(root, true)
   assert(names ~= nil and #names == 1 and names[1] == "tally", trouble)
   local r = assert(Child.run({ support.build_dir(root) .. "/bin/tally", "b", "a", "c" }, {
@@ -1382,9 +1382,9 @@ end
 
 --- A project written in forms only the fork reads is refused in the checker's words, and the words speak of no pin: a
 --- project has none to raise. The fork builds it.
-local function test_a_project_the_new_checker_refuses_is_not_built(tmp: string)
-  local root = tmp .. "/fork_only"
-  assert(Fs.copy_tree("testdata/projects/fork_only", root))
+local function test_a_project_the_checker_refuses_is_not_built(tmp: string)
+  local root = tmp .. "/removed_forms"
+  assert(Fs.copy_tree("testdata/projects/removed_forms", root))
   assert(Fs.mkdirs(root .. "/cmd/x"))
   assert(Fs.write(root .. "/cmd/x/main.tl", "return function(): integer return 0 end\n"))
   local names, trouble = embed.tree(root, true)

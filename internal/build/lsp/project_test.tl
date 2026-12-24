@@ -1,4 +1,4 @@
---- What `cosmic lsp` publishes of a project written in the new grammar ([`internal.build.grammar_mode`]): a module with `mut`,
+--- What `cosmic lsp` publishes of a project written in cosmic's grammar ([`internal.build.grammar_mode`]): a module with `mut`,
 --- `name?: T` and a class checks clean; a type error, a syntax error and a module that requires another are published
 --- where they are, and the dependents of a module are checked again when what it serves changes.
 local Fs = require("cosmic.fs")
@@ -18,7 +18,7 @@ local initialize, messages_of = session_fixture.initialize, session_fixture.mess
 local nth, only, open = session_fixture.nth, session_fixture.only, session_fixture.open
 local project, publications = session_fixture.project, session_fixture.publications
 
---- A module in the new grammar: a record with a `mut` field and an optional one, a class with a method, and a function
+--- A module in cosmic's grammar: a record with a `mut` field and an optional one, a class with a method, and a function
 --- with a `mut` collection and an optional parameter.
 local BOX <const> = table.concat({
   "local record Box",
@@ -53,7 +53,7 @@ local function test_a_module_with_mut_an_optional_field_and_a_class_checks_clean
   assert(counts(ran) == "0", messages_of(nth(ran, 1)))
 end
 
-local function test_a_type_error_is_published_where_the_new_checker_finds_it()
+local function test_a_type_error_is_published_where_the_checker_finds_it()
   local root = project()
   local text = "local record Box\n  mut n: integer\nend\nlocal box: Box = { n = 1 }\nbox.n = \"two\"\nreturn box\n"
   local told = only(nth(served(root, { initialize(root), open(root, "box.tl", text) }), 1))
@@ -85,7 +85,7 @@ local function test_a_document_with_mut_and_a_class_is_formatted_without_an_erro
   assert(body:find('"error"', 1, true) == nil, body)
 end
 
---- A project whose `helper` is in the new grammar and which `main` requires, each on disk.
+--- A project whose `helper` is in cosmic's grammar and which `main` requires, each on disk.
 local function helped(helper: string): string
   local root = project()
   assert(Fs.write(root .. "/helper.tl", helper))
@@ -155,7 +155,7 @@ local function test_a_place_after_a_resolved_shape_call_is_the_documents_own()
   end
 end
 
---- A module in the new grammar (`mut`, `name?: T`) that a dependent reads through its stub.
+--- A module in cosmic's grammar (`mut`, `name?: T`) that a dependent reads through its stub.
 local HELPER <const> = table.concat({
   "local record Box",
   "  mut n: integer",
@@ -174,9 +174,9 @@ local HELPER <const> = table.concat({
 
 local MAIN <const> = 'local helper = require("helper")\nlocal box = helper.make(1)\nlocal n: integer = box.n\nreturn n\n'
 
---- The tree is staged with the session's checker: a module in the new grammar on disk is a module, and is read through the
+--- The tree is staged with the session's checker: a module in cosmic's grammar on disk is a module, and is read through the
 --- stub the stage derived (a stage by the fork's, which cannot read `mut`, finds no module `helper`).
-local function test_a_module_in_the_new_grammar_on_disk_is_staged_and_read()
+local function test_a_module_in_the_grammar_on_disk_is_staged_and_read()
   local root = project()
   assert(Fs.write(root .. "/helper.tl", HELPER))
   assert(Fs.write(root .. "/main.tl", MAIN))
@@ -187,7 +187,7 @@ end
 
 --- An open module that was edited has its stub made here from the new parser (the scratch database's row): the fork's cannot
 --- read the module, and serves it whole.
-local function test_an_open_module_in_the_new_grammar_is_served_as_a_stub_made_here()
+local function test_an_open_module_in_the_grammar_is_served_as_a_stub_made_here()
   local root = project()
   assert(Fs.write(root .. "/helper.tl", HELPER))
   local ran = served(root, { initialize(root), open(root, "helper.tl", HELPER .. "-- edited\n"),

@@ -10,7 +10,7 @@
 --- checkout that is not listed, and the entry point it hands out (what `$(bin/cosmic-bootstrap)` prints) applies the
 --- same check, so a file cannot run on the pinned release unlisted by either; every listed file is checked here. Each is
 --- given to the release to check alone ([`Islands.complaint`]), the check of a script as the bootstrap's `--standalone` reads it: the
---- release reads it in the new grammar and holds it to its checker with the standard library it carries and no ceiling,
+--- release reads it in cosmic's grammar and holds it to its checker with the standard library it carries and no ceiling,
 --- and it type-checks without running the file, so no script needs its `--help` to be safe or its tools (zig) installed.
 --- A file that has a finding says so on standard error as `file:line:column: message` and exits 1. `compile
 --- --errors` is not used: it reads a project from a root, where the check reads the lone file as the bootstrap runs
@@ -156,7 +156,7 @@ local function asked(words: {string}, cwd: string, env: {string:string}, timeout
     stdout = "capture", stderr = "capture", timeout_ns = timeout_ns })
 end
 
---- What is wrong with `path`, a script of the checkout `root`, as the running driver reads it in the new grammar: nil
+--- What is wrong with `path`, a script of the checkout `root`, as the running driver reads it in cosmic's grammar: nil
 --- where its check of the file alone says no `file:line:column:` of a finding or a syntax error and exits 0, else what
 --- it said or why it did not run.
 function Islands.complaint(root: string, path: string, env: {string:string}): string?
@@ -241,9 +241,8 @@ function Islands.project(project: string, env: {string:string}): string?
 end
 
 --- `driver.tl check-islands [ROOT]`: the files ci/bootstrap-files.txt lists under ROOT (default GITHUB_WORKSPACE), the
---- standard library's files a boot starts from ([`Islands.library`]), the
---- staged ci/ of the working directory as a whole, and that ci/islands.txt lists none, since the pinned release would
---- read a file it lists as Teal.
+--- standard library's files a boot starts from ([`Islands.library`]), and
+--- the staged ci/ of the working directory as a whole.
 function Islands.command(argv: {string}): integer
   local root = argv[1] or Env.all()["GITHUB_WORKSPACE"]
   if root == nil or root == "" then
@@ -262,18 +261,6 @@ end
 
 --- What [`Islands.command`] returns for the listed files of the checkout `root`, before the check of `ci/` as a whole.
 function Islands.verdict(root: string): integer
-  local list = root .. "/ci/islands.txt"
-  local text, trouble = Fs.read(list)
-  if text == nil then
-    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. list .. ": " .. tostring(trouble) .. "\n")
-    return 2
-  end
-  local listed = Islands.paths(text)
-  if #listed > 0 then
-    local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. list .. " lists " .. table.concat(listed, ", ") ..
-        ", which the pinned release would read as Teal; the list is empty now\n")
-    return 1
-  end
   local files, why = Islands.files(root)
   if files == nil then
     local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. why .. "\n")

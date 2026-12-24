@@ -1,4 +1,4 @@
---- Tests of [`internal.build.syntax_analyzer`] and [`internal.build.syntax_link_text`]: what each reads of a source, and what the new grammar
+--- Tests of [`internal.build.syntax_analyzer`] and [`internal.build.syntax_link_text`]: what each reads of a source, and what the grammar
 --- changes of the analysis the fork made once, which is what these tests say.
 local Analyzer = require("internal.build.syntax_analyzer")
 local Node = require("internal.build.syntax_node")

@@ -172,7 +172,7 @@ stands on another checkout's pass.
   found. A failure to read, stage or write is status 5. It outranks the
   refusal, which is named all the same.
 
-  The Teal a template compiles to is written in the new grammar
+  The Teal a template compiles to is written in cosmic's grammar
   ([`cosmic.template`]'s `Options`). The examples `cosmic check` compiles
   as shown are compiled as files alone ([`internal.build.example_checks`]).
   `cosmic sandbox --closure` takes a script's requires from its syntax

@@ -1,4 +1,4 @@
---- The code generator ([`lang.codegen`]). Each case is a program in the grammar of the checker and the Lua the generator
+--- The code generator ([`lang.codegen`]). Each case is a program in cosmic's grammar of the checker and the Lua the generator
 --- writes of it, line for line. The cases are the constructs that are respellings and layout, the statements
 --- and expressions of Lua, and the places the generator puts a line break or an indent. A case of a meaning or a new
 --- construct (`class`, a test of a type) is run or refused instead.
@@ -13,7 +13,7 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 local Truthy = require("lang.truthy")
 
---- The generator's result for `text`, which is in the new grammar, told the types it was lowered to and nothing else of
+--- The generator's result for `text`, which is in cosmic's grammar, told the types it was lowered to and nothing else of
 --- the check, whose errors are no matter here. `truthy` is what it takes as neither false nor nil.
 local function generated(text: string, truthy?: function(e: Ast.Exp): boolean): Codegen.Generated
   local parsed = Parser.parse(Lexer.lex(text, "t.tl"), "t.tl", "tl")

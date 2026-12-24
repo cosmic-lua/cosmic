@@ -1,6 +1,6 @@
 --- The declarations the checker types a program against besides the program's own and the bindings of C: the prelude
 --- ([`lang/prelude.d.tl`], the types the language itself has) and the Lua standard library ([`lang/stdlib.d.tl`]), both
---- written in the new grammar. The tool carries them as rows of `decls` ([`CheckerDeclarations.prelude_module`],
+--- written in cosmic's grammar. The tool carries them as rows of `decls` ([`CheckerDeclarations.prelude_module`],
 --- [`CheckerDeclarations.stdlib_module`]), as it does the bindings of C, so that a project outside cosmic's tree has globals
 --- when the tool compiles it ([`internal.build.pipeline`]'s `options`): they are no module, and nothing requires them.
 ---

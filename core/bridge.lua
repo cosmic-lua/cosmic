@@ -12,7 +12,7 @@
 --     change to what the generator writes adds it; the move of ci/cosmic-driver.pin to a release carrying the change
 --     removes it). A seed that `COSMIC_BOOTSTRAP` names instead of the pin is not held to a listed file that does not
 --     differ (the boot of the tree by its own tool); the pinned seed is.
---   * Stage two is loaded the same way, as [`internal.build.seed`]: its `program(root, declared)` is a build of the new checker over
+--   * Stage two is loaded the same way, as [`internal.build.seed`]: its `program(root, declared)` is a build of the checker over
 --     the tree, and the searcher loads `internal.build.*` and the rest up to [`internal.build.boot`] from the Lua it writes, a module at
 --     a time. Type errors are not refused (the tree's checks hold the code to its ceilings); a syntax error and a
 --     construct the generator does not write are.
@@ -634,7 +634,7 @@ end
 -- [`internal/build/seed.txt`], in two stages (see the top of this file). `seed_dir` is the directory of the seed (build.zig's seed
 -- step). Returns the module stage two makes of the entry, which has `compile` and `program` ([`internal.build.seed`]).
 --
--- Only a syntax error or a refusal of the generator stops stage one. The files do not obey the rules the new checker
+-- Only a syntax error or a refusal of the generator stops stage one. The files do not obey the rules the checker
 -- holds a program to when they are compiled without the standard library's declarations, which the seed is not given.
 local function bootstrap(seed_dir, entry, variables)
   local prefix = root .. '/'
@@ -704,7 +704,7 @@ local function bootstrap(seed_dir, entry, variables)
       end
     end
     if #refused > 0 then
-      error('the new checker, compiled from the seed in ' .. seed_dir .. ', refused its own source\n' ..
+      error('the checker, compiled from the seed in ' .. seed_dir .. ', refused its own source\n' ..
         table.concat(refused, '\n'), 0)
     end
     trace('stage two: compiled by stage one')
@@ -723,7 +723,7 @@ local function bootstrap(seed_dir, entry, variables)
   for _, relative in ipairs(list) do
     codes[module_of(relative)] = { file = relative, code = stage_two[relative] }
   end
-  local program = requirer(codes, 'the new checker')(module_of(entry_relative))
+  local program = requirer(codes, 'the checker')(module_of(entry_relative))
   if type(program) ~= 'table' or type(program.program) ~= 'function' then
     error(entry_relative .. ' compiled by itself has no `program`', 0)
   end
