@@ -505,9 +505,9 @@ local function test_a_boot_says_how_long_a_holder_has_held_the_lock(tmp: string)
   end
   -- One dated centuries from now says no time, where the file system holds such a date (APFS holds none past 2262).
   assert(Fs.set_mtime(file, 10413792000))
-  if assert(Fs.stat(file)).mtime ~= 10413792000 then return end
+  local dated = assert(Fs.stat(file)).mtime == 10413792000
   for _, said in ipairs({ Zig.holder(output), rebuild_lock.holder(root) }) do
-    assert(said:sub(-#" is running its tests") == " is running its tests", said)
+    assert(not dated or said:sub(-#" is running its tests") == " is running its tests", said)
   end
 end
 
