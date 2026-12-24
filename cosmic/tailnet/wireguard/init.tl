@@ -687,6 +687,15 @@ local class Device
     return peer.cookie
   end
 
+  --- Internal: sets the next try of a handshake with `peer` for after the
+  --- last message sent, this side's answer. Where two initiations crossed,
+  --- both sides are here: one waits two seconds more, so that the next do not
+  --- cross on a path that takes less than that to and fro.
+  function retry_after_answer(self, peer: Peer)
+    local more = if self.public < peer.public then 2 * SECOND else 0 end
+    self:arm(peer, "retransmit_handshake", peer.last_sent_handshake! + REKEY_TIMEOUT + self:jitter() + more)
+  end
+
   --- Internal: sends a handshake initiation to `peer`, at most one each
   --- REKEY_TIMEOUT. A hybrid one sets the retry bit where `retry`, or,
   --- as wireguard-go does, where a handshake went out in the last
@@ -697,13 +706,10 @@ local class Device
     local now = self.clock()
     local last = peer.last_sent_handshake
     if last ~= nil and now - last < REKEY_TIMEOUT then
-      -- The last was this side's answer, where two initiations crossed or the word that would have
-      -- confirmed the answer was lost. With no try set for later, as in wireguard-go, what waits to
-      -- go would wait for the next packet given to send. One side waits a second more, so that the
-      -- two do not cross again on a slow path.
+      -- The last may be this side's answer, never confirmed. With no try set for later, as in
+      -- wireguard-go, what waits to go would wait for the next packet given to send.
       if retry or (#peer.staged > 0 and peer.timers["retransmit_handshake"] == nil) then
-        local more = if self.public < peer.public then SECOND else 0 end
-        self:arm(peer, "retransmit_handshake", last + REKEY_TIMEOUT + self:jitter() + more)
+        self:retry_after_answer(peer)
       end
       return
     end
@@ -759,6 +765,8 @@ local class Device
     self:traversal(peer)
     self:any_sent(peer)
     self:emit(peer, sealed)
+    -- An initiation of this side is under way too, whose answer it now drops.
+    if peer.timers["retransmit_handshake"] ~= nil then self:retry_after_answer(peer) end
   end
 
   --- Internal: makes a session of `peer`'s finished handshake and

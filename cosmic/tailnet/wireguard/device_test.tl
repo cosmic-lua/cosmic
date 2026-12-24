@@ -51,7 +51,7 @@ end
 --- Two devices, A at 100.64.0.1 and B at 100.64.0.2, each the other's
 --- peer; `a_config` and `b_config` add to each peer's configuration.
 local function wire(a_config?: Wireguard.PeerConfig, b_config?: Wireguard.PeerConfig,
-                    b_under_load?: integer): Wire
+                    b_under_load?: integer, first_seed?: integer): Wire
   local sent: mut {Flight} = {}
   local flight: mut {Flight} = {}
   local at_a: mut {Delivered} = {}
@@ -76,7 +76,7 @@ local function wire(a_config?: Wireguard.PeerConfig, b_config?: Wireguard.PeerCo
     })
   end
   local w: Wire = {
-    a = make(a_key, true, 1), b = make(b_key, false, 2, b_under_load), a_key = a_key, b_key = b_key,
+    a = make(a_key, true, first_seed or 1), b = make(b_key, false, (first_seed or 1) + 1, b_under_load), a_key = a_key, b_key = b_key,
     clock = clock, flight = flight, at_a = at_a, at_b = at_b, drop = nil, sent = sent,
   }
   local ac = a_config or {}
@@ -151,16 +151,18 @@ local function advance_slowly(w: Wire, by: integer, latency: integer)
 end
 
 --- Initiations that cross on a slow path: each side answers the other's and
---- drops the answer to its own, and its next try comes due under
---- REKEY_TIMEOUT after that answer. The two try again, not at one time, with
---- no more packets given.
+--- drops the answer to its own. The next two do not cross, whenever within
+--- the way's time the second side began, with no more packets given.
 local function test_two_initiations_that_cross_are_tried_again()
-  for _, latency_ms in ipairs({ 20, 100, 200, 300, 450 }) do
-    for _ = 1, 10 do
-      local w = wire()
-      assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and w.b:send(Packet.ip(B4, A4, UDP, "pong")))
-      advance_slowly(w, 13 * SECOND, latency_ms * 1000000)
-      assert(#w.at_a == 1 and #w.at_b == 1, ("at %d ms"):format(latency_ms))
+  for _, latency_ms in ipairs({ 20, 50, 100, 150, 200, 300, 450 }) do
+    local latency = latency_ms * 1000000
+    for seed = 1, 20 do
+      local w = wire(nil, nil, nil, 10 * seed)
+      assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")))
+      w.clock[1] = w.clock[1]! + (latency * (seed % 5)) // 5
+      assert(w.b:send(Packet.ip(B4, A4, UDP, "pong")))
+      advance_slowly(w, 9 * SECOND, latency)
+      assert(#w.at_a == 1 and #w.at_b == 1, ("at %d ms, seed %d"):format(latency_ms, seed))
     end
   end
 end
@@ -175,7 +177,7 @@ local function test_a_packet_waits_out_an_answer_never_confirmed()
   assert(kind_count(w, Noise.RESPONSE, true) == 1)
   w.drop = nil
   assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and #w.flight == 0)
-  advance(w, 7 * SECOND)
+  advance(w, 8 * SECOND)
   assert(#w.at_b == 1)
 end
 
