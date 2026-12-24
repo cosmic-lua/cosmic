@@ -646,7 +646,7 @@ local function test_an_abort_resets_the_peer()
     if failure ~= nil and failure.kind ~= "timeout" then why = failure end
     return why ~= nil
   end))
-  assert(assert(why).message == "connection reset by peer", tostring(why))
+  assert(assert(why).message == "connection reset by peer" and why!.errno == sys.ECONNRESET, tostring(why))
   local _, failed = server:write("more")
   assert(failed ~= nil and failed.message == "connection reset by peer")
   assert(count(w.a) == 0 and count(w.b) == 0)
@@ -664,7 +664,7 @@ local function test_closing_with_unread_data_resets()
     if failure ~= nil and failure.kind ~= "timeout" then why = failure end
     return why ~= nil
   end))
-  assert(assert(why).message == "connection reset by peer", tostring(why))
+  assert(assert(why).message == "connection reset by peer" and why!.errno == sys.ECONNRESET, tostring(why))
 end
 
 local function test_a_lost_syn_is_sent_again()
@@ -1077,6 +1077,9 @@ local function test_a_closed_connection_stops_probing_a_window_held_shut()
   assert(a_tcb.state == "FIN-WAIT-1")
   assert(pump(w, function(): boolean return count(w.a) == 0 end, 20000), "the probes give up")
   assert(a_tcb.failure == "connection timed out", a_tcb.failure)
+  -- No "timeout", which a caller reads again after.
+  local lost = a_tcb:failed()
+  assert(lost.kind == "system" and lost.errno == sys.ETIMEDOUT, lost.kind)
   assert(w.clock[1]! - began < 3600 * 1000000000, "within the hour")
 end
 

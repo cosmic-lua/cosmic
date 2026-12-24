@@ -397,7 +397,7 @@ local class SocketConn is Duplex
   --- or a cancel in a task of [`Poll.run`]) takes nothing, and a later
   --- read may still succeed; a cancelled task's read fails so even where
   --- bytes are there to take. Nil and any other Failure is every read's after, with the errno of the
-  --- system call that failed (ECONNRESET), in the clear and over TLS. A failed read leaves
+  --- system call that failed ([`sys.ECONNRESET`]), in the clear and over TLS. A failed read leaves
   --- writing be. A `max_bytes` below 1 raises.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
