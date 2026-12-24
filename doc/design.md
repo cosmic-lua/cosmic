@@ -389,6 +389,12 @@ exists.
   types: the reader passes over a document type that names a file, and
   refuses one that holds declarations. so no text can expand, and no
   limit on expansion is needed.
+- the tokens of HTML (its tags, text and comments) are found by the
+  core's own Wuffs ([`core/tags.wuffs`]), on both halves: a page comes
+  from anywhere, and it is read a byte at a time by rules with some 80
+  states and 2,125 named characters. every text has tokens, so nothing
+  is refused. what the tokens make, a tree, is Teal's to build, and
+  Teal says how the text after a tag is read.
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -2188,6 +2194,7 @@ with the status `proposed`.
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
+[`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl

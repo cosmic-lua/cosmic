@@ -49,6 +49,7 @@
 #include "sqlite.h"
 #include "startup.h"
 #include "surface.h"
+#include "tags.h"
 #include "vector.h"
 #include "xml.h"
 
@@ -277,6 +278,7 @@ static const struct raw_value {
   {"internal.cosmic.socket", cosmic_open_socket, 1},
   {"internal.cosmic.json", cosmic_open_json, 1},
   {"internal.cosmic.xml", cosmic_open_xml, 1},
+  {"internal.cosmic.tags", cosmic_open_tags, 1},
   {"internal.cosmic.protobuf", cosmic_open_protobuf, 1},
   {"internal.cosmic.sign", cosmic_open_sign, 1},
   {"internal.cosmic.tls", cosmic_open_tls, 1},

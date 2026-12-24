@@ -128,6 +128,7 @@ const core_sources = [_][]const u8{
     "sqlite.c",
     "store.c",
     "strnlen.c",
+    "tags.c",
     "surface.c",
     "sandbox_root.c",
     "sandbox_rules.c",

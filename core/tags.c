@@ -57,6 +57,14 @@ static void push_part (lua_State *L, wuffs_tags__scanner *scanner, const char *t
   luaL_pushresult(&out);
 }
 
+/* As push_part, with "" where the token has no such part. */
+static void push_text (lua_State *L, wuffs_tags__scanner *scanner, const char *token, uint32_t part, uint32_t how) {
+  push_part(L, scanner, token, part, how);
+  if (!lua_isnil(L, -1)) return;
+  lua_pop(L, 1);
+  lua_pushliteral(L, "");
+}
+
 /* `next(text, at, mode, tag)`: the token of `text` at `at` (from 1), read
  * as `mode` says: its kind, where the text goes on after it, and what it
  * holds, as internal/cosmic/tags.d.tl says. nil where there are no more. */
@@ -84,36 +92,40 @@ static int tags_next (lua_State *L) {
   switch (kind) {
     case WUFFS_TAGS__TEXT:
     case WUFFS_TAGS__SECTION:
-      lua_pushliteral(L, "text");
-      lua_pushinteger(L, (lua_Integer)before + 1);
-      push_part(L, &scanner, token, WUFFS_TAGS__NAME, kind == WUFFS_TAGS__SECTION ? 0 : text_how[mode]);
-      return 3;
+    lua_pushliteral(L, "text");
+    lua_pushinteger(L, (lua_Integer)before + 1);
+    push_text(L, &scanner, token, WUFFS_TAGS__NAME, kind == WUFFS_TAGS__SECTION ? 0 : text_how[mode]);
+    return 3;
     case WUFFS_TAGS__COMMENT:
-      lua_pushliteral(L, "comment");
-      lua_pushinteger(L, (lua_Integer)before + 1);
-      push_part(L, &scanner, token, WUFFS_TAGS__NAME, WUFFS_TAGS__NO_NUL);
-      return 3;
+    lua_pushliteral(L, "comment");
+    lua_pushinteger(L, (lua_Integer)before + 1);
+    push_text(L, &scanner, token, WUFFS_TAGS__NAME, WUFFS_TAGS__NO_NUL);
+    return 3;
     case WUFFS_TAGS__DOCTYPE:
-      lua_pushliteral(L, "doctype");
-      lua_pushinteger(L, (lua_Integer)before + 1);
-      push_part(L, &scanner, token, WUFFS_TAGS__NAME, name_how);
-      push_part(L, &scanner, token, WUFFS_TAGS__PUBLIC, WUFFS_TAGS__NO_NUL);
-      push_part(L, &scanner, token, WUFFS_TAGS__SYSTEM, WUFFS_TAGS__NO_NUL);
-      lua_pushboolean(L, wuffs_tags__scanner__quirks(&scanner) != 0);
-      return 6;
+    lua_pushliteral(L, "doctype");
+    lua_pushinteger(L, (lua_Integer)before + 1);
+    push_part(L, &scanner, token, WUFFS_TAGS__NAME, name_how);
+    lua_pushboolean(L, wuffs_tags__scanner__quirks(&scanner) != 0);
+    lua_pushnil(L);
+    push_part(L, &scanner, token, WUFFS_TAGS__PUBLIC, WUFFS_TAGS__NO_NUL);
+    push_part(L, &scanner, token, WUFFS_TAGS__SYSTEM, WUFFS_TAGS__NO_NUL);
+    return 7;
     case WUFFS_TAGS__INSTRUCTION:
-      lua_pushliteral(L, "instruction");
-      lua_pushinteger(L, (lua_Integer)before + 1);
-      push_part(L, &scanner, token, WUFFS_TAGS__NAME, 0);
-      push_part(L, &scanner, token, WUFFS_TAGS__VALUE, WUFFS_TAGS__NO_NUL);
-      return 4;
+    lua_pushliteral(L, "instruction");
+    lua_pushinteger(L, (lua_Integer)before + 1);
+    push_text(L, &scanner, token, WUFFS_TAGS__NAME, 0);
+    lua_pushnil(L);
+    lua_pushnil(L);
+    push_text(L, &scanner, token, WUFFS_TAGS__VALUE, WUFFS_TAGS__NO_NUL);
+    return 6;
     default: break;
   }
   int is_start = kind == WUFFS_TAGS__START;
   if (is_start) lua_pushliteral(L, "start");
   else lua_pushliteral(L, "end");
-  lua_pushnil(L); /* where the text goes on, which its attributes say */
+  lua_pushnil(L); /* where the text goes on, known after the attributes */
   push_part(L, &scanner, token, WUFFS_TAGS__NAME, name_how);
+  lua_pushnil(L); /* whether the tag closes itself, known then too */
   if (is_start) lua_newtable(L);
   for (;;) {
     token = text + before;
@@ -123,18 +135,14 @@ static int tags_next (lua_State *L) {
     if (!is_start) continue; /* an end tag's are nothing */
     push_part(L, &scanner, token, WUFFS_TAGS__NAME, name_how);
     lua_pushvalue(L, -1);
-    if (lua_rawget(L, 8) != LUA_TNIL) {
+    if (lua_rawget(L, 9) != LUA_TNIL) {
       lua_pop(L, 2); /* of a name twice, the first stands */
       continue;
     }
     lua_pop(L, 1);
-    push_part(L, &scanner, token, WUFFS_TAGS__VALUE,
+    push_text(L, &scanner, token, WUFFS_TAGS__VALUE,
               WUFFS_TAGS__REFERENCES | WUFFS_TAGS__ATTRIBUTES | WUFFS_TAGS__NO_NUL);
-    if (lua_isnil(L, -1)) {
-      lua_pop(L, 1);
-      lua_pushliteral(L, "");
-    }
-    lua_rawset(L, 8);
+    lua_rawset(L, 9);
   }
   if (kind == WUFFS_TAGS__NOTHING) {
     lua_pushnil(L); /* the text ends in the tag, which is no token then */
@@ -142,8 +150,9 @@ static int tags_next (lua_State *L) {
   }
   lua_pushinteger(L, (lua_Integer)before + 1);
   lua_replace(L, 6);
-  if (!is_start) return 3;
+  if (!is_start) return 4; /* its last value nil */
   lua_pushboolean(L, kind == WUFFS_TAGS__CLOSE_SELF);
+  lua_replace(L, 8);
   return 5;
 }
 

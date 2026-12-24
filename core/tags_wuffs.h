@@ -1,3 +1,8 @@
+/* The C of core/tags.wuffs, which core/tags.c includes: do not edit it;
+ * [`bin/wuffs-parsers`] writes it again.
+ * wuffs-c 0.4.0-alpha.13
+ * sha256 005d2255844436201f1826e1265210a2e087905ffa748422f19b60bda19521d0 */
+
 #pragma clang system_header
 
 #define WUFFS_IMPLEMENTATION
@@ -84,97 +89,97 @@ typedef struct wuffs_tags__scanner__struct wuffs_tags__scanner;
 extern "C" {
 #endif
 
-// ---------------- Public Initializer Prototypes
+  // ---------------- Public Initializer Prototypes
 
-// For any given "wuffs_foo__bar* self", "wuffs_foo__bar__initialize(self,
-// etc)" should be called before any other "wuffs_foo__bar__xxx(self, etc)".
-//
-// Pass sizeof(*self) and WUFFS_VERSION for sizeof_star_self and wuffs_version.
-// Pass 0 (or some combination of WUFFS_INITIALIZE__XXX) for options.
+  // For any given "wuffs_foo__bar* self", "wuffs_foo__bar__initialize(self,
+  // etc)" should be called before any other "wuffs_foo__bar__xxx(self, etc)".
+  //
+  // Pass sizeof(*self) and WUFFS_VERSION for sizeof_star_self and wuffs_version.
+  // Pass 0 (or some combination of WUFFS_INITIALIZE__XXX) for options.
 
-wuffs_base__status WUFFS_BASE__WARN_UNUSED_RESULT
-wuffs_tags__scanner__initialize(
-    wuffs_tags__scanner* self,
-    size_t sizeof_star_self,
-    uint64_t wuffs_version,
-    uint32_t options);
+  wuffs_base__status WUFFS_BASE__WARN_UNUSED_RESULT
+  wuffs_tags__scanner__initialize(
+      wuffs_tags__scanner* self,
+      size_t sizeof_star_self,
+      uint64_t wuffs_version,
+      uint32_t options);
 
-size_t
-sizeof__wuffs_tags__scanner(void);
+  size_t
+  sizeof__wuffs_tags__scanner(void);
 
-// ---------------- Allocs
+  // ---------------- Allocs
 
-// These functions allocate and initialize Wuffs structs. They return NULL if
-// memory allocation fails. If they return non-NULL, there is no need to call
-// wuffs_foo__bar__initialize, but the caller is responsible for eventually
-// calling free on the returned pointer. That pointer is effectively a C++
-// std::unique_ptr<T, wuffs_unique_ptr_deleter>.
+  // These functions allocate and initialize Wuffs structs. They return NULL if
+  // memory allocation fails. If they return non-NULL, there is no need to call
+  // wuffs_foo__bar__initialize, but the caller is responsible for eventually
+  // calling free on the returned pointer. That pointer is effectively a C++
+  // std::unique_ptr<T, wuffs_unique_ptr_deleter>.
 
-wuffs_tags__scanner*
-wuffs_tags__scanner__alloc(void);
+  wuffs_tags__scanner*
+  wuffs_tags__scanner__alloc(void);
 
-// ---------------- Upcasts
+  // ---------------- Upcasts
 
-// ---------------- Public Function Prototypes
+  // ---------------- Public Function Prototypes
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__taken(
-    const wuffs_tags__scanner* self);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint64_t
+  wuffs_tags__scanner__taken(
+      const wuffs_tags__scanner* self);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__start(
-    const wuffs_tags__scanner* self,
-    uint32_t a_part);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint64_t
+  wuffs_tags__scanner__start(
+      const wuffs_tags__scanner* self,
+      uint32_t a_part);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__length(
-    const wuffs_tags__scanner* self,
-    uint32_t a_part);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint64_t
+  wuffs_tags__scanner__length(
+      const wuffs_tags__scanner* self,
+      uint32_t a_part);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint32_t
-wuffs_tags__scanner__parts(
-    const wuffs_tags__scanner* self);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint32_t
+  wuffs_tags__scanner__parts(
+      const wuffs_tags__scanner* self);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint32_t
-wuffs_tags__scanner__quirks(
-    const wuffs_tags__scanner* self);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint32_t
+  wuffs_tags__scanner__quirks(
+      const wuffs_tags__scanner* self);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__consumed(
-    const wuffs_tags__scanner* self);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint64_t
+  wuffs_tags__scanner__consumed(
+      const wuffs_tags__scanner* self);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__written(
-    const wuffs_tags__scanner* self);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint64_t
+  wuffs_tags__scanner__written(
+      const wuffs_tags__scanner* self);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint32_t
-wuffs_tags__scanner__next(
-    wuffs_tags__scanner* self,
-    wuffs_base__slice_u8 a_src,
-    uint32_t a_mode,
-    wuffs_base__slice_u8 a_tag);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint32_t
+  wuffs_tags__scanner__next(
+      wuffs_tags__scanner* self,
+      wuffs_base__slice_u8 a_src,
+      uint32_t a_mode,
+      wuffs_base__slice_u8 a_tag);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC uint32_t
-wuffs_tags__scanner__attribute(
-    wuffs_tags__scanner* self,
-    wuffs_base__slice_u8 a_src);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC uint32_t
+  wuffs_tags__scanner__attribute(
+      wuffs_tags__scanner* self,
+      wuffs_base__slice_u8 a_src);
 
-WUFFS_BASE__GENERATED_C_CODE
-WUFFS_BASE__MAYBE_STATIC wuffs_base__empty_struct
-wuffs_tags__scanner__decode(
-    wuffs_tags__scanner* self,
-    wuffs_base__slice_u8 a_dst,
-    wuffs_base__slice_u8 a_src,
-    uint32_t a_how);
+  WUFFS_BASE__GENERATED_C_CODE
+  WUFFS_BASE__MAYBE_STATIC wuffs_base__empty_struct
+  wuffs_tags__scanner__decode(
+      wuffs_tags__scanner* self,
+      wuffs_base__slice_u8 a_dst,
+      wuffs_base__slice_u8 a_src,
+      uint32_t a_how);
 
 #ifdef __cplusplus
 }  // extern "C"
@@ -2683,7 +2688,7 @@ WUFFS_TAGS__SYSTEM_WORD[6] WUFFS_BASE__POTENTIALLY_UNUSED = {
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__keep(
+wuffs_tags__scanner__keep (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint32_t a_part,
@@ -2692,50 +2697,50 @@ wuffs_tags__scanner__keep(
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__take(
+wuffs_tags__scanner__take (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_n);
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__clear(
+wuffs_tags__scanner__clear (
     wuffs_tags__scanner* self);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__space(
+wuffs_tags__scanner__space (
     const wuffs_tags__scanner* self,
     uint8_t a_c);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint8_t
-wuffs_tags__scanner__lower(
+wuffs_tags__scanner__lower (
     const wuffs_tags__scanner* self,
     uint8_t a_c);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__letter(
+wuffs_tags__scanner__letter (
     const wuffs_tags__scanner* self,
     uint8_t a_c);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__alphanumeric(
+wuffs_tags__scanner__alphanumeric (
     const wuffs_tags__scanner* self,
     uint8_t a_c);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint64_t
-wuffs_tags__scanner__spaces(
+wuffs_tags__scanner__spaces (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__matches(
+wuffs_tags__scanner__matches (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from,
@@ -2743,7 +2748,7 @@ wuffs_tags__scanner__matches(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__names(
+wuffs_tags__scanner__names (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from,
@@ -2751,13 +2756,13 @@ wuffs_tags__scanner__names(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint64_t
-wuffs_tags__scanner__text(
+wuffs_tags__scanner__text (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__closes(
+wuffs_tags__scanner__closes (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from,
@@ -2765,7 +2770,7 @@ wuffs_tags__scanner__closes(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint64_t
-wuffs_tags__scanner__raw(
+wuffs_tags__scanner__raw (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     bool a_script,
@@ -2773,20 +2778,20 @@ wuffs_tags__scanner__raw(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__instruction(
+wuffs_tags__scanner__instruction (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__section(
+wuffs_tags__scanner__section (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__tag(
+wuffs_tags__scanner__tag (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from,
@@ -2794,25 +2799,25 @@ wuffs_tags__scanner__tag(
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__comment(
+wuffs_tags__scanner__comment (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src);
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__doctype(
+wuffs_tags__scanner__doctype (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__find(
+wuffs_tags__scanner__find (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_s);
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__reference(
+wuffs_tags__scanner__reference (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     bool a_attribute);
@@ -2822,7 +2827,7 @@ wuffs_tags__scanner__reference(
 // ---------------- Initializer Implementations
 
 wuffs_base__status WUFFS_BASE__WARN_UNUSED_RESULT
-wuffs_tags__scanner__initialize(
+wuffs_tags__scanner__initialize (
     wuffs_tags__scanner* self,
     size_t sizeof_star_self,
     uint64_t wuffs_version,
@@ -2865,7 +2870,7 @@ wuffs_tags__scanner__initialize(
 }
 
 wuffs_tags__scanner*
-wuffs_tags__scanner__alloc(void) {
+wuffs_tags__scanner__alloc (void) {
   wuffs_tags__scanner* x =
       (wuffs_tags__scanner*)(calloc(1, sizeof(wuffs_tags__scanner)));
   if (!x) {
@@ -2880,7 +2885,7 @@ wuffs_tags__scanner__alloc(void) {
 }
 
 size_t
-sizeof__wuffs_tags__scanner(void) {
+sizeof__wuffs_tags__scanner (void) {
   return sizeof(wuffs_tags__scanner);
 }
 
@@ -2890,7 +2895,7 @@ sizeof__wuffs_tags__scanner(void) {
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__taken(
+wuffs_tags__scanner__taken (
     const wuffs_tags__scanner* self) {
   if (!self) {
     return 0;
@@ -2907,7 +2912,7 @@ wuffs_tags__scanner__taken(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__start(
+wuffs_tags__scanner__start (
     const wuffs_tags__scanner* self,
     uint32_t a_part) {
   if (!self) {
@@ -2925,7 +2930,7 @@ wuffs_tags__scanner__start(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__length(
+wuffs_tags__scanner__length (
     const wuffs_tags__scanner* self,
     uint32_t a_part) {
   if (!self) {
@@ -2943,7 +2948,7 @@ wuffs_tags__scanner__length(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint32_t
-wuffs_tags__scanner__parts(
+wuffs_tags__scanner__parts (
     const wuffs_tags__scanner* self) {
   if (!self) {
     return 0;
@@ -2960,7 +2965,7 @@ wuffs_tags__scanner__parts(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint32_t
-wuffs_tags__scanner__quirks(
+wuffs_tags__scanner__quirks (
     const wuffs_tags__scanner* self) {
   if (!self) {
     return 0;
@@ -2977,7 +2982,7 @@ wuffs_tags__scanner__quirks(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__consumed(
+wuffs_tags__scanner__consumed (
     const wuffs_tags__scanner* self) {
   if (!self) {
     return 0;
@@ -2994,7 +2999,7 @@ wuffs_tags__scanner__consumed(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint64_t
-wuffs_tags__scanner__written(
+wuffs_tags__scanner__written (
     const wuffs_tags__scanner* self) {
   if (!self) {
     return 0;
@@ -3011,7 +3016,7 @@ wuffs_tags__scanner__written(
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__keep(
+wuffs_tags__scanner__keep (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint32_t a_part,
@@ -3038,7 +3043,7 @@ wuffs_tags__scanner__keep(
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__take(
+wuffs_tags__scanner__take (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_n) {
@@ -3053,7 +3058,7 @@ wuffs_tags__scanner__take(
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__clear(
+wuffs_tags__scanner__clear (
     wuffs_tags__scanner* self) {
   uint32_t v_i = 0;
 
@@ -3072,7 +3077,7 @@ wuffs_tags__scanner__clear(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__space(
+wuffs_tags__scanner__space (
     const wuffs_tags__scanner* self,
     uint8_t a_c) {
   if ((a_c == 32u) ||
@@ -3089,7 +3094,7 @@ wuffs_tags__scanner__space(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint8_t
-wuffs_tags__scanner__lower(
+wuffs_tags__scanner__lower (
     const wuffs_tags__scanner* self,
     uint8_t a_c) {
   if ((a_c >= 65u) && (a_c <= 90u)) {
@@ -3102,7 +3107,7 @@ wuffs_tags__scanner__lower(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__letter(
+wuffs_tags__scanner__letter (
     const wuffs_tags__scanner* self,
     uint8_t a_c) {
   if ((((uint8_t)(a_c | 32u)) >= 97u) && (((uint8_t)(a_c | 32u)) <= 122u)) {
@@ -3115,7 +3120,7 @@ wuffs_tags__scanner__letter(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__alphanumeric(
+wuffs_tags__scanner__alphanumeric (
     const wuffs_tags__scanner* self,
     uint8_t a_c) {
   if (((((uint8_t)(a_c | 32u)) >= 97u) && (((uint8_t)(a_c | 32u)) <= 122u)) || ((a_c >= 48u) && (a_c <= 57u))) {
@@ -3128,7 +3133,7 @@ wuffs_tags__scanner__alphanumeric(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint64_t
-wuffs_tags__scanner__spaces(
+wuffs_tags__scanner__spaces (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from) {
@@ -3148,7 +3153,7 @@ wuffs_tags__scanner__spaces(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__matches(
+wuffs_tags__scanner__matches (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from,
@@ -3174,7 +3179,7 @@ wuffs_tags__scanner__matches(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__names(
+wuffs_tags__scanner__names (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from,
@@ -3198,7 +3203,7 @@ wuffs_tags__scanner__names(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint32_t
-wuffs_tags__scanner__next(
+wuffs_tags__scanner__next (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint32_t a_mode,
@@ -3311,7 +3316,7 @@ wuffs_tags__scanner__next(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint64_t
-wuffs_tags__scanner__text(
+wuffs_tags__scanner__text (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src) {
   uint64_t v_at = 0;
@@ -3342,7 +3347,7 @@ wuffs_tags__scanner__text(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__closes(
+wuffs_tags__scanner__closes (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from,
@@ -3366,7 +3371,7 @@ wuffs_tags__scanner__closes(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint64_t
-wuffs_tags__scanner__raw(
+wuffs_tags__scanner__raw (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     bool a_script,
@@ -3421,7 +3426,7 @@ wuffs_tags__scanner__raw(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__instruction(
+wuffs_tags__scanner__instruction (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src) {
   uint64_t v_at = 0;
@@ -3486,7 +3491,7 @@ wuffs_tags__scanner__instruction(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__section(
+wuffs_tags__scanner__section (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from) {
@@ -3521,7 +3526,7 @@ wuffs_tags__scanner__section(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__tag(
+wuffs_tags__scanner__tag (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     uint64_t a_from,
@@ -3548,7 +3553,7 @@ wuffs_tags__scanner__tag(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC uint32_t
-wuffs_tags__scanner__attribute(
+wuffs_tags__scanner__attribute (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src) {
   if (!self) {
@@ -3661,7 +3666,7 @@ wuffs_tags__scanner__attribute(
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__comment(
+wuffs_tags__scanner__comment (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src) {
   uint64_t v_at = 0;
@@ -3708,7 +3713,7 @@ wuffs_tags__scanner__comment(
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__empty_struct
-wuffs_tags__scanner__doctype(
+wuffs_tags__scanner__doctype (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src) {
   uint64_t v_at = 0;
@@ -3800,7 +3805,7 @@ wuffs_tags__scanner__doctype(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__find(
+wuffs_tags__scanner__find (
     const wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_s) {
   uint32_t v_low = 0;
@@ -3860,7 +3865,7 @@ wuffs_tags__scanner__find(
 
 WUFFS_BASE__GENERATED_C_CODE
 static uint32_t
-wuffs_tags__scanner__reference(
+wuffs_tags__scanner__reference (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_src,
     bool a_attribute) {
@@ -3962,7 +3967,7 @@ wuffs_tags__scanner__reference(
 
 WUFFS_BASE__GENERATED_C_CODE
 WUFFS_BASE__MAYBE_STATIC wuffs_base__empty_struct
-wuffs_tags__scanner__decode(
+wuffs_tags__scanner__decode (
     wuffs_tags__scanner* self,
     wuffs_base__slice_u8 a_dst,
     wuffs_base__slice_u8 a_src,
