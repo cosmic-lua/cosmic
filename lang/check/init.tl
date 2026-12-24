@@ -2466,6 +2466,47 @@ local function numeric_bound(ctx: Ctx, e: Ast.Exp, what: string): integer
   return Operands.arithmetic_operand(ctx, e, t, "for " .. what)
 end
 
+--- Reports the loop `s` where what is written shows that it cannot count: a step of 0, at which Lua raises, a literal start
+--- past a literal limit, and a length counted to 1 with no step of -1 (`for i = #xs, 1 do`), which runs its body for a
+--- list of one item alone.
+local function loop_counts(ctx: Ctx, s: Ast.ForNum)
+  local function number_of(e: Ast.Exp?): number?
+    if e == nil then return nil end
+    local at = peel(e)
+    if at.kind == "Unary" and at.op == "-" then
+      local by = number_of(at.operand)
+      return if by ~= nil then -by else nil end
+    end
+    return if at.kind == "Integer" or at.kind == "Float" then at.value else nil end
+  end
+  local function counts_length(e: Ast.Exp): boolean
+    local at = peel(e)
+    return at.kind == "Unary" and at.op == "#"
+  end
+  local step_node = s.step
+  local step = if step_node == nil then 1 else number_of(step_node) end
+  if step == nil then return end
+  if step_node ~= nil and step == 0 then
+    report(ctx, "loop_never_counts", step_node, "the step of this `for` is 0, and Lua raises \"'for' step is zero\"",
+      "write the step the loop counts by, or leave it out to count by 1", {})
+    return
+  end
+  local from, to = number_of(s.from), number_of(s.to)
+  local up = step > 0
+  local start, limit = text_of(ctx, s.from), text_of(ctx, s.to)
+  local never = from ~= nil and to ~= nil and (if up then from > to else from < to end)
+  local down = up and counts_length(s.from) and to ~= nil and to <= 1
+  local rising = not up and from ~= nil and from >= 1 and counts_length(s.to)
+  if not (never or down or rising) then return end
+  local name = s.var.name
+  local back = "to count down write `for " .. name .. " = " .. start .. ", " .. limit .. ", -1 do`"
+  local forth = "to count up write `for " .. name .. " = " .. start .. ", " .. limit .. " do`"
+  report(ctx, "loop_never_counts", s.from, "this `for` counts " .. (if up then "up" else "down" end) .. " from " ..
+      quoted(start) .. " to " .. quoted(limit) .. ", so its body " .. (if never then "never runs" else
+        "runs only where " .. quoted(if down then start else limit end) .. " is at most 1" end),
+    (if up then back else forth end) .. (if never then "" else ", or test the length with an `if`" end), {})
+end
+
 local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   local from = numeric_bound(ctx, s.from, "start")
   local _ = numeric_bound(ctx, s.to, "limit")
@@ -2474,6 +2515,7 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   if step_node ~= nil then
     step = numeric_bound(ctx, step_node, "step")
   end
+  loop_counts(ctx, s)
   ctx.vars[s.var.id] = (from == 1 and step == 1) and ctx.store.integer or ctx.store.number -- checked: and_ternary
   if Writes.counts_up(s) then
     ctx.positive[s.var.id] = true
