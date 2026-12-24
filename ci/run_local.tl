@@ -12,10 +12,13 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
+--- The descriptor of standard error.
+local STDERR <const> = 2
+
 --- `path` opened for reading: its descriptor, or nil and why.
--- TODO: open through Fs.open_read once ci/cosmic-driver.pin names a
--- release whose Fs.open_read returns an Fs.File: this file runs on the
--- pinned library, whose Fs.open_read returns an integer.
+-- TODO: open through Fs.open_read, and write to Fs.stderr, once
+-- ci/cosmic-driver.pin names a release whose Fs.File has write:
+-- this file runs on the pinned library.
 local function open_read(path: string): integer?, string
   local fd, why = sys.open(path, sys.O_RDONLY)
   if fd == nil then return nil, path .. ": " .. why end
@@ -51,7 +54,7 @@ local current: Local.Calls = {
   end,
   env_all = Env.all,
   fs_put = function(fd: integer, data: string): boolean, string
-    local wrote, why = Fs.put(fd, data)
+    local wrote, why = Stream.to_fd(fd):write(data)
     if not wrote then return false, tostring(why) end
     return true, ""
   end,
@@ -103,7 +106,7 @@ local class Runtime
 
   function __close(self)
     if self.fd >= 0 then
-      local _, _ = Fs.close(self.fd)
+      local _, _ = sys.close(self.fd)
       self.fd = -1
     end
     if self.path ~= "" then
@@ -118,13 +121,13 @@ end
 local class Opened
   mut fd: integer
 
-  --- Closes the descriptor now, as [`Fs.close`] does; a second close does nothing.
+  --- Closes the descriptor now, as [`sys.close`] does; a second close does nothing.
   function close(self): boolean, string
     local fd = self.fd
     if fd < 0 then return true, "" end
     self.fd = -1
-    local closed, close_why = Fs.close(fd)
-    if not closed then return false, tostring(close_why) end
+    local closed, close_why = sys.close(fd)
+    if not closed then return false, close_why end
     return true, ""
   end
 
@@ -241,7 +244,7 @@ local function fill(into: mut {string:string}, from: {string:string})
 end
 
 local function say(text: string)
-  assert(current.fs_put(Fs.stderr, "run-local: " .. text .. "\n"))
+  assert(current.fs_put(STDERR, "run-local: " .. text .. "\n"))
 end
 
 local function successful(result: Child.Result, program: string)
@@ -868,7 +871,7 @@ local function execute(argv: {string}, program: string): integer
           -- A complaint names the trouble; a failing test says FAIL.
           if line:match("^FAIL") ~= nil or line:find(" FAIL", 1, true) ~= nil or line:match("^cosmic: ") ~= nil or
               line:find("timed out", 1, true) ~= nil or line:find("error", 1, true) ~= nil then
-            local _, _ = current.fs_put(Fs.stderr, line .. "\n")
+            local _, _ = current.fs_put(STDERR, line .. "\n")
             lines = lines + 1
             if lines >= 20 then break end
           end

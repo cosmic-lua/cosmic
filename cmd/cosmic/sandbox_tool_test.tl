@@ -134,7 +134,8 @@ local function test_a_log_is_added_to_and_never_emptied(tmp: string)
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 for number = 1, 20 do
-  assert(Fs.put(if number % 2 == 0 then Fs.stderr else Fs.stdout end, tostring(number) .. "\n"))
+  local out = if number % 2 == 0 then Fs.stderr else Fs.stdout end
+  assert(out:write(tostring(number) .. "\n"))
 end
 for fd = 1, 2 do
   local emptied, _ = sys.ftruncate(fd, 0)
@@ -260,7 +261,7 @@ if out ~= nil then
 end
 local into, _ = sys.open("/proc/self/fd/0", sys.O_WRONLY | sys.O_NONBLOCK)
 if into ~= nil then local _, _ = sys.write(into, "INJECTED\n") end
-assert(Fs.put(Fs.stdout, "mine\n"))
+assert(Fs.stdout:write("mine\n"))
 ]], input.reader, output.writer)
   local _, _ = sys.close(output.writer)
   local _, _ = sys.close(input.writer)
@@ -343,7 +344,7 @@ local function test_a_reader_that_has_gone_ends_the_program(tmp: string)
   local ran = piped(tmp, [[
 local Fs = require("cosmic.fs")
 while true do
-  local wrote, _ = Fs.put(Fs.stdout, string.rep("y", 4096))
+  local wrote, _ = Fs.stdout:write(string.rep("y", 4096))
   if not wrote then require("cosmic.proc").exit(7) end
 end
 ]], "null", output.writer)

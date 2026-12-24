@@ -35,8 +35,8 @@
 --- a change with no base all the same (run the job again); a run of main
 --- itself holds none, writes nothing and succeeds.
 local ChangedPaths = require("ci.changed_paths")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
 local StepEnv = require("ci.step_env")
 
 local record CeilingsBase
@@ -196,7 +196,7 @@ function CeilingsBase.ceilings_base(env: {string:string}, step: StepEnv.Step, gi
   local tries: integer?
   if seconds ~= nil then tries, why = whole(env, "TRIES", 6) end
   if seconds == nil or tries == nil then
-    local _, _ = Fs.put(Fs.stderr, "ceilings-base: " .. why .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "ceilings-base: " .. why .. "\n")
     return 2
   end
   local event, ref, sha = env["EVENT"] or "", env["REF"] or "", env["SHA"] or ""

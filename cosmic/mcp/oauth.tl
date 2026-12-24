@@ -605,8 +605,7 @@ local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: strin
     { name = "resource", value = resource },
   }
   if #scopes > 0 then query[#query + 1] = { name = "scope", value = table.concat(scopes, " ") } end
-  local sep = if server.authorization_endpoint:find("?", 1, true) ~= nil then "&" else "?" end
-  local shown, owhy = opts.open(server.authorization_endpoint .. sep .. Url.encode_query(query))
+  local shown, owhy = opts.open(Url.with_query(server.authorization_endpoint, Url.encode_query(query)))
   if not shown then
     local _, _ = listener:close()
     return nil, owhy

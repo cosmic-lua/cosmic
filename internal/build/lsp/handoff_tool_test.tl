@@ -161,10 +161,10 @@ local function test_a_listener_outdated_by_its_checkout_starts_again_where_it_li
   assert(Fs.mkdirs(tmp .. "/project"))
   local root = session_fixture.made_project(tmp .. "/project")
   local err = tmp .. "/err"
-  local fd = assert(Fs.open_write(err)):release()
-  local started = Test.cosmic({ "-e", LISTENING }, { cwd = root, stdout = fd, stderr = fd, timeout_ns = Clock.seconds(110) })
+  local opened = assert(Fs.open_write(err))
+  local started = Test.cosmic({ "-e", LISTENING }, { cwd = root, stdout = opened.fd, stderr = opened.fd, timeout_ns = Clock.seconds(110) })
   local handle <close> = assert(Child.start(started.argv, started.options))
-  assert(Fs.close(fd))
+  assert(opened:close())
   -- macOS keeps the port for 30 s after each of the two stops.
   local deadline = Clock.monotonic_ns() + Clock.seconds(100)
   --- Waits until the listener has said it listens `times` times, always at one port, which it returns.

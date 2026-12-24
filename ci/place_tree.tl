@@ -67,6 +67,7 @@
 --- The driver runs from the tree it moves: the rename leaves its open
 --- files and working directory where they were, and nothing it writes
 --- (ci/o's databases and lock) is keyed by the tree's path.
+local Descriptor = require("ci.descriptor")
 local Flags = require("cosmic.flags")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -202,8 +203,8 @@ function PlaceTree.command(got: Flags.Parsed): integer
   local given = got.set
   local live: PlaceTree.Host = {
     env = Env.all(),
-    print = function(line: string) local _, _ = Fs.put(Fs.stdout, line .. "\n") end,
-    warn = function(line: string) local _, _ = Fs.put(Fs.stderr, line .. "\n") end,
+    print = function(line: string) local _, _ = Descriptor.put(Descriptor.stdout, line .. "\n") end,
+    warn = function(line: string) local _, _ = Descriptor.put(Descriptor.stderr, line .. "\n") end,
   }
   if #got.words > 0 or (given["--name"] == true and given["--restore"] == true) then
     live.warn(USAGE)

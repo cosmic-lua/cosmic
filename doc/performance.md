@@ -3,8 +3,8 @@
 `bin/cosmic test --bench --against <commit or checkout> [selector...]`
 times the same `bench_*` functions on two builds of cosmic, in rounds that
 alternate, and gives each bench a paired ratio, its 95% band and a
-verdict. [`doc/testing.md`](testing.md#benches) says how it works and what
-it keeps. Run it with no other build, test run or bench on the host.
+verdict. [`doc/testing.md`](testing.md#benches) says how it works.
+Run it with no other build, test run or bench on the host.
 
 The benches of the tool itself, each a run of cosmic as a child:
 

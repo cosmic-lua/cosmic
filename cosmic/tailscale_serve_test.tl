@@ -166,7 +166,7 @@ local Json = require("cosmic.json")
 local Tailscale = require("cosmic.tailscale")
 return function(argv: {string}): integer
   local ts = assert(Tailscale.connect({ socket = argv[1] or "" }))
-  local function say(line: string) local _, _ = Fs.put(Fs.stdout, line .. "\n") end
+  local function say(line: string) local _, _ = Fs.stdout:write(line .. "\n") end
   local _ = Json.null
   local _ = Clock.ms
 ]] .. body .. [[

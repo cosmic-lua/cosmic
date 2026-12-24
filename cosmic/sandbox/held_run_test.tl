@@ -39,9 +39,9 @@ local function script(relayed: boolean): string
     'local _ = Child\nlocal _ = HeldRun\n' ..
     'local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { calls = "nest" } } }\n' ..
     'local argv = { (assert(Proc.executable())), "-e", ' ..
-    '"print(\\"out\\") local _, _ = Fs.put(Fs.stderr, \\"err\\\\n\\") Proc.exit(4)" }\n' ..
+    '"print(\\"out\\") local _, _ = Fs.stderr:write(\\"err\\\\n\\") Proc.exit(4)" }\n' ..
     'local result, why = ' .. runs .. '\n' ..
-    'if result == nil then local _, _ = Fs.put(Fs.stderr, tostring(why) .. "\\n") Proc.exit(9) end\n' ..
+    'if result == nil then local _, _ = Fs.stderr:write(tostring(why) .. "\\n") Proc.exit(9) end\n' ..
     'Proc.exit(result.code or 1)\n'
 end
 

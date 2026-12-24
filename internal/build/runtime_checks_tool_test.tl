@@ -77,7 +77,7 @@ end
 local function invoke(root: string, tmp: string, words: {string}, extra?: {string:string}):
     Child.Result, string
   local output = tmp .. "/out." .. tostring(Clock.monotonic_ns())
-  local fd = assert(Fs.open_write(output)):release()
+  local file = assert(Fs.open_write(output))
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.TMPDIR = tmp -- checked: map_field
@@ -85,11 +85,11 @@ local function invoke(root: string, tmp: string, words: {string}, extra?: {strin
     env[name] = value
   end
   local started = Test.cosmic(words, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
+    cwd = root, env = env, stdout = file.fd, stderr = file.fd,
     process_group = true, timeout_ns = Clock.seconds(120),
   })
   local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
+  assert(file:close())
   return assert(result, trouble), (assert(Fs.read(output)))
 end
 
