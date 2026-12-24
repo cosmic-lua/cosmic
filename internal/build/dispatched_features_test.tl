@@ -33,7 +33,6 @@ Test.policy{
     { path = "patch/", letters = "r" },
     { path = "vendor/aws-lc/", letters = "r" },
     { path = "vendor/cares/", letters = "r" },
-    { path = "vendor/expat/", letters = "r" },
     { path = "vendor/lua/", letters = "r" },
     { path = "vendor/mimalloc/", letters = "r" },
     { path = "vendor/miniz/", letters = "r" },
@@ -48,7 +47,7 @@ Test.policy{
 }
 
 --- The vendored libraries vendor_libs.zig compiles C from, each walked whole.
-local LIBRARIES <const> = { "aws-lc", "cares", "expat", "lua", "mimalloc", "miniz",
+local LIBRARIES <const> = { "aws-lc", "cares", "lua", "mimalloc", "miniz",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal

@@ -61,6 +61,7 @@ local record Provider
   mut discovered_issuer: string
   --- The scheme of the token endpoint its discovery document names.
   mut token_scheme: string
+  mut authorize_fragment: string
   --- Whether it says it names itself in a response (RFC 9207).
   mut iss_supported: boolean
   --- Whether its discovery document, and its keys, cannot be reached.
@@ -91,7 +92,7 @@ local function provider_new(): Provider
   local signer = signer_of("k1")
   return {
     signer = signer, published = { signer }, claims = {}, nonce = "", challenge = "", form = {},
-    fetched = {}, token_status = 200, discovered_issuer = ISSUER, token_scheme = "https", iss_supported = false,
+    fetched = {}, token_status = 200, discovered_issuer = ISSUER, token_scheme = "https", authorize_fragment = "", iss_supported = false,
     discovery_down = false, keys_down = false, now = 1700000000, lines = {},
   }
 end
@@ -120,7 +121,7 @@ local function fetch_of(p: Provider): Web.OidcFetch
       if p.discovery_down then return nil, Failure.timeout("timed out") end
       return json_body({
         issuer = p.discovered_issuer,
-        authorization_endpoint = ISSUER .. "/authorize",
+        authorization_endpoint = ISSUER .. "/authorize" .. p.authorize_fragment,
         token_endpoint = (ISSUER .. "/token"):gsub("^https", p.token_scheme),
         authorization_response_iss_parameter_supported = p.iss_supported,
         jwks_uri = ISSUER .. "/jwks",
@@ -441,6 +442,17 @@ local function test_discovery_of_another_issuer_is_a_503()
   assert(#p.lines == 1 and p.lines[1]:find("another issuer", 1, true) ~= nil)
 end
 
+--- A query added to a URL with a fragment would be part of the fragment, so a
+--- provider with such an endpoint is refused at discovery.
+local function test_discovery_of_an_endpoint_with_a_fragment_is_a_503()
+  local p = provider_new()
+  p.authorize_fragment = "#top"
+  local client = browser(app_of(p))
+  local res = client:get("/auth/login")
+  assert(res.status == 503, res.status)
+  assert(#p.lines == 1 and p.lines[1]:find("authorization_endpoint has a fragment", 1, true) ~= nil, p.lines[1])
+end
+
 local function test_next_is_a_local_path()
   local p = provider_new()
   local client = browser(app_of(p))
@@ -556,6 +568,15 @@ local function test_a_given_provider_is_checked()
   end
   local why = made("end_session_endpoint")
   assert(why:find("end_session_endpoint must be an https", 1, true) ~= nil, why)
+  for _, endpoint in ipairs({ "authorization_endpoint#", "token_endpoint#x" }) do
+    local function at(name: string): string
+      return "https://id.example.com/" .. (if endpoint:find(name, 1, true) == 1 then endpoint else name end)
+    end
+    local ok, said = pcall(Web.oidc, { issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, provider = {
+      issuer = ISSUER, authorization_endpoint = at("authorization_endpoint"), token_endpoint = at("token_endpoint"),
+      jwks_uri = at("jwks_uri") } })
+    assert(not ok and tostring(said):find("must not have a fragment", 1, true) ~= nil, tostring(said))
+  end
 end
 
 local function test_max_age()

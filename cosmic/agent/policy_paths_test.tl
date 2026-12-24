@@ -390,6 +390,51 @@ local function test_a_path_entry_or_cert_through_a_link_out_of_the_tree_is_left_
   end
 end
 
+--- The agent's own process writes the working directory's repository alone: not one that a nested checkout's .git
+--- names, wherever that is.
+local function test_the_session_writes_the_working_directorys_repository_alone()
+  local dir, away = assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch()))
+  local function repository(at: string)
+    assert(Fs.mkdirs(at .. "/objects"))
+    assert(Fs.mkdirs(at .. "/refs"))
+    assert(Fs.write(at .. "/HEAD", "ref: refs/heads/main\n"))
+  end
+  for _, at in ipairs({ dir .. "/.git", away .. "/linked", away .. "/named", away .. "/module" }) do
+    repository(at)
+  end
+  assert(Fs.mkdirs(dir .. "/a"))
+  assert(Fs.mkdirs(dir .. "/b"))
+  assert(Fs.symlink(away .. "/linked", dir .. "/a/.git"))
+  assert(Fs.write(dir .. "/b/.git", "gitdir: " .. away .. "/named\n"))
+  local function session(work: string): Sandbox.Policy
+    local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
+    local made = assert(Policy.session(tools, { work = work, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+    return made
+  end
+  local held = session(dir)
+  assert(allows(held, dir .. "/.git/HEAD", "rwc"))
+  for _, name in ipairs({ "linked", "named" }) do
+    assert(allows(held, away .. "/" .. name .. "/HEAD", "r"), name)
+    assert(not allows(held, away .. "/" .. name .. "/HEAD", "w") and
+        not allows(held, away .. "/" .. name .. "/hooks/pre-commit", "c"), name)
+  end
+  -- What the session reads by a link out of the working directory is not reached; one beside it is, and one within.
+  assert(Fs.write(dir .. "/note", "x"))
+  assert(Fs.symlink("note", dir .. "/within"))
+  assert(Fs.symlink(away .. "/linked/HEAD", dir .. "/out"))
+  local config: Policy.Config = { mode = "write", network = false, grants = {} }
+  local out, why = Policy.reach(dir, config, "out")
+  assert(out == nil and why.errno == 0 and why.message:find("leads out of", 1, true) ~= nil, tostring(why))
+  assert(Policy.reach(dir, config, "within") == dir .. "/note")
+  assert(Policy.reach(dir, config, away .. "/linked/HEAD") == away .. "/linked/HEAD")
+  local none, none_why = Policy.reach(dir, config, "absent")
+  assert(none == nil and none_why.errno == sys.ENOENT, tostring(none_why))
+  -- A submodule's own directory, whose .git names where its repository is.
+  local module = assert(Fs.absolute(scratch()))
+  assert(Fs.write(module .. "/.git", "gitdir: " .. away .. "/module\n"))
+  assert(allows(session(module), away .. "/module/HEAD", "rwc"))
+end
+
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
 local function test_a_grant_over_what_is_kept_out_is_refused()
   local dir, kept = scratch(), scratch()

@@ -175,7 +175,7 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
   local started = Clock.monotonic_ns()
   local recorded = WebSinkFixture.recording()
   app.spec.sink = recorded.sink -- checked: field_fixed
-  local ok, why = Web.serve(app, {
+  local ok, why = Web.serve(app, { server = {
     listeners = { Net.tcp("127.0.0.1", 0) },
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local addresses_1 = assert(addresses[1], "expected addresses[1]")
@@ -187,7 +187,7 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
       server:stop()
     end,
     on_stop = function(_server: Net.Server) events[#events + 1] = "caller stop" end,
-  })
+  } })
   assert(ok, why)
   assert(Clock.monotonic_ns() - started < Clock.seconds(5), "the stream ended at once, not at the grace")
   assert(table.concat(events, ", ") == "lifespan start, app stop 1, app stop 2, app stop 3, caller stop, " ..
@@ -200,8 +200,9 @@ local function test_a_lifespan_that_fails_stops_serve_before_it_listens()
   local app = Web.app{ routes = {}, lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
     return nil, Failure.new("no database")
   end }
-  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) },
-    on_ready = function(_addresses: {Net.Address}, _server: Net.Server) listened = true end })
+  local ok, why = Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 0) }, on_ready = function(_addresses: {Net.Address}, _server: Net.Server)
+    listened = true
+  end } })
   assert(not ok and tostring(why) == "no database" and not listened)
 end
 
@@ -209,18 +210,19 @@ local function test_serve_warns_when_debug_meets_a_listener_beyond_the_loopback(
   local recorded = WebSinkFixture.recording()
   local app = Web.app{ routes = {}, debug = true, sink = recorded.sink }
   -- Not an address of this host: the bind fails, after the warning.
-  local ok, _ = Web.serve(app, { listeners = { Net.tcp("10.255.255.1", 0) } })
+  local ok, _ = Web.serve(app, { server = { listeners = { Net.tcp("10.255.255.1", 0) } } })
   assert(not ok)
   assert(#recorded.lines >= 1 and recorded.lines[1]:find("debug is on", 1, true) ~= nil, table.concat(recorded.lines, "|"))
   -- A socket file is how a proxy reaches an app: beyond the loopback too.
   local socket_recorded = WebSinkFixture.recording()
   local socket_app = Web.app{ routes = {}, debug = true, sink = socket_recorded.sink }
-  local _, _ = Web.serve(socket_app, { listeners = { Net.unix("/nonexistent-dir/app.sock") } })
+  local _, _ = Web.serve(socket_app, { server = { listeners = { Net.unix("/nonexistent-dir/app.sock") } } })
   assert(#socket_recorded.lines >= 1 and socket_recorded.lines[1]:find("debug is on", 1, true) ~= nil, table.concat(socket_recorded.lines, "|"))
   local quiet_recorded = WebSinkFixture.recording()
   local local_app = Web.app{ routes = {}, debug = true, sink = quiet_recorded.sink }
-  assert(Web.serve(local_app, { listeners = { Net.tcp("127.0.0.1", 0) },
-    on_ready = function(_addresses: {Net.Address}, server: Net.Server) server:stop() end }))
+  assert(Web.serve(local_app, { server = { listeners = { Net.tcp("127.0.0.1", 0) }, on_ready = function(_addresses: {Net.Address}, server: Net.Server)
+    server:stop()
+  end } }))
   assert(#quiet_recorded.lines == 0)
 end
 
@@ -244,13 +246,35 @@ local function test_serve_gives_the_server_a_grace_of_ten_seconds_unless_told_ot
   end)
   local ran, err = pcall(function()
     local app = Web.app{ routes = {} }
-    assert(Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) } }))
-    assert(Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, grace_ns = Clock.ms(250) }))
+    assert(Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 0) } } }))
+    assert(Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 0) }, grace_ns = Clock.ms(250) } }))
   end)
   serving_with(real)
   assert(ran, tostring(err))
   assert(graces[1] == Clock.seconds(10), "the default grace: " .. tostring(graces[1]))
   assert(graces[2] == Clock.ms(250), "an explicit grace is forwarded")
+end
+
+local function test_serve_gives_the_server_what_its_server_option_holds()
+  local specs: mut {Server.ServeSpec} = {}
+  local real = Server.serve
+  serving_with(function(spec: Server.ServeSpec): (true) | (nil, Failure)
+    specs[#specs + 1] = spec
+    return true
+  end)
+  local function on_listen(_addresses: {Net.Address}, _server: Net.Server) end
+  local ran, err = pcall(function()
+    assert(Web.serve(Web.app{ routes = {} }, { server = {
+      listeners = { Net.tcp("127.0.0.1", 0) }, listen = { backlog = 7 }, limits = { connections = 3 },
+      timeout_ns = 1, idle_ns = 2, head_ns = 3, body_ns = 4, grace_ns = 5, compress = true, on_listen = on_listen,
+    } }))
+  end)
+  serving_with(real)
+  assert(ran, tostring(err))
+  local spec = assert(specs[1], "Server.serve was not called")
+  assert(assert(spec.listen).backlog == 7 and assert(spec.limits).connections == 3)
+  assert(spec.timeout_ns == 1 and spec.idle_ns == 2 and spec.head_ns == 3 and spec.body_ns == 4 and spec.grace_ns == 5)
+  assert(spec.compress == true and spec.on_listen == on_listen)
 end
 
 local function test_a_handler_that_ignores_stopping_is_cut_off_at_the_grace()
@@ -264,7 +288,7 @@ local function test_a_handler_that_ignores_stopping_is_cut_off_at_the_grace()
     }, "text/plain")
   end) } }
   local started = Clock.monotonic_ns()
-  local ok, why = Web.serve(app, {
+  local ok, why = Web.serve(app, { server = {
     listeners = { Net.tcp("127.0.0.1", 0) },
     grace_ns = Clock.ms(200),
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
@@ -274,7 +298,7 @@ local function test_a_handler_that_ignores_stopping_is_cut_off_at_the_grace()
       Test.chunk(conn)
       server:stop()
     end,
-  })
+  } })
   assert(ok, why)
   assert(Clock.monotonic_ns() - started < Clock.seconds(5), "the grace ended the stream, not its own end")
 end
@@ -630,8 +654,9 @@ end
 
 local function test_a_body_limit_that_is_not_a_count_is_refused_at_the_route()
   local handler = function(_req: Web.Request): Web.Response return Web.text("") end
-  Test.raises(function() Web.post("/a", handler, { body_limit = -1 }) end, "not an integer from 0")
-  -- Routes are plain data: one built by hand is checked when the app is.
+  -- Routes are plain data, built by a constructor or by hand: the app checks them.
+  local route = Web.post("/a", handler, { body_limit = -1 })
+  Test.raises(function() Web.app{ routes = { route } } end, "not an integer from 0")
   local made: Web.Route = { methods = { "POST" }, pattern = "/a", handler = handler, name = "", middleware = {},
     body_limit = -1 }
   Test.raises(function() Web.app{ routes = { made } } end, "not an integer from 0")
@@ -684,11 +709,14 @@ local function test_serve_listens_as_listen_says(tmp: string)
   assert(sys.rename(aside, path))
   local bits = -1
   local app = Web.app{ routes = {} }
-  assert(Web.serve(app, { listeners = { Net.unix(path) }, listen = { mode = 0x180, stale = "replace" },
+  assert(Web.serve(app, { server = {
+    listeners = { Net.unix(path) },
+    listen = { mode = 0x180, stale = "replace" },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       bits = assert(sys.lstat(path)).mode & 0x1ff
       server:stop()
-    end }))
+    end,
+  } }))
   assert(bits == 0x180, ("%o"):format(bits))
 end
 
@@ -699,7 +727,7 @@ local function test_serve_keeps_the_errno_of_a_listener_that_cannot_listen(tmp: 
   unix_socket.skip_if_refused(tmp)
   local path = tmp .. "/plain"
   assert(Fs.write(path, "not a socket"))
-  local served, why = Web.serve(Web.app{ routes = {} }, { listeners = { Net.unix(path) }, listen = { stale = "replace" } })
+  local served, why = Web.serve(Web.app{ routes = {} }, { server = { listeners = { Net.unix(path) }, listen = { stale = "replace" } } })
   assert(not served)
   assert(sys.errno_name(why.errno) == "ENOTSOCK", tostring(why) .. ": errno " .. tostring(why.errno))
 end
@@ -712,7 +740,8 @@ local function test_a_request_over_a_unix_socket_names_its_user(tmp: string)
     return Web.text(req.raw.version .. " " .. tostring(req.raw.peer_user))
   end) } }
   local said: mut {string} = {}
-  assert(Web.serve(app, { listeners = { Net.unix(tmp .. "/u.sock"), Net.tcp("127.0.0.1", 0) },
+  assert(Web.serve(app, { server = {
+    listeners = { Net.unix(tmp .. "/u.sock"), Net.tcp("127.0.0.1", 0) },
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       for _, address in ipairs(addresses) do
         do
@@ -729,7 +758,8 @@ local function test_a_request_over_a_unix_socket_names_its_user(tmp: string)
         said[#said + 1] = text
       end
       server:stop()
-    end }))
+    end,
+  } }))
   local me = tostring(sys.geteuid())
   assert(table.concat(said, "|") == "HTTP/1.1 " .. me .. "|HTTP/2 " .. me .. "|HTTP/1.1 nil|HTTP/2 nil",
     table.concat(said, "|"))

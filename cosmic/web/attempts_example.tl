@@ -15,7 +15,7 @@ function Example.limiter()
   local app = Web.app{
     sink = { line = function(_self: Web.Sink, _text: string) end },
     routes = { Web.post("/login", function(req: Web.Request): Web.Response
-      local key = if req.client ~= nil then req.client.host else "-" end
+      local key = Attempts.client_key(req)
       local password = req:text()
       local wait_ns = login:wait_ns(key)
       if wait_ns > 0 then return Attempts.too_many(wait_ns) end
