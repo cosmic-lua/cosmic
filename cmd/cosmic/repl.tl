@@ -4,11 +4,17 @@
 --- The input is read a line at a time through the event loop and an entry is called from Lua alone, so a program in a
 --- page, whose thread the page needs back, may wait here as anywhere in its main function.
 
+local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Highlight = require("cosmic.highlight")
+local LineEditor = require("internal.build.line_editor")
+local Proc = require("cosmic.proc")
 local Repl = require("internal.build.repl")
 local Stream = require("cosmic.stream")
 local TerminalText = require("internal.build.terminal_text")
 local bare = require("internal.build.bare")
+local sys = require("cosmic.sys")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
@@ -18,6 +24,10 @@ local record verb
   record Io is bare.Io
     --- The lines typed.
     lines: Stream.Lines
+    --- Reads a line after the prompt it is given, in place of `lines`: a terminal that shows it as it is typed.
+    read?: function(prompt: string): (LineEditor.Answer) | (nil, Failure)
+    --- Colors Teal that is printed; nil leaves it plain.
+    paint?: LineEditor.Paint
   end
   --- Reads entries from `io` until its end and returns the exit code. `prompt` says whether to print one, and `file`
   --- names a file whose text is the first entry.
@@ -50,7 +60,9 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
   local said = ""
   while true do
     -- What there is to print goes out in one place, before each read, so a reader that is gone ends the run.
-    if prompt then said = said .. (if entry == "" then "> " else "| " end) end
+    local ask = if not prompt then "" elseif entry == "" then "> " else "| " end
+    local read = io.read
+    if read == nil then said = said .. ask end
     if said ~= "" then
       local wrote, lost = io.out(said)
       if not wrote then
@@ -59,7 +71,19 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
       end
       said = ""
     end
-    local line, why = io.lines:next()
+    local line: (string | false)?
+    local why: Failure?
+    if read ~= nil then
+      local typed, lost = read(ask)
+      if typed ~= nil and typed.outcome == "interrupted" then
+        entry = ""
+        continue
+      end
+      if typed ~= nil then line = if typed.outcome == "end" then false else typed.text end end
+      why = lost
+    else
+      line, why = io.lines:next()
+    end
     if line == nil then
       io.err("cosmic: repl: " .. tostring(why))
       return 5
@@ -80,7 +104,9 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
       local answer = session:enter(text)
       entry = if answer.outcome == "more" then text .. "\n" else "" end
       if answer.outcome == "ran" then
-        if answer.text ~= "" then said = TerminalText.lines(answer.text) .. "\n" end
+        local shown = TerminalText.lines(answer.text)
+        local paint = io.paint
+        if shown ~= "" then said = (if paint ~= nil then paint(shown) else shown end) .. "\n" end
       elseif answer.outcome ~= "more" then
         io.err(TerminalText.lines(answer.text))
       end
@@ -88,19 +114,45 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
   end
 end
 
+--- Whether the terminal `fd` is one whose modes can be set.
+local function has_modes(fd: integer): boolean
+  local modes, _ = sys.tcgetattr(fd)
+  return modes ~= nil
+end
+
 verb.spec = {
   name = "repl",
   parsed = function(read: verb_spec.Read): integer
     local file = read.line.words[1]
-    local prompt = read.line.set["--prompt"] == true or require("cosmic.proc").tty(Fs.stdin.fd)
-    return verb.talk({ out = bare.out, err = bare.err, lines = Stream.lines(Stream.from_fd(Fs.stdin.fd)) }, prompt, file)
+    local keyed = Proc.tty(Fs.stdin.fd)
+    local prompt = read.line.set["--prompt"] == true or keyed
+    local color = Proc.color(Fs.stdout.fd)
+    local function paint(text: string): string
+      return if color then Highlight.terminal(text, "teal") else text end
+    end
+    local read_line: (function(ask: string): (LineEditor.Answer) | (nil, Failure))?
+    -- In a page the line is typed in a field of the page's own, and there is no state of a terminal to change.
+    if keyed and Proc.tty(Fs.stdout.fd) and Env.read("TERM") ~= "dumb" and has_modes(Fs.stdin.fd) then
+      local history: LineEditor.History = { lines = {}, ahead = "" }
+      read_line = function(ask: string): (LineEditor.Answer) | (nil, Failure)
+        return LineEditor.read(Fs.stdin.fd, Fs.stdout.fd, ask, paint, history)
+      end
+    end
+    local io: verb.Io = {
+      out = bare.out,
+      err = bare.err,
+      lines = Stream.lines(Stream.from_fd(Fs.stdin.fd)),
+      read = read_line,
+      paint = paint,
+    }
+    return verb.talk(io, prompt, file)
   end,
   bare = true,
   exits = "`repl` prints the values its entries gave and exits 0 at the end of its input, 4 when the checker refuses `file`, " ..
     "5 when it cannot read or run it, and 2 on a line it refuses.",
   passthrough = "it reads entries until its input ends",
   guide = "none: `cosmic help repl` says all of it",
-  tests = { "cmd.cosmic.repl_test" },
+  tests = { "cmd.cosmic.repl_test", "internal.build.line_editor_test" },
 }
 
 return verb

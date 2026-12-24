@@ -8,6 +8,7 @@ import {Hints, MOTD} from './hints.js';
 import {SCENES} from './scenes.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
+import {editor} from './highlight.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -138,6 +139,8 @@ const tab = {
   }),
   erase: () => erase(), secret: (name, value) => cosmic('secret', {name, value}),
   // The programs' own home, of names with a dot, is not shown.
+  /** What each part of `text`, a file of that name, is: see highlight.js. */
+  colors: async (text, name) => (await cosmic('highlight', {text, name})).spans,
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => from64((await cosmic('read', {path})).body),
   busy, write: (path, bytes) => kernel.write(path, bytes), remove: path => kernel.remove(path),
@@ -490,12 +493,12 @@ async function view(path) {
 async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
-  const got = await tab.read(path).catch(() => new Uint8Array()), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
+  const got = await tab.read(path).catch(() => new Uint8Array()), {node, text, draw} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
-  if (draft !== undefined) { text.value = draft; w.unsaved = true; }
-  tools.append(save); w.body.replaceChildren(tools, text);
+  if (draft !== undefined) w.unsaved = true;
+  tools.append(save); w.body.replaceChildren(tools, node); draw();
 }
 let terminals = 0;
 /** The terminal in front, or a new one where there is none, or where `another` is asked for. */

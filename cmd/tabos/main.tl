@@ -14,6 +14,7 @@ local type Net = require("cosmic.net")
 local Pipes = require("cmd.tabos.pipe")
 local Poll = require("cosmic.poll")
 local Sites = require("cmd.tabos.sites")
+local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
 local Stream = require("cosmic.stream")
@@ -470,6 +471,18 @@ local class Desk
       local text = ask["text"]
       if not (text is string) then return nil, Failure.new("markdown takes a text") end
       return { html = Html.raw(Markdown.html(text)) }
+    elseif what == "highlight" then
+      local text, name = ask["text"], ask["name"]
+      if not (text is string) or not (name is string) then return nil, Failure.new("highlight takes a text and a name") end
+      local language = Highlight.language(name)
+      if language == nil then return {} end
+      local spans: mut {Json.Value} = {}
+      for _, span in ipairs(Highlight.spans(text, language)) do
+        spans[#spans + 1] = span.offset
+        spans[#spans + 1] = span.length
+        spans[#spans + 1] = span.kind
+      end
+      return { spans = Json.array(spans) }
     elseif what == "lookup" then
       -- A numeric address is of the tailnet where a machine there has it.
       local host, node = ask["host"], self.node

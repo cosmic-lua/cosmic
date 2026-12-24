@@ -54,7 +54,9 @@ export class Verbs {
     this.terminal.named?.(['cosmic', ...words].join(' '));
     const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {draws: io.draws, env: {...io.env, PWD: io.cwd}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program);
+    if (verb === 'repl' && io.terminal) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));
     const status = await program.done;
+    this.terminal.hues.by(null);
     this.terminal.named?.('');
     await this.kernel.saving;
     return status;
