@@ -372,7 +372,7 @@ local apart_from_projections <const>: {string} = {
   "coverage_map", "coverage_map_empty", "csv", "delta", "entry", "environment", "environment_test", "exec_mdwe",
   "executable", "fault", "fields", "hook", "hpack", "html", "image", "lexer", "main", "namespace_calls", "portable",
   "process", "profile", "promises", "promises_calls", "protobuf", "sandbox", "sandbox_root", "sandbox_rules", "sign",
-  "socket", "spawn", "startup", "startup_hook", "strnlen", "strnlen_test", "surface", "syscalls", "syscalls_fs", "tags",
+  "socket", "spawn", "startup", "startup_hook", "strnlen", "strnlen_test", "surface", "syscalls", "syscalls_basic", "syscalls_fs", "tags",
   "testing", "testing_checked", "tls", "trust", "xml",
 }
 

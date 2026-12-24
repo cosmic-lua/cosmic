@@ -31,7 +31,7 @@ void cosmic_add_test_thread (lua_State *L);
 /* Adds `start_memory` and `process_seen` to the table on top of the
  * stack: every core's, so a test of how the environment's secrets are
  * scrubbed, or of what a held process sees of another, runs on any core.
- * Defined in core/syscalls.c, beside the scrub. */
+ * Defined in core/syscalls.c. */
 void cosmic_add_start_memory (lua_State *L);
 
 /* Adds `hold_waits`, `release_waits`, `swap_call` and `has_child` to the table on top
