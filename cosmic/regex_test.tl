@@ -360,7 +360,7 @@ end
 
 local function test_folding_many_wide_classes_is_refused_at_once()
   -- Folding `\D` looks up each letter that has another case and adds
-  -- nothing, since the class holds them all: thousands would take seconds.
+  -- nothing, since the class holds them all: tens of thousands took seconds.
   -- `{0}` keeps the program small, so its size refuses none of these.
   for _, class in ipairs({ "\\D", "\\W", "[\\S]", "\\P{Nd}", "[\\x{1}-\\x{10ffff}]" }) do
     local many = string.rep(class, 3000)

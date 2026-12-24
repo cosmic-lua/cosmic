@@ -57,7 +57,7 @@
  * characters added to a set, and one for each letter looked up to fold its
  * case. A Unicode property adds hundreds or thousands of ranges (`\pL` about
  * 1,900, twice over), and under `i` a wide class such as `\D` holds some
- * 2,800 letters with another case. The time and memory go with them, so a
+ * 3,000 letters with another case. The time and memory go with them, so a
  * pattern of thousands is refused here rather than taking seconds and a
  * gigabyte to build. A compile within it takes a few hundred milliseconds at
  * most. */
