@@ -116,7 +116,7 @@ async function join(control, key, name, auth_key, mine = given) {
 
 /** What the shell's commands ask of the tab. */
 const tab = {
-  hello: () => cosmic('hello'), status: () => cosmic('status'),
+  hello: () => cosmic('hello'),
   async up({exit, ...how}) {
     if (exit === '') { await cosmic('exit', {name: ''}); refresh('machines'); }
     const me = await this.join(how);
@@ -152,14 +152,13 @@ const tab = {
     // The next tailnet may be another's.
     await leaveSites();
   },
-  /** `cosmic wireguard`, whose words the tab's own program reads: what it says, and may ask first. */
-  async wireguard(more) {
-    const got = await cosmic('wireguard', {...more, origin: location.origin});
+  /** A command of the terminal that the tab's own program reads: what it says, and may ask first. */
+  async command(more) {
+    const got = await cosmic('command', {...more, origin: location.origin});
     if (got.other) await leaveSites();
     return got;
   },
   cancel: () => cosmic('wireguard cancel').catch(() => {}),
-  ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
   locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
   unsealed: () => !!self.PublicKeyCredential && !keep.lock && !hints.seen.has('open'),
@@ -668,32 +667,14 @@ function machines() {
   const w = show('machines', 'Machines', 460, 340);
   if (w.draw) return w.draw();
   w.draw = async () => {
-    try {
-      const s = await cosmic('status');
-      const rows = s.peers.map(p => [p.dns.split('.')[0] || p.name, `${p.address}  ${p.os}  ${p.user}`, !p.online,
-        ...(p.exit === 'used' ? [['Stop as exit', () => leaveBy()]] : p.exit === 'offered' && p.online ? [['Use as exit', () => leaveBy(p)]] : []),
-        ...(p.online ? [['Open', () => browse((p.dns || p.name).replace(/\.$/, ''))]] : [])]);
-      const services = s.services.map(one => [one.name, 'a site of the tailnet', false, ['Open', () => browse(`https://${one.dns}/`)]]);
-      if (s.exit && !s.peers.some(p => p.exit === 'used')) rows.unshift([s.exit, `the exit node, which carries nothing: ${s.exit_why}`, true, ['Stop as exit', () => leaveBy()]]);
-      table(w.body, [...services, ...rows], 'No other machine is visible to this tab.');
-    } catch {
-      const {exit} = await cosmic('hello');
-      if (exit) return table(w.body, [[exit, 'the exit node, which carries every site, but this tab is not on its tailnet now', true, ['Stop as exit', () => cosmic('exit', {name: ''}).then(w.draw).catch(error => note(error.message))]]], '');
-      w.body.replaceChildren(el('p', 'This tab can be a machine on your Tailscale network: it then opens the sites of your other machines, and they can open the files here.', {className: 'empty'}),
-        el('button', 'Join a tailnet', {className: 'main', onclick: () => type('cosmic tailscale up')}));
-    }
+    const {on, rows, exit} = await cosmic('machines');
+    if (on) return table(w.body, rows.map(one => [one.name, one.about, one.off, ...(one.exit ? [[one.exit, () => type(one.line)]] : []), ...(one.open ? [['Open', () => browse(one.open)]] : [])]), 'No other machine is visible to this tab.');
+    if (exit) return table(w.body, [[exit, 'the exit node, which carries every site, but this tab is not on its tailnet now', true, ['Stop as exit', () => cosmic('exit', {name: ''}).then(w.draw).catch(error => note(error.message))]]], '');
+    w.body.replaceChildren(el('p', 'This tab can be a machine on your Tailscale network: it then opens the sites of your other machines, and they can open the files here.', {className: 'empty'}),
+      el('button', 'Join a tailnet', {className: 'main', onclick: () => type('cosmic tailscale up')}));
   };
   w.draw();
   const timer = setInterval(w.draw, 5000); w.gone = () => clearInterval(timer);
-}
-/** Has a machine carry what goes to the internet, or none. */
-function leaveBy(machine) {
-  type(`cosmic tailscale up --exit-node=${machine ? exitWord(machine) : ''}`);
-}
-/** What a machine is called in a line that a shell reads: the control server wrote its name, which may be no name at all. */
-function exitWord({dns, address}) {
-  const name = dns.replace(/\.$/, '');
-  return /^[a-z\d-]+(\.[a-z\d-]+)*$/i.test(name) ? name : address.replace(/[^\da-f.:]/gi, '');
 }
 function files() {
   const w = show('files', 'Files', 420, 300);
@@ -1022,4 +1003,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {leave_open: tab.leave_open, exit_word: exitWord, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {leave_open: tab.leave_open, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};

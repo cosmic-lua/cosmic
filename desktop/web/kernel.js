@@ -9,13 +9,9 @@ export function to64(bytes) {
   for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return btoa(text);
 }
-/** The companies whose models `cosmic agent` asks, as the page names them: `env` is the variable of a program that holds a word
- *  in place of the key. Where the key goes is in cmd/tabos/ways.tl. */
-export const MODELS = {
-  anthropic: {name: 'Anthropic', env: 'ANTHROPIC_API_KEY', key: /^sk-ant-[\w-]{10,500}$/, begins: 'sk-ant-…', keys: 'https://platform.claude.com/settings/keys', origin: 'https://api.anthropic.com'},
-  openai: {name: 'OpenAI', env: 'OPENAI_API_KEY', key: /^sk-(?!ant-|or-)[\w-]{10,500}$/, begins: 'sk-…', keys: 'https://platform.openai.com/api-keys', origin: 'https://api.openai.com'},
-  openrouter: {name: 'OpenRouter', env: 'OPENROUTER_API_KEY', key: /^sk-or-[\w-]{10,200}$/, begins: 'sk-or-…', keys: 'https://openrouter.ai/keys', origin: 'https://openrouter.ai'},
-};
+/** The companies whose models `cosmic agent` asks (cmd/tabos/ways.tl): where they are, and the variable of a program that holds
+ *  a word in place of the key. */
+const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.openai.com', OPENROUTER_API_KEY: 'openrouter.ai'};
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers. */
@@ -23,7 +19,7 @@ const DESKTOP = '/run/desktop.sock', SERVERS = '/run/servers.json', HERE = '/hom
 const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
-export const models = host => Object.values(MODELS).some(({origin}) => new URL(origin).hostname === host);
+export const models = host => Object.values(MODELS).includes(host);
 
 const joined = parts => {
   const all = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -190,7 +186,7 @@ export class Kernel {
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
       }
       // What an agent starts asks no model.
-      if (inside) for (const {env: name} of Object.values(MODELS)) delete env[name];
+      if (inside) for (const name of Object.keys(MODELS)) delete env[name];
       await this.command.start(worker, {args: ['cosmic', ...words], env, files: inside ? files.filter(([name]) => !kept_from_agents(name)) : files, given});
       if (over) return this.command.stop(worker);
       live = true;

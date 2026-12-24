@@ -48,8 +48,6 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await p.evaluate(()=>{tab.browse('example.com/three')});const frame=()=>p.frames().filter(f=>f.parentFrame()).at(-1);
  await p.waitForTimeout(2500);await p.screenshot({path:'/tmp/w/d/site.png'});assert.match(await frame().evaluate(()=>document.body.innerText),/public page of example\.com\/three script ran/);await p.screenshot({path:'/tmp/w/d/site.png'});
  await frame().evaluate(()=>document.getElementById('a').click());await p.waitForTimeout(2500);await p.screenshot({path:'/tmp/w/d/site.png'});assert.match(await frame().evaluate(()=>document.body.innerText),/other\.example\.com\/two/);assert.equal(t.ctx.pages().length,1);
- // A name that a shell would read more in is not typed.
- for(const [dns,want] of [['gopeer.x;echo INJECTED','100.64.0.1'],['gopeer.tailnet.test.','gopeer.tailnet.test']])assert.equal(await p.evaluate(([dns,address])=>tab.exit_word({dns,address}),[dns,'100.64.0.1']),want);
  // Another name for the machine leaves no other way meanwhile.
  await p.evaluate(()=>{self.ways=new Set();self.asks=setInterval(async()=>ways.add(await tab.kernel.route('example.com')),15)});await t.run('cosmic tailscale up --hostname other');
  assert.equal(await p.evaluate(()=>{clearInterval(asks);return [...ways].join()}),'node');

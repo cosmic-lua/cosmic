@@ -185,25 +185,72 @@ local class Desk
     return if ways ~= nil then ways:lookup(host) or "" else "" end
   end
 
-  --- Does the words of a `cosmic wireguard` of the terminal, typed in the folder `cwd`.
-  function wireguard(self, ask: Ask): (Ask) | (nil, Failure)
-    -- Opened when it is asked for, as the desktop's server is.
+  --- Does the words of a command of the terminal that is the tab's own work, typed in the folder `cwd`.
+  function command(self, ask: Ask): (Ask) | (nil, Failure)
+    -- Opened when one is asked for, as the desktop's server is.
+    local Commands = require("cmd.tabos.commands")
     local TunnelCommand = require("cmd.tabos.tunnel_command")
     local typed: mut {string} = {}
     for _, word in ipairs(Json.array_of(ask["words"]) or {}) do
       typed[#typed + 1] = Json.string_of(word) or ""
     end
-    local token, cwd = ask["token"], Json.string_of(ask["cwd"]) or ""
-    local got, why = TunnelCommand.run(self.tunnel, { words = typed, origin = Json.string_of(ask["origin"]) or "",
-      token = if token is string then token else nil end,
-      file = function(name: string): (string) | (nil, Failure)
-        local body, _ = self.files:read(TunnelCommand.path(name, cwd))
-        if body == nil then return nil, Failure.new("no such file: " .. name) end
-        return body
-      end })
+    local again, said = ask["again"] == true, Json.string_of(ask["typed"]) or ""
+    if typed[1] == "wireguard" then
+      local cwd = Json.string_of(ask["cwd"]) or ""
+      local got, why = TunnelCommand.run(self.tunnel, { words = table.move(typed, 2, #typed, 1, {}), origin = Json.string_of(ask["origin"]) or "",
+        token = if again then said else nil end,
+        file = function(name: string): (string) | (nil, Failure)
+          local body, _ = self.files:read(TunnelCommand.path(name, cwd))
+          if body == nil then return nil, Failure.new("no such file: " .. name) end
+          return body
+        end })
+      if got == nil then return nil, why end
+      if got.other then self.sites:clear() end
+      return { text = got.text, seal = got.question ~= nil, question = got.question or "", other = got.other }
+    end
+    local got, why = Commands.run({ read = function(name: string): string
+      return words((self.keys:read(name)))
+    end,
+      write = function(name: string, value: string): (true) | (nil, Failure)
+        return self.keys:write(name, value)
+      end,
+      status = function(): (Ask) | (nil, Failure) return self:status() end,
+      ping = function(host: string): (number) | (nil, Failure) return self:ping(host) end,
+      serve = function(on: boolean): (true) | (nil, Failure) return self:serve_for(on) end,
+      tunneled = function(): boolean return self.tunnel:carries_all() end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true })
     if got == nil then return nil, why end
-    if got.other then self.sites:clear() end
-    return { text = got.text, asks = got.question ~= nil, question = got.question or "", other = got.other }
+    local out: mut {string: Json.Value} = { text = got.text, seal = got.seal == true, before = got.before or "", link = got.link or "",
+      question = got.question or "", ends = got.ends or "" }
+    if got.join ~= nil then
+      local join: mut {string: Json.Value} = {}
+      for name, value in pairs(got.join) do
+        join[name] = value
+      end
+      out["join"] = join
+    end
+    return out
+  end
+
+  --- Begins or ends the tab's own site, and has the page show it.
+  function serve_for(self, on: boolean): (true) | (nil, Failure)
+    local ok, why = self:serve(on)
+    if ok == nil then return nil, why end
+    self:event("up", {})
+    return true
+  end
+
+  --- The rows of the window of machines.
+  function machines(self): Ask
+    local Commands = require("cmd.tabos.commands")
+    local me, _ = self:status()
+    if me ~= nil then
+      local rows: mut {Json.Value} = {}
+      for _, one in ipairs(Commands.rows(me)) do
+        rows[#rows + 1] = one
+      end
+      return { on = true, rows = Json.array(rows), exit = "" }
+    end
+    return { on = false, rows = Json.array({}), exit = self:way_out() }
   end
 
   --- The variables that a program is started with: the words that stand for the keys kept here.
@@ -455,12 +502,12 @@ local class Desk
   end
 
   --- Times a machine's answer through the tunnel, in milliseconds.
-  function ping(self, host: string): (Ask) | (nil, Failure)
+  function ping(self, host: string): (number) | (nil, Failure)
     local node, why = self:online()
     if node == nil then return nil, why end
     local pong, why2 = node:ping(host, "TSMP", Clock.seconds(5))
     if pong == nil then return nil, why2 end
-    return { ms = pong.latency_ns / 1e6 }
+    return pong.latency_ns / 1e6
   end
 
   --- Dials a machine of the tailnet for a program: the connection's number. What it sends arrives in events.
@@ -699,8 +746,8 @@ local class Desk
       -- `own` for one that the public is never asked for: it may have no https.
       return { address = self:address(host), own = Ways.own(host, words((self.keys:read("secret.suffix")))) or self.tunnel:claims(host) or
           (not self.tunnel:carries_all() and self.tunnel:lookup(host) ~= "") }
-    elseif what == "wireguard" then
-      return self:wireguard(ask)
+    elseif what == "command" then
+      return self:command(ask)
     elseif what == "wireguard cancel" then
       self.tunnel:cancel()
       return {}
@@ -735,15 +782,8 @@ local class Desk
       local name = ask["name"]
       if not (name is string) then return nil, Failure.new("exit takes a name") end
       return self:exit(name)
-    elseif what == "ping" then
-      local host = ask["host"]
-      if not (host is string) then return nil, Failure.new("ping takes a host") end
-      return self:ping(host)
-    elseif what == "serve" then
-      local ok, why = self:serve(ask["on"] == true)
-      if ok == nil then return nil, why end
-      self:event("up", {})
-      return {}
+    elseif what == "machines" then
+      return self:machines()
     elseif what == "files" then
       local list, why = self.files:list()
       if list == nil then return nil, why end
