@@ -1221,6 +1221,16 @@ the full contract.
 - CI runs that gate a merge set `FUZZ_ITERS=0` and draw nothing. The
   weekly `fuzz.yml` runs `cosmic test --fuzz-deep` on the checked core
   with a seed of its own. A failure is a red run whose summary lists it.
+- A second job of `fuzz.yml` runs the properties that reach the core's C
+  on a checked core that also has AddressSanitizer. It stops at a read or a
+  write past a block, or of a freed one. Draw some inputs longer than 64
+  bytes, or the wide loops of the core's C are never entered. To have that
+  core on Ubuntu 24.04 (x86_64), run
+  `sudo sh .github/scripts/address-sanitizer.sh`, then
+  `bin/zig build sanitized -Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a`,
+  then the build directory's `sanitized/bin/cosmic test --fuzz-deep` with
+  `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker has no glibc to load.
+  The next `bin/zig build sanitized` puts the plain checked core back.
 - Once a failure is fixed, keep its input in
   `testdata/fuzz/<property>/` as the report says. `run` checks that
   corpus before it draws.

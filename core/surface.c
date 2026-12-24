@@ -410,6 +410,10 @@ static void clear_field (lua_State *L, const char *table, const char *field) {
 /* Blocks kept per size: as many as the budget holds of the smallest, 204. */
 #define CACHE_DEPTH (CACHE_BUDGET / (5 << 13))
 
+/* Whether the cache keeps anything. AddressSanitizer sees a read past a block,
+ * or of a freed one, only where the block is malloc's, of the size asked for. */
+#define CACHE_KEEPS (!__has_feature(address_sanitizer))
+
 static struct {
   void *blocks[CACHE_SIZES][CACHE_DEPTH];
   size_t usable[CACHE_SIZES][CACHE_DEPTH];
@@ -425,7 +429,7 @@ static size_t cache_size (int i) {
 /* The smallest entry that holds `n` bytes, or -1 when `n` is not a size
  * the cache keeps. */
 static int cache_fit (size_t n) {
-  if (n <= CACHE_ABOVE || n > cache_size(CACHE_SIZES - 1)) return -1;
+  if (!CACHE_KEEPS || n <= CACHE_ABOVE || n > cache_size(CACHE_SIZES - 1)) return -1;
   int i = 0;
   while (cache_size(i) < n) i++;
   return i;
@@ -433,7 +437,7 @@ static int cache_fit (size_t n) {
 
 /* The largest entry a block of `usable` bytes can stand for, or -1. */
 static int cache_floor (size_t usable) {
-  if (usable < cache_size(0) || usable > 2 * cache_size(CACHE_SIZES - 1))
+  if (!CACHE_KEEPS || usable < cache_size(0) || usable > 2 * cache_size(CACHE_SIZES - 1))
     return -1;
   int i = CACHE_SIZES - 1;
   while (cache_size(i) > usable) i--;

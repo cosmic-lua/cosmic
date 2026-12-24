@@ -241,9 +241,10 @@ every test. the others run only the tests whose sandboxed verdict does
 not stand from an earlier run ([`ci/orchestration.tl`]'s
 `stands`).
 
-zig ships no address sanitizer runtime for any target. whether an
-address-sanitized job runs on a real clang, outside the pinned
-toolchain, is open
+`bin/zig build sanitized -Daddress-sanitizer=<runtime>` builds the checked
+core with AddressSanitizer too, on x86_64 Linux. zig ships no runtime for
+it, so the core links clang's, and glibc with it. the weekly fuzz run
+uses that core, and no release takes a byte from it
 ([0005](decisions/0005-memory-safety-lane.md)). intended: a `cosmic-debug` asset,
 the sanitized build, is published beside the release. it waits for a
 way to distribute one fat, cross-platform debug build. being unstripped, it

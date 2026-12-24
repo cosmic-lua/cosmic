@@ -13,7 +13,13 @@
   # run's summary lists what failed. A property whose inputs cost a tenth
   # of a second or more stops drawing after FUZZ_SECONDS (cosmic/fuzz.tl)
   # and the test log lists those that did (`test: fuzz: ... stopped by
-  # FUZZ_SECONDS`). A failed run is seen as a red run,
+  # FUZZ_SECONDS`).
+  #
+  # A second job fuzzes what reads bytes in the core's C, on a checked core
+  # that also has AddressSanitizer (build.zig's `-Daddress-sanitizer`), which
+  # sees a read or write past a block or of a freed one.
+  #
+  # A failed run is seen as a red run,
   # and in the mail GitHub sends whoever last edited the schedule below.
   # TODO: once the repository has issues enabled, a job on a failed or
   # cancelled run could open one (or comment on the one still open), so a
@@ -34,9 +40,8 @@
           default: "10000",
         },
         seconds: {
-          description: "FUZZ_SECONDS (the most seconds a property draws inputs for)",
+          description: "FUZZ_SECONDS (the most seconds a property draws inputs for; the job's own when empty)",
           required: false,
-          default: "120",
         },
       },
     },
@@ -46,7 +51,26 @@
 
   jobs: {
     fuzz: {
+      name: "fuzz the ${{ matrix.core }} core",
       if: "github.repository == 'cosmic-lua/cosmic'",
+      strategy: {
+        "fail-fast": false,
+        matrix: {
+          include: [
+            {core: "checked", options: "", tests: "", seconds: "120", sandbox: "1"},
+            # Not the checker's and the build's properties, which are Teal
+            # and take most of the time. Unsandboxed: this core is linked
+            # against glibc, whose loader a sandboxed worker does not have.
+            {
+              core: "address",
+              options: "-Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a",
+              tests: "core cosmic cmd internal/cosmic lang/lexer_fuzz_test.tl",
+              seconds: "60",
+              sandbox: "0",
+            },
+          ],
+        },
+      },
       "runs-on": "ubuntu-24.04",
       # As ci.yml's checked job on linux-x86_64's host: its image, started
       # by leg-setup as every Linux leg's is (.github/scripts/leg-container.sh:
@@ -70,12 +94,14 @@
       # leg-shell passes only the variables of the names it lists (COSMIC_*
       # among them) to the container, so the fuzz step sets FUZZ_* from these.
       env: {
-        # Fail where a worker could not be sandboxed, rather than fuzz
+        # "1": fail where a worker could not be sandboxed, rather than fuzz
         # unconfined as this job did in a job container.
-        COSMIC_TEST_SANDBOX: "1",
+        COSMIC_TEST_SANDBOX: "${{ matrix.sandbox }}",
+        COSMIC_FUZZ_OPTIONS: "${{ matrix.options }}",
+        COSMIC_FUZZ_TESTS: "${{ matrix.tests }}",
         COSMIC_FUZZ_SEED: "${{ inputs.seed || github.run_id }}",
         COSMIC_FUZZ_ITERS: "${{ inputs.iters || '10000' }}",
-        COSMIC_FUZZ_SECONDS: "${{ inputs.seconds || '120' }}",
+        COSMIC_FUZZ_SECONDS: "${{ inputs.seconds || matrix.seconds }}",
       },
       steps: [
         {
@@ -94,18 +120,26 @@
           with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
         },
 
+        {
+          name: "install AddressSanitizer",
+          if: "matrix.core == 'address'",
+          "working-directory": ".",
+          shell: "leg-shell --root {0}",
+          run: "sh .github/scripts/address-sanitizer.sh",
+        },
+
         # A restore gives each cached file a new inode, which zig reads as
         # a changed source (ci/zig_restat.tl); the build then uses the
         # restored project cache in place, as the driver's builds do
         # (ci/orchestration.tl's `request_for`).
         {
-          name: "build and boot the checked core",
-          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build sanitized",
+          name: "build and boot the core",
+          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build sanitized $COSMIC_FUZZ_OPTIONS",
         },
 
         {
-          name: "fuzz every property on the checked core",
-          run: "export FUZZ_SEED=\"$COSMIC_FUZZ_SEED\" FUZZ_ITERS=\"$COSMIC_FUZZ_ITERS\" FUZZ_SECONDS=\"$COSMIC_FUZZ_SECONDS\" && cosmic-ci fuzz",
+          name: "fuzz on it",
+          run: "export FUZZ_SEED=\"$COSMIC_FUZZ_SEED\" FUZZ_ITERS=\"$COSMIC_FUZZ_ITERS\" FUZZ_SECONDS=\"$COSMIC_FUZZ_SECONDS\" && cosmic-ci fuzz $COSMIC_FUZZ_TESTS",
         },
 
         {
@@ -113,7 +147,7 @@
           if: "failure() || cancelled()",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
-            name: "fuzz-inputs-${{ env.COSMIC_FUZZ_SEED }}",
+            name: "fuzz-inputs-${{ env.COSMIC_FUZZ_SEED }}-${{ matrix.core }}",
             # The output is in the log once the run ended, so it counts where the job was cancelled first.
             path: "${{ runner.temp }}/fuzz/*/real/*.input\n${{ runner.temp }}/fuzz.out",
             "if-no-files-found": "ignore",
