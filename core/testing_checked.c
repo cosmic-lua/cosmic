@@ -564,8 +564,9 @@ const char *__asan_default_options (void) {
          "stack_trace_format='#%n %f:%l'";
 }
 
-/* This runtime's handlers of undefined behavior take the place of zig's,
- * which end the program. Its own only print, unless told to. */
+/* The runtime brings its own handlers of undefined behavior, which replace
+ * zig's. Zig's end the program. These print and go on, unless
+ * `halt_on_error` is set. */
 const char *__ubsan_default_options (void);
 const char *__ubsan_default_options (void) {
   return "halt_on_error=1:print_stacktrace=1";

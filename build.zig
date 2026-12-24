@@ -735,8 +735,7 @@ pub fn build(b: *std.Build) void {
     // selected by its private launcher.
     //
     // It is built for the shipped triple, static musl on Linux and
-    // libSystem on macOS (glibc under `-Daddress-sanitizer` alone,
-    // [`addressTarget`]), never the build host's own libc: the libc under
+    // libSystem on macOS, never the build host's own libc: the libc under
     // test is then the one that ships (zig's lib/c and musl, whose printf
     // measures a string with core/strnlen.c, where glibc's used its own); its
     // floats are the release core's, where glibc's libm picked FMA
@@ -745,6 +744,8 @@ pub fn build(b: *std.Build) void {
     // -831.56112555875472 on a glibc checked core, -831.5611255587545 on
     // the release and musl ones); and every runner of one architecture,
     // glibc or musl, builds its checked core for the same target.
+    // Under `-Daddress-sanitizer` it is linked against glibc and runs on
+    // the host's ([`addressTarget`]), and none of this holds for it.
     //
     // What that gave up is what glibc's headers carried, which musl's do
     // not and zig adds nothing to: `__nonnull` on their declarations
@@ -1235,7 +1236,7 @@ fn addressTarget(query: std.Target.Query) std.Target.Query {
 }
 
 /// Has every C file of `mod`, a part of the checked core, check the memory
-/// it reads and writes. These go past [`vendor_libs.harden`]'s flags, so they
+/// it reads and writes. These go past `vendor_libs.harden`'s flags, so they
 /// are added after it, and here, since an edit to vendor_libs.zig compiles
 /// every release library again.
 fn checkAddresses(b: *std.Build, mod: *std.Build.Module, config: vendor_libs.ConfigHeaders) void {

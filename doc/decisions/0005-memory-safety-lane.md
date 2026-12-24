@@ -44,9 +44,9 @@ runtime for them.
   property draws an input that reaches it.
 - An input too short for a wide loop never enters it, so a generator must draw
   some long ones.
-- A cache of freed blocks hides a fault from the runtime. The core's own
-  (core/surface.c), SQLite's lookaside and its first cached pages are off in
-  this core. A page's header lies after the page in one block, so a write a
+- A cache of freed blocks, or many slots in one block, hides a fault from the
+  runtime. So the core's own cache (core/surface.c), SQLite's lookaside and
+  the one block it takes for its first pages are off in this core. A page's header lies after the page in one block, so a write a
   few bytes past a page stays unseen.
 - The runtime warns once, on standard error, of a child started on a stack
   of its own (core/spawn.c). The warning names no fault.

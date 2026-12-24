@@ -58,13 +58,13 @@
         matrix: {
           include: [
             {core: "checked", options: "", tests: "", seconds: "120", sandbox: "1"},
-            # Not the checker's properties and most of the build's, which are
-            # Teal and take most of the time. Unsandboxed: this core is linked
+            # Not the checker's properties and most of the build's, which take
+            # most of the time and hand C few bytes. Unsandboxed: this core is linked
             # against glibc, whose loader a sandboxed worker does not have.
             {
               core: "address",
               options: "-Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a",
-              tests: "core cosmic cmd internal/cosmic internal/build/locator_fuzz_test.tl lang/lexer_fuzz_test.tl",
+              tests: "core cosmic cmd internal/cosmic internal/build/dataset_fuzz_test.tl internal/build/locator_fuzz_test.tl lang/lexer_fuzz_test.tl",
               seconds: "60",
               sandbox: "0",
             },

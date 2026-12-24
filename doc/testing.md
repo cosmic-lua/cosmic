@@ -1223,16 +1223,16 @@ the full contract.
   with a seed of its own. A failure is a red run whose summary lists it.
 - A second job of `fuzz.yml` runs the properties that reach the core's C
   on a checked core that also has AddressSanitizer. It stops at a read or a
-  write past a block, or of a freed one. Draw some inputs of 64 bytes
-  and more: the wide loops of the core's C take 32 or 64 at a time, and a
-  shorter input never enters them. To have that
+  write past a block, or of a freed one. Draw some inputs longer than
+  100 bytes: the wide loops of the core's C read 32 or 64 at a time, some
+  only after the first 16, and a short input does not enter them. To have that
   core on Ubuntu 24.04 (x86_64), run
   `sudo sh .github/scripts/address-sanitizer.sh`, then
   `bin/zig build sanitized -Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a`,
   then the build directory's `sanitized/bin/cosmic test --fuzz-deep` with
   the tests to fuzz and `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker
-  has no glibc to load. The tests that compare a program's standard error
-  fail on it, for the runtime writes a warning there.
+  has no glibc to load. A test that compares the standard error of a program
+  that starts a child fails on it: the runtime writes a warning there.
   The next `bin/zig build sanitized` puts the plain checked core back.
 - Once a failure is fixed, keep its input in
   `testdata/fuzz/<property>/` as the report says. `run` checks that
