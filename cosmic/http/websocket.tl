@@ -1115,29 +1115,20 @@ local OWN_HEADERS <const>: {string:boolean} = {
   ["content-length"] = true, ["transfer-encoding"] = true,
 }
 
---- Does a client's handshake over `conn`, an open connection to the
---- server (TLS done, where it is `wss`): asks for `target` (`/chat?room=1`)
---- of `host` (the Host header: a name, with `:port` where it is not the
---- scheme's default), and reads the 101. A [`Socket`], or nil and a
---- [`Failure`] saying why the server did not agree (the status it
---- answered with, or the header it got wrong); `conn` is closed then.
---- A header of `opts.headers` the handshake writes itself raises.
-function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opts?: DialOptions): (Socket) | (nil, Failure)
-  opts = opts or {}
-  check_options(opts.max_message_bytes, opts.timeout_ns, 2)
+--- The bytes of a client's handshake for `target` of `host`, and its key.
+--- Nil and why where the system gives no random bytes. Raises, at the
+--- caller of the function that calls this, for a `host`, `target` or `opts` no
+--- handshake sends.
+local function asking(host: string, target: string, opts: DialOptions): (string, string) | (nil, Failure)
   local headers: mut {string: string | {string}} = {}
   for name, value in pairs(opts.headers or {}) do
     if OWN_HEADERS[name:lower()] == true then
-      error("websocket: the handshake writes the " .. name .. " header itself", 2)
+      error("websocket: the handshake writes the " .. name .. " header itself", 3)
     end
     headers[name] = value
   end
-  local fail = function(why: Failure): (nil, Failure)
-    local _, _ = conn:close()
-    return nil, why
-  end
   local nonce, nonce_why = Rand.entropy(16)
-  if nonce == nil then return fail(Failure.within(nonce_why, "websocket")) end
+  if nonce == nil then return nil, Failure.within(nonce_why, "websocket") end
   local key = Codec.base64(nonce)
   headers["Host"] = host
   headers["Upgrade"] = "websocket"
@@ -1148,7 +1139,7 @@ function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opt
   if #offered > 0 then
     for _, protocol in ipairs(offered) do
       if not Fields.token(protocol) then
-        error("websocket: the protocol " .. protocol .. " is no token", 2)
+        error("websocket: the protocol " .. protocol .. " is no token", 3)
       end
     end
     headers["Sec-WebSocket-Protocol"] = table.concat(offered, ", ")
@@ -1159,7 +1150,18 @@ function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opt
   end
   if opts.origin ~= nil then headers["Origin"] = opts.origin end
   local request, format_why = Message.format_request({ method = "GET", target = target, headers = headers })
-  if request == nil then error("websocket: " .. tostring(format_why), 2) end
+  if request == nil then error("websocket: " .. tostring(format_why), 3) end
+  return request, key
+end
+
+--- Sends `request`, the handshake [`asking`] made with `key`, over `conn`
+--- and reads the answer, as [`WebSocket.client`] says.
+local function agreed_over(conn: Stream.Duplex, request: string, key: string, opts: DialOptions): (Socket) | (nil, Failure)
+  local offered, compress = opts.protocols or {}, opts.compress
+  local fail = function(why: Failure): (nil, Failure)
+    local _, _ = conn:close()
+    return nil, why
+  end
   local timeout_ns = opts.timeout_ns or Clock.seconds(30)
   conn:set_timeout(timeout_ns)
   local sent, write_why = conn:write(request)
@@ -1229,9 +1231,30 @@ function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opt
     { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns }, agreed)
 end
 
+--- Does a client's handshake over `conn`, an open connection to the
+--- server (TLS done, where it is `wss`): asks for `target` (`/chat?room=1`)
+--- of `host` (the Host header: a name, with `:port` where it is not the
+--- scheme's default), and reads the 101. A [`Socket`], or nil and a
+--- [`Failure`] saying why the server did not agree (the status it
+--- answered with, or the header it got wrong); `conn` is closed then.
+--- A header of `opts.headers` the handshake writes itself raises.
+function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opts?: DialOptions): (Socket) | (nil, Failure)
+  opts = opts or {}
+  check_options(opts.max_message_bytes, opts.timeout_ns, 2)
+  local request, key = asking(host, target, opts)
+  if request == nil then
+    local _, _ = conn:close()
+    return nil, key
+  end
+  return agreed_over(conn, request, key, opts)
+end
+
 --- Opens a socket to `url`, `ws://` (or `wss://`, over TLS), as
 --- [`WebSocket.client`] does over a connection to its host: looks the
---- host up and races its addresses, as [`Net.dial`] does. Nil and a
+--- host up and races its addresses, as [`Net.dial`] does. A byte past
+--- ASCII, one of `"<>\^{|}` and the backtick, and a `%` that begins no
+--- escape are sent escaped in the path and query; a space or a control byte
+--- fails. Nil and a
 --- [`Failure`] where no connection is made or the handshake fails. A
 --- URL with a fragment, or of another scheme, fails. It goes through no
 --- proxy: where the proxy variable of the URL's scheme is set, `http_proxy`
@@ -1272,8 +1295,11 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   local name = if parts.host:find(":", 1, true) ~= nil then "[" .. parts.host .. "]" else parts.host end
   local host = if port == default_port then name else name .. ":" .. tostring(port) end
   local query = parts.query
-  local target = (if parts.path == "" then "/" else parts.path end) ..
-    (if query ~= nil then "?" .. query else "" end)
+  local target = Fields.escaped((if parts.path == "" then "/" else parts.path end) ..
+      (if query ~= nil then "?" .. query else "" end))
+  -- Before the dial, so that what it raises leaves no connection open.
+  local request, key = asking(host, target, opts)
+  if request == nil then return nil, key end
   local client: Tls.Client? = nil
   if parts.scheme == "wss" then
     client = opts.tls
@@ -1289,7 +1315,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   local conn, connect_why = Net.dial(parts.host, port, { timeout_ns = timeout_ns, tls = client, addresses = addresses,
     public_only = opts.public_only })
   if conn == nil then return nil, Failure.within(connect_why, "websocket: cannot connect") end
-  return WebSocket.client(conn, host, target, opts)
+  return agreed_over(conn, request, key, opts)
 end
 
 return WebSocket
