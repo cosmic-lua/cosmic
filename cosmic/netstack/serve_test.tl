@@ -162,7 +162,7 @@ local function test_a_web_app_serves_over_a_stack_listener()
     end),
   } })
   local body = ""
-  assert(Web.serve(app, {
+  assert(Web.serve(app, { server = {
     listening = { listener },
     on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function() a:run() end)
@@ -176,7 +176,7 @@ local function test_a_web_app_serves_over_a_stack_listener()
         b:close()
       end)
     end,
-  }))
+  } }))
   assert(body == "you are 100.64.0.1", body)
 end
 
@@ -220,7 +220,7 @@ local function test_a_development_app_refuses_a_stack_listener()
   local quiet_recorded = WebSinkFixture.recording()
   local app = Dev.app({ routes = {}, sink = quiet_recorded.sink }, { enabled = true })
   -- Its connections come over a tunnel, whatever its address says.
-  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, listening = { listener } })
+  local ok, why = Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 0) }, listening = { listener } } })
   assert(ok == nil and tostring(why):find("stack's listener", 1, true) ~= nil, tostring(why))
 end
 
@@ -230,12 +230,14 @@ local function test_a_debug_app_on_a_stack_listener_is_warned_of()
   local listener = assert(b:listen(8080))
   local recorded = WebSinkFixture.recording()
   local app = Web.app{ routes = {}, debug = true, sink = recorded.sink }
-  assert(Web.serve(app, { listening = { listener },
+  assert(Web.serve(app, { server = {
+    listening = { listener },
     on_ready = function(_: {Net.Address}, server: Net.Server)
       server:stop()
       a:close()
       b:close()
-    end }))
+    end,
+  } }))
   assert(#recorded.lines >= 1 and recorded.lines[1]!:find("debug is on", 1, true) ~= nil, table.concat(recorded.lines, "|"))
 end
 
@@ -365,7 +367,7 @@ local function test_a_stack_listener_without_node_has_no_identity()
       local wrapper: Wrapper = { address = Net.tcp("0.0.0.0", 8081), inner = inner }
       acceptor = wrapper
     end
-    assert(Web.serve(app, {
+    assert(Web.serve(app, { server = {
       listening = { acceptor },
       on_ready = function(_: {Net.Address}, server: Net.Server)
         Poll.spawn(function() a:run() end)
@@ -378,7 +380,7 @@ local function test_a_stack_listener_without_node_has_no_identity()
           b:close()
         end)
       end,
-    }))
+    } }))
     return assert(got)
   end
   local refused = serve_once(true, false)
