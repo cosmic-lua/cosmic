@@ -1,5 +1,5 @@
-// The guide: what cosmic does, each part shown by a command that runs. The first one runs by itself on a first visit.
-/** The files the commands read, written when a command wants one that is not there. */
+// The guide: what cosmic does, each part shown by a command that runs. 
+/** The files of a first visit, which the commands read. One is written again when a command wants it and it is gone. */
 export const SAMPLES = {
   'stars.csv': String.raw`name,constellation,hours,degrees,magnitude
 Alkaid,Ursa Major,13.79,49.31,1.86
@@ -112,9 +112,6 @@ return function(words: {string}): integer
 end
 `,
 };
-
-/** What a first visit runs, and the files it reads. */
-export const FIRST = ['cosmic sky.tl && open sky.svg', ['stars.csv', 'sky.tl']];
 
 /** `[title, text, lines]`, each line `[command, what it does, the samples it reads]`. A line with `copy` is for another machine. */
 export const GUIDE = [

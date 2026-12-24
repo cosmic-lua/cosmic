@@ -3,7 +3,8 @@
 import {Kernel, from64, to64} from './kernel.js';
 import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
-import {FIRST, GUIDE, SAMPLES} from './guide.js';
+import {GUIDE, SAMPLES} from './guide.js';
+import {Hints, MOTD} from './hints.js';
 import {sky} from './stars.js';
 
 const $ = id => document.getElementById(id);
@@ -61,6 +62,7 @@ const on = {
   async up() {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
+    kernel.suffix = (s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.');
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
   },
@@ -134,6 +136,8 @@ const tab = {
     const path = what.replace(/^(\.?\/)+/, '');
     browse((await tab.files()).some(file => file.path === path) ? 'tab:/' + encodeURIComponent(path) : what);
   },
+  /** Whether messages may come to the terminals; `on` sets it. */
+  async messages(on) { if (on !== undefined) { hints.seen[on ? 'delete' : 'add']('mute'); await told(); } return !hints.seen.has('mute'); },
   edit: path => edit(path), window: name => open(name),
 };
 
@@ -286,7 +290,7 @@ async function erase() {
 }
 /** Goes on as the tab was left: on its tailnet, where it was on one. */
 async function resume() {
-  $('mode').textContent = keep.lock ? 'locked by passkey' : 'not encrypted'; $('mode').title = keep.lock ? 'Your passkey opens it' : 'cosmic lock encrypts it'; $('mode').hidden = false;
+  $('mode').textContent = keep.lock ? 'locked by passkey' : '';
   const was = await cosmic('hello');
   if (!was.control || !was.name || was.down) return who('');
   who('joining as ' + was.name);
@@ -294,18 +298,20 @@ async function resume() {
 }
 /** What stands before the desktop: a lock, or a stop. */
 function splash(title, text, act, does, more = false) {
-  $('gate').hidden = false; $('title').textContent = title; $('note').textContent = text; $('dock').hidden = true;
+  $('gate').hidden = false; $('title').textContent = title; $('note').textContent = text;
   $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('over').hidden = !more;
 }
 async function desktop(key) {
   await start(key);
-  $('gate').hidden = true; $('dock').hidden = false;
+  $('gate').hidden = true;
   loading().catch(() => {});
-  const first = !(await cosmic('files')).files.length && $('desk').clientWidth > 1180;
+  hints = new Hints(new Set((await tab.secret('seen').catch(() => ({value: ''}))).value.split(' ').filter(Boolean)));
+  const first = !hints.seen.size && !(await cosmic('files')).files.length;
   navigator.storage.persist?.().catch(() => {});
-  if (first) open('guide');
+  if (first) await sampled(Object.keys(SAMPLES)).catch(error => note(error.message));
+  hints.seen.add('here'); told().catch(() => {});
+  setInterval(() => wall().catch(error => note(error.message)), 5000);
   open('terminal');
-  if (first) sampled(FIRST[1]).then(() => type(FIRST[0])).catch(error => note(error.message));
   await resume();
 }
 $('over').onclick = () => {
@@ -332,6 +338,7 @@ function show(key, title, wide, tall, right = false) {
     const room = {width: beside > wide + 30 ? beside : desk.width, height: desk.height};
     node.style.width = Math.min(wide, room.width - 20) + 'px'; node.style.height = Math.min(tall, room.height - 20) + 'px';
     node.style.left = Math.max(8, Math.min(20 + (step % 2) * (room.width - wide - 40) + step * 14, room.width - wide - 10)) + 'px'; node.style.top = Math.max(8, Math.min(16 + step * (step % 2 ? 90 : 38), room.height - tall - 10)) + 'px';
+    if (key === 'terminal 1' && desk.width > wide + 60) { node.style.left = Math.round((desk.width - wide) / 2) + 'px'; node.style.top = Math.round(Math.max(16, (desk.height - tall) * 0.4)) + 'px'; }
     if (right) { node.style.left = Math.max(8, room.width - wide - 20) + 'px'; node.style.top = '16px'; placed--; }
     node.addEventListener('pointerdown', () => front(w));
     head.lastElementChild.onclick = () => { w.gone?.(); node.remove(); windows.delete(key); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) front(next); };
@@ -348,10 +355,21 @@ function show(key, title, wide, tall, right = false) {
   w.title(title); front(w);
   return w;
 }
+/** Closes the window in front, but for the terminal that is always there. */
+function shut() { [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]?.node.querySelector('.close')?.click(); }
+// A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
+addEventListener('keydown', event => {
+  if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
+  event.preventDefault(); shut();
+});
+document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
+// So the browser asks before the tab goes, where that would end or lose something.
+addEventListener('beforeunload', event => {
+  if (kernel.live.size || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site ')))) event.preventDefault();
+});
 const apps = {machines, files, log, guide, terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name](); }
 function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
-$('dock').onclick = event => { const name = event.target.dataset.open; if (name) open(name); };
 
 function table(body, rows, none) {
   if (!rows.length) return body.replaceChildren(el('p', none, {className: 'empty'}));
@@ -396,8 +414,8 @@ async function edit(path) {
   const w = show('edit ' + path, path, 480, 340);
   const got = await tab.read(path).catch(() => new Uint8Array()), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
-  save.onclick = async () => { try { await tab.write(path, encoder.encode(text.value)); save.textContent = 'Saved'; } catch (error) { w.title(error.message); } };
-  text.oninput = () => { save.textContent = 'Save'; };
+  save.onclick = async () => { try { await tab.write(path, encoder.encode(text.value)); save.textContent = 'Saved'; w.unsaved = false; } catch (error) { w.title(error.message); } };
+  text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
   tools.append(save); w.body.replaceChildren(tools, text);
 }
 let terminals = 0;
@@ -413,20 +431,38 @@ function shellWindow(another = false) {
   };
   const name = w.name = terminals === 1 ? 'Terminal' : `Terminal ${terminals}`;
   terminal.named = running => w.title(running ? `${name}: ${running}` : name);
+  terminal.ran = ran;
+  if (w.key === 'terminal 1') {
+    // The one that is always there: its shell may end, and another begins in it.
+    w.node.querySelector('.close').remove(); w.main = true;
+    terminal.close = () => { shell.interrupt(); terminal.clear(); terminal.print(MOTD, 'hello'); };
+  }
   w.gone = () => shell.interrupt();
-  if (another) { terminal.start(shell); terminal.input.focus(); return w; }
-  terminal.print(`Cosmic, in a browser tab. This is a shell, and cosmic is its command line.
-
-  cosmic repl     a prompt for Teal
-  cosmic docs     the documentation
-  guide           more to try, each with one click
-  help            what this shell does
-
-`, 'hello');
+  if (w.main) terminal.print(MOTD, 'hello');
   terminal.start(shell); terminal.input.focus();
   return w;
 }
-const COMMANDS = ['cosmic', 'guide', 'help', 'ls', 'cat', 'rm', 'mv', 'echo', 'clear', 'open', 'edit', 'machines', 'files', 'log', 'terminal', 'repl', 'exit'];
+let hints = new Hints(new Set());
+const told = () => tab.secret('seen', [...hints.seen].join(' '));
+async function ran(line, terminal) {
+  const before = hints.seen.size, words = hints.after(line.trim());
+  if (words) terminal.print(words, 'hint');
+  if (hints.seen.size > before) await told();
+}
+for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { hints.touched = Date.now(); }, true);
+/** Says the next message in every terminal where nothing runs and nothing is typed, if the one in front is such a one. */
+async function wall() {
+  const free = w => w.terminal?.idle && !w.terminal.input.value && !w.terminal.queue.length;
+  const all = [...windows.values()].filter(w => w.terminal).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex);
+  if (document.hidden || waiting || !all.length || !free(all[0]) || !hints.due()) return;
+  const {openrouter} = await cosmic('hello'), files = new Set((await tab.files()).map(file => file.path));
+  if (!free(all[0]) || !hints.due()) return;
+  const words = hints.message({router: openrouter, up, files, locked: !!keep.lock});
+  if (!words) return;
+  for (const w of all) if (free(w)) w.terminal.say(words, 'hint');
+  await told();
+}
+const COMMANDS = ['cosmic', 'guide', 'help', 'ls', 'cat', 'rm', 'mv', 'echo', 'clear', 'open', 'edit', 'machines', 'files', 'log', 'mesg', 'terminal', 'repl', 'exit'];
 const VERBS = ['agent', 'check', 'docs', 'erase', 'fetch', 'fix', 'help', 'key', 'lock', 'repl', 'sql', 'tailscale', 'unlock'];
 /** Types `line` in a terminal where nothing runs, and enters it. */
 function type(line) {
@@ -470,7 +506,9 @@ async function read(url, {method, headers, body, from, page} = {}) {
   const to = new URL(url);
   if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
-  const got = await cosmic('fetch', {url: to.href, method, headers, from, page, body: body == null ? undefined : to64(body)});
+  const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, body: body == null ? undefined : to64(body)});
+  // The node and the browser must read the address as the same site, or one could pass for another.
+  if (new URL(got.url).origin !== got.site) throw new Error('an address that can be read in two ways: ' + got.url);
   return {status: got.status, type: got.type, bytes: from64(got.body), url: got.url, headers: got.headers, cookies: got.cookies};
 }
 /** Reads what was typed: a name alone is a Service, whose site is https, or a machine, whose site is mostly http. */
@@ -479,15 +517,18 @@ async function typed(text, init) {
   const {services} = await cosmic('status'), host = text.trim().split(/[/:?#]/, 1)[0].toLowerCase();
   const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
   try { return await read(first + text.trim(), init); } catch (error) {
+    // Nothing listens there. What else fails, such as a certificate, is not a reason to go on without TLS.
+    if (!/cannot dial/.test(error.message)) throw error;
     try { return await read((first === 'https://' ? 'http://' : 'https://') + text.trim(), init); } catch { throw error; }
   }
 }
 /** Whether the tailnet has a machine or a Service named `host`. */
-const known = async host => (await cosmic('lookup', {host})).address !== '';
+const known = async host => kernel.own(host) || (await cosmic('lookup', {host})).address !== '';
 const pieces = new Map();
 const BODY_MOST = 4 << 20;
 let sites = 0;
-const STREAMS_MOST = 6;
+/** What one page may have at a time, and how many windows it may open. */
+const STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** The headers that a frame's page asked for, as text. */
 const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 40).map(([name, value]) => [name, String(value).slice(0, 8192)]));
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
@@ -501,16 +542,18 @@ function browse(url, from) {
     const mine = ++turn;
     where.value = next; w.title('Loading ' + next); keep.textContent = 'Keep';
     let page;
-    try { page = await typed(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next}; }
+    try { page = await typed(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
     if (mine !== turn) return;
-    if (going) past.push(page.url);
+    if (going) past.push({url: page.url, from: init.from});
     now = page; where.value = page.url; w.title(page.url);
-    const site = URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
+    const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
     fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html');
+    // The streams of the page, by its own number: the node's, or null while one is asked for.
     const opened = new Map();
-    fresh.over = () => { for (const stream of opened.values()) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
+    let asking = 0, apart = 0;
+    fresh.over = () => { for (const stream of opened.values()) if (stream !== null) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
     fresh.onload = () => {
       fresh.onload = null;
       const {port1: port, port2} = new MessageChannel();
@@ -530,28 +573,32 @@ function browse(url, from) {
           }
           // A site that the tailnet does not have is the browser's to open, in a tab that knows nothing of this one.
           if (to.origin !== site && !await known(to.hostname)) return void open_out(to.href);
-          if (data.apart) browse(to.href, site ?? 'null'); else go(to.href, {from: site ?? 'null'});
+          if (data.apart) { if (++apart <= APART_MOST) browse(to.href, site ?? 'null'); } else go(to.href, {from: site ?? 'null'});
         } else if (data.at) {
-          if (URL.canParse(data.at) && new URL(data.at).origin === site) { where.value = data.at; past[past.length - 1] = data.at; }
+          if (URL.canParse(data.at) && new URL(data.at).origin === site) { where.value = data.at; past[past.length - 1] = {url: data.at, from: site}; }
         } else if (data.cookie) {
           if (site !== null) cosmic('cookie', {url: page.url, line: String(data.cookie).slice(0, 4096)}).catch(() => {});
         } else if (data.stream) {
-          const id = data.stream, end = () => { opened.delete(id); port.postMessage({stream: id, end: true}); };
+          const id = Number(data.stream), end = () => { opened.delete(id); port.postMessage({stream: id, end: true}); };
+          if (opened.has(id)) return;
           if (site === null || opened.size >= STREAMS_MOST) return end();
+          opened.set(id, null);
           try {
             const got = await cosmic('stream', {url: String(data.url), headers: heads(data.headers), from: site});
-            if (fresh !== frame) return void cosmic('unstream', {stream: got.stream}).catch(() => {});
+            if (fresh !== frame || !opened.has(id)) return void cosmic('unstream', {stream: got.stream}).catch(() => {});
             opened.set(id, got.stream);
             port.postMessage({stream: id, begun: {status: got.status, type: got.type}});
             pieces.set(got.stream, bytes => bytes ? port.postMessage({stream: id, bytes}) : end());
           } catch { end(); }
         } else if (data.stop) {
-          const stream = opened.get(data.stop);
-          if (stream !== undefined) { opened.delete(data.stop); pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); }
+          const id = Number(data.stop), stream = opened.get(id);
+          opened.delete(id);
+          if (stream != null) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); }
         } else if (data.id) {
           try {
-            if (site === null || new URL(data.url).origin !== site || (data.body?.length ?? 0) > BODY_MOST) throw null;
-            const got = await read(data.url, {method: data.method, headers: heads(data.headers), body: data.body, from: site});
+            if (site === null || new URL(data.url).origin !== site || (data.body?.length ?? 0) > BODY_MOST || asking >= ASKING_MOST) throw null;
+            asking++;
+            const got = await read(String(data.url), {method: String(data.method ?? 'GET'), headers: heads(data.headers), body: data.body, from: site}).finally(() => { asking--; });
             port.postMessage({id: data.id, ...got});
           } catch { port.postMessage({id: data.id, error: 'not reached'}); }
         }
@@ -560,8 +607,8 @@ function browse(url, from) {
     };
     frame?.over(); frame?.remove(); frame = fresh; w.body.append(fresh);
   }
-  back.onclick = () => { if (past.length > 1) { past.pop(); go(past.at(-1), {}, false); } };
-  again.onclick = () => go(where.value, {}, false);
+  back.onclick = () => { if (past.length > 1) { past.pop(); const {url: to, from} = past.at(-1); go(to, {from}, false); } };
+  again.onclick = () => go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false);
   where.onkeydown = event => { if (event.key === 'Enter') go(where.value); };
   keep.onclick = async () => {
     if (!now) return;

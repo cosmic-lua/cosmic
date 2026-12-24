@@ -3,24 +3,19 @@ import {Verbs} from './verbs.js';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 
-const HELP = `cosmic              the command line of cosmic; \`cosmic help\` lists what it does
-  cosmic repl               a prompt for Teal, checked as you type
-  cosmic docs QUESTION      its documentation
-  cosmic fetch URL          a site of your tailnet (http), or a public one that lets pages read it (https)
-  cosmic agent ask TEXT     a model with cosmic as its tool; it needs the key below
+const HELP = `ls  cat  rm  mv  echo  clear      files
+open  edit                      a window for a file, or for a site
+terminal                        another one of these
+guide                           a way through, one line at a time
 
-and in this tab alone:
-  cosmic tailscale up       make this tab a machine on your tailnet; down, status, ping NAME, serve on|off
-  cosmic lock               encrypt this tab with a passkey; unlock takes the lock away
-  cosmic key openrouter     keep an OpenRouter key for cosmic agent; --clear forgets it
-  cosmic erase              erase the keys and the files of this tab
+cosmic help                     all that cosmic does
+cosmic repl                     try Teal, a line at a time
+cosmic docs "what you want"     find how
+cosmic agent                    someone who writes programs   (cosmic key openrouter)
+cosmic tailscale up             your other machines
+cosmic lock                     a lock that only your passkey opens
 
-ls  cat FILE  rm FILE  mv FILE NEW  echo WORDS  clear
-open URL|FILE       show a site of the tailnet, or a file, in a window
-edit FILE           write a file in a window
-guide  files  machines  log  terminal    the windows
-|  >  >>  <  ;  &&  work as in other shells. Ctrl-C stops a program, Ctrl-D ends its input.
-A program works on a copy of the files, and what it changed is kept: of two at once on one file, the last holds.
+files  machines  log            more windows
 `;
 
 /** The commands `line` holds: a list of `{join, stages}`, each stage its words and where its input and output go. */
@@ -123,6 +118,10 @@ export class Shell {
       case 'machines': case 'files': case 'log': case 'guide': tab.window(name); return;
       case 'terminal': tab.window('another'); return;
       case 'repl': return this.verbs.run(['repl', ...words], io);
+      case 'mesg':
+        if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw new Error('mesg y|n');
+        if (words[0]) await tab.messages(words[0] === 'y'); else io.out(`is ${await tab.messages() ? 'y' : 'n'}\n`);
+        return;
       case 'exit': this.terminal.close(); return;
     }
     if (/\.tl$/.test(name)) return this.verbs.run([name, ...words], io);

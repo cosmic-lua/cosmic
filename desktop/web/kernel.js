@@ -23,7 +23,7 @@ const joined = parts => {
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `loading` resolves to the module of the command line. */
-  constructor(cosmic, loading) { Object.assign(this, {cosmic, loading, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
+  constructor(cosmic, loading) { Object.assign(this, {cosmic, loading, suffix: '', conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -71,7 +71,7 @@ export class Kernel {
     let finish, live = false, over = false;
     const missed = [];
     const program = {
-      words, agent: agent || words[0] === 'agent', tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
+      words, agent: agent || words.slice(0, 4).includes('agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => { if (live) worker.postMessage({input: bytes}); else waiting.push(bytes); },
       end: () => program.input(new Uint8Array()),
@@ -126,10 +126,12 @@ export class Kernel {
     return program;
   }
 
+  /** Whether only a tailnet can have `host`, joined or not: the public is never asked for it. */
+  own(host) { return (!host.includes('.') && !host.includes(':')) || /\.ts\.net\.?$/i.test(host) || (this.suffix !== '' && host.toLowerCase().replace(/\.$/, '').endsWith('.' + this.suffix)); }
   /** Which way leads to `host`: 'node', the tailnet, or 'browser', a public site. */
   async route(host) {
-    // A name that only a tailnet can have is never asked of the public, joined or not.
-    if (!host.includes('.') || /\.ts\.net\.?$/i.test(host)) return 'node';
+    if (!/^(\[?[\da-f:.]*:[\da-f:.]*\]?|[\w.-]+)$/i.test(host)) throw new Error('not the name of a host: ' + host);
+    if (this.own(host)) return 'node';
     return (await this.cosmic('lookup', {host})).address ? 'node' : 'browser';
   }
   /** Opens a program's connection. What a model's agent runs has the public web alone: a machine of the tailnet would
