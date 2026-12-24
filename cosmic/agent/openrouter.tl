@@ -32,7 +32,7 @@
 --- it, as a user message, in place of all but the newest step (the
 --- last prompt, or the last calls and their results) and what came
 --- since. Where the conversation leaves no room in the context for a
---- summary of 8000 tokens, or a summary was refused or cut off, it
+--- summary of 16000 tokens (8000 of a small one), or a summary was refused or cut off, it
 --- covers fewer of the oldest steps, and the next request sends the
 --- rest whole. Where that does not fit either, by the count here or
 --- as the provider says, further summaries each cover the one before
@@ -48,12 +48,12 @@
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
---- what is marked: the system prompt is, and so is the end of each
---- request but one for a summary, so the next reads the conversation
---- from the cache. Google's Gemini models have the system prompt marked,
---- and cache the rest on their own. Each request names its session
---- (`session_id`), so OpenRouter sends a conversation to the server that
---- holds its cache.
+--- what is marked: the system prompt is, and so is the end of the
+--- conversation in each request, so the next one, and a request for a
+--- summary, read it from the cache. Google's Gemini models have the
+--- system prompt marked, and cache the rest on their own. Each request
+--- names its session (`session_id`), so OpenRouter sends a conversation
+--- to the server that holds its cache.
 
 local Auth = require("cosmic.agent.auth")
 local Failure = require("cosmic.failure")
@@ -381,19 +381,34 @@ local function marked(messages: {Json.Value}): {Json.Value}
   return out
 end
 
---- The body of a request for `input`; `reads_on` is whether a later request goes on from this one's end.
-local function body_of(input: Provider.Input, reads_on: boolean): {string: Json.Value}
+--- The body of a request for `input`, with `ask`, where one is given, as the user's words after the conversation.
+local function body_of(input: Provider.Input, ask?: string): {string: Json.Value}
   local messages = chat_messages(input)
   -- Anthropic's models cache up to a mark: with one at the end, the next request reads the conversation so far from
   -- the cache.
-  if reads_on and input.model:sub(1, 10) == "anthropic/" then messages = marked(messages) end
+  local claude = input.model:sub(1, 10) == "anthropic/"
+  if claude then messages = marked(messages) end
+  -- Anthropic's models keep a cache for each effort, so a request for a summary has the conversation's. The rest sum up
+  -- at a low one.
+  local effort = if ask ~= nil and not claude then "low"
+    elseif input.effort == "xhigh" or input.effort == "max" then "high"
+    else input.effort end
+  if ask ~= nil then
+    -- After the mark, which is then where the last request's was: the conversation is read from the cache.
+    local with: mut {Json.Value} = {}
+    for _, m in ipairs(messages) do
+      with[#with + 1] = m
+    end
+    with[#with + 1] = { role = "user", content = ask }
+    messages = with
+  end
   local out: mut {string: Json.Value} = {
     model = input.model,
     messages = Json.array(messages),
     max_tokens = input.max_tokens,
     stream = input.stream,
     -- A model with no reasoning ignores it.
-    reasoning = { effort = if input.effort == "xhigh" or input.effort == "max" then "high" else input.effort end },
+    reasoning = { effort = effort },
     -- The cost of each request is in its usage.
     usage = { include = true },
   }
@@ -403,32 +418,19 @@ local function body_of(input: Provider.Input, reads_on: boolean): {string: Json.
   if session ~= nil then out["session_id"] = session end
   local fns = functions(input.tools)
   if #fns > 0 then out["tools"] = Json.array(fns) end
+  -- The tool choice leaves the cache of Anthropic's models as it is.
+  if #fns > 0 and ask ~= nil then out["tool_choice"] = "none" end
   return out
 end
 
 local function body(input: Provider.Input): {string: Json.Value}
-  return body_of(input, true)
+  return body_of(input)
 end
 
 --- The body of a request that asks the model to sum up the conversation of `input`: its messages, then the ask, with
 --- the tools named (the conversation holds calls of them) but none to be called.
 local function summary(input: Provider.Input): {string: Json.Value}
-  local asked: mut {Json.Value} = {}
-  for _, m in ipairs(input.messages) do
-    asked[#asked + 1] = m
-  end
-  asked[#asked + 1] = { role = "user", content = Json.array({ { type = "text", text = OpenRouter.SUMMARY_ASK } }) }
-  local out: mut {string: Json.Value} = {}
-  -- Low effort: a model whose reasoning counts against max_tokens keeps the most of them for the summary.
-  -- No request reads on from this one, so its end is not worth a cache write; and the conversation is not read from
-  -- the cache either, as Anthropic's holds it by the effort and the tool choice, which differ here.
-  for k, v in pairs(body_of({ model = input.model, effort = "low", system = input.system, where = input.where,
-      tools = input.tools, messages = asked, max_tokens = input.max_tokens, stream = input.stream,
-      session = input.session }, false)) do
-    out[k] = v
-  end
-  if out["tools"] ~= nil then out["tool_choice"] = "none" end
-  return out
+  return body_of(input, OpenRouter.SUMMARY_ASK)
 end
 
 local function headers(signed: {string: string}): {string: string}

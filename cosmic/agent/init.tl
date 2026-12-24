@@ -607,8 +607,9 @@ local PRICES <const>: {string: Agent.Price} = {
 local SHORT_PROMPT <const> = 100000
 
 local MAX_TOKENS <const> = 32000
---- The most a summary of the conversation may be, where the provider's server compacts none.
-local SUMMARY_TOKENS <const> = 8000
+--- The most a summary of the conversation may be, where the provider's server compacts none: with the
+--- thinking before it, for which Anthropic asks for 16000 at least of Opus 5.6.
+local SUMMARY_TOKENS <const> = 16000
 
 --- What an error says, where even its tostring raises.
 local function told(err: any): string
@@ -972,17 +973,22 @@ end
 --- The least a reply may be: with less room by the count here, which is more than most text is, the provider says
 --- whether the request fits.
 local LEAST_TOKENS <const> = 4000
+--- The most a summary may be in a context of which this is an eighth or more.
+local SMALL_SUMMARY <const> = 8000
 --- The least a summary may be.
 local LEAST_SUMMARY <const> = 1000
 
 --- The most tokens a reply of `s` may be, of `most`, to a request that reads `reads`: a quarter of what the model takes
 --- or what is left of it, where those are less, since a request whose input and `max_tokens` pass the model's context
---- is refused.
+--- is refused. A summary is no more than an eighth either, past [`SMALL_SUMMARY`]: of a small context, the room is worth
+--- more to the conversation.
 local function reply_tokens(s: Agent.Session, most: integer, reads: integer): integer
   local context = s.context
   if context == nil then return most end
-  local least = if most == SUMMARY_TOKENS then LEAST_SUMMARY else LEAST_TOKENS end
-  return math.min(most, context // 4, math.max(context - reads, least))
+  local summary = most == SUMMARY_TOKENS
+  local least = if summary then LEAST_SUMMARY else LEAST_TOKENS end
+  local share = if summary then math.min(context // 4, math.max(context // 8, SMALL_SUMMARY)) else context // 4 end
+  return math.min(most, share, math.max(context - reads, least))
 end
 
 --- The last message of `s` that is not a summary alone: the user's, or the model's.
