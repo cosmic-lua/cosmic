@@ -3473,7 +3473,7 @@ local function test_the_arguments_of_a_library_call_are_read_where_they_are_writ
   -- the error stands on the literal: the receiver of a method call is the first argument
   local r = Programs.run("local x = (\"%y\"):format(1)\nprint(x)\n")
   local first = r.errors[1]
-  assert(first ~= nil and first.y == 1 and first.x == 11 and first.length == 6, tostring(first ~= nil and first.length)) -- checked: or_mix
+  assert(first ~= nil and first.y == 1 and first.x == 11 and first.length == 6, if first ~= nil then tostring(first.length) else "no error" end)
   -- and `~=` says the test is always true
   assert(has(msg_of("local x = 1\nprint(type(x) ~= \"int\")\n"), "so the test is always true"))
   assert(has(msg_of("local x = 1\nprint(type(x) == \"int\")\n"), "so the test is always false"))

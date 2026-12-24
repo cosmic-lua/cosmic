@@ -42,7 +42,7 @@ local REFUSING <const> = {
 local ARMS <const> = { "{{if .a}}<b {{end}}", "{{range .l}}<a title=\"{{end}}", "{{with .w}}<!--{{end}}" }
 
 --- The heads of an `html` template.
-local HTML_HEADS <const> = { HEADS[1], HEADS[3] } -- checked: array_of_optional
+local HTML_HEADS <const> = { assert(HEADS[1]), assert(HEADS[3]) }
 
 --- Actions, well-formed and not, and braces that are not actions.
 local ACTIONS <const> = {

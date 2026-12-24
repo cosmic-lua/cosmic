@@ -374,7 +374,7 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
   if proc then held_binds[#held_binds + 1] = { path = "/proc", idmap = false } end
   local tmp: integer?
   if setup.tmp == true then tmp = require("cosmic.sandbox").tmp_bytes(merged.limits) end
-  return { binds = held_binds, tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
+  return { binds = held_binds, tmp = tmp, tmp_exec = if tmp_exec then true else nil end }, ""
 end
 
 --- Why a `u` grant cannot be held under `isolate` file, or "". Below

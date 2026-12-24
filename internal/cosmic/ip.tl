@@ -42,9 +42,9 @@ local MAX_ADDRESS <const> = 45
 --- zero), or nil.
 local function parse4(text: string): {integer}?
   local a, b, c, d = text:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-  if a == nil then return nil end
+  if a == nil or b == nil or c == nil or d == nil then return nil end
   local out: mut {integer} = {}
-  for _, part in ipairs({ a, b, c, d }) do -- checked: array_of_optional
+  for _, part in ipairs({ a, b, c, d }) do
     if #part > 3 or (#part > 1 and part:sub(1, 1) == "0") then return nil end
     local n = math.tointeger(tonumber(part))
     if n == nil or n > 255 then return nil end
