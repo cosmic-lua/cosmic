@@ -244,7 +244,7 @@ function Paths.main(argv: {string}): integer
   if Fs.basename(project) == "candidate" then
     directory = assert(Env.get("XDG_CACHE_HOME")) .. "/trees/candidate"
   end
-  assert(Descriptor.put(Descriptor.stdout, directory .. "\n"))
+  print(directory)
   return 0
 end
 return Paths
@@ -512,7 +512,7 @@ local record Paths end
 function Paths.main(argv: {string}): integer
   local project = assert(argv[1])
   if Fs.basename(project) == "candidate" then return 1 end
-  assert(Descriptor.put(Descriptor.stdout, project .. "/o\n"))
+  print(project .. "/o")
   return 0
 end
 return Paths

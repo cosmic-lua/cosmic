@@ -11,7 +11,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 
 local function test_product_setup_rejects_missing_boot_outputs(tmp: string)
   assert(Fs.mkdirs(tmp .. "/root/internal/build"))
-  assert(Fs.write(tmp .. "/root/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Descriptor.put(Descriptor.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
+  assert(Fs.write(tmp .. "/root/internal/build/paths.tl", "local record Paths end\nfunction Paths.main(argv: {string}): integer\n  print(assert(argv[1]) .. \"/o\")\n  return 0\nend\nreturn Paths\n"))
   Test.raises(function()
     ProductSetup.build(tmp .. "/root", tmp .. "/product", tmp .. "/work")
   end, "/o/bin/cosmic")
@@ -20,7 +20,7 @@ end
 
 local function test_launcher_setup_rejects_missing_targets(tmp: string)
   assert(Fs.mkdirs(tmp .. "/root/internal/build"))
-  assert(Fs.write(tmp .. "/root/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Descriptor.put(Descriptor.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
+  assert(Fs.write(tmp .. "/root/internal/build/paths.tl", "local record Paths end\nfunction Paths.main(argv: {string}): integer\n  print(assert(argv[1]) .. \"/o\")\n  return 0\nend\nreturn Paths\n"))
   Test.raises(function()
     LauncherSetup.build(tmp .. "/root", tmp .. "/launcher", "target",
       tmp .. "/work")

@@ -7,8 +7,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 
 local function source(path: string, body: string, environment?: boolean)
   assert(Fs.mkdirs(path .. "/internal/build"))
-  assert(Fs.write(path .. "/internal/build/paths.tl", (if environment == true then 'local Env = require("cosmic.env")\n' else "" end) .. [[
-local Fs = require("cosmic.fs")
+  assert(Fs.write(path .. "/internal/build/paths.tl", (if environment == true then 'local Env = require("cosmic.env")\nlocal Fs = require("cosmic.fs")\n' else "" end) .. [[
 local record Paths end
 function Paths.main(_argv: {string}): integer
 ]] .. body .. [[
@@ -21,7 +20,7 @@ local function test_resolution_uses_the_child_environment_and_source_checkout(tm
   local checkout, project = tmp .. "/source tree", tmp .. "/application"
   assert(Fs.mkdirs(project))
   source(checkout, [[
-  assert(Descriptor.put(Descriptor.stdout, assert(Env.get("COSMIC_BUILD_HOME")) .. "/" .. Fs.basename(assert(_argv[1])) .. "\n"))
+  print(assert(Env.get("COSMIC_BUILD_HOME")) .. "/" .. Fs.basename(assert(_argv[1])))
   return 0
 ]], true)
   local a, b = { COSMIC_BUILD_HOME = tmp .. "/a" }, { COSMIC_BUILD_HOME = tmp .. "/b" }
@@ -33,7 +32,7 @@ end
 
 local function test_a_failed_resolver_is_not_used_as_a_directory(tmp: string)
   source(tmp, [[
-  assert(Descriptor.put(Descriptor.stderr, "invalid build home\n"))
+  require("cosmic.log").new("resolver"):complain("invalid build home")
   return 2
 ]])
   Test.raises(function() BuildPaths.directory(tmp, {}) end, "invalid build home")
@@ -41,7 +40,7 @@ end
 
 local function test_extra_output_is_refused(tmp: string)
   source(tmp, [[
-  assert(Descriptor.put(Descriptor.stdout, "/first\n/second\n"))
+  print("/first\n/second")
   return 0
 ]])
   Test.raises(function() BuildPaths.directory(tmp, {}) end, "did not print one path")

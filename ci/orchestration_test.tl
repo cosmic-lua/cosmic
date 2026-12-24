@@ -101,7 +101,7 @@ end
 --- in the new grammar, as it is in the tree.
 local function build_resolver(root: string)
   assert(Fs.mkdirs(root .. "/internal/build"))
-  assert(Fs.write(root .. "/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths\n  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n  assert(Descriptor.put(Descriptor.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
+  assert(Fs.write(root .. "/internal/build/paths.tl", "local record Paths\n  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n  print(assert(argv[1]) .. \"/o\")\n  return 0\nend\nreturn Paths\n"))
 end
 
 --- The driver reads its context (GITHUB_WORKSPACE, RUNNER_TEMP, COSMIC_WORKER, TARGET) from the

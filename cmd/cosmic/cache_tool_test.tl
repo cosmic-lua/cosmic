@@ -75,7 +75,7 @@ local function test_long_lived_reader_prevents_a_save_ready_wal_snapshot(tmp: st
   local script = 'local Sqlite = require("cosmic.sqlite") local Fs = require("cosmic.fs") ' ..
     'local db = assert(Sqlite.open(' .. string.format("%q", path) .. ')) ' ..
     'assert(db:exec("BEGIN")) assert(db:rows("SELECT * FROM keep")) ' ..
-    'assert(Fs.stdout:write("r")) assert(Fs.stdin:read(1)) assert(db:exec("ROLLBACK")) assert(db:close())'
+    'assert(Fs.stdout:write("r")) local _ = Fs.stdin:read(1)! assert(db:exec("ROLLBACK")) assert(db:close())'
   local reader_start = Test.cosmic({ "-e", script }, { timeout_ns = Child.FOREVER, cwd = tmp,
     stdin = "stream", stdout = "stream", stderr = "capture" })
   local reader <close> = assert(Child.start(reader_start.argv, reader_start.options))
