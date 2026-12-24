@@ -2899,27 +2899,16 @@ local function at_match(): boolean
   return false
 end
 
---- Refuses the `match` at the current token, and skips it to its `end`.
+--- Refuses the `match` at the current token, and skips it: to the `end` that begins a line at its column, or to the end of
+--- the source where none does.
 local function refuse_match(): Ast.Stat
   local first = S.pos
   report("match_statement", first, "`match` is not in the grammar")
-  local open = 0
-  while S.kind ~= "$EOF$" do
-    local t, before, after = S.text, S.texts[S.pos - 1], peek_text(1)
-    if before == "." or (before == ":" and t ~= "function") or after == ":" or after == "=" then
-      -- The name of a field.
-    elseif t == "do" or t == "if" or (t == "function" and before ~= ":") or
-        (DECL_WORD[t] == true and t ~= "type" and peek_kind(1) == "identifier") then
-      open = open + 1
-    elseif t == "end" then
-      open = open - 1
-      if open == 0 then
-        advance()
-        break
-      end
-    end
+  local column = Lexer.x(S.tokens, first)
+  while S.kind ~= "$EOF$" and not (S.text == "end" and begins_line(S.pos) and Lexer.x(S.tokens, S.pos) == column) do
     advance()
   end
+  advance()
   return error_node(first)
 end
 
