@@ -131,6 +131,7 @@ function OpenRouter.context(model: string, get: function(path: string): string?)
     local endpoint = Json.object_of(item)
     local takes = Json.integer_of(endpoint and endpoint["context_length"])
     if takes ~= nil and takes > 0 and (most == nil or takes > most) then most = takes end
+    -- The least of any endpoint: which one serves a request is not known before it.
     -- `"pricing":{"prompt":"0.0000001","overrides":[{"min_prompt_tokens":100000,"prompt":"0.0000005"}]}`
     local pricing = Json.object_of(endpoint and endpoint["pricing"])
     for _, each in ipairs(Json.array_of(pricing and pricing["overrides"]) or {}) do

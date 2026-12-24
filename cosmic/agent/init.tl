@@ -52,19 +52,20 @@
 --- the next request continues them. There is no limit on turns, no
 --- approval of tool calls.
 ---
---- A conversation has no length limit either: past 150k tokens of
---- input (90k of Haiku 5.5, whose prices rise at 100k), the server sums up what came before into a compaction block
---- at the head of its reply (server-side compaction). cosmic agent keeps
---- and sends the whole conversation still, and the server reads it
---- from the last compaction block on, so a request after one costs
---- what the summary and the turns since cost. A provider whose server
---- compacts none (OpenRouter) asks the model for that summary itself,
---- by a request of its own before a request that would read past its `compact_at`,
---- sends the summary in place of what came before the newest step (the
---- last prompt, or the last calls and their results), keeps it at
---- the head of the reply the same way, and from then on sends only
---- the summary, that step and what came since. What the summary leaves
---- out is still in sessions.db, where Host.history in run finds it.
+--- A conversation has no length limit either: past 150k tokens of input
+--- (90k of Haiku 5.5, whose prices rise at 100k), the server sums up
+--- what came before into a compaction block at the head of its reply
+--- (server-side compaction). cosmic agent keeps and sends the whole
+--- conversation still, and the server reads it from the last compaction
+--- block on, so a request after one costs what the summary and the
+--- turns since cost. A provider whose server compacts none (OpenRouter)
+--- asks the model for that summary itself, by a request of its own
+--- before a request that would read past its `compact_at`, sends the
+--- summary in place of what came before the newest step (the last
+--- prompt, or the last calls and their results), keeps it at the head
+--- of the reply the same way, and from then on sends only the summary,
+--- that step and what came since. What the summary leaves out is still
+--- in sessions.db, where Host.history in run finds it.
 ---
 --- Each request asks the API (beta headers): to fall back to another
 --- model where one refuses (server-side-fallback-2026-07-01); to say
