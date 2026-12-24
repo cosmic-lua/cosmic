@@ -1,0 +1,14 @@
+file: src/lstrlib.c
+note: string.format reads "%s", "%d" and the like, with no flag, width or precision, without strspn, and writes an integer with a width ("%5d", "%02d", "%08x") itself, where musl's snprintf reads the format again for some 600 instructions. All other items, and every item that is wrong, go the way they went.
+--- find
+  /* spans flags, width, and precision ('0' is included as a flag) */
+  size_t len = strspn(strfrmt, L_FMTFLAGSF "123456789.");
+--- replace
+  size_t len;
+  if (isalpha(cast_uchar(*strfrmt))) {  /* the specifier alone? */
+    form[0] = '%'; form[1] = *strfrmt; form[2] = '\0';
+    return strfrmt;
+  }
+  /* spans flags, width, and precision ('0' is included as a flag) */
+  len = strspn(strfrmt, L_FMTFLAGSF "123456789.");
+--- end

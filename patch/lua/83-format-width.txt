@@ -1,0 +1,45 @@
+file: src/lstrlib.c
+note: Writes an integer with a width: see patch/lua/82-format-short.txt.
+--- find
+static int str_format (lua_State *L) {
+--- replace
+/*
+** Write an integer for "%<width>d", "%<width>i" or "%<width>x", the width of one or two
+** digits and a '0' before it at most. Its length, or 0 where 'form' or the
+** value is anything else.
+*/
+static int putwidth (lua_State *L, int arg, const char *form, char *buff) {
+  const char *spec = form + 1;
+  char digits[32];
+  char *end = digits + sizeof(digits), *first = end;
+  char pad = ' ';
+  int width, nb = 0, neg;
+  unsigned base;
+  lua_Integer n;
+  lua_Unsigned rest;
+  if (*spec == '0') { pad = '0'; spec++; }
+  if (!isdigit(cast_uchar(*spec)) || *spec == '0') return 0;
+  width = *spec++ - '0';
+  if (isdigit(cast_uchar(*spec))) width = width * 10 + (*spec++ - '0');
+  if (*spec == 'd' || *spec == 'i') base = 10;
+  else if (*spec == 'x') base = 16;
+  else return 0;
+  if (!lua_isinteger(L, arg)) return 0;
+  n = lua_tointeger(L, arg);
+  neg = (base == 10 && n < 0);
+  rest = neg ? 0u - (lua_Unsigned)n : (lua_Unsigned)n;
+  do {
+    *--first = "0123456789abcdef"[rest % base];
+    rest /= base;
+  } while (rest != 0);
+  width -= cast_int(end - first) + neg;
+  if (neg && pad == '0') buff[nb++] = '-';
+  for (; width > 0; width--) buff[nb++] = pad;
+  if (neg && pad == ' ') buff[nb++] = '-';
+  memcpy(buff + nb, first, ct_diff2sz(end - first));
+  return nb + cast_int(end - first);
+}
+
+
+static int str_format (lua_State *L) {
+--- end
