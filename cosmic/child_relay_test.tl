@@ -420,7 +420,7 @@ return function(argv: {string}): integer
   for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
     if name:find("^cosmic%-relay%-") then left[#left + 1] = name end
   end
-  local _, _ = Fs.put(Fs.stdout, (if started == nil then "refused: " .. tostring(why) else "started" end) .. "\nrunning: " ..
+  local _, _ = Fs.stdout:write((if started == nil then "refused: " .. tostring(why) else "started" end) .. "\nrunning: " ..
     table.concat(running, ",") .. "\ndirectories: " .. table.concat(left, ","))
   return 0
 end
@@ -482,7 +482,7 @@ return function(argv: {string}): integer
     policy = { setup = { database = { path = (argv[1] or ""), sha256 = nil } }, grants = { { connect = "127.0.0.2:" .. (argv[2] or "") } } },
     stdout = "capture", stderr = "capture", relay_log = log })
   assert(result, why)
-  local _, _ = Fs.put(Fs.stdout, assert(result.stdout))
+  local _, _ = Fs.stdout:write(assert(result.stdout))
   return 0
 end
 ]==]
@@ -739,7 +739,7 @@ return function(argv: {string}): integer
       end,
     })
     assert(result, tostring(why))
-    local _, _ = Fs.put(Fs.stdout, assert(result.stdout) .. "asked\t" .. asked .. "\n")
+    local _, _ = Fs.stdout:write(assert(result.stdout) .. "asked\t" .. asked .. "\n")
   end)
   return 0
 end
@@ -898,7 +898,7 @@ return function(argv: {string}): integer
       policy = { setup = { database = { path = argv[1] or "" } },
         grants = { { connect = "localhost:5432" }, { connect = "localhost:5433" } } },
       route_failed = function(host: string, at: integer, failure: Failure)
-        local _, _ = Fs.put(Fs.stderr, ("%s:%d %s\n"):format(host, at, tostring(failure)))
+        local _, _ = Fs.stderr:write(("%s:%d %s\n"):format(host, at, tostring(failure)))
       end,
       routes = { ["localhost:5432"] = function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
         local conn, failure = Net.connect(Net.tcp("127.0.0.2", port), { timeout_ns = timeout_ns })
@@ -908,7 +908,7 @@ return function(argv: {string}): integer
       end },
     })
     assert(result, tostring(why))
-    local _, _ = Fs.put(Fs.stdout, assert(result.stdout))
+    local _, _ = Fs.stdout:write(assert(result.stdout))
   end)
   return 0
 end

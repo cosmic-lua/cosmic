@@ -80,6 +80,8 @@ struct spawn_plan {
   int credentials;
   uid_t user;
   gid_t group;
+  /* The cgroup.procs of the cgroup the child joins first, or -1. */
+  int cgroup;
   /* The Landlock ruleset `grants` made to restrict the child to, or -1. */
   int confine;
   /* Whether the child is held to the promises filter (core/promises.c),

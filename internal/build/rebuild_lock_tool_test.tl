@@ -48,15 +48,15 @@ end
 --- the run's, not its workers', and a sandbox nested in this test's own
 --- is one a host may refuse, so the run means the same everywhere.
 local function start_test(root: string, output: string): Child.Handle
-  local fd = assert(Fs.open_write(output)):release()
+  local out = assert(Fs.open_write(output))
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.COSMIC_VERDICT_CACHE = "0" -- checked: map_field
   local started = Test.cosmic({ "test" }, { timeout_ns = Child.FOREVER,
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
+    cwd = root, env = env, stdout = out.fd, stderr = out.fd, process_group = true,
   })
   local h = assert(Child.start(started.argv, started.options))
-  assert(Fs.close(fd))
+  assert(out:close())
   return h
 end
 
@@ -155,11 +155,11 @@ local function test_runs_started_at_once_hold_the_lock_one_at_a_time(tmp: string
       -- Each run's stderr goes to a file, where its "waiting for it" shows once it has found the lock held.
       local file = tmp .. "/run" .. tostring(i) .. ".err"
       errors[#errors + 1] = file
-      local fd = assert(Fs.open_write(file)):release()
+      local opened = assert(Fs.open_write(file))
       local started = Test.cosmic({ "-e", script }, { timeout_ns = Clock.seconds(30), cwd = tmp,
-        env = Test.environment(), stdout = "capture", stderr = fd })
+        env = Test.environment(), stdout = "capture", stderr = opened.fd })
       local child = assert(Child.start(started.argv, started.options))
-      assert(Fs.close(fd))
+      assert(opened:close())
       children[#children + 1] = child
     end
     await("the three runs to start", function(): boolean
@@ -234,13 +234,13 @@ local function test_a_write_of_the_projection_waits_for_the_lock(tmp: string)
   assert(Fs.write(root .. "/hello.tl", 'print("hello")\n'))
   assert(rebuild_lock.take(root, 0, "test") == "held")
   local output = tmp .. "/run.out"
-  local fd = assert(Fs.open_write(output)):release()
+  local opened = assert(Fs.open_write(output))
   local started = Test.cosmic({ "hello.tl" }, { timeout_ns = Child.FOREVER,
-    cwd = root, env = tree_run_environment(), stdout = fd, stderr = fd,
+    cwd = root, env = tree_run_environment(), stdout = opened.fd, stderr = opened.fd,
     process_group = true,
   })
   local h = assert(Child.start(started.argv, started.options))
-  assert(Fs.close(fd))
+  assert(opened:close())
   local ok, failure = pcall(await, "the write to wait", function(): boolean
     local got, _ = Fs.read(output)
     local text = got or ""
@@ -292,13 +292,13 @@ local function test_a_build_commits_its_row_before_it_waits_to_publish(tmp: stri
   local working = build_paths.resolve(root).working
   assert(rebuild_lock.take(root, 0, "test") == "held")
   local output = tmp .. "/run.out"
-  local fd = assert(Fs.open_write(output)):release()
+  local sink = assert(Fs.open_write(output))
   local started = Test.cosmic({ "hello.tl" }, { timeout_ns = Child.FOREVER,
-    cwd = root, env = tree_run_environment(), stdout = fd, stderr = fd,
+    cwd = root, env = tree_run_environment(), stdout = sink.fd, stderr = sink.fd,
     process_group = true,
   })
   local h = assert(Child.start(started.argv, started.options))
-  assert(Fs.close(fd))
+  assert(sink:close())
   local ok, failure = pcall(await, "the write to wait", function(): boolean
     local got, _ = Fs.read(output)
     local text = got or ""
@@ -326,13 +326,13 @@ local function test_a_waiting_projection_keeps_its_compiled_snapshot(tmp: string
     assert(Fs.write(root .. "/main.tl", original))
     assert(rebuild_lock.take(root, 0, "test") == "held")
     local output = root .. "/a.out"
-    local fd = assert(Fs.open_write(output)):release()
+    local opened = assert(Fs.open_write(output))
     local started = Test.cosmic({ "main.tl" }, { timeout_ns = Child.FOREVER,
-      cwd = root, env = tree_run_environment(), stdout = fd, stderr = fd,
+      cwd = root, env = tree_run_environment(), stdout = opened.fd, stderr = opened.fd,
       process_group = true,
     })
     local a = assert(Child.start(started.argv, started.options))
-    assert(Fs.close(fd))
+    assert(opened:close())
     local ok, failure = pcall(function()
       await("the compiled result to wait for publication", function(): boolean
         local got, _ = Fs.read(output)

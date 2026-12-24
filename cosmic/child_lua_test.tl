@@ -55,8 +55,8 @@ end
 local sleep = fixture.sleeping
 
 --- `cat`: stdin to stdout, to its end.
-local CAT <const> = FS .. 'while true do local s = assert(Fs.take(0, 65536)) ' ..
-  'if s == "" then break end assert(Fs.put(1, s)) end '
+local CAT <const> = FS .. 'while true do local s = Fs.stdin:read(65536)! ' ..
+  'if s == false then break end assert(Fs.stdout:write(s)) end '
 
 local AGAIN <const> = fixture.AGAIN
 
@@ -72,10 +72,10 @@ local function test_argv_environment_directory_and_file_output(tmp: string)
   local path = tmp .. "/answer"
   local fd = ChildToolFixture.output(path)
   local r = assert(Child.run(lua('local a, b = ... if a == nil or b == nil then return 2 end ' .. SYS .. FS ..
-      'assert(Fs.put(1, a .. "|" .. b .. "|" .. (sys.getenv("WORD") or "") .. ' ..
+      'assert(Fs.stdout:write(a .. "|" .. b .. "|" .. (sys.getenv("WORD") or "") .. ' ..
       'assert(sys.getcwd()) .. "\\n"))', { "a b", "" },
     { timeout_ns = Child.FOREVER, cwd = tmp, env = { WORD = "value" }, stdout = fd })))
-  assert(Fs.close(fd))
+  assert(sys.close(fd))
   assert(r.ok)
   assert(assert(Fs.read(path)) == "a b||value" .. assert(Fs.absolute(tmp)) .. "\n")
 end
@@ -83,19 +83,19 @@ end
 local function test_large_redirect_does_not_depend_on_pipe_capacity(tmp: string)
   local path = tmp .. "/large"
   local fd = ChildToolFixture.output(path)
-  local r = assert(Child.run(lua(FS .. 'assert(Fs.put(1, string.rep("0123456789", 10000)))',
+  local r = assert(Child.run(lua(FS .. 'assert(Fs.stdout:write(string.rep("0123456789", 10000)))',
     nil, { timeout_ns = Child.FOREVER, stdout = fd })))
-  assert(Fs.close(fd))
+  assert(sys.close(fd))
   assert(r.ok and #assert(Fs.read(path)) == 100000)
 end
 
 local function test_redirect_source_descriptor_does_not_leak(tmp: string)
-  local fd = assert(Fs.open_write(tmp .. "/out")):release()
+  local file = assert(Fs.open_write(tmp .. "/out"))
   local r = assert(Child.run(lua(SYS ..
       'local source = assert(math.tointeger(tonumber(sys.getenv("SOURCE")))) ' ..
       'if sys.fstat(source) == nil then return 0 end return 1',
-    nil, { timeout_ns = Child.FOREVER, env = { SOURCE = tostring(fd) }, stdout = fd })))
-  assert(Fs.close(fd))
+    nil, { timeout_ns = Child.FOREVER, env = { SOURCE = tostring(file.fd) }, stdout = file.fd })))
+  assert(file:close())
   assert(r.ok)
 end
 
@@ -140,7 +140,7 @@ local function test_timeout_kills_the_process_group_and_reaps_child(tmp: string)
     local fd = ChildToolFixture.output(path)
     local h = assert(Child.start(lua(AGAIN ..
         "local h = again('" .. sleep(30000) .. "', { timeout_ns = -1, process_group = false }) " .. FS ..
-        "assert(Fs.put(1, tostring(h.pid))) local _, _ = h:wait()",
+        "assert(Fs.stdout:write(tostring(h.pid))) local _, _ = h:wait()",
       nil, { timeout_ns = Child.FOREVER, stdout = fd, stderr = fd })))
     await("the child to say it is ready", function(): boolean
       return assert(Fs.stat(path)).size > 0
@@ -150,7 +150,7 @@ local function test_timeout_kills_the_process_group_and_reaps_child(tmp: string)
     local contents = assert(Fs.read(path))
     local pid = assert(fixture.host_pid(h.pid, assert(math.tointeger((assert(tonumber(contents)))))))
     local r = assert(h:wait(Clock.ms(40)))
-    assert(Fs.close(fd))
+    assert(sys.close(fd))
     assert(r.timed_out and not r.ok)
     -- A process-group timeout includes descendants. Signal zero would succeed
     -- for a surviving process (or fail with EPERM, not ESRCH).
@@ -266,7 +266,7 @@ local function test_success_results_carry_empty_errors()
 end
 
 local function test_captures_stdout_and_stderr_apart()
-  local r = assert(Child.run(lua(FS .. 'local _, _ = Fs.put(1, "out") local _, _ = Fs.put(2, "err") return 3', nil,
+  local r = assert(Child.run(lua(FS .. 'local _, _ = Fs.stdout:write("out") local _, _ = Fs.stderr:write("err") return 3', nil,
     { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })))
   assert(r.code == 3 and not r.ok)
   assert(r.stdout == "out" and r.stderr == "err")
@@ -275,7 +275,7 @@ local function test_captures_stdout_and_stderr_apart()
 end
 
 local function test_stderr_can_share_captured_stdout()
-  local r = assert(Child.run(lua(FS .. 'local _, _ = Fs.put(1, "a") local _, _ = Fs.put(2, "b") local _, _ = Fs.put(1, "c")', nil,
+  local r = assert(Child.run(lua(FS .. 'local _, _ = Fs.stdout:write("a") local _, _ = Fs.stderr:write("b") local _, _ = Fs.stdout:write("c")', nil,
     { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })))
   assert(r.ok and r.stdout == "abc" and r.stderr == nil)
 end
@@ -297,7 +297,7 @@ local function test_a_child_that_stops_reading_ends_the_input_quietly()
 end
 
 local function test_capture_keeps_the_newest_bytes_past_the_limit()
-  local r = assert(Child.run(lua(FS .. 'for _ = 1, 1000 do local _, _ = Fs.put(1, "0123456789") end local _, _ = Fs.put(1, "END")',
+  local r = assert(Child.run(lua(FS .. 'for _ = 1, 1000 do local _, _ = Fs.stdout:write("0123456789") end local _, _ = Fs.stdout:write("END")',
     nil, { timeout_ns = Child.FOREVER, stdout = "capture", capture_limit = 100 })))
   assert(r.ok and r.truncated)
   local kept = assert(r.stdout)
@@ -305,7 +305,7 @@ local function test_capture_keeps_the_newest_bytes_past_the_limit()
 end
 
 local function test_null_streams()
-  local r = assert(Child.run(lua(CAT .. 'local _, _ = Fs.put(1, "gone") local _, _ = Fs.put(2, "gone")', nil,
+  local r = assert(Child.run(lua(CAT .. 'local _, _ = Fs.stdout:write("gone") local _, _ = Fs.stderr:write("gone")', nil,
     { timeout_ns = Child.FOREVER, stdin = "null", stdout = "null", stderr = "null" })))
   assert(r.ok and r.stdout == nil)
 end
@@ -314,10 +314,10 @@ local function test_more_descriptors_by_number(tmp: string)
   local path = tmp .. "/five"
   local fd = ChildToolFixture.output(path)
   -- Descriptors 19 and 20: a sealed child's SQLite holds its database open at a low number.
-  local r = assert(Child.run(lua(FS .. SYS .. 'local _, _ = Fs.put(3, "report") local _, _ = Fs.put(20, "five") ' ..
+  local r = assert(Child.run(lua(FS .. SYS .. 'local _, _ = Fs.from_fd(3):write("report") local _, _ = Fs.from_fd(20):write("five") ' ..
       'if sys.fstat(19) == nil then return 0 end return 1', nil,
     { timeout_ns = Child.FOREVER, fds = { [3] = "capture", [20] = fd }, stdout = "capture" })))
-  assert(Fs.close(fd))
+  assert(sys.close(fd))
   assert(r.ok, "code " .. tostring(r.code))
   assert(r.captured[3] == "report" and r.stdout == "")
   assert(assert(Fs.read(path)) == "five")
@@ -342,9 +342,9 @@ end
 --- prints what it is sent, through the stdin stream, only after its
 --- first output has been read.
 local function test_streams_are_read_and_written_while_the_child_runs()
-  local h = assert(Child.start(lua(FS .. 'local _, _ = Fs.put(1, "first") local x = "" while true do ' ..
-      'local c = assert(Fs.take(0, 1)) if c == "" or c == "\\n" then break end x = x .. c end ' ..
-      'local _, _ = Fs.put(1, "second-" .. x)', nil, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })))
+  local h = assert(Child.start(lua(FS .. 'local _, _ = Fs.stdout:write("first") local x = "" while true do ' ..
+      'local c = Fs.stdin:read(1)! if c == false or c == "\\n" then break end x = x .. c end ' ..
+      'local _, _ = Fs.stdout:write("second-" .. x)', nil, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })))
   local stdout = assert(h.stdout_stream)
   local stdin = assert(h.stdin_stream)
   assert(h.stderr_stream == nil)
@@ -365,8 +365,8 @@ end
 --- Reading stdout services stderr meanwhile, so a child that fills
 --- stderr before it writes stdout does not stall the read.
 local function test_reading_stdout_does_not_stall_on_a_full_stderr()
-  local h = assert(Child.start(lua(FS .. 'assert(Fs.put(2, string.rep("0123456789", 20000))) ' ..
-      'local _, _ = Fs.put(1, "done")', nil, { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stream" })))
+  local h = assert(Child.start(lua(FS .. 'assert(Fs.stderr:write(string.rep("0123456789", 20000))) ' ..
+      'local _, _ = Fs.stdout:write("done")', nil, { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stream" })))
   assert(read_all(assert(h.stdout_stream)) == "done")
   assert(#read_all(assert(h.stderr_stream)) == 200000)
   assert(assert(h:wait(Clock.seconds(5))).ok)
@@ -390,7 +390,7 @@ local function test_a_streamed_output_holds_the_child_at_its_limit()
   -- More than the pipe holds, which would otherwise take it all unread.
   local chunks = support.OVER_A_PIPE // 1024
   local h = assert(Child.start(lua(FS .. 'for _ = 1, ' .. tostring(chunks) ..
-      ' do assert(Fs.put(1, string.rep("0123456789abcdef", 64))) end',
+      ' do assert(Fs.stdout:write(string.rep("0123456789abcdef", 64))) end',
     nil, { timeout_ns = Child.FOREVER, stdout = "stream", capture_limit = 1 << 16 })))
   local deadline = Clock.monotonic_ns() + Clock.ms(300)
   while Clock.monotonic_ns() < deadline do
@@ -404,7 +404,7 @@ end
 --- What the child wrote before a wait settled it is still there to
 --- read afterward.
 local function test_a_streamed_output_is_read_after_the_wait()
-  local h = assert(Child.start(lua(FS .. 'local _, _ = Fs.put(1, "hello") local _, _ = Fs.put(2, "there")', nil,
+  local h = assert(Child.start(lua(FS .. 'local _, _ = Fs.stdout:write("hello") local _, _ = Fs.stderr:write("there")', nil,
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stdout" })))
   assert(assert(h:wait(Clock.seconds(5))).ok)
   assert(read_all(assert(h.stdout_stream)) == "hellothere")
@@ -432,7 +432,7 @@ end
 local function test_an_escaped_writer_does_not_hold_up_a_read()
   local started = Clock.monotonic_ns()
   local h = assert(Child.start(lua(AGAIN .. "local escaped = again('" .. sleep(ESCAPED_MS) ..
-      "') " .. FS .. 'local _, _ = Fs.put(1, "done " .. tostring(escaped.pid)) require("cosmic.sys").exit(0)', nil,
+      "') " .. FS .. 'local _, _ = Fs.stdout:write("done " .. tostring(escaped.pid)) require("cosmic.sys").exit(0)', nil,
     { timeout_ns = Child.FOREVER, stdout = "stream" })))
   local said = read_all(assert(h.stdout_stream))
   -- `kill(pid, 0)` succeeds on a zombie too, where this process adopted
@@ -449,7 +449,7 @@ end
 --- it started with SIGPIPE ignored (as a CI runner may start this
 --- process), stopped by its write's EPIPE.
 local function test_closing_a_streamed_output_ends_a_writer()
-  local h = assert(Child.start(lua(FS .. 'while true do local put, _ = Fs.put(1, "0123456789") if not put then break end end return 1', nil,
+  local h = assert(Child.start(lua(FS .. 'while true do local put, _ = Fs.stdout:write("0123456789") if not put then break end end return 1', nil,
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "null" })))
   local stdout = assert(h.stdout_stream)
   Test.chunk(stdout, 10)
@@ -463,7 +463,7 @@ end
 --- A streamed output's `read` refuses a `max_bytes` below 1 by raising,
 --- and a read of a positive one still returns.
 local function test_a_streamed_output_refuses_a_max_bytes_below_one()
-  local h = assert(Child.start(lua(FS .. 'local _, _ = Fs.put(1, "x")', nil, { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "null" })))
+  local h = assert(Child.start(lua(FS .. 'local _, _ = Fs.stdout:write("x")', nil, { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "null" })))
   local stdout = assert(h.stdout_stream)
   for _, bad in ipairs({ 0, -1 }) do
     local ok, why: boolean, any = pcall(function() local _, _ = stdout:read(bad) end)
@@ -505,8 +505,8 @@ end
 --- names the writer in a file, so the test ends it at its end.
 local function test_a_wait_holds_a_streamed_output_to_its_limit(tmp: string)
   local named = tmp .. "/writer"
-  local h = assert(Child.start(lua(AGAIN .. FS .. 'assert(Fs.put(1, string.rep("\\0", 2048))) ' ..
-      "local writer = again('" .. FS .. 'local _, _ = Fs.put(1, string.rep("\\\\0", 4000000))' .. "', " ..
+  local h = assert(Child.start(lua(AGAIN .. FS .. 'assert(Fs.stdout:write(string.rep("\\0", 2048))) ' ..
+      "local writer = again('" .. FS .. 'local _, _ = Fs.stdout:write(string.rep("\\\\0", 4000000))' .. "', " ..
       '{ timeout_ns = -1, process_group = false }) assert(Fs.write((...)!, tostring(writer.pid))) ' ..
       'require("cosmic.sys").exit(0)', { named },
     { timeout_ns = Child.FOREVER, stdout = "stream", capture_limit = 1024, process_group = false })))
@@ -540,7 +540,7 @@ local function test_a_wait_holds_a_streamed_output_to_its_limit(tmp: string)
 end
 
 local function test_a_streamed_read_of_nothing_is_refused()
-  local h = assert(Child.start(lua(FS .. 'local _, _ = Fs.put(1, "x")', nil, { timeout_ns = Child.FOREVER, stdout = "stream" })))
+  local h = assert(Child.start(lua(FS .. 'local _, _ = Fs.stdout:write("x")', nil, { timeout_ns = Child.FOREVER, stdout = "stream" })))
   local stdout = assert(h.stdout_stream)
   Test.raises(function() local _, _ = stdout:read(0) end)
   assert(read_all(stdout) == "x")
@@ -561,7 +561,7 @@ local function test_a_stdin_stream_write_after_the_wait_says_why()
 end
 
 local function test_try_wait_services_a_chatty_child()
-  local h = assert(Child.start(lua(FS .. 'assert(Fs.put(1, string.rep("0123456789", 20000)))',
+  local h = assert(Child.start(lua(FS .. 'assert(Fs.stdout:write(string.rep("0123456789", 20000)))',
     nil, { timeout_ns = Child.FOREVER, stdout = "capture" })))
   local deadline = Clock.monotonic_ns() + Clock.seconds(10)
   local polled = assert(h:try_wait())
@@ -581,7 +581,7 @@ local function test_exit_ends_and_reaps_what_the_group_left_behind()
   local function check()
     local h = assert(Child.start(lua(AGAIN .. "local h = again('" .. sleep(30000) ..
         "', { timeout_ns = -1, process_group = false }) " .. FS ..
-        'local _, _ = Fs.put(1, tostring(h.pid)) require("cosmic.sys").exit(0)', nil, { timeout_ns = Child.FOREVER, stdout = "capture" })))
+        'local _, _ = Fs.stdout:write(tostring(h.pid)) require("cosmic.sys").exit(0)', nil, { timeout_ns = Child.FOREVER, stdout = "capture" })))
     local r = assert(h:wait(Clock.seconds(5)))
     assert(r.ok and not r.timed_out and assert(math.tointeger(tonumber(r.stdout))) > 0)
     local alive, _, errno = sys.kill(-h.pid, 0)
@@ -597,7 +597,7 @@ end
 --- times out.
 local function test_an_escaped_writer_does_not_hold_up_the_wait()
   local r = assert(Child.run(lua(AGAIN .. "local escaped = again('" .. sleep(ESCAPED_MS) ..
-      "') " .. FS .. 'local _, _ = Fs.put(1, "done " .. tostring(escaped.pid)) require("cosmic.sys").exit(0)', nil,
+      "') " .. FS .. 'local _, _ = Fs.stdout:write("done " .. tostring(escaped.pid)) require("cosmic.sys").exit(0)', nil,
     { stdout = "capture", timeout_ns = Clock.seconds(5) })))
   local alive = ended_escaped(assert(r.stdout))
   assert(r.ok and not r.timed_out, "the wait was held open: " .. tostring(r.stdout))
@@ -606,7 +606,7 @@ end
 
 local function test_wait_any_returns_the_first_to_finish()
   local slow = assert(Child.start(lua(sleep(5000))))
-  local fast = assert(Child.start(lua(FS .. 'local _, _ = Fs.put(1, "quick")', nil, { timeout_ns = Child.FOREVER, stdout = "capture" })))
+  local fast = assert(Child.start(lua(FS .. 'local _, _ = Fs.stdout:write("quick")', nil, { timeout_ns = Child.FOREVER, stdout = "capture" })))
   local first, first_trouble = Child.wait_any({ slow, fast }, Clock.seconds(5))
   assert(first == fast, first_trouble)
   local r = assert(fast:wait())
@@ -699,7 +699,7 @@ end
 --- The source of a child that puts `text` on its stdout, writes the file
 --- `wrote`, and sleeps for 30 seconds.
 local function writes_then_sleeps(text: string, wrote: string): string
-  return FS .. ('local _, _ = Fs.put(1, %q) local _, _ = Fs.write(%q, "") '):format(text, wrote) .. sleep(30000)
+  return FS .. ('local _, _ = Fs.stdout:write(%q) local _, _ = Fs.write(%q, "") '):format(text, wrote) .. sleep(30000)
 end
 
 --- A run that times out keeps what it captured before its deadline.
@@ -792,7 +792,7 @@ local function test_a_child_that_exited_past_its_start_timeout_is_not_timed_out(
   local h <close> = assert(Child.start(lua(sleep(200) .. "return 4", nil,
     { timeout_ns = Clock.ms(50), stdout = ends.writer })))
   assert(sys.close(ends.writer))
-  while assert(Fs.take(ends.reader, 4096)) ~= "" do end
+  while Fs.from_fd(ends.reader):read(4096)! ~= false do end
   assert(sys.close(ends.reader))
   local _, _ = Clock.sleep(Clock.ms(100))
   local r = assert(h:wait())

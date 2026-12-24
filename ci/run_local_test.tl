@@ -6,6 +6,7 @@
 --- [`ci/run-local`]: run-local
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Local = require("ci.run_local")
@@ -243,7 +244,7 @@ function Paths.main(argv: {string}): integer
   if Fs.basename(project) == "candidate" then
     directory = assert(Env.get("XDG_CACHE_HOME")) .. "/trees/candidate"
   end
-  assert(Fs.put(Fs.stdout, directory .. "\n"))
+  print(directory)
   return 0
 end
 return Paths
@@ -296,7 +297,7 @@ local function invoke(root: string, env: {string:string}, phases: {string}, uid?
   -- development host. It is not credential-transition evidence.
   seams.sys_getuid = function(): integer return uid or 1000 end
   seams.fs_put = function(fd: integer, bytes: string): boolean, string
-    if fd == Fs.stderr then
+    if fd == Descriptor.stderr then
       messages[#messages + 1] = bytes
       return true, ""
     end
@@ -511,7 +512,7 @@ local record Paths end
 function Paths.main(argv: {string}): integer
   local project = assert(argv[1])
   if Fs.basename(project) == "candidate" then return 1 end
-  assert(Fs.put(Fs.stdout, project .. "/o\n"))
+  print(project .. "/o")
   return 0
 end
 return Paths
@@ -733,7 +734,7 @@ local function test_a_default_run_removes_the_state_of_a_checkout_that_is_gone(t
   local live = assert(sys.open(base .. "/55", sys.O_RDONLY))
   assert(sys.flock(live, "exclusive", 0))
   local code, said = invoke(root, Maps.without(env, { "COSMIC_CI_LOCAL" }), { "build" }, uid)
-  assert(Fs.close(live))
+  assert(Descriptor.close(live))
   assert(said:find("could not remove the state of " .. tmp .. "/gone but run, which is gone", 1, true) ~= nil and
       assert(Fs.status(base .. "/55.source")).exists and assert(Fs.status(base .. "/55")).exists, said)
   assert(Fs.remove(base .. "/55.source"))

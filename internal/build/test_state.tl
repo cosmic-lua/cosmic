@@ -18,7 +18,6 @@ local type closure_store = require("internal.build.closure_store")
 local type declared_key = require("internal.build.declared_key")
 local type host_requires = require("internal.build.host_requires")
 local type importer = require("internal.build.importer")
-local type results = require("internal.build.results")
 local type shared_verdicts = require("internal.build.shared_verdicts")
 local type test_inputs = require("internal.build.test_inputs")
 local type test_sandbox = require("internal.build.test_sandbox")
@@ -355,8 +354,6 @@ local record test_state
     --- The time each test this run ran took, by its id: what a run cut
     --- short by its deadline names its slowest of.
     ran_ns: mut {string:integer}
-    --- The same times by test file and name, in the order the tests ended: what the results store keeps.
-    ran_times: mut {results.TestTime}
     --- How many jobs `--bail` left unstarted after the first failure, or
     --- the deadline after it passed (`run_jobs`). Such a test made no
     --- verdict, pass or fail, and is in no figure of the tally.
@@ -400,13 +397,6 @@ local record test_state
     --- The processor's features ([`declared_key.host_cpu`]), which only
     --- the key of a module that declares `cpu_features` holds.
     mut cpu?: string
-    --- The digest of the rest of the host's identity but its kernel
-    --- ([`declared_key.host_split`]), the identities of other hosts of
-    --- that rest the shared verdicts name, which `accept_foreign` looks
-    --- a verdict up under (`foreign_hosts`, worked out once a run).
-    mut host_rest?: string
-    mut foreign_hosts?: {string}
-    accept_foreign: boolean
     --- The harness's epoch (internal/build/harness_epoch.tl), which every key
     --- holds in place of the harness's code, and the timeout each worker
     --- runs under ([`Limits.timeout_ns`]), which every key holds too: a

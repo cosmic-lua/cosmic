@@ -11,6 +11,7 @@
 -- environment.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Descriptor = require("ci.descriptor")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
@@ -236,7 +237,7 @@ function Images.build(env: {string:string}, pace?: Images.Pace): Images.Outcome
     while code ~= 0 and code ~= 127 do
       local wait = Images.wait_ns(made, clock.now_ns() - began)
       if wait == nil then break end
-      local _, _ = Seams.calls().fs_put(Fs.stderr, "images: " .. trouble .. "; made again in " ..
+      local _, _ = Seams.calls().fs_put(Descriptor.stderr, "images: " .. trouble .. "; made again in " ..
           tostring(wait // Clock.seconds(1)) .. " s\n")
       clock.sleep(wait)
       made = made + 1
@@ -300,12 +301,12 @@ local function command(name: string, argv: {string},
                        run: function({string:string}): Images.Outcome): integer
   local seams = Seams.calls()
   if #argv > 0 then
-    local _, _ = seams.fs_put(Fs.stderr, "driver.tl " .. name .. ": takes no arguments\n")
+    local _, _ = seams.fs_put(Descriptor.stderr, "driver.tl " .. name .. ": takes no arguments\n")
     return 2
   end
   local outcome = run(seams.env_all())
   if outcome.code ~= 0 then
-    local _, _ = seams.fs_put(Fs.stderr, name .. ": " .. outcome.trouble .. "\n")
+    local _, _ = seams.fs_put(Descriptor.stderr, name .. ": " .. outcome.trouble .. "\n")
   end
   return outcome.code
 end
@@ -318,7 +319,7 @@ end
 
 function Images.publish_command(argv: {string}): integer
   return command("image-publish", argv, function(env: {string:string}): Images.Outcome
-    return Images.publish(env, Fs.stdout)
+    return Images.publish(env, Descriptor.stdout)
   end)
 end
 

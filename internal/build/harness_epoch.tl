@@ -33,7 +33,7 @@
 ---   sandbox, and cosmic.sandbox and cosmic.sandbox.policy, which decide a
 ---   policy worker's grants (`harness_alone`), each held alone;
 --- * the closure of the key's roots (`key_roots`) over the requires each
----   makes by value, as its bytecode names them ([`test_key.value_imports`]).
+---   makes by value, as its bytecode names them (all but [`test_key.type_only_imports`]).
 ---   A `local type` require is not followed, since Teal erases it and
 ---   what the imported type does at run time is compiled into the
 ---   importer's bytecode, which the digests hold.

@@ -426,7 +426,7 @@ local function test_ignored_ignores_the_global_ignorecase(tmp: string)
   put(root, "OUT/gen.txt", "g\n")
   put(root, "home/.gitconfig", "[core]\n\tignorecase = true\n")
   local chunk = 'local Git = require("cosmic.git") local Fs = require("cosmic.fs") ' ..
-    'local found = assert(assert(Git.open(..., { plain = true })):ignored()) assert(Fs.put(1, table.concat(found, ",")))'
+    'local found = assert(assert(Git.open(..., { plain = true })):ignored()) assert(Fs.stdout:write(table.concat(found, ",")))'
   local plain = with_env(chunk, { root }, { HOME = tmp .. "/nowhere" }, tmp)
   local from_home = with_env(chunk, { root }, { HOME = tmp .. "/fold/home", GIT_CONFIG_GLOBAL = tmp .. "/fold/home/.gitconfig" }, tmp)
   assert(plain == "" and from_home == plain, plain .. " | " .. from_home)
@@ -449,7 +449,7 @@ local function test_git_dir_and_tz_in_the_environment(tmp: string)
   local chunk = 'local Git = require("cosmic.git") local Fs = require("cosmic.fs") ' ..
     'local repo = assert(Git.open()) assert(repo:add({ "a.txt" })) ' ..
     'local oid = assert(repo:commit({ message = "m", allow_empty = true })) ' ..
-    'assert(Fs.put(1, assert(repo:commit_info(oid)).committer.tz))'
+    'assert(Fs.stdout:write(assert(repo:commit_info(oid)).committer.tz))'
   local elsewhere = tmp .. "/elsewhere"
   assert(Fs.mkdirs(elsewhere))
   local tz = with_env(chunk, {}, { GIT_DIR = root .. "/.git", GIT_WORK_TREE = root, TZ = "PST8" }, elsewhere)

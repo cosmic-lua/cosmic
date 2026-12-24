@@ -66,7 +66,7 @@ return function(argv: {string}): integer
   end
   local fast = Clock.monotonic_ns() - began < Clock.seconds(4)
   local caught = guard:release() or 0
-  local _, _ = Fs.put(Fs.stdout, said .. " " .. tostring(caught) .. " " .. tostring(fast) .. " " .. tostring(held ~= nil))
+  local _, _ = Fs.stdout:write(said .. " " .. tostring(caught) .. " " .. tostring(fast) .. " " .. tostring(held ~= nil))
   return 0
 end
 ]]

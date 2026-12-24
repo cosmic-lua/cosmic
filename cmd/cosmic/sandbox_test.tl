@@ -544,7 +544,8 @@ local samples <const>: {string:{string}} = {
   set_env = { "--set-env", "X=1" }, tmp = { "--tmp" }, whole = { "--whole" },
   open_files = { "--open-files", "5" }, file_bytes = { "--file-bytes", "5" },
   cpu_seconds = { "--cpu-seconds", "5" }, processes = { "--processes", "5" },
-  tmp_bytes = { "--tmp-bytes", "5" },
+  tmp_bytes = { "--tmp-bytes", "5" }, memory_bytes = { "--memory-bytes", "5" },
+  cpu_percent = { "--cpu-percent", "5" },
   user = { "--user", "5" }, group = { "--user", "5:6" },
 }
 
@@ -628,7 +629,8 @@ local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
   local own = assert(Proc.executable())
   -- The user a root caller's program runs as searches only what every user may.
   searchable.open(tmp)
-  local ran = run({ "--explain", "--grant", tmp, "--promise", "fork", "--cpu-seconds", "5", "--", own, "print hi" })
+  local ran = run({ "--explain", "--grant", tmp, "--promise", "fork", "--cpu-seconds", "5", "--memory-bytes",
+    "7", "--", own, "print hi" })
   if ran.code ~= 0 and assert(sys.uname()).sysname == "Darwin" then
     assert(ran.err:find("Seatbelt", 1, true) ~= nil, ran.err)
     return
@@ -639,6 +641,7 @@ local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
       "sockets: none\n", "root: the host's\n", "relay: none\n", "loopback: none\n" }) do
     assert(ran.out:find(line, 1, true) ~= nil, line .. " is not in:\n" .. ran.out)
   end
+  assert(ran.out:find("\ncgroup: memory_bytes=7\n", 1, true) ~= nil, ran.out)
   assert(ran.out:find("^landlock: ") ~= nil and ran.out:find(" cpu=5 ", 1, true) ~= nil, ran.out)
   local gone = run({ "--explain", "--", tmp .. "/absent" })
   assert(gone.code == 125 and gone.out == "" and gone.argv == nil, tostring(gone.code) .. " " .. gone.err)
