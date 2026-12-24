@@ -47,6 +47,11 @@ local record compress
   -- 2 ^ `window_bits` bytes.
   inflater: function(format: string): (Stream) | (nil, Failure)
   deflater: function(format: string, level?: integer, window_bits?: integer): (Stream) | (nil, Failure)
+  -- Both raise on a level outside 1 to 9 (default 6 for xz, 9 for bz2); the
+  -- xz encoder also on a negative `size`. A `size` is the most input that
+  -- follows, which spares it memory; more input fails.
+  xz_encoder: function(level?: integer, size?: integer): (Stream) | (nil, Failure)
+  bz2_encoder: function(level?: integer): (Stream) | (nil, Failure)
   -- Raises when `max_memory` is not positive.
   xz_decoder: function(max_memory?: integer): (Stream) | (nil, Failure)
   bz2_decoder: function(): (Stream) | (nil, Failure)

@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "huffman.h"
 #include "words.h"
 
 #define MIN_MATCH 3
@@ -123,97 +124,6 @@ static unsigned distance_symbol (unsigned dist, unsigned *extra) {
 }
 
 /* ---- prefix codes ---- */
-
-/* Sorts `n` keys, least first. */
-static void sort_keys (uint32_t *key, size_t n) {
-  static const size_t gaps[] = {57, 23, 10, 4, 1};
-  for (size_t g = 0; g < sizeof gaps / sizeof gaps[0]; g++) {
-    size_t gap = gaps[g];
-    for (size_t i = gap; i < n; i++) {
-      uint32_t k = key[i];
-      size_t j = i;
-      for (; j >= gap && key[j - gap] > k; j -= gap) key[j] = key[j - gap];
-      key[j] = k;
-    }
-  }
-}
-
-/* Turns the `n` weights at `w`, least first and at least two, into the
- * lengths of their Huffman codes, longest first, in place (Moffat and
- * Katajainen, "In-Place Calculation of Minimum-Redundancy Codes"). */
-static void huffman_lengths (uint32_t *w, size_t n) {
-  /* Each inner node's weight, then the index of its parent. */
-  size_t root = 0;
-  size_t leaf = 0;
-  for (size_t next = 0; next < n - 1; next++) {
-    uint32_t sum = 0;
-    for (int half = 0; half < 2; half++) {
-      if (leaf >= n || (root < next && w[root] < w[leaf])) {
-        sum += w[root];
-        w[root++] = (uint32_t)next;
-      } else {
-        sum += w[leaf++];
-      }
-    }
-    w[next] = sum;
-  }
-  /* Parents to depths, from the top. */
-  w[n - 2] = 0;
-  for (size_t i = n - 2; i > 0; i--) w[i - 1] = w[w[i - 1]] + 1;
-  /* Depths of inner nodes to depths of leaves. */
-  size_t open = 1;
-  size_t inner = n - 1;
-  size_t next = n;
-  for (uint32_t depth = 0; open > 0; depth++) {
-    size_t used = 0;
-    for (; inner > 0 && w[inner - 1] == depth; inner--) used++;
-    for (; open > used; open--) w[--next] = depth;
-    open = 2 * used;
-  }
-}
-
-/* Makes the prefix code of the `n` symbols used `uses` times each, no longer
- * than `limit` bits. It has at least two symbols, used or not: some readers
- * refuse a code of fewer. */
-static void make_code (struct code *code, const uint32_t *uses, size_t n,
-                       unsigned limit) {
-  uint32_t key[LITERALS];
-  uint32_t len[LITERALS];
-  size_t used = 0;
-  for (size_t s = 0; s < n; s++) {
-    if (uses[s] > 0) key[used++] = uses[s] << 9 | (uint32_t)s;
-  }
-  for (uint32_t s = 0; used < 2; s++) {
-    if (uses[s] == 0) key[used++] = 1u << 9 | s;
-  }
-  sort_keys(key, used);
-  for (size_t i = 0; i < used; i++) len[i] = key[i] >> 9;
-  huffman_lengths(len, used);
-
-  /* How many codes have each length. Codes cut to the limit leave more than
-   * a prefix code has room for: a shorter one made a bit longer takes in
-   * one of them, until all fit. */
-  unsigned counts[16] = {0};
-  uint32_t room = 0;
-  for (size_t i = 0; i < used; i++) {
-    unsigned l = len[i] < limit ? len[i] : limit;
-    counts[l]++;
-    room += 1u << (limit - l);
-  }
-  for (; room > 1u << limit; room--) {
-    unsigned l = limit - 1;
-    while (counts[l] == 0) l--;
-    counts[l]--;
-    counts[l + 1] += 2;
-    counts[limit]--;
-  }
-
-  memset(code->len, 0, sizeof code->len);
-  size_t i = 0;
-  for (unsigned l = limit; l > 0; l--) {
-    for (unsigned c = counts[l]; c > 0; c--) code->len[key[i++] & 511] = (uint8_t)l;
-  }
-}
 
 /* Gives each symbol its bits, from the lengths. */
 static void number_code (struct code *code, size_t n) {
@@ -338,7 +248,7 @@ static void make_header (struct header *h, const struct code *literals,
     }
     for (; run > 0; run--) add_run(h, len[i - 1], 0);
   }
-  make_code(&h->code, h->uses, LENGTH_CODES, 7);
+  cosmic_code_lengths(h->code.len, h->uses, LENGTH_CODES, 7);
   h->lengths = LENGTH_CODES;
   while (h->lengths > 4 && h->code.len[length_order[h->lengths - 1]] == 0) h->lengths--;
 }
@@ -433,14 +343,14 @@ static unsigned cost_of_literals (const cosmic_deflater *d, const struct code *c
 /* Writes the open block, which ends at `at`, and opens the next. */
 static void write_block (struct output *to, bool final) {
   cosmic_deflater *d = to->d;
-  struct code literals;
-  struct code distances;
+  struct code literals = {0};
+  struct code distances = {0};
   struct code fixed_literals;
   struct code fixed_distances;
   struct header header;
   d->literal_uses[END_OF_BLOCK] = 1;
-  make_code(&literals, d->literal_uses, LITERALS - 2, 15);
-  make_code(&distances, d->distance_uses, DISTANCES, 15);
+  cosmic_code_lengths(literals.len, d->literal_uses, LITERALS - 2, 15);
+  cosmic_code_lengths(distances.len, d->distance_uses, DISTANCES, 15);
   make_header(&header, &literals, &distances);
   fixed_codes(&fixed_literals, &fixed_distances);
   size_t plain = plain_size(d);
