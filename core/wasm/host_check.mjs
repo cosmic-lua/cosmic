@@ -211,11 +211,11 @@ async function refusals() {
 
 /** A changed byte, and a block put in another's place, is an I/O error. */
 async function tampering() {
-  const pool = await PrivateFiles.open('tampered', sealed), a = pool.create('/a', 'file'), b = pool.create('/b', 'file');
+  const pool = await PrivateFiles.open('tampered', sealed), a = pool.create('/a-long-name', 'file'), b = pool.create('/b', 'file');
   const words = new TextEncoder().encode('secret words '.repeat(1000));
   for (const file of [a, b]) file.write(words, 0);
   pool.commit();
-  for (const {bytes} of pools.get('tampered').values()) assert(!Buffer.from(bytes).includes('secret') && !Buffer.from(bytes).includes('/a'));
+  for (const {bytes} of pools.get('tampered').values()) assert(!Buffer.from(bytes).includes('secret') && !Buffer.from(bytes).includes('long-name'));
   const whole = a.handle.file.bytes, start = 8192, block = 4096 + 40;
   const refused = (what, bytes) => {
     a.handle.file.bytes = bytes;
