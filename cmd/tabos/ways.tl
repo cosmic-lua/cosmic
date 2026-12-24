@@ -128,6 +128,7 @@ end
 --- stands for it. It fails where that word is sent anywhere but where the key goes.
 function Ways.send(asked: Request, key: function(name: string): string): (Sent) | (nil, Failure)
   local headers: mut {{string}} = {}
+  local more: mut {string: string} = {}
   local secret = false
   local path = asked.path:lower()
   local coded = String.contains(path, "%2f") or String.contains(path, "%5c")
@@ -144,8 +145,8 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
       end
       put = if bare then key(one.id) else "Bearer " .. key(one.id) end
       secret = true
-      for more, said in pairs(one.headers) do
-        headers[#headers + 1] = { more, said }
+      for beside, said in pairs(one.headers) do
+        more[beside] = said
       end
     end
     if name == "authorization" and value == "Bearer " .. Ways.GITHUB then
@@ -159,7 +160,15 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
     if asked.origin == GITHUB_API and name == "x-github-api-version" then continue end
     headers[#headers + 1] = { name, put }
   end
-  return { headers = headers, secret = secret }
+  -- Once each, whatever the program sent.
+  local out: mut {{string}} = {}
+  for _, pair in ipairs(headers) do
+    if more[pair[1] or ""] == nil then out[#out + 1] = pair end
+  end
+  for name, value in pairs(more) do
+    out[#out + 1] = { name, value }
+  end
+  return { headers = out, secret = secret }
 end
 
 return Ways

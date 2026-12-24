@@ -131,18 +131,23 @@ local class Desk
 
   --- Which way leads to `host`: `node`, the tailnet and what its exit node carries, or `browser`, a public site. What a
   --- model's `agent` runs has the browser's way alone, exit node or not; so have the companies whose keys go there, and
-  --- `git` with a token for GitHub.
-  function way(self, host: string, agent: boolean, git: boolean): string
+  --- `git` with a token for GitHub. It fails where the store cannot be read, as the host may be a private one.
+  function way(self, host: string, agent: boolean, git: boolean): (string) | (nil, Failure)
     if Ways.company(host) then return "browser" end
     if git and host == "api.github.com" and words((self.keys:read("secret.github"))) ~= "" then
       return "browser"
     end
-    local control = words((self.keys:read("tab.control")))
-    if Ways.own(host, if control ~= "" then words((self.keys:read("secret.suffix"))) else "" end) then
+    local held: mut {string: string} = {}
+    for _, name in ipairs({ "tab.control", "secret.suffix", "tab.down", "tab.exit" }) do
+      local got, why = self.keys:read(name)
+      if got == nil then return nil, why end
+      held[name] = words(got)
+    end
+    if Ways.own(host, if held["tab.control"] ~= "" then held["secret.suffix"] or "" else "" end) then
       return "node"
     end
     if self:address(host) ~= "" then return "node" end
-    return if self:way_out() ~= "" and not agent then "node" else "browser" end
+    return if held["tab.down"] == "" and held["tab.exit"] ~= "" and not agent then "node" else "browser" end
   end
 
   --- The address of `host` in the tailnet, "" for none. A numeric address is of the tailnet where a machine there has it.
@@ -595,7 +600,9 @@ local class Desk
     elseif what == "way" then
       local host = ask["host"]
       if not (host is string) then return nil, Failure.new("way takes a host") end
-      return { way = self:way(host, ask["agent"] == true, ask["git"] == true) }
+      local way, why = self:way(host, ask["agent"] == true, ask["git"] == true)
+      if way == nil then return nil, why end
+      return { way = way }
     elseif what == "env" then
       return { env = self:env(ask["git"] == true) }
     elseif what == "request" then

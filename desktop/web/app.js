@@ -38,6 +38,7 @@ function cosmic(what, more = {}) {
 /** Ends the tab's own program, and what waits for it. */
 function halt() {
   worker?.terminate(); TAB.stop(worker); worker = null; joining = up = false;
+  waiting?.fail(new Error('the tab started again')); waiting = null;
   for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
   asked.clear(); kernel.cut();
 }
@@ -153,8 +154,9 @@ const tab = {
   ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
   locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
-  unsealed: () => !keep.lock && !hints.seen.has('open'),
+  unsealed: () => !!self.PublicKeyCredential && !keep.lock && !hints.seen.has('open'),
   async leave_open() { hints.seen.add('open'); await told(); },
+  unask() { Lock.over.abort(new Error('stopped')); Lock.over = new AbortController(); },
   lock: () => change(async () => {
     if (keep.lock) throw new Error('this tab is locked with a passkey already');
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
@@ -207,13 +209,15 @@ const FORM = {
   },
 };
 const Lock = {
+  /** Ends what the browser asks now. */
+  over: new AbortController(),
   salt: encoder.encode('tab: the key of the store, 1'),
   async wrap(secret, use) {
     const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
     return crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode('tab wrap 1')}, base, {name: 'AES-GCM', length: 256}, false, [use]);
   },
   async secret(id) {
-    const got = await navigator.credentials.get({publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
+    const got = await navigator.credentials.get({signal: this.over.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
       allowCredentials: [{type: 'public-key', id}], userVerification: 'required', extensions: {prf: {eval: {first: this.salt}}}}});
     const found = got.getClientExtensionResults().prf?.results?.first;
     if (!found) throw new Error('This passkey cannot make a key (no PRF). Another browser or passkey may.');
@@ -222,7 +226,7 @@ const Lock = {
     return secret;
   },
   async make() {
-    const made = await navigator.credentials.create({publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
+    const made = await navigator.credentials.create({signal: this.over.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
       rp: {id: location.hostname, name: 'cosmic'}, user: {id: crypto.getRandomValues(new Uint8Array(16)), name: 'cosmic', displayName: 'cosmic'},
       pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -8}, {type: 'public-key', alg: -257}],
       authenticatorSelection: {residentKey: 'preferred', userVerification: 'required'}, extensions: {prf: {}}}});
@@ -391,26 +395,29 @@ async function invite() {
   addEventListener('focus', settle, {signal}); addEventListener('blur', settle, {signal}); document.addEventListener('visibilitychange', settle, {signal});
   asking = true; settle();
   const go = async seal => {
+    // Without the passkey that was asked for, nobody joins.
+    if (seal && !tab.locked()) {
+      say('Your browser asks twice: to make a passkey, then to use it.');
+      try { await tab.lock(); } catch (error) {
+        if (link) { say(`This tab is not sealed, and has not joined: ${error.message}`); yes.textContent = 'Try the passkey again'; w.body.append(tools); settle(); }
+        return;
+      }
+    } else if (!bare && !seal) await tab.leave_open();
+    if (!link) return;
     const {key, server = TAILSCALE, control} = link; link = null;
     const clean = error => String(error.message).replaceAll(key, 'the key');
     over.abort(); clearTimeout(timer);
     let gone = false;
     const close = 'To close this window gives it up.';
-    let bared = '';
     w.gone = () => { gone = true; asking = false; tab.down().catch(() => {}); };
-    if (seal) {
-      say('Your browser asks twice: to make a passkey, then to use it.');
-      try { await tab.lock(); } catch (error) { bared = `This tab is not sealed: ${error.message}. \`cosmic lock\` tries it again.`; }
-    } else if (!bare) await tab.leave_open();
-    if (gone) return;
     say(`Joining ${host}… ${close}`);
     try {
       const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
-      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.', ...(bared ? [bared] : [])); if (windows.get('invitation') === w) open('machines');
+      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); if (windows.get('invitation') === w) open('machines');
     } catch (error) { say(`The tab did not join: ${clean(error)}`); }
     if (!gone) { asking = false; w.gone = undefined; }
   };
-  w.gone = () => { link = null; asking = false; over.abort(); clearTimeout(timer); };
+  w.gone = () => { link = null; asking = false; over.abort(); clearTimeout(timer); if (!bare) tab.unask(); };
   yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
   tools.append(no, yes, ...without); w.body.append(tools); no.focus();
 }

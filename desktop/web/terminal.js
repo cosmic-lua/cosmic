@@ -21,7 +21,6 @@ export class Terminal {
     this.out.setAttribute('role', 'log');
     this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
     this.input.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
-    this.input.addEventListener('input', () => { const {value} = this.input; if (value && this.asking?.keys.includes(value.toLowerCase())) { this.input.value = ''; this.enter(value); } });
     this.input.onpaste = event => {
       const text = event.clipboardData.getData('text');
       if (!text.includes('\n')) return;
@@ -163,11 +162,11 @@ export class Terminal {
   down() { this.node.scrollTop = this.node.scrollHeight; }
   clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; }
 
-  /** Reads one line, asked for by `question`; `hidden` shows none of it, and one of the letters `keys` is a line by itself. */
-  ask(question, hidden = false, keys = '') {
+  /** Reads one line, asked for by `question`; `hidden` shows none of it. */
+  ask(question, hidden = false) {
     this.held = {};
     this.print(question);
-    return new Promise(done => { this.asking = {done, hidden, keys}; this.input.type = hidden ? 'password' : 'text'; this.input.focus(); this.next(); });
+    return new Promise(done => { this.asking = {done, hidden}; this.input.type = hidden ? 'password' : 'text'; this.input.focus(); this.next(); });
   }
   /** Gives the lines typed to `program` until it is null. */
   attach(program) { this.program = program; this.next(); }
