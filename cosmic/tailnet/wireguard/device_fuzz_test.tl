@@ -1,7 +1,8 @@
 --- Fuzz properties for a [`cosmic.tailnet.wireguard`] device: against one
 --- who holds the wire between two devices, and against a peer who holds
---- the session's keys. Neither makes it raise, deliver what was not sent,
---- or stop working for who is honest.
+--- the session's keys. Neither makes it raise or deliver what it must not;
+--- the first can not draw a device's datagrams to itself with what it made
+--- up, and once it stops, packets pass again.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
@@ -10,6 +11,7 @@ local Packet = require("cosmic.netstack.packet")
 local Number = require("cosmic.number")
 local Wireguard = require("cosmic.tailnet.wireguard")
 local Noise = require("cosmic.tailnet.wireguard.noise")
+local Replay = require("cosmic.tailnet.wireguard.replay")
 local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true }
@@ -20,6 +22,8 @@ local A <const> = "\100\64\0\1"
 local B <const> = "\100\64\0\2"
 local A_KEY <const> = assert(Key.secret("x25519", string.rep("a", 32)))
 local B_KEY <const> = assert(Key.secret("x25519", string.rep("b", 32)))
+--- 2^64 - 2^13 - 1, as an unsigned 64-bit integer.
+local REJECT <const> = -(1 << 13) - 1
 local ZERO_PSK <const> = string.rep("\0", 32)
 
 --- A datagram that a device sent, and which one did.
@@ -40,7 +44,7 @@ local record Wire
   sent: mut {Sent}
   --- The packets given to each device to send, and how often each arrived.
   given: mut {string: integer}
-  --- What is wrong with a delivery, "" where nothing is.
+  --- What is wrong with a delivery or a datagram sent, "" where nothing is.
   mut wrong: string
 end
 
@@ -56,11 +60,13 @@ local function wire(hybrid: boolean, under_load: integer): Wire
       wall_clock = function(): integer
         return 1700000000 * SECOND + (if held[1] ~= nil then held[1].now else 0 end)
       end,
-      send = function(data: string, _public: string?, _endpoint: string?)
+      send = function(data: string, public: string?, endpoint: string?)
         local one: Sent = { from_a = from_a, data = data }
         local w = held[1]!
         w.flight[#w.flight + 1] = one
         w.sent[#w.sent + 1] = one
+        -- A cookie reply, which names no peer, goes back where its cause came from.
+        if endpoint == "evil" and public ~= nil then w.wrong = "sent to who made a datagram up" end
       end,
       deliver = function(packet: string, public: string)
         local w = held[1]!
@@ -90,15 +96,18 @@ local function give(w: Wire, from_a: boolean, n: integer): string
   return packet
 end
 
-local function arrive(w: Wire, one: Sent, data: string)
-  if one.from_a then w.b:receive(data, "a") else w.a:receive(data, "b") end
+--- `data` arrives at the other device than `one` came from, from where that
+--- one is, or where `made_up`, from "evil".
+local function arrive(w: Wire, one: Sent, data: string, made_up: boolean)
+  local from = if made_up then "evil" elseif one.from_a then "a" else "b" end
+  if one.from_a then w.b:receive(data, from) else w.a:receive(data, from) end
 end
 
 --- Carries all that is on the wire, and what that has the devices send.
 local function pump(w: Wire)
   while #w.flight > 0 do
     local one = table.remove(w.flight, 1)!
-    arrive(w, one, one.data)
+    arrive(w, one, one.data, false)
   end
 end
 
@@ -147,31 +156,35 @@ local function step(w: Wire, word: string, n: integer, x: integer, y: integer, z
   elseif word == "junk" then
     -- Zeros of a message's size and type.
     local size = ({ 148, 92, 64, 32, 1348, 1196 })[1 + x % 6]!
-    arrive(w, { from_a = y % 2 == 0, data = "" }, string.char(z % 6) .. string.rep("\0", size - 1))
+    arrive(w, { from_a = y % 2 == 0, data = "" }, string.char(z % 6) .. string.rep("\0", size - 1), true)
   elseif word == "pass" or word == "lose" then
     if #w.flight == 0 then return end
     local one = table.remove(w.flight, 1 + x % #w.flight)!
-    if word == "pass" then arrive(w, one, one.data) end
+    if word == "pass" then arrive(w, one, one.data, false) end
   elseif #w.sent > 0 then
     -- The newest is the one most often picked: old sessions are past.
     local one = w.sent[#w.sent - math.min(x % 8, #w.sent - 1)]!
-    local data = one.data
+    local data, made_up = one.data, word == "cut"
     if word == "reflect" then
-      arrive(w, { from_a = not one.from_a, data = data }, data)
+      arrive(w, { from_a = not one.from_a, data = data }, data, true)
       return
     elseif word == "change" then
       local at = 1 + (y * 7 + z) % #data
+      -- No key covers a message's type, its indices or mac2: one changed there
+      -- alone is as good as the one sent.
+      made_up = at > 16 and at <= #data - 16
       data = data:sub(1, at - 1) .. string.char(data:byte(at)! ~ (1 + z % 255)) .. data:sub(at + 1)
     elseif word == "cut" then
       data = data:sub(1, (y * 7 + z) % #data)
     end
-    arrive(w, one, data)
+    arrive(w, one, data, made_up)
   end
 end
 
 -- Whoever holds the wire may lose, replay, reorder, change, cut and
 -- reflect datagrams and send its own: each packet that arrives is one that
--- was sent, once, and when it stops, the devices speak again.
+-- was sent, once, what it made up draws no datagram to it, and when it
+-- stops, packets pass again.
 local function fuzz_a_hostile_wire(): Fuzz.Target
   return Fuzz.target({
     name = "wireguard hostile wire",
@@ -270,14 +283,29 @@ local function fuzz_a_hostile_peer(): Fuzz.Target
         local sending, _ = Noise.keys(state)
         key, index = sending, state.remote_index!
       end
+      -- What must be delivered, in order: whole packets from the peer's
+      -- address, under counters that a window over a set of them takes.
+      local wanted: mut {string} = {}
+      local had: mut {integer: boolean} = {}
+      local newest = 0
       for i = 2, #fields do
         local counter: integer = string.unpack("<i8", fields[i]!)
-        device:receive(Noise.transport(key, index, counter, fields[i]!:sub(9)), "b")
+        local plain = fields[i]!:sub(9)
+        device:receive(Noise.transport(key, index, counter, plain), "b")
+        local late = math.ult(counter, newest) and
+          math.ult(Replay.WINDOW, Number.wrapping_sub(newest, counter))
+        if math.ult(counter, REJECT) and had[counter] ~= true and not late then
+          had[counter] = true
+          if math.ult(newest, counter) then newest = counter end
+          local source, _, length = Packet.addresses(plain)
+          if source == B and length! <= #plain then wanted[#wanted + 1] = plain:sub(1, length) end
+        end
       end
-      for _, packet in ipairs(delivered) do
-        local source, _, length = Packet.addresses(packet)
-        if source ~= B then return false, "delivered from an address that is not the peer's" end
-        if length ~= #packet then return false, "delivered with bytes past the packet's end" end
+      if #delivered ~= #wanted then
+        return false, ("%d packets delivered, not %d"):format(#delivered, #wanted)
+      end
+      for i, packet in ipairs(delivered) do
+        if packet ~= wanted[i] then return false, ("packet %d is another"):format(i) end
       end
       Fuzz.label(if #delivered > 0 then "delivered" else "dropped" end)
       return true, ""

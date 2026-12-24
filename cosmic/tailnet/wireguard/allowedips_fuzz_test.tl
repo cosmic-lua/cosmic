@@ -88,11 +88,11 @@ local function fuzz_a_table_routes_as_its_list_does(): Fuzz.Target
           for text in rest:gmatch("%S+") do
             local prefix = assert(Ip.prefix(text))
             prefixes[#prefixes + 1] = prefix
-            local before = #held
             held = without(held, function(h: Held): boolean
-              return h.prefix.bytes == prefix.bytes and h.prefix.bits == prefix.bits
+              local same = h.prefix.bytes == prefix.bytes and h.prefix.bits == prefix.bits
+              if same and h.peer ~= peer then Fuzz.label("taken over") end
+              return same
             end)
-            if #held < before then Fuzz.label("taken over") end
             held[#held + 1] = { peer = peer, prefix = prefix }
           end
           peers:set(peer, prefixes)

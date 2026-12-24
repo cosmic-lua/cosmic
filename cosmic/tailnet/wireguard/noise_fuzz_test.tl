@@ -29,7 +29,7 @@ local record Kind
   --- The first byte its keys cover, and how many at its end they do not.
   first: integer
   uncovered: integer
-  --- Whether its reader looks at its type.
+  --- Whether its reader looks at its type; such a message has a mac1.
   typed: boolean
   --- Whether `message` is taken; where it is not, it must leave nothing
   --- behind that keeps `sent` from being taken after it.
@@ -64,8 +64,7 @@ local function initiation_kind(hybrid: boolean): Kind
       local taken, state = read_initiation(message)
       -- The second half of a reading that failed there may be tried again.
       if taken or state == nil or #message ~= #sent then return taken, (read_initiation(sent)) end
-      return false, message:sub(9, 40) ~= sent:sub(9, 40) or
-        message:sub(9, -61) ~= sent:sub(9, -61) or Noise.finish_initiation(state, sent, SHARED) == TIMESTAMP
+      return false, message:sub(9, -61) ~= sent:sub(9, -61) or Noise.finish_initiation(state, sent, SHARED) == TIMESTAMP
     end,
   }
 end
@@ -117,7 +116,8 @@ local LABELS <const> = {
 }
 
 -- The fields: the kind, the message sent, and what came of it. The
--- message is in the input, as a hybrid response is another at each making.
+-- message is in the input, as a hybrid response is another at each making:
+-- so the input kept is the one that shows a failure again, not its seed.
 local function gen_message(src: Fuzz.Source): string
   local label = Fuzz.pick(src, LABELS)
   local sent = KINDS[label]!.make()
@@ -138,6 +138,13 @@ local function fuzz_a_message_is_taken_only_as_sent(): Fuzz.Target
         (not kind.typed or Noise.kind(came) == Noise.kind(sent))
       Fuzz.label(label)
       Fuzz.label(if whole then "taken" else "refused" end)
+      if kind.typed then
+        local to = if label:find("initiation", 1, true) ~= nil then RESPONDER else INITIATOR end
+        local right = Noise.check_mac1(came, Noise.mac1_key(to.public.bytes))
+        if right ~= (#came == #sent and came:sub(1, -17) == sent:sub(1, -17)) then
+          return false, label .. ": mac1 is " .. (if right then "right for a changed one" else "refused" end)
+        end
+      end
       local taken, after = kind.take(came, sent)
       if taken ~= whole then
         return false, label .. (if taken then ": a changed one was taken" else ": refused" end)
