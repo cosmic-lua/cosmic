@@ -784,7 +784,7 @@ error = print
 local e = next_entry()
 if e == nil then error("x") end
 print(e.size)
-]==], "any_use")
+]==], "not_assignable")
 end
 
 -- The fork refused: a userdata record may implement an interface. Past `type(v) ~= "table"` the value is a table, so the
