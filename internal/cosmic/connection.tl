@@ -719,10 +719,9 @@ local class SocketConn is Duplex
   --- loopback), the owner of the far end's socket, or of the listener
   --- that has yet to accept it -- so a client tells a server of root, or
   --- its own user, from another user's. Nil and a Failure where it cannot
-  --- be told: a peer elsewhere (ESRCH), a connection closed, or a system
-  --- with no table to read (ENOSYS). A peer that has closed its end is
-  --- ESRCH too, even while what it sent is still to be read, but where the
-  --- system still names its user.
+  --- be told: a peer elsewhere (ESRCH), or a connection closed. A peer that
+  --- has closed its end is ESRCH too, even while what it sent is still to be
+  --- read, but where the system still names its user.
   function peer_user(self): (integer) | (nil, Failure)
     local carrier = self.carrier
     if carrier ~= nil then return carrier:peer_user() end
