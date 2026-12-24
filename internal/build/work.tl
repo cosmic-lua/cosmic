@@ -787,12 +787,15 @@ end
 --- no other run, but a file of another schema it removes and makes again
 --- as [`work.open`] does, unless a run holds the checkout's rebuild lock
 --- ([`internal.build.rebuild_lock`]) or the file's write lock, or the schema is
---- newer than this tool's: a verb that only reads, run by an older release
---- in a checkout, would otherwise cost the checkout's own tool a whole stage.
---- Then it returns no handle and the schema it found. The check a verb that
---- only reads makes of the tool ([`reboot.stale_exit`]) opens it so.
-function work.try_open_remaking(root: string): work.Opening?, string
-  return opened(root, nil, false, "not newer", false)
+--- newer than this tool's and the tool is not `root`'s `own` ([`tree.own_tool`]):
+--- a verb that only reads, run by an older release in a checkout, would
+--- otherwise cost the checkout's tool a whole stage. An own tool remakes
+--- any: it is the one that stages the tree next, or finds by that stage
+--- that it is stale. Where it is left, it returns no handle and the schema
+--- it found. The check a verb that only reads makes of the tool
+--- ([`reboot.stale_exit`]) opens it so.
+function work.try_open_remaking(root: string, own: boolean): work.Opening?, string
+  return opened(root, nil, false, if own then "any" else "not newer" end, false)
 end
 
 --- Opens `root`'s working database as [`work.try_open_remaking`] does, but
@@ -849,9 +852,10 @@ end
 --- misread. A lookup removes one of an older schema itself
 --- ([`work.try_open_older`]), so this is said of a newer one, or one a run holds.
 function work.tell_other_schema(verb: string, path: string, schema: string, root?: string)
-  -- A newer tool's file is not one to advise making again: that removes it.
+  -- Making a newer tool's file again removes it, so the advice is that tool first.
   local advice = if order_of(schema) == "newer" then
-    "a newer tool wrote it" .. (if root ~= nil then "; use that tool in " .. root else "" end) else
+    "a newer tool wrote it" .. (if root ~= nil then "; use that tool in " .. root ..
+        ", or, for this one, " .. remedy(root) else "" end) else
     remedy(root) end
   tell_once("other_schema", path, verb .. ": " .. path .. " is of schema " .. schema ..
       ", not this tool's " .. version .. "; reading none of it and leaving it where it is: " ..

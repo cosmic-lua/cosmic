@@ -302,7 +302,7 @@ local function test_a_lookups_open_removes_a_file_of_an_older_schema_alone(tmp: 
 end
 
 --- The open of a verb that only reads ([`work.try_open_remaking`]) leaves a
---- file of a newer schema to the tool that made it, and makes again one of
+--- file of a newer schema to the tool that made it, but where this one is the tree's own, and makes again one of
 --- an older schema or of one that is no count.
 local function test_a_readers_open_leaves_a_file_of_a_newer_schema(tmp: string)
   local path = support.build_dir(tmp) .. "/build.db"
@@ -313,12 +313,12 @@ local function test_a_readers_open_leaves_a_file_of_a_newer_schema(tmp: string)
     assert(work.close(made))
   end
   stamp("99")
-  local newer = assert(work.try_open_remaking(tmp))
+  local newer = assert(work.try_open_remaking(tmp, false))
   assert(newer.handle == nil and newer.other_schema == "99", tostring(newer.other_schema))
   assert(meta_of(path, "schema") == "99" and meta_of(path, "marker") == "kept", "a file of a newer schema was removed")
-  for _, schema in ipairs({ "1", "another" }) do
+  for _, schema in ipairs({ "1", "another", "99" }) do
     stamp(schema)
-    local remade = assert(work.try_open_remaking(tmp))
+    local remade = assert(work.try_open_remaking(tmp, schema == "99"))
     assert(remade.other_schema == nil, tostring(remade.other_schema))
     assert(work.close((assert(remade.handle))))
     assert(meta_of(path, "marker") == "", "a file of schema '" .. schema .. "' was kept")
@@ -369,7 +369,7 @@ local function test_a_remaking_open_leaves_a_file_a_run_holding_the_rebuild_lock
   -- module is one it takes as its own.
   local lock = assert(sys.open(build_paths.resolve(tmp).lock, sys.O_RDWR | sys.O_CREAT, 0x1a4))
   assert(sys.flock(lock, "exclusive"))
-  local tried = assert(work.try_open_remaking(tmp))
+  local tried = assert(work.try_open_remaking(tmp, false))
   assert(tried.handle == nil, "opened a file of another schema another run writes to")
   assert(tried.other_schema == "another", tostring(tried.other_schema))
   assert(work.begin(running))
