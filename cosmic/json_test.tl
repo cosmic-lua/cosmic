@@ -2050,6 +2050,54 @@ local function bench_decode_only_2_fields(b: Bench.B)
   end
 end
 
+--- The texts of the floats that are hard to write short: each power of two, whose neighbours are not equally far, each
+--- power of ten, and the floats beside them. printf gives the nearest text of any count of digits.
+local function test_a_float_is_written_with_the_fewest_digits()
+  local function written(f: number)
+    local text = Json.encode(f)!
+    assert(tonumber(text) == f, text)
+    local digits = text:match("^[%d.]+")!:gsub("%.", ""):gsub("^0+", ""):gsub("0+$", "")
+    local count = #digits
+    local nearest = ("%%.%de"):format(count - 1):format(f)
+    -- The nearest text to a power of two can read back as the float just under it: 7.120236347223044e-307 does.
+    if tonumber(nearest) == f then
+      assert(nearest:match("^[%d.]+")!:gsub("%.", "") == digits, text .. " is not nearest, " .. nearest)
+    end
+    if count > 1 then
+      local fewer = ("%%.%de"):format(count - 2):format(f)
+      assert(tonumber(fewer) ~= f, text .. " is longer than " .. fewer)
+    end
+  end
+  for exponent = -1074, 1023 do
+    local f = 2.0 ^ exponent
+    written(f)
+    written(f + math.max(f * 2.0 ^ -52, 5e-324))
+    if exponent > -1074 then written(f - math.max(f * 2.0 ^ -53, 5e-324)) end
+  end
+  for exponent = -323, 308 do
+    local f = tonumber("1e" .. tostring(exponent))! * 1.0
+    written(f)
+    written(f * 1.1)
+    written(f / 7 + 5e-324)
+  end
+  -- Floats that a small fault in the interval's ends or in the last bits of a power of ten writes otherwise, one
+  -- halfway between two texts, and two powers of two.
+  for wanted, f in pairs({
+      ["207496569356339220000.0"] = 2.0749656935633922e+20, ["2.4131383841914878e23"] = 2.4131383841914878e+23,
+      ["1264382429999070.8"] = 1264382429999070.8, ["5.5765343093869216e-273"] = 5.5765343093869216e-273,
+      ["3.4208436402627665e-278"] = 3.4208436402627665e-278, ["9.326890203486481e-294"] = 9.326890203486481e-294,
+      ["6.6538680076769594e-298"] = 6.6538680076769594e-298, ["7.120236347223045e-307"] = 2.0 ^ -1017,
+      ["9.671406556917033e24"] = 2.0 ^ 83,
+  }) do
+    local text = Json.encode(f)!
+    assert(text == wanted, text .. " for " .. wanted)
+  end
+  assert(Json.encode({ 0.0, -0.0, 100.0, 1.5, 1e20, 1e21, -1.5e21, 1e-6, 1e-7, 1.25e-10, 1e100 })! ==
+      "[0.0,-0.0,100.0,1.5,100000000000000000000.0,1e21,-1.5e21,0.000001,1e-7,1.25e-10,1e100]")
+  assert(Json.encode({ math.mininteger, math.maxinteger, 0, -7, 10, 100 })! ==
+      "[-9223372036854775808,9223372036854775807,0,-7,10,100]")
+end
+
 --- A table of 1000 rows as JSON text.
 local function table_text(): string
   local rows: mut {string} = {}

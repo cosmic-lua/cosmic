@@ -18,7 +18,6 @@
 #include "memory.h"
 #include "shortest.h"
 #include "simd_text.h"
-#include "yyjson.h"
 
 /* The reader is not watched for the coverage of core/coverage.c, as no
  * library is: a mark for each of its blocks takes up to half as long again
@@ -1347,7 +1346,21 @@ static int put_string (struct encoding *e, const char *s, size_t n) {
   return put_utf8_string(e, s, n);
 }
 
-static int put_canonical_number (struct encoding *e, double f);
+static int put_float (struct encoding *e, double f);
+
+static int put_integer (struct encoding *e, lua_Integer n) {
+  char text[20]; /* the lowest integer has a sign and 19 digits */
+  char *start = text + sizeof text;
+  lua_Unsigned rest = n < 0 ? 0 - (lua_Unsigned)n : (lua_Unsigned)n;
+  for (; rest >= 10; rest /= 100) {
+    unsigned pair = (unsigned)(rest % 100);
+    *--start = (char)('0' + pair % 10);
+    *--start = (char)('0' + pair / 10);
+  }
+  if (rest != 0 || n == 0) *--start = (char)('0' + rest);
+  if (n < 0) *--start = '-';
+  return put(e, start, (size_t)(text + sizeof text - start));
+}
 
 static int put_number (struct encoding *e, int idx) {
   lua_State *L = e->L;
@@ -1357,25 +1370,15 @@ static int put_number (struct encoding *e, int idx) {
       return refuse(e, isnan(f) ? "cannot format NaN"
                                 : "cannot format an infinite number");
     }
-    return put_canonical_number(e, f);
+    return put_float(e, f);
   }
-  yyjson_val val;
-  char text[48];
-  if (lua_isinteger(L, idx)) {
-    val.tag = YYJSON_TYPE_NUM | YYJSON_SUBTYPE_SINT;
-    val.uni.i64 = (int64_t)lua_tointeger(L, idx);
-  } else {
-    double f = (double)lua_tonumber(L, idx);
-    if (!isfinite(f)) {
-      return refuse(e, isnan(f) ? "cannot encode NaN"
-                                : "cannot encode an infinite number");
-    }
-    val.tag = YYJSON_TYPE_NUM | YYJSON_SUBTYPE_REAL;
-    val.uni.f64 = f;
+  if (lua_isinteger(L, idx)) return put_integer(e, lua_tointeger(L, idx));
+  double f = (double)lua_tonumber(L, idx);
+  if (!isfinite(f)) {
+    return refuse(e, isnan(f) ? "cannot encode NaN"
+                              : "cannot encode an infinite number");
   }
-  char *end = yyjson_write_number(&val, text);
-  if (end == NULL) return refuse(e, "cannot encode a number");
-  return put(e, text, (size_t)(end - text));
+  return put_float(e, f);
 }
 
 static int put_value (struct encoding *e, int idx, int depth);
@@ -2779,43 +2782,59 @@ static int put_raw_number (struct encoding *e, const char *s, size_t n) {
   return status;
 }
 
-/* `f` as ECMAScript's Number.prototype.toString writes it, which RFC
- * 8785 makes a canonical number: the shortest digits that read back to
- * `f`, laid out without an exponent from 1e-6 up to but not including
- * 1e21, and with one, signed, outside it. -0 is "0". `f` is finite. */
-static int put_canonical_number (struct encoding *e, double f) {
-  if (f == 0) return PUT_LITERAL(e, "0");
-  char digits[COSMIC_SHORTEST_DIGITS];
+/* The shortest digits that read back to `f`, laid out as ECMAScript's
+ * Number.prototype.toString does: without an exponent from 1e-6 up to but
+ * not including 1e21, and with one outside it. RFC 8785 makes that a
+ * canonical number. A number that is not canonical is told from an integer
+ * (1.0, not 1), keeps the sign of -0.0 and has no "+" in its exponent. `f`
+ * is finite. */
+static int put_float (struct encoding *e, double f) {
+  if (f == 0 && e->canonical) return PUT_LITERAL(e, "0");
+  /* Each copy below has one fixed length, which the compiler writes in
+   * place of a call: what it copies past the digits is written over or
+   * not used. */
+  enum { MOST = COSMIC_SHORTEST_DIGITS };
+  char digits[2 * MOST] = {0};
   int point;
   int count = cosmic_shortest_digits(f, digits, &point);
-  char out[48];
+  char out[64];
   int used = 0;
-  if (f < 0) out[used++] = '-';
+  if (signbit(f)) out[used++] = '-';
   if (point >= count && point <= 21) {
-    memcpy(out + used, digits, (size_t)count);
-    used += count;
-    for (int i = count; i < point; i++) out[used++] = '0';
-  } else if (point > 0 && point <= 21) {
-    memcpy(out + used, digits, (size_t)point);
+    memcpy(out + used, digits, MOST);
+    memset(out + used + count, '0', (size_t)(point - count));
     used += point;
-    out[used++] = '.';
-    memcpy(out + used, digits + point, (size_t)(count - point));
-    used += count - point;
+    if (!e->canonical) {
+      out[used++] = '.';
+      out[used++] = '0';
+    }
+  } else if (point > 0 && point <= 21) {
+    memcpy(out + used, digits, MOST);
+    out[used + point] = '.';
+    memcpy(out + used + point + 1, digits + point, MOST);
+    used += count + 1;
   } else if (point > -6 && point <= 0) {
-    out[used++] = '0';
-    out[used++] = '.';
-    for (int i = point; i < 0; i++) out[used++] = '0';
-    memcpy(out + used, digits, (size_t)count);
+    memcpy(out + used, "0.00000", 7);
+    used += 2 - point;
+    memcpy(out + used, digits, MOST);
     used += count;
   } else {
     out[used++] = digits[0];
     if (count > 1) {
       out[used++] = '.';
-      memcpy(out + used, digits + 1, (size_t)(count - 1));
+      memcpy(out + used, digits + 1, MOST);
       used += count - 1;
     }
-    used += snprintf(out + used, sizeof out - (size_t)used, "e%c%d",
-                     point - 1 < 0 ? '-' : '+', abs(point - 1));
+    out[used++] = 'e';
+    if (point <= 0) {
+      out[used++] = '-';
+    } else if (e->canonical) {
+      out[used++] = '+';
+    }
+    int exponent = abs(point - 1); /* 324 at the most */
+    if (exponent >= 100) out[used++] = (char)('0' + exponent / 100);
+    if (exponent >= 10) out[used++] = (char)('0' + exponent / 10 % 10);
+    out[used++] = (char)('0' + exponent % 10);
   }
   return put(e, out, (size_t)used);
 }
