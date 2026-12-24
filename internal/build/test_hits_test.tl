@@ -3,7 +3,9 @@
 local type plans = require("internal.build.plans")
 local type test_state = require("internal.build.test_state")
 local type worker = require("internal.build.test_worker")
+local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local work_schema = require("internal.build.work_schema")
 local lua_tail = require("internal.build.lua_tail")
 local test_report = require("internal.build.test_report")
 local raw_text = require("internal.cosmic.text")
@@ -398,7 +400,43 @@ local function test_a_row_of_hits_holds_its_modules_in_the_order_of_their_paths(
       "internal.build.c " .. text .. "\t1\n" .. "internal.build.a " .. text .. "\t8\n" .. "internal.build.b " .. text .. "\t9\n", row)
 end
 
---- One module's lines are read from a row, those of its load and of its test; none where it names another text, and an empty set where it does not name the module.
+--- What standing verdicts credit is the same lines, and the same modules named stale, whether a run folds their rows or
+--- takes the union an earlier run kept of them. A union of other tests, or of other texts, is not taken.
+local function test_a_kept_union_of_credits_holds_the_lines_of_the_rows(tmp: string)
+  local db = assert(Sqlite.open(tmp .. "/build.db", { writable = true }))
+  for _, statement in ipairs(work_schema.statements) do
+    assert(db:exec(statement))
+  end
+  local texts = { ["a.b"] = string.rep("a", 16), ["a.c"] = string.rep("c", 16) }
+  local row = row_of({ ["a.b"] = "2+3,9,11", ["core/a.c"] = "7" }, texts) .. row_of({ ["a.c"] = "4" }, { ["a.c"] = string.rep("d", 16) })
+  assert(db:run("INSERT INTO hits_by_test (ran_at_ns, test, hits) VALUES (1, 't', ?1), (1, 'other', ?2)",
+    { { text = row }, { text = row_of({ ["a.b"] = "40" }, texts) } }))
+  local function credited(test: string, of: {string:string}): string, {string:string}
+    local hits: mut {string:mut {integer:boolean}} = {}
+    local stale: mut {string:string} = {}
+    local key, why = TestHits.credit_hits(db, { [1] = { test } }, hits, of, stale, no_lines, {})
+    assert(key ~= nil and key ~= "", why)
+    assert(hits["a.c"] == nil)
+    return lines_in(hits, "a.b") .. " " .. lines_in(hits, "core/a.c"), stale
+  end
+  local moved = { ["a.b"] = string.rep("b", 16), ["a.c"] = string.rep("c", 16) }
+  local others = credited("other", texts)
+  assert(others == "40 ", others)
+  local unread, unread_stale = credited("t", moved)
+  assert(unread == " 7" and unread_stale["a.b"] == test_report.other_text, unread)
+  local folded, folded_stale = credited("t", texts)
+  assert(folded == "2+3,9,11 7", folded)
+  assert(folded_stale["a.c"] == test_report.other_text and folded_stale["a.b"] == nil)
+  -- With the rows gone, only the union can say them.
+  assert(db:exec("DELETE FROM hits_by_test"))
+  local kept, kept_stale = credited("t", texts)
+  assert(kept == folded, kept)
+  assert(kept_stale["a.c"] == test_report.other_text and kept_stale["a.b"] == nil)
+  assert(db:close())
+end
+
+--- One module's lines are read from a row, those of its load and of its test; none where it names
+--- another text, and an empty set where it does not name the module.
 local function test_the_lines_of_one_module_are_read_from_a_row()
   local texts = { ["a.b"] = "0123456789abcdef", ["a.bc"] = "1123456789abcdef" }
   local row = "a.b 0123456789abcdef\t1,2+2\na.bc 1123456789abcdef\t7\na.b 0123456789abcdef\t9\n"

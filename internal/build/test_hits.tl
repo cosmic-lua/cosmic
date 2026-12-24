@@ -69,9 +69,9 @@ end
 --- no module, or [`code_identities`]' for a pure store's import), a
 --- tab, then the lines it hit, ascending, comma-separated, each run of adjacent lines as its first, a `+` and how
 --- many follow it (`5+3` is lines 5 to 8), and a line alone as itself (the core's `runs`), where each line or run's
---- first is its distance from the last line before it ([`shared_verdicts.packed_line`]): `5+3,2` is lines 5 to 8 and
---- 10. A path
---- holds no tab or newline but may hold a space, so the text is read as the
+--- first is its distance from the last line before it ([`shared_verdicts.packed_line`]): `5+3,2` is lines 5 to 8 and 10.
+---
+--- A path holds no tab or newline but may hold a space, so the text is read as the
 --- last word alone, and only as `identity_digits` hex digits or "-"
 --- ([`text_of`]). A line numbers what a text held: a
 --- comment that moves a harness module's lines moves no key
@@ -79,7 +79,7 @@ end
 --- name lines the text has since moved, and [`TestHits.decode_hits`] credits a
 --- line only where its text is still this run's. A pure store's import
 --- names its stripped bytecode instead, and its lines are instructions'
---- ordinals, each past [`lua_tail.ordinal_base`], as its worker reported
+--- ordinals, each past [`lua_tail.ordinal_base`] once its distances are added up, as its worker reported
 --- them, which no text moves: the decoding run places them.
 function TestHits.row_line(named: string, path: string, lines: {integer:boolean}): string
   return runs_line(named, path, line_runs(lines))
@@ -253,7 +253,7 @@ local function credit_key(credited: TestHits.Credited, identities: {string:strin
     runs[#runs + 1] = run_at_ns
   end
   table.sort(runs)
-  local parts: mut {string} = { "credit-v1" }
+  local parts: mut {string} = { "credit-v2" }
   for _, run_at_ns in ipairs(runs) do
     local ids: mut {string} = {}
     for index, id in ipairs(credited[run_at_ns] or {}) do

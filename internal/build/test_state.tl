@@ -33,8 +33,8 @@ local record test_state
     elapsed_ns: integer
   end
 
-  --- One line of a row of hits, folded: its `text` as this checkout keeps it (as it came, "" for a path it
-  --- does not own), the `path` it names and, where folding it left the module's lines out, why (`left`, "" for none).
+  --- One line of a row of hits, folded, for the rows that repeat it: its `text` as this checkout keeps it (as it came, ""
+  --- for a path it does not own), the `path` it names and, where folding it left the module's lines out, why (`left`, "" for none).
   record SharedLine
     text: string
     path: string

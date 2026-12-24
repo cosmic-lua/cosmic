@@ -1504,11 +1504,13 @@ cosmic sql --build "SELECT path, count(*) AS lines, sum(hit > 0) AS hit
 
 `hits_by_test` holds the lines each test reached. Each module's lines
 are beside the text they are numbered in. A run of adjacent lines is
-written as its first line, a `+`, and the count of lines after it. Each
-number but the first is the distance from the line before it: `5+3,2` is
-lines 5 to 8 and line 10. A module a pure store imported
-is the exception. For it the row holds the numbers of the instructions it
-ran, each past 2^24 ([`internal.build.lua_tail`]'s `ordinal_base`). They are beside
+written as its first line, a `+`, and the count of lines after it. The
+first line of each run, and each line alone, is written as its distance
+from the last line before it: `5+3,2` is lines 5 to 8 and line 10. A
+module a pure store imported is the exception. For it the row holds the
+numbers of the instructions it ran, written the same way. Each is past
+2^24 once the distances are added up ([`internal.build.lua_tail`]'s
+`ordinal_base`). They are beside
 a prefix of the digest of its bytecode stripped. A module that also ran
 from its text has a second line of its source lines, named as other
 modules are. The run's own `test: coverage`
