@@ -758,9 +758,8 @@ local function test_a_frozen_run_looks_once_and_a_thawed_one_again(tmp: string)
 end
 
 --- Under one snapshot, the keys of one test under two hosts differ: the
---- module's inputs a run remembers hold the host, so a lookup under
---- another host's key (internal/build/test_key.tl's `lookup`) must not get the
---- first host's.
+--- module's inputs a run remembers are kept by host, so a key for one
+--- never takes another's.
 local function test_a_frozen_run_keys_each_host_apart(tmp: string)
   tree(tmp)
   local digests = declared_key.digests(tmp)
