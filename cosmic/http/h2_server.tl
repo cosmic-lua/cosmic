@@ -149,8 +149,9 @@ local STREAM_WINDOW <const> = 256 * 1024
 local CONNECTION_WINDOW <const> = 1024 * 1024
 --- The largest frame a client may send, as its SETTINGS name it: a large
 --- body then comes in a quarter of the frames. What a connection may hold
---- is bounded by its window, by the largest header list and by one frame
---- not yet whole; a client must send a frame of a body within `timeout_ns`.
+--- is bounded by its window, by `HEADS_HELD` of the largest header lists
+--- and by one frame not yet whole, for which a handler's read waits at
+--- most `timeout_ns`.
 local READ_FRAME_SIZE <const> = 64 * 1024
 --- How many of the largest header lists the streams of a connection
 --- may hold at once: past them a stream is refused, so a client cannot
