@@ -263,7 +263,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): (Sqlite.Hand
           "DROP TABLE IF EXISTS temp.scoped_whole_words",
           "DROP TABLE IF EXISTS temp.scoped_whole",
           "CREATE VIRTUAL TABLE temp.scoped_whole USING fts5(symbol, signature, text, content='', " ..
-            "tokenize='unicode61')",
+            "detail=none, columnsize=0, tokenize='unicode61')",
           "INSERT INTO temp.scoped_whole (rowid, symbol, signature, text) SELECT id, symbol, signature, " ..
             link_text.untagged_sql("text") .. " FROM temp.docs ORDER BY id",
           "CREATE VIRTUAL TABLE temp.scoped_whole_words USING fts5vocab('temp', 'scoped_whole', 'row')",
