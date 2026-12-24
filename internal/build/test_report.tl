@@ -439,14 +439,14 @@ function test_report.shown_note(stood: integer): string?
     (if stood == 1 then "it" else "them" end)
 end
 
---- Adds `path`, a relative one, to `found` where it does not leave the tree (a part `..`) and is not there yet.
-local function add_inside(found: mut {string}, path: string)
+--- Adds the relative `path` to `found` and to `seen`, unless `seen` holds it or a part of it is `..`, which may leave
+--- the tree.
+local function add_inside(found: mut {string}, seen: mut {string:boolean}, path: string)
+  if seen[path] ~= nil then return end
   for part in path:gmatch("[^/]+") do
     if part == ".." then return end
   end
-  for _, one in ipairs(found) do
-    if one == path then return end
-  end
+  seen[path] = true
   found[#found + 1] = path
 end
 
@@ -456,11 +456,12 @@ end
 --- path that leaves the tree are not.
 function test_report.missing_relative_paths(message: string): {string}
   local found: mut {string} = {}
+  local seen: mut {string:boolean} = {}
   local not_found = (sys.errno_message(sys.ENOENT):gsub("%p", "%%%0"))
   -- A path starts the message or follows a space, a quote or a parenthesis;
   -- the tail of a longer path or a URL (`//host/x`) never does.
   for path in ("\n" .. message):gmatch("[%s'\"(]([^%s:'\"/(][^%s:'\")]*)['\")]?: " .. not_found) do
-    add_inside(found, path)
+    add_inside(found, seen, path)
   end
   return found
 end
@@ -470,10 +471,11 @@ end
 --- tree.
 function test_report.unstarted_relative_paths(message: string): {string}
   local found: mut {string} = {}
+  local seen: mut {string:boolean} = {}
   -- Landlock refuses with EACCES, Seatbelt with EPERM.
   local denied: mut {string:boolean} = { [sys.errno_message(sys.EACCES)] = true, [sys.errno_message(sys.EPERM)] = true }
   for why, path in message:gmatch("child: start: ([^:\n]+): running \"([^\"]+)\"") do
-    if denied[why] == true and path:sub(1, 1) ~= "/" then add_inside(found, path) end
+    if denied[why] == true and path:sub(1, 1) ~= "/" then add_inside(found, seen, path) end
   end
   return found
 end

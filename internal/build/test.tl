@@ -1959,7 +1959,7 @@ local function prune_scratch()
   end
 end
 
---- The exit code of a run that stops for `trouble`: the working database closed, and the trouble said.
+--- Closes the working database and says `trouble`. Returns the exit code of a run that stops for it.
 local function given_up(handle: work.Handle, trouble: string): integer
   local _, _ = work.close(handle)
   log:complain("test: " .. trouble)

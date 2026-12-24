@@ -673,9 +673,6 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
         if squeezed ~= nil and squeezed ~= false then zstd = squeezed end
         -- A failed encoder ships the file as it is, as a file not worth
         -- compressing does, but leaves no row: nil would be kept for good.
-        -- The rows are written inside the working transaction, so an
-        -- interrupted cold write keeps none of them; committing per file
-        -- would split the transaction the projection is built in.
         fresh = gzip_failure == nil and zstd_failure == nil
         if fresh then
           local open = shared_of()
@@ -685,6 +682,9 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
         end
       end
       if fresh then
+        -- The rows are written inside the working transaction, so an
+        -- interrupted cold write keeps none of them; committing per file
+        -- would split the transaction the projection is built in.
         local kept, kept_trouble = db:run(
           "INSERT OR REPLACE INTO compressed (path, sha256, rules, core, gzip, zstd) " ..
             "VALUES (?1, ?2, ?3, " .. deflating_core .. ", ?4, ?5)",

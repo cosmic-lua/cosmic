@@ -437,7 +437,7 @@ function schema.hold(db: Sqlite.Handle): (Build) | (nil, Failure)
   return Sqlite.hold(db, Build)
 end
 
---- What `fill` answers of a new database in memory that holds the schema, closed after it: whether it did its work,
+--- Runs `fill` on a new database in memory that holds the schema, then closes it. Returns whether `fill` succeeded,
 --- and why not.
 function schema.in_memory(fill: function(Build): boolean, string): boolean, string
   local opened, open_trouble = Sqlite.memory()

@@ -112,7 +112,8 @@ local function read_stamp(text: string, records: string): Stamp?, string
   } }, ""
 end
 
---- What [`stage`] answers where it stops for `trouble`: the working database closed, and the trouble said.
+--- Closes the working database and says `trouble`. Returns what [`stage`] returns where it stops: no stage, and a tree
+--- that was not refused.
 local function given_up(handle: work.Handle, trouble: string): Staged?, boolean
   local _, _ = work.close(handle)
   log:complain("boot: " .. trouble)
