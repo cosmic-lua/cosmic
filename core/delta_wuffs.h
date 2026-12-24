@@ -4,6 +4,7 @@
  * sha256 074c94ac92c3fa48ef1059df30a9816e8b337b17212a6dd9e0242cbf794d4c1b */
 
 #pragma clang system_header
+#pragma clang attribute push(__attribute__((no_sanitize("coverage"))), apply_to = function)
 
 #define WUFFS_IMPLEMENTATION
 #define WUFFS_CONFIG__STATIC_FUNCTIONS
@@ -477,3 +478,5 @@ wuffs_delta__applier__apply (
 // ¡ WUFFS MONOLITHIC RELEASE DISCARDS EVERYTHING BELOW.
 
 #endif  // WUFFS_INCLUDE_GUARD__DELTA
+
+#pragma clang attribute pop

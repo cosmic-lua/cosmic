@@ -11,6 +11,10 @@
 #include "fields_wuffs.h"
 #include "lauxlib.h"
 
+PARSER_CALL void read_line (wuffs_fields__reader *reader, wuffs_base__slice_u8 lower, wuffs_base__slice_u8 line) {
+  wuffs_fields__reader__read(reader, lower, line);
+}
+
 /* `read(chunk, at, line_bytes, head_left, count_left, headers)`: reads the
  * header lines of `chunk` from `at` (from 1) into `headers`, by lowercased
  * name, while each is a plain one (core/fields.wuffs) within its budget
@@ -41,8 +45,8 @@ static int fields_read (lua_State *L) {
     size_t left = size - start - (size_t)used;
     if ((lua_Unsigned)budget < left) left = (size_t)budget;
     /* Nothing writes through this: Wuffs has one slice type in C for both. */
-    wuffs_fields__reader__read(&reader, wuffs_base__make_slice_u8(lower, sizeof lower),
-                               wuffs_base__make_slice_u8((uint8_t *)line, left));
+    read_line(&reader, wuffs_base__make_slice_u8(lower, sizeof lower),
+              wuffs_base__make_slice_u8((uint8_t *)line, left));
     size_t got = (size_t)wuffs_fields__reader__line(&reader);
     if (got == 0) break;
     lua_pushlstring(L, (const char *)lower, (size_t)wuffs_fields__reader__name(&reader));
