@@ -1358,9 +1358,9 @@ local function test_getppid_names_the_parent_process()
   assert(status:match("\nPPid:%s+(%d+)") == tostring(parent), status)
 end
 
---- The program's path is the kernel's, not the name it was started with;
---- a process that is gone has none, and a pid that is none raises.
-local function test_process_path_is_not_the_name_a_process_was_started_with()
+--- A process's program has a whole path; a process that is gone has none,
+--- and a pid that is none raises.
+local function test_process_path_is_whole_and_of_a_process_that_runs()
   local own, why = sys.process_path(sys.getpid())
   assert(own ~= nil and own:sub(1, 1) == "/", tostring(why))
   local none, _, errno = sys.process_path(2147483647)

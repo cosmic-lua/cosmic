@@ -1867,10 +1867,10 @@ end
 --- first (this user for the App Store app, root for the standalone one);
 --- each call checks that again, as it does for a socket under /tmp, and
 --- refuses another user's listener before it sends anything
---- ([`Tailscale.Daemon.owned`]). macOS 27 does not say who holds a port:
---- there the standalone app's is taken while the system extension that
---- wrote it runs, and any other is refused. So under sudo the App Store app's proof
---- is refused. `opts.socket` names the socket instead, and `opts.port`
+--- ([`Tailscale.Daemon.owned`]). So under sudo the App Store app's proof
+--- is refused. macOS 27 does not say who holds a port: there the
+--- standalone app's proof is taken while the system extension that wrote
+--- it runs, and any other port that is checked is refused. `opts.socket` names the socket instead, and `opts.port`
 --- a port of 127.0.0.1, with `opts.token` its proof. No connection is
 --- kept open: a daemon that is not there fails the first call.
 --- Raises on options of the wrong shape: both `socket` and `port`, a
