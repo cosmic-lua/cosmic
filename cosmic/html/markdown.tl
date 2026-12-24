@@ -28,8 +28,8 @@
 ---   could not read it back.
 ---
 --- Each line of a list or a quote repeats what opens it, so a page made for it can be some 100 times as long in Markdown.
---- The URLs, which a long `<base>` repeats, are at most 10 MB, as the page and its `<base>` have them and as they are
---- written, together. A link past that is its words alone.
+--- The URLs, which a long `<base>` repeats, are at most 10 MB, with those of the base each time a relative one is
+--- resolved. A link past that is its words alone.
 ---
 --- The dialect is CommonMark with the tables and `~~` of GFM, which [`cosmic.markdown`] reads too.
 --- @public
@@ -54,16 +54,21 @@ local type Node = HtmlTree.Node
 local MAX_DEPTH <const> = 10
 --- The longest URL written; a longer one is left out, and a link's words stay.
 local MAX_URL <const> = 2000
---- The most bytes of URLs, those read and those written together. A `<base>`, or a link a browser makes again in each
---- paragraph, is read and written many times for a few bytes of the page.
+--- The most bytes of URLs written, and of the base each time one is resolved against it. A `<base>`, or a link a browser
+--- makes again in each paragraph, is written many times for a few bytes of the page.
 local MAX_URLS <const> = 10000000
 --- The most empty cells written, over all tables: `colspan` makes many of a few bytes.
 local MAX_PADDING <const> = 20000
 
---- What a page as a whole may still have read and written.
+--- What a page as a whole may still have written, and what is known of its attributes. A browser makes a `<b>` or an `<a>`
+--- that is left open again in each paragraph, with the same attributes, so each long value is read once.
 local record Limits
   mut urls: integer
   mut padding: integer
+  --- What [`target`] says of each `href` and `src`, or false for nil.
+  targets: mut {string: string | false}
+  --- What [`language`] says of each `class`, or false for nil.
+  languages: mut {string: string | false}
 end
 
 --- A link's target. A link is written once, on the first block that has words of it.
@@ -275,16 +280,17 @@ local class Line
 end
 
 --- `runs` in Markdown. In a `cell` it is for a table.
-local function spelled(runs: {Run}, cell: boolean, in_link: boolean): string
+local function spelled(runs: {Run}, limits: Limits, cell: boolean, in_link: boolean): string
   local line: Line = { out = {}, open = {}, behind = "space", code = false }
   local at = 1
   while true do
     local run = runs[at]
     if run == nil then break end
     local link = run.style.link
-    if link ~= nil and not in_link and not link.written then
+    if link ~= nil and not in_link and not link.written and #link.url <= limits.urls then
       -- The runs of one link, which open the emphasis they all have outside it.
       link.written = true
+      limits.urls = limits.urls - #link.url
       local held: mut {Run} = {}
       local strong, em, strike = true, true, true
       while true do
@@ -303,13 +309,14 @@ local function spelled(runs: {Run}, cell: boolean, in_link: boolean): string
           style = { strong = style.strong and not strong, em = style.em and not em,
             strike = style.strike and not strike, code = style.code } }
       end
-      line:add(run.gap, "[" .. spelled(inner, cell, true) .. "](" .. link.url .. ")",
+      line:add(run.gap, "[" .. spelled(inner, limits, cell, true) .. "](" .. link.url .. ")",
         { strong = strong, em = em, strike = strike, code = false })
     else
       local text = table.concat(run.parts)
       local words = escaped(text, cell)
       local image = run.image
-      if image ~= nil then
+      if image ~= nil and #image <= limits.urls then
+        limits.urls = limits.urls - #image
         line:add(run.gap, "![" .. words .. "](" .. image .. ")", run.style)
       else
         local span = if run.style.code then code_span(text, cell, in_link) else nil end
@@ -345,19 +352,20 @@ local function percent(text: string): string
 end
 
 --- `url`, of the page at `base`, as it is written between a link's parentheses; nil where it is not one to follow, or
---- `limits` leave no room for it.
+--- `limits` leave no room to resolve it.
 local function target(url: string?, base: string?, limits: Limits): string?
   if url == nil or #url > 2 * MAX_URL then return nil end
-  local read = #url + (if base ~= nil then #base else 0 end)
-  if read > limits.urls then return nil end
-  limits.urls = limits.urls - read
   -- As a browser reads it: line breaks go wherever they are, and spaces and control characters at the ends.
   local whole = url:gsub("[\t\n\r]", ""):gsub("^[%z\1-\32]+", "")
   local stop = #whole
   while stop > 0 and whole:byte(stop)! <= 32 do stop = stop - 1 end
   whole = whole:sub(1, stop)
   if whole == "" or whole:sub(1, 1) == "#" then return nil end
-  if base ~= nil and whole:find("^%a[%w+.-]*:") == nil then whole = Url.resolve(base, whole) end
+  if base ~= nil and whole:find("^%a[%w+.-]*:") == nil then
+    if #base > limits.urls then return nil end
+    limits.urls = limits.urls - #base
+    whole = Url.resolve(base, whole)
+  end
   local scheme = whole:match("^(%a[%w+.-]*):")
   if scheme ~= nil and SCHEMES[scheme:lower()] ~= true then return nil end
   whole = whole:gsub('[%z\1-\32\127"<>\\^`{|}]', percent)
@@ -376,9 +384,18 @@ local function target(url: string?, base: string?, limits: Limits): string?
   if depth ~= 0 or not paired then whole = whole:gsub("%(", "%%28"):gsub("%)", "%%29") end
   -- A `&copy;` would be read as the character.
   whole = whole:gsub("&(#?%w+;)", "\\&%1")
-  if #whole > math.min(MAX_URL, limits.urls) then return nil end
-  limits.urls = limits.urls - #whole
+  if #whole > MAX_URL then return nil end
   return whole
+end
+
+--- What `known` holds of `value`, an attribute's; or else what `read` says of it, which it then holds.
+local function once(known: mut {string: string | false}, value: string?, read: function(string): string?): string?
+  if value == nil then return nil end
+  local held = known[value]
+  if held ~= nil then return if held ~= false then held else nil end end
+  local found = read(value)
+  known[value] = if found ~= nil then found else false end
+  return found
 end
 
 -- Blocks -----------------------------------------------------------------------------------------------------------------
@@ -670,8 +687,8 @@ local function words_of(text: string): string, boolean, boolean
 end
 
 --- The language that a `class` names, as highlighters write it: `language-lua`.
-local function language(class_: string?): string?
-  for word in (class_ or ""):gmatch("%S+") do
+local function language(class_: string): string?
+  for word in class_:gmatch("%S+") do
     local name = word:match("^language%-([%w_+#.-]+)$") or word:match("^lang%-([%w_+#.-]+)$")
     if name ~= nil and #name <= 32 then return name end
   end
@@ -687,9 +704,9 @@ local record Kept
 end
 
 --- The lines of `element`, a `<pre>`, in a fence.
-local function fenced(element: Element): {string}?
+local function fenced(element: Element, languages: mut {string: string | false}): {string}?
   local parts: mut {string} = {}
-  local lang = language(element.attributes["class"])
+  local lang = once(languages, element.attributes["class"], language)
   local broken = true
   local open: mut {Kept} = { { children = element.children, block = false, at = 0 } }
   local function edge()
@@ -713,7 +730,7 @@ local function fenced(element: Element): {string}?
       parts[#parts + 1] = "\n"
       broken = true
     elseif child.kind == "element" and not is_hidden(child) then
-      if #parts == 0 then lang = lang or language(child.attributes["class"]) end
+      if #parts == 0 then lang = lang or once(languages, child.attributes["class"], language) end
       local block = child.name == "p" or ShownElements.BLOCKS[child.name] == true
       if block then edge() end
       if (child.name == "td" or child.name == "th") and not broken then parts[#parts + 1] = "\t" end
@@ -763,6 +780,13 @@ local class Reader
   --- Whether it reads a cell.
   cell: boolean
 
+  --- [`target`] of `url`, an attribute of an element.
+  function target(self, url: string?): string?
+    return once(self.limits.targets, url, function(one: string): string?
+      return target(one, self.base, self.limits)
+    end)
+  end
+
   function add(self, text: string, style: Style)
     local words, before, after = words_of(text)
     if before and self.gap == "" then self.gap = " " end
@@ -779,7 +803,7 @@ local class Reader
 
   --- The words read since the last block, as Markdown.
   function line(self): string
-    local text = spelled(self.runs, self.cell, false)
+    local text = spelled(self.runs, self.limits, self.cell, false)
     while #self.runs > 0 do table.remove(self.runs) end
     self.gap = ""
     return text
@@ -899,7 +923,7 @@ local class Reader
     elseif name == "img" then
       local words = words_of(element.attributes["alt"] or "")
       if words == "" then return nil end
-      local source = target(element.attributes["src"], self.base, self.limits)
+      local source = self:target(element.attributes["src"])
       if source == nil then
         self:add(words, style)
       else
@@ -911,7 +935,7 @@ local class Reader
     elseif STRONG[name] == true or EM[name] == true or STRIKE[name] == true or CODE[name] == true then
       style = styled(style, name)
     elseif name == "a" then
-      local url = target(element.attributes["href"], self.base, self.limits)
+      local url = self:target(element.attributes["href"])
       if url ~= nil then
         style = styled(style, name, { url = url, written = false })
       end
@@ -921,7 +945,7 @@ local class Reader
       self:edge(0)
       if self.flat == 0 then
         if ShownElements.KEEPS_SPACES[name] == true then
-          local lines = fenced(element)
+          local lines = fenced(element, self.limits.languages)
           if lines ~= nil then page:block(lines, "other") end
           return nil
         elseif name == "table" then
@@ -975,7 +999,7 @@ end
 --- `node` itself is never left out, as with [`HtmlTree.text`].
 function HtmlMarkdown.write(node: HtmlTree.Element | HtmlTree.Document, opts?: HtmlMarkdown.Options): string
   local base = if opts ~= nil then opts.base else nil end
-  local limits: Limits = { urls = MAX_URLS, padding = MAX_PADDING }
+  local limits: Limits = { urls = MAX_URLS, padding = MAX_PADDING, targets = {}, languages = {} }
   for _, own in ipairs(HtmlTree.elements(node, "base")) do
     -- The first with a URL is the one that counts.
     if own.namespace == "html" and own.attributes["href"] ~= nil then
