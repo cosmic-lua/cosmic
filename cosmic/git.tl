@@ -2160,13 +2160,26 @@ local function append_log(c: Config, path: string, line: string): (true) | (nil,
   return true
 end
 
-local function commit_lock(lock: string): (true) | (nil, Failure)
-  local ok, trouble = Fs.rename(lock, lock:sub(1, -6))
+--- Puts what `lock` holds in the place of the file it locks, on storage: a loss of power leaves the old file or the
+--- new, never an empty one, which for a ref or the index is a repository that does not open. The new one is there to
+--- stay unless `may_go`. Where that alone fails, the new file is in place all the same.
+local function commit_lock(lock: string, may_go?: boolean): (true) | (nil, Failure)
+  local path = lock:sub(1, -6)
+  local function moved(): (true) | (nil, Failure)
+    local file, trouble = Fs.open_read(lock)
+    if file == nil then return nil, trouble end
+    local synced, strouble = file:sync()
+    local _, _ = file:close()
+    if not synced then return nil, Failure.within(strouble, lock) end
+    return Fs.rename(lock, path)
+  end
+  local ok, trouble = moved()
   if not ok then
     local _, _ = Fs.remove(lock)
     return nil, trouble
   end
-  return true
+  if may_go == true then return true end
+  return Fs.sync_dir(Fs.dirname(path))
 end
 
 local function drop_lock(lock: string)
@@ -3330,7 +3343,9 @@ local class Repository is Git.Repo
     if packed == nil then return nil, ctrouble end
     local path = dir .. "/" .. oid:sub(3)
     local ok, trouble = store_file(self.config, path, function(at: string): (true) | (nil, Failure)
-      return Fs.write(at, packed, 0x124)
+      -- Saved: an object that a loss of power cut short would be taken for one already there.
+      -- TODO: sync the objects of one `add` together, before the index names them: two syncs each make a large add slow.
+      return Fs.save(at, packed, 0x124)
     end)
     if not ok then return nil, trouble end
     return oid
@@ -4081,7 +4096,7 @@ local class Repository is Git.Repo
     local ok, _ = file:write(index_bytes(entries, smudged, index.version, kept))
     local closed, _ = file:close()
     if ok and closed then
-      local _, _ = commit_lock(lock)
+      local _, _ = commit_lock(lock, true)
     else
       drop_lock(lock)
     end
@@ -5599,11 +5614,16 @@ local class Repository is Git.Repo
             return nil, ltrouble
           end
         end
+        local synced, strouble = file:sync()
+        if not synced then
+          local _, _ = file:abort()
+          return nil, strouble
+        end
         return file:close()
       end)
       if not packed then return nil, ptrouble end
       local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
-        return Fs.write(target, index, 0x124)
+        return Fs.save(target, index, 0x124)
       end)
       -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
       if not indexed then return nil, itrouble end
@@ -5703,6 +5723,7 @@ local class Repository is Git.Repo
       drop_lock(plock)
     end
     local removed, rtrouble = Fs.remove(self:ref_path(ref))
+    if removed then removed, rtrouble = Fs.sync_dir(Fs.dirname(self:ref_path(ref))) end
     if not removed and rtrouble.errno ~= sys.ENOENT then
       drop_lock(lock)
       return nil, rtrouble

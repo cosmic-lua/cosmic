@@ -1171,7 +1171,7 @@ local function account_key(path: string): (Key.Secret) | (nil, Failure)
   local key = Key.generate("p256")
   -- Written to a temporary neighbor and linked, with no look first: a key there,
   -- made by another process however lately, is an account, read and never
-  -- written over, and a crash mid-write leaves no cut key at `path`.
+  -- written over, and a loss of power leaves no cut key at `path`, which no start would replace.
   local wrote, refused = Fs.write_new(path, key:pem(), OWNER_FILE)
   if wrote == nil and refused.errno == sys.EEXIST then
     local text, unread = Fs.read(path)
