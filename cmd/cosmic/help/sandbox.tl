@@ -111,7 +111,9 @@
 --- own NAME is a placeholder. Give the program `http://HOST` as its base
 --- URL. The relay sends each such request over TLS to HOST, and puts the
 --- secret in the placeholder's place, in an `Authorization` or
---- `X-Api-Key` header. No other host gets the secret. `--connect` is not
+--- `X-Api-Key` header. No other host gets the secret. Name a host that does
+--- not show the credentials it is sent: the relay hides a whole secret in a
+--- reply, not a part of one. `--connect` is not
 --- needed, and `https://HOST` stays closed without it. The program must
 --- use the proxy variables for `http://` URLs, as curl, git, npm, pip and
 --- node do. pip needs `--trusted-host HOST` too. gh always uses
