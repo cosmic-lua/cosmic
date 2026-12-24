@@ -62,6 +62,11 @@ local function test_a_config_it_cannot_follow_is_refused_naming_what(tmp: string
     { '{"servers": {"a": {"command": ["/x"], "sandbox": "maybe"}}}', "want \"on\" or \"off\"" },
     { '{"servers": {"a": {"command": ["/x"], "sandbox": "off", "policy": {}}}}', "the sandbox off takes no policy" },
     { '{"servers": {"a": {"command": ["/x"], "policy": {"grants": [{"path": "/", "letters": "xr"}]}}}}', "servers.a.policy:" },
+    { '{"servers": {"a": {"command": ["/x"], "policy": {"grants": [{"path": ".", "letters": "r"}]}}}}', "\".\" is relative" },
+    { '{"servers": {"a": {"command": ["/x"], "policy": {"grants": [{"path": "/d", "from": "d", "letters": "r"}]}}}}',
+      "\"d\" is relative" },
+    { '{"servers": {"a": {"command": ["/x"], "policy": {"grants": [{"at_most": "d", "letters": "r"}]}}}}', "\"d\" is relative" },
+    { '{"servers": {"a": {"command": ["/x/../y"]}}}', "absolute path" },
     { '{"servers": {"a": {"command": ["/x"], "tools": 1}}}', "no such key \"tools\"" },
   }
   for _, case in ipairs(cases) do

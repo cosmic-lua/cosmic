@@ -14,8 +14,9 @@
 ---
 --- A program is named by its absolute path, and one that lies in a directory the tools may write (the session's
 --- working directory, the sandbox's home, a grant with w or c), or is reached through a link there, is not run. Each
---- starts in `/`, not in the working directory: a path among its arguments is absolute too. What its arguments name
---- is not judged, so name no code in a directory the tools write.
+--- starts in `/`, not in the working directory: a path among its arguments or its policy's grants is absolute too. What
+--- its arguments name is not judged, so name no code in a directory the tools write. Under `--sandbox off` the tools
+--- may write anywhere the user may, and the working directory alone is looked at.
 ---
 --- A server with a `command` runs under a sandbox by default: the "system" profile, a /tmp of its own and its own
 --- program, merged with the `policy` given ([`PolicyJson.decode`]'s fields: grants, connect, env, ...).
@@ -150,7 +151,7 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     argv[#argv + 1] = word
   end
   local program = assert(argv[1])
-  if program:sub(1, 1) ~= "/" then
+  if program:sub(1, 1) ~= "/" or (program .. "/"):find("/../", 1, true) ~= nil then
     return nil, Failure.new(about .. ".command: the program is named by its absolute path (`command -v " .. program ..
         "` prints it), so that no directory a tool writes chooses what runs")
   end
@@ -171,6 +172,16 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     if text == nil then return nil, Failure.within(encode_why, about .. ".policy") end
     local decoded, why = PolicyJson.decode(text)
     if decoded == nil then return nil, Failure.new(about .. ".policy: " .. tostring(why)) end
+    -- The server starts in /, so a relative path, meant from the working directory, would name another place.
+    for _, g in ipairs(decoded.grants or {}) do
+      local named: {string} = if g is Sandbox.Path then { g.path, g.from or "/" } elseif g is Sandbox.Cap then { g.at_most }
+        else {} end
+      for _, path in ipairs(named) do
+        if path:sub(1, 1) ~= "/" then
+          return nil, Failure.new(about .. ".policy: the path " .. Json.quote(path) .. " is relative: write it whole, from /")
+        end
+      end
+    end
     given = decoded
   end
   local merged, merge_why = Sandbox.union(default_policy(), given)
