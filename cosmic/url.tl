@@ -473,7 +473,7 @@ end
 ---
 --- `host` is the host: a name, an IPv4 address, or an IPv6 address with or without its brackets.
 function Url.origin(scheme: string, host: string, port?: integer): string
-  return scheme .. "://" .. Ip.authority(host:match("^%[(.*)%]$") or host, port)
+  return scheme .. "://" .. Ip.authority(host:match("^%[(.*:.*)%]$") or host, port)
 end
 
 --- `url` as a log or a failure may show it: without its user info,
