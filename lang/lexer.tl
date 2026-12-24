@@ -39,7 +39,6 @@
 --- The core reads the common tokens (core/lexer.c): names, operators, brackets, strings with no escape, decimal integers,
 --- line comments and the space between them. What it stops at is read here: each form that is long, that may be refused or
 --- that depends on the token before it.
---- @computes
 local raw = require("internal.cosmic.lexer")
 local SyntaxCodes = require("lang.syntax_codes")
 

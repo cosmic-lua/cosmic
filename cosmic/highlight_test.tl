@@ -1,6 +1,7 @@
 --- What [`cosmic.highlight`] says of each language, half typed text among it.
 
 local Highlight = require("cosmic.highlight")
+local Lexer = require("lang.lexer")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -37,6 +38,36 @@ local function test_half_typed_teal_keeps_its_colors()
   check("--[[ a\nb", "teal", { "comment:--[[ a\nb" })
   check("x = 12ab ?? @ é", "teal", { "operator:=", "number:12ab" })
   check("#!/usr/bin/env cosmic\nreturn", "teal", { "comment:#!/usr/bin/env cosmic", "keyword:return" })
+end
+
+--- Every number, string, comment and reserved word that the checker's lexer finds is one here, and no other.
+local function test_teal_is_what_the_checker_reads()
+  local forms = {
+    "'a\\'b' .. \"\\z  \n c\"", "'a\\\nb' x", "'a\\\r\nb' x", "[==[ ]] ]==] x", "[[\r\n]]", "0x1F 1.5 .5 3e-2 1e10 1.5e+3",
+    "f(x)! == g[1]!", "-- a\r-- b", "{ -1, #t, ~2, a // b, c << d }",
+  }
+  for word in pairs(Lexer.reserved) do
+    forms[#forms + 1] = "x " .. word .. " y"
+  end
+  for _, text in ipairs(forms) do
+    local want, got: mut {string}, mut {string} = {}, {}
+    local tokens = Lexer.lex(text, "").tokens
+    for i = 1, Lexer.count(tokens) do
+      for _, comment in ipairs(tokens.comments[i] or {}) do
+        want[#want + 1] = tostring(comment.offset) .. " " .. tostring(comment.length)
+      end
+      local kind = Lexer.kind(tokens, i)
+      if kind == "string" or kind == "integer" or kind == "number" or kind == "keyword" or kind == "op" then
+        want[#want + 1] = tostring(Lexer.offset(tokens, i)) .. " " .. tostring(#Lexer.text(tokens, i))
+      end
+    end
+    for _, span in ipairs(Highlight.spans(text, "teal")) do
+      if span.kind ~= "function" and span.kind ~= "property" then
+        got[#got + 1] = tostring(span.offset) .. " " .. tostring(span.length)
+      end
+    end
+    assert(table.concat(got, "\n") == table.concat(want, "\n"), text .. ": " .. table.concat(got, ", ") .. " for " .. table.concat(want, ", "))
+  end
 end
 
 local function test_json()

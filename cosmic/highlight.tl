@@ -8,7 +8,7 @@
 ---     -- 11 3  string
 ---
 --- Text that is half typed is read as any other: a string that nothing closes is still a string, and nothing is ever
---- refused. Teal is read by the lexer of cosmic's own checker. What a name is comes from the words around it alone: a
+--- refused. Teal is read by the scanner of cosmic's own checker. What a name is comes from the words around it alone: a
 --- name that is called is a function, one that begins with a capital a type or a module.
 ---
 --- [`Highlight.language`] finds the language of a file or of a Markdown code block, and [`Highlight.terminal`] writes
@@ -16,7 +16,7 @@
 --- @public
 --- @computes
 
-local Lexer = require("lang.lexer")
+local scanner = require("internal.cosmic.lexer")
 
 local record Highlight
   --- The languages that are read. Lua is read as "teal", and JSON Lines as "json".
@@ -74,17 +74,24 @@ local function add(spans: Spans, first: integer, last: integer, kind: Kind)
   spans[#spans + 1] = { offset = first, length = last - first + 1, kind = kind }
 end
 
---- The last byte of the text in double quotes from `at`: its closing quote, or the text's last byte where nothing closes
---- it, or its line's where `lines` is false. A backslash keeps the byte after it.
+--- The last byte of `pattern`, which begins with `^`, at `at`: nil where it is not there.
+local function match_end(text: string, pattern: string, at: integer): integer?
+  local _, last = text:find(pattern, at)
+  return last
+end
+
+--- The last byte of the text in quotes from `at`: its closing quote, or the text's last byte where nothing closes
+--- it, or its line's where `lines` is false. A backslash keeps the byte or the line break after it, and Teal's `\z` all the
+--- white space.
 local function quoted(text: string, at: integer, lines: boolean): integer
-  local stop = if lines then "[\"\\]" else "[\"\\\r\n]" end
+  local stop = "[" .. text:sub(at, at) .. "\\" .. (if lines then "]" else "\r\n]" end)
   local i = at + 1
   while true do
     local found = text:find(stop, i)
     if found == nil then return #text end
     local c = text:sub(found, found)
     if c == "\\" then
-      i = found + 2
+      i = (match_end(text, "^z%s*", found + 1) or match_end(text, "^\r\n", found + 1) or (found + 1)) + 1
     else
       return if c == "\n" or c == "\r" then found - 1 else found end
     end
@@ -95,12 +102,6 @@ end
 local function through(text: string, close: string, at: integer): integer
   local _, last = text:find(close, at, true)
   return last or #text
-end
-
---- The last byte of `pattern`, which begins with `^`, at `at`: nil where it is not there.
-local function match_end(text: string, pattern: string, at: integer): integer?
-  local _, last = text:find(pattern, at)
-  return last
 end
 
 -- Teal.
@@ -123,22 +124,89 @@ local BEFORE_TYPE <const>: {string: boolean} = { as = true, asserts = true, is =
 --- What may begin the type after one of [`BEFORE_TYPE`].
 local BEGINS_TYPE <const>: {string: boolean} = { ["identifier"] = true, ["{"] = true, ["("] = true, ["keyword"] = true }
 
+--- The language's reserved words.
+local RESERVED <const>: {string: boolean} = {
+  ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true, ["elseif"] = true, ["end"] = true, ["false"] =
+    true, ["for"] = true, ["function"] = true, ["global"] = true, ["goto"] = true, ["if"] = true, ["in"] = true,
+  ["local"] = true, ["nil"] = true, ["not"] = true, ["or"] = true, ["repeat"] = true, ["return"] = true, ["then"] =
+    true, ["true"] = true, ["until"] = true, ["while"] = true,
+}
+
+--- The tokens of a text, as arrays with an entry for each. [`scanner.run`] appends to these; it asks for the last four
+--- too, and `comments` holds those before each token.
+local record Tokens
+  record Comment
+    offset: integer
+    length: integer
+  end
+  kind: mut {string}
+  text: mut {string}
+  offset: mut {integer}
+  comments: mut {integer: mut {Tokens.Comment}}
+  y: mut {integer}
+  line: mut {integer}
+  value: mut {integer: string}
+  number: mut {integer: number}
+end
+
+--- The kind of the token at `at`, which [`scanner.run`] does not read, and its last byte.
+local function unread(text: string, at: integer): string, integer
+  local c = text:sub(at, at)
+  if c == '"' or c == "'" then return "string", quoted(text, at, false) end
+  if c == "!" then return "op", at end
+  local level = text:match("^%-*%[(=*)%[", at)
+  if level ~= nil then
+    return if c == "-" then "comment" else "string" end, through(text, "]" .. level .. "]", at)
+  end
+  local number = match_end(text, "^0[xX][%w_.]*", at) or match_end(text, "^%.?%d[%d_.]*[eE][+-]?[%w_]*", at) or
+    match_end(text, "^%.?%d[%w_.]*", at)
+  if number ~= nil then return "number", number end
+  -- `::`, or a character that begins nothing.
+  return "none", match_end(text, "^::", at) or match_end(text, "^[\192-\255][\128-\191]*", at) or at
+end
+
+local function read_tokens(text: string, from: integer): Tokens
+  local tokens: Tokens = { kind = {}, text = {}, offset = {}, comments = {}, y = {}, line = {}, value = {}, number = {} }
+  local at = from
+  while true do
+    -- The lines it counts are not read, so each run begins on the first.
+    at = scanner.run(text, tokens, RESERVED, at, 1, 1)
+    if at > #text then return tokens end
+    local kind, last = unread(text, at)
+    local n = #tokens.kind + 1
+    if kind == "comment" then
+      local comments: mut {Tokens.Comment} = tokens.comments[n] or {}
+      comments[#comments + 1] = { offset = at, length = last - at + 1 }
+      tokens.comments[n] = comments
+    else
+      local kinds, texts, offsets = tokens.kind, tokens.text, tokens.offset
+      kinds[#kinds + 1], texts[#texts + 1], offsets[#offsets + 1] = kind, text:sub(at, last), at
+    end
+    at = last + 1
+  end
+end
+
 --- What a name is: token `i` of `tokens`, where `braced` says that a table's braces are the innermost open bracket.
-local function name_kind(tokens: Lexer.Tokens, i: integer, braced: boolean): Kind?
-  local kinds, texts, offsets, lines = tokens.kind, tokens.text, tokens.offset, tokens.y
+local function name_kind(source: string, tokens: Tokens, i: integer, braced: boolean): Kind?
+  local kinds, texts, offsets = tokens.kind, tokens.text, tokens.offset
   local name, before = texts[i] or "", texts[i - 1] or ""
   local kind, after = kinds[i + 1], texts[i + 1]
-  local touches = (offsets[i] or 0) + #name == offsets[i + 1]
-  local line, next_line = lines[i] or 0, lines[i + 1] or 0
+  local first = offsets[i] or 1
+  local touches = first + #name == offsets[i + 1]
+  --- Whether a line ends between the token before `n` and it, or the text does.
+  local function breaks(n: integer): boolean
+    local was, now = offsets[n - 1], offsets[n]
+    if was == nil or now == nil then return true end
+    return source:sub(was + #(texts[n - 1] or ""), now - 1):find("[\r\n]") ~= nil
+  end
   if before ~= "." then
-    if DECLARES[name] ~= nil and kind == "identifier" and next_line == line then
+    if DECLARES[name] ~= nil and kind == "identifier" and not breaks(i + 1) then
       return "keyword"
     end
     if BEFORE_TYPE[name] ~= nil and kind ~= nil and BEGINS_TYPE[kind] ~= nil and not (touches and kind == "(") then
       return "keyword"
     end
-    if name == "continue" and (i == 1 or kinds[i - 1] == "keyword" or Lexer.yend(tokens, i - 1) < line) and
-        (kind == "keyword" or kind == "$EOF$" or next_line > line) then
+    if name == "continue" and (kinds[i - 1] == "keyword" or breaks(i)) and (kind == "keyword" or breaks(i + 1)) then
       return "keyword"
     end
     if before == "<" and after == ">" and (name == "const" or name == "close") then
@@ -159,17 +227,18 @@ end
 local function teal(text: string, spans: Spans)
   local shebang = match_end(text, "^#![^\r\n]*", 1)
   if shebang ~= nil then add(spans, 1, shebang, "comment") end
-  local tokens = Lexer.lex(text, "").tokens
+  local tokens = read_tokens(text, (shebang or 0) + 1)
   -- The brackets that are open, true for each `{`.
   local open: mut {boolean} = {}
-  for i = 1, Lexer.count(tokens) do
+  for i = 1, #tokens.kind + 1 do
     for _, comment in ipairs(tokens.comments[i] or {}) do
       add(spans, comment.offset, comment.offset + comment.length - 1, "comment")
     end
-    local kind, word, first = Lexer.kind(tokens, i), Lexer.text(tokens, i), Lexer.offset(tokens, i)
+    local kind, word, first = tokens.kind[i], tokens.text[i], tokens.offset[i]
+    if kind == nil or word == nil or first == nil then return end
     local is: Kind? = nil
     if kind == "identifier" then
-      is = name_kind(tokens, i, open[#open] == true)
+      is = name_kind(text, tokens, i, open[#open] == true)
     elseif kind == "keyword" then
       is = if CONSTANTS[word] ~= nil then "constant" else "keyword" end
     elseif kind == "integer" or kind == "number" then
@@ -182,10 +251,6 @@ local function teal(text: string, spans: Spans)
       open[#open + 1] = kind == "{"
     elseif kind == "}" or kind == ")" or kind == "]" then
       open[#open] = nil
-    elseif kind == "$ERR$" then
-      -- A string or a comment that nothing closes yet, a bad escape or a number with a letter in it.
-      is = if word:find("^[\"'%[]") ~= nil then "string" elseif word:find("^%-%-") ~= nil then "comment"
-        elseif word:find("^%.?%d") ~= nil then "number" else nil end
     end
     if is ~= nil then add(spans, first, first + #word - 1, is) end
   end

@@ -3,7 +3,7 @@
 --- the checker's: the rule the code stands for, why the language holds it, and the fix with the placeholders `<...>` the
 --- error fills from the program. Each module's `codes` is read from its rows. `cosmic docs <code>` and the error read
 --- alike ([`internal.build.error_catalog`]).
---- @computes
+---
 local record SyntaxCodes
   --- The lexer's codes ([`lang.lexer`]'s `Code`). Every code is a lexical error and sets the fields of its `Error`.
   enum LexerCode
