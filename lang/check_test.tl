@@ -332,11 +332,29 @@ local CASES <const>: {Case} = {
     msg = "`n` is `integer` and `\"a\"` is `string`, which share no value: the test is never true",
     fix = "convert one side so both have one type: `tostring(n) == s`, or `tonumber(s) == n`",
   },
+  -- A record that holds the value wanted in one field, as a [`Shape.Typed`] holds its `spec`.
+  {
+    code = "not_assignable", source = "local record Spec<T>\n  n: T\nend\nlocal record Typed<T>\n  spec: Spec<T>\nend\n" ..
+      "local function run(s: Spec<integer>): integer\n  return s.n\nend\nlocal job: Typed<integer> = { spec = { n = 1 } }\nprint(run(job))\n",
+    msg = "`job` is `Typed<integer>`, where `Spec<integer>` is wanted", fix = "pass `job.spec`, of type `Spec<integer>`",
+  },
   -- A cursor made of a value that runs out to nil is declared optional where it is made.
   {
     code = "compare_disjoint", source = "local p = 1\nwhile p ~= nil do\nend\n",
     msg = "`p` is `integer` and `nil` is `nil`, which share no value: the test is never false",
     fix = "declare `p` `integer?` where it is declared (`local p: integer? = ...`), so it may be nil, or remove the test",
+  },
+  -- A value that an earlier test settled, its own or one of a local tied to it, is told the line of that test.
+  {
+    code = "compare_disjoint", at = { line = 6, column = 4 },
+    source = "local function get(): (string) | (nil, string)\n  return \"a\"\nend\nlocal text, why = get()\nassert(why == nil)\nif text ~= nil then\nend\n",
+    msg = "`text` is `string` and `nil` is `nil`, which share no value: the test is never false",
+    fix = "remove the test: the test on line 5 already shows that `text` is not nil here",
+  },
+  {
+    code = "compare_disjoint", source = "local function f(s: string?)\n  if s == nil then return end\n  if s ~= nil then print(s) end\nend\nf(\"a\")\n",
+    msg = "`s` is `string` and `nil` is `nil`, which share no value: the test is never false",
+    fix = "remove the test: the code above it already shows that `s` is not nil here",
   },
   -- A miscounted prefix: the range is shorter than the string it is tested against.
   {
@@ -856,6 +874,38 @@ local function test_a_fix_shows_the_whole_of_what_to_write()
     local plain = first_error("print(pcall(function() " .. body .. " end))\n", "return_unexpected").fix
     assert(has(plain, "`function f(): T`"), plain)
   end
+end
+
+--- A field of another type is not advised: following that would be refused again.
+local function test_a_record_that_holds_another_type_is_not_told_to_pass_its_field()
+  local fix = first_error("local record Spec<T>\n  n: T\nend\nlocal record Typed<T>\n  spec: Spec<T>\nend\n" ..
+      "local function run(s: Spec<integer>): integer\n  return s.n\nend\nlocal job: Typed<string> = { spec = { n = \"a\" } }\nprint(run(job))\n",
+    "not_assignable").fix
+  assert(has(fix, "pass a value of type `Spec<integer>`") and not has(fix, "job.spec"), fix)
+end
+
+--- The line named is that of the test that left no list with a nil for the value: another test may leave out other lists.
+local function test_a_settled_nil_test_names_the_line_that_settled_it()
+  local function told(lists: string, body: string): string
+    return first_error("local function get(): " .. lists .. "\n  return nil, nil\nend\nlocal text, num = get()\n" .. body ..
+        "if text ~= nil then print(text) end\n", "compare_disjoint").fix
+  end
+  local three = "(string, integer) | (string, nil) | (nil, nil)"
+  local first = told(three, "if text == nil then return end\nassert(num ~= nil)\n")
+  assert(has(first, "the test on line 5 already"), first)
+  local own = told("(string?, integer) | (nil, nil)", "assert(num ~= nil)\nif text == nil then return end\n")
+  assert(has(own, "the code above it already"), own)
+  local either = told(three, "if tostring(1) == \"1\" then\n  assert(text ~= nil)\nelse\n  assert(text ~= nil)\nend\n")
+  assert(has(either, "the code above it already"), either)
+end
+
+--- An append whose value runs code stays an append: a map has no length to append at. The hole it may leave is told apart.
+local function test_an_append_of_a_call_to_a_view_is_told_to_declare_an_array()
+  local source = "local function f(xs: {integer}, g: function(): integer)\n  xs[#xs + 1] = g()\nend\n"
+  local fix = first_error(source, "view_written").fix
+  assert(has(fix, "declare `xs` `mut {integer}` where it is made or received"), fix)
+  local hole = first_error(source, "array_hole").fix
+  assert(has(hole, "take the value first"), hole)
 end
 
 local function test_a_view_held_by_a_field_is_told_the_whole_declaration_of_the_field()
@@ -3740,7 +3790,7 @@ local function test_only_a_local_with_a_plain_type_is_told_to_be_declared_option
   assert(has(param, never) and not has(param, "local x"), param)
   assert(has(fix("for i = 1, 3 do\n  if i ~= nil then print(i) end\nend\n"), never))
   assert(has(fix("local function g(): integer? return nil end\nlocal p = g()\nif p == nil then return end\n" ..
-      "if p ~= nil then print(p) end\n"), never))
+      "if p ~= nil then print(p) end\n"), "the code above it already shows that `p` is not nil"))
   assert(has(fix("local u: integer | string = 1\nif u ~= nil then print(u) end\n"), never))
   -- text against a number is told to convert one side; two strings of different types, to compare one type
   assert(has(fix("local n = 1\nlocal s = \"a\"\nif n == s then print(n) end\n"), "tostring(n) == s"))

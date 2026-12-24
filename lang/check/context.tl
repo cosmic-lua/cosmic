@@ -227,6 +227,8 @@ local record Tie
   ids: {integer}
   --- The lists the call may return.
   lists: {Alt}
+  --- The line of the test that left each list out, by the list's number: 0 where tests of several lines did.
+  ruled_out: mut {integer: integer}
 end
 
 --- What the body of a function gives the locals of the code around it that have no type yet, and what it was asked with.
@@ -365,8 +367,9 @@ local record Ctx
   --- The calls whose one value was taken where they may return more, by id: `or` after one cuts the rest.
   spare: mut {integer: boolean}
   --- The calls of one function that is neither overloaded nor generic, by id: their lists are the function's own, whatever
-  --- their arguments are ([`Calls.dispatch`]).
-  plain_calls: mut {integer: boolean}
+  --- their arguments are ([`Calls.dispatch`]). Each has the errors told that may say a type is wrong
+  --- ([`Context.untrusted`]) before its arguments were checked.
+  plain_calls: mut {integer: integer}
   --- The offsets of the names the scope builder reported unknown, once asked for.
   mut unknown: {integer: boolean}?
   invalid: Type
@@ -877,6 +880,12 @@ function Context.nearest(name: string, names: {string}): string
     end
   end
   return found
+end
+
+--- How many errors are reported that may say a type is not what the program meant: those in the body of a function leave its
+--- type as it is written.
+function Context.untrusted(ctx: Ctx): integer
+  return #ctx.errors - ctx.body_errors
 end
 
 return Context

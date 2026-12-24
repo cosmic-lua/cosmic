@@ -106,6 +106,7 @@ local show = Context.show
 local subject = Context.subject
 local text_of = Context.text_of
 local tq = Context.tq
+local untrusted = Context.untrusted
 local view = Context.view
 
 local Refusals = require("lang.check.refusals")
@@ -1238,7 +1239,7 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
   -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
   -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
   -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
-  if (call.kind == "Call" or call.kind == "MethodCall") and ctx.plain_calls[call.id] ~= true then
+  if (call.kind == "Call" or call.kind == "MethodCall") and ctx.plain_calls[call.id] == nil then
     for _, given in ipairs(call.args) do
       local at = peel(given)
       local id = if at.kind == "Name" then at.binding else nil end
@@ -1262,7 +1263,7 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
     end
   end
   if tie == nil then
-    tie = { mark = tostring(first) .. "_" .. tostring(#(ctx.ties[first] or {})), ids = ids, lists = alts }
+    tie = { mark = tostring(first) .. "_" .. tostring(#(ctx.ties[first] or {})), ids = ids, lists = alts, ruled_out = {} }
     for _, id in ipairs(ids) do
       local made = ctx.ties[id] or {}
       made[#made + 1] = tie
@@ -1274,10 +1275,11 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
   end
 end
 
---- How many errors are reported that may say a type is not what the program meant: those in the body of a function leave its
---- type as it is written.
-local function untrusted(ctx: Ctx): integer
-  return #ctx.errors - ctx.body_errors
+--- Whether the lists the call `value` returns are what its function declares, where `reported` errors had been told before
+--- it was checked: an error in an argument (`sleep(n // 10 * 9)`) leaves a plain function's lists as they are, and no local
+--- that takes them may be told a second error for it. One in what gave the function (`make(x):get()`) may have made its type.
+local function lists_stand(ctx: Ctx, value: Ast.Exp?, reported: integer): boolean
+  return untrusted(ctx) == reported or (value ~= nil and ctx.plain_calls[peel(value).id] == reported)
 end
 
 --- Ties the locals the assignment `s` gives the values `vals` of one call ([`tie_locals`]). Each keeps the type it is
@@ -1490,7 +1492,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
   end
   local alts, only = vals.lists, s.values[1]
   if counted and next(wants) == nil and alts ~= nil and #alts > 1 and only ~= nil and #s.values == 1 and #s.bindings > 1 and
-      untrusted(ctx) == reported then
+      lists_stand(ctx, only, reported) then
     local ids: mut {integer} = {}
     for i, b in ipairs(s.bindings) do
       ids[i] = b.id
@@ -1891,7 +1893,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       local destination = "mut " .. show(ctx, base)
       local plain = destination
       local element = if base.tag == "array" then base.element else nil end
-      if element ~= nil and not leaves_no_hole(p) then
+      if element ~= nil and not Writes.is_append(p.target) and not leaves_no_hole(p) then
+        -- An append is told apart below, where its value may run code: a map has no length to append at.
         destination = "mut {integer: " .. show(ctx, element) .. "}"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
@@ -2007,7 +2010,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       end
     end
   end
-  if vals ~= nil and untrusted(ctx) == reported then
+  if vals ~= nil and lists_stand(ctx, s.values[1], reported) then
     tie_assigned(ctx, s, vals)
   end
 end
