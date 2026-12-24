@@ -196,7 +196,7 @@ local function test_require_client_cert_admits_the_clients_it_accepts()
   }
   for _, case in ipairs(cases) do
     local served_app, who, want = case.app, case.who, case.want
-    assert(Web.serve(served_app, {
+    assert(Web.serve(served_app, { server = {
       listeners = { Net.tcp("127.0.0.1", 0) },
       tls = asking({ ca = TlsFixture.read(case.roots), required = false }),
       on_ready = function(addresses: {Net.Address}, server: Net.Server)
@@ -208,7 +208,7 @@ local function test_require_client_cert_admits_the_clients_it_accepts()
         server:stop()
         assert(ok, tostring(trouble))
       end,
-    }))
+    } }))
   end
 end
 

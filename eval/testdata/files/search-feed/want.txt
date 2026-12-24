@@ -1,0 +1,6 @@
+page 1 last
+1 One ann - a,b open
+2 Two nobody - none closed
+skipped a bad item
+4 Four dan Dan none open
+total 6.5

@@ -56,8 +56,8 @@ local function checkout(tmp: string): string, string
   assert(Fs.write(root .. "/internal/build/zig.tl", "-- checked by the stand-in, never run\n"))
   local bootstrap = tmp .. "/bootstrap cosmic"
   assert(Fs.write(bootstrap, [[#!/bin/sh
-if [ "$1" = --standalone ] && [ "$2" = --check ] && [ "$#" -eq 3 ]; then
-  [ -z "${ZIG_TL_REFUSED:-}" ] || { echo "$3:1:2: refused" >&2; exit 4; }
+if [ "$1" = check ] && [ "$2" = --standalone ] && [ "$#" -eq 3 ]; then
+  [ -z "${ZIG_TL_REFUSED:-}" ] || { echo "check: FAIL  $3:1:2: refused"; echo "check: 1 of 1 file refused, 1 ms" >&2; exit 1; }
   exit 0
 fi
 [ "$1" = --standalone ] && [ "$2" = "$3/internal/build/paths.tl" ] && [ "$#" -eq 3 ] || exit 64

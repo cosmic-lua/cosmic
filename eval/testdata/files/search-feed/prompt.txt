@@ -1,0 +1,1 @@
+Port feed.py to main.tl in this directory: a cosmic program (Teal, checked), run as `cosmic main.tl`, that reads feed.json into typed records with cosmic.shape and prints the same text as feed.py. One bad item must not stop the others. It must pass `cosmic check .` with no use of the type `any`.

@@ -831,7 +831,7 @@ COSMIC_SYSCALL(fd_flags, 1);
 COSMIC_SYSCALL(cpu_count, 0);
 
 /*
- * --- How many bytes of memory macOS could give a process now without compressing or swapping another's: the pages its kernel counts free, those that hold files' contents, and those their owners marked purgeable, less the ones read ahead from files, which it counts free already (`host_statistics64`). An estimate: the kernel gives up a file's page in use less readily than the count supposes. EIO where the kernel call fails. On Linux the free pages and those of block buffers (`sysinfo`): no page cache, so less than /proc/meminfo's MemAvailable, the kernel's own estimate, which a caller that can read the file prefers; a sandbox's own /proc has none. ENOSYS elsewhere.
+ * --- How many bytes of memory macOS could give a process now without compressing or swapping another's: the pages its kernel counts free, those that hold files' contents, and those their owners marked purgeable, less the ones read ahead from files, which it counts free already (`host_statistics64`). An estimate: the kernel gives up a file's page in use less readily than the count supposes. EIO where the kernel call fails. On Linux the free pages and those of block buffers (`sysinfo`): no page cache, so less than /proc/meminfo's MemAvailable, the kernel's own estimate, which a caller that can read the file prefers; a sandbox's own /proc has none.
  * ---@return integer|nil bytes the memory available, or nil on failure
  * ---@return string error what went wrong, when bytes is nil
  * ---@return integer errno the error number, when bytes is nil
@@ -849,7 +849,7 @@ COSMIC_SYSCALL(memory_available, 0);
  */
 
 /*
- * --- Where this process's memory goes: the Lua objects, the allocator's blocks for Lua, every block malloc holds, malloc's committed memory (each a larger whole than the one before) and the resident set. EIO where the resident set or malloc's pages cannot be read; ENOSYS on a system other than Linux and macOS.
+ * --- Where this process's memory goes: the Lua objects, the allocator's blocks for Lua, every block malloc holds, malloc's committed memory (each a larger whole than the one before) and the resident set. EIO where the resident set or malloc's pages cannot be read.
  * ---@return MemoryCensus|nil census the five counts, or nil on failure
  * ---@return string error what went wrong, when census is nil
  * ---@return integer errno the error number, when census is nil

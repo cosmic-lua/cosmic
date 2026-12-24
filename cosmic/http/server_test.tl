@@ -129,7 +129,7 @@ end
 
 --- The fields of a [`Server.ServeSpec`] that a test changes: `serving` supplies the rest.
 local record Tuning
-  limits?: Server.ServeSpec.Limits
+  limits?: Server.Limits
   timeout_ns?: integer
   grace_ns?: integer
   idle_ns?: integer

@@ -1,0 +1,4 @@
+CREATE TABLE "order" (id INTEGER PRIMARY KEY, who TEXT, total REAL, "from" TEXT);
+CREATE TABLE icon (name TEXT, bytes BLOB, note);
+INSERT INTO "order" VALUES (1, 'O''Hara', 12.5, 'web'), (2, NULL, 3.0, NULL);
+INSERT INTO icon VALUES ('dot', x'00ff10', 7), ('box', x'', NULL), ('it''s', NULL, 'text'), ('pi', NULL, 3.25);
