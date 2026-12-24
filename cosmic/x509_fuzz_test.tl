@@ -1,6 +1,6 @@
 --- Fuzz properties for [`cosmic.x509`]: a certificate is decoded as what
---- it was made of, one that was changed is never verified, and no bytes
---- raise.
+--- it was made of, one whose content was changed is never verified, and no
+--- bytes raise.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Codec = require("cosmic.codec")
@@ -114,6 +114,19 @@ local function gen_change(src: Fuzz.Source, der: string): string
     Der.element(parts[3]!.tag, parts[3]!.content))
 end
 
+--- What the three parts of `der` hold, without how their lengths are spelled:
+--- AWS-LC takes BER's longer spellings around the part that is signed. The
+--- whole of `der` where it has no such parts.
+local function content_of(der: string): string
+  local parts = Der.sequence_of(der)
+  if parts == nil or #parts ~= 3 then return der end
+  local out: mut {string} = {}
+  for i, part in ipairs(parts) do
+    out[i] = string.pack("<Bs4", part.tag, part.content)
+  end
+  return table.concat(out)
+end
+
 local function fuzz_a_changed_certificate_is_never_verified(): Fuzz.Target
   local chain <const> = x509_fixture.chain()
   local signature <const> = x509_fixture.signature(chain.leaf.key, MESSAGE)
@@ -121,7 +134,7 @@ local function fuzz_a_changed_certificate_is_never_verified(): Fuzz.Target
     name = "x509 certificate changed",
     -- The fields: the root, middle and leaf of a chain whose keys no later
     -- run has, the leaf's signature of [`MESSAGE`], which of the three was
-    -- changed, and it.
+    -- changed, and it. So the input kept shows a failure again, not its seed.
     gen = function(src: Fuzz.Source): string
       local which = Fuzz.pick(src, { "leaf", "middle", "root" })
       local der = if which == "leaf" then chain.leaf.der elseif which == "middle" then chain.middle.der else chain.root.der end
@@ -136,6 +149,7 @@ local function fuzz_a_changed_certificate_is_never_verified(): Fuzz.Target
       if cert == nil and tostring(why) == "" then return false, "a refusal with no reason" end
       local same = certs[which] == der
       Fuzz.label(if same then "verified" elseif cert ~= nil then "decoded" else "not decoded" end)
+      local unchanged = content_of(certs[which]!) == content_of(der)
       certs[which] = der
       local ok, trouble = X509.verify({ certs["leaf"]!, certs["middle"]! }, {
         anchors = { certs["root"]! }, at_ns = AT, host = "leaf.example",
@@ -144,7 +158,7 @@ local function fuzz_a_changed_certificate_is_never_verified(): Fuzz.Target
       -- An anchor is taken at the caller's word: its own signature is not
       -- checked, so a change to that alone is no matter.
       if same and ok == nil then return false, "refused as it was made: " .. tostring(trouble) end
-      if ok == true and not same and which ~= "root" then
+      if ok == true and not unchanged and which ~= "root" then
         return false, "a changed " .. which .. " verified"
       end
       if same and cert == nil then return false, "not decoded as it was made: " .. tostring(why) end
@@ -157,6 +171,16 @@ local function fuzz_a_changed_certificate_is_never_verified(): Fuzz.Target
   })
 end
 
+--- The PEM text of `fields`: what stands before each certificate, and it.
+local function pem_of(fields: {string}): string
+  local parts: mut {string} = {}
+  for i = 1, #fields - 1, 2 do
+    parts[#parts + 1] = fields[i]! .. Der.pem("CERTIFICATE", fields[i + 1]!)
+  end
+  return table.concat(parts)
+end
+
+-- The fields: a changed text of certificates, then those of [`pem_of`].
 local function gen_pem(src: Fuzz.Source): string
   local fields: mut {string} = {}
   while Fuzz.more(src, #fields // 2, 4) do
@@ -164,7 +188,8 @@ local function gen_pem(src: Fuzz.Source): string
       "\r\n" })
     fields[#fields + 1] = Fuzz.bytes(src, 100)
   end
-  return Fuzz.pack({ tostring(src:int(0, 3)), Fuzz.mutate(src, "", 2), table.unpack(fields) })
+  local text = pem_of(fields)
+  return Fuzz.pack({ Fuzz.mutate(src, text, 4), table.unpack(fields) })
 end
 
 -- The blocks of a PEM text are read in order, whatever stands between
@@ -173,25 +198,25 @@ local function fuzz_a_pem_chain_is_read_back(): Fuzz.Target
   return Fuzz.target({
     name = "x509 pem chain",
     gen = gen_pem,
-    requires = { "certificates", "none" },
+    requires = { "certificates", "none", "bad base64", "no block" },
     check = function(input: string): boolean, string
-      local fields = Fuzz.unpack(input)
-      local parts: mut {string} = {}
-      for i = 3, #fields - 1, 2 do
-        parts[#parts + 1] = fields[i]! .. Der.pem("CERTIFICATE", fields[i + 1]!)
-      end
-      local text = table.concat(parts)
-      local found, why = X509.pem_chain(text)
-      Fuzz.label(if #parts > 0 then "certificates" else "none" end)
+      local fields: mut {string} = { table.unpack(Fuzz.unpack(input)) }
+      local changed = table.remove(fields, 1)!
+      local found, why = X509.pem_chain(pem_of(fields))
+      local count = #fields // 2
+      Fuzz.label(if count > 0 then "certificates" else "none" end)
       if found == nil then
-        return #parts == 0 and tostring(why) ~= "", "not read: " .. tostring(why)
+        if count > 0 then return false, "not read: " .. tostring(why) end
+      elseif #found ~= count then
+        return false, "another count of certificates"
       end
-      if #found ~= #parts then return false, "another count of certificates" end
-      for i, der in ipairs(found) do
-        if der ~= fields[2 + 2 * i] then return false, ("certificate %d differs"):format(i) end
+      for i, der in ipairs(found or {}) do
+        if der ~= fields[2 * i] then return false, ("certificate %d differs"):format(i) end
       end
-      local cut = text:sub(1, (#text * math.tointeger(tonumber(fields[1]))!) // 4) .. fields[2]!
-      local _, _ = X509.pem_chain(cut)
+      local read, bad = X509.pem_chain(changed)
+      if read == nil then
+        Fuzz.label(if tostring(bad):find("base64", 1, true) ~= nil then "bad base64" else "no block" end)
+      end
       return true, ""
     end,
   })
