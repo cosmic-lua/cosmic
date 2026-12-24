@@ -264,12 +264,10 @@ end
 
 --- `url` with `query`, as [`Url.encode_query`] writes one, added to the
 --- query it has, or as its query where it has none: before its
---- fragment, and the URL as it is where `query` is `""`.
+--- fragment, and the URL as it is where `query` is `""`. `url` is an
+--- escaped URL or path, and `query` has no `?`.
 ---
 ---     Url.with_query("/find?lang=en#top", "q=a+b") -- "/find?lang=en&q=a+b#top"
---- @param url string A URL or a path, escaped
---- @param query string The encoded text to add, without a `?`
---- @return string The URL with both
 function Url.with_query(url: string, query: string): string
   if query == "" then return url end
   local hash = url:find("#", 1, true) or (#url + 1)

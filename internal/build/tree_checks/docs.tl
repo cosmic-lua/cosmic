@@ -111,8 +111,8 @@ end
 ---
 --- A member is found by text, not by resolving the name: `type Any = Name`
 --- in the returned record's body, a nested declaration there, or
---- `Record.Name = ...`.
---- @param files where given, the files (paths from the tree's root) whose modules are checked
+--- `Record.Name = ...`. `files`, where given, is the files (paths from the
+--- tree's root) whose modules are checked.
 function tree_docs.unnamed_types(db: Build, files?: {string: boolean}): {string}
   local named, values = among("d.file", files)
   local rows, trouble = db:rows(
