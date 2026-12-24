@@ -904,74 +904,6 @@ static int text_http_controls (lua_State *L) {
   return 1;
 }
 
-/* `http_fields(chunk, at, line_bytes, head_left, count_left, headers)`:
- * reads the header lines of `chunk` from `at` (from 1) into `headers`, by
- * lowercased name, while each is one the head's parser would take as it
- * is: a whole line ending in CRLF within its budget (`line_bytes`, or
- * what is left of `head_left` where that is less), holding no other CR,
- * not folded, a token and a `:`, a value with no control byte but HTAB
- * once its spaces and tabs at either end are trimmed, of a name not met
- * before, and no more than `count_left` of them. Stops before any other
- * line, the blank one that ends the head included, for the parser to
- * read. Returns where it stopped, how many lines it took, and their
- * bytes. */
-static int text_http_fields (lua_State *L) {
-  size_t len = 0;
-  const char *s = luaL_checklstring(L, 1, &len);
-  lua_Integer from = luaL_checkinteger(L, 2);
-  lua_Integer line_bytes = luaL_checkinteger(L, 3);
-  lua_Integer head_left = luaL_checkinteger(L, 4);
-  lua_Integer count_left = luaL_checkinteger(L, 5);
-  luaL_checktype(L, 6, LUA_TTABLE);
-  size_t at = from < 1 ? 0 : (size_t)from - 1;
-  if (at > len) at = len;
-  lua_Integer taken = 0, used = 0;
-  char lower[256];
-  while (at < len && taken < count_left) {
-    const char *lf = cosmic_find_byte(s + at, '\n', len - at);
-    if (lf == NULL) break;
-    size_t end = (size_t)(lf - s);
-    lua_Integer got = (lua_Integer)(end - at) + 1;
-    lua_Integer budget = head_left - used < line_bytes ? head_left - used : line_bytes;
-    if (got > budget) break;
-    if (end == at || s[end - 1] != '\r') break;
-    size_t stop = end - 1;
-    if (stop == at) break; /* the blank line */
-    if (memchr(s + at, '\r', stop - at) != NULL) break;
-    if (s[at] == ' ' || s[at] == '\t') break;
-    const char *colon = memchr(s + at, ':', stop - at);
-    if (colon == NULL) break;
-    size_t name_len = (size_t)(colon - (s + at));
-    if (name_len > sizeof lower || !http_is_token(s + at, name_len)) break;
-    size_t v = (size_t)(colon - s) + 1, w = stop;
-    while (v < w && (s[v] == ' ' || s[v] == '\t')) v++;
-    while (w > v && (s[w - 1] == ' ' || s[w - 1] == '\t')) w--;
-    int bad = 0;
-    for (size_t i = v; i < w && !bad; i++) bad = http_control((unsigned char)s[i]);
-    if (bad) break;
-    for (size_t i = 0; i < name_len; i++) {
-      unsigned char c = (unsigned char)s[at + i];
-      lower[i] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
-    }
-    lua_pushlstring(L, lower, name_len);
-    lua_pushvalue(L, -1);
-    if (lua_rawget(L, 6) != LUA_TNIL) {
-      lua_pop(L, 2);
-      break; /* a name repeated: the parser joins it */
-    }
-    lua_pop(L, 1);
-    lua_pushlstring(L, s + v, w - v);
-    lua_rawset(L, 6);
-    taken++;
-    used += got;
-    at = end + 1;
-  }
-  lua_pushinteger(L, (lua_Integer)at + 1);
-  lua_pushinteger(L, taken);
-  lua_pushinteger(L, used);
-  return 3;
-}
-
 typedef struct {
   const char *name;
   size_t name_len;
@@ -1313,7 +1245,6 @@ static const luaL_Reg module[] = {
   {"hex", text_hex},
   {"http_controls", text_http_controls},
   {"http_field_lines", text_http_field_lines},
-  {"http_fields", text_http_fields},
   {"http_token", text_http_token},
   {"lines", text_lines},
   {"mask", text_mask},

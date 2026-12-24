@@ -747,6 +747,41 @@ local function test_a_line_or_a_count_of_headers_past_its_limit_is_431()
   assert(long_trailer == "over", long_trailer)
 end
 
+--- What reading `text` answers, its header X in it: its value, or the status and reason of the refusal. A head given whole
+--- has its plain lines read in the core, and one given a byte at a time has none.
+local function x_of(text: string, bytewise: boolean): string
+  local p = request_parser()
+  local step = if bytewise then 1 else #text end
+  for at = 1, #text, step do
+    local event = p:feed(text:sub(at, at + step - 1), 1)
+    if event.step == "head" then return "x=" .. tostring(assert(p:message()).headers["x"]) end
+    if event.step == "refused" then return ("%d %s"):format(event.code, event.reason) end
+  end
+  return "more"
+end
+
+--- Each byte where it may be told apart, in a name, at either end of a value, inside one and in the line's end, and a name
+--- of about the most bytes the core reads, answers the same read in the core as in Teal.
+local function test_each_byte_of_a_header_line_reads_the_same_in_the_core()
+  local taken = 0
+  for byte = 0, 255 do
+    local c = string.char(byte)
+    for _, line in ipairs({ "x" .. c .. ": v\r\n", c .. "x: v\r\n", "x" .. c .. "v\r\n", "x:" .. c .. "v\r\n",
+        "x: v" .. c .. "w\r\n", "x: v" .. c .. "\r\n", "x: v" .. c .. "\n", "x: v\r" .. c }) do
+      local text = "GET / HTTP/1.1\r\nHost: h\r\n" .. line .. "\r\n"
+      local whole, single = x_of(text, false), x_of(text, true)
+      assert(whole == single, ("%q: %s in the core, %s in Teal"):format(line, whole, single))
+      if whole:find("^x=[^n]") ~= nil then taken = taken + 1 end
+    end
+  end
+  assert(taken > 256, "most lines are taken")
+  for size = 254, 258 do
+    local name = ("n"):rep(size)
+    local head = assert(read("GET / HTTP/1.1\r\nHost: h\r\n" .. name .. ": v\r\n\r\n"))
+    assert(head.headers[name] == "v", tostring(size))
+  end
+end
+
 --- A CRLF split across two reads ends a line; an LF alone, split from
 --- the line before it, is refused all the same.
 local function test_a_line_end_split_across_reads_is_held_to_crlf()

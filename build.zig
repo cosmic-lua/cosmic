@@ -113,6 +113,7 @@ const core_sources = [_][]const u8{
     "environment.c",
     "errnos.c",
     "executable.c",
+    "fields.c",
     "hash.c",
     "hpack.c",
     "html.c",
