@@ -1,4 +1,4 @@
---- Programs in the new checker's grammar, for the tests of the `__fact` hook of the test worker
+--- Programs in the checker's grammar, for the tests of the `__fact` hook of the test worker
 --- ([`internal.build.fact_hook_test`], [`internal.build.fact_hook_tool_test`]): each is compiled by [`internal.build.compile_grammar`] with the
 --- wraps of [`lang.fact_wraps`], and the Lua is run where the hook is defined.
 ---

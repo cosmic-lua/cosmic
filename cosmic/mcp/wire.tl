@@ -34,6 +34,8 @@ local record wire
     params: any
     result: any
     error?: Error
+    --- How many bytes its text was.
+    bytes: integer
   end
 
   --- A JSON-RPC error, as one arrives.
@@ -312,7 +314,8 @@ function wire.message(text: string): (wire.Message) | (nil, Failure)
     end
     err = said
   end
-  return { id = id, method = envelope.method, params = envelope.params, result = envelope.result, error = err }
+  return { id = id, method = envelope.method, params = envelope.params, result = envelope.result, error = err,
+    bytes = #text }
 end
 
 --- The parameters of the `Bearer` challenge in the `WWW-Authenticate`

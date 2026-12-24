@@ -105,7 +105,7 @@ local function test_a_stage_leaves_a_database_of_another_schema(tmp: string)
   assert(#rows == 0, "staged " .. tostring(#rows) .. " files in it")
 end
 
---- A stage reads the sources with the new checker's syntax tree, which reads what only the new grammar spells (`mut`,
+--- A stage reads the sources with the checker's syntax tree, which reads what only the new grammar spells (`mut`,
 --- `name?: T`), and the rows of its docs are staged.
 local function test_a_stage_reads_the_sources_with_the_new_checker(tmp: string)
   local source = "--- A box.\nlocal record Box\n  --- How wide.\n  mut width: integer\n  --- A label.\n  label?: string\nend\nreturn Box\n"

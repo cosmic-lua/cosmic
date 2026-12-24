@@ -1772,7 +1772,7 @@ local function test_a_variable_out_of_scope_or_misspelled_is_refused_where_it_st
   assert(#wrong == 0, table.concat(wrong, "\n"))
 end
 
---- The module a template compiles to is written in the new checker's grammar: its output list, where it has one, is `mut`, and the module
+--- The module a template compiles to is written in the checker's grammar: its output list, where it has one, is `mut`, and the module
 --- returns a local of a record type that declares `render`, which a project is held to with no ceiling.
 local function test_a_template_is_written_in_the_new_grammar()
   local made = assert(Template.compile("{{type T from m.t}}{{mode text}}\nhi {{.x}}", "t.tmpl"))

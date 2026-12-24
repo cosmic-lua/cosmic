@@ -237,7 +237,7 @@ local function project(root: string, verb: string, start: boolean, carried?: str
     local _, _ = work.close(handle)
     return false, compile_trouble
   end
-  -- The new checker goes on past a module it refuses, to name them all; the result is the last build's, with the words of
+  -- The checker goes on past a module it refuses, to name them all; the result is the last build's, with the words of
   -- the refusal, rather than a projection without the modules that were refused.
   local unexpected = result.refused
   for _, line in ipairs(unexpected) do
@@ -300,7 +300,7 @@ end
 --- database ([`work.try_open`]), nothing is staged, and what it returns
 --- is `busy`; where the database is of another schema, nothing is staged
 --- and none of it read, and what it returns names that schema. The
---- sources are read by the new checker's syntax tree, in this process.
+--- sources are read by the checker's syntax tree, in this process.
 --- Returns what the directory is, or nil and why it could not be staged. A tree the derive refused is what it is, with
 --- `refused` saying why: the database is as it was.
 function rebuild.stage(root: string, carried?: string): rebuild.Where?, string
