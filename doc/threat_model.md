@@ -27,8 +27,8 @@ these are not defended against:
   `limits.memory_bytes` and `limits.cpu_percent` hold the processes of a
   sandbox together where cosmic may make a cgroup for it. the relay that
   serves `connect` is outside both, and so are the reserved huge pages of
-  a file that a grant reaches in a hugetlbfs mount (the filter refuses the
-  others).
+  a file that a grant reaches in a hugetlbfs mount, or of a descriptor the
+  sandbox is handed (the filter refuses the others).
 
 ## the sandbox
 

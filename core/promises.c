@@ -256,7 +256,8 @@ struct grant {
  * mmap with MAP_HUGETLB and memfd_create with MFD_HUGETLB fail with ENOMEM,
  * whatever is promised, as where the host has set no huge pages aside, which
  * a program falls back from: those are the whole host's, and a memory cgroup
- * does not count them, so `limits.memory_bytes` would not hold them. The
+ * does not count them, so `limits.memory_bytes` would not hold them. A file
+ * of a hugetlbfs mount is mapped without the flag, where a grant reaches it. The
  * transparent ones madvise asks for are counted.
  *
  * `clone3` and `openat2` fail with ENOSYS: the filter cannot read the
