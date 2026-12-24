@@ -13,12 +13,10 @@
 ---   `bad_calls`, the calls whose input is not JSON, by id: why); and
 --- - `explain`, what a failed request's status and body say to the
 ---   person (or the model) who must act on them; and
---- - for a provider whose server compacts no conversation, [`compact_at`]
----   and `summary`: before a request that would read past that many
----   tokens, the model sums up the conversation by a request of its own,
----   and the summary is kept as a compaction block, as the Messages API's
----   server keeps its own; and `context`, how much the model takes, which
----   [`compact_at`] goes by.
+--- - for a conversation too long for the model ([`cosmic.agent.compaction`]):
+---   `summary`, the body of a request that asks the model to sum it up;
+---   `context`, what prompts the model takes; and `compact_at`, when to
+---   sum up where that is not known.
 ---
 --- [`cosmic.agent.anthropic`] is the Messages API and
 --- [`cosmic.agent.openrouter`] is OpenRouter, which serves many models
@@ -48,7 +46,8 @@ local record Provider
     where: string
     --- The tools, as [`Tools.definitions`] gives them (the Messages API's form).
     tools: Json.Value
-    --- The conversation, in the Messages API's form.
+    --- The conversation, in the Messages API's form. One summed up begins with its summary: a message of the model's
+    --- that holds a compaction block alone.
     messages: {Json.Value}
     --- The most the reply may be.
     max_tokens: integer
@@ -66,8 +65,8 @@ local record Provider
 
   --- What prompts a model takes.
   record Context
-    --- How many tokens, input and output together.
-    tokens: integer
+    --- How many tokens, input and output together; nil where that cannot be told.
+    tokens?: integer
     --- The least prompt that has higher prices, for all of it; nil where one price holds.
     price_step?: integer
   end
@@ -88,18 +87,16 @@ local record Provider
   takes_audio: boolean
   --- Whether a reply's usage holds its `cost`, in USD, so no price table is needed.
   reports_cost: boolean
-  --- What prompts `model` takes: nil where that cannot be told. `get` reads a path under the API's root, signed as a request is: the body of
-  --- a reply of status 200, else nil. Asked once a run for each model a session is given, and again the next turn where
-  --- the API did not answer; nil for a provider whose requests need not fit by it (the Messages API).
-  context?: function(model: string, get: function(path: string): string?): Provider.Context?
-  --- How many tokens the next request may read (those from the cache too) before the model sums up the conversation,
-  --- by a request of `summary`'s, where the model takes `context` tokens (nil where that is not known) and a prompt of
-  --- `step` has higher prices (nil where none is known): for a provider whose server compacts none; nil where the server
-  --- compacts (the Messages API).
-  compact_at?: function(context?: integer, step?: integer): integer
-  --- The body of a request that asks the model to sum up the conversation of `input`, for a provider that [`compact_at`]
-  --- names; its reply's text becomes a compaction block, which the provider sends in place of what came before.
-  summary?: function(input: Provider.Input): {string: Json.Value}
+  --- What prompts `model` takes: nil where that cannot be told. `get` reads a path under the API's root, signed as a
+  --- request is: the body of a reply of status 200, else nil. Asked once a run for each model a session is given, and
+  --- again the next turn where the API did not answer.
+  context: function(model: string, get: function(path: string): string?): Provider.Context?
+  --- How many tokens a request may read before the model sums up the conversation, where the model's context is not
+  --- known ([`Compaction.at`]).
+  compact_at: integer
+  --- The body of a request that asks the model to sum up the conversation of `input`. Its reply holds the summary, as a
+  --- compaction block, which is sent back as it came, or as text.
+  summary: function(input: Provider.Input): {string: Json.Value}
   --- The request's headers, from those the credential signs with.
   --- With `drops_thinking`, those of a request whose [`Provider.Input`] says so.
   headers: function(signed: {string: string}, drops_thinking: boolean): {string: string}

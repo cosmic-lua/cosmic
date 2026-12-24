@@ -2,8 +2,11 @@
 --- The Messages API as a [`cosmic.agent.provider`]: the provider `cosmic
 --- agent` uses unless `--provider` says another. A request asks the API
 --- (beta headers) to fall back to another model where one refuses, to
---- say why the cache missed, and to compact a long conversation.
+--- say why the cache missed, and to take a summary of the conversation
+--- ([`cosmic.agent.compaction`]) that the API itself wrote and signed, so
+--- that the thinking in what comes after it still holds.
 
+local Compaction = require("cosmic.agent.compaction")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
@@ -19,37 +22,50 @@ end
 Anthropic.SHORT_PROMPT = { ["claude-haiku-5-5"] = 100000 }
 
 local VERSION <const> = "2026-10-21"
-local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12"
+local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-09-04"
 --- What a request asks for besides, where the API is to drop thinking bound to other instructions, tools or messages than
 --- it is sent with. Claude 5.6 refuses such a request otherwise (platform.claude.com, preserved-thinking/prefix-checks).
 local BINDING <const> = "thinking-binding-controls-2026-08-01"
 
 --- The conversation as the Messages API takes it: each message's role and content alone, so what another provider
---- keeps on a message (OpenRouter's `reasoning_details`) is left out.
+--- keeps on a message (OpenRouter's `reasoning_details`) is left out. A summary that the API did not write on demand (its
+--- block has no signature: another provider's model wrote it, or the server of an older cosmic) goes as the user's
+--- words, and the block of one that failed is left out.
 local function messages_of(messages: {Json.Value}): {Json.Value}
   local out: mut {Json.Value} = {}
-  for i, item in ipairs(messages) do
-    local message = Json.object_of(item)
-    local kept: mut {string: Json.Value} = {}
-    local extra = false
-    for k, v in pairs(message or {}) do
-      if k == "role" or k == "content" then kept[k] = v else extra = true end
+  for _, item in ipairs(messages) do
+    local message = Json.object_of(item) or {}
+    local blocks = Json.array_of(message["content"])
+    local left: mut {Json.Value} = {}
+    for _, each in ipairs(blocks or {}) do
+      local block = Json.object_of(each)
+      if block == nil or block["type"] ~= "compaction" or block["signature"] is string then
+        left[#left + 1] = each
+      else
+        local summed = block["content"]
+        if summed is string then
+          out[#out + 1] = { role = "user", content = Compaction.SUMMED_UP .. summed }
+        end
+      end
     end
-    out[i] = if extra then kept else item end
+    local whole = blocks == nil or #left == #blocks
+    local said: mut {string: Json.Value} = {}
+    local extra = false
+    for k, v in pairs(message) do
+      if k == "role" then
+        said[k] = v
+      elseif k == "content" then
+        said[k] = if whole then v else Json.array(left) end
+      else
+        extra = true
+      end
+    end
+    if whole or #left > 0 then out[#out + 1] = if whole and not extra then item else said end end
   end
   return out
 end
 
---- What has the server sum up what came before in a compaction block, from which on later requests are read: past 150k
---- tokens of input, its default, or before the model's higher prices.
-local function compacts(model: string): Json.Value
-  local short = Anthropic.SHORT_PROMPT[model]
-  if short == nil then return { type = "compact_20260112" } end
-  -- Nine tenths: the server compares what a request reads before the reply and its tool calls add to it.
-  return { type = "compact_20260112", trigger = { type = "input_tokens", value = (short * 9) // 10 } }
-end
-
-local function body(input: Provider.Input): {string: Json.Value}
+local function body(input: Provider.Input): mut {string: Json.Value}
   local out: mut {string: Json.Value} = {
     model = input.model,
     max_tokens = input.max_tokens,
@@ -64,7 +80,6 @@ local function body(input: Provider.Input): {string: Json.Value}
     -- Each model falls back to another on the server where it refuses
     -- and the server has one for it.
     fallbacks = "default",
-    context_management = { edits = Json.array({ compacts(input.model) }) },
   }
   -- The system prompt has a cache mark of its own, as the tools have:
   -- both are read by each session whose project has the same
@@ -81,6 +96,24 @@ local function body(input: Provider.Input): {string: Json.Value}
   local last = input.last_reply
   out["diagnostics"] = { previous_message_id = if last ~= nil and last ~= "" then last else Json.null end }
   return out
+end
+
+--- The most tokens a summary is asked for at an effort of xhigh or max, its thinking included: the API asks for as many
+--- at the least there (platform.claude.com, compaction-on-demand).
+local LONG_SUMMARY <const> = 64000
+
+--- The body of a request that asks the model to sum up the conversation of `input`: that of a reply, so that the
+--- conversation is read from the cache, and what to sum up.
+local function summary(input: Provider.Input): {string: Json.Value}
+  local thinks_long = input.effort == "xhigh" or input.effort == "max"
+  local out = body(if thinks_long then { ...input, max_tokens = LONG_SUMMARY } else input end)
+  out["compaction"] = { type = "summarize", instructions = Compaction.ASK }
+  return out
+end
+
+--- What prompts `model` takes: only from where they cost more is known here.
+local function context(model: string): Provider.Context?
+  return { price_step = Anthropic.SHORT_PROMPT[model] }
 end
 
 local function headers(signed: {string: string}, drops_thinking: boolean): {string: string}
@@ -103,6 +136,9 @@ Anthropic.provider = {
   diagnoses = true,
   reports_cost = false,
   takes_audio = false,
+  context = context,
+  compact_at = 150000,
+  summary = summary,
   headers = headers,
   body = body,
   message = Stream.message,
