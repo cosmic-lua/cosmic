@@ -1694,6 +1694,16 @@ local function test_what_replaces_a_directory_or_a_file(tmp: string)
   assert(assert(second:diff()):find("+Subproject commit " .. oid .. "\n", 1, true) ~= nil)
   local refused, refused_why = second:add({ "f" })
   assert(refused == nil and tostring(refused_why):find("not a file", 1, true) ~= nil, tostring(refused_why))
+  -- A pipe where a repository keeps a file is not waited for.
+  assert(Fs.write(ref, oid .. "\n"))
+  for _, name in ipairs({ "commondir", "refs/heads/main", "packed-refs" }) do
+    local _, _ = Fs.remove(other .. "/f/.git/" .. name)
+    assert(sys.mkfifo(other .. "/f/.git/" .. name))
+    local waited, _ = second:add({ "f" })
+    assert(waited == nil, name)
+    assert(told(other) == (if name == "commondir" then "typechange f" else "deleted f, untracked f/" end), name .. ": " .. told(other))
+    assert(Fs.remove(other .. "/f/.git/" .. name))
+  end
   -- A linked worktree is a repository too.
   assert(Fs.remove_tree(other .. "/f"))
   assert(second:worktree_add(other .. "/f", outer))

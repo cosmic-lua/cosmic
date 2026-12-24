@@ -646,11 +646,8 @@ function Writes.counted_key(ctx: Ctx, object: Ast.Exp, at: Ast.Exp): boolean
   return false
 end
 
---- Whether `child`, a name read in `parent`, only indexes the table it names, takes its length, returns it, loops over it
---- as a list (`for x in xs do`, which reads it as `ipairs(xs)` does) or hands it to a function of the standard library that
---- does not keep it: nothing then holds the table but the local that names it. The loop is taken as a list without its
---- type, since privacy may be asked before the loop is checked: that is sound only because `for_generic` refuses every
---- other loop of one iterator over a table (no table is callable but through a metatable, which `setmetatable` lets out).
+--- Whether `child`, a name read in `parent`, only indexes the table it names, takes its length, returns it or hands it to a
+--- function of the standard library that does not keep it: nothing then holds the table but the local that names it.
 function Writes.stays_private(ctx: Ctx, parent: Ast.Node, child: Ast.Node): boolean
   if parent.kind == "Index" then
     return parent.object == child
@@ -658,8 +655,6 @@ function Writes.stays_private(ctx: Ctx, parent: Ast.Node, child: Ast.Node): bool
     return parent.op == "#"
   elseif parent.kind == "Return" then
     return true
-  elseif parent.kind == "ForIn" then
-    return #parent.iterators == 1 and parent.iterators[1] == child
   elseif parent.kind ~= "Call" or parent.args[1] ~= child then
     return false
   end
