@@ -58,8 +58,8 @@ local record TreeProgram
   bindings_of: function(root: string): {{string}}
 
   --- A build over `index` with the global sources and adjustment [`TreeProgram.tree_globals`] returned: the modules of `stubs`,
-  --- whose stub is read in place of their source, are resolved ahead of the index, and `standard` after it. With `types` the checker keeps the type of each node. A `require`
-  --- that names no module is told what it may have meant by `meant`, which is [`TreeProgram.meant`] of `index` where none is given.
+  --- whose stub is read in place of their source, are resolved ahead of the index, and `standard` after it. With `types`
+  --- the checker keeps the type of each node. A `require` that names no module is told what it may have meant by `meant`, which is [`TreeProgram.meant`] of `index` where none is given.
   build: function(index: Driver.Index, globals: Globals, types?: boolean, stubs?: {string: Driver.Source},
     standard?: Driver.Provider, meant?: function(name: string, file: string): {string}, project?: boolean): Driver.Build
 

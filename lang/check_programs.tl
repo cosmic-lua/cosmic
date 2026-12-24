@@ -80,7 +80,7 @@ local record Programs
   --- What running a checked program did.
   record Execution
     run: Run
-    --- Whether the checker took the program (no error but the `unchecked_*` of forms a later piece types) and it ran.
+    --- Whether the checker took the program (no error but the `unchecked_*` of values it has no type for) and it ran.
     ran: boolean
     --- The Lua that ran, or "".
     lua: string
@@ -498,7 +498,7 @@ function Programs.standard(prelude: string, stdlib: string, source: string, modu
   return Programs.session(prelude, stdlib)(source, "t", modules)
 end
 
---- The checker took the program: it has no error but the forms a later piece types.
+--- The checker took the program: it has no error but of values it has no type for.
 local function taken(run: Programs.Run): boolean
   if #run.before > 0 then
     return false

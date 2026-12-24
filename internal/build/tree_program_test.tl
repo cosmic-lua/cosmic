@@ -68,6 +68,14 @@ local function test_a_tree_without_the_prelude_has_the_library_alone_and_nothing
   assert(#texts.sources == 1 and Driver.globals(texts.sources, texts.adjust)["Seen"] ~= nil)
 end
 
+local function test_a_global_with_no_declaration_is_reported_where_it_is_read()
+  local index = TreeProgram.index({ { "m.tl", "local g = _G\nlocal n: integer = g.n\nreturn n\n" } }, {})
+  local result = assert(TreeProgram.build(index, TreeProgram.tree_globals(".")):result("m", true))
+  local found = support.nth(result.errors, 1)
+  assert(#result.errors == 1 and found.code == "unchecked_binding" and found.y == 1, found.msg)
+  assert(found.msg == "the global `_G` has no declaration the checker can read, so nothing done with it is checked", found.msg)
+end
+
 local function test_a_binding_of_c_is_typed_by_the_declaration_its_header_gives()
   local globals = TreeProgram.tree_globals(".")
   local bindings = TreeProgram.bindings_of(".")

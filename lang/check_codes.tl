@@ -182,7 +182,7 @@ local record Codes
     "sql_column"
     -- `is` on a parenthesized place, which narrows nothing
     "paren_is"
-    -- a global the declarations lack, or a module that returns nothing with a written type
+    -- a global with no declaration, or a require of a module that returns nothing the checker has a type for
     "unchecked_binding"
   end
 
@@ -810,10 +810,10 @@ Codes.catalog = {
     fix = "write the test without the parentheses: `<place> is <type>`",
   },
   { code = "unchecked_binding", rule = "declarations are the trust boundary",
-    why = "a global with no declaration, and a module that returns nothing of a written type, give a value no rule can " ..
-      "judge: it is typed `invalid`, which relates to every type, so it is reported where it stands",
-    fix = "read the value from a module that declares it (`cosmic docs <name>` finds one), or write the type of what the " ..
-      "required module returns" },
+    why = "a global with no declaration, and a module that returns nothing the checker has a type for, give a value no " ..
+      "rule can judge: it is typed `invalid`, which relates to every type, so it is reported where it stands",
+    fix = "read the value from a module that declares it (`cosmic docs <name>` finds one), or have the " ..
+      "required module return a record it declares" },
 }
 
 local codes: mut {Codes.Code} = {}

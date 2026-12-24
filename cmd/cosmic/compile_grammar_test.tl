@@ -161,7 +161,7 @@ local function test_a_cosmic_module_is_typed_from_the_binary_beside_a_declaratio
   local text = "local Fs = require(\"cosmic.fs\")\nlocal data, _ = Fs.read(\"x\")\nlocal n: integer = data\nreturn n\n"
   local ran = run({ "--errors", decl, file(tmp, "uses.tl", text) })
   assert(ran.code == 0, ran.err)
-  assert(not ran.err:find("uses.tl:1:", 1, true), ran.err)
+  assert(not ran.err:find("unchecked_binding", 1, true) and not ran.err:find("require_unknown", 1, true), ran.err)
   assert(ran.err:find("uses.tl:3:", 1, true) and ran.err:find("(not_assignable)", 1, true), ran.err)
 end
 

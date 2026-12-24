@@ -127,8 +127,9 @@ local record compile_grammar
 
   --- Compiles `sources` together. The result holds one entry for each, in order. After a syntax error in
   --- any file no file has Lua and the other stages did not run. With `facts` the Lua checks the conclusions of the
-  --- checker about the places a test narrowed. With `standalone` they are checked against its
-  --- `cosmic.*` modules and, with no declaration file among `sources`, against its globals, and a warning is reported with the errors, as a standalone run refuses it.
+  --- checker about the places a test narrowed. With `standalone` a `cosmic.*` module that no source is comes from it. Where no
+  --- source is a declaration file either, its globals are those of every file, and a warning is reported with the errors, as a
+  --- standalone run refuses it. A name a module of `standalone` reads that the declaration files given lack is `invalid` there.
   --- The checker keeps no type of a node, so an `if` expression is written by its syntax alone ([`Truthy.never_false`]): this
   --- is the seed's compile too ([`internal.build.seed`]), whose Lua the boot holds to the pinned seed's.
   compile: function(sources: {Source}, facts?: boolean, standalone?: Standalone): {Compiled}

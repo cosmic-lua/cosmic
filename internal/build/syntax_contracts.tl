@@ -1119,8 +1119,8 @@ local function binding_tables(run: Run): {Types.Decl: string}
     if root ~= nil then
       out[root] = name
     elseif run.subject.program.modules[name] ~= nil then
-      -- A program without the module (it requires none) has no calls to judge; one
-      -- that holds it as something that is no table has lost it from the contract, which must be told.
+      -- A program without the module (it requires none) has no calls to judge; one that holds
+      -- it as something that is no table has lost it from the contract, which must be told.
       table.insert(run.unplaced, string.format("%s: %s is a table of C bindings, but the program holds a module of " ..
           "that name that declares no table: its calls are no longer held to the contract", run.subject.file, name))
     end
