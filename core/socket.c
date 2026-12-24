@@ -49,6 +49,7 @@
 #endif
 #endif
 
+#include "address.h"
 #include "check.h"
 #include "errnos.h"
 #include "fail.h"
@@ -61,183 +62,6 @@
 #include "lauxlib.h"
 #include "process.h"
 #include "socket.h"
-
-/* The longest name a socket file's own name (past its path's last "/")
- * may be: sun_path's size, less the NUL the kernel is handed after it. */
-#define SOCKET_NAME_MAX ((lua_Integer)(sizeof ((struct sockaddr_un *)0)->sun_path - 1))
-
-/* Where a socket is. A unix path too long for sun_path is reached from
- * its directory: `directory` names it, and `address` holds the file's
- * own name; `directory` is "" where `address` holds the path whole. */
-struct target {
-  struct sockaddr_storage address;
-  socklen_t length;
-  char directory[PATH_MAX];
-};
-
-/* libc's numeric parsers differ on leading zeroes and scoped IPv6.
- * Require four decimal octets without leading zeroes, including the IPv4
- * tail of a mapped IPv6 address; IPv6 otherwise uses only hex and colons. */
-static bool cosmic_numeric_host (const char *host, size_t size) {
-  bool ipv6 = false;
-  const char *v4 = host;
-  const char *end = host + size;
-  for (const char *at = host; at < end; at++) {
-    char c = *at;
-    if (c == ':') {
-      ipv6 = true;
-      v4 = at + 1;
-    } else if (c != '.' && !(c >= '0' && c <= '9') &&
-               !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F')) {
-      return false;
-    }
-  }
-  if (ipv6 && memchr(v4, '.', (size_t)(end - v4)) == NULL) {
-    return memchr(host, '.', size) == NULL;
-  }
-  unsigned octets = 0;
-  const char *at = v4;
-  while (at < end) {
-    const char *start = at;
-    unsigned value = 0;
-    while (at < end && *at >= '0' && *at <= '9') {
-      if (at - start >= 3) return false;
-      value = value * 10 + (unsigned)(*at++ - '0');
-    }
-    if (at == start || value > 255 || (at - start > 1 && *start == '0')) return false;
-    octets++;
-    if (at == end) return octets == 4;
-    if (*at++ != '.' || at == end) return false;
-  }
-  return false;
-}
-
-/* Whether `name` is a numeric address as a "tcp" address's host is,
- * written to `out` as raw bytes of the `*family` it names. */
-static bool numeric_literal (const char *name, size_t size, int *family, unsigned char *out) {
-  if (!cosmic_numeric_host(name, size)) return false;
-  if (strchr(name, ':') == NULL && inet_pton(AF_INET, name, out) == 1) {
-    *family = AF_INET;
-    return true;
-  }
-  if (inet_pton(AF_INET6, name, out) == 1) {
-    *family = AF_INET6;
-    return true;
-  }
-  return false;
-}
-
-/* The "tcp" address of the table at `index` in `*out`: 0, or EINVAL for
- * a host that is no numeric IPv4 or IPv6 address -- a name, a NUL in
- * it, an IPv6 scope -- which a caller may meet at runtime. A host that
- * is no string, or a port that is no integer from 0 to 65535, raises. */
-static int tcp_address_of (lua_State *L, int index, struct target *out) {
-  lua_getfield(L, index, "port");
-  lua_Integer port = lua_isinteger(L, -1) ? lua_tointeger(L, -1) : -1;
-  if (port < 0 || port > 65535) {
-    return luaL_argerror(L, index, "port must be a whole number from 0 to 65535");
-  }
-  lua_pop(L, 1);
-  lua_getfield(L, index, "host");
-  if (lua_type(L, -1) != LUA_TSTRING) return luaL_argerror(L, index, "host must be a string");
-  size_t size = 0;
-  const char *host = lua_tolstring(L, -1, &size);
-  struct sockaddr_in *v4 = (struct sockaddr_in *)&out->address;
-  struct sockaddr_in6 *v6 = (struct sockaddr_in6 *)&out->address;
-  int failure = 0;
-  if (!cosmic_numeric_host(host, size)) {
-    failure = EINVAL;
-  } else if (strchr(host, ':') == NULL && inet_pton(AF_INET, host, &v4->sin_addr) == 1) {
-    v4->sin_family = AF_INET;
-    v4->sin_port = htons((uint16_t)port);
-    out->length = (socklen_t)sizeof *v4;
-  } else if (inet_pton(AF_INET6, host, &v6->sin6_addr) == 1) {
-    v6->sin6_family = AF_INET6;
-    v6->sin6_port = htons((uint16_t)port);
-    out->length = (socklen_t)sizeof *v6;
-  } else {
-    failure = EINVAL;
-  }
-  lua_pop(L, 1);
-  return failure;
-}
-
-/* Where the table at `index` says a socket is, in `*out`: 0, or the
- * errno a caller meets at runtime (a path holding a NUL, a directory
- * past PATH_MAX, a file's own name past SOCKET_NAME_MAX, a host that is
- * no numeric address). An address no correct program passes -- a kind
- * the table does not read, a path that is no string or is empty, a port
- * out of range -- raises. Nothing is left on the stack, and nothing of
- * it is kept but the copies in `*out`. */
-static int address_of (lua_State *L, int index, struct target *out) {
-  /* The argument errors here, and in tcp_address_of, are the raw binding's
-   * last line of defence: cosmic.net checks an address first and raises
-   * "net: address must be ...", so only a caller of the binding itself
-   * meets them, in luaL_argerror's own form. That is decided, not a gap. */
-  memset(&out->address, 0, sizeof out->address);
-  out->length = 0;
-  out->directory[0] = '\0';
-  luaL_checktype(L, index, LUA_TTABLE);
-  lua_getfield(L, index, "kind");
-  const char *kind = lua_tostring(L, -1);
-  bool tcp = kind != NULL && strcmp(kind, "tcp") == 0;
-  if (!tcp && (kind == NULL || strcmp(kind, "unix") != 0)) {
-    return luaL_argerror(L, index, "kind must be \"unix\" or \"tcp\"");
-  }
-  lua_pop(L, 1);
-  if (tcp) return tcp_address_of(L, index, out);
-  lua_getfield(L, index, "path");
-  if (lua_type(L, -1) != LUA_TSTRING) return luaL_argerror(L, index, "path must be a string");
-  const char *path = cosmic_path(L, lua_gettop(L));
-  size_t size = lua_rawlen(L, -1);
-  if (size == 0) return luaL_argerror(L, index, "path is empty");
-  struct sockaddr_un *unix_address = (struct sockaddr_un *)&out->address;
-  const char *name = path;
-  size_t name_size = size;
-  int failure = 0;
-  if (path == NULL) {
-    failure = EINVAL;
-  } else if (size > (size_t)SOCKET_NAME_MAX) {
-    /* The kernel would take a path that fills sun_path with no NUL after
-     * it, which no other program could name back; one past it is
-     * reached from its directory instead. */
-    size_t slash = size;
-    while (slash > 0 && path[slash - 1] != '/') slash--;
-    name = path + slash;
-    name_size = size - slash;
-    size_t directory_size = slash > 1 ? slash - 1 : slash;
-    if (slash == 0 || name_size > (size_t)SOCKET_NAME_MAX ||
-        directory_size >= sizeof out->directory) {
-      failure = ENAMETOOLONG;
-    } else if (name_size == 0) {
-      failure = EISDIR;
-    } else {
-      memcpy(out->directory, path, directory_size);
-      out->directory[directory_size] = '\0';
-    }
-  }
-  if (failure == 0) {
-    unix_address->sun_family = AF_UNIX;
-    memcpy(unix_address->sun_path, name, name_size);
-    out->length = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + name_size + 1);
-  }
-  lua_pop(L, 1);
-  return failure;
-}
-
-/* A numeric UDP address, sharing TCP's numeric-only parser but never
- * accepting a stream or a Unix path. */
-static int datagram_address_of (lua_State *L, int index, struct target *out) {
-  memset(out, 0, sizeof *out);
-  luaL_checktype(L, index, LUA_TTABLE);
-  lua_getfield(L, index, "kind");
-  size_t size = 0;
-  const char *kind = lua_tolstring(L, -1, &size);
-  luaL_argcheck(L, kind != NULL && size == 3 && memcmp(kind, "udp", 3) == 0,
-    index, "kind must be \"udp\"");
-  lua_pop(L, 1);
-  return tcp_address_of(L, index, out);
-}
 
 /* A directory opened only to be searched: as a bind or an unlink in it
  * needs, with no permission to read it. */
@@ -260,7 +84,7 @@ static int datagram_address_of (lua_State *L, int index, struct target *out) {
  * (FreeBSD's) to name the directory by its descriptor instead. Where
  * the process cannot return -- its directory no longer searchable --
  * `*stranded` is why, and it is left in `there`; else 0. */
-static int reach_from (int fd, int there, const struct target *target, bool binding, int *stranded) {
+static int reach_from (int fd, int there, const struct cosmic_address *target, bool binding, int *stranded) {
   const struct sockaddr *address = (const struct sockaddr *)&target->address;
   *stranded = 0;
   int here = open(".", DIRECTORY_FLAGS);
@@ -280,7 +104,7 @@ static int reach_from (int fd, int there, const struct target *target, bool bind
 /* Binds `fd` to `target`, or connects it there: 0, or why not. A
  * target reached from its directory is reached as [`reach_from`] says,
  * `*stranded` with it. */
-static int reach (int fd, const struct target *target, bool binding, int *stranded) {
+static int reach (int fd, const struct cosmic_address *target, bool binding, int *stranded) {
   const struct sockaddr *address = (const struct sockaddr *)&target->address;
   *stranded = 0;
   if (target->directory[0] == '\0') {
@@ -502,10 +326,10 @@ static struct owned *owner_push (lua_State *L, size_t size) {
  * it holds the directory its file is to be made in and the file's own
  * name there, both read from `target` alone, the bytes the bind is
  * handed. 0, with the socket pushed; or why not: EISDIR, nothing pushed,
- * for a path that ends in "/", as [`address_of`]'s long one fails; or
+ * for a path that ends in "/", as `cosmic_address_of`'s long one fails; or
  * why its directory could not be opened, the socket pushed, holding
  * nothing, and `*out` untouched. */
-static int unix_owner_push (lua_State *L, const struct target *target, struct owned **out) {
+static int unix_owner_push (lua_State *L, const struct cosmic_address *target, struct owned **out) {
   const char *path = ((const struct sockaddr_un *)&target->address)->sun_path;
   char split[sizeof ((struct sockaddr_un *)0)->sun_path];
   const char *directory = target->directory;
@@ -542,7 +366,7 @@ static int pending (int fd) {
 /* Binds `fd` to `target`, or connects it there, as a listener's socket
  * is bound: a long path from the directory `owned` holds, a short one
  * whole. */
-static int reached (int fd, const struct owned *owned, const struct target *target, bool binding,
+static int reached (int fd, const struct owned *owned, const struct cosmic_address *target, bool binding,
                     int *stranded) {
   return target->directory[0] != '\0'
     ? reach_from(fd, owned->directory, target, binding, stranded)
@@ -568,13 +392,13 @@ static int reached (int fd, const struct owned *owned, const struct target *targ
  * second read and the unlink another process may put its own socket
  * file at the name, and have it removed: only one that may write the
  * directory can, and it could remove this one's too. */
-static int stale_removed (const struct owned *owned, const struct target *target, int *stranded) {
+static int stale_removed (const struct owned *owned, const struct cosmic_address *target, int *stranded) {
   struct stat before;
   if (fstatat(owned->directory, owned->name, &before, AT_SYMLINK_NOFOLLOW) != 0) {
     return errno == ENOENT ? 0 : errno;
   }
   if (!S_ISSOCK(before.st_mode)) return ENOTSOCK;
-  struct target named = *target;
+  struct cosmic_address named = *target;
   struct sockaddr_un *address = (struct sockaddr_un *)&named.address;
   size_t name_size = strlen(owned->name);
   memset(address->sun_path, 0, sizeof address->sun_path);
@@ -639,8 +463,8 @@ static int moded (const struct owned *owned, mode_t mode) {
 }
 
 COSMIC_SYSCALL(listen, 4) {
-  struct target target;
-  int failure = address_of(L, 1, &target);
+  struct cosmic_address target;
+  int failure = cosmic_address_of(L, 1, &target);
   int backlog = cosmic_checkint(L, 2);
   luaL_argcheck(L, backlog >= 1, 2, "backlog must be at least 1");
   lua_Integer mode = luaL_optinteger(L, 3, -1);
@@ -892,7 +716,7 @@ static lua_Integer interface_named (const char *name);
  * its `interface` names, by name or index, where it has one: 0, EINVAL
  * for a string that holds a NUL or an address that is not IPv6, or ENXIO
  * where the system names no such interface. */
-static int interface_scoped (lua_State *L, int index, struct target *target) {
+static int interface_scoped (lua_State *L, int index, struct cosmic_address *target) {
   lua_getfield(L, index, "interface");
   size_t size = 0;
   const char *name = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &size) : NULL;
@@ -914,13 +738,13 @@ static int interface_scoped (lua_State *L, int index, struct target *target) {
 }
 
 COSMIC_SYSCALL(start, 1) {
-  struct target target;
+  struct cosmic_address target;
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_getfield(L, 1, "kind");
   const char *kind = lua_tostring(L, -1);
   bool datagrams = kind != NULL && strcmp(kind, "udp") == 0;
   lua_pop(L, 1);
-  int failure = datagrams ? datagram_address_of(L, 1, &target) : address_of(L, 1, &target);
+  int failure = datagrams ? cosmic_address_of_datagram(L, 1, &target) : cosmic_address_of(L, 1, &target);
   if (failure == 0) failure = interface_scoped(L, 1, &target);
   if (failure != 0) return cosmic_fail(L, failure);
   struct owned *owned = owner_push(L, 0);
@@ -945,72 +769,6 @@ COSMIC_SYSCALL(connected, 1) {
   return cosmic_ok(L);
 }
 
-/* Writes the numeric host of `address`, an IPv4 or IPv6 one, to `host`
- * and its port to `*port`: 0, or EAFNOSUPPORT for another family, or
- * inet_ntop's errno. */
-static int address_named (const struct sockaddr_storage *address,
-                          char host[INET6_ADDRSTRLEN], int *port) {
-  const char *named = NULL;
-  if (address->ss_family == AF_INET) {
-    const struct sockaddr_in *v4 = (const struct sockaddr_in *)address;
-    named = inet_ntop(AF_INET, &v4->sin_addr, host, INET6_ADDRSTRLEN);
-    *port = ntohs(v4->sin_port);
-  } else if (address->ss_family == AF_INET6) {
-    const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)address;
-    named = inet_ntop(AF_INET6, &v6->sin6_addr, host, INET6_ADDRSTRLEN);
-    *port = ntohs(v6->sin6_port);
-  } else {
-    return EAFNOSUPPORT;
-  }
-  return named == NULL ? errno : 0;
-}
-
-/* Pushes the "tcp" address `address` holds: 1, or what `cosmic_fail`
- * pushes for one of another family, EAFNOSUPPORT. */
-static int tcp_pushed (lua_State *L, const struct sockaddr_storage *address,
-                       const char *kind) {
-  char host[INET6_ADDRSTRLEN];
-  int port = 0;
-  int failure = address_named(address, host, &port);
-  if (failure != 0) return cosmic_fail(L, failure);
-  lua_createtable(L, 0, 3);
-  lua_pushstring(L, kind);
-  lua_setfield(L, -2, "kind");
-  lua_pushstring(L, host);
-  lua_setfield(L, -2, "host");
-  lua_pushinteger(L, port);
-  lua_setfield(L, -2, "port");
-  return 1;
-}
-
-/* Pushes the address `length` bytes of `address` hold, as getsockname
- * or getpeername returned them: 1, or 3 for a family that is neither
- * TCP nor unix. A unix one bound nowhere may have no path, and no
- * family either, and a path's length may count its NUL. */
-static int address_pushed (lua_State *L, const struct sockaddr_storage *address,
-                           socklen_t length) {
-  if (address->ss_family == AF_INET || address->ss_family == AF_INET6) {
-    return tcp_pushed(L, address, "tcp");
-  }
-  const struct sockaddr_un *unix_address = (const struct sockaddr_un *)address;
-  size_t offset = offsetof(struct sockaddr_un, sun_path);
-  if (address->ss_family != AF_UNIX && !(address->ss_family == 0 && length <= offset)) {
-    return cosmic_fail(L, EAFNOSUPPORT);
-  }
-  size_t size = 0;
-  if (length > offset) {
-    size_t most = (size_t)length - offset;
-    if (most > sizeof unix_address->sun_path) most = sizeof unix_address->sun_path;
-    size = strnlen(unix_address->sun_path, most);
-  }
-  lua_createtable(L, 0, 2);
-  lua_pushliteral(L, "unix");
-  lua_setfield(L, -2, "kind");
-  lua_pushlstring(L, unix_address->sun_path, size);
-  lua_setfield(L, -2, "path");
-  return 1;
-}
-
 COSMIC_SYSCALL(bound, 1) {
   int fd = cosmic_checkfd(L, 1);
   struct sockaddr_storage address;
@@ -1021,9 +779,9 @@ COSMIC_SYSCALL(bound, 1) {
     int type = 0;
     socklen_t size = sizeof type;
     if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0) return cosmic_fail(L, errno);
-    return tcp_pushed(L, &address, type == SOCK_DGRAM ? "udp" : "tcp");
+    return cosmic_address_push_inet(L, &address, type == SOCK_DGRAM ? "udp" : "tcp");
   }
-  return address_pushed(L, &address, length);
+  return cosmic_address_push(L, &address, length);
 }
 
 COSMIC_SYSCALL(peer, 1) {
@@ -1036,27 +794,7 @@ COSMIC_SYSCALL(peer, 1) {
   socklen_t length = sizeof address;
   memset(&address, 0, sizeof address);
   if (getpeername(fd, (struct sockaddr *)&address, &length) != 0) return cosmic_fail(L, errno);
-  return address_pushed(L, &address, length);
-}
-
-/* An address as 16 bytes, an IPv4 one mapped into IPv6, so the two
- * families compare as one. */
-static void address_bytes (const struct sockaddr_storage *address, unsigned char out[16]) {
-  memset(out, 0, 16);
-  if (address->ss_family == AF_INET) {
-    const struct sockaddr_in *in = (const struct sockaddr_in *)address;
-    out[10] = 0xff;
-    out[11] = 0xff;
-    memcpy(out + 12, &in->sin_addr, 4);
-  } else {
-    memcpy(out, &((const struct sockaddr_in6 *)address)->sin6_addr, 16);
-  }
-}
-
-/* An address's port, in network order. */
-static uint16_t address_port (const struct sockaddr_storage *address) {
-  if (address->ss_family == AF_INET) return ((const struct sockaddr_in *)address)->sin_port;
-  return ((const struct sockaddr_in6 *)address)->sin6_port;
+  return cosmic_address_push(L, &address, length);
 }
 
 #if defined(__linux__)
@@ -1287,7 +1025,7 @@ _Static_assert(offsetof(struct socket_record, uid) == 64, "xsocket_n's so_uid is
 #define PCB_IPV4 0x1
 
 /* A control block's address as 16 bytes: an IPv4 one is the last 4 of
- * its 16, mapped as [`address_bytes`] maps one. */
+ * its 16, mapped as `cosmic_address_bytes` maps one. */
 static void pcb_address (const uint32_t held[4], unsigned char vflag, unsigned char out[16]) {
   if ((vflag & PCB_IPV4) != 0) {
     memset(out, 0, 16);
@@ -1392,13 +1130,13 @@ static int peer_owner (int fd, bool dialed, uid_t *uid) {
   if (here.ss_family != AF_INET && here.ss_family != AF_INET6) return EAFNOSUPPORT;
   if (getpeername(fd, (struct sockaddr *)&there, &there_size) != 0) return errno;
   unsigned char here_bytes[16], there_bytes[16];
-  address_bytes(&here, here_bytes);
-  address_bytes(&there, there_bytes);
+  cosmic_address_bytes(&here, here_bytes);
+  cosmic_address_bytes(&there, there_bytes);
 #if defined(__linux__)
-  return proc_peer(there_bytes, address_port(&there), here_bytes, address_port(&here), dialed, uid);
+  return proc_peer(there_bytes, cosmic_address_port(&there), here_bytes, cosmic_address_port(&here), dialed, uid);
 #else
   (void)dialed;
-  return pcb_owner(there_bytes, address_port(&there), here_bytes, address_port(&here), uid);
+  return pcb_owner(there_bytes, cosmic_address_port(&there), here_bytes, cosmic_address_port(&here), uid);
 #endif
 }
 
@@ -1503,15 +1241,20 @@ static int hops_received (struct msghdr *message, const unsigned char *control, 
 }
 
 COSMIC_SYSCALL(datagram, 1) {
-  struct target target;
-  int failure = datagram_address_of(L, 1, &target);
+  struct cosmic_address target;
+  int failure = cosmic_address_of_datagram(L, 1, &target);
   if (failure != 0) return cosmic_fail(L, failure);
   bool shared = lua_toboolean(L, 2);
+  bool ipv6_only = lua_toboolean(L, 3);
   struct owned *owned = owner_push(L, 0);
   owned->fd = new_socket(target.address.ss_family, SOCK_DGRAM);
   if (owned->fd < 0) return cosmic_fail(L, errno);
   int on = 1;
   if (shared && setsockopt(owned->fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0) failure = errno;
+  if (ipv6_only && failure == 0 && target.address.ss_family == AF_INET6 &&
+      setsockopt(owned->fd, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on) != 0) {
+    failure = errno;
+  }
 #if defined(__APPLE__)
   /* Darwin lets a second socket bind an address and port only where both
    * set SO_REUSEPORT; Linux does under SO_REUSEADDR, and its SO_REUSEPORT
@@ -1562,8 +1305,8 @@ COSMIC_SYSCALL(sendto, 3) {
   size_t size = 0;
   const char *data = luaL_checklstring(L, 2, &size);
   luaL_argcheck(L, size <= 65535, 2, "datagram must be at most 65535 bytes");
-  struct target target;
-  int failure = datagram_address_of(L, 3, &target);
+  struct cosmic_address target;
+  int failure = cosmic_address_of_datagram(L, 3, &target);
   if (failure == 0) failure = datagram_type(fd);
   if (failure != 0) return cosmic_fail_effect(L, failure);
   ssize_t sent;
@@ -1582,7 +1325,7 @@ static int packet_filled (lua_State *L, int at, const char *data, size_t length,
                           const struct sockaddr_storage *address) {
   char host[INET6_ADDRSTRLEN];
   int port = 0;
-  int failure = address_named(address, host, &port);
+  int failure = cosmic_address_named(address, host, &port);
   if (failure != 0) return cosmic_fail(L, failure);
   lua_pushlstring(L, data, length);
   lua_pushstring(L, host);
@@ -1652,7 +1395,7 @@ COSMIC_SYSCALL(recvfrom, 3) {
     lua_pushinteger(L, hops);
     lua_setfield(L, -2, "hops");
   }
-  if (tcp_pushed(L, &address, "udp") != 1) return 3;
+  if (cosmic_address_push_inet(L, &address, "udp") != 1) return 3;
   lua_setfield(L, -2, "address");
   return 1;
 }
@@ -1669,7 +1412,7 @@ static int interface_address (lua_State *L, int arg, struct in_addr *out) {
   const char *host = lua_tolstring(L, arg, &size);
   int family = 0;
   unsigned char raw[sizeof (struct in6_addr)];
-  if (!numeric_literal(host, size, &family, raw) || family != AF_INET) return EINVAL;
+  if (!cosmic_address_numeric(host, size, &family, raw) || family != AF_INET) return EINVAL;
   memcpy(out, raw, sizeof *out);
   return 0;
 }
@@ -1708,7 +1451,7 @@ COSMIC_SYSCALL(membership, 4) {
   int family = 0;
   unsigned char raw[sizeof (struct in6_addr)];
   int failure = datagram_type(fd);
-  if (failure == 0 && !numeric_literal(group, size, &family, raw)) failure = EINVAL;
+  if (failure == 0 && !cosmic_address_numeric(group, size, &family, raw)) failure = EINVAL;
   if (failure != 0) return cosmic_fail_effect(L, failure);
   int done;
   if (family == AF_INET) {

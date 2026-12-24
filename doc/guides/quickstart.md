@@ -278,6 +278,8 @@ its options.
   archive extract` unpacks one safely.
 - `cosmic qr https://example.com/` prints a QR code in the terminal.
   [`Qr.text`] draws one in a program.
+- `cosmic image photo.jpg` shows a picture in a terminal that draws them,
+  such as kitty, Ghostty or iTerm2. [`Image.text`] draws one in a program.
 - `cosmic --profile prof hello.tl` runs a command and records where its
   time went, and `cosmic profile prof` prints it: the spans, and the
   functions and lines that took the most time.
@@ -318,6 +320,7 @@ its options.
 [`Fs.read`]: ../../cosmic/fs.tl
 [`Fs.write`]: ../../cosmic/fs.tl
 [`Hash.hex_file`]: ../../cosmic/hash.tl
+[`Image.text`]: ../../cosmic/image.tl
 [`Json.decode`]: ../../cosmic/json.tl
 [`Json.get`]: ../../cosmic/json.tl
 [`McpServer.Instance.main`]: ../../cosmic/mcp/server.tl

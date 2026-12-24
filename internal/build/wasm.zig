@@ -45,9 +45,9 @@ pub const libraries = [_][]const u8{
 /// and core/wasm/entry.c stand: processes, sockets, the sandbox and the
 /// start of a program from a file.
 pub const left_out = [_][]const u8{
-    "boot.c",         "cache_owner.c",   "namespace_calls.c", "profile.c",
-    "sandbox_root.c", "sandbox_rules.c", "socket.c",          "spawn.c",
-    "startup.c",      "syscalls.c",
+    "address.c", "boot.c",         "cache_owner.c",   "namespace_calls.c",
+    "profile.c", "sandbox_root.c", "sandbox_rules.c", "socket.c",
+    "spawn.c",   "startup.c",      "syscalls.c",
 };
 
 fn leaves(names: []const []const u8, name: []const u8) bool {
@@ -92,8 +92,10 @@ pub fn vendored(b: *std.Build, trees: []const u8) []const std.Build.LazyPath {
     for (all, vendor_libs.vendor_library_names) |library, name| {
         if (leaves(&.{ "aws-lc-asm", "mimalloc" }, name)) continue;
         // WASI has no memory that two processes share, so no write-ahead log.
+        // SQLite's own choice there is a lock file, which a page that is
+        // closed leaves behind: core/wasm/system.c grants its locks instead.
         flagged(b, library.root_module, if (std.mem.startsWith(u8, name, "sqlite"))
-            &.{"-DSQLITE_OMIT_WAL=1"}
+            &.{ "-DSQLITE_OMIT_WAL=1", "-DSQLITE_DEFAULT_UNIX_VFS=\"unix\"", "-Dfcntl=cosmic_wasm_fcntl" }
         else if (std.mem.startsWith(u8, name, "aws-lc-"))
             &.{"-DOPENSSL_NO_ASM"}
         else
