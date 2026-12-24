@@ -861,12 +861,12 @@ local function test_over_stdio_a_running_id_is_not_taken_again()
 end
 
 --- A tool that asks the person for a name, keeps a count over the rounds, and greets them.
-local function greeter(rounds: mut {integer}): Server.Instance
+local function greeter(rounds: mut {integer}, takes?: {string: Json.Value}): Server.Instance
   return Server.new{
     info = { name = "greeter", version = "1" },
     tools = {
       {
-        tool = { name = "greet", inputSchema = Mcp.object_schema({}) },
+        tool = { name = "greet", inputSchema = takes or Mcp.object_schema({}) },
         call = function(_: {string: Json.Value}, call: Server.Call): (Mcp.ToolResult) | (nil, Failure)
           local round = (math.tointeger(tonumber(call.state or "0")) or 0) + 1
           rounds[#rounds + 1] = round
@@ -973,6 +973,34 @@ local function test_a_get_or_read_that_needs_an_undeclared_capability_is_refused
   end
   assert(lacking(request(1, "prompts/get", '"name":"p"'))["url"] ~= nil, "the first ask's mode is named, though a second was asked after")
   assert(lacking(request(2, "resources/read", '"uri":"a://b"'))["form"] ~= nil)
+end
+
+--- The state a handler keeps holds for its own arguments alone, to the last digit, a null among them, in any order
+--- of their members.
+local function test_kept_state_is_sealed_to_its_arguments()
+  local server = greeter({}, { type = "object" })
+  local caps = '"io.modelcontextprotocol/clientCapabilities":{"elicitation":{}}'
+  local function sent(arguments: string, sealed?: string): {string: Json.Value}
+    return decoded(server:answer('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"greet","arguments":' ..
+        arguments .. (if sealed ~= nil then ',"requestState":' .. Json.quote(sealed) ..
+            ',"inputResponses":{"who":{"action":"decline"}}' else "" end) ..
+        ',"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",' .. caps .. '}}}').body)
+  end
+  local cases: {{string}} = {
+    { '{"id":9007199254740992,"to":"x"}', '{"to":"x","id":9007199254740992}', '{"id":9007199254740993,"to":"x"}' },
+    { '{"id":-9223372036854775807}', '{ "id": -9223372036854775807 }', '{"id":-9223372036854775806}' },
+    { '{"id":[1,null]}', '{"id":[1, null]}', '{"id":[2,null]}' },
+  }
+  for _, case in ipairs(cases) do
+    local kept, same, other = case[1]!, case[2]!, case[3]!
+    local state = object(sent(kept)["result"])["requestState"]
+    assert(state is string, kept)
+    local good = object(sent(same, state)["result"])
+    assert(object(list(good["content"])[1])["text"] == "no name, round 2", same)
+    local refused = sent(other, state)
+    assert(refused["result"] == nil and tostring(object(refused["error"])["message"]):find("requestState does not hold", 1,
+      true) ~= nil, other)
+  end
 end
 
 --- The state a handler keeps is sealed: changed, or sent for another tool, it is refused.
