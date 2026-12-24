@@ -47,7 +47,7 @@ function tree_ci.testdata_key(files: {Testdata}): string
   return table.concat(parts, "\0")
 end
 
---- The Teal under `ci/testdata` that fails to type-check in the new checker ([`internal.build.pipeline`]), one line per complaint.
+--- The Teal under `ci/testdata` that fails to type-check in the checker ([`internal.build.pipeline`]), one line per complaint.
 --- No leg runs these with `--standalone`: they are copied into fixture directories and run there, `cmd/*/main.tl` as
 --- modules of a project the candidate builds, `retained_probe.tl` and `work_db_integrity.tl` as files, and
 --- `runtime_test.tl` by `cosmic test`. Each requires `cosmic.*` modules alone and is held to a build's own strictness,

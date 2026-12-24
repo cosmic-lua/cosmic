@@ -1,5 +1,5 @@
 --- @kind language
--- The Lua standard library's declarations, as the new checker reads them: the trust boundary of the type layer, the typing
+-- The Lua standard library's declarations, as the checker reads them: the trust boundary of the type layer, the typing
 -- the checker takes without proof.
 -- Auditing or changing a declaration is an edit of this file.
 --
@@ -307,7 +307,7 @@ do
 
     char: function(...: integer): string
     dump: function(f: function(...: any): (any), strip?: boolean): string
-    -- The new checker types the captures of `find`, `match` and `gmatch` and the arguments of a `gsub` callback from a literal
+    -- The checker types the captures of `find`, `match` and `gmatch` and the arguments of a `gsub` callback from a literal
     -- pattern (lang/check/init.tl, [`Calls.refine`]): a position capture `()` is an integer, and these declarations hold
     -- for a pattern that is no literal, where every capture is a string.
     find: function(s: string, pattern: string, init?: integer, plain?: boolean): integer?, integer?, string...

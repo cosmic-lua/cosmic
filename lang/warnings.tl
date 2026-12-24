@@ -1,4 +1,4 @@
---- The new checker's warnings ([`lang.check`]): what the fork's checker reports as a warning and no error, in three of its
+--- The checker's warnings ([`lang.check`]): what the fork's checker reports as a warning and no error, in three of its
 --- four kinds. A warning is not a mistake in the program's types: a build that rejects any warning ([`internal.build.driver`]) does so by
 --- choice, and a check of the tree counts them by code.
 ---
@@ -11,7 +11,7 @@
 ---
 --- What the fork also hints at is an error here, or waits for a piece the checker lacks. `pairs` of an array, `#` of a map
 --- with numeric keys, `a or b` of two types, the values a call does not give a `local`, and an `is` no value can pass
---- (the fork's `branch` warning, whose positive form is its error) are errors of the new checker (`not_assignable`,
+--- (the fork's `branch` warning, whose positive form is its error) are errors of the checker (`not_assignable`,
 --- `float_key`, `operand_type`, `value_count`, `is_disjoint`), and so are its hints about a literal format string of
 --- `string.format`, `string.pack` and `string.unpack` and a literal pattern of `string.find`, `string.match`,
 --- `string.gmatch` and `string.gsub` (`format_malformed`, `pack_malformed`, `pattern_malformed`, [`lang.literals`]).

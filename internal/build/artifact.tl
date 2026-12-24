@@ -4,10 +4,11 @@
 --- cores, and, where it is given a [`artifact.Packing`], stores the cores it
 --- has a decoder stub for compressed, each stub beside its core. It generates
 --- both the shell case arms and binary manifest from that one sequence.
---- `program` appends one SQLite database and the fixed trailer.
+--- `program` appends one SQLite database, the digest of every byte so far and
+--- the fixed trailer.
 --- [`host_program`] lays out the other format: the running core alone, at the
---- start of the file, then its manifest, database and trailer, so the kernel
---- executes it directly with no launcher.
+--- start of the file, then its manifest, database, digest and trailer, so the
+--- kernel executes it directly with no launcher.
 --- None of them writes a path; callers publish the returned bytes through
 --- the repository's existing atomic file writer.
 
@@ -208,6 +209,7 @@ local core_alignment = layout.core_alignment
 local manifest_length = layout.manifest_length
 local manifest_header_length = layout.manifest_header_length
 local entry_length = layout.entry_length
+local digest_length = layout.digest_length
 local trailer_length = layout.trailer_length
 -- Three compressed cores, their three stubs and a raw checked core are
 -- seven entries; the eighth is headroom. core/portable.h holds the same bound.
@@ -344,7 +346,7 @@ local function parse(records: string, cores: {string:string},
     }
   end
   if #targets == 0 or pieces > max_entries then
-    return nil, "generated target count is outside the v2 bound"
+    return nil, "generated target count is outside the format's bound"
   end
   return targets, ""
 end
@@ -497,7 +499,7 @@ function artifact.test_prefix(records: string, cores: {string:string},
   return compose(records, cores, nil, packing, true)
 end
 
---- Appends a database and the v2 trailer to prefix bytes made by `prefix`.
+--- Appends a database, the digest and the trailer to prefix bytes made by `prefix`.
 function artifact.program(prefix: string, database: string): string?, string
   if #database < #sqlite_header or database:sub(1, #sqlite_header) ~= sqlite_header then
     return nil, "portable program database has no SQLite header"
@@ -518,18 +520,14 @@ function artifact.program(prefix: string, database: string): string?, string
   if encoded_length ~= manifest_length or encoded_prefix ~= #prefix then
     return nil, "portable prefix manifest fields differ"
   end
-  local trailer = trailer_magic .. string.pack(">I4I4I8I8I8I8",
-    version, trailer_length, manifest_offset, manifest_length,
-    #prefix, #database)
-  assert(#trailer == trailer_length)
-  return prefix .. database .. trailer, ""
+  return layout.closed(trailer_magic, prefix .. database, #prefix, sha256), ""
 end
 
 --- A host program: `core` at offset 0, zero-filled to the core alignment,
---- a manifest naming it as the one entry (a raw core), then `database` and a
---- trailer whose magic says host. It runs only where that core does.
+--- a manifest naming it as the one entry (a raw core), then `database`, the
+--- digest and a trailer whose magic says host. It runs only where that core does.
 function artifact.host_program(core: raw_store.Core, database: string): string?, string
-  return layout.host_program(core, database)
+  return layout.host_program(core, database, sha256)
 end
 
 --- The database the artifact of `size` bytes carries, a portable
@@ -539,12 +537,13 @@ end
 --- the database, never for the launcher or a core. The trailer's fields
 --- are checked against each other and against the file: the version and
 --- lengths this writer uses, a manifest where it says, a database that
---- starts right behind that manifest, runs to the trailer and begins with
---- SQLite's header. An artifact of another version is refused by name,
---- such as the version 1 a release before this one wrote. A `read` that
+--- starts right behind that manifest, runs to the digest ahead of the
+--- trailer and begins with SQLite's header. An artifact of another version is refused by name,
+--- such as the version 2 a release before this one wrote. The digest is not
+--- checked, as that takes every byte ([`artifact.intact`]). A `read` that
 --- returns fewer bytes than it was asked for is refused too.
 function artifact.database_in(size: integer, read: function(offset: integer, length: integer): string?): artifact.Carried?, string
-  if size < trailer_length then
+  if size < digest_length + trailer_length then
     return nil, "too short for an artifact trailer"
   end
   local trailer = read(size - trailer_length, trailer_length)
@@ -561,13 +560,13 @@ function artifact.database_in(size: integer, read: function(offset: integer, len
     return nil, version_refusal(trailer_version)
   end
   if length ~= trailer_length then
-    return nil, "not a v2 artifact trailer"
+    return nil, "the artifact trailer's length differs"
   end
   -- An unsigned 64-bit field past math.maxinteger reads as negative.
   if manifest_size ~= manifest_length or manifest_offset < 0 or manifest_offset > size or
       database_offset ~= manifest_offset + manifest_length or
       database_length < #sqlite_header or
-      database_length ~= size - trailer_length - database_offset then
+      database_length ~= size - trailer_length - digest_length - database_offset then
     return nil, "the artifact trailer's ranges do not fit the file"
   end
   -- Its magic, then its version, its length and where it says the
@@ -603,6 +602,22 @@ function artifact.split(bytes: string): artifact.Split?, string
     database = carried.database,
     host = carried.host,
   }, ""
+end
+
+--- What [`artifact.split`] gives of `bytes`, once the digest ahead of the
+--- trailer is found to be that of every byte before it: the launcher, each
+--- core and stub, those of other systems and a kept prefix too, the
+--- manifest and the database. Who copies a program or reports what is in it
+--- starts here, since a start checks only the core it runs. The digest shows
+--- damage, not intent: whoever can change the file can write its digest too.
+function artifact.intact(bytes: string): artifact.Split?, string
+  local parts, trouble = artifact.split(bytes)
+  if parts == nil then return nil, trouble end
+  local body = #parts.head + #parts.database
+  if sha256(bytes:sub(1, body)) ~= bytes:sub(body + 1, body + digest_length) then
+    return nil, "the file is damaged: its bytes do not match the digest it carries"
+  end
+  return parts, ""
 end
 
 --- Where a core and its stub lie in a head, for the launcher arm
@@ -924,17 +939,14 @@ function artifact.core_of(prefix: string, name: string,
 end
 
 --- The artifact `split` read `parts` from, with `database` in place of
---- its own: the same head, and a trailer of the same kind whose last
---- field is the new database's length.
+--- its own: the same head, and a new digest and a trailer of the same
+--- kind.
 function artifact.rejoin(parts: artifact.Split, database: string): string?, string
   if database:sub(1, #sqlite_header) ~= sqlite_header then
     return nil, "the new database has no SQLite header"
   end
-  local manifest_offset = #parts.head - manifest_length
-  local trailer = (if parts.host then host_trailer_magic else trailer_magic end) ..
-    string.pack(">I4I4I8I8I8I8", version, trailer_length, manifest_offset,
-      manifest_length, #parts.head, #database)
-  return parts.head .. database .. trailer, ""
+  return layout.closed(if parts.host then host_trailer_magic else trailer_magic end,
+    parts.head .. database, #parts.head, sha256), ""
 end
 
 --- The system ([`artifact.systems`]) whose launcher arm names the core of
@@ -1022,7 +1034,7 @@ function artifact.host_of(bytes: string, name: string,
   local entry = entry_for(manifest.entries, kind_core, core.target_id, core.configuration_id)
   if entry == nil then return nil, "the prefix's manifest has no core for " .. name end
   local kept = prefix:sub(1, entry.offset) .. prefix:sub(entry.offset + entry.stored_length + 1)
-  return layout.host_program(core, parts.database, kept, sha256(kept))
+  return layout.host_program(core, parts.database, sha256, kept)
 end
 
 --- The manifest of a host program's kept prefix `blob`, and the entry of

@@ -70,7 +70,7 @@ local function binds(source: string): string
     local bound = n.binding
     local v = if bound ~= nil then case.scoped.vars[bound] else nil end
     if n.binding ~= nil or case.scoped.globals[n.text] ~= nil then
-      out[#out + 1] = n.text .. " " .. at(case, n.first) .. " -> " .. (v ~= nil and at(case, v.declared) or "global") -- checked: and_ternary
+      out[#out + 1] = n.text .. " " .. at(case, n.first) .. " -> " .. (if v ~= nil then at(case, v.declared) else "global" end)
     end
   end
   return table.concat(out, "; ")
@@ -199,7 +199,7 @@ local function test_a_type_declaration_sees_its_own_name_and_a_later_nested_type
   assert(#var(case, "Node").type_uses == 2 and #var(case, "Edge").type_uses == 1)
 end
 
---- The rule is the new checker's own (the fork resolves a name where the type is used, and accepts
+--- The rule is the checker's own (the fork resolves a name where the type is used, and accepts
 --- `local x: {Later}` too); the tree needs it, writing about 50 such names in signatures and records.
 local function test_types_in_a_signature_may_be_declared_later_but_a_local_annotation_may_not()
   assert(errors("local function g<T is Later>(x: T): T return x end\nlocal record Later\n  n: integer\nend") == "")

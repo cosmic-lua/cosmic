@@ -1,4 +1,4 @@
---- The class piece of the new checker ([`lang.check`], [`lang.declarations`]): classes are nominal to each other, a value of one is
+--- The class piece of the checker ([`lang.check`], [`lang.declarations`]): classes are nominal to each other, a value of one is
 --- made by a table literal typed as it, a class's names are distinct and its `__close`, `__gc`, `__tostring`, `__lt` and `__le` are held to
 --- what Lua calls, a `<close>` local holds one with a `__close`, and `is` of one is the test of its metatable. A
 --- declaration used as a value is a type of its own. The code generator's side is [`lang.codegen_test`]'s.
@@ -18,7 +18,7 @@ local function refused(source: string, codes: string, msg?: string, modules?: {s
   local r = Programs.run(source, modules, declared)
   assert(#r.before == 0, table.concat(r.before, " ") .. " in\n" .. source)
   assert(Programs.codes(r) == codes, "wanted " .. codes .. ", got " .. Programs.codes(r) .. " in\n" .. source .. "\n" ..
-      (r.errors[1] ~= nil and r.errors[1].msg or "")) -- checked: and_ternary
+      (if r.errors[1] ~= nil then r.errors[1].msg else "" end))
   if msg ~= nil then
     assert(Array.at(r.errors, 1).msg:find(msg, 1, true) ~= nil, Array.at(r.errors, 1).msg .. "\nwanted " .. msg)
   end
@@ -27,7 +27,7 @@ end
 --- Checks that `source` has no error.
 local function accepted(source: string, modules?: {string: string}, declared?: {string: string})
   local r = Programs.run(source, modules, declared)
-  assert(#r.before == 0 and #r.errors == 0, table.concat(r.before, " ") .. (r.errors[1] ~= nil and r.errors[1].msg or "") .. -- checked: and_ternary
+  assert(#r.before == 0 and #r.errors == 0, table.concat(r.before, " ") .. (if r.errors[1] ~= nil then r.errors[1].msg else "" end) ..
       " in\n" .. source)
 end
 

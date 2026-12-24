@@ -38,6 +38,8 @@
 --- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`: in data (a `default`), and in a schema under a
 --- property named for a keyword, too.
 ---
+--- [`JsonSchema.of`] writes the schema of a record from its declaration, for arguments a program reads as that record.
+---
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above), and
 --- its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that leads back
 --- to itself without reading into the value, fails rather than recurse for good. So does a check past 200000 steps, the
@@ -55,6 +57,7 @@
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Regex = require("cosmic.regex")
+local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
 
 local record JsonSchema
@@ -1289,6 +1292,140 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
   end
   local compiled: Compiled = { build = build }
   return compiled
+end
+
+--- The schema of `node`.
+local function schema_of(node: Shape.Node): mut {string: Json.Value}
+  local out: mut {string: Json.Value} = {}
+  local kind = node.kind
+  local of = node.of
+  if node.about ~= nil then out["description"] = node.about end
+  if kind == "one_of" then
+    local values: mut {Json.Value} = {}
+    for _, value in ipairs(node.values or {}) do
+      values[#values + 1] = value
+    end
+    out["type"], out["enum"] = "string", Json.array(values)
+  elseif kind == "list" then
+    out["type"] = "array"
+    if of ~= nil then out["items"] = schema_of(of) end
+  elseif kind == "map" then
+    out["type"] = "object"
+    if of ~= nil then out["additionalProperties"] = schema_of(of) end
+  elseif kind == "union" then
+    local arms: mut {Json.Value} = {}
+    for _, arm in ipairs(node.arms or {}) do
+      arms[#arms + 1] = schema_of(arm)
+    end
+    out["oneOf"] = Json.array(arms)
+  elseif kind == "record" then
+    local properties: mut {string: Json.Value} = {}
+    local names: mut {string} = {}
+    for name, field in pairs(node.fields or {}) do
+      properties[name] = schema_of(field)
+      if not field.optional then names[#names + 1] = name end
+    end
+    table.sort(names)
+    local required: mut {Json.Value} = {}
+    for _, name in ipairs(names) do
+      required[#required + 1] = name
+    end
+    out["type"], out["properties"], out["additionalProperties"] = "object", properties, false
+    if #required > 0 then out["required"] = Json.array(required) end
+  elseif kind ~= "any" then
+    out["type"] = kind
+  end
+  return out
+end
+
+--- The types each keyword of [`JsonSchema.of`]'s limits asserts something of. One of another type would pass every value.
+local LIMITS <const>: {string: {string: boolean}} = {
+  minLength = { string = true }, maxLength = { string = true }, pattern = { string = true },
+  minimum = { integer = true, number = true }, maximum = { integer = true, number = true },
+  exclusiveMinimum = { integer = true, number = true }, exclusiveMaximum = { integer = true, number = true },
+  multipleOf = { integer = true, number = true },
+  minItems = { array = true }, maxItems = { array = true }, uniqueItems = { array = true }, contains = { array = true },
+  minContains = { array = true }, maxContains = { array = true },
+  minProperties = { object = true }, maxProperties = { object = true }, propertyNames = { object = true },
+  dependentRequired = { object = true },
+}
+
+--- The keywords the record alone decides, where its schema leaves them out too.
+local DECIDED <const>: {string: boolean} = {
+  type = true, properties = true, patternProperties = true, additionalProperties = true, required = true, items = true,
+  prefixItems = true,
+}
+
+--- `schema` with the keywords of `limits` added, or nil and why one cannot be. `named` where the keys are the names of
+--- fields, and `at` the path to `schema`.
+local function limited(schema: {string: Json.Value}, limits: {string: Json.Value}, named: boolean, at: string):
+    {string: Json.Value}?, string
+  local out: mut {string: Json.Value} = {}
+  for key, value in pairs(schema) do
+    out[key] = value
+  end
+  -- A union's value is one of its records.
+  local kind = if schema["oneOf"] ~= nil then "object" else Json.string_of(schema["type"]) end
+  local keys: mut {string} = {}
+  for key in pairs(limits) do
+    keys[#keys + 1] = key
+  end
+  -- In byte order, so that of two faults the same one is told each time.
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    local limit = limits[key]!
+    local path = if at == "" then key else at .. "." .. key end
+    local held, more = Json.object_of(schema[key]), Json.object_of(limit)
+    local takes = if named then nil else LIMITS[key] end
+    if held ~= nil and more ~= nil then
+      local inner, why = limited(held, more, not named and key == "properties", path)
+      if inner == nil then return nil, why end
+      out[key] = inner
+    elseif held ~= nil then
+      return nil, path .. " must be an object of keywords"
+    elseif named then
+      return nil, path .. " is no field of the record"
+    elseif schema[key] ~= nil or DECIDED[key] == true then
+      return nil, path .. ": the record decides it: change its declaration"
+    elseif takes ~= nil and kind ~= nil and takes[kind] ~= true then
+      return nil, path .. " says nothing of a value of type " .. kind
+    else
+      out[key] = limit
+    end
+  end
+  return out, ""
+end
+
+--- The JSON Schema of a record, from its declaration: each field's type, the field's doc comment as its `description`
+--- ([`Shape.Node`]'s `about` says which have one), the fields that may not be missing in `required`, and no other key
+--- taken. It is not the record's own check ([`Shape.Typed`]'s `into`): the schema refuses a key the record does not name and,
+--- but for a field of `any`, a [`Json.null`]; the check refuses a [`Json.null`] inside a list or a map of `any`. So check a
+--- value by both, the schema first.
+---
+--- `limits` adds the keywords a type cannot say, by field; inside a field's `items`, `properties` and
+--- `additionalProperties` too. Nil and a failure for a name that is no field, a keyword the record decides (`type`), and one
+--- that asserts something of another type than the field's (`minLength` of an integer). It does not read what a keyword is
+--- given: [`JsonSchema.compile`] does.
+---
+---     local record Search
+---       --- words to look for
+---       words: string
+---       limit?: integer
+---     end
+---     local schema = assert(JsonSchema.of(Shape.record_of("Search"), {
+---       words = { minLength = 1 }, limit = { maximum = 100 },
+---     }))
+function JsonSchema.of<T is Some>(record_type: Shape.Typed<T>, limits?: {string: Json.Value}):
+    ({string: Json.Value}) | (nil, Failure)
+  local schema = schema_of(record_type.node)
+  if limits == nil then return schema end
+  local fields = Json.object_of(schema["properties"]) or {}
+  local held, why = limited(fields, limits, true, "")
+  if held == nil then
+    return nil, Failure.new("the limits of " .. record_type.name .. ": " .. why)
+  end
+  schema["properties"] = held
+  return schema
 end
 
 return JsonSchema

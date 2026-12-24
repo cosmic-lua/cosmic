@@ -117,12 +117,6 @@ function Front.span(ns: integer): string
   return String.counted(ns // Clock.ms(1), "millisecond")
 end
 
---- `host:port`, an IPv6 host in brackets.
-function Front.target(host: string, port: integer): string
-  if host:find(":", 1, true) then host = "[" .. host .. "]" end
-  return host .. ":" .. tostring(port)
-end
-
 --- How a connection whose first byte is `first`'s speaks: SOCKS5's
 --- version is 5, and an HTTP method begins with a letter.
 function Front.protocol(first: string): Front.Protocol

@@ -5,6 +5,7 @@
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local Ip = require("internal.cosmic.ip")
 local Message = require("cosmic.http.message")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -23,16 +24,9 @@ local record Exchange
   end
 end
 
---- `host` as a URL's authority names it: an IPv6 address in brackets.
-function Exchange.bracketed(host: string): string
-  return if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
-end
-
 --- The Host header of `host` at `port`, over TLS where `secure`.
 function Exchange.authority(host: string, port: integer, secure: boolean): string
-  local name = Exchange.bracketed(host)
-  if port == (if secure then 443 else 80 end) then return name end
-  return name .. ":" .. tostring(port)
+  return Ip.authority(host, if port ~= (if secure then 443 else 80 end) then port else nil end)
 end
 
 --- Writes `request` and reads the response, of `status`, its body at
