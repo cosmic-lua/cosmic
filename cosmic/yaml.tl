@@ -4,31 +4,35 @@
 ---     local config = assert(Yaml.decode_object("name: tidy\npaths:\n  - src\n  - doc\n"))
 ---     assert(Json.get(config, { "paths", 2 }) == "doc")
 ---
---- [`Yaml.decode`] returns a [`Json.Value`], as [`Json.decode`] does, and [`Yaml.decode_object`] the mapping that most
---- files are. To read it as a record of your own, check it with
---- [`cosmic.shape`]. [`Yaml.front_matter`] reads the YAML between two `---` lines that opens a Markdown file.
+--- [`Yaml.decode`] returns a [`Json.Value`], as [`Json.decode`] does, and [`Yaml.decode_object`] the mapping that
+--- most files are. To read it as a record of your own, check it with [`cosmic.shape`]. [`Yaml.front_matter`] reads
+--- the YAML between two `---` lines that opens a Markdown file.
 ---
 --- What is read: mappings and lists in block style (by indentation) and in flow style (`{a: 1}`, `[a, b]`), nested
 --- as they like; plain, single-quoted and double-quoted text, on one line or several; `|` and `>` blocks with their
---- `+`, `-` and digit; and comments. The end of the text ends a block's last line as a line feed does. A key is always text, spelled as it is written: `on: 1` has the key `on` and
---- `80: x` the key `80`. A key or a list item with nothing after it is null.
+--- `+`, `-` and digit; and comments. The end of the text ends a block's last line as a line feed does. A key is
+--- always text, spelled as it is written: `on: 1` has the key `on` and `80: x` the key `80`. A key or a list item
+--- with nothing after it is null.
 ---
---- A plain word is null (`null`, `~`), a boolean (`true`, `false`), a number, or else text. A date is text. An integer past 64 bits is the float
---- nearest to it, as [`Json.decode`] reads it. A null is
---- [`Json.null`] wherever it stands, which [`cosmic.shape`] takes for a field or an item that is missing.
+--- A plain word is null (`null`, `~`), a boolean (`true`, `false`), a number, or else text. A date is text. An
+--- integer past 64 bits is the float nearest to it, as [`Json.decode`] reads it. A null is [`Json.null`] wherever
+--- it stands, which [`cosmic.shape`] takes for a field or an item that is missing.
 ---
 --- What YAML has and this refuses, each with a message that says what to write:
 ---
---- - A plain word that readers of YAML 1.1 and of 1.2 take for different values: `yes`, `no`, `on` and `off`, a number
----   with a leading zero (`010`), `-.5`, `0o17`, `0b11`, `1_000`, `12:30`, and an exponent with no point or no sign (`1e3`; `1.0e+3` is read).
---- - Anchors and aliases (`&a`, `*a`), so that no small text becomes a large value; tags (`!x`); and merge keys (`<<`).
---- - A key that is not text on one line, a key marked by `?`, a key left out (`: 1`), a key in `{}` with no colon (`{a}`), and a pair that stands alone in a list (`[a: 1]`).
+--- - A plain word that readers of YAML 1.1 and of 1.2 take for different values: `yes`, `no`, `on` and `off`, a
+---   number with a leading zero (`010`), `-.5`, `0o17`, `0b11`, `1_000`, `12:30`, and an exponent with no point or
+---   no sign (`1e3`; `1.0e+3` is read).
+--- - Anchors and aliases (`&a`, `*a`), so that no small text becomes a large value; tags (`!x`); and merge keys
+---   (`<<`).
+--- - A key that is not text on one line, a key marked by `?`, a key left out (`: 1`), a key in `{}` with no colon
+---   (`{a}`), and a pair that stands alone in a list (`[a: 1]`).
 --- - More than one document, and directives (`%YAML`).
 --- - A number past the largest float, and a hexadecimal one past 2^63 - 1.
 --- - A tab that indents, a carriage return that no line feed follows, and any other control character below U+0020.
 ---
---- A key that a mapping holds twice is refused, as is nesting past `max_depth` and text that is not UTF-8. The work and
---- the memory of a read stay in proportion to the text.
+--- A key that a mapping holds twice is refused, as is nesting past `max_depth` and text that is not UTF-8. The work
+--- and the memory of a read stay in proportion to the text.
 ---
 --- A failure's text opens `yaml: ` and names the line and column, both from 1; a column counts characters.
 ---
@@ -202,7 +206,8 @@ local function disputed(word: string): string?
     return "the number in decimal"
   end
   local whole, exponent = body:match("^([%d.]+)(.*)$")
-  if whole == nil or exponent == nil or whole:find("^%d*%.?%d*$") == nil or (exponent ~= "" and exponent:find("^[eE][+-]?%d+$") == nil) then
+  if whole == nil or exponent == nil or whole:find("^%d*%.?%d*$") == nil or
+      (exponent ~= "" and exponent:find("^[eE][+-]?%d+$") == nil) then
     return nil
   end
   if spaced then return "the number without _" end
