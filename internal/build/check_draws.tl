@@ -984,6 +984,24 @@ local function rebind(g: Gen, v: Vis)
   end
 end
 
+--- Draws a test of `p`, and says whether it opened a block, which its caller closes.
+local function test_of(g: Gen, p: string): boolean
+  local close = true
+  local form = g.src:int(0, 3)
+  if form == 0 then
+    add(g, "if " .. p .. " then")
+  elseif form == 1 then
+    add(g, "if " .. p .. " ~= nil then")
+  elseif form == 2 then
+    add(g, "assert(" .. p .. ")")
+    close = false
+  else
+    add(g, "if type(" .. p .. ") == \"number\" then")
+  end
+  if close then g.depth = g.depth + 1 end
+  return close
+end
+
 --- A loop that reads a place a test before it said is not nil, and then
 --- clears it in the same body: the next pass reads nil. A body does not
 --- start from the tests around it in the other loops, so this is where the
@@ -1000,19 +1018,7 @@ local function loop_drop(g: Gen, v: Vis)
   for _, line in ipairs(plan.pre) do
     add(g, line)
   end
-  local close = true
-  local form = g.src:int(0, 3)
-  if form == 0 then
-    add(g, "if " .. p .. " then")
-  elseif form == 1 then
-    add(g, "if " .. p .. " ~= nil then")
-  elseif form == 2 then
-    add(g, "assert(" .. p .. ")")
-    close = false
-  else
-    add(g, "if type(" .. p .. ") == \"number\" then")
-  end
-  if close then g.depth = g.depth + 1 end
+  local close = test_of(g, p)
   local i = fresh(g, "k")
   local kind = g.src:int(0, 3)
   local tail = "end"
@@ -1104,19 +1110,7 @@ local function test_drop_use(g: Gen, v: Vis, p: string)
   for _, line in ipairs(plan.pre) do
     add(g, line)
   end
-  local close = true
-  local form = g.src:int(0, 3)
-  if form == 0 then
-    add(g, "if " .. p .. " then")
-  elseif form == 1 then
-    add(g, "if " .. p .. " ~= nil then")
-  elseif form == 2 then
-    add(g, "assert(" .. p .. ")")
-    close = false
-  else
-    add(g, "if type(" .. p .. ") == \"number\" then")
-  end
-  if close then g.depth = g.depth + 1 end
+  local close = test_of(g, p)
   for _, line in ipairs(plan.body) do
     add(g, line)
   end
