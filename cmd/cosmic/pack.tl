@@ -2,7 +2,7 @@
 --- a copy that carries other parts ([`cmd.cosmic.help.pack`]).
 ---
 --- The layouts are [`internal.build.artifact`]'s: a portable program (launcher,
---- stored cores, manifest, database, trailer) and a host program (one raw
+--- stored cores, manifest, database, digest, trailer) and a host program (one raw
 --- core at offset 0, then the database). A host program `pack` writes keeps
 --- the portable prefix too, less its own core's stored range
 --- ([`artifact.host_of`]), so `--with launcher` can lay the portable
@@ -319,6 +319,10 @@ local function run_parsed(parsed: Flags.Parsed): integer
   if out ~= nil and out ~= "-" and path ~= "-" and refresh.same_file(path, out) then
     return fail(out .. " is the file it reads, which is never written")
   end
+  -- A start checks the one core it runs, so a copy is where damage to the
+  -- rest of the file would spread.
+  local whole, damage = artifact.intact(bytes)
+  if whole == nil then return fail(path .. ": " .. damage) end
   if out == nil then
     local lines, trouble = pack.describe(bytes)
     if lines == nil then return fail(path .. ": " .. trouble) end

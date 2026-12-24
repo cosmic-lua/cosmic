@@ -1464,11 +1464,12 @@ static int store_trusted_core (lua_State *L) {
  * ([`Store.own_database`]): the bytes of the database the running artifact
  * (portable or host) carries, read from the retained descriptor, so a
  * program can make a host program of itself. Unlike the core and prefix
- * accessors it checks no digest: the database has none in the manifest, and
- * [`Store.host_program`] refuses bytes with no SQLite header. A digest would
- * add no trust: it would sit in the same file as the bytes, so whoever can
- * swap the database can swap its digest too, and the running program is
- * already the one reading that file. A bare core started on a database
+ * accessors it checks no digest: the manifest names none for the database,
+ * the file's own covers every byte of the file, and [`Store.host_program`]
+ * refuses bytes with no SQLite header. A check would add no trust: the digest
+ * sits in the same file as the bytes, so whoever can swap the database can
+ * swap its digest too, and the running program is already the one reading
+ * that file. A bare core started on a database
  * (`split`) has no database behind its descriptor and gives none. */
 static int store_trusted_database (lua_State *L) {
   const struct cosmic_artifact *artifact =

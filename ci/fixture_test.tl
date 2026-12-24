@@ -182,14 +182,14 @@ local function test_a_tool_rewritten_twice_is_the_tool_rewritten_once(tmp: strin
 end
 
 --- The row is read and rewritten in an artifact of any version, and carries
---- the trailer's version through unchanged: a version 2 artifact (what the
---- writer makes) is still version 2 afterwards, whichever cores it stores.
-local function test_a_version_2_trailer_is_carried_through_a_rewrite(tmp: string)
+--- the trailer's version through unchanged: a version 3 artifact (what the
+--- writer makes) is still version 3 afterwards, whichever cores it stores.
+local function test_a_version_3_trailer_is_carried_through_a_rewrite(tmp: string)
   local bytes = Fixture.synthetic(tmp .. "/a.db", "/a")
-  assert(ArtifactRow.apart(bytes).version == 2, "the synthetic artifact is version 2")
+  assert(ArtifactRow.apart(bytes).version == 3, "the synthetic artifact is version 3")
   local rewritten = ArtifactRow.with(bytes, tmp .. "/b.db", "/elsewhere")
   local parts = ArtifactRow.apart(rewritten)
-  assert(parts.version == 2 and parts.magic == "CosmicT1" and parts.head == ArtifactRow.apart(bytes).head,
+  assert(parts.version == 3 and parts.magic == "CosmicT1" and parts.head == ArtifactRow.apart(bytes).head,
     "a rewrite changed the trailer's version or the head")
   assert(ArtifactRow.meta(rewritten, tmp .. "/c.db")["built_from"] == "/elsewhere")
 end

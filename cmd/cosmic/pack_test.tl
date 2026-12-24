@@ -188,6 +188,34 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   assert(flags.code == 2 and flags.stderr:find("--with takes launcher alone", 1, true) ~= nil, flags.stderr)
 end
 
+--- A file with one changed byte in its database, or in a core or a stub
+--- this system never runs, starts as before: `cosmic pack` and `cosmic bom`
+--- refuse it by name, and write nothing.
+local function test_a_damaged_file_is_not_copied(tmp: string)
+  local portable = portable_program()
+  assert(Fs.write(tmp .. "/whole", portable))
+  local whole = invoke.run({ "pack", tmp .. "/whole" }, { cwd = tmp })
+  assert(whole.code == 0, whole.stderr)
+  local frame = assert(compress(mac_core))
+  local places: {string:integer} = {
+    database = #portable - 100,
+    core = assert(portable:find(frame, 1, true)) + 20,
+    stub = assert(portable:find("STUB-mac", 1, true)),
+    launcher = assert(portable:find("cosmic_target_id=", 1, true)),
+  }
+  for name, at in pairs(places) do
+    local file = tmp .. "/" .. name
+    assert(Fs.write(file, portable:sub(1, at - 1) .. string.char(string.byte(portable, at)! ~ 1) .. portable:sub(at + 1)))
+    for _, line in ipairs({ { "pack", file }, { "pack", file, "-o", tmp .. "/copy", "--without", "macos-arm64" },
+        { "bom", file } }) do
+      local r = invoke.run(line, { cwd = tmp })
+      assert(r.code == 5 and r.stderr:find(name .. ": the file is damaged", 1, true) ~= nil,
+        table.concat(line, " ") .. ": " .. tostring(r.code) .. " " .. r.stderr)
+    end
+    assert(not Fs.status(tmp .. "/copy")!.exists, "a damaged file was copied")
+  end
+end
+
 --- A host program keeps running its own core unless --arch names another,
 --- and is copied as it is where nothing changes.
 local function test_a_host_program_keeps_its_own_core()
@@ -214,7 +242,7 @@ local function test_a_kept_range_is_checked_against_its_entry()
   local kept = assert(parts.kept)
   local at = assert(kept:find("STUB-arm", 1, true))
   local forged = kept:sub(1, at - 1) .. "X" .. kept:sub(at + 1)
-  local rewritten = assert(layout.host_program(parts.core, parts.database, forged, Hash.sha256(forged)))
+  local rewritten = assert(layout.host_program(parts.core, parts.database, Hash.sha256, forged))
   local none, why = artifact.portable_of(rewritten, compress)
   assert(none == nil and why:find("does not match its digest", 1, true) ~= nil, why)
   local no_prefix, prefix_why = artifact.kept_prefix(rewritten, compress)
