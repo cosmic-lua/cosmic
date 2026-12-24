@@ -100,6 +100,7 @@ local record Types
     "redirect"
     "bad_path"
     "bad_host"
+    "too_large"
   end
 
   --- How a request was left unrouted, or how it was routed: the router's
@@ -108,7 +109,8 @@ local record Types
   record Outcome
     --- "match", "not_found", "not_allowed" (405), "options" (the
     --- automatic OPTIONS), "redirect" (a canonical or trailing-slash 308),
-    --- "bad_path" (400) or "bad_host" (400).
+    --- "bad_path" (400), "bad_host" (400) or "too_large" (413: the
+    --- server takes no body of the request's Content-Length).
     kind: OutcomeKind
     --- What matched; nil unless `kind` is "match".
     route?: RouteInfo
@@ -119,7 +121,7 @@ local record Types
     --- Where "redirect" leads: a path starting with one "/", its query
     --- kept.
     location?: string
-    --- Why "bad_path" or "bad_host".
+    --- Why "bad_path", "bad_host" or "too_large".
     detail?: string
     --- The handler to call: the route's with its stacks of middleware
     --- around it for a match, the terminal inside the middleware of the
@@ -279,7 +281,9 @@ local record Types
     --- The most bytes of a request body the server reads for this route,
     --- in place of [`Web.serve`]'s `limits.body_bytes` (1 MiB): so an
     --- upload route takes more than the rest, or a form route less. The
-    --- server refuses a larger body with 413 before the handler runs. It
+    --- app refuses a larger body with 413 before the handler runs: at
+    --- once for a Content-Length past it, inside the app's middleware and
+    --- as its other errors ([`AppSpec.error_view`]). It
     --- bounds what the server reads; a reader's own `max_bytes` still
     --- bounds what the handler takes. An integer from 0. A request to a
     --- host outside `trusted_hosts`, or in the clear under `acme`, keeps

@@ -258,6 +258,11 @@ function App.new(spec: Types.AppSpec): Types.App
       if served ~= nil then return served end
     end
     local outcome = given or Router.lookup(router, req.method, req.segments, req.trailing)
+    local too_large = req.raw.body_refused
+    -- A miss or a redirect needs no body, and says more than the 413.
+    if too_large ~= nil and outcome.kind == "match" then
+      outcome = { kind = "too_large", detail = (too_large.message:gsub("^http: ", "")), handler = router.miss, mount_path = "" }
+    end
     req.outcome = outcome
     if outcome.kind == "match" then
       req.params = assert(outcome.params)
@@ -503,7 +508,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
           if trouble ~= nil then sink:line("lifespan cleanup: " .. trouble) end
         end
       end,
-      handle = handle, body_limit = body_limit,
+      handle = handle, refuse = handle, body_limit = body_limit,
       on_stop = function(server: Net.Server)
         app.stopped = true
         -- The daemon stops sending requests before those in flight drain.

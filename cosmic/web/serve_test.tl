@@ -582,9 +582,44 @@ local function test_a_route_sets_the_servers_body_limit_for_itself()
   refused("/small", "POST", 11, "over a limit below the server's")
   refused("/plain", "POST", big, "a route without one keeps limits.body_bytes")
   refused("/api/item", "PUT", 1, "a mounted route keeps its own")
-  refused("/nowhere", "POST", big, "a miss keeps limits.body_bytes")
-  refused("/up/", "POST", big, "a trailing-slash redirect keeps limits.body_bytes")
   refused("/page", "HEAD", 1, "HEAD keeps the GET route's")
+  -- What no route takes is answered as it is with no body, and closes too.
+  for path, status in pairs({ ["/nowhere"] = 404, ["/up/"] = 308 }) do
+    Web.with_server(app, function(client: Web.LoopbackClient)
+      local reply = assert(client:raw(head(path, "POST", big)))
+      assert(reply.status == status, path .. ": " .. tostring(reply.status))
+      assert(reply.headers["connection"] == "close")
+    end)
+  end
+end
+
+--- A 413 by the Content-Length is the app's: its error view words it, inside its middleware, and the handler does not run.
+local function test_a_body_over_the_limit_gets_the_apps_own_413()
+  local ran = false
+  local seen: mut {string} = {}
+  local app = Web.app{
+    middleware = { function(inner: Web.Handler): Web.Handler
+      return function(req: Web.Request): Web.Response
+        local _, why = req:bytes()
+        local reply = inner(req)
+        seen[#seen + 1] = ("%s %d %d"):format(req.path, reply.status, if why ~= nil then why.code or 0 else 0 end)
+        return reply
+      end
+    end },
+    error_view = function(_: Web.Request, status: integer, detail: string): Web.Response
+      return Web.text(("%d because %s"):format(status, detail), { status = status })
+    end,
+    routes = { Web.post("/small/:id", function(_: Web.Request): Web.Response
+      ran = true
+      return Web.text("")
+    end, { body_limit = 10 }) },
+  }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local reply = assert(client:raw("POST /small/1 HTTP/1.1\r\nHost: x\r\nContent-Length: 11\r\n\r\n"))
+    assert(reply.status == 413 and reply:text() == "413 because the body is longer than 10 bytes", reply:text())
+    assert(reply.headers["connection"] == "close")
+  end)
+  assert(not ran and #seen == 1 and seen[1] == "/small/1 413 413", seen[1])
 end
 
 --- What the typed route of the test below takes.
@@ -623,7 +658,7 @@ end
 
 --- A route's raised body_limit is not given a request the app refuses
 --- before any route runs: one for a host outside `trusted_hosts` keeps
---- the server's limit.
+--- the server's limit, and gets the app's 400 with its body unread.
 local function test_a_host_the_app_refuses_keeps_the_servers_body_limit()
   local reached = 0
   local app = Web.app{ trusted_hosts = { "127.0.0.1" }, routes = {
@@ -641,13 +676,13 @@ local function test_a_host_the_app_refuses_keeps_the_servers_body_limit()
     -- Only the head: the server refuses on the Content-Length.
     local reply = assert(client:raw("POST /up HTTP/1.1\r\nHost: elsewhere\r\nContent-Type: text/plain\r\n" ..
         "Content-Length: " .. tostring(big) .. "\r\n\r\n"))
-    assert(reply.status == 413, reply.status)
+    assert(reply.status == 400, reply.status)
   end)
   Web.with_server(app, function(client: Web.LoopbackClient)
     -- X-Forwarded-Host counts only from one of the app's proxies: this app has none.
     local reply = assert(client:raw("POST /up HTTP/1.1\r\nHost: elsewhere\r\nX-Forwarded-Host: 127.0.0.1\r\n" ..
         "Content-Type: text/plain\r\nContent-Length: " .. tostring(big) .. "\r\n\r\n"))
-    assert(reply.status == 413, reply.status)
+    assert(reply.status == 400, reply.status)
   end)
   assert(reached == 1, tostring(reached))
 end

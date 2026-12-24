@@ -355,8 +355,8 @@ local function test_web_serve_takes_an_auto_as_its_acme(tmp: string)
 end
 
 --- A request in the clear is only redirected, so a route's raised
---- body_limit is not given one: past the server's limit it is a 413,
---- and under it the redirect. Over TLS the route's limit holds.
+--- body_limit is not given one: past the server's limit, as under it,
+--- it gets the redirect with its body unread. Over TLS the route's limit holds.
 local function test_a_clear_request_keeps_the_servers_body_limit_under_acme(tmp: string)
   local Web = require("cosmic.web")
   local clear: Clear = { port = 0 }
@@ -385,7 +385,7 @@ local function test_a_clear_request_keeps_the_servers_body_limit_under_acme(tmp:
       server:stop()
     end,
   }, acme = auto }))
-  assert(table.concat(seen, " ") == "200 308 413", table.concat(seen, " "))
+  assert(table.concat(seen, " ") == "200 308 308", table.concat(seen, " "))
 end
 
 local function test_a_kept_certificate_with_another_key_is_issued_again(tmp: string)
