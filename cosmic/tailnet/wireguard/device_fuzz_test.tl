@@ -171,7 +171,7 @@ local function step(w: Wire, word: string, n: integer, x: integer, y: integer, z
     elseif word == "change" then
       local at = 1 + (y * 7 + z) % #data
       -- No key covers a message's type, its indices or mac2: one changed there
-      -- alone is as good as the one sent.
+      -- alone is as good as the one sent. All stand in the ends left out here.
       made_up = at > 16 and at <= #data - 16
       data = data:sub(1, at - 1) .. string.char(data:byte(at)! ~ (1 + z % 255)) .. data:sub(at + 1)
     elseif word == "cut" then
