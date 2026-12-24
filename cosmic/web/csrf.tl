@@ -98,7 +98,8 @@ local record Csrf
     bearer_exempt?: boolean
     --- Responds to a refused request, given why ("origin", "cross-site",
     --- "referer" or "token"); the default is a 403 through the app's error
-    --- page.
+    --- page. A form over the body limit, whose token cannot be read, is
+    --- no such refusal: it gets the app's 413.
     on_failure?: function(Types.Request, string): Types.Response
   end
 
@@ -258,6 +259,12 @@ local function token_of(req: Types.Request): string?
   return nil
 end
 
+--- Whether the body is a form, which may carry the token.
+local function is_form(req: Types.Request): boolean
+  local essence = Input.media_type(req).essence
+  return essence == "multipart/form-data" or essence == "application/x-www-form-urlencoded"
+end
+
 --- Whether the request names itself a bearer token.
 local function bearer(req: Types.Request): boolean
   local auth = req.headers["authorization"]
@@ -352,7 +359,7 @@ function Csrf.middleware(opts?: Csrf.Options): Types.Middleware
         local sent = if secret ~= nil then token_of(req) else nil end
         if secret == nil or sent == nil or not valid(secret, sent) then reason = "token" end
         local unread = req.raw.body_refused
-        if reason ~= nil and unread ~= nil and req.headers["x-csrf-token"] == nil then
+        if reason ~= nil and unread ~= nil and req.headers["x-csrf-token"] == nil and is_form(req) then
           -- The form that may hold the token is over the limit, and was not read: that is what to tell the visitor.
           return Response.abort(413, (unread.message:gsub("^http: ", "")))
         end

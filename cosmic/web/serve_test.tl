@@ -647,11 +647,19 @@ local function test_a_413_passes_a_mounts_middleware_and_the_csrf_check()
     end)
     return assert(got)
   end
+  local held = Web.app{ routes = { Web.mount_handler("/api", function(_: Web.Request): Web.Response
+    return Web.text("")
+  end,
+    { middleware = { marks } }) } }
+  local big = reply_to(held, "/api/up", 1 << 40, "")
+  assert(big.status == 413 and big.headers["x-mount"] == "/api", "a handler's mount: " .. tostring(big.status))
   local over = reply_to(mounted, "/api/up", 11, "")
   assert(over.status == 413 and over.headers["x-mount"] == "/api", tostring(over.status))
   assert(reply_to(checked, "/up", 10, "").status == 403)
-  assert(reply_to(checked, "/up", 11, "").status == 413)
-  assert(reply_to(checked, "/up", 11, "X-CSRF-Token: x\r\n").status == 403, "a token that is wrong, whatever the body")
+  local form = "Content-Type: application/x-www-form-urlencoded\r\n"
+  assert(reply_to(checked, "/up", 11, form).status == 413)
+  assert(reply_to(checked, "/up", 11, "Content-Type: application/json\r\n").status == 403, "JSON has its token in the header alone")
+  assert(reply_to(checked, "/up", 11, form .. "X-CSRF-Token: x\r\n").status == 403, "a token that is wrong, whatever the body")
 end
 
 --- What the typed route of the test below takes.

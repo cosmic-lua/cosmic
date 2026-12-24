@@ -493,6 +493,9 @@ local record Types
     mut info?: RouteInfo
     --- A mount of a handler: the handler with its middleware folded in.
     mut handler?: Handler
+    --- With `handler`, the terminal inside the same middleware: what
+    --- answers where the handler may not run.
+    mut miss?: Handler
     --- A mount of routes: their router.
     mut router?: Router
   end
