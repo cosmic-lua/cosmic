@@ -120,13 +120,13 @@ local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   assert(Fs.write(root .. "/other.tl", OTHER))
   assert(Fs.write(root .. "/user.tl", USER))
   local checked = fix(root, { "user.tl" }, "check")
-  assert(checked:find("check: would rewrite user.tl:4:15: concat_type: `n` -> `tostring(n)`", 1, true), checked)
-  assert(checked:find("`cosmic fix <paths>` makes the rewrite told above", 1, true), checked)
+  assert(checked:find("user.tl:4:15: ", 1, true) and checked:find("rewrite", 1, true) == nil, checked)
+  assert(checked:find("`cosmic fix <paths>` mends errors here, with 1 edit", 1, true), checked)
   local unchanged, _ = Fs.read(root .. "/user.tl")
   assert(unchanged == USER, "a check writes nothing")
   local out = fix(root, { "user.tl" })
   assert(out:find("fix: rewrote user.tl:4:15: concat_type: `n` -> `tostring(n)`", 1, true), out)
-  assert(out:find("told above", 1, true) == nil, out)
+  assert(out:find("mends errors here", 1, true) == nil, out)
   local text = assert(Fs.read(root .. "/user.tl"))
   assert(text:find("print(\"n=\" .. tostring(n))\n", 1, true) and text:find("print(\"m=\" .. n) -- checked: concat_type\n", 1,
     true), text)
@@ -140,10 +140,25 @@ local function test_a_check_tells_a_syntax_error_that_fix_mends(tmp: string)
   local source = "local Other = require(\"other\")\n\nlocal n: integer | nil = Other.thing()\nprint(n)\n"
   assert(Fs.write(root .. "/user.tl", source))
   local out = fix(root, { "user.tl" }, "check")
-  assert(out:find("check: would rewrite user.tl:3:20: nil_union: `| nil` -> `?`", 1, true), out)
-  assert(out:find("`cosmic fix <paths>` makes the rewrite told above", 1, true), out)
+  assert(out:find("user.tl:3:20: ", 1, true) and out:find("rewrite", 1, true) == nil, out)
+  assert(out:find("`cosmic fix <paths>` mends errors here, with 1 edit", 1, true), out)
   local unchanged, _ = Fs.read(root .. "/user.tl")
   assert(unchanged == source, "a check writes nothing")
+end
+
+--- The writes to one view are one error, which one `mut` mends; another view of the same name, in another function, is its
+--- own.
+local function test_the_writes_to_one_view_are_told_once(tmp: string)
+  local root = tmp .. "/views"
+  assert(Fs.mkdirs(root))
+  local source = "local function a(): integer\n  local out: {string} = {}\n  out[#out + 1] = \"a\"\n  out[#out + 1] = \"b\"\n" ..
+    "  return #out\nend\n\nlocal out: {string} = {}\nout[#out + 1] = \"c\"\nprint(#out, a())\n"
+  assert(Fs.write(root .. "/user.tl", source))
+  local out = fix(root, { "user.tl" }, "check")
+  assert(select(2, out:gsub("%(view_written%)", "")) == 2, out)
+  assert(out:find("; the same change mends line 4\n", 1, true) and out:find("mends these 2 errors", 1, true), out)
+  local _ = fix(root, { "user.tl" })
+  assert(assert(Fs.read(root .. "/user.tl")) == source:gsub("out: {string}", "out: mut {string}"), out)
 end
 
 --- The missing `end` of an `if` expression is written, and a pattern that ended its long string early gets longer brackets.
