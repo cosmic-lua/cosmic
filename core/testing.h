@@ -34,7 +34,7 @@ void cosmic_add_test_thread (lua_State *L);
  * Defined in core/syscalls.c, beside the scrub. */
 void cosmic_add_start_memory (lua_State *L);
 
-/* Adds `hold_waits`, `release_waits` and `has_child` to the table on top
+/* Adds `hold_waits`, `release_waits`, `swap_call` and `has_child` to the table on top
  * of the stack: every core's, as cosmic.clock.testing, a module for any
  * program's tests, stands on them. Defined in core/syscalls.c. */
 void cosmic_add_held_waits (lua_State *L);

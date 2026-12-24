@@ -103,6 +103,17 @@ parts of a policy that a running process can take on. `cosmic run` and
 - **the program's user is not its own.** it runs as the caller's user,
   but for a root caller on Linux. any process of that user that no
   sandbox holds may read its environment.
+- **a start trusts the directory it keeps its files in.** while it makes
+  the relay's program, the program of a `--closure`, `--modules` or
+  `--database -` run and the certificates, they are in
+  `$XDG_CACHE_HOME/cosmic/starts` (`~/.cache/cosmic/starts`), and for root in
+  `/run/cosmic-sandbox-starts`. a program with a grant to write there, or to
+  write all of the home, may change the relay or the program of a later start,
+  which its own sandbox does not hold. a grant to write the rest of
+  `~/.cache/cosmic` does the same. where that directory cannot be used (no
+  home, or one that another user owns or may write), the files are in TMPDIR,
+  and a grant to write TMPDIR does it too
+  ([`internal/cosmic/start_files.tl`]).
 
 ### known limits on Linux
 
@@ -299,4 +310,5 @@ stand. a change to the sandbox asks for a macOS run before it lands
 [`internal/cosmic/relay_certificate.tl`]: ../internal/cosmic/relay_certificate.tl
 [`internal/cosmic/relay_credential.tl`]: ../internal/cosmic/relay_credential.tl
 [`internal/cosmic/relay_server.tl`]: ../internal/cosmic/relay_server.tl
+[`internal/cosmic/start_files.tl`]: ../internal/cosmic/start_files.tl
 [`Sandbox.restrict`]: ../cosmic/sandbox/init.tl

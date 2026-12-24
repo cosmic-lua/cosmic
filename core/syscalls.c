@@ -413,7 +413,25 @@ static int release_waits (lua_State *L) {
   return 0;
 }
 
+/* Puts the function given in the place of [`cosmic.sys`]'s own of that name,
+ * and returns the one that was there: a test's stand-in for any one call. */
+static int swap_call (lua_State *L) {
+  luaL_checkstring(L, 1);
+  luaL_checktype(L, 2, LUA_TFUNCTION);
+  lua_settop(L, 2);
+  push_waits_module(L, 0);
+  lua_pushvalue(L, 1);
+  if (lua_gettable(L, 3) != LUA_TFUNCTION) return luaL_error(L, "swap_call: cosmic.sys has no call %s", lua_tostring(L, 1));
+  lua_insert(L, 1);
+  lua_insert(L, 2);
+  lua_settable(L, 2);
+  lua_settop(L, 1);
+  return 1;
+}
+
 void cosmic_add_held_waits (lua_State *L) {
+  lua_pushcfunction(L, swap_call);
+  lua_setfield(L, -2, "swap_call");
   lua_pushcfunction(L, has_child);
   lua_setfield(L, -2, "has_child");
   lua_pushcfunction(L, hold_waits);

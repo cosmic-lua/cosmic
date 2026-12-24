@@ -19,12 +19,7 @@
 #include "shortest.h"
 #include "simd_text.h"
 
-/* The reader is not watched for the coverage of core/coverage.c, as no
- * library is: a mark for each of its blocks takes up to half as long again
- * over a text. */
-#pragma clang attribute push(__attribute__((no_sanitize("coverage"))), apply_to = function)
 #include "jsontape_wuffs.h"
-#pragma clang attribute pop
 
 /* The metatable that marks a table as a JSON array, so an empty one
  * encodes as `[]` rather than `{}`. Every array decode builds carries
@@ -383,19 +378,15 @@ static inline const char *bytes_at (const struct reading *r, size_t at, size_t n
   return r->text + at;
 }
 
-/* A call into the reader's C, held out of its caller: what is inlined into
- * a function that coverage watches is watched with it. */
-#define READER_CALL static __attribute__((noinline, no_sanitize("coverage")))
-
 /* Reads the text on, until its tape is full, or what is left is read or
  * refused. */
-READER_CALL wuffs_base__status read_tape (wuffs_jsontape__reader *tokens, wuffs_base__slice_u8 text) {
+PARSER_CALL wuffs_base__status read_tape (wuffs_jsontape__reader *tokens, wuffs_base__slice_u8 text) {
   return wuffs_jsontape__reader__read(tokens, text);
 }
 
 /* Writes the `n` bytes at `s` to `into`, which has as much room, with their
  * escapes read, and returns how many bytes that makes. */
-READER_CALL size_t unescape (wuffs_jsontape__reader *tokens, char *into, const char *s, size_t n) {
+PARSER_CALL size_t unescape (wuffs_jsontape__reader *tokens, char *into, const char *s, size_t n) {
   /* Nothing writes through the second: Wuffs has one slice type in C for
    * both. */
   wuffs_jsontape__reader__unescape(tokens, wuffs_base__make_slice_u8((uint8_t *)into, n),

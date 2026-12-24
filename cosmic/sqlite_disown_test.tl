@@ -2,6 +2,7 @@
 --- process opened, closes none of them, and opens its own.
 
 local Sqlite = require("cosmic.sqlite")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 local Test = require("cosmic.test")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
@@ -19,7 +20,7 @@ local function test_a_handle_opened_before_is_refused_and_one_opened_after_is_no
   local before = assert(Sqlite.open(path, { writable = true }))
   assert(before:exec("CREATE TABLE t (n INTEGER)"))
   assert(before:exec("INSERT INTO t VALUES (7)"))
-  local statement = assert(before.connection:prepare("SELECT n FROM t"))
+  local statement = assert(SqliteFixture.prepare(before.connection, "SELECT n FROM t"))
   -- In a copy, so the worker's own connections stay its own.
   local pid, trouble = process.fork(false)
   if pid == nil then Test.skip("this host forks no copy of the process: " .. trouble) end
@@ -27,7 +28,7 @@ local function test_a_handle_opened_before_is_refused_and_one_opened_after_is_no
     Sqlite.disown()
     local held = refused(function() local _, _ = before:exec("SELECT 1") end) and
       refused(function() local _, _ = before:prepare("SELECT 1") end) and
-      refused(function() local _, _ = statement:step() end)
+      refused(function() local _, _ = SqliteFixture.step(statement) end)
     -- Its close returns true and closes nothing, once and again.
     local closed_once, _ = before:close()
     local closed_again, _ = before:close()
@@ -44,7 +45,7 @@ local function test_a_handle_opened_before_is_refused_and_one_opened_after_is_no
   local status = assert(process.waitpid(assert(pid), false))
   assert(status.code == 0, "the copy was not held to its own connections")
   -- The process's own are as they were: the copy closed none of them.
-  assert(statement:step())
+  assert(SqliteFixture.step(statement))
   assert(before:exec("INSERT INTO t VALUES (8)"))
   local rows = assert(before:rows("SELECT count(*) FROM t"))
   assert(assert(rows[1]):integer(1) == 2)
@@ -58,10 +59,10 @@ local function test_a_process_that_disowns_is_refused_what_it_opened_before(tmp:
   local path = tmp .. "/b.db"
   local before = assert(Sqlite.open(path, { writable = true }))
   assert(before:exec("CREATE TABLE t (n INTEGER)"))
-  local statement = assert(before.connection:prepare("SELECT n FROM t"))
+  local statement = assert(SqliteFixture.prepare(before.connection, "SELECT n FROM t"))
   Sqlite.disown()
   assert(refused(function() local _, _ = before:exec("SELECT 1") end))
-  assert(refused(function() local _, _ = statement:step() end))
+  assert(refused(function() local _, _ = SqliteFixture.step(statement) end))
   statement:finalize()
   assert(before:close())
   assert(before:close())

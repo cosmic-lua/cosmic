@@ -3,6 +3,7 @@ local Child = require("cosmic.child")
 local Signal = require("cosmic.signal")
 local type _ = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
@@ -142,21 +143,21 @@ local function test_zero_short_and_prepared_waits_have_separate_budgets(tmp: str
     assert(elapsed < Clock.seconds(2))
     if ns >= Clock.ms(30) then assert(elapsed >= Clock.ms(10)) end
   end
-  local statement = assert(db.connection:prepare("INSERT INTO t VALUES (1)"))
+  local statement = assert(SqliteFixture.prepare(db.connection, "INSERT INTO t VALUES (1)"))
   local guard <close> = assert(Signal.guard())
   assert(sys.kill(sys.getpid(), sys.SIGTERM))
-  local state, reason = statement:step()
+  local state, reason = SqliteFixture.step(statement)
   local signal = guard:take()
   local _, _ = guard:release()
   assert(state == nil and reason ~= "" and signal == sys.SIGTERM)
   -- reset reports the previous step's BUSY; it still rewinds the statement.
-  local reset, reset_reason = statement:reset()
+  local reset, reset_reason = SqliteFixture.reset(statement)
   assert(not reset and reset_reason ~= "")
   db:busy_timeout(Clock.seconds(5))
   -- The holder still has to wake and close its handle, so the step nearly always meets the lock. Where it does
   -- not, the test passes without a wait.
   assert(assert(held.stdin_stream):close())
-  assert(statement:step() == "done")
+  assert(SqliteFixture.step(statement) == "done")
   statement:finalize()
   finish(held)
   assert(db:close())

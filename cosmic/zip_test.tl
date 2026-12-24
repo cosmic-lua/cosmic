@@ -203,7 +203,7 @@ local function test_local_header_offsets_past_4_gib_go_in_zip64_extra_fields(tmp
   local base = 5 << 30
   local c = Stream.collect()
   local w = Zip.writer(c, { offset = base })
-  assert(w:add_file("a", "first body", { method = "store" }))
+  assert(w:add_file("a", "first body", { method = "store", mtime = 1700000001 }))
   assert(w:add_file("b", string.rep("deflate me ", 50)))
   assert(w:close())
   local raw = c:result()
@@ -223,6 +223,7 @@ local function test_local_header_offsets_past_4_gib_go_in_zip64_extra_fields(tmp
   local r = assert(Zip.open(path))
   local entries = assert(r:entries())
   assert(#entries == 2)
+  assert(by_path(entries, "a").mtime == 1700000001, "the time stands beside the offset")
   assert(assert(Stream.read_all((assert(by_path(entries, "a"):open())))) == "first body")
   assert(assert(Stream.read_all((assert(by_path(entries, "b"):open())))) == string.rep("deflate me ", 50))
   assert(r:close())
@@ -940,7 +941,7 @@ end
 local function test_a_dos_date_no_calendar_has_is_clamped()
   local c = Stream.collect()
   local w = Zip.writer(c)
-  assert(w:add_file("f", "x", { method = "store", mtime = 1700000000 }))
+  assert(w:add_file("f", "x", { method = "store" }))
   assert(w:close())
   local raw = c:result()
   local header = (assert(raw:find("PK\1\2", 1, true)))
@@ -967,7 +968,7 @@ end
 local function test_an_extra_field_gives_the_time_in_utc()
   local c = Stream.collect()
   local w = Zip.writer(c)
-  assert(w:add_file("f", "x", { method = "store", mtime = 1700000000 }))
+  assert(w:add_file("f", "x", { method = "store" }))
   assert(w:close())
   local raw = c:result()
   local header = (assert(raw:find("PK\1\2", 1, true)))
@@ -983,7 +984,7 @@ local function test_an_extra_field_gives_the_time_in_utc()
   local function ntfs(tag: integer, ticks: integer): string
     return field(0x000A, le32(0) .. le16(tag) .. le16(24) .. string.pack("<i8i8i8", ticks, 1, 1))
   end
-  local dos = 1700000000
+  local dos = 315532800 -- what an entry given no time has
   local extended = field(0x5455, "\1" .. le32(1234567891))
   assert(mtime_of(extended) == 1234567891)
   assert(mtime_of(field(0xCAFE, "abc") .. extended) == 1234567891, "after another field")
@@ -1019,11 +1020,12 @@ local function test_mtimes_of_several_days_do_not_mix()
   local held = entries_of(assert(Zip.open_string(out:result())))
   for i, mtime in ipairs(times) do
     local got = by_path(held, tostring(i)).mtime
-    assert(got == math.max(mtime, 315532800), tostring(i) .. ": " .. tostring(got))
+    assert(got == mtime, tostring(i) .. ": " .. tostring(got))
   end
 end
 
-local function test_an_mtime_survives_the_dos_round_trip_to_two_seconds()
+--- In an extra field from 1970 to 2038, and in the DOS fields before and after.
+local function test_an_mtime_survives_the_round_trip()
   local c = Stream.collect()
   local w = Zip.writer(c)
   assert(w:add_file("a", "x", { mtime = 1700000001 }))
@@ -1031,12 +1033,36 @@ local function test_an_mtime_survives_the_dos_round_trip_to_two_seconds()
   assert(w:add_file("c", "x", { mtime = 315532799 }))
   assert(w:add_file("d", "x", { mtime = -5 }))
   assert(w:add_file("e", "x", { mtime = math.maxinteger }))
+  assert(w:add_file("f", Stream.from_string("x"), { mtime = 0x7FFFFFFF }))
+  assert(w:add_file("g", "x", { mtime = 0x80000001 }))
+  assert(w:add_dir("h", { mtime = 0 }))
+  assert(w:add_file("i", "x"))
   assert(w:close())
   local entries = entries_of((assert(Zip.open_string(c:result()))))
-  assert(by_path(entries, "a").mtime == 1700000000)
+  assert(by_path(entries, "a").mtime == 1700000001)
   assert(by_path(entries, "b").mtime == 315532800)
-  assert(by_path(entries, "c").mtime == 315532800 and by_path(entries, "d").mtime == 315532800)
+  assert(by_path(entries, "c").mtime == 315532799 and by_path(entries, "d").mtime == 315532800)
   assert(by_path(entries, "e").mtime == 4354819198)
+  assert(by_path(entries, "f").mtime == 0x7FFFFFFF and by_path(entries, "g").mtime == 0x80000000)
+  assert(by_path(entries, "h/").mtime == 0 and by_path(entries, "i").mtime == 315532800)
+end
+
+--- Other tools read the time from either header. An entry with no time, and each of a deterministic archive, has no field.
+local function test_the_time_field_is_in_both_headers_or_in_none()
+  local field = "UT\5\0\1" .. le32(1700000001)
+  local function fields_of(mtime?: integer, deterministic?: boolean, body?: Stream.Reader): integer
+    local c = Stream.collect()
+    local w = Zip.writer(c, { deterministic = deterministic })
+    assert(w:add_file("f", if body ~= nil then body else "x" end, { mtime = mtime }))
+    assert(w:close())
+    local raw = c:result()
+    local _, count = raw:gsub("f" .. field, "")
+    local _, any = raw:gsub("fUT", "")
+    assert(any == count, "a field of another time")
+    return count
+  end
+  assert(fields_of(1700000001) == 2 and fields_of(1700000001, false, Stream.from_string("x")) == 2)
+  assert(fields_of(nil) == 0 and fields_of(1700000001, true) == 0)
 end
 
 local function test_entries_of_a_reader_closed_first_fail_as_next_does()
