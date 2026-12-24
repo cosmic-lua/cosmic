@@ -916,6 +916,9 @@ end
 local function ends_in_page(): Ends?, string
   local answers, why = Pages.open("page:answers")
   if answers == nil then return nil, tostring(why) end
+  -- The page has not opened it yet, and an answer written before it has would be lost, and end the worker.
+  local ready, late = Poll.writable(answers.fd)
+  if not ready then return nil, tostring(late) end
   return { input = 0, out = answers.fd, capture = capture_in_page() }, ""
 end
 

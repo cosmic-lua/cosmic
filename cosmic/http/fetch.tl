@@ -1019,7 +1019,8 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
     body = body, length = sent.length, host = parts.host, port = port, closing = Fields.lists(connection, "close"),
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES,
       low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS },
-    body_first = scripted,
+    -- A page's stream takes a write whole, and has no part of one to offer.
+    body_first = scripted or (Pages.here() and not Poll.in_task()),
     give_back = function(conn: Net.Conn, parser: wire.Parser)
       if scripted then
         local _, _ = conn:close()

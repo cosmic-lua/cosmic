@@ -14,7 +14,7 @@ const PLAYED={
  const t=await L.open('/tmp/keys-prof'),seen=[];
  await t.ctx.route(u=>!/^(localhost|127\.0\.0\.1)$/.test(u.hostname),async r=>{
   const q=r.request(),u=new URL(q.url());if(q.method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
-  const h=q.headers();seen.push({host:u.hostname,path:u.pathname,key:h['x-api-key']??h.authorization,direct:h['anthropic-dangerous-direct-browser-access'],model:q.method()==='POST'?JSON.parse(q.postData()||'{}').model:null});
+  const h=q.headers();const size=(q.postDataBuffer()??'').length;seen.push({host:u.hostname,path:u.pathname,key:h['x-api-key']??h.authorization,direct:h['anthropic-dangerous-direct-browser-access'],model:q.method()==='POST'?JSON.parse(q.postData()||'{}').model:null,...(size>65536?{size}:{})});
   return r.fulfill(q.method()==='POST'&&PLAYED[u.hostname]?{status:200,headers:{...cors,'content-type':'text/event-stream'},body:PLAYED[u.hostname]()}:{status:404,headers:cors,body:'{}'});
  });
  const has=(text,part)=>assert(text.includes(part),`want ${part} in: ${text}`),last=host=>seen.findLast(s=>s.host===host&&s.model);
@@ -32,6 +32,9 @@ const PLAYED={
   assert.deepEqual(last('api.anthropic.com'),{host:'api.anthropic.com',path:'/v1/messages',key:KEYS.anthropic,direct:'true',model:'claude-opus-5-6'});
   has(await t.run('cosmic agent ask --model luna hi'),'by openai');assert.equal(last('api.openai.com').model,'gpt-6-luna');
   has(await t.run('cosmic agent ask --model x/y hi'),'by openrouter');assert.equal(last('openrouter.ai').key,'Bearer '+KEYS.openrouter);
+  // A request of more than 64 KB goes too: a long conversation is one.
+  await t.p.evaluate(()=>tab.kernel.write('long.txt',new TextEncoder().encode('a long tale '.repeat(9000))));
+  has(await t.run('cosmic agent ask --model x/y - < long.txt'),'by openrouter');assert(last('openrouter.ai').size>108000);
   // No program sees a key, and none has one sent to another host or another path.
   said=await t.run(`cosmic -e 'local Env = require("cosmic.env"); for _, n in ipairs({"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"}) do print(Env.get(n)) end'`);
   for(const key of Object.values(KEYS))assert(!said.includes(key),said);

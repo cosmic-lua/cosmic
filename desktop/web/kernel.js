@@ -156,9 +156,9 @@ export class Kernel {
     return !host.includes('.') || /\.(ts\.net|local|internal|localhost)$/.test(host) || (this.suffix !== '' && host.endsWith('.' + this.suffix));
   }
   /** Which way leads to `host`, a plain one: 'node', the tailnet and what its exit node carries, or 'browser', a public
-   *  site. An `agent` has the browser's way alone, exit node or not; so has openrouter.ai, whose key the page puts in. */
+   *  site. An `agent` has the browser's way alone, exit node or not; so have the companies whose keys the page puts in. */
   async route(host, agent = false) {
-    if (host === 'openrouter.ai') return 'browser';
+    if (Object.values(MODELS).some(model => new URL(model.origin).hostname === host)) return 'browser';
     if (this.own(host)) return 'node';
     const {address, out} = await this.cosmic('lookup', {host});
     return address || (out && !agent) ? 'node' : 'browser';
