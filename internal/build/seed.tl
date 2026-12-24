@@ -67,7 +67,7 @@ local STDLIB <const> = AnalysisSchema.stdlib_file()
 local COPY_BYTES <const> = 768 * 1024 * 1024
 local LEAST <const> = 24
 
---- A module a copy made, its name, file and code; or a file it read, with neither name nor code.
+--- A module a copy made: its name, file and code.
 local MADE <const> = "<s4s4s4"
 
 --- The declaration file `file` of the tree at `root`, a source of globals.
@@ -229,10 +229,10 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     reach(name, {}, names)
     local copies = fanout.copies(#names, sys.cpu_count(), COPY_BYTES, nil, LEAST)
     if copies == 0 then return end
-    local dir, _ = Fs.mkdtemp("cosmic-seed-")
-    if dir == nil then return end
     -- Lowered once here, and not in each copy.
     build:lower({ name })
+    local dir, _ = Fs.mkdtemp("cosmic-seed-")
+    if dir == nil then return end
     local ran = fanout.run(copies, function(copy: integer)
       local before = #looked_for
       local parts: mut {string} = {}
@@ -241,10 +241,9 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
         local made, _ = module(each)
         if made ~= nil then parts[#parts + 1] = string.pack(MADE, each, made.file, made.code) end
       end
-      -- A file only this copy read decided its modules all the same, so this process names it too.
-      for index = before + 1, #looked_for do
-        parts[#parts + 1] = string.pack(MADE, "", assert(looked_for[index]), "")
-      end
+      -- The parse and the lowering read every file. Were a copy to read another, `reads` would not name it: the copy fails,
+      -- and this process compiles its modules.
+      assert(#looked_for == before, "a copy read a file that its process did not")
       assert(Fs.write(dir .. "/" .. tostring(copy), table.concat(parts)))
     end)
     for copy = 1, copies do
@@ -256,12 +255,8 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
       local at = 1
       while at <= #text do
         local each, file, code, after = string.unpack(MADE, text, at)
-        if each == "" then
-          looked_for[#looked_for + 1] = tostring(file)
-        else
-          ready[tostring(each)] = { file = tostring(file), code = tostring(code) }
-          build:retire(tostring(each))
-        end
+        ready[tostring(each)] = { file = tostring(file), code = tostring(code) }
+        build:retire(tostring(each))
         at = assert(math.tointeger(after))
       end
     end
