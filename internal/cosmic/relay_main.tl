@@ -39,7 +39,7 @@ local Log = require("cosmic.log")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("internal.cosmic.relay_server")
-local Resolv = require("internal.cosmic.relay_resolv")
+local ResolverConfig = require("internal.cosmic.resolver_config")
 local Route = require("internal.cosmic.relay_route")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -164,8 +164,7 @@ local function serve(config: Config.Config, exchange: Exchange?): integer
     -- configuration of its own, which its policy does not grant.
     local name_servers: mut {Net.Endpoint} = {}
     for i, entry in ipairs(config.name_servers) do
-      local server = assert(Resolv.nameserver_of(entry))
-      name_servers[i] = { host = server.host, port = server.port, interface = server.interface }
+      name_servers[i] = assert(ResolverConfig.nameserver_of(entry))
     end
     -- A routed target's connection is its starter's to make
     -- ([`internal.cosmic.relay_route`]), over the channel it handed.

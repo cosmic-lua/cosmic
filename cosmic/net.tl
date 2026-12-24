@@ -82,7 +82,8 @@ local Fs = require("cosmic.fs")
 local Ip = require("internal.cosmic.ip")
 local Poll = require("cosmic.poll")
 local errors = require("internal.cosmic.errors")
-local Resolv = require("internal.cosmic.relay_resolv")
+local Resolver = require("internal.cosmic.resolver")
+local ResolverConfig = require("internal.cosmic.resolver_config")
 local Connection = require("internal.cosmic.connection")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
@@ -562,26 +563,13 @@ local record Net
     close: function(Acceptor): (true) | (nil, Failure)
   end
 
-  --- One numeric endpoint, a DNS server of [`ResolveOptions.servers`]: a
-  --- canonical IPv4 or IPv6 `host` (no name, no scope, no leading zeroes),
-  --- a `port`, 1 to 65535, and for a link-local IPv6 server the
-  --- `interface` it is reached on.
-  record Endpoint
-    --- The numeric address, no name.
-    mut host: string
-    --- The port.
-    port: integer
-    --- The interface a link-local IPv6 server (fe80::/10, `fe80::1` on
-    --- `eth0`) is reached on, by name or index; such a server needs one,
-    --- and every other server has none. [`Net.resolve`] takes 1 to 15
-    --- letters, digits, `.`, `-` and `_`.
-    interface?: string
-  end
+  --- One numeric endpoint, such as a DNS server.
+  type Endpoint = ResolverConfig.Endpoint
 
   --- One address a name resolves to, returned by [`Net.resolve`]: its
-  --- numeric form (four decimal octets for IPv4, `inet_ntop`'s for IPv6)
+  --- numeric form (four decimal octets for IPv4, RFC 5952's for IPv6)
   --- and its `family`, "ipv4" or "ipv6".
-  type Resolved = raw_socket.Resolved
+  type Resolved = ResolverConfig.Resolved
 
   record ResolveOptions
     --- How long the lookup waits in all, in nanoseconds, from 0; nil for
@@ -597,9 +585,7 @@ local record Net
     --- timeout, not "no such name" or "no address") while the other's
     --- did not, rather than return the addresses of the one that
     --- answered: for a caller that must see every address a name has.
-    --- A and AAAA are then asked apart, and the name as written, under
-    --- no `search` domain of resolv.conf, as each family would walk them
-    --- on its own and could answer under another. The failure's message
+    --- The failure's message
     --- names the family: "the IPv6 lookup: name server failed". A name the hosts file holds is answered
     --- by the file for both families.
     complete?: boolean
@@ -928,41 +914,36 @@ local function datagram_trouble(address: Net.Address): string
   return "a udp address, from Net.udp, whose host is a string and port an integer from 0 to 65535"
 end
 
--- The server list c-ares takes for `listed`, false for nil, the system's;
--- or nil and a Failure where the resolver refuses a host. Raises at `level`
--- (counted from the caller) for a list no lookup takes.
-local function server_list(listed: {Net.Endpoint}?, level: integer): (string | false) | (nil, Failure)
+-- The servers `listed`, false for nil, the system's; or nil and a Failure
+-- where a host is no address. Raises at `level` (counted from the caller)
+-- for a list no lookup takes.
+local function server_list(listed: {Net.Endpoint}?, level: integer): ({Net.Endpoint} | false) | (nil, Failure)
   if listed == nil then return false end
   if #listed == 0 then
     error("net: servers must be a list of endpoints", level + 1)
   end
-  local parts: mut {string} = {}
-  for _, endpoint in ipairs(listed) do
-    local host, port = endpoint.host, endpoint.port
+  local servers: mut {Net.Endpoint} = {}
+  for i, endpoint in ipairs(listed) do
+    local host, port, interface = endpoint.host, endpoint.port, endpoint.interface
     if port < 1 or port > 65535 then
       error("net: a server must be an endpoint with a port from 1 to 65535", level + 1)
     end
-    -- Only a host that holds none of the list's own punctuation may
-    -- reach it, so one server cannot name another; the resolver
-    -- refuses what is not an address.
-    if host:find("[^%x:.]") then return nil, Failure.system(raw.EINVAL) end
-    local interface = endpoint.interface
-    local link_local = Resolv.link_local(host)
+    local link_local = ResolverConfig.link_local(host)
     if interface ~= nil and not link_local then
       error("net: only a link-local (fe80::/10) server is reached on an interface", level + 1)
     end
-    if link_local and (interface == nil or not Resolv.interface_name(interface)) then
+    if link_local and (interface == nil or not ResolverConfig.interface_name(interface)) then
       error("net: a link-local server needs its interface: 1 to 15 letters, digits, '.', '-' and '_'", level + 1)
     end
-    parts[#parts + 1] = Resolv.server_entry({ host = host, port = port, interface = interface })
+    if Ip.address(host) == nil then return nil, Failure.system(raw.EINVAL) end
+    servers[i] = { host = host, port = port, interface = interface }
   end
-  return table.concat(parts, ",")
+  return servers
 end
 
---- Resolves `name` with c-ares and returns every address it has, IPv4
---- and IPv6, as the system's configuration (resolv.conf and hosts; on
---- macOS also the system's DNS configuration), or `servers` and the
---- hosts file, makes it: none is dropped
+--- Resolves `name` and returns every address it has, IPv4
+--- and IPv6, as the system's configuration (resolv.conf and hosts),
+--- or `servers` and the hosts file, makes it: none is dropped
 --- or filtered, so a caller that refuses some address can refuse the
 --- name. The result is every address received: where one family's
 --- query fails and the other's succeeds, the result holds the one that
@@ -973,11 +954,14 @@ end
 --- takes one, resolves to itself without a query. `HOSTALIASES` is
 --- ignored. A name with fewer dots than resolv.conf's ndots may be tried
 --- under its `search` domains first, so a single-label name may resolve
---- under one. `servers` and `hosts_file` are for tests and trusted
+--- under one; `LOCALDOMAIN` names others, and with neither there is none,
+--- as the host's own name gives none. Each server is asked twice, whatever
+--- resolv.conf's `attempts` says. On macOS that file has the servers of the
+--- default resolver: one that a VPN or a file of /etc/resolver gives for
+--- one domain alone (`scutil --dns` lists them) is not asked. `servers` and `hosts_file` are for tests and trusted
 --- callers, never for values a sandboxed program chose. A lookup given
 --- `servers` reads none of the system's resolver configuration -- no
---- resolv.conf or nsswitch.conf, no `LOCALDOMAIN` or `RES_OPTIONS`, on
---- macOS no system DNS configuration -- so it asks the name as written,
+--- resolv.conf or nsswitch.conf, no `LOCALDOMAIN` or `RES_OPTIONS` -- so it asks the name as written,
 --- under no `search` domain; the hosts file is still read.
 ---
 ---     local found = assert(Net.resolve("localhost", { timeout_ns = Clock.seconds(5) }))
@@ -997,7 +981,7 @@ end
 --- link-local server without an interface, and an `interface` that is
 --- no interface name or is on any other server raise. A link-local server whose interface the host does not have,
 --- or cannot name (a process held to a promises filter cannot ask), is
---- left out, as c-ares does: with no other server the lookup fails.
+--- left out: with no other server the lookup fails.
 --- The [`Failure`]'s kind is "timeout" for [`Poll.TIMEOUT`], "cancelled"
 --- for "interrupted" and "cancelled", "system" with the errno for the
 --- system's words and "Invalid argument", and else "other".
@@ -1006,7 +990,7 @@ function Net.resolve(name: string, opts?: Net.ResolveOptions): ({Net.Resolved}) 
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 2)
   local servers, refused = server_list(opts.servers, 2)
   if servers == nil then return nil, refused end
-  return Resolv.lookup(name, { timeout_ns = opts.timeout_ns, servers = if servers ~= false then servers else nil end, hosts = opts.hosts_file,
+  return Resolver.addresses(name, { timeout_ns = opts.timeout_ns, servers = if servers ~= false then servers else nil end, hosts = opts.hosts_file,
     complete = opts.complete })
 end
 
@@ -1020,7 +1004,8 @@ end
 --- is the one that holds it, so where `name` is an alias it is the name
 --- the alias leads to. The records are in the order of the answer: an SRV
 --- or MX caller orders them by priority and weight, or preference,
---- itself. The hosts file answers no lookup of records.
+--- itself. The hosts file answers no lookup of records, and what
+--- nsswitch.conf says of hosts does not matter to one.
 ---
 ---     local found = assert(Net.lookup("_imaps._tcp.example.com", Dns.SRV))
 ---     for _, record in ipairs(found) do
@@ -1043,10 +1028,8 @@ function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 2)
   local servers, refused = server_list(opts.servers, 2)
   if servers == nil then return nil, refused end
-  local answer, why = Resolv.records(name, record_type, { timeout_ns = opts.timeout_ns, servers = if servers ~= false then servers else nil end })
-  if answer == nil then return nil, why end
-  local message = dns.decode(answer)
-  if message == nil then return nil, Failure.new("name server failed") end
+  local message, why = Resolver.records(name, record_type, { timeout_ns = opts.timeout_ns, servers = if servers ~= false then servers else nil end })
+  if message == nil then return nil, why end
   local found: mut {Dns.Record} = {}
   for _, record in ipairs(message.answers) do
     if record.class == dns.IN and (record.type == record_type or record_type == dns.ANY) then
@@ -1059,22 +1042,15 @@ end
 
 --- The system's DNS servers, each at port 53, as [`ResolveOptions.servers`]
 --- takes them: as the system's resolver
---- configuration gives them (resolv.conf on Linux, the system's DNS
---- configuration on macOS). Where none is configured the resolver's
+--- configuration gives them (resolv.conf). Where none is configured the resolver's
 --- default, 127.0.0.1, stands. A link-local server written with its
 --- interface (`fe80::1%eth0`) comes with its [`cosmic.net.Endpoint.interface`]; one with none
---- is left out, as c-ares asks such a server on an interface alone.
+--- is left out, as such a server is reached on an interface alone.
 ---
 ---     local servers = assert(Net.nameservers())
 ---     local found = assert(Net.resolve("localhost", { servers = servers }))
 function Net.nameservers(): ({Net.Endpoint}) | (nil, Failure)
-  local listed, why = Resolv.nameservers()
-  if listed == nil then return nil, why end
-  local out: mut {Net.Endpoint} = {}
-  for i, server in ipairs(listed) do
-    out[i] = { host = server.host, port = server.port, interface = server.interface }
-  end
-  return out
+  return Resolver.nameservers()
 end
 
 --- The seconds of keepalive `ns` asks for, rounded up; nil for nil.
@@ -1474,7 +1450,7 @@ local class Untried
   --- How many were taken.
   mut taken: integer
   --- The lookup that may find more, nil once it has ended.
-  mut asking?: Resolv.Asking
+  mut asking?: Resolver.Lookup
   --- When the IPv4 addresses go without the IPv6 ones, which are still
   --- asked for: 0 for no wait.
   mut four_at: integer
@@ -1567,15 +1543,6 @@ local record Raced
   --- refused it or the lookup failed; with a kind of neither "timeout"
   --- nor "cancelled" alone.
   errno?: integer
-end
-
---- [`Poll.wait_any`] of `fds`, or, where there is none, a wait for
---- `asking`, which has nothing to wait on between two of its tries.
-local function events_of(fds: {integer}, masks: {integer}, wait: integer?, asking: Resolv.Asking?): ({integer}) | (nil, Failure)
-  if #fds > 0 then return Poll.wait_any(fds, masks, wait) end
-  local paused, why = assert(asking):pause(assert(wait))
-  if not paused then return nil, why end
-  return {}
 end
 
 --- `why`, a lookup's failure, as a dial says it: with no errno, which
@@ -1710,7 +1677,7 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
           fds[#fds + 1], masks[#masks + 1] = fd, Array.at(ongoing.events, i)
         end
       end
-      local had, why = events_of(fds, masks, wait, ongoing)
+      local had, why = Poll.wait_any(fds, masks, wait)
       if had == nil then
         -- A wait that ran out with time left was the attempt delay's;
         -- the loop starts the next attempt or finds the deadline passed.
@@ -1818,7 +1785,7 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   end
   return {
     four = {}, six = {}, six_next = true, taken = 0, four_at = 0, barred = nil,
-    asking = Resolv.ask(host, { timeout_ns = lookup_ns, servers = if servers ~= false then servers else nil end, hosts = asked.hosts_file }),
+    asking = Resolver.start(host, { timeout_ns = lookup_ns, servers = if servers ~= false then servers else nil end, hosts = asked.hosts_file }),
   }
 end
 

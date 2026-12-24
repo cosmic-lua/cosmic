@@ -1,0 +1,8 @@
+file: src/lvm.c
+note: A place where `execute` may return to be called again (patch/lua/87-wasm-renew-declared.txt): the end of a turn of a numeric `for`.
+--- find
+        updatetrap(ci);  /* allows a signal to break the loop */
+--- replace
+        updatetrap(ci);  /* allows a signal to break the loop */
+        vmrenew(savepc(ci));
+--- end

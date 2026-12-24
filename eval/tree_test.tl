@@ -149,7 +149,7 @@ local function fake(cost: number, passes: function(dir: string, fixed: boolean):
   local function answer(code: integer, stdout: string): Agent.Output
     return { code = code, stdout = stdout, stderr = "", seconds = 3 }
   end
-  local world: Tree.World = { env = { HOME = "/root", PATH = "/bin", ANTHROPIC_API_KEY = "k" }, claude = function(): (string, Solve.Program) | (nil, string)
+  local world: Tree.World = { env = { HOME = "/root", PATH = "/bin", ANTHROPIC_API_KEY = "k" }, installed = function(_: string): (string, Solve.Program) | (nil, string)
     return nil, "no claude here"
   end, say = function(line: string)
     said[#said + 1] = line
@@ -276,7 +276,7 @@ local function test_an_arm_of_claude_code_works_in_its_sandbox_and_is_graded_ali
   local held: mut {Sandbox.Policy} = {}
   local transcript = '{"type":"assistant","message":{"id":"m","model":"claude-haiku-5-5","content":[],"usage":{"input_tokens":7}}}\n' ..
     '{"type":"result","total_cost_usd":0.25,"modelUsage":{"claude-haiku-5-5":{"outputTokens":9}}}\n'
-  local world: Tree.World = { ...f.world, claude = function(): (string, Solve.Program) | (nil, string)
+  local world: Tree.World = { ...f.world, installed = function(_: string): (string, Solve.Program) | (nil, string)
     return "/opt/claude", { reads = { "/opt/claude" }, path = {} }
   end, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer, policy?: Sandbox.Policy): Agent.Output
     if argv[1] ~= "/opt/claude" then return f.world.run(argv, cwd, env, seconds) end
@@ -292,13 +292,41 @@ local function test_an_arm_of_claude_code_works_in_its_sandbox_and_is_graded_ali
   assert(report:find("claude=claude-haiku-5-5 (Claude Code)", 1, true) ~= nil and report:find("claude: 0 of 1 passed; $0.2500", 1, true) ~= nil, report)
 end
 
+local function test_an_arm_of_pi_is_held_and_graded_alike(dir: string)
+  lay(dir, { "x" }, { "tree-cert-mode" })
+  local f = fake(0.1, function(_: string, put_back: boolean): boolean return put_back end)
+  local held: mut {string} = {}
+  assert(Fs.mkdirs(dir .. "/pi"))
+  local world: Tree.World = { ...f.world, installed = function(runner: string): (string, Solve.Program) | (nil, string)
+    assert(runner == "pi")
+    return dir .. "/pi/pi", { reads = { dir .. "/pi" }, path = {} }
+  end, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer, policy?: Sandbox.Policy): Agent.Output
+    if argv[1] ~= dir .. "/pi/pi" then return f.world.run(argv, cwd, env, seconds) end
+    for _, grant in ipairs(Sandbox.paths((assert(policy, "it has no sandbox")))) do
+      held[#held + 1] = grant.path .. "=" .. grant.letters
+    end
+    assert(assert(Fs.status(env["HOME"]! .. "/.pi/agent/extensions/budget.js")).exists)
+    assert(Fs.mkdirs(env["HOME"]! .. "/.pi/sessions"))
+    assert(Fs.write(env["HOME"]! .. "/.pi/sessions/1.jsonl", '{"type":"message","message":{"role":"assistant","content":[],"usage":{"totalTokens":9,"output":9,' ..
+        '"cost":{"total":0.25}}}}\n'))
+    return { code = 0, stdout = "done", stderr = "", seconds = 5 }
+  end }
+  assert(Tree.main({ "--arm", "cosmic=x", "--arm", "p=x", "--runner", "p=pi", "--model", "claude-haiku-5-5", "--out", dir,
+    "--tasks", "tree-cert-mode", "--reps", "1", "--round-usd", "9" }, world) == 0, table.concat(f.said, "\n"))
+  assert((" " .. table.concat(held, " ") .. " "):find(" " .. dir .. "/pi=rx ", 1, true) ~= nil, table.concat(held, " "))
+  local report = assert(Fs.read(dir .. "/report.md"))
+  assert(report:find("p=claude-haiku-5-5 (Pi)", 1, true) ~= nil and report:find("p: 0 of 1 passed; $0.2500", 1, true) ~= nil, report)
+  local none, why = Tree.parse({ "--arm", "p=x", "--runner", "pi", "--provider", "openrouter", "--out", dir, "--round-usd", "9" })
+  assert(none == nil and why:find("Claude API alone", 1, true) ~= nil)
+end
+
 local function test_a_claude_run_past_its_deadline_fails_and_is_paid_for(dir: string)
   lay(dir, { "x" }, { "tree-cert-mode" })
   local f = fake(0.1, function(_: string, put_back: boolean): boolean return put_back end)
   local cut = '{"type":"assistant","message":{"id":"m","model":"m","usage":{"input_tokens":7,"output_tokens":1},"content":[' ..
     '{"type":"tool_use","id":"t","name":"Bash","input":{"command":"bin/cosmic-bootstrap docs x"}}]}}\n' ..
     '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"the fix"}]}}\n'
-  local world: Tree.World = { ...f.world, claude = function(): (string, Solve.Program) | (nil, string)
+  local world: Tree.World = { ...f.world, installed = function(_: string): (string, Solve.Program) | (nil, string)
     return "/opt/claude", { reads = {}, path = {} }
   end, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer, _policy?: Sandbox.Policy): Agent.Output
     if argv[1] ~= "/opt/claude" then return f.world.run(argv, cwd, env, seconds) end

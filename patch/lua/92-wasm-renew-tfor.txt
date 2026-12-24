@@ -1,0 +1,10 @@
+file: src/lvm.c
+note: A place where `execute` may return to be called again (patch/lua/87-wasm-renew-declared.txt): the end of a turn of a generic `for`.
+--- find
+        if (!ttisnil(s2v(ra + 3)))  /* continue loop? */
+          pc -= GETARG_Bx(i);  /* jump back */
+--- replace
+        if (!ttisnil(s2v(ra + 3)))  /* continue loop? */
+          pc -= GETARG_Bx(i);  /* jump back */
+        vmrenew(savepc(ci));
+--- end
