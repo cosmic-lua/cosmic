@@ -2,15 +2,6 @@
 --- [`cosmic.html.markdown`].
 --- @computes
 
---- The words of `text` as a set.
-local function set(text: string): {string: boolean}
-  local out: mut {string: boolean} = {}
-  for word in text:gmatch("%S+") do
-    out[word] = true
-  end
-  return out
-end
-
 local record Shown
   --- The elements that show nothing of what they hold.
   HIDDEN: {string: boolean}
@@ -20,12 +11,21 @@ local record Shown
   KEEPS_SPACES: {string: boolean}
 end
 
-Shown.HIDDEN = set(
+--- The words of `text` as a set.
+function Shown.set(text: string): {string: boolean}
+  local out: mut {string: boolean} = {}
+  for word in text:gmatch("%S+") do
+    out[word] = true
+  end
+  return out
+end
+
+Shown.HIDDEN = Shown.set(
   "head title script style template iframe noembed noframes datalist video audio desc annotation annotation-xml")
-Shown.BLOCKS = set(
+Shown.BLOCKS = Shown.set(
   "address article aside blockquote caption center dd details dialog dir div dl dt fieldset figcaption figure footer " ..
     "form h1 h2 h3 h4 h5 h6 header hgroup hr legend li listing main menu nav ol optgroup option plaintext pre search " ..
     "section summary table tbody tfoot thead tr ul xmp")
-Shown.KEEPS_SPACES = set("listing plaintext pre textarea xmp")
+Shown.KEEPS_SPACES = Shown.set("listing plaintext pre textarea xmp")
 
 return Shown

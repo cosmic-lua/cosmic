@@ -11,19 +11,23 @@
 --- It is for a program or a model that reads pages. The whole page is written, menus and all: for its main part alone,
 --- hand it `HtmlTree.elements(page, "main")[1]` where there is one.
 ---
---- What the page shows is what [`HtmlTree.text`] gives, and the words are as safe: one that looks like Markdown is
---- escaped, so a page cannot write a heading, a link or raw HTML that it does not have. A link is written only to
---- `http`, `https`, `mailto` or a relative URL; any other is its words alone, as is one to a place in the page (`#notes`).
---- The words themselves are still a stranger's.
+--- What the page shows is what [`HtmlTree.text`] gives, and the `alt` words of its images. Words that look like Markdown
+--- are escaped, so a page cannot write a heading, a link or raw HTML that it does not have. (A reader that makes links of
+--- bare URLs and addresses, as GitHub's does, still makes them.) A link is written only to `http`, `https`, `mailto` or a
+--- relative URL; any other is its words alone, as is one to a place in the page (`#notes`). The words themselves are
+--- still a stranger's.
 ---
 --- What Markdown cannot say is left simpler:
 ---
 --- - A heading or a cell is one line, so the blocks in it run together with a space between.
---- - A table with a table, a list, a heading, a `<pre>`, a quote or a second paragraph in a cell is there for layout: its
----   rows are written one under another. So is one with a single column, or a single row and no header. A table whose
+--- - A table with a table, a list, a heading, a `<pre>`, a quote or a second paragraph in a cell or its caption is there
+---   for layout: its rows are written one under another. So is one with a single column, or a single row and no header. A table whose
 ---   first row is no header gets an empty one. A cell over several columns or rows is written once.
 --- - Quotes and lists nest at most 10 deep, and what is deeper stands at that depth.
---- - A link around several blocks goes on the first. Emphasis is left out where Markdown could not read it back.
+--- - A link around several blocks goes on the first, and one in a `<pre>` is left out. So is emphasis where Markdown
+---   could not read it back.
+---
+--- Each line of a list or a quote repeats what opens it, so a page made for it can be some 50 times as long in Markdown.
 ---
 --- The dialect is CommonMark with the tables and `~~` of GFM, which [`cosmic.markdown`] reads too.
 --- @public
@@ -36,7 +40,7 @@ local Url = require("cosmic.url")
 local record HtmlMarkdown
   record Options
     --- The page's own URL, so that relative links and images are written whole. Without it they stay as the page has
-    --- them. A `<base>` of the page counts either way.
+    --- them. A `<base>` counts too where it is in what is written: the one in a page's head is not in its `<main>`.
     base?: string
   end
 end
@@ -96,7 +100,8 @@ local function escaped(text: string, cell: boolean): string
       -- Between two letters it opens and closes nothing.
       bare = text:find("^%w_%w", at - 1) ~= nil
     elseif c == "<" then
-      bare = text:find("^[^%a/!?]", at + 1) ~= nil
+      -- Ahead of anything but a space it may begin a tag, or an address: `<1@example.com>`.
+      bare = text:find("^ ", at + 1) ~= nil
     elseif c == "&" then
       bare = text:find("^[#%w]*[^#%w;]", at + 1) ~= nil
     elseif c == "!" then
@@ -142,19 +147,23 @@ local function code_span(text: string, cell: boolean, in_link: boolean): string?
 end
 
 --- What a character is where emphasis opens or closes by it. Readers do not agree on which characters outside ASCII are
---- punctuation: "other" is one that may be.
+--- punctuation or symbols: "other" is one that may be.
 local enum Class "space" "mark" "letter" "other" end
+
+--- How the letters begin that often have emphasis in the middle of a word, or have no spaces between words: those of
+--- Latin, Greek, Cyrillic, kana, Han and Hangul. None is punctuation or a symbol to any reader.
+local LETTERS <const>: {string} = { "^%w", "^[\xC4-\xCA\xD0\xD1\xD3\xE5-\xE9\xEB\xEC]", "^\xC3[^\x97\xB7]", "^\xCE[\x88-\xBF]",
+  "^\xCF[^\xB6]", "^\xE3\x81", "^\xE3\x82[^\x9B\x9C\xA0]", "^\xE3\x83[^\xBB]", "^\xE4[^\xB7]", "^\xEA[\xB0-\xBF]",
+  "^\xED[\x80-\x9D]" }
 
 --- The class of the character that is `bytes`.
 local function class_of(bytes: string): Class
   local first = bytes:byte()
   if first == nil or first == 32 or first == 10 then return "space" end
-  if first < 128 then return if bytes:find("^%w") ~= nil then "letter" else "mark" end end
-  -- Letters of Latin, Greek, Cyrillic, Hebrew, Arabic, India, kana, Han and Hangul.
-  if (first >= 0xC3 and first <= 0xE1) or (first >= 0xE3 and first <= 0xED and bytes:sub(1, 2) ~= "\xE3\x80") then
-    return "letter"
+  for _, letter in ipairs(LETTERS) do
+    if bytes:find(letter) ~= nil then return "letter" end
   end
-  return "other"
+  return if first < 128 then "mark" else "other" end
 end
 
 local function first_class(text: string): Class
@@ -178,7 +187,7 @@ local class Line
   open: mut {Mark}
   --- The class of the character written last.
   mut behind: Class
-  --- Whether a code span was written last: another would run into it.
+  --- Whether a code span was written last: another would run into it, and marks between may yet be taken back.
   mut code: boolean
 
   function put(self, text: string)
@@ -229,6 +238,7 @@ local class Line
     -- Inside `**`, a `*` in the middle of a word may be read as the end of it.
     if (has["**"] ~= nil or has["*"] ~= nil) and self.behind ~= "space" then return end
     local mixed = wanted[1] == "~~" and #wanted > 1
+    if mixed and #self.open > 0 and ahead ~= "letter" then return end
     if self.behind ~= "space" and self.behind ~= "mark" and (mixed or ahead ~= "letter") then
       return
     end
@@ -250,9 +260,7 @@ local class Line
     end
     -- Marks that close and marks that open, with nothing between, would be read as one.
     if gap ~= "" or not closed then
-      local before = #self.out
       self:start(style, ahead)
-      if #self.out > before then self.code = false end
     else
       self.code = false
     end
@@ -320,7 +328,20 @@ end
 -- URLs -------------------------------------------------------------------------------------------------------------------
 
 --- The schemes a link may have.
-local SCHEMES <const>: {string: boolean} = { http = true, https = true, mailto = true }
+local SCHEMES <const> = ShownElements.set("http https mailto")
+
+--- The spaces outside ASCII. Readers do not agree on which are spaces.
+local SPACES <const>: {string} = { "\xC2[\x85\xA0]", "\xE1\x9A\x80", "\xE2\x80[\x80-\x8A\xA8\xA9\xAF]", "\xE2\x81\x9F",
+  "\xE3\x80\x80" }
+--- A byte order mark, which shows nothing. A reader may drop one at the start, with what it kept from being markup.
+local ORDER_MARK <const> = "\u{FEFF}"
+
+--- `text` with each byte as `%` and its number.
+local function percent(text: string): string
+  return (text:gsub(".", function(c: string): string
+    return ("%%%02X"):format(c:byte()!)
+  end))
+end
 
 --- `url`, of the page at `base`, as it is written between a link's parentheses; nil where it is not one to follow.
 local function target(url: string?, base: string?): string?
@@ -331,12 +352,16 @@ local function target(url: string?, base: string?): string?
   while stop > 0 and whole:byte(stop)! <= 32 do stop = stop - 1 end
   whole = whole:sub(1, stop)
   if whole == "" or whole:sub(1, 1) == "#" then return nil end
+  if base ~= nil and whole:find("^%a[%w+.-]*:") == nil then whole = Url.resolve(base, whole) end
   local scheme = whole:match("^(%a[%w+.-]*):")
   if scheme ~= nil and SCHEMES[scheme:lower()] ~= true then return nil end
-  if base ~= nil and scheme == nil then whole = Url.resolve(base, whole) end
-  whole = whole:gsub('[%z\1-\32\127"<>\\^`{|}]', function(c: string): string
-    return ("%%%02X"):format(c:byte()!)
-  end)
+  whole = whole:gsub('[%z\1-\32\127"<>\\^`{|}]', percent)
+  if whole:find("[\x80-\xFF]") ~= nil then
+    whole = whole:gsub(ORDER_MARK, percent)
+    for _, space in ipairs(SPACES) do
+      whole = whole:gsub(space, percent)
+    end
+  end
   -- Parentheses in pairs may stay.
   local depth, paired = 0, true
   for paren in whole:gmatch("[()]") do
@@ -430,15 +455,20 @@ local class Page
     self.last = sort
     local first: mut {string} = {}
     local rest: mut {string} = {}
+    local outer = self.root
     for _, container in ipairs(self.containers) do
       first[#first + 1] = if container.fresh then container.first else container.rest end
       rest[#rest + 1] = container.rest
       local list = container.list
       if list ~= nil then
-        if container.fresh then list.count = list.count + 1 end
+        if container.fresh then
+          list.count = list.count + 1
+          outer.listed = list
+        end
         list.last = self.blocks
       end
       container.fresh = false
+      outer = container
     end
     local ahead, after = table.concat(first), table.concat(rest)
     local bare = after:gsub(" +$", "")
@@ -459,7 +489,6 @@ local class Page
       else
         list.mark = if taken == "-" then "*" else "-" end
       end
-      self:inside().listed = list
     end
     local marker = if list.ordered then ("%d%s "):format(list.number, list.mark) else list.mark .. " " end
     list.number = if list.number < 999999999 then list.number + 1 else 0 end
@@ -472,10 +501,9 @@ end
 
 -- Tables -----------------------------------------------------------------------------------------------------------------
 
---- What makes a table one for layout, where a cell holds it.
-local LAYOUT <const>: {string: boolean} = { table = true, ul = true, ol = true, menu = true, dir = true, dl = true,
-  pre = true, listing = true, plaintext = true, xmp = true, blockquote = true, hr = true,
-  h1 = true, h2 = true, h3 = true, h4 = true, h5 = true, h6 = true }
+--- What makes a table one for layout, where a cell or its caption holds it.
+local LAYOUT <const> = ShownElements.set(
+  "table ul ol menu dir dl pre listing plaintext xmp blockquote hr h1 h2 h3 h4 h5 h6")
 
 --- Whether `node` shows nothing.
 local function is_hidden(node: Element): boolean
@@ -500,7 +528,7 @@ local function shown_in(node: Element): {Element}
   return out
 end
 
---- Whether `cell` holds no more than a line of a table can.
+--- Whether `cell`, a cell or a caption, holds no more than a line of a table can.
 local function is_plain(cell: Element): boolean
   local paragraphs = 0
   local rest: mut {Element} = { cell }
@@ -534,6 +562,7 @@ local function grid_of(element: Element, limits: Limits): Grid?
   local in_head = false
   for _, part in ipairs(shown_in(element)) do
     if part.name == "caption" then
+      if not is_plain(part) then return nil end
       caption[#caption + 1] = part
     elseif part.name == "thead" or part.name == "tbody" or part.name == "tfoot" then
       if part.name == "thead" and #lines == 0 then in_head = true end
@@ -545,7 +574,17 @@ local function grid_of(element: Element, limits: Limits): Grid?
   local rows: mut {{Element | false}} = {}
   local width = 0
   local header = in_head
-  local spent = 0
+  -- Takes `n` empty cells of those the page may have. A table that turns out to be for layout has used them all the same,
+  -- since they are its work too.
+  local short = false
+  local function spend(n: integer): boolean
+    if n > limits.padding then
+      short = true
+      return false
+    end
+    limits.padding = limits.padding - n
+    return true
+  end
   -- For each column, how many more rows a cell above reaches down.
   local reach: mut {integer: integer} = {}
   for _, line in ipairs(lines) do
@@ -556,11 +595,10 @@ local function grid_of(element: Element, limits: Limits): Grid?
       -- Fills the next place where it has no cell of its own: a cell above reaches it, or `always`.
       local function skip(always: boolean): boolean
         local down = reach[#row + 1] or 0
-        if down <= 0 and not always then return false end
+        if (down <= 0 and not always) or not spend(1) then return false end
         reach[#row + 1] = math.max(0, down - 1)
         row[#row + 1] = false
-        spent = spent + 1
-        return spent <= limits.padding
+        return true
       end
       for _, cell in ipairs(cells) do
         if not is_plain(cell) then return nil end
@@ -569,16 +607,16 @@ local function grid_of(element: Element, limits: Limits): Grid?
         local down = span(cell.attributes["rowspan"]) - 1
         reach[#row + 1] = down
         row[#row + 1] = cell
-        for _ = 2, span(cell.attributes["colspan"]) do
+        local across = span(cell.attributes["colspan"]) - 1
+        if not spend(across) then break end
+        for _ = 1, across do
           reach[#row + 1] = down
           row[#row + 1] = false
-          spent = spent + 1
         end
-        if spent > limits.padding then return nil end
       end
       while skip(false) do end
       while #row < width and skip(true) do end
-      if spent > limits.padding then return nil end
+      if short then return nil end
       if #rows == 0 and heads then header = true end
       rows[#rows + 1] = row
       width = math.max(width, #row)
@@ -586,28 +624,34 @@ local function grid_of(element: Element, limits: Limits): Grid?
   end
   if width < 2 or #rows == 0 or (#rows == 1 and not header) then return nil end
   for _, row in ipairs(rows) do
-    spent = spent + width - #row
+    spend(width - #row)
   end
-  if not header then spent = spent + width end
-  if spent > limits.padding then return nil end
-  limits.padding = limits.padding - spent
+  if not header then spend(width) end
+  if short then return nil end
   return { caption = caption, rows = rows, width = width, header = header }
 end
 
 -- The page ---------------------------------------------------------------------------------------------------------------
 
 local HEADINGS <const>: {string: integer} = { h1 = 1, h2 = 2, h3 = 3, h4 = 4, h5 = 5, h6 = 6 }
-local STRONG <const>: {string: boolean} = { b = true, strong = true }
-local EM <const>: {string: boolean} = { i = true, em = true }
-local STRIKE <const>: {string: boolean} = { s = true, strike = true, del = true }
-local CODE <const>: {string: boolean} = { code = true, kbd = true, samp = true, tt = true }
+local STRONG <const> = ShownElements.set("b strong")
+local EM <const> = ShownElements.set("i em")
+local STRIKE <const> = ShownElements.set("s strike del")
+local CODE <const> = ShownElements.set("code kbd samp tt")
 
---- The spaces outside ASCII. Readers do not agree on which are spaces, so they are written as plain ones.
-local SPACES <const>: {string} = { "\xC2\xA0", "\xE1\x9A\x80", "\xE2\x80[\x80-\x8A\xAF]", "\xE2\x81\x9F", "\xE3\x80\x80" }
+local PLAIN <const>: Style = { strong = false, em = false, strike = false, code = false }
 
---- The words of `text` run together, and whether a space is at each end; "" where it has no words.
+--- `style` in an element of `name`, and of `link` where it is one.
+local function styled(style: Style, name: string, link?: Link): Style
+  return { strong = style.strong or STRONG[name] == true, em = style.em or EM[name] == true,
+    strike = style.strike or STRIKE[name] == true, code = style.code or CODE[name] == true, link = link or style.link }
+end
+
+--- The words of `text` run together, and whether a space is at each end; "" where it has no words. A space outside ASCII
+--- is a plain one here.
 local function words_of(text: string): string, boolean, boolean
-  if text:find("[\xC2\xE1-\xE3]") ~= nil then
+  if text:find("[\xC2\xE1-\xE3\xEF]") ~= nil then
+    text = text:gsub(ORDER_MARK, "")
     for _, space in ipairs(SPACES) do
       text = text:gsub(space, " ")
     end
@@ -666,6 +710,7 @@ local function fenced(element: Element): {string}?
       if #parts == 0 then lang = lang or language(child.attributes["class"]) end
       local block = child.name == "p" or ShownElements.BLOCKS[child.name] == true
       if block then edge() end
+      if (child.name == "td" or child.name == "th") and not broken then parts[#parts + 1] = "\t" end
       open[#open + 1] = { children = child.children, block = block, at = 0 }
     end
   end
@@ -792,8 +837,7 @@ local class Reader
 
   --- Reads `nodes`.
   function read(self, nodes: {Node})
-    local plain: Style = { strong = false, em = false, strike = false, code = false }
-    self:read_from({ children = nodes, name = "", at = 0, style = plain, contained = false, heading = 0 })
+    self:read_from({ children = nodes, name = "", at = 0, style = PLAIN, contained = false, heading = 0 })
   end
 
   --- Reads what `first` holds, and ends it.
@@ -854,29 +898,21 @@ local class Reader
         self:add(words, style)
       else
         self.runs[#self.runs + 1] = { gap = if #self.runs == 0 then "" else self.gap end, parts = { words },
-          image = source, style = { strong = style.strong, em = style.em, strike = style.strike, code = false,
-            link = style.link } }
+          image = source, style = style }
         self.gap = ""
       end
       return nil
-    elseif STRONG[name] == true then
-      style = { strong = true, em = style.em, strike = style.strike, code = style.code, link = style.link }
-    elseif EM[name] == true then
-      style = { strong = style.strong, em = true, strike = style.strike, code = style.code, link = style.link }
-    elseif STRIKE[name] == true then
-      style = { strong = style.strong, em = style.em, strike = true, code = style.code, link = style.link }
-    elseif CODE[name] == true then
-      style = { strong = style.strong, em = style.em, strike = style.strike, code = true, link = style.link }
+    elseif STRONG[name] == true or EM[name] == true or STRIKE[name] == true or CODE[name] == true then
+      style = styled(style, name)
     elseif name == "a" then
       local url = target(element.attributes["href"], self.base)
       if url ~= nil then
-        style = { strong = style.strong, em = style.em, strike = style.strike, code = style.code,
-          link = { url = url, written = false } }
+        style = styled(style, name, { url = url, written = false })
       end
     elseif name == "td" or name == "th" then
       if self.gap == "" then self.gap = " " end
     elseif name == "p" or ShownElements.BLOCKS[name] == true then
-      self:edge(outer.heading)
+      self:edge(0)
       if self.flat == 0 then
         if ShownElements.KEEPS_SPACES[name] == true then
           local lines = fenced(element)
@@ -933,9 +969,14 @@ end
 --- `node` itself is never left out, as with [`HtmlTree.text`].
 function HtmlMarkdown.write(node: HtmlTree.Element | HtmlTree.Document, opts?: HtmlMarkdown.Options): string
   local base = if opts ~= nil then opts.base else nil end
-  local own = HtmlTree.elements(node, "base")[1]
-  local href = if own ~= nil then target(own.attributes["href"], base) else nil end
-  if href ~= nil and (base ~= nil or href:find("^%a[%w+.-]*:") ~= nil) then base = href end
+  for _, own in ipairs(HtmlTree.elements(node, "base")) do
+    -- The first with a URL is the one that counts.
+    if own.attributes["href"] ~= nil then
+      local href = target(own.attributes["href"], base)
+      if href ~= nil and (base ~= nil or href:find("^%a[%w+.-]*:") ~= nil) then base = href end
+      break
+    end
+  end
   local page: Page = { lines = {}, containers = {}, root = { first = "", rest = "", fresh = false }, blocks = 0,
     last = "other" }
   local reader: Reader = { page = page, limits = { urls = MAX_URLS, padding = MAX_PADDING }, base = base, runs = {},
@@ -943,8 +984,7 @@ function HtmlMarkdown.write(node: HtmlTree.Element | HtmlTree.Document, opts?: H
   if node.kind == "document" then
     reader:read(node.children)
   else
-    local outer: Open = { children = {}, name = "", at = 0, contained = false, heading = 0,
-      style = { strong = false, em = false, strike = false, code = false } }
+    local outer: Open = { children = {}, name = "", at = 0, contained = false, heading = 0, style = PLAIN }
     local opened = reader:enter(node, outer)
     if opened ~= nil then reader:read_from(opened) end
   end

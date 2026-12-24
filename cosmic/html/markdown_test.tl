@@ -31,6 +31,9 @@ local function test_blocks()
     { "<pre>a\n  b ```\n</pre>", "````\na\n  b ```\n````" },
     { "<pre><code class='x language-lua'>x = 1</code></pre>", "```lua\nx = 1\n```" },
     { "<pre>  \n</pre>", "" },
+    { "<pre class='language-a`b'>x<br>y<table><tr><td>1<td>2</table><script>s</script></pre>", "```\nx\ny\n1\t2\n```" },
+    { "<h1>a #</h1><h2>C#</h2>", "# a \\#\n\n## C\\#" },
+    { "a<svg><p>b</svg>", "a\n\nb" },
   })
 end
 
@@ -41,6 +44,10 @@ local function test_emphasis_is_left_out_where_it_would_not_be_read_back()
     { "x<b>y</b>z <b>.</b>a <em>.x</em>b", "x**y**z .a *.x*b" },
     { "<b>a<p>b</b>c", "**a**\n\n**b**c" },
     { "<code>a`b</code> <code>``</code> <code> x </code> <b><code>c</code></b>", "``a`b`` ``` `` ``` `x` **`c`**" },
+    { "<b>a<i>.b</i></b>", "**a.b**" },
+    -- Readers differ on whether an Arabic comma is punctuation; none takes a letter for it.
+    { "<b>x\u{60C}</b>y <b>\u{6211}</b>\u{4F60}", "x\u{60C}y **\u{6211}**\u{4F60}" },
+    { "<b><i>a</i>x <i><s>.b</s></i></b>", "***a*x .b**" },
   })
 end
 
@@ -48,11 +55,17 @@ local function test_words_are_not_markup()
   check({
     { "*a* _b_ a_b `c` [d](e) ![f](g) \\ ~~h~~ a|b 2 < 3",
       "\\*a\\* \\_b\\_ a_b \\`c\\` \\[d\\](e) !\\[f\\](g) \\\\ \\~\\~h\\~\\~ a|b 2 < 3" },
-    { "&lt;b>x&lt;/b> &amp;amp; & b", "\\<b>x\\</b> \\&amp; & b" },
+    { "&lt;b>x&lt;/b> &amp;amp; & b &amp;#35;", "\\<b>x\\</b> \\&amp; & b \\&#35;" },
+    { "&lt;1@evil.com> &lt;", "\\<1@evil.com> \\<" },
+    -- A reader may drop a byte order mark, and see what is behind it.
+    { "&#xFEFF;# a<p>b&#xFEFF;c", "\\# a\n\nbc" },
     { "1. a<p># b<p>- c<p>+ d<p>> e<p>1) f", "1\\. a\n\n\\# b\n\n\\- c\n\n\\+ d\n\n\\> e\n\n1\\) f" },
     { "---<p>===<p>:-- | --:<p>[a]: http://x.y", "\\---\n\n\\===\n\n\\:-- | --:\n\n\\[a\\]: http://x.y" },
     { "<p>a<br># b<br>- c<p>&nbsp;- d", "a\\\n\\# b\\\n\\- c\n\n\\- d" },
   })
+  -- Two code spans that touch would end each other, and what the second holds would be markup.
+  local touching = "<code>a</code><b><code>`[b](javascript:c) &lt;script></code></b>d"
+  check({ { touching, "`a`\\`\\[b\\](javascript:c) \\<script>d" } })
   -- Code whose end would make the link's words the name of a reference.
   local tricky = written('<a href="/u"><code>]::</code></a>')
   assert(tricky:find("`", 1, true) == nil and Html.raw(Markdown.html(tricky)):find("]::</a>", 1, true) ~= nil, tricky)
@@ -62,6 +75,10 @@ local function test_links_and_images()
   check({
     { '<a href="/u?a=(1">x</a> <a href="u v">y</a> <a href="//h/p">p</a> <a href="mailto:a@b.c">m</a>',
       "[x](/u?a=%281) [y](u%20v) [p](//h/p) [m](mailto:a@b.c)" },
+    { '<a href=")(">a</a> <a href="(((((((((x)))))))))">b</a> <a href="?a&amp;copy;=<b>`\\">c</a>',
+      "[a](%29%28) [b](" .. ("%28"):rep(9) .. "x" .. ("%29"):rep(9) .. ") [c](?a\\&copy;=%3Cb%3E%60%5C)" },
+    { "<a href='&nbsp;javascript:a'>a</a> <a href='&#xFEFF;javascript:a'>b</a> <a href='&#1;java\tscript:a'>c</a>",
+      "[a](%C2%A0javascript:a) [b](%EF%BB%BFjavascript:a) c" },
     { '<a>a</a> <a href="">b</a> <a href="#n">c</a> <a href="data:x">d</a>', "a b c d" },
     { '<a href=" java\nscript:alert(1)">a</a> <a href="JAVASCRIPT:x">b</a> <a href="java&#1;script:x">c</a>',
       "a b [c](java%01script:x)" },
@@ -80,6 +97,10 @@ local function test_a_base_makes_relative_links_whole()
       "[x](https://e.com/r/b) [y](https://e.com/c?d) ![z](https://e.com/i.png)")
   assert(written("<base href=http://f.org/s/><a href=b>x</a>") == "[x](http://f.org/s/b)")
   assert(written("<base href=javascript:x><a href=b>x</a>", "https://e.com/") == "[x](https://e.com/b)")
+  -- The first with a URL counts, and a base of another kind makes no links.
+  assert(written("<base target=t><base href=http://f.org/><base href=http://g.org/><a href=b>x</a>") == "[x](http://f.org/b)")
+  assert(written("<base href=/r/><a href=b>x</a>") == "[x](b)")
+  assert(written("<a href=b>x</a>", "file:///home/x") == "x")
 end
 
 local function test_lists()
@@ -87,6 +108,9 @@ local function test_lists()
     { "<ul><li>a<li>b<ul><li>c</ul><li>d</ul><ul><li>e</ul>", "- a\n- b\n  - c\n- d\n\n* e" },
     { "<ol start=9><li>a<li>b<p>c</ol><ol><li>e</ol>", "9. a\n10. b\n\n    c\n\n1) e" },
     { "<ul><li><li>x</ul>", "- x" },
+    { "<ul><li>a</ul><ul><li></ul><ul><li>b</ul>", "- a\n\n* b" },
+    { "<ul><li>a<ol start=3><li>b</ol></ul>", "- a\n\n  3. b" },
+    { "<ol start=1234567890><li>a<li value=999999999>b<li>c</ol>", "1. a\n999999999. b\n0. c" },
     -- Directly in a list, not in an item of it.
     { "<ul><li>a<ul></ul></li><ul><li>b</ul></ul>", "- a\n  - b" },
     { "<ul><li><pre>a\n b</pre><li><blockquote>q</blockquote></ul>", "- ```\n  a\n   b\n  ```\n- > q" },
@@ -102,6 +126,10 @@ local function test_tables()
     { "<table><caption>Cap</caption><tr><th>a<th>b<tr><td>c<td>d</table>", "Cap\n\n| a | b |\n| --- | --- |\n| c | d |" },
     -- There for layout.
     { "<table><tr><td><h2>x</h2><td>y<tr><td>1<td>2</table>", "## x\n\ny\n\n1 2" },
+    { "<table><tr><td><p>x<p>y<td>z<tr><td>1<td>2</table>", "x\n\ny\n\nz\n\n1 2" },
+    { "<table><caption><table><tr><td>x</table></caption><tr><td>a<td>b<tr><td>1<td>2</table>", "x\n\na b\n\n1 2" },
+    { "<table><tr><th>a<th>b<tr><td><code>c|d</code><td><code>e\\|f</code></table>",
+      "| a | b |\n| --- | --- |\n| `c\\|d` | e\\\\\\|f |" },
     { "<table role=presentation><tr><td>a<td>b<tr><td>c<td>d</table>", "a b\n\nc d" },
     { "<table><tr><th>r<td>v</table>", "r v" },
   })
@@ -120,13 +148,19 @@ local function test_limits()
   assert(#written(("<ul><li>"):rep(20000) .. "a") < 1000)
   local wide = ("<table><tr><th>a<th>b<tr><td>c<td colspan=1000>d</table>"):rep(200)
   assert(#written(wide) < 400000)
+  -- A table that is for layout has used its share of the page's empty cells, so the next has too few.
+  local next_table = "<table><tr><th>a<th>b<tr><td>c<td colspan=40>d</table>"
+  assert(written(next_table):find("| a | b |", 1, true) == 1)
+  assert(written("<table><tr>" .. ("<td colspan=1000>"):rep(20) .. "</table>" .. next_table) == "a b\n\nc d")
+  assert(#written(("<table><th><th><caption>"):rep(35000) .. "x") > 0)
   local long = "<base href='http://e.com/" .. ("x"):rep(1900) .. "/'>" .. ("<a href=b>c</a> "):rep(6000)
   local text = written(long)
   assert(#text < 10200000 and text:sub(-2) == " c", #text)
+  assert(#written((long:gsub("<a href=b>c</a>", "<img src=b alt=c>"))) < 10200000)
 end
 
 local PIECES: {string} = { "a", "b c", " ", "\n", "1. ", "12) z", "- a", "+", "*", "**", "* x", "_", "__a__", "#", "## ", "`",
-  "```", "~~~", "~~", "[x](http://evil)", "[", "](u)", "]", "![", "&lt;b>", "&lt;", "&amp;amp;", "&amp;", "copy;", "|", "|-|",
+  "```", "~~~", "&lt;1@e.com>", "&#xFEFF;", "<code>`[x](http://evil)</code>", "~~", "[x](http://evil)", "[", "](u)", "]", "![", "&lt;b>", "&lt;", "&amp;amp;", "&amp;", "copy;", "|", "|-|",
   "---", "===", "> q", ":", "\\", "&lt;http://evil>", "\u{E9}", "\u{201C}", "\u{6211}", "\u{3002}", "&nbsp;", ".", "(", ")",
   "\t", "[a]: /u", "- [ ] t", "</p>", "<p>", "<ul>", "<ol>", "<li>", "<b>", "</b>", "<i>", "</i>", "<s>", "</s>", "<code>",
   "</code>", '<a href="/u">', '<a href="x y|z*_(">', '<a href="javascript:x">', "</a>", "<h1>", "</h1>", "<blockquote>",
@@ -148,7 +182,7 @@ local function fuzz_a_page_reads_back(): Fuzz.Target
       local text = HtmlMarkdown.write(page)
       local again = assert(HtmlTree.read(Html.raw(Markdown.html(text))))
       local function words(of: HtmlTree.Document): string
-        return (HtmlTree.text(of):gsub("\u{A0}", ""):gsub("%s+", ""))
+        return (HtmlTree.text(of):gsub("\u{FEFF}", ""):gsub("\u{A0}", ""):gsub("%s+", ""))
       end
       if words(page) ~= words(again) then
         return false, ("%q shows %q, not %q"):format(text, words(again), words(page))
