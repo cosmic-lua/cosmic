@@ -64,6 +64,14 @@ local record Provider
     session?: string
   end
 
+  --- What prompts a model takes.
+  record Context
+    --- How many tokens, input and output together.
+    tokens: integer
+    --- The least prompt that has higher prices, for all of it; nil where one price holds.
+    price_step?: integer
+  end
+
   --- The provider's name, as `--provider` says it.
   name: string
   --- The API's root, unless one is given.
@@ -80,14 +88,15 @@ local record Provider
   takes_audio: boolean
   --- Whether a reply's usage holds its `cost`, in USD, so no price table is needed.
   reports_cost: boolean
-  --- How many tokens `model` takes, input and output together: nil where that cannot be told. `get` reads a path under
-  --- the API's root, signed as a request is: the body of a reply of status 200, else nil. Asked once a run for each
-  --- model a session is given, and again the next turn where the API did not answer; nil for a provider whose requests need not fit by it (the Messages API).
-  context?: function(model: string, get: function(path: string): string?): integer?
+  --- What prompts `model` takes: nil where that cannot be told. `get` reads a path under the API's root, signed as a request is: the body of
+  --- a reply of status 200, else nil. Asked once a run for each model a session is given, and again the next turn where
+  --- the API did not answer; nil for a provider whose requests need not fit by it (the Messages API).
+  context?: function(model: string, get: function(path: string): string?): Provider.Context?
   --- How many tokens the next request may read (those from the cache too) before the model sums up the conversation,
-  --- by a request of `summary`'s, where the model takes `context` tokens (nil where that is not known): for a provider
-  --- whose server compacts none; nil where the server compacts (the Messages API).
-  compact_at?: function(context?: integer): integer
+  --- by a request of `summary`'s, where the model takes `context` tokens (nil where that is not known) and a prompt of
+  --- `step` has higher prices (nil where none is known): for a provider whose server compacts none; nil where the server
+  --- compacts (the Messages API).
+  compact_at?: function(context?: integer, step?: integer): integer
   --- The body of a request that asks the model to sum up the conversation of `input`, for a provider that [`compact_at`]
   --- names; its reply's text becomes a compaction block, which the provider sends in place of what came before.
   summary?: function(input: Provider.Input): {string: Json.Value}
