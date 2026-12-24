@@ -316,7 +316,8 @@ local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descr
   local long: mut {string} = {}
   for i = 1, 2 do
     local words: mut {string} = {}
-    for n = 1, 40000 do
+    -- Fewer than a conversation is summed up at, both together.
+    for n = 1, 20000 do
       words[n] = tostring(i * 1000000 + n)
     end
     local whole = table.concat(words, " ")

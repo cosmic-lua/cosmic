@@ -6,6 +6,7 @@ local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
+local Compaction = require("cosmic.agent.compaction")
 local type Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -77,11 +78,11 @@ local function test_the_loop_runs_tools_until_the_turn_ends()
   assert(assert(Json.encode(offered)):find('"name":"run"', 1, true) ~= nil)
   local h = header(a, 1)
   assert(h["x-api-key"] == "k" and h["anthropic-version"] == "2026-10-21", h["x-api-key"])
-  assert(h["anthropic-beta"] == "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12", h["anthropic-beta"])
-  -- The first names no reply for its cache diagnosis; compaction is asked for.
+  assert(h["anthropic-beta"] == "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-09-04", h["anthropic-beta"])
+  -- The first names no reply for its cache diagnosis; the server is not to compact on its own.
   local whole_first = assert(Json.encode(first))
   assert(said_whole(a, 1):find('"diagnostics":{"previous_message_id":null}', 1, true) ~= nil, whole_first)
-  assert(whole_first:find('"context_management":{"edits":[{"type":"compact_20260112"}]}', 1, true) ~= nil)
+  assert(first["context_management"] == nil and first["compaction"] == nil)
   -- The second request carries the reply as it came, and the result.
   local text = said(a, 2)
   assert(text:find('"signature":"sig"', 1, true) ~= nil, text)
@@ -201,7 +202,7 @@ local function test_the_loop_says_why_it_stops()
   ok, why, a = once({ text_reply("hi") }, token)
   assert(ok, why)
   assert(header(a, 1)["authorization"] == "Bearer tok", header(a, 1)["authorization"])
-  assert(header(a, 1)["anthropic-beta"] == "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12,oauth-2025-04-20")
+  assert(header(a, 1)["anthropic-beta"] == "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-09-04,oauth-2025-04-20")
   assert(sent(a, 1)["model"] == "claude-sonnet-5-6")
   local unsigned = Auth.from(function(_: string): string? return nil end, "https://api.test", nil)
   assert(unsigned == nil)
@@ -216,7 +217,7 @@ end
 local function test_each_request_is_kept_with_its_usage_and_cost()
   local reply: Json.Value = { model = "claude-opus-5-6", id = "msg_1",
     diagnostics = { cache_miss_reason = { type = "system_changed", cache_missed_input_tokens = 10 } },
-    content = { { type = "compaction", content = "what came before" }, { type = "text", text = "hi" } },
+    content = { { type = "thinking", thinking = "hm", signature = "sig" }, { type = "text", text = "hi" } },
     stop_reason = "end_turn", usage = { input_tokens = 1000, output_tokens = 2000, cache_read_input_tokens = 100000,
       cache_creation_input_tokens = 3000, cache_creation = { ephemeral_5m_input_tokens = 2000,
         ephemeral_1h_input_tokens = 1000 } } }
@@ -242,14 +243,14 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   assert(assert(headers[1]):text(1) == '{"anthropic-ratelimit-tokens-remaining":"9","request-id":"req_1","server":"x"}',
     assert(headers[1]):text(1))
   assert(assert(headers[1]):text(2) == "req_1")
-  -- The next request names the reply for its cache diagnosis, and sends the
-  -- compaction block back as it came; why the cache missed is a column.
+  -- The next request names the reply for its cache diagnosis, and sends its
+  -- thinking back as it came; why the cache missed is a column.
   local again = said(a_kept, 2)
   local diagnosed = sent(a_kept, 2)["diagnostics"]
   assert(diagnosed ~= nil)
   local named = assert(Json.encode(diagnosed))
   assert(named == '{"previous_message_id":"msg_1"}', named)
-  assert(again:find('{"content":"what came before","type":"compaction"}', 1, true) ~= nil, again)
+  assert(again:find('{"signature":"sig","thinking":"hm","type":"thinking"}', 1, true) ~= nil, again)
   local missed = assert(assert(db:rows("SELECT cache_miss, cache_missed FROM requests ORDER BY id"))[1])
   assert(missed:text(1) == "system_changed" and missed:integer(2) == 10)
   -- A reply the API will not diagnose against: the request goes again naming none.
@@ -367,22 +368,96 @@ local function test_warm_sends_the_last_request_again_asking_for_nothing()
   assert(#bodies == 2)
 end
 
---- The server compacts Haiku 5.5's conversations before its prices rise, and the rest at its default.
-local function test_haiku_compacts_before_its_long_prompt_prices()
-  local s, a = kept({ text_reply("hi") }, nil, "claude-haiku-5-5")
-  assert(s:prompt("go"))
-  local asked = assert(Json.encode(sent(a, 1)["context_management"]!))
-  assert(asked == '{"edits":[{"trigger":{"type":"input_tokens","value":90000},"type":"compact_20260112"}]}', asked)
+--- A reply of a request for a summary, as the Messages API writes it: a signed block, and what it used as an iteration.
+local function summary_reply(id: string): Json.Value
+  return { id = "sum_" .. id, model = "claude-haiku-5-5", stop_reason = "compaction",
+    content = { { type = "compaction", content = "summary " .. id, signature = "signed " .. id } },
+    usage = { input_tokens = 0, output_tokens = 0,
+      iterations = { { type = "compaction", input_tokens = 1000, output_tokens = 2000, cache_read_input_tokens = 89000,
+        cache_creation_input_tokens = 0 } } } }
 end
 
---- A reply that compacts is not kept warm: the next request reads from
---- its compaction block on, which a warm request would not send.
-local function test_a_compacting_reply_is_not_kept_warm()
-  local s, a = kept({ { content = { { type = "compaction", content = "before" }, { type = "text", text = "hi" } },
-    stop_reason = "end_turn" } })
+--- A reply that calls `say`, or says a text where `id` is "", once `read` tokens were read.
+local function reading_reply(id: string, read: integer): Json.Value
+  return { id = "msg_" .. id, stop_reason = if id ~= "" then "tool_use" else "end_turn" end,
+    content = { { type = "thinking", thinking = "", signature = "thought " .. id },
+      if id ~= "" then say_call(id, "said " .. id) else { type = "text", text = "done" } end },
+    usage = { input_tokens = 10, output_tokens = 10, cache_read_input_tokens = read } }
+end
+
+--- Haiku 5.5's conversation is summed up before its prices rise at 100k: by a request of its own, of all but the newest
+--- step, whose signed block is sent back as it came, first, with that step as it was after it.
+local function test_a_conversation_is_summed_up_by_a_request_of_its_own()
+  local s, a, db = kept({ reading_reply("t1", 50000), reading_reply("t2", 90000), summary_reply("one"),
+    reading_reply("t3", 5000), reading_reply("", 90000), summary_reply("two"), text_reply("more") }, nil, "claude-haiku-5-5")
   assert(s:prompt("go"))
-  assert(s.sent_ns == nil and s:warm())
-  assert(#a.sent == 1)
+  assert(#a.sent == 5)
+  -- The request for a summary is the one that got the last call but one, and what to do: it is read from the cache.
+  local before, asked = sent(a, 2), sent(a, 3)
+  local ask = assert(Json.object_of(asked["compaction"]))
+  assert(ask["type"] == "summarize" and ask["instructions"] == Compaction.ASK)
+  for k, v in pairs(before) do
+    if k ~= "diagnostics" and k ~= "max_tokens" then
+      assert(assert(Json.encode(asked[k]!)) == assert(Json.encode(v)), k)
+    end
+  end
+  assert(asked["max_tokens"] == 16000 and before["compaction"] == nil and header(a, 4)["anthropic-beta"]!:find(
+    "compact-2026-09-04", 1, true) ~= nil)
+  local after = assert(Json.array_of(sent(a, 4)["messages"]))
+  local whole = said(a, 4)
+  assert(#after == 3 and whole:find('[{"content":[{"content":"summary one","signature":"signed one",' ..
+      '"type":"compaction"}],"role":"assistant"},{"content":[{"s', 1, true) == 1, whole)
+  assert(whole:find('"signature":"thought t2"', 1, true) ~= nil and whole:find("said t1", 1, true) == nil, whole)
+  -- It is no reply: the next names the one before it, and it is counted by its iteration.
+  assert(assert(Json.object_of(sent(a, 4)["diagnostics"]))["previous_message_id"] == "msg_t2")
+  local row = assert(assert(db:rows("SELECT input_tokens, output_tokens, cache_read, cost FROM requests WHERE summary = 1"))[1])
+  assert(row:integer(1) == 1000 and row:integer(2) == 2000 and row:integer(3) == 89000)
+  assert(math.abs(row:number(4) - (1000 * 0.1 + 2000 * 0.5 + 89000 * 0.01) / 1e6) < 1e-12)
+  -- A later one covers the first, and the prompt after it is sent whole.
+  assert(s:prompt("again"))
+  local second, last = said(a, 6), said(a, 7)
+  assert(second:find("signed one", 1, true) ~= nil and second:find('"again"', 1, true) == nil, second)
+  assert(last == '[{"content":[{"content":"summary two","signature":"signed two","type":"compaction"}],' ..
+      '"role":"assistant"},{"content":"again","role":"user"}]', last)
+  assert(Sessions.last_reply(db, assert(s.id)) ~= "sum_two")
+end
+
+--- No summary came: the conversation goes on whole.
+local function test_a_summary_the_api_declined_leaves_the_conversation_whole()
+  local none: Json.Value = { content = Json.array({}), stop_reason = "refusal", usage = { input_tokens = 0, output_tokens = 0,
+    iterations = Json.array({}) } }
+  local s, a = kept({ reading_reply("t1", 50000), reading_reply("t2", 90000), none, text_reply("done") }, nil, "claude-haiku-5-5")
+  assert(s:prompt("go"))
+  assert(#a.sent == 4 and said(a, 4):find('"go"', 1, true) ~= nil and said(a, 4):find("compaction", 1, true) == nil)
+end
+
+--- A summary with no signature (OpenRouter's model wrote it, or the server of an older cosmic, at the head of a reply) goes
+--- as the user's words, and one that failed not at all; none may be sent as a block with a signed one asked for.
+local function test_a_summary_the_api_did_not_sign_goes_as_words()
+  local function first_of(messages: string): string
+    local s, a = kept({ text_reply("ok") }, assert(Json.decode_array(messages)))
+    assert(s:prompt("next"))
+    return said(a, 1)
+  end
+  local words = '{"content":' .. assert(Json.encode(Compaction.SUMMED_UP .. "SUM")) .. ',"role":"user"}'
+  local own = first_of('[{"role":"user","content":"old"},{"role":"assistant","content":"kept"},' ..
+      '{"role":"assistant","carried":1,"content":[{"type":"compaction","content":"SUM"}]}]')
+  assert(own == "[" .. words .. ',{"content":"kept","role":"assistant"},{"content":"next","role":"user"}]', own)
+  local head = first_of('[{"role":"user","content":"old"},{"role":"assistant","content":[{"type":"compaction",' ..
+      '"content":"SUM"},{"type":"text","text":"hi"}]},{"role":"user","content":"then"},{"role":"assistant",' ..
+      '"content":[{"type":"compaction","content":null},{"type":"text","text":"so"}]}]')
+  assert(head == "[" .. words .. ',{"content":[{"text":"hi","type":"text"}],"role":"assistant"},{"content":"then",' ..
+      '"role":"user"},{"content":[{"text":"so","type":"text"}],"role":"assistant"},{"content":"next","role":"user"}]', head)
+end
+
+--- At the efforts that think longest, a summary may be as long as the API asks for at the least.
+local function test_a_summary_at_the_highest_efforts_has_room_to_think()
+  local Anthropic = require("cosmic.agent.anthropic")
+  local function most(effort: string): Json.Value?
+    return Anthropic.provider.summary({ model = "claude-opus-5-6", effort = effort, system = "", where = "",
+      tools = Json.array({}), messages = { { role = "user", content = "hi" } }, max_tokens = 16000, stream = true })["max_tokens"]
+  end
+  assert(most("high") == 16000 and most("xhigh") == 64000 and most("max") == 64000)
 end
 
 --- A turn's budget: the first limit reached ends it for good, the tool

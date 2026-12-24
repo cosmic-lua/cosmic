@@ -23,29 +23,12 @@
 --- sound in a tool's result goes in a user message after the results,
 --- since a message of role tool holds words.
 ---
---- There is no server-side compaction. Before a request that would
---- read more than three fifths of the model's context, at most 150k
---- tokens, or come near a size from which each token costs more
---- ([`OpenRouter.compact_at`]), the model sums up the
---- conversation by a request of its own (no tool called). The summary
---- is kept as a message of its own, a compaction block, as the
---- Messages API's server makes them, and each request after it sends
---- it, as a user message, in place of all but the newest step (the
---- last prompt, or the last calls and their results) and what came
---- since. Where the conversation leaves no room in the context for a
---- summary of 16000 tokens (8000 of a small one), or a summary was refused or cut off, it
---- covers fewer of the oldest steps, and the next request sends the
---- rest whole. Where that does not fit either, by the count here or
---- as the provider says, further summaries each cover the one before
---- and the steps after it. The context is read once a run from
---- OpenRouter's list of the model's endpoints; where it cannot be (a
---- router such as openrouter/auto has no one context), the limit is
---- 100k tokens. A refusal as too long that names a smaller context is
---- taken at its word while the session keeps its model, and one that
---- names none lowers what is taken for the context for that turn, so
---- the next request asks for a shorter reply. A step that leaves no
---- room for a summary of it in the context still fails, with the
---- provider's own words.
+--- A long conversation is summed up as [`cosmic.agent.compaction`] says,
+--- the summary sent as a user message. The model's context, and the size
+--- from which each token of a prompt costs more, are read once a run
+--- from OpenRouter's list of the model's endpoints; where they cannot
+--- be (a router such as openrouter/auto has no one context), the
+--- conversation is summed up at 100k tokens.
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
@@ -57,6 +40,7 @@
 --- to the server that holds its cache.
 
 local Auth = require("cosmic.agent.auth")
+local Compaction = require("cosmic.agent.compaction")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
@@ -73,38 +57,12 @@ local record OpenRouter
   --- How many tokens a request may read before the model sums up the conversation, where the model's context is not
   --- known: under the 128k many models have.
   COMPACT_AT: integer
-  --- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens:
-  --- three fifths of them, which leaves room for a large tool result and the reply, and at most 150k, where the
-  --- Messages API compacts too; [`OpenRouter.COMPACT_AT`] where `context` is nil. Fewer where a request of `step` tokens
-  --- is one of higher prices: nine tenths of it.
-  compact_at: function(context?: integer, step?: integer): integer
   --- What prompts `model` takes ([`Provider.context`]): as many tokens as the largest of its endpoints that `get` reads
   --- says, and the least prompt that one of them has higher prices for; nil where that cannot be told.
   context: function(model: string, get: function(path: string): string?): Provider.Context?
-  --- What a request for a summary asks the model, after the conversation.
-  SUMMARY_ASK: string
-  --- What comes before a summary, where a request sends it in place of what came before.
-  SUMMED_UP: string
 end
 
 OpenRouter.COMPACT_AT = 100000
-OpenRouter.SUMMARY_ASK = "The conversation so far is about to be replaced by your summary of it, so that it can go " ..
-  "on past the model's context. Write that summary now, for yourself, with no tool calls: the task and what the " ..
-  "user asked for, in their words where they matter; what is done and how; the files, names, commands and " ..
-  "results that the rest of the work needs; what failed and why; and what is left to do next. What comes after this " ..
-  "point is kept whole beside your summary. Leave out what no longer matters."
-OpenRouter.SUMMED_UP = "The conversation before this point was replaced by this summary of it:\n\n"
-
---- The most tokens a request reads before the conversation is summed up, however many the model takes.
-local COMPACT_MOST <const> = 150000
-
---- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens and a
---- prompt of `step` has higher prices.
-function OpenRouter.compact_at(context?: integer, step?: integer): integer
-  local most = if context ~= nil then math.min((context * 3) // 5, COMPACT_MOST) else OpenRouter.COMPACT_AT end
-  -- Nine tenths: what the next request reads is known only about.
-  return if step ~= nil then math.min(most, (step * 9) // 10) else most end
-end
 
 --- The least step in prices worth a summary: before a lower one (Qwen has some at 32000), what the system prompt, the
 --- tools and the newest step read leaves little to sum up, and a summary would be asked for over and over.
@@ -245,21 +203,8 @@ local function chat_messages(input: Provider.Input): {Json.Value}
       out[#out + 1] = { role = "system", content = both }
     end
   end
-  -- A conversation summed up (by a compaction block) is sent from there on: the summary, then what came since.
-  local from = 1
-  for i, item in ipairs(input.messages) do
+  for _, item in ipairs(input.messages) do
     local message = Json.object_of(item)
-    if message ~= nil and message["role"] == "assistant" then
-      for _, b in ipairs(blocks_of(message["content"])) do
-        local block = Json.object_of(b)
-        if block ~= nil and block["type"] == "compaction" and block["content"] is string then
-          from = i
-        end
-      end
-    end
-  end
-  for i = from, #input.messages do
-    local message = Json.object_of(input.messages[i])
     local role = message and message["role"]
     if message ~= nil and role == "user" then
       local words: mut {string} = {}
@@ -314,10 +259,10 @@ local function chat_messages(input: Provider.Input): {Json.Value}
         if block ~= nil and kind == "text" then
           local said = block["text"]
           if said is string then words[#words + 1] = said end
-        elseif block ~= nil and kind == "compaction" and i == from then
+        elseif block ~= nil and kind == "compaction" then
           local summed = block["content"]
           if summed is string then
-            out[#out + 1] = { role = "user", content = OpenRouter.SUMMED_UP .. summed }
+            out[#out + 1] = { role = "user", content = Compaction.SUMMED_UP .. summed }
           end
         elseif block ~= nil and kind == "tool_use" then
           local given = block["input"]
@@ -457,7 +402,7 @@ end
 --- The body of a request that asks the model to sum up the conversation of `input`: its messages, then the ask, with
 --- the tools named (the conversation holds calls of them) but none to be called.
 local function summary(input: Provider.Input): {string: Json.Value}
-  return body_of(input, OpenRouter.SUMMARY_ASK)
+  return body_of(input, Compaction.ASK)
 end
 
 local function headers(signed: {string: string}): {string: string}
@@ -707,7 +652,7 @@ OpenRouter.provider = {
   reports_cost = true,
   takes_audio = true,
   context = OpenRouter.context,
-  compact_at = OpenRouter.compact_at,
+  compact_at = OpenRouter.COMPACT_AT,
   summary = summary,
   headers = headers,
   body = body,
