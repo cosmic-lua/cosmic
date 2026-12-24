@@ -726,6 +726,8 @@ local class Socket
   --- where it was already closed. Where another task is closing the
   --- connection, it returns once that is over; cancelled first, it gives
   --- nil and a [`Failure`] of kind "cancelled", and the other task goes on.
+  --- In a `<close>` handler of a task being killed it returns true at once
+  --- there, for nothing can wait.
   --- Nil and a [`Failure`] where the close frame could not be sent or the
   --- peer did not answer in time; the connection is closed all the same. A
   --- code no close frame may carry, and a bad reason, raise.
