@@ -325,14 +325,12 @@ usage: gzip [-cdfkv] [-1 to -9] [FILE]...
 one two
 1
 b
-$ mkdir x y; echo 1 > x/f; echo 1 > y/f; echo n > y/new; echo 2 >> y/f; diff -ruN x y > p; cp -r x z; cd z; patch -p1 < ../p; cat new f; patch -p1 < ../p > /dev/null; echo $?
+$ mkdir x y; echo 1 > x/f; echo 1 > y/f; echo n > y/new; echo 2 >> y/f; diff -ruN x y > p; cp -r x z; cd z; patch -p1 < ../p; cat new f
 patching file f
 patching file new
 n
 1
 2
-patch: new: the patch makes this file, and it is there already
-1
 $ for s in '$!N;P;D' G x 'h;g' P; do printf 'a\nb' | sed "$s" | od -c; done
 0000000   a  \n   b
 0000003

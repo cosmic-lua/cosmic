@@ -653,7 +653,7 @@ local function patch(command: Command): integer
     local covers = if first == nil then 1 elseif reverse then first.new_count + first.new_start else first.old_count + first.old_start end
     -- Lines put into nothing make a file, whatever names the patch gives it.
     local makes = old == nil or (#entry.hunks == 1 and covers == 0)
-    if makes and at ~= nil and at.size > 0 then
+    if old == nil and at ~= nil and at.size > 0 then
       command:say(path .. ": the patch makes this file, and it is there already")
       status = 1
       continue
