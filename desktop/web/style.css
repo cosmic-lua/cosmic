@@ -54,6 +54,7 @@ iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light;
 .list small { display: block; margin-top: 1px; font-size: 14px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .list .off td { color: var(--faint); } .list button { color: var(--link); }
 .empty { max-width: 34em; margin: 0; padding: 20px 22px 4px; } .empty + button { align-self: flex-start; margin: 14px 22px; }
+.answers { display: flex; gap: 10px; margin: 18px 22px; }
 
 .guide { padding: 6px 24px 26px; }
 .window .guide h2 { color: var(--ink); white-space: normal; margin: 24px 0 2px; font-size: 17px; }

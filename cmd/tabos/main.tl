@@ -130,8 +130,10 @@ local class Desk
       public = read
     end
     local auth = ask["auth_key"]
+    local exit = words((self.keys:read("tab.exit")))
     local node = Tailnet.new{ hostname = name, state = self.keys, control_url = control, control_key = public,
       auth_key = if auth is string then auth else "" end, derp_http = control:find("^http://") ~= nil,
+      exit_node = if exit ~= "" then exit else nil end,
       web_socket = if self.browser then Pipes.web_socket else nil end,
       on_login_url = function(url: string)
         self:event("login", { url = url })
@@ -157,6 +159,17 @@ local class Desk
       if serve == "on" then local _, _ = self:serve(true) end
       self:event("up", {})
     end)
+    return {}
+  end
+
+  --- Has the machine `name` carry what goes to the internet, now and at the next join; "" for none.
+  function exit(self, name: string): (Ask) | (nil, Failure)
+    local node, why = self:online()
+    if node == nil then return nil, why end
+    local ok, why2 = node:use_exit_node(if name ~= "" then name else nil end)
+    if ok == nil then return nil, why2 end
+    local kept, why3 = self.keys:write("tab.exit", name)
+    if kept == nil then return nil, why3 end
     return {}
   end
 
@@ -196,6 +209,7 @@ local class Desk
     for _, p in ipairs(status.peers) do
       local user = status.users[p.user_id]
       peers[#peers + 1] = { name = p.host_name, dns = p.dns_name, os = p.os, online = p.online, address = p.addresses[1] or "",
+        exit = if p.exit_node then "used" elseif p.exit_node_option then "offered" else "" end,
         user = if user ~= nil then user.login_name else "" end, rx = p.rx_bytes or 0, tx = p.tx_bytes or 0 }
     end
     -- A Tailscale Service has a name in the tailnet's DNS and no machine of its own.
@@ -214,7 +228,16 @@ local class Desk
       end
     end
     local me = status.self
-    return { name = if me ~= nil then me.host_name else "" end, dns = if me ~= nil then me.dns_name else "" end,
+    local exit, exit_why = words((self.keys:read("tab.exit"))), ""
+    if exit ~= "" then
+      local found, lost = node:exit_node()
+      if found == nil then
+        exit_why = lost.message
+      elseif found.online == false then
+        exit_why = "it is offline"
+      end
+    end
+    return { exit = exit, exit_why = exit_why, name = if me ~= nil then me.host_name else "" end, dns = if me ~= nil then me.dns_name else "" end,
       address = status.addresses[1] or "", tailnet = status.tailnet, peers = Json.array(peers), services = Json.array(services), serving = self.site ~= nil }
   end
 
@@ -474,12 +497,18 @@ local class Desk
       -- A numeric address is of the tailnet where a machine there has it.
       local host, node = ask["host"], self.node
       if not (host is string) or node == nil or not self.up then return { address = "" } end
+      -- Whether an exit node takes what the tailnet does not have, also while that machine is away.
+      local out = words((self.keys:read("tab.exit"))) ~= ""
       local address = node:lookup(host) or ""
       if address == host then
         local who = node:whois(host)
         if who == false then address = "" end
       end
-      return { address = address }
+      return { address = address, out = out }
+    elseif what == "exit" then
+      local name = ask["name"]
+      if not (name is string) then return nil, Failure.new("exit takes a name") end
+      return self:exit(name)
     elseif what == "ping" then
       local host = ask["host"]
       if not (host is string) then return nil, Failure.new("ping takes a host") end

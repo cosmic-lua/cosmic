@@ -133,15 +133,20 @@ export class Kernel {
     if (d !== undefined) return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
     return !host.includes('.') || /\.(ts\.net|local|internal|localhost)$/.test(host) || (this.suffix !== '' && host.endsWith('.' + this.suffix));
   }
-  /** Which way leads to `host`, a plain one: 'node', the tailnet, or 'browser', a public site. */
-  async route(host) { return this.own(host) || (await this.cosmic('lookup', {host})).address ? 'node' : 'browser'; }
+  /** Which way leads to `host`, a plain one: 'node', the tailnet and what its exit node carries, or 'browser', a public
+   *  site. An `agent` has the browser's way alone, exit node or not; so has openrouter.ai, whose key the page puts in. */
+  async route(host, agent = false) {
+    if (this.own(host)) return 'node';
+    const {address, out} = await this.cosmic('lookup', {host});
+    return address || (out && !agent && host !== 'openrouter.ai') ? 'node' : 'browser';
+  }
   /** Opens a program's connection. What a model's agent runs has the public web alone: a machine of the tailnet would
    *  take it for the person. */
   async connect(kind, rest, program, to, on) {
     const early = [];
     let write = bytes => early.push(bytes), close = () => { close = null; };
     on(bytes => write(bytes), () => close?.());
-    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = await this.route(host);
+    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = await this.route(host, program.agent);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
     if (close === null) return;
     if (program.agent && (kind === 'tcp' || way === 'node')) throw new Error('the agent does not reach the tailnet from this tab');
@@ -150,7 +155,7 @@ export class Kernel {
     for (const bytes of early.splice(0)) write(bytes);
   }
 
-  /** A connection to a machine of the tailnet, by the tab's node, which speaks TLS there where `tls` is set. */
+  /** A connection by the tab's node, to a machine of the tailnet or through its exit node, which speaks TLS there where `tls` is set. */
   tcp({host, port}, to, on, tls = false) {
     const early = [];
     let conn, closed = false, turn = Promise.resolve();

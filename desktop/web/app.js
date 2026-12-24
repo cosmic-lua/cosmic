@@ -1,5 +1,6 @@
 // The desktop: its windows, the store and its lock. The tailnet and the files are cosmic's work, in worker.js; what the
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
+import {invitation, invitations} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
@@ -102,7 +103,13 @@ async function join(control, key, name, auth_key) {
 /** What the shell's commands ask of the tab. */
 const tab = {
   hello: () => cosmic('hello'), status: () => cosmic('status'),
-  async up({name, control, key, auth, login}) {
+  async up({exit, ...how}) {
+    const me = await this.join(how);
+    if (exit === undefined) return me;
+    await cosmic('exit', {name: exit}); refresh('machines');
+    return cosmic('status');
+  },
+  async join({name, control, key, auth, login}) {
     const was = await cosmic('hello');
     control = control?.replace(/\/+$/, '');
     if (was.control && control && control !== was.control) throw new Error(`this tab is a machine of ${was.control}: \`cosmic tailscale logout\` first`);
@@ -327,6 +334,36 @@ async function desktop(key) {
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
+  invitations(() => invite().catch(error => note(error.message)));
+}
+/** Asks whether to join the tailnet that a link brought a key for: whoever made the link may be anyone. */
+async function invite() {
+  const was = await cosmic('hello'), w = show('invitation', 'Join a tailnet?', 520, 360);
+  const say = (...words) => { w.body.replaceChildren(...words.map(one => el('p', one, {className: 'empty'}))); };
+  let link;
+  try { link = invitation(); } catch (error) { return say(`The link that opened this page cannot be used: ${error.message}.`); }
+  if (!link) return;
+  if (was.control || joining) return say(`This tab is a machine of ${new URL(was.control || TAILSCALE).host} already. The link that opened this page was not used.`, 'To use it, type `cosmic tailscale logout`, then open the link again.');
+  const host = new URL(link.server ?? TAILSCALE).host;
+  say(`The link that opened this page wants to add this tab to the tailnet, a private network, that ${host} controls.`,
+    ...(link.server && link.server !== TAILSCALE ? [] : ['That is Tailscale itself. The link does not say whose tailnet it is.']),
+    'Its owner and its machines will see this tab as a machine named "cosmic", and the names you open there lead where its owner says. They do not see your files unless you serve them.',
+    'Join only if you know who gave you the link.');
+  const no = el('button', 'Do not join', {className: 'main', onclick: () => { link = null; w.node.querySelector('.close').click(); }});
+  // Not at once: a click that was on its way when the page opened is no answer.
+  const yes = el('button', `Join ${host}`, {disabled: true}), tools = el('div', null, {className: 'answers'});
+  setTimeout(() => { yes.disabled = false; }, 1000);
+  yes.onclick = async () => {
+    const {key, server = TAILSCALE, control} = link; link = null;
+    const clean = error => String(error.message).replaceAll(key, 'the key');
+    say(`Joining ${host}…`);
+    try {
+      const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, login: url => { say(`${host} wants more than the key: sign in and approve this tab.`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
+      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); open('machines');
+    } catch (error) { say(`The tab did not join: ${clean(error)}`); }
+  };
+  w.gone = () => { link = null; };
+  tools.append(no, yes); w.body.append(tools); no.focus();
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
@@ -451,6 +488,7 @@ function machines() {
     try {
       const s = await cosmic('status');
       const rows = s.peers.map(p => [p.dns.split('.')[0] || p.name, `${p.address}  ${p.os}  ${p.user}`, !p.online,
+        ...(p.exit === 'used' ? [['Stop as exit', () => leaveBy('')]] : p.exit === 'offered' && p.online ? [['Use as exit', () => leaveBy(p.dns.replace(/\.$/, '') || p.name)]] : []),
         ...(p.online ? [['Open', () => browse((p.dns || p.name).replace(/\.$/, ''))]] : [])]);
       const services = s.services.map(one => [one.name, 'a site of the tailnet', false, ['Open', () => browse(`https://${one.dns}/`)]]);
       table(w.body, [...services, ...rows], 'No other machine is visible to this tab.');
@@ -462,6 +500,8 @@ function machines() {
   w.draw();
   const timer = setInterval(w.draw, 5000); w.gone = () => clearInterval(timer);
 }
+/** Has the machine `name` carry what goes to the internet, or none. */
+function leaveBy(name) { type(`cosmic tailscale up --exit-node=${name}`); }
 function files() {
   const w = show('files', 'Files', 420, 300);
   w.draw = async () => {
@@ -586,15 +626,16 @@ async function read(url, {method, headers, body, from, page, at} = {}) {
 /** Reads what was typed: a name alone is a Service, whose site is https, or a machine, whose site is mostly http. */
 async function typed(text, init) {
   if (/^(\w+:\/\/|tab:)/.test(text)) return read(text, init);
-  const {services} = await cosmic('status'), host = text.trim().split(/[/:?#]/, 1)[0].toLowerCase();
-  const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
+  const {services, exit} = await cosmic('status'), host = text.trim().split(/[/:?#]/, 1)[0].toLowerCase();
+  // A public site, which an exit node carries, is https as well.
+  const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) || (exit && host.includes('.') && !(await cosmic('lookup', {host})).address) ? 'https://' : 'http://';
   try { return await read(first + text.trim(), init); } catch (error) {
     // Nothing listens there. What else fails, such as a certificate, is not a reason to go on without TLS.
     if (!/cannot dial/.test(error.message)) throw error;
     try { return await read((first === 'https://' ? 'http://' : 'https://') + text.trim(), init); } catch (second) { throw /cannot dial/.test(second.message) ? error : second; }
   }
 }
-/** Whether the tailnet has a machine or a Service named `host`. */
+/** Whether `host` opens here: the tailnet has it, or an exit node carries it. */
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 const BODY_MOST = 4 << 20;
@@ -646,7 +687,7 @@ function browse(url, from) {
             if (!(data.body?.length <= BODY_MOST)) return w.title('The form is too big.');
             return go(to.href, {method: 'POST', headers: {'content-type': String(data.type)}, body: data.body, from: site});
           }
-          // A site that the tailnet does not have is the browser's to open, in a tab that knows nothing of this one.
+          // A site that the node does not reach is the browser's to open, in a tab that knows nothing of this one.
           if (to.origin !== site && !await known(to.hostname)) return void open_out(to.href);
           if (data.apart) { if ([...windows.values()].filter(one => one.key.startsWith('site ')).length < APART_MOST) browse(to.href, site ?? 'null'); } else go(to.href, {from: site ?? 'null'});
         } else if (data.at) {
