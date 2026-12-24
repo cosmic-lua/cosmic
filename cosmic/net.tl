@@ -998,8 +998,9 @@ end
 --- no interface name or is on any other server raise. A link-local server whose interface the host does not have,
 --- or cannot name (a process held to a promises filter cannot ask), is
 --- left out, as c-ares does: with no other server the lookup fails.
---- The [`Failure`]'s kind is "timeout" or "cancelled" for those, "system"
---- with the errno for the system's words, and else "other".
+--- The [`Failure`]'s kind is "timeout" for [`Poll.TIMEOUT`], "cancelled"
+--- for "interrupted" and "cancelled", "system" with the errno for the
+--- system's words and "Invalid argument", and else "other".
 function Net.resolve(name: string, opts?: Net.ResolveOptions): ({Net.Resolved}) | (nil, Failure)
   opts = opts or {}
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 2)

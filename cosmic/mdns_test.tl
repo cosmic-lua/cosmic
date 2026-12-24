@@ -2029,14 +2029,6 @@ local function test_what_a_responder_cannot_publish_is_refused_with_the_reason()
   Test.raises(function() local _, _ = Mdns.responder({ good }, { address = LOOPBACK }) end, "mdns: address must be")
 end
 
---- A responder that cannot bind its port says so with the errno, as [`Net.datagram`] does.
-local function test_a_responder_refused_its_port_keeps_the_errno()
-  local held <close> = assert(Net.datagram(Net.udp("0.0.0.0", 0)))
-  local good: Mdns.Published = { service = "_http._tcp", name = "Printer", host = "printer.local", port = 631 }
-  local responder, why = Mdns.responder({ good }, { address = PUBLISHED_AT, port = held.address.port, via = { LOOPBACK } })
-  assert(responder == nil and why.kind == "system" and sys.errno_name(why.errno) == "EADDRINUSE", tostring(why))
-end
-
 --- The port is free, so the socket is bound and it is the join that fails, with the group first
 --- in its reason, and the socket is closed again. A port held unshared fails the bind, with the
 --- address and port first.
@@ -2051,6 +2043,7 @@ local function test_a_responder_fails_where_its_group_or_its_port_cannot_be_had(
   local held = assert(holder.address.port)
   local unbound, unbound_why = Mdns.responder(good, { address = PUBLISHED_AT, port = held, via = { LOOPBACK } })
   assert(unbound == nil and unbound_why.message:find("0.0.0.0:" .. tostring(held) .. ": ", 1, true) == 1, tostring(unbound_why))
+  assert(unbound_why.kind == "system" and sys.errno_name(unbound_why.errno) == "EADDRINUSE", unbound_why.kind)
 end
 
 local function test_a_cancelled_tasks_responder_ends_with_cancelled_and_a_closed_one_with_true()
