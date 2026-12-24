@@ -89,6 +89,29 @@ local function column(db: Sqlite.Handle, sql: string, name: string): {string}
   return out
 end
 
+--- Of two files of one import path, both the source and the requires are the first's, in whatever order they were staged: a
+--- rebuild that fails on them says by it whether the code that compiles moved ([`internal.build.reboot`]).
+local function test_of_two_files_of_one_path_the_first_is_read(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/tree"
+  assert(Fs.mkdirs(root .. "/a"))
+  assert(Fs.mkdirs(root .. "/b"))
+  local first, second = "local c = require(\"c\")\nreturn { c }\n", "return {}\n"
+  assert(Fs.write(root .. "/c.tl", "return {}\n"))
+  assert(Fs.write(root .. "/a.tl", first))
+  assert(Fs.write(root .. "/b/init.tl", second))
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = true }))
+  assert(Fs.write(root .. "/a/init.tl", second))
+  assert(Fs.write(root .. "/b.tl", first))
+  assert(work.stage(handle, { own = true }))
+  local staged = CodeHash.staged(handle.db)
+  for _, name in ipairs({ "a", "b" }) do
+    assert(staged.source(name) == first, name .. " is read from the second file")
+    assert(table.concat((assert(staged.requires(name))), " ") == "c", name .. "'s requires are the second file's")
+  end
+  work.close(handle)
+end
+
 --- What the staged tree and the binary a build writes from it say of the code is the same, whatever the build makes a
 --- source from: a template is the Teal compiled from it, a C header the declaration generated from it, and neither
 --- holds an edge to a declaration, so every identity's walk reaches the same modules in both.
@@ -117,7 +140,7 @@ local function test_the_staged_code_is_the_code_the_binary_carries(tmp: string)
   assert(work.stage(handle, { own = true }))
   assert(importer.derive(handle))
   local identities = assert(identity.record_identities(handle.db))
-  local result = assert(importer.compile(handle, identities.compiler))
+  local result = assert(importer.compile(handle, "code-hash-test"))
   assert(#result.refused == 0, table.concat(result.refused, "\n"))
   local projection = support.build_dir(root) .. "/cosmic.db"
   assert(writer.write_result(handle, projection, result))

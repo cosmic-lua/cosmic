@@ -965,7 +965,7 @@ local function all_lines(reader: Stream.Reader, max_bytes?: integer): {string}, 
   local lines = Stream.lines(reader, max_bytes)
   local got: mut {string} = {}
   while true do
-    local line, trouble = lines:read()
+    local line, trouble = lines:next()
     if line == nil then return got, tostring(trouble) end
     if line == false then return got, "" end
     got[#got + 1] = line
@@ -1017,9 +1017,9 @@ local function test_lines_hold_a_line_to_the_limit()
   for _, text in ipairs({ "ok\n123456\nafter", "ok\n123456" }) do
     local lines = Stream.lines(trickle(text), 5)
     assert(Test.line(lines) == "ok")
-    local line, why = lines:read()
+    local line, why = lines:next()
     assert(line == nil and tostring(why):find("longer than 5 bytes", 1, true) ~= nil, why)
-    local again, again_why = lines:read()
+    local again, again_why = lines:next()
     assert(again == nil and tostring(again_why) == tostring(why))
   end
   for _, bad in ipairs({ 0, -1 }) do
@@ -1117,13 +1117,13 @@ local function test_lines_survive_a_timeout_or_a_cancel()
   for _, why in ipairs({ Poll.TIMEOUT, Poll.CANCELLED }) do
     local r: Paused = { chunks = { "par", "", "tial\nnext\n" }, why = why, at = 0, skip = nil }
     local lines = Stream.lines(r)
-    local line, trouble = lines:read()
+    local line, trouble = lines:next()
     assert(line == nil and tostring(trouble) == why, trouble)
     assert(lines:failure() == trouble, "a loop that stops here is not taken for the end")
     assert(Test.line(lines) == "partial")
     assert(lines:failure() == nil, lines:failure())
     assert(Test.line(lines) == "next")
-    local last, _ = lines:read()
+    local last, _ = lines:next()
     assert(last == false)
   end
 end
@@ -1147,7 +1147,7 @@ local function test_each_gives_the_lines_read_gives()
     local by_read: mut {string} = {}
     local reading = Stream.lines(make(text), 9)
     while true do
-      local line, why = reading:read()
+      local line, why = reading:next()
       assert(line ~= nil, tostring(why))
       if line == false then break end
       by_read[#by_read + 1] = line
@@ -1235,7 +1235,7 @@ end
 local function test_rest_after_a_failure_answers_the_failure()
   local lines = Stream.lines(trickle("ok\n123456\nafter"), 5)
   assert(Test.line(lines) == "ok")
-  local _, why = lines:read()
+  local _, why = lines:next()
   assert(tostring(why):find("longer than 5 bytes", 1, true) ~= nil, why)
   local rest = lines:rest()
   for _ = 1, 2 do
@@ -1261,7 +1261,7 @@ local function test_rest_after_a_raise_keeps_the_start_of_a_line()
   }
   local lines = Stream.lines(r)
   assert(Test.line(lines) == "a")
-  Test.raises(function() local _, _ = lines:read() end)
+  Test.raises(function() local _, _ = lines:next() end)
   local got = assert(Stream.read_all(lines:rest()))
   assert(got == "partial\nbody", got)
 end
@@ -1285,7 +1285,7 @@ local function test_rest_ends_the_lines_and_closes_the_reader()
   assert(Test.line(lines) == "a")
   local rest = lines:rest()
   for _, call in ipairs({
-      function() local _, _ = lines:read() end,
+      function() local _, _ = lines:next() end,
       function() lines:rest() end,
       function()
         for _ in lines:each() do

@@ -6,7 +6,7 @@
 ---     local server <close> = assert(Net.listen(Net.unix(dir .. "/app.sock")))
 ---     local conn <close> = assert(server:accept())
 ---     local lines = Stream.lines(conn) -- holds what it read past a line: see `rest`
----     local line = lines:read()
+---     local line = lines:next()
 ---
 --- An address's `kind` selects its fields: "unix" takes a socket file's
 --- path; "tcp" and "udp" take a numeric host and port.
@@ -147,9 +147,9 @@ local class SocketListener
   --- nil for no limit. A value no wait can last raises, naming
   --- `timeout_ns`, at the caller. The connections accepted after start
   --- with the same.
-  function set_timeout(self, wait_ns: integer?)
-    Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    self.limit = wait_ns
+  function set_timeout(self, timeout_ns: integer?)
+    Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
+    self.limit = timeout_ns
   end
 
   --- The next connection, waiting for one as long as `timeout_ns`
@@ -159,9 +159,9 @@ local class SocketListener
   --- caught (message "interrupted"), "closed" for a closed listener, else
   --- "other" (the system's words). A cancelled task's call fails so even
   --- where a connection is there to take, and leaves it to the next call.
-  function accept(self, wait_ns?: integer): (Connection.Conn) | (nil, Failure)
-    Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    wait_ns = wait_ns or self.limit
+  function accept(self, timeout_ns?: integer): (Connection.Conn) | (nil, Failure)
+    Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
+    timeout_ns = timeout_ns or self.limit
     give_way()
     local fd = self.fd
     while true do
@@ -170,7 +170,7 @@ local class SocketListener
       local connection, why, errno = raw.accept(fd)
       if connection ~= nil then return Connection.new(connection, self.limit) end
       if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
-      local ready, waiting = waited(fd, false, wait_ns)
+      local ready, waiting = waited(fd, false, timeout_ns)
       if not ready then return nil, Failure.of_words(waiting) end
     end
   end
@@ -257,9 +257,9 @@ local class UdpSocket
   --- Sets how long `send` and `receive` wait by default, in nanoseconds,
   --- from 0; nil for no limit. A value no wait can last raises, naming
   --- `timeout_ns`, at the caller.
-  function set_timeout(self, wait_ns: integer?)
-    Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    self.limit = wait_ns
+  function set_timeout(self, timeout_ns: integer?)
+    Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
+    self.limit = timeout_ns
   end
 
   --- Sends `data`, possibly empty, as one datagram to `to`, a
@@ -306,9 +306,9 @@ local class UdpSocket
   --- returned, that table and its address are filled and returned, not
   --- new ones: a loop that reads each datagram before the next makes no
   --- tables for each.
-  function receive(self, wait_ns?: integer, into?: raw_socket.Packet): (raw_socket.Packet) | (nil, Failure)
-    Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    wait_ns = wait_ns or self.limit
+  function receive(self, timeout_ns?: integer, into?: raw_socket.Packet): (raw_socket.Packet) | (nil, Failure)
+    Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
+    timeout_ns = timeout_ns or self.limit
     give_way()
     local fd = self.fd
     while true do
@@ -317,7 +317,7 @@ local class UdpSocket
       local packet, why, errno = raw.recvfrom(fd, DATAGRAM_MAX, into)
       if packet ~= nil then return packet end
       if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
-      local ready, waiting = waited(fd, false, wait_ns)
+      local ready, waiting = waited(fd, false, timeout_ns)
       if not ready then return nil, Failure.of_words(waiting) end
     end
   end
@@ -528,11 +528,11 @@ local record Net
   interface Acceptor
     --- Where it listens.
     address: Address
-    --- The next connection, waiting as long as `wait_ns` (nil for the
+    --- The next connection, waiting as long as `timeout_ns` (nil for the
     --- acceptor's own limit); nil and a [`Failure`] where none comes, of
     --- kind "cancelled" in a cancelled task, and of kind "closed" where
     --- none will come again ([`Failure.closed`]).
-    accept: function(Acceptor, wait_ns?: integer): (Conn) | (nil, Failure)
+    accept: function(Acceptor, timeout_ns?: integer): (Conn) | (nil, Failure)
     --- Stops listening; a wait in `accept` ends. Safe to call more than once.
     close: function(Acceptor): (true) | (nil, Failure)
   end
@@ -2681,7 +2681,7 @@ end
 ---     end, function(port: integer)
 ---       local client <close> = assert(Net.connect(Net.tcp("127.0.0.1", port)))
 ---       assert(client:write("hello\n"))
----       assert(Stream.lines(client):read() == "hello")
+---       assert(Stream.lines(client):next() == "hello")
 ---     end)
 ---
 --- `body` runs where [`Poll.within`] calls it: in the calling task where

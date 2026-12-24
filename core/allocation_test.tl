@@ -113,7 +113,7 @@ local function test_the_store_finalizes_its_statement_whenever_an_allocation_fai
     assert(Store.bytecode("cosmic.fs"))
   end)
   ended = ended + AllocationFixture.under_every_failure(function()
-    Store.meta("compiler")
+    Store.meta("runtime_basis")
   end)
   assert(ended > 0, "copying a module's bytes out allocates")
   collectgarbage("collect")
@@ -300,7 +300,7 @@ end
 local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
-  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl = 60,
+  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl_seconds = 60,
     txt = { "found" } }
   local before = AllocationFixture.next_descriptor(tmp)
   local bytes, blocks = testing.c_heap()

@@ -24,7 +24,6 @@ local sys = require("cosmic.sys")
 local identity = require("internal.build.identity")
 local importer = require("internal.build.importer")
 local code_identity = require("internal.build.code_identity")
-local GrammarMode = require("internal.build.grammar_mode")
 
 --- A core change boots unless COSMIC_AUTO_BOOT is "0".
 --- How the test runner's tool, which is not built from any tree of a test, is seen at `root`, a tree it is told was
@@ -198,26 +197,18 @@ local function test_boot_into_boots_once(tmp: string)
   assert(trouble == "the tool is still stale after a reboot", trouble)
 end
 
---- The marker holds only for the tool the reboot entered: a process that
---- inherits it and runs another tool (a cosmic of another checkout) is
---- not one a reboot entered, and boots, while the tool it names refuses,
---- as does one naming a tool that is not there to tell apart.
-local function test_boot_into_holds_the_marker_only_for_the_tool_it_names(tmp: string)
+--- The marker holds only in the process the reboot entered: one that process starts inherits it and boots, while the
+--- process it names refuses.
+local function test_boot_into_holds_the_marker_only_for_the_process_it_names(tmp: string)
   local root = tmp .. "/tree"
   assert(Fs.mkdirs(root .. "/bin"))
   assert(Fs.write(root .. "/bin/zig", "#!/nonexistent/interpreter\n", 0x1ed))
-  assert(Fs.mkdirs(tmp .. "/elsewhere"))
-  assert(Fs.write(tmp .. "/elsewhere/cosmic", "", 0x1ed))
-  local other = reboot.boot_into(root, { "test" },
-    { COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = tmp .. "/elsewhere/cosmic" })
-  assert(other ~= "the tool is still stale after a reboot" and other ~= "", other)
-  local running = assert(Proc.executable())
+  local child = reboot.boot_into(root, { "test" },
+    { COSMIC_REBOOTED = "1", COSMIC_REBOOTED_PROCESS = tostring(Proc.pid() + 1) })
+  assert(child ~= "the tool is still stale after a reboot" and child ~= "", child)
   local own = reboot.boot_into(root, { "test" },
-    { COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = running })
+    { COSMIC_REBOOTED = "1", COSMIC_REBOOTED_PROCESS = tostring(Proc.pid()) })
   assert(own == "the tool is still stale after a reboot", own)
-  local gone = reboot.boot_into(root, { "test" },
-    { COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = tmp .. "/gone/cosmic" })
-  assert(gone == "the tool is still stale after a reboot", gone)
 end
 
 --- A checkout in `tmp` whose bin/zig is a fake that records how it was
@@ -285,24 +276,20 @@ local function test_every_core_into_boots_every_core_once(tmp: string)
   -- What the tool it enters runs in, the fake having written none to enter.
   assert(environment["COSMIC_REBOOTED"] ~= "1" and environment["COSMIC_REBOOTED"] ~= "2",
     "the boot of every core entered its tool as a stale reboot does")
-  assert(environment["COSMIC_REBOOTED_TOOL"] == paths.resolve(checkout).tool,
-    "the boot of every core did not name the tool it entered: " .. tostring(environment["COSMIC_REBOOTED_TOOL"]))
+  assert(environment["COSMIC_REBOOTED_PROCESS"] == tostring(Proc.pid()),
+    "the boot of every core did not name the process it entered: " .. tostring(environment["COSMIC_REBOOTED_PROCESS"]))
   assert(reboot.every_core_into({ "build" }, own, environment) == nil, "booted every core a second time")
   local ran, _ = Fs.read(checkout .. "/bin/ran")
   assert(ran == nil, "booted every core a second time")
 end
 
---- A boot of every core that entered another tool says nothing of this
---- one: a process that inherits its marker, naming that tool, boots every
---- core of its own checkout.
-local function test_every_core_into_boots_where_the_marker_names_another_tool(tmp: string)
+--- A boot of every core says nothing of what the process it entered starts: that one inherits the marker and boots
+--- every core of its own checkout.
+local function test_every_core_into_boots_where_the_marker_names_another_process(tmp: string)
   local checkout, own = checkout_with_zig(tmp)
-  assert(Fs.write(own.tool, "", 0x1ed))
-  assert(Fs.mkdirs(tmp .. "/elsewhere"))
-  assert(Fs.write(tmp .. "/elsewhere/cosmic", "", 0x1ed))
-  local environment: mut {string:string} = { COSMIC_REBOOTED = "cores", COSMIC_REBOOTED_TOOL = tmp .. "/elsewhere/cosmic" }
+  local environment: mut {string:string} = { COSMIC_REBOOTED = "cores", COSMIC_REBOOTED_PROCESS = tostring(Proc.pid() + 1) }
   assert(reboot.every_core_into({ "build" }, own, environment) ~= nil)
-  assert(assert(Fs.read(checkout .. "/bin/ran")) == every_core_words, "a marker naming another tool held here")
+  assert(assert(Fs.read(checkout .. "/bin/ran")) == every_core_words, "a marker naming another process held here")
 end
 
 --- It boots nothing, and returns nil, where the tool is told not to boot
@@ -332,17 +319,6 @@ local function test_every_core_into_boots_only_where_the_tool_boots(tmp: string)
   -- The same tool, with none of those in its way, boots: each case above held it back.
   assert(reboot.every_core_into({ "build" }, own, {}) ~= nil)
   assert(assert(Fs.read(checkout .. "/bin/ran")) == every_core_words, "the tool held back above does not boot at all")
-end
-
---- The tree's compiler has moved from the tool's when their identities
---- differ; an identity that could not be taken, on either side, is no
---- evidence of a move.
-local function test_compiler_moved_compares_identities()
-  assert(reboot.compiler_moved("old", "new"))
-  assert(not reboot.compiler_moved("same", "same"))
-  assert(not reboot.compiler_moved(nil, "new"))
-  assert(not reboot.compiler_moved("old", nil))
-  assert(not reboot.compiler_moved(nil, nil))
 end
 
 --- A rebuild whose compile failed because the compiler moved boots, as a
@@ -971,8 +947,8 @@ local function fresh_tool(tmp: string, stamp_of: string): reboot.Seen, string, p
   local fingerprint = assert(identity.record_fingerprint(handle.db, checkout))
   assert(work.close(handle))
   local settled: {string:string} = { built_from = assert(tree.built_from(checkout)), boot_hash = fingerprint.boot,
-    written_by = "this writer", writer = "this writer", compiler = "this compiler",
-    compiled_by = code_identity.coded(GrammarMode.tool("this compiler")), stamp_of = stamp_of }
+    written_by = "this writer", writer = "this writer",
+    compiled_by = code_identity.coded(), stamp_of = stamp_of }
   return { tool = layout.tool, environment = {}, meta = settled }, project, layout
 end
 

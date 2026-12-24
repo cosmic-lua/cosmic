@@ -131,7 +131,7 @@ local function test_alone_searches_only_the_binarys_own_database()
       "return table.unpack(t)"))
   Store.alone(many) -- checked: not_assignable
   assert(#Store.databases() == before)
-  assert(Store.meta("compiler") ~= nil)
+  assert(Store.meta("runtime_basis") ~= nil)
 end
 
 --- [`Store.holds`] tells a module the binary has a row of from a name it has none of, where [`Store.source`] returns

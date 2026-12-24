@@ -15,8 +15,8 @@
 --- modules to compile are a query over them.
 ---
 --- A module's key is its kind, the content hash of its source, the
---- keys of everything it imports, and the identity of the compiler
---- that compiled it -- see [`internal.build.identity`]'s `Identities`. An unchanged
+--- keys of everything it imports, and the identity of the code
+--- that compiled it ([`internal.build.code_identity`]). An unchanged
 --- key is a stat; a changed one recompiles what depended on it.
 
 local Clock = require("cosmic.clock")
@@ -72,8 +72,10 @@ local record importer
 
   record Result
     modules: {Module}
-    --- The compiler identity every key in `modules` carries.
+    --- The identity of the code that compiled, which every key in `modules` carries ([`internal.build.code_identity`]).
     tool: string
+    --- The tree's identities, as a self-build recorded them ([`importer.compile_tree`]).
+    mut identities?: identities.Identities
     mut main?: string
     -- One message per `kind = "test"` module refused compilation
     -- because it both defines its own tests and returns its own value;
@@ -1919,48 +1921,44 @@ local function compile_derived(handle: work.Handle, tool: string,
   return c.result, ""
 end
 
---- The compiler a self-build runs, chosen once the tree's identities are
---- recorded.
-local type Choose = function(identities.Identities): string?, string
-
---- A self-build chooses the compiler that actually runs only after the
---- complete tree identities are recorded.
-local function prepare_compile(handle: work.Handle, tool: string,
+--- Derives, then compiles by `tool`; nil for a self-build ([`importer.compile_tree`]), which records the tree's identities
+--- and names the code that compiles itself.
+local function prepare_compile(handle: work.Handle, tool: string?,
                                unjudged: boolean?, shared: importer.Shared?,
-                               choose: Choose?,
                                checks: importer.Checked?, target: string?,
                                outcome: importer.Outcome?): importer.Result?, string
   local broken: {derivation.Broken} = {}
   local parses, derive_trouble = importer.derive(handle, shared, broken, outcome) -- checked: not_assignable
   if parses == nil then return nil, derive_trouble end
-  if choose ~= nil then
+  local own: identities.Identities? = nil
+  if tool == nil then
     local recorded, record_trouble = identities.record_identities(handle.db)
     if recorded == nil then return nil, record_trouble end
-    local selected, select_trouble = choose(recorded)
-    if selected == nil then return nil, select_trouble end
-    tool = selected
-    -- What it is made by is the code that reads: the checker and the readers. A boot runs the tree's own, which the
-    -- tool it stands in for does not carry yet, so the tree says what it is; a rebuild runs the tool's.
+    own = recorded
+    -- A boot runs the tree's own code, which the tool it stands in for does not carry yet, so the tree says what it is;
+    -- a rebuild runs the tool's. Either reads the tree's declarations of the language, so the basis is the tree's.
     local code_identity = require("internal.build.code_identity")
     if Store.booting() then
-      local coded, coded_trouble = code_identity.coded_of(tool, handle.db)
+      local coded, coded_trouble = code_identity.coded_of(handle.db, recorded.runtime_basis)
       if coded == nil then return nil, coded_trouble end
       tool = coded
     else
-      tool = code_identity.coded(tool)
+      tool = code_identity.coded(recorded.runtime_basis)
     end
   end
-  return compile_derived(handle, tool, parses, unjudged, shared, checks, target, broken, outcome)
+  local result, trouble = compile_derived(handle, tool, parses, unjudged, shared, checks, target, broken, outcome)
+  if result == nil then return nil, trouble end
+  result.identities = own
+  return result, ""
 end
 
 --- The cache belongs to the whole derive/identity/compile operation,
 --- including successful rows offered before a later phase fails.
-local function consuming_compile(handle: work.Handle, tool: string,
+local function consuming_compile(handle: work.Handle, tool: string?,
                                  unjudged: boolean?, shared: importer.Shared?,
-                                 choose?: function(identities.Identities): string?, string,
                                  checks?: importer.Checked, target?: string,
                                  outcome?: importer.Outcome): importer.Result?, string
-  local result, trouble = prepare_compile(handle, tool, unjudged, shared, choose, checks, target, outcome)
+  local result, trouble = prepare_compile(handle, tool, unjudged, shared, checks, target, outcome)
   if shared ~= nil then shared.finish() end
   if result == nil then return nil, trouble end
   if shared ~= nil then result.statics = shared.statics end
@@ -1974,7 +1972,7 @@ end
 --- entry of the compiles every checkout shares, and the verdict of a test
 --- keyed by it is kept apart from a test run without.
 ---
---- `wraps` says the checks are the calls of `__fact` that the new checker's code
+--- The checks are the calls of `__fact` that the new checker's code
 --- generator writes at the reads a test narrowed ([`lang.fact_wraps`]) and the calls of
 --- `__cosmic_tc` at the typed parameters of a function, the values of a `return` and the
 --- fields written ([`lang.boundary_checks`]), and not
@@ -1982,8 +1980,8 @@ end
 --- what the compile adds, so a list of checks that grows moves it and no entry compiled with fewer is used. A
 --- compile cached with the one never serves a request for the other,
 --- nor for none.
-function importer.checked_tool(tool: string, wraps?: boolean): string
-  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-names\0counted" else "\0run-time-checks" end))
+function importer.checked_tool(tool: string): string
+  return Hash.hex_sha256(tool .. "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-names\0counted")
 end
 
 --- What a compile that asked to be reused stood on, and what it made.
@@ -2029,10 +2027,10 @@ end
 --- fails still pays for each module once; a compile another tool
 --- made, or one no run has used lately, is dropped.
 ---
---- The tree is read, checked and written by the new checker ([`internal.build.pipeline`]) in this process: `tool` is the one
---- [`internal.build.grammar_mode`] chose, and the keys hold the code that reads as well ([`code_identity.coded`]).
+--- The tree is read, checked and written by the new checker ([`internal.build.pipeline`]) in this process, by the code `tool`
+--- names ([`code_identity.coded`]).
 --- @param handle the working database the tree is staged in
---- @param tool the identity of the compiler doing the compiling, which
+--- @param tool the identity of the code doing the compiling, which
 ---   every key carries
 --- @param unjudged whether a module internal.build.syntax_contracts refuses is kept
 ---   rather than refused: a stale tool rebuilding itself ([`internal.build.reboot`])
@@ -2058,15 +2056,13 @@ end
 function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
                           shared?: importer.Shared, checks?: boolean, again?: boolean,
                           outcome?: importer.Outcome, wanted?: importer.Wanted): importer.Result?, string
-  -- What it is made by is the code that reads: the checker and the readers.
-  tool = require("internal.build.code_identity").coded(tool)
   local checked: importer.Checked? = nil
   if checks == true then
     checked = { plain_tool = tool, wanted = wanted }
-    tool = importer.checked_tool(tool, true)
+    tool = importer.checked_tool(tool)
   end
   if again ~= true or wanted ~= nil then
-    return consuming_compile(handle, tool, unjudged, shared, nil, checked, nil, outcome)
+    return consuming_compile(handle, tool, unjudged, shared, checked, nil, outcome)
   end
   -- The caller built this tree already, in this process, and asks for that
   -- build where nothing it stands on has moved.
@@ -2085,7 +2081,7 @@ function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
     }
     return again_result, ""
   end
-  local result, trouble = consuming_compile(handle, tool, unjudged, shared, nil, checked, nil, outcome)
+  local result, trouble = consuming_compile(handle, tool, unjudged, shared, checked, nil, outcome)
   kept.standing = nil
   if result == nil then return nil, trouble end
   local state = tree_state(handle.db)
@@ -2113,7 +2109,7 @@ end
 -- stops a file run whatever the file reaches.
 function importer.compile_for(handle: work.Handle, tool: string, target: string,
                               shared?: importer.Shared, outcome?: importer.Outcome): importer.Result?, string
-  return consuming_compile(handle, require("internal.build.code_identity").coded(tool), false, shared, nil, nil, target, outcome)
+  return consuming_compile(handle, tool, false, shared, nil, target, outcome)
 end
 
 --- The build the working database `db` holds the plan of, its modules in their order and under their keys as
@@ -2123,7 +2119,6 @@ end
 --- of the compiler `tool`, which refused nothing. Nil where the plan is not of the modules the database derives: the
 --- caller builds.
 function importer.last_build(db: Database, tool: string): importer.Result?
-  tool = require("internal.build.code_identity").coded(tool)
   local modules, _ = plans.collect(db)
   if modules == nil then return nil end
   local planned, _ = db:rows("SELECT path, key, graph FROM plan ORDER BY ordinal")
@@ -2148,16 +2143,16 @@ function importer.last_build(db: Database, tool: string): importer.Result?
 end
 
 --- Compiles a self-build after deriving its sources and recording its
---- complete identities. `choose` selects the compiler actually running:
---- the tree's for a boot, the running tool's until a rebuild settles.
+--- complete identities, keyed by the code that compiles: the tree's for a
+--- boot, the running tool's for a rebuild ([`internal.build.code_identity`]), on
+--- the tree's runtime basis.
 --- Like [`importer.compile`], consumes `shared`, finishing
 --- it exactly once on success or failure. The working database and its
 --- transaction remain the caller's, as does publishing the completed
---- projection. `choose` returns the tool string [`internal.build.grammar_mode`] makes of the compiler's identity.
-function importer.compile_tree(handle: work.Handle, choose: function(identities.Identities): string?, string,
-                               unjudged: boolean, shared?: importer.Shared,
+--- projection.
+function importer.compile_tree(handle: work.Handle, unjudged: boolean, shared?: importer.Shared,
                                outcome?: importer.Outcome): importer.Result?, string
-  return consuming_compile(handle, "", unjudged, shared, choose, nil, nil, outcome)
+  return consuming_compile(handle, nil, unjudged, shared, nil, nil, outcome)
 end
 
 return importer

@@ -163,10 +163,7 @@ end
 --- wrote, with `argv` as the run's command line, the file at slot 1.
 local function run_projected(file: string, argv: {string}, tree_root: Root, name: string, database: string): integer
   local Store = require("cosmic.store")
-  -- TODO: attach this run's published projection before its writer releases
-  -- the publication lock, once writer exposes a stable-consumption callback:
-  -- another successful build can replace the path before this attach.
-  --
+  -- Another build of the tree may have replaced it since this run wrote it: the run then stands on that build.
   -- The projection is the tool's own output of this run, not a file it was handed.
   local attached, attach_trouble = Store.attach(database, { unchecked_bytecode = true })
   if not attached then

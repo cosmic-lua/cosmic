@@ -16,7 +16,7 @@ end
 --- A `Set-Cookie` line with the safe defaults, and the refusals that stop a
 --- browser dropping a cookie without a word.
 function Example.format()
-  local line = assert(Cookies.format("theme", "dark", { max_age = 86400 }))
+  local line = assert(Cookies.format("theme", "dark", { max_age_seconds = 86400 }))
   print(line)
   assert(line == "theme=dark; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax")
   local refused, why = Cookies.format("__Host-sid", "abc")

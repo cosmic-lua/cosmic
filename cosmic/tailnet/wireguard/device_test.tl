@@ -83,11 +83,11 @@ local function wire(a_config?: Wireguard.PeerConfig, b_config?: Wireguard.PeerCo
   local bc = b_config or {}
   assert(w.a:set_peer(b_key.public.bytes, {
     allowed_ips = ac.allowed_ips or { "100.64.0.2/32", "fd7a:115c:a1e0::2/128" }, endpoint = "b:51820",
-    psk = ac.psk, hybrid = ac.hybrid, keepalive = ac.keepalive,
+    psk = ac.psk, hybrid = ac.hybrid, keepalive_seconds = ac.keepalive_seconds,
   }))
   assert(w.b:set_peer(a_key.public.bytes, {
     allowed_ips = bc.allowed_ips or { "100.64.0.1/32", "fd7a:115c:a1e0::1/128" }, endpoint = bc.endpoint,
-    psk = bc.psk, hybrid = bc.hybrid, keepalive = bc.keepalive,
+    psk = bc.psk, hybrid = bc.hybrid, keepalive_seconds = bc.keepalive_seconds,
   }))
   return w
 end
@@ -358,7 +358,7 @@ local function test_a_keepalive_answers_data_after_keepalive_timeout()
 end
 
 local function test_a_persistent_keepalive_starts_and_holds_a_session()
-  local w = wire({ keepalive = 25 })
+  local w = wire({ keepalive_seconds = 25 })
   -- Turning it on sent a keepalive, so a handshake.
   pump(w)
   assert(w.a:peer(w.b_key.public.bytes)!.established)
@@ -388,7 +388,7 @@ local function test_a_raise_in_a_persistent_keepalive_leaves_the_next_due()
   })
   local public = b_key.public.bytes
   local ok, err = pcall(function()
-    assert(a:set_peer(public, { allowed_ips = { "100.64.0.2/32" }, keepalive = 25 }))
+    assert(a:set_peer(public, { allowed_ips = { "100.64.0.2/32" }, keepalive_seconds = 25 }))
   end)
   assert(not ok and tostring(err):find("^clock\n") ~= nil and #sent == 0)
   assert(a:deadline() == now + 25 * SECOND)
@@ -406,8 +406,8 @@ local function test_a_configured_endpoint_takes_the_first_datagram()
   local w = wire()
   assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
   assert(w.flight[1]!.endpoint == "b:51820")
-  local _, bad = w.a:set_peer(w.b_key.public.bytes, { keepalive = 65536 })
-  assert(bad ~= nil and bad.message == "wireguard: keepalive is from 0 to 65535 seconds")
+  local _, bad = w.a:set_peer(w.b_key.public.bytes, { keepalive_seconds = 65536 })
+  assert(bad ~= nil and bad.message == "wireguard: keepalive_seconds is from 0 to 65535")
 end
 
 local function test_a_cookie_reply_under_load_lets_the_next_initiation_through()

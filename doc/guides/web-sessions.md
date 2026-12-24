@@ -24,7 +24,7 @@ next page: at most 10 are kept, of at most 500 bytes each.
   browser can read it, so never put a secret in it. A copy stays valid until
   it expires, even after logout. That is 14 days after the session starts or
   `regenerate()` renews it, unless [`Session.middleware`] is given another
-  `max_age` (in seconds). With `rolling = true`, a session in use is also
+  `max_age_ns` (in nanoseconds). With `rolling = true`, a session in use is also
   renewed once less than half of that is left.
 
   The signed token is limited to 3800 bytes by default, so that the whole
@@ -57,10 +57,10 @@ person has several of these ends the sessions of each.
 the request's own session (from `session:id()`), to mark it on the page, or
 false where it is not live.
 
-With `seen_interval`, the store notes when and from which client address
+With `seen_interval_ns`, the store notes when and from which client address
 each session was last used. It writes after a request that reads or saves
 the session, at most once per interval: a page that polls every second
-writes once a minute with `seen_interval = 60`. Without it nothing is noted. A table an earlier version
+writes once a minute with `seen_interval_ns = Clock.seconds(60)`. Without it nothing is noted. A table an earlier version
 made gains the columns, and each of its sessions a public id, the first time
 it is opened.
 
@@ -292,7 +292,7 @@ local function test_login_gives_the_session_a_new_id_and_logout_ends_it()
 end
 
 local function test_a_user_lists_their_sessions_and_ends_one_by_its_id()
-  local store = assert(SessionSqlite.store((assert(Sqlite.memory())), { seen_interval = 60 }))
+  local store = assert(SessionSqlite.store((assert(Sqlite.memory())), { seen_interval_ns = Clock.seconds(60) }))
   local laptop = browser(Greet.app{ store = store })
   local phone = browser(Greet.app{ store = store })
   laptop:post("/login")

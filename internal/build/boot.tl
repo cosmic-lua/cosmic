@@ -12,7 +12,6 @@ local Compress = require("cosmic.compress")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
-local GrammarMode = require("internal.build.grammar_mode")
 local identity = require("internal.build.identity")
 local importer = require("internal.build.importer")
 local refusals = require("internal.build.refusals")
@@ -119,14 +118,13 @@ end
 --- raw cores matter. Says why on failure, returning nil, and whether the
 --- tree was refused (a checker's finding, a source that does not parse), with
 --- no file moved under the stage: a boot of any core would refuse it alike.
-local function stage(root: string, working: build_paths.Layout, output: build_paths.Layout,
-                     started: integer): Staged?, boolean
+local function stage(root: string, output: build_paths.Layout, started: integer): Staged?, boolean
   local made, mkdir_trouble = Fs.mkdirs(output.bin)
   if not made then
     log:complain("boot: " .. tostring(mkdir_trouble))
     return nil, false
   end
-  local handle, open_trouble = work.open(root, working.directory, "boot")
+  local handle, open_trouble = work.open(root, output.directory, "boot")
   if handle == nil then
     log:complain("boot: " .. open_trouble)
     return nil, false
@@ -177,17 +175,12 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
     return nil, false
   end
 
-  -- The tree's own identities, which are this boot's: the bridge runs the
-  -- tree's build code. Parsed first, so the compiler closure is whole on a
-  -- fresh working database and keys exactly as a warm build does. The new
-  -- checker compiles the tree, in this process ([`importer.compile_tree`]).
+  -- Keyed by the tree's own code, which is this boot's: the bridge runs the tree's build code
+  -- ([`importer.compile_tree`]).
   -- A source the compile refuses before it checks (one that does not parse, a reserved directory) is told through
   -- `outcome`, which says so: as much the tree's refusal as a checker's finding.
   local outcome = importer.telling()
-  local result, compile_trouble = importer.compile_tree(handle,
-    function(recorded: identity.Identities): string, string
-      return GrammarMode.tool(recorded.compiler), ""
-    end, false, shared_compiles.for_build(), outcome)
+  local result, compile_trouble = importer.compile_tree(handle, false, shared_compiles.for_build(), outcome)
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local moved_paths, _ = work.moved_since_stage(handle)
@@ -270,24 +263,24 @@ local function describe(staged: Staged): string
 end
 
 --- Writes the tool: the artifact prefix over every raw core in `images`,
---- then the carried database `stage` wrote. The tool is written last and
+--- then the carried database `stage` wrote, to `tool`. The tool is written last and
 --- whole, so a failure anywhere before leaves the previous one in place.
 --- A core `stubs` names a decoder stub for is stored compressed beside it
 --- ([`artifact.Packing`]); the rest are raw.
---- `expected`, when given, is the digest the database must have. Returns
---- the database's length, or nil having said why.
+--- `expected` is the digest the database must have. Returns the database's
+--- length, or nil having said why.
 local function assemble(manifest_records: string, images: {string:string},
                         stubs: {string:string}?,
                         selected_configuration: integer,
-                        output: build_paths.Layout,
-                        expected?: string): integer?
-  local database, read_trouble = Fs.read(output.carried)
+                        carried: string, expected: string,
+                        tool: string): integer?
+  local database, read_trouble = Fs.read(carried)
   if database == nil then
     log:complain("boot: " .. tostring(read_trouble))
     return nil
   end
-  if expected ~= nil and Hash.hex_sha256(database) ~= expected then
-    log:complain("boot: " .. output.carried ..
+  if Hash.hex_sha256(database) ~= expected then
+    log:complain("boot: " .. carried ..
         " is not the database the last stage stamped")
     return nil
   end
@@ -314,7 +307,7 @@ local function assemble(manifest_records: string, images: {string:string},
     return nil
   end
   local published, publish_trouble =
-    Fs.write(output.tool, program, 0x1ed)
+    Fs.write(tool, program, 0x1ed)
   if not published then
     log:complain("boot: " .. tostring(publish_trouble))
     return nil
@@ -322,28 +315,22 @@ local function assemble(manifest_records: string, images: {string:string},
   return #database
 end
 
---- @param root the tree to build
---- @param argv the command line: slot 4 is the host target, slot 5 is the
---- generated release target record file, and slot 6 the working directory.
---- A slot 4 of `--stage` or `--assemble` runs half of a boot and shifts
---- the slots above by one: `--stage` does the Teal work (staging, parsing,
---- compiling, the database and the carried database) without reading any
---- raw core, and `--assemble` reads every raw core and the carried
---- database `--stage` left and writes the tool. `bin/zig build boot` runs
---- the first as soon as the host core is linked and the second once every
---- core is, so the cores that only the assembly reads do not hold the
---- Teal work back. `--stage` ends by writing a stamp beside `carried.db`
---- (the database's digest, the records it ran for, its figures and time),
---- and removes the last one first; `--assemble` refuses a `carried.db` or
---- records the stamp does not name, so the step graph is not all that
---- pairs the two, and its `boot: ` summary reports the whole boot.
---- Neither takes a checked core.
---- A whole boot stores each release core compressed beside the decoder stub
+--- Half of a boot, which slot 4 names: `--stage` does the Teal work
+--- (staging, parsing, compiling, the database and the carried database)
+--- without reading any raw core, and `--assemble` reads every raw core and
+--- the carried database `--stage` left and writes the tool. `bin/zig build
+--- boot` runs the first as soon as the host core is linked and the second
+--- once every core is, so the cores that only the assembly reads do not
+--- hold the Teal work back. `--stage` ends by writing a stamp beside
+--- `carried.db` (the database's digest, the records it ran for, its figures
+--- and time), and removes the last one first; `--assemble` refuses a
+--- `carried.db` or records the stamp does not name, so the step graph is not
+--- all that pairs the two, and its `boot: ` summary reports both halves.
+--- An assembly stores each release core compressed beside the decoder stub
 --- of its target ([`internal.build.paths.stub`]), the one CI verifies; the checked
 --- core stays raw, as does everything of a `--host-only` boot.
---- A leading `--host-only` (before `--stage` or `--assemble`, or alone
---- before the host target of a whole boot) says the tool carries the
---- host's raw core alone: the assembly reads no other, and puts
+--- A leading `--host-only` (before `--stage` or `--assemble`) says the tool
+--- carries the host's raw core alone: the assembly reads no other, and puts
 --- [`artifact.placeholder`] where each other target's core goes, in the
 --- same portable layout the core accepts, so the tool runs as one of every
 --- core does. Every core of it is raw: the one compression a boot does is not
@@ -351,41 +338,45 @@ end
 --- built. `cosmic build` of a portable program refuses such a tool
 --- ([`internal.build.embed`]). Without it every raw core is read and the tool is the
 --- one CI verifies, byte for byte as it has been.
---- Slots 7 through 9 optionally set the checked raw core, four-entry record
---- file and checked output directory
+--- Slots 8 through 10 of an assembly optionally name the checked raw core,
+--- the four-entry record file and the directory the checked tool is written
+--- to: `bin/zig build sanitized` writes it over the database the release
+--- core's stage left, which does not turn on the core that staged it.
+--- @param root the tree to build
+--- @param argv the command line: slot 5 is the host target, slot 6 the
+--- generated release target record file, and slot 7 the working directory
 --- @entry the module's value, which `bin/zig build boot` runs
 local function boot(root: string, argv: {string}): integer
   local started = Clock.monotonic_ns()
   local first = 4
-  local mode = "boot"
   local host_only = false
   if argv[first] == "--host-only" then
     host_only = true
     first = first + 1
   end
-  local flag = argv[first]
-  if flag ~= nil and (flag == "--stage" or flag == "--assemble") then
-    mode = flag:sub(3)
-    first = first + 1
-  end
-  --- The command line's slot `n`, counted as a whole boot's.
+  --- The command line's slot `n`, counted without a leading `--host-only`.
   local function slot(n: integer): string?
     return argv[n + first - 4]
   end
-  local host = slot(4)
+  local mode = slot(4)
+  if mode ~= "--stage" and mode ~= "--assemble" then
+    log:complain("boot: " .. "the command line names no half of a boot (--stage or --assemble)")
+    return 1
+  end
+  local host = slot(5)
   if host == nil or host == "" then
     log:complain("boot: " .. "the command line names no host target")
     return 1
   end
   -- The build directory bin/zig resolved and handed zig as its prefix.
-  local working_directory = slot(6)
+  local working_directory = slot(7)
   if working_directory == nil or working_directory == "" then
     log:complain("boot: " .. "the command line names no working directory")
     return 1
   end
   local working = build_paths.under(working_directory)
 
-  local records_path = slot(5)
+  local records_path = slot(6)
   if records_path == nil or records_path == "" then
     log:complain("boot: " .. "the command line names no target records")
     return 1
@@ -395,8 +386,8 @@ local function boot(root: string, argv: {string}): integer
     log:complain("boot: " .. tostring(records_trouble))
     return 1
   end
-  if mode ~= "boot" and (slot(7) ~= nil or slot(8) ~= nil or slot(9) ~= nil) then
-    log:complain("boot: " .. "a half boot takes no checked core")
+  if mode == "--stage" and slot(8) ~= nil then
+    log:complain("boot: " .. "a stage takes no checked core")
     return 1
   end
 
@@ -416,7 +407,7 @@ local function boot(root: string, argv: {string}): integer
     end
     -- The staging half never reads a raw core: it is the point of
     -- running it before the cores other than this process's own exist.
-    if mode ~= "stage" then
+    if mode ~= "--stage" then
       local image: string?
       local failure = ""
       if host_only and target ~= host then
@@ -453,17 +444,23 @@ local function boot(root: string, argv: {string}): integer
     return 1
   end
 
-  local output_directory = slot(9)
-  local output = if output_directory ~= nil then build_paths.under(output_directory) else working end
+  local output = working
   local selected_configuration = 1
   local manifest_records = records
-  local checked_path = slot(7)
+  local checked_path = slot(8)
   if checked_path ~= nil then
-    local checked_records_path = slot(8)
+    local checked_records_path = slot(9)
     if checked_records_path == nil then
       log:complain("boot: " .. "checked boot names no checked target records")
       return 1
     end
+    -- Else the checked tool would take the release one's place.
+    local output_directory = slot(10)
+    if output_directory == nil then
+      log:complain("boot: " .. "checked boot names no output directory")
+      return 1
+    end
+    output = build_paths.under(output_directory)
     local checked, checked_trouble = Fs.read(checked_path)
     if checked == nil then
       log:complain("boot: " .. tostring(checked_trouble))
@@ -491,25 +488,22 @@ local function boot(root: string, argv: {string}): integer
     images[checked_name] = checked
     manifest_records = checked_records
     selected_configuration = 2
-  elseif slot(8) ~= nil then
-    log:complain("boot: " .. "checked target records name no checked raw core")
-    return 1
   end
 
-  if mode == "stage" then
+  if mode == "--stage" then
     -- No stamp survives into a stage that has not finished: an
     -- interrupted one leaves the assembly nothing to trust.
-    local _, _ = Fs.remove(stamp_path(output))
-    local _, _ = Fs.remove(output.refused)
-    local made, refused = stage(root, working, output, started)
-    if made == nil then return unstaged(output, refused) end
-    local database, read_trouble = Fs.read(output.carried)
+    local _, _ = Fs.remove(stamp_path(working))
+    local _, _ = Fs.remove(working.refused)
+    local made, refused = stage(root, working, started)
+    if made == nil then return unstaged(working, refused) end
+    local database, read_trouble = Fs.read(working.carried)
     if database == nil then
       log:complain("boot: " .. tostring(read_trouble))
       return 1
     end
     local stamped, stamp_trouble =
-      Fs.write(stamp_path(output), stamp_text(made, database, records))
+      Fs.write(stamp_path(working), stamp_text(made, database, records))
     if not stamped then
       log:complain("boot: " .. tostring(stamp_trouble))
       return 1
@@ -517,34 +511,29 @@ local function boot(root: string, argv: {string}): integer
     local _, _ = Fs.put(Fs.stderr, "stage: " .. describe(made) .. ", " .. clock.took(started) .. "\n")
     return 0
   end
-  local staged: Staged
-  local expected: string? = nil
-  if mode == "boot" then
-    local _, _ = Fs.remove(output.refused)
-    local made, refused = stage(root, working, output, started)
-    if made == nil then return unstaged(output, refused) end
-    staged = made
-  else
-    local text, text_trouble = Fs.read(stamp_path(output))
-    if text == nil then
-      log:complain("boot: " .. tostring(text_trouble))
-      return 1
-    end
-    local read, read_trouble = read_stamp(text, records)
-    if read == nil then
-      log:complain("boot: " .. read_trouble)
-      return 1
-    end
-    staged, expected = read.staged, read.carried
+  local text, text_trouble = Fs.read(stamp_path(working))
+  if text == nil then
+    log:complain("boot: " .. tostring(text_trouble))
+    return 1
   end
+  local stamped, stamp_trouble = read_stamp(text, records)
+  if stamped == nil then
+    log:complain("boot: " .. stamp_trouble)
+    return 1
+  end
+  local made, mkdir_trouble = Fs.mkdirs(output.bin)
+  if not made then
+    log:complain("boot: " .. tostring(mkdir_trouble))
+    return 1
+  end
+  local staged = stamped.staged
   local database_length = assemble(manifest_records, images,
-    if host_only then nil else stubs end, selected_configuration, output, expected)
+    if host_only then nil else stubs end, selected_configuration,
+    working.carried, stamped.carried, output.tool)
   if database_length == nil then return 1 end
 
-  -- A whole boot's time: the stage's (which `--assemble` reads from its
-  -- stamp, and which may have run while other cores linked) and this run's.
-  local total_ms = clock.elapsed_ms(started)
-  if mode == "assemble" then total_ms = total_ms + staged.elapsed_ms end
+  -- The stage's time, which may have run while other cores linked, and this run's.
+  local total_ms = staged.elapsed_ms + clock.elapsed_ms(started)
   local _, _ = Fs.put(Fs.stderr, "boot: " .. plural.count(#targets, "target") ..
       (if host_only then " (the host's core only)" else "" end) .. ", " ..
       describe(staged) .. ", " ..

@@ -114,7 +114,7 @@ local record Jose
     --- The time in seconds since the epoch: the clock's by default.
     now?: integer
     --- How far the issuer's clock may be from this one, in seconds (60).
-    leeway?: integer
+    leeway_seconds?: integer
     --- Whether the token must hold `exp` (true).
     require_exp?: boolean
     --- The header's `typ` the token must have, compared without regard
@@ -419,7 +419,7 @@ local function verify_jwt_text(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOp
   local sub = claims["sub"]
   if not sub is string or sub == "" then return nil, "jose: the token names no sub" end
   local now = opts.now or (Clock.now_ns() // 1000000000)
-  local leeway = opts.leeway or 60
+  local leeway = opts.leeway_seconds or 60
   local exp, nbf, iat = date(claims, "exp"), date(claims, "nbf"), date(claims, "iat")
   if exp == false or nbf == false or iat == false then
     return nil, "jose: a date claim of the token is no number"
@@ -447,7 +447,7 @@ end
 --- The claims of the JWT `token`, when one of `keys` signed it as
 --- [`Jose.verify`] checks, `iss` is `opts.issuer`, `aud` holds
 --- `opts.audience`, and the time is within its `nbf` and `exp` and not
---- before its `iat`, give or take `opts.leeway`. Nil and why otherwise,
+--- before its `iat`, give or take `opts.leeway_seconds`. Nil and why otherwise,
 --- including for a header whose `typ` is not `opts.typ`, a payload that
 --- is no JSON object, a `sub` that is absent, empty or no string, a
 --- date claim that is no number, and no `exp` unless `opts.require_exp`

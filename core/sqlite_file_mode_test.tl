@@ -64,7 +64,7 @@ local function test_a_second_open_with_mode_keeps_the_locks_of_the_first(tmp: st
       local _, _ = sys.close(go.writer)
       local _, _ = sys.close(said.reader)
       local _, _ = sys.read(go.reader, 1)
-      local other, other_why = Sqlite.open(path, { writable = true, wait = 0 })
+      local other, other_why = Sqlite.open(path, { writable = true, busy_timeout_ns = 0 })
       local answer = tostring(other_why)
       if other ~= nil then
         local wrote, wrote_why = other:exec("BEGIN IMMEDIATE; INSERT INTO t VALUES ('other'); COMMIT")

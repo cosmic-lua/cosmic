@@ -14,7 +14,6 @@ local CodeText = require("internal.build.code_text")
 local CodeWalk = require("internal.build.code_walk")
 local identity = require("internal.build.identity")
 local importer = require("internal.build.importer")
-local code_identity = require("internal.build.code_identity")
 local build_paths = require("internal.build.paths")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
@@ -78,8 +77,8 @@ local function test_a_boot_names_its_analyzer_as_the_tool_it_writes()
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   assert(importer.derive(handle))
-  local identities = assert(identity.record_identities(handle.db))
-  local result = assert(importer.compile(handle, identities.compiler))
+  assert(identity.record_identities(handle.db))
+  local result = assert(importer.compile(handle, "boot-test"))
   assert(writer.write_result(handle, support.build_dir(root) .. "/cosmic.db", result))
   work.close(handle)
   local out = assert(Sqlite.open(support.build_dir(root) .. "/cosmic.db"))
@@ -226,7 +225,7 @@ local function test_the_tokens_of_the_walked_code_name_what_the_parse_found()
     return edges[name] or {}
   end
   local walked: mut {string:boolean} = {}
-  for _, key in ipairs({ "compiler", "writer", "stamper", "linker" }) do
+  for _, key in ipairs({ "writer", "stamper", "linker" }) do
     for _, name in ipairs((assert(identity.modules(key, requires)))) do
       walked[name] = true
     end
@@ -259,58 +258,4 @@ local function test_the_tokens_of_the_walked_code_name_what_the_parse_found()
   end
   assert(seen > 200, "the walks reach " .. tostring(seen) .. " modules")
   assert(db:close())
-end
-
---- The code that reads ([`internal.build.pipeline`]'s `coded`) is named by the modules internal.build.pipeline runs, not by internal.build.plans,
---- which it requires for a type alone and which every key `coded` names holds through the compiler's identity. An edit
---- to a module it runs moves it.
-local function test_the_code_that_reads_leaves_out_what_build_pipeline_names_for_a_type()
-  local root = assert(Fs.mkdtemp("cosmic-importer-test-coded-"))
-  for _, dir in ipairs({ "internal/build", "core" }) do
-    assert(Fs.mkdirs(root .. "/" .. dir))
-  end
-  assert(Fs.mkdirs(root .. "/lang"))
-  assert(Fs.write(root .. "/lang/prelude.d.tl", (assert(Fs.read("lang/prelude.d.tl")))))
-  assert(Fs.write(root .. "/lang/stdlib.d.tl", (assert(Fs.read("lang/stdlib.d.tl")))))
-  local function record_of(name: string): string
-    return "local record " .. name .. "\n  mut n: integer\nend\n" .. name .. ".n = 0\nreturn " .. name .. "\n"
-  end
-  assert(Fs.write(root .. "/internal/build/helper.tl", record_of("helper")))
-  assert(Fs.write(root .. "/internal/build/plans.tl", record_of("plans")))
-  assert(Fs.write(root .. "/internal/build/pipeline.tl", "local helper = require(\"internal.build.helper\")\n" ..
-      "local type Plans = require(\"internal.build.plans\")\nlocal record pipeline\n  mut n: integer\nend\n" ..
-      "local function count(p: Plans): integer return p.n + helper.n end\npipeline.n = count({ n = 0 })\n" ..
-      "return pipeline\n"))
-  local function named(): string
-    local handle = assert(work.open(root))
-    assert(work.stage(handle, { own = true }))
-    assert(importer.derive(handle))
-    local name = assert(code_identity.coded_of("a tool", handle.db))
-    work.close(handle)
-    return name
-  end
-  local original = named()
-  assert(Fs.write(root .. "/internal/build/plans.tl", "local _ = \"edited\"\n" .. record_of("plans")))
-  assert(named() == original, "an edit to internal.build.plans, which internal.build.pipeline names for a type alone, moved its name")
-  assert(Fs.write(root .. "/internal/build/helper.tl", "local _ = \"edited\"\n" .. record_of("helper")))
-  assert(named() ~= original, "an edit to a module internal.build.pipeline runs did not move its name")
-end
-
---- internal.build.pipeline's code identity leaves out internal.build.plans as what internal.build.pipeline requires for a type alone
---- ([`internal.build.code_walk`]'s `type_only`): a require of it that runs its code would be code the identity does not hold.
---- So the require of it in internal/build/pipeline.tl is a `local type`.
-local function test_build_pipeline_requires_what_its_identity_leaves_out_for_a_type_alone()
-  local source = assert(Fs.read("internal/build/pipeline.tl"))
-  for _, name in ipairs({ "internal.build.plans" }) do
-    local quoted = "require(\"" .. name .. "\")"
-    local found = 0
-    for line in source:gmatch("[^\n]+") do
-      if line:find(quoted, 1, true) ~= nil then
-        found = found + 1
-        assert(line:match("^local type [%w_]+ = require%(") ~= nil,
-          "internal/build/pipeline.tl requires " .. name .. " for more than a type: " .. line)
-      end
-    end
-    assert(found == 1, "internal/build/pipeline.tl requires " .. name .. " " .. tostring(found) .. " times, want 1")
-  end
 end
