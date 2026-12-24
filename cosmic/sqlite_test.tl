@@ -51,6 +51,20 @@ local function bench_one_by_key(b: Bench.B)
   end
 end
 
+--- More statements in turn than a small program writes, all kept by the handle.
+local function bench_one_of_40_statements(b: Bench.B)
+  local db = database(1000)
+  local sqls: mut {string} = {}
+  for k = 1, 40 do
+    sqls[k] = ("select name, score from t where id = ? and %d > 0"):format(k)
+  end
+  b.reset()
+  for i = 1, b.n do
+    local row = assert(db:one(sqls[i % 40 + 1]!, { { integer = i % 1000 + 1 } }))
+    assert(row:count() == 2)
+  end
+end
+
 local function bench_statement_one_by_key(b: Bench.B)
   local db = database(1000)
   local statement <close> = assert(db:prepare("select name, score from t where id = ?"))

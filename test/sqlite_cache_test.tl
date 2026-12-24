@@ -58,10 +58,10 @@ end
 --- The handle's own calls run the same SQL again and again, and a handle that kept statements still closes.
 local function test_a_handle_that_kept_statements_closes()
   local db = fresh()
-  for i = 1, 40 do
+  for i = 1, 80 do
     assert(db:run("INSERT INTO t (id, name) VALUES (?1, ?2)", { { integer = i }, { text = "n" .. tostring(i) } }))
   end
-  for i = 1, 20 do
+  for i = 1, 80 do
     -- More SQL than the handle keeps, so the oldest are finalized as new ones come.
     local rows = assert(db:rows("SELECT name FROM t WHERE id = ?1 AND " .. tostring(i) .. " > 0", { { integer = i } }))
     assert(#rows == 1 and assert(rows[1]):text(1) == "n" .. tostring(i))
