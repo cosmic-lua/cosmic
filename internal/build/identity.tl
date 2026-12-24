@@ -393,7 +393,8 @@ local links_image <const> = "links_image"
 --- and the vendored trees' pins and patches -- the SQLite and zstd whose bytes a projection holds.
 local image_rest <const> = "path IN ('build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', " ..
   "'build.zig.zon', 'bin/zig', 'bin/zig.pin', 'internal/build/artifact.tl', 'internal/build/launcher.tl', " ..
-  "'internal/build/patch.tl', 'internal/build/tree.tl', 'internal/build/seed.txt') OR " ..
+  "'internal/build/patch.tl', 'internal/build/tree.tl', 'internal/build/seed.txt', " ..
+  "'internal/cosmic/artifact_layout.tl') OR " ..
   "path GLOB 'vendor/*/PIN' OR " ..
   "path GLOB 'patch/*'"
 
@@ -466,8 +467,9 @@ end
 --- under `core/` and so in it.
 --- [`internal/build/launcher.tl`] also belongs to the retained portable prefix: a
 --- database-only rebuild reuses its existing shell bytes. So does
---- [`internal/build/artifact.tl`], which lays the artifact out: a rebuild lays it
---- out with the running tool's own copy, so an edit to it boots too.
+--- [`internal/build/artifact.tl`] and [`internal/cosmic/artifact_layout.tl`], which lay the
+--- artifact out: a rebuild lays it out with the running tool's own copies, so
+--- an edit to either boots too.
 ---
 --- The seed ([`internal/build/seed.txt`] and each file of the compiler it lists) is in it too: a boot compiles the compiler the tool carries from
 --- those files alone (core/bridge.lua's `bootstrap`), and a rebuild by the running tool carries its own compiler on, so

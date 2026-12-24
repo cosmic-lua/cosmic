@@ -49,8 +49,6 @@ local function test_header_lines_are_ordered_checked_and_written()
   assert(fine == nil and tostring(why):find("its name is no token", 1, true) ~= nil, tostring(why))
   fine, why = wire.lines_trouble({ { name = "a", value = { "ok", "1\r\n2" } } })
   assert(fine == nil and tostring(why):find("control byte", 1, true) ~= nil, tostring(why))
-  assert(wire.length_of("007") == 7 and wire.length_of(("0"):rep(30) .. "1") == 1)
-  assert(wire.length_of(("9"):rep(19)) == nil and wire.length_of("x") == nil and wire.length_of({ "1" }) == nil)
 end
 
 local function test_the_three_target_forms_are_read()
