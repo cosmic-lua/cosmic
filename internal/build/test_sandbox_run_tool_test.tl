@@ -9,7 +9,6 @@
 --- run's workers, the case is skipped (Test.skip). The plan of a worker is
 --- in `test_sandbox_tool_test.tl`.
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
@@ -27,6 +26,7 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" }, { calls = "nest" } },
   env = { "COSMIC_TEST_SANDBOX" },
   requires = { "nest" },
+  timeout = 120,
 }
 
 --- Runs `cosmic test --all` on `root` with `env`, returning what it
@@ -328,19 +328,10 @@ local function test_second(tmp: string) hold(tmp) end
     return count
   end
   local output = tmp .. "/interrupted.out"
-  local opened = assert(Fs.open_write(output))
-  local interrupted = Test.cosmic(
-    { "test", "--jobs", "2", "--timeout", "60", "suite/held_test.tl" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = opened.fd, stderr = opened.fd, process_group = true })
-  local runner, trouble = Child.start(interrupted.argv, interrupted.options)
-  assert(opened:close())
-  local handle <close> = assert(runner, trouble)
-  local deadline = Clock.monotonic_ns() + Clock.seconds(30)
-  while held() < 2 do
-    assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
-    local done, _ = Child.wait_any({ handle }, Clock.ms(50))
-    assert(done == nil, "the runner ended before its tests started\n" .. assert(Fs.read(output)))
-  end
+  local handle <close> = nested.start({ "--jobs", "2", "--timeout", "60", "suite/held_test.tl" }, root, env, output)
+  nested.await(handle, output, function(): boolean
+    return held() >= 2
+  end)
   local text = assert(Fs.read(output))
   if none_sandboxed(text) then
     -- Unsandboxed here: internal/build/test_isolation_tool_test.tl's case.
@@ -350,11 +341,7 @@ local function test_second(tmp: string) hold(tmp) end
     return
   end
   assert(text:find("test: sandbox: each worker is held", 1, true), text)
-  assert(handle:stop(sys.SIGINT))
-  local result = assert(handle:wait(Clock.seconds(30)))
-  text = assert(Fs.read(output))
-  assert(not result.timed_out and result.signal == sys.SIGINT, text)
-  assert(text:find("test: cancelled; every running test was ended", 1, true), text)
+  text = nested.cancel(handle, output, sys.SIGINT)
   local left: mut {string} = {}
   for _, name in ipairs((assert(Fs.list(temp)))) do
     if name:sub(1, 12) == "cosmic-test-" then left[#left + 1] = name end

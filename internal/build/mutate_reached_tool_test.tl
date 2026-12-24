@@ -1,10 +1,10 @@
 --- `cosmic test --mutate` runs a mutant against the tests that may reach its refusal: those whose lines did, and those
 --- that may turn on it unseen. A sandboxed run alone knows which tests start no program, so its workers are sandboxed.
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local nested = require("internal.build.nested_test_fixture")
 
 Test.policy{
   profiles = { "cosmic", "proc" },
@@ -37,12 +37,8 @@ local function told_of(tmp: string, gate: string, named: string, tests: {string:
   for name, text in pairs(tests) do
     assert(Fs.write(root .. "/suite/" .. name, (if text:find("gate.", 1, true) ~= nil then "local gate = require(\"suite.gate\")\n" else "" end) .. text))
   end
-  local started = Test.cosmic({ "test", "--mutate", named }, {
-    cwd = root, env = Test.environment(), stdout = "capture", stderr = "capture",
-    process_group = true, timeout_ns = Clock.seconds(110),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  local got = assert(result, trouble)
+  local got = nested.run({ "--mutate", named }, { cwd = root, env = Test.environment(), apart = true,
+    timeout_ns = Clock.seconds(110) }).result
   assert(assert(Fs.read(root .. "/suite/gate.tl")) == gate, "the run left the file changed")
   return (got.stdout or "") .. (if got.stdout == "" then got.stderr or "" else "" end)
 end

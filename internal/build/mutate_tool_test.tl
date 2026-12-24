@@ -8,6 +8,7 @@ local Json = require("cosmic.json")
 local JsonFile = require("cosmic.json.file")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which the tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, timeout = 120 }
@@ -62,19 +63,7 @@ end
 --- Runs `cosmic test` with `words` in `root`, unsandboxed whatever this run's switch (a sandbox nested in this test's
 --- own may be refused where the host nests only two deep).
 local function invoke(root: string, tmp: string, words: {string}): Ran
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["TMPDIR"] = tmp
-  local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local started = Test.cosmic(argv, {
-    cwd = root, env = env, stdout = "capture", stderr = "capture",
-    process_group = true, timeout_ns = Clock.seconds(110),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  local got = assert(result, trouble)
+  local got = nested.run(words, { cwd = root, set = { TMPDIR = tmp }, apart = true, timeout_ns = Clock.seconds(110) }).result
   return { result = got, out = got.stdout or "", err = got.stderr or "" }
 end
 

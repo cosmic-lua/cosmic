@@ -10,6 +10,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start.
 --- The deadline's test sleeps a second in each of its eight tests, over two runs.
@@ -45,21 +46,12 @@ end
 --- order of the tests is the order they start in.
 local function invoke(root: string, output: string, words: {string},
                       jobs?: string): Child.Result
-  local out = assert(Fs.open_write(output))
-  local env = Test.environment()
-  env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
-  env.TMPDIR = Fs.dirname(output) -- checked: map_field
-  local argv: mut {string} = { "test", "--jobs", jobs or "1" }
+  local argv: mut {string} = { "--jobs", jobs or "1" }
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
-  local started = Test.cosmic(argv, {
-    cwd = root, env = env, stdout = out.fd, stderr = out.fd,
-    process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(out:close())
-  return (assert(result, trouble))
+  return nested.run(argv, { cwd = root, set = { TMPDIR = Fs.dirname(output) }, output = output,
+    timeout_ns = Clock.seconds(60) }).result
 end
 
 local function marked(tmp: string, name: string): boolean
