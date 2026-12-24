@@ -400,6 +400,15 @@ local function add(run: Run): integer
         run.complain(assert(run.line.words[i]) .. ": no such file")
         return bare.undone
       end
+      local above = path:match("^(.*)/[^/]+$")
+      while above ~= nil do
+        local inner, _ = sys.lstat(repo.worktree .. "/" .. above .. "/.git")
+        if inner ~= nil then
+          run.complain(assert(run.line.words[i]) .. " is in a repository of its own, " .. above)
+          return bare.undone
+        end
+        above = above:match("^(.*)/[^/]+$")
+      end
       if there.kind ~= "dir" and not tracked(repo, now, path) then
         run.complain(assert(run.line.words[i]) .. " is ignored: a pattern of .gitignore, or of git's other ignore files, names it")
         return bare.undone
@@ -541,7 +550,14 @@ local function pull(run: Run): integer
     return done(oid, how)
   end
   local oid, how = repo:merge(rev)
-  if oid == nil then return undone(run, how) end
+  if oid == nil then
+    if repo:shallow() and repo:merge_base("HEAD", rev) == false then
+      run.complain("the history here is cut before the commit that " .. plain(branch) ..
+          " and yours share: `git pull --depth <n>` with a larger n brings more")
+      return bare.undone
+    end
+    return undone(run, how)
+  end
   return done(oid, how)
 end
 

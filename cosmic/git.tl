@@ -567,7 +567,7 @@ local record Git
     --- Moves HEAD to the branch `name`, and the index and the worktree to
     --- its commit's files, as `git switch name` does. Where there is no such
     --- branch but `refs/remotes/origin/name` is there, the branch is made at
-    --- it, with `origin`'s as its upstream. Refused as [`fast_forward`]
+    --- it, with `origin`'s as its upstream where the config names none. Refused as [`fast_forward`]
     --- refuses, so with any change to a tracked file, which git would carry
     --- over where it can, and where another worktree has the branch.
     switch: function(Repo, name: string, who?: Person): (true) | (nil, Failure)
@@ -2304,11 +2304,29 @@ local function upstream(name: string): string
   return "[branch " .. config_quoted(name)! .. "]\n\tremote = origin\n\tmerge = " .. config_quoted("refs/heads/" .. name)! .. "\n"
 end
 
+--- Removes the directory `path` and those in it, which hold no file: one that does is refused.
+local function remove_empty(path: string): (true) | (nil, Failure)
+  local names, trouble = Fs.list(path)
+  if names == nil then return nil, trouble end
+  for _, name in ipairs(names) do
+    local st, _ = sys.lstat(path .. "/" .. name)
+    if st ~= nil and st.kind == "dir" then
+      local gone, why = remove_empty(path .. "/" .. name)
+      if not gone then return nil, why end
+    end
+  end
+  local gone, _, errno = sys.rmdir(path)
+  if not gone then return nil, Failure.system(errno, path) end
+  return true
+end
+
 --- Puts what `change` makes of the config file at `path` in its place,
 --- under its lock and with its mode: `change` is given the text, "" for no
 --- file, its last line ended. A link stays a link to the file changed.
 local function change_config(path: string, change: function(text: string): string): (true) | (nil, Failure)
   local real, _ = Fs.absolute(path)
+  local link, _ = sys.lstat(path)
+  if real == nil and link ~= nil then return refuse("a link to a file that is not there", path) end
   local file = real or path
   local lock, ltrouble = take_lock({}, file, "")
   if lock == nil then return nil, ltrouble end
@@ -5084,6 +5102,8 @@ local class Repository is Git.Repo
     local present, ptrouble = self:ref_value(ref)
     if present == nil then return nil, ptrouble end
     if present ~= false then return refuse("the branch " .. name .. " exists") end
+    local room, rtrouble = self:room_for(ref)
+    if not room then return nil, rtrouble end
     local who = self:actor(given)
     local head_path = self:ref_path("HEAD")
     local lock, ltrouble = take_lock(self.config, head_path, "ref: " .. ref .. "\n")
@@ -5115,17 +5135,22 @@ local class Repository is Git.Repo
   function elsewhere(self, ref: string): (true) | (nil, Failure)
     local listed, trouble = self:worktrees()
     if listed == nil then return nil, trouble end
-    local dirs: mut {string} = { self.commondir }
+    -- Each one's directory of git's files, and where its own are.
+    local places: mut {string:string} = {}
     for _, w in ipairs(listed) do
-      dirs[#dirs + 1] = w.gitdir
+      places[w.gitdir] = w.path or w.gitdir
+    end
+    -- A bare repository's HEAD has no files.
+    if not config_bool(self.config, "core.bare", false) then
+      places[self.commondir] = Fs.dirname(self.commondir)
     end
     local own, _ = Fs.absolute(self.gitdir)
-    for _, dir in ipairs(dirs) do
+    for dir, place in pairs(places) do
       local at, _ = Fs.absolute(dir)
       if at ~= own then
         local head, _ = read_small(dir .. "/HEAD")
         if head ~= nil and head:gsub("%s+$", "") == "ref: " .. ref then
-          return refuse("the branch " .. ref:gsub("^refs/heads/", "") .. " is checked out in another worktree, whose files are in " .. dir)
+          return refuse("the branch " .. ref:gsub("^refs/heads/", "") .. " is checked out in another worktree, " .. place)
         end
       end
     end
@@ -5152,8 +5177,8 @@ local class Repository is Git.Repo
     for _, path in ipairs({ self:ref_path(ref), self.commondir .. "/logs/" .. ref }) do
       local there, _ = sys.lstat(path)
       if there ~= nil and there.kind == "dir" then
-        local gone, _, errno = sys.rmdir(path)
-        if not gone then return nil, Failure.system(errno, path) end
+        local gone, gtrouble = remove_empty(path)
+        if not gone then return nil, gtrouble end
       end
     end
     return true
@@ -5238,7 +5263,9 @@ local class Repository is Git.Repo
     head_held = false
     local there, there_trouble = commit_lock(head_lock)
     if not there then return nil, there_trouble end
-    if not made then return true end
+    if not made or config_first(self.config, "branch." .. name .. ".merge") ~= nil then
+      return true
+    end
     local up, uptrouble = change_config(self.commondir .. "/config", function(text: string): string
       return text .. upstream(name)
     end)
@@ -8741,31 +8768,28 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
 end
 
 --- The config `text` with `key` of `section` set to `quoted`: in place of
---- the last line that sets it, where that is a line of its own, else in a
---- section at the end, since git takes the last value.
+--- the last line that sets it, else in a section at the end. A text with a
+--- line that ends in a backslash, which may go on in the next, is only
+--- added to, and so is one whose last setting shares its section's line.
 local function with_setting(text: string, section: string, key: string, quoted: string): string
   local lines: mut {string} = {}
-  local within, continued = false, false
+  local within = false
   local at: integer? = nil
   for line in text:gmatch("[^\n]*\n") do
     lines[#lines + 1] = line
-    local more = line:find("\\\r?\n$") ~= nil
-    if not continued then
-      local rest = line
-      if line:find("^%s*%[") ~= nil then
-        local named, after = line:match("^%s*%[%s*([%w.-]+)%s*%](.*)$")
-        within = named ~= nil and named:lower() == section:lower()
-        rest = after or ""
-      end
-      local set = rest:match("^%s*(%a[%w-]*)")
-      if within and set ~= nil and set:lower() == key:lower() then
-        at = if rest == line and not more then #lines else nil end
-      end
+    local rest = line
+    if line:find("^%s*%[") ~= nil then
+      local named, after = line:match("^%s*%[%s*([%w.-]+)%s*%](.*)$")
+      within = named ~= nil and named:lower() == section:lower()
+      rest = after or ""
     end
-    continued = more
+    local set = rest:match("^%s*(%a[%w-]*)")
+    if within and set ~= nil and set:lower() == key:lower() then
+      at = if rest == line then #lines else nil end
+    end
   end
   local setting = "\t" .. key .. " = " .. quoted .. "\n"
-  if at ~= nil and lines[at] ~= nil then
+  if at ~= nil and lines[at] ~= nil and text:find("\\\r?\n") == nil then
     lines[at] = setting
     return table.concat(lines)
   end
@@ -8773,8 +8797,8 @@ local function with_setting(text: string, section: string, key: string, quoted: 
 end
 
 --- Sets `name` (`user.email`) to `value` in the config file at `path`,
---- which is made where it is missing: git takes the last value a file
---- gives, so that one is changed. An open [`Git.Repo`] keeps the config it
+--- which is made where it is missing, as `git config` does: a file that an
+--- `[include]` below the setting names may still say otherwise. An open [`Git.Repo`] keeps the config it
 --- was opened with.
 function Git.set_config(path: string, name: string, value: string): (true) | (nil, Failure)
   local section, key = name:match("^(%a[%w-]*)%.(%a[%w-]*)$")

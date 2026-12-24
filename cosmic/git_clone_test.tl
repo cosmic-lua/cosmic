@@ -162,6 +162,14 @@ end
 local function test_set_config(tmp: string)
   local repo = assert(Git.init(tmp .. "/repo"))
   local file = repo.gitdir .. "/config"
+  -- A backslash that ends a comment does not carry it on: the next line is a section.
+  local kept = "[user]\n\tname = a\n# C:\\\n[credential]\n\tname = keep\n"
+  assert(Fs.write(tmp .. "/comment", kept))
+  assert(Git.set_config(tmp .. "/comment", "user.name", "New"))
+  assert(Fs.read(tmp .. "/comment") == kept .. '[user]\n\tname = "New"\n')
+  assert(sys.symlink("nowhere", tmp .. "/dangling"))
+  assert(Git.set_config(tmp .. "/dangling", "user.name", "New") == nil)
+  assert(assert(sys.lstat(tmp .. "/dangling")).kind == "link")
   assert(Fs.write(tmp .. "/hand", "[user]\n\temail = a@example.com\n[core]\n\tpager = cat", 384))
   assert(sys.symlink("hand", tmp .. "/linked"))
   assert(Git.set_config(tmp .. "/linked", "user.name", "Ann"))
@@ -223,6 +231,9 @@ local function test_switch_that_is_refused_changes_nothing(tmp: string)
   assert(tostring(taken):find("another worktree", 1, true) ~= nil, tostring(taken))
   local _, main = other:switch("main", ANN)
   assert(tostring(main):find("another worktree", 1, true) ~= nil, tostring(main))
+  local _, made = repo:branch("feat/z", ANN)
+  assert(tostring(made):find("feat/z cannot be a branch beside feat", 1, true) ~= nil, tostring(made))
+  assert(Fs.mkdirs(repo.gitdir .. "/refs/heads/other/a/b"))
   assert(repo:switch("other", ANN))
   assert(assert(Fs.read(repo.gitdir .. "/config")):find('[branch "other"]\n\tremote = origin', 1, true) ~= nil)
 end
