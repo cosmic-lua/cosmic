@@ -9,8 +9,8 @@ Lua meets first. `cosmic docs language` has the whole set, and
 
 Where cosmic takes a program that Lua runs to its end, the program gives
 what it gives in Lua, or raises an error. Two things about how a program
-is run differ: `print` writes the items of a table, and a file that
-returns a function `main` has it called.
+is run differ: `print` writes the items of a table, and a function that
+the file returns is called.
 
 ## types on what a function takes and returns
 
