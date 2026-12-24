@@ -676,7 +676,7 @@ end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the types their API names, the public docs, rendered docs and doc references of those files,
---- what the docs searches find,
+--- what the docs searches find (none of the last four over tests alone),
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
 --- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is. Given a `sink`
@@ -720,26 +720,33 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   for _, line in ipairs(tree_docs.unnamed_types(db, paths)) do
     findings[#findings + 1] = "unnamed types: " .. line
   end
-  local built = build_paths.resolve(root)
-  local carried, carried_trouble = tree_checks.carried_named(db, built.projection, built.docs_check)
-  if carried == nil then
-    findings[#findings + 1] = "tree checks: " .. carried_trouble
-  else
-    -- The references the files' own docs make; the help's, and a name another file's docs make, wait for the run of
-    -- the whole tree.
-    for _, line in ipairs(docs_checks.references(carried, nil, nil, nil, paths)) do
-      findings[#findings + 1] = "doc references: " .. line
-    end
-    for _, line in ipairs(docs_checks.rendered(carried, nil, paths)) do
-      findings[#findings + 1] = "rendered docs: " .. line
-    end
-    -- An answer is ranked among every public doc, so an edit of any may move it.
-    for _, line in ipairs(docs_checks.searches(carried)) do
-      findings[#findings + 1] = "docs searches: " .. line
-    end
+  -- The docs a tool carries hold none of a test's, so an edit of tests alone moves none of what these read.
+  local tests_alone = true
+  for path in pairs(paths) do
+    if path:match("_test%.tl$") == nil then tests_alone = false end
   end
-  if carried ~= nil then
-    local _, _ = carried:close()
+  if not tests_alone then
+    local built = build_paths.resolve(root)
+    local carried, carried_trouble = tree_checks.carried_named(db, built.projection, built.docs_check)
+    if carried == nil then
+      findings[#findings + 1] = "tree checks: " .. carried_trouble
+    else
+      -- The references the files' own docs make; the help's, and a name another file's docs make, wait for the run of
+      -- the whole tree.
+      for _, line in ipairs(docs_checks.references(carried, nil, nil, nil, paths)) do
+        findings[#findings + 1] = "doc references: " .. line
+      end
+      for _, line in ipairs(docs_checks.rendered(carried, nil, paths)) do
+        findings[#findings + 1] = "rendered docs: " .. line
+      end
+      -- An answer is ranked among every public doc, so an edit of any may move it.
+      for _, line in ipairs(docs_checks.searches(carried)) do
+        findings[#findings + 1] = "docs searches: " .. line
+      end
+    end
+    if carried ~= nil then
+      local _, _ = carried:close()
+    end
   end
   local _, _ = db:close()
   for _, line in ipairs(held_markers) do

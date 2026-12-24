@@ -253,6 +253,31 @@ local function test_a_run_of_some_paths_tells_the_unnamed_types_of_those_files(d
   assert(lines:find("unnamed types", 1, true) == nil, lines)
 end
 
+--- A run over tests alone tells their markers and makes no copy of the docs a tool carries, which hold no test; one over
+--- a test and a module makes it.
+local function test_a_run_of_tests_alone_reads_no_carried_docs(dir: string)
+  local bad = "internal/build/bad_test.tl"
+  local other = "internal/build/importer.tl"
+  local root = own_tree(dir, "tests", { [bad] = source("local a = 1 " .. KEY .. " not_assignable", "print(a)", RETURNED) })
+  assert(built(root) == "")
+  local standing = assert(Tree.standing(root, (assert(Tree.built_from(root)))))
+  local docs_check = build_paths.resolve(root).docs_check
+  local function copies(): integer
+    local count = 0
+    for _, name in ipairs(assert(Fs.list((assert(Fs.dirname(docs_check)))))) do
+      if name:find((assert(Fs.basename(docs_check))) .. ".named", 1, true) == 1 then
+        count = count + 1
+      end
+    end
+    return count
+  end
+  local lines = joined(tree_checks.named(root, standing, { [root .. "/" .. bad] = bad }, true))
+  assert(lines:find("markers: " .. bad .. ":1: its marker holds 1 finding of not_assignable", 1, true) ~= nil, lines)
+  assert(copies() == 0, "a run of tests alone copied the docs")
+  local _ = tree_checks.named(root, standing, { [root .. "/" .. bad] = bad, [root .. "/" .. other] = other }, true)
+  assert(copies() == 1, "a run with a module copied no docs")
+end
+
 --- A run of some paths that finds another tool's file in the place of the working database its build wrote, as a run
 --- beside it leaves one, builds again and tells the markers of those paths.
 local function test_a_working_database_replaced_since_the_build_is_made_again(dir: string)
