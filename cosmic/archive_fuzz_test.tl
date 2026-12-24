@@ -336,7 +336,10 @@ local function fuzz_extract_of_a_reader_answers_as_extract_does_for_the_same_byt
       }
       local from_file, file_why = Archive.extract(file, case .. "/by-file", opts)
       local reader, _ = Archive.open(chunked(archive))
-      if reader == nil then return false, "open of a stream refused what open of a path took" end
+      if reader == nil then
+        -- An archive of no entry is two blocks of zeros, which are no format's start.
+        return from_file == nil, "open of a stream refused what extract of a path took"
+      end
       local from_stream, stream_why = Archive.extract(reader, case .. "/by-stream", opts)
       if (from_file == nil) ~= (from_stream == nil) then
         return false, "file: " .. tostring(file_why) .. "\nstream: " .. tostring(stream_why)
@@ -548,7 +551,10 @@ local function fuzz_extraction_stays_under_its_byte_limits(tmp: string): Fuzz.Ta
       if not ok then return false, "understating its sizes: " .. why end
       if fields[1] == "zip" then return true, "" end
       local reader, _ = Archive.open(chunked(archive))
-      if reader == nil then return false, "open of a stream refused what open of a path took" end
+      if reader == nil then
+        -- An archive of no entry is two blocks of zeros, which are no format's start.
+        return from_file == nil, "open of a stream refused what extract of a path took"
+      end
       written, trouble = Archive.extract(reader, case .. "/by-stream", opts)
       return check_dest(case .. "/by-stream", written, (if trouble ~= nil then tostring(trouble) else "" end), { refusal })
     end,
