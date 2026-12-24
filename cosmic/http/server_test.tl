@@ -2211,3 +2211,24 @@ local function bench_a_request_on_a_kept_connection(b: Bench.B)
     end
   end)
 end
+
+--- A reply of about 6 KiB of JSON, compressed as the client asks, on a kept connection.
+local function bench_a_reply_compressed_as_zstd(b: Bench.B)
+  local lines: mut {string} = {}
+  for i = 1, 100 do
+    lines[i] = ('{"id":%d,"name":"thing %x","tags":["a","b%d"],"score":%g}'):format(i, i * 7919, i % 17, i / 7)
+  end
+  local body = table.concat(lines, "\n")
+  local request = get("/", "Accept-Encoding: zstd\r\n")
+  local n = b.n
+  b.bytes = #body
+  assert(Server.serving({ compress = true, handle = function(_: Server.Request): Server.Reply
+    return { status = 200, headers = TEXT_TYPE, body = body }
+  end }, function(address: Net.Address)
+    local p <close> = peer(address)
+    for _ = 1, n do
+      send(p, request)
+      assert(reply(p).headers["content-encoding"] == "zstd")
+    end
+  end))
+end
