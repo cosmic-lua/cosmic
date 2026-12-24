@@ -126,6 +126,9 @@ local LEAST_NS <const> = 400000
 local LONG_NS <const> = 100000000
 --- The sizes an input may start at, in bytes. A quick scan in C shows its square only among the larger ones.
 local SIZES <const> = { "2048", "2048", "8192", "32768" }
+--- A step of more than this many times is no square (16 times): the smaller input was refused at its start, or the larger
+--- read by other code, and the next step begins at the larger.
+local JUMP <const> = 40
 --- How many steps in turn must fail where they are short.
 local STEPS <const> = 3
 
@@ -139,7 +142,7 @@ local function outgrows(reader: Reader, build: function(integer): string, size: 
     local most = cost(reader, larger)
     if most < LEAST_NS or most <= MOST * least then return nil end
     least, most = math.min(least, cost(reader, text)), math.min(most, cost(reader, larger))
-    if most <= MOST * least then return nil end
+    if most <= MOST * least or (most > JUMP * least and most >= LONG_NS) then return nil end
     said = said .. (", %d us for %d"):format(most // 1000, #larger)
     if most >= LONG_NS then break end
     text, least = larger, most
