@@ -7,8 +7,9 @@
 --- stages of the workspace's root, staged again when the editor says a
 --- file changed on disk, then the binary's `cosmic.*`; it responds to hover
 --- with a symbol's docs, as `cosmic docs`, to go to definition
---- with where a name is declared, and formats a document as
---- `cosmic fix` does. It serves one editor over standard input and
+--- with where a name is declared, formats a document as
+--- `cosmic fix` does, and says what each part of it is, for the editor
+--- to color. It serves one editor over standard input and
 --- output, or, with `--listen` (a numeric IPv4 host or a bracketed
 --- IPv6 one, the loopback when only a port is given) or `--socket`,
 --- each editor that connects until SIGHUP, SIGINT or SIGTERM. Whoever reaches

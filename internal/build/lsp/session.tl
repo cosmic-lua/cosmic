@@ -13,6 +13,7 @@
 ---   ([`internal.build.lsp.completion`]), and what `completionItem/resolve` fills in of an item.
 --- - Formatting: a document laid out as `cosmic fix` lays out a Teal file ([`internal.build.fix`]'s `format_text`), as one edit of the whole
 ---   text, or none where it is laid out already or the formatter refuses it, which the person is shown.
+--- - Semantic tokens: what each part of a document is, for its color ([`internal.build.lsp.tokens`]).
 ---
 --- The open documents that require one whose text changed are checked again once its own check is
 --- published, where what it serves them changed, one at a time, while no other message waits
@@ -48,6 +49,7 @@ local protocol = require("internal.build.lsp.protocol")
 local publish = require("internal.build.lsp.publish")
 local reboot = require("internal.build.reboot")
 local source = require("internal.build.lsp.source")
+local tokens = require("internal.build.lsp.tokens")
 
 local record session
   --- What a session is given beyond its root: what a test stands in for.
@@ -330,6 +332,7 @@ local function initialize(s: Session, params: protocol.InitializeParams): protoc
       definitionProvider = true,
       completionProvider = { triggerCharacters = { ".", ":" }, resolveProvider = true },
       documentFormattingProvider = true,
+      semanticTokensProvider = { legend = tokens.legend, full = true },
     },
     serverInfo = { name = "cosmic" },
   }
@@ -479,6 +482,15 @@ local function handle(s: Session, message: protocol.Message): {string}
       else
         result = assert(Json.encode_any(found))
       end
+    end
+    out[#out + 1] = protocol.response(id, result)
+  elseif method == "textDocument/semanticTokens/full" then
+    local document = document_of(s, params)
+    -- An empty table encodes as an object, which is no list of numbers.
+    local result = '{"data":[]}'
+    if document ~= nil then
+      local found = tokens.of(document.text, s.encoding)
+      if #found.data > 0 then result = assert(Json.encode_any(found)) end
     end
     out[#out + 1] = protocol.response(id, result)
   elseif method == "textDocument/formatting" then
