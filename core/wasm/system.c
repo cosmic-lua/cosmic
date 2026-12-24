@@ -7,6 +7,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -27,6 +28,7 @@
 #include "sqlite3.h"
 #include "testing.h"
 #include "tls.h"
+#include "wait.h"
 
 _Atomic pid_t cosmic_own_pid;
 
@@ -64,6 +66,20 @@ int cosmic_open_syscalls (lua_State *L) {
 #include "syscalls.h"
   return 1;
 }
+
+/* poll(2) watches a run's descriptors, and no signal ends a wait. */
+int cosmic_sys_epoll_create (lua_State *L) { return cosmic_fail(L, ENOSYS); }
+int cosmic_sys_epoll_closed (lua_State *L) { lua_newtable(L); return 1; }
+int cosmic_sys_epoll_end (lua_State *L) { lua_pushboolean(L, 0); return 1; }
+int cosmic_sys_child_signal_caught (lua_State *L) { lua_pushboolean(L, 0); return 1; }
+
+/* A guard over signals that never come: it opens, sees none and closes. A
+ * wait on it names a descriptor that is never ready, which no file has. */
+static int guards;
+int cosmic_sys_child_signal_fd (lua_State *L) { lua_pushinteger(L, guards > 0 ? COSMIC_NEVER_READY : -1); return 1; }
+int cosmic_sys_guard_child_signals (lua_State *L) { guards++; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_unguard_child_signals (lua_State *L) { guards -= guards > 0; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_child_signal_read (lua_State *L) { lua_pushinteger(L, 0); return 1; }
 
 /* No file is the running program: it has no path to start it by again. */
 int cosmic_sys_executable (lua_State *L) { return cosmic_fail(L, ENOSYS); }
@@ -121,6 +137,22 @@ pid_t waitpid (pid_t pid, int *status, int options) {
   (void)options;
   errno = ECHILD;
   return -1;
+}
+
+/* SQLite's fcntl. No other process has the files this one was given, and
+ * SQLite keeps the locks of its own connections apart itself, so every
+ * lock on a file is granted. The numbers are the ones SQLite makes up where
+ * WASI's headers have none. */
+enum { SQLITE_GETLK = 12, SQLITE_SETLK = 13, SQLITE_SETLKW = 14 };
+int cosmic_wasm_fcntl (int fd, int operation, ...);
+int cosmic_wasm_fcntl (int fd, int operation, ...) {
+  va_list rest;
+  va_start(rest, operation);
+  int result = 0;
+  if (operation == SQLITE_GETLK) va_arg(rest, struct flock *)->l_type = F_UNLCK;
+  else if (operation != SQLITE_SETLK && operation != SQLITE_SETLKW) result = fcntl(fd, operation, va_arg(rest, int));
+  va_end(rest);
+  return result;
 }
 
 int flock (int fd, int operation) {

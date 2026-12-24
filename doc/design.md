@@ -193,6 +193,14 @@ process, a socket, a terminal or the kernel's sandbox, and
 [`core/wasm/system.c`] raises for a call of it. [`internal/build/wasm.zig`]
 says what it leaves out and which flags it needs.
 
+In a page nothing may block, so the wasm core's main function runs in a
+coroutine and a wait leaves it. `cosmic_wasm_start` and `cosmic_wasm_resume`
+return -1 while the program waits, and the host reads what it waits for from
+the record `cosmic_wasm_waiting` ([`core/wasm/entry.c`]). [`cosmic.poll`] can so
+wait in the main function and in its own tasks; in another coroutine, or
+under a call of C, it raises. A host with none of this calls `_start`, where
+a wait blocks.
+
 zig's bundled musl is the libc on Linux, and its libSystem stubs are
 the link target on macOS. the zig pin is therefore the libc pin. a
 file names the zig version and the sha256 of each host's tarball.
@@ -2258,6 +2266,7 @@ with the status `proposed`.
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
+[`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs

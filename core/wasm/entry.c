@@ -8,6 +8,7 @@
 
 #include "compat.h"
 
+#include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,10 +16,12 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "lauxlib.h"
 #include "sqlite3.h"
 #include "startup.h"
 #include "store.h"
 #include "surface.h"
+#include "wait.h"
 
 /* The program this module carries: none in a bare core. What writes a
  * program on this core adds the database as a data segment past the
@@ -69,6 +72,81 @@ static sqlite3 *open_program (const struct cosmic_wasm_carried *program) {
   return NULL;
 }
 
+/* The running program: its state, the coroutine its main function runs in
+ * where the host gives the thread back, and what it reads. */
+static struct {
+  lua_State *L;
+  lua_State *thread;
+  sqlite3 *db;
+  unsigned char *read;
+} running;
+
+/* What a host of a page reads where the program waits: descriptors as
+ * poll(2) takes them, or none, and how long at most, -1 for no limit. */
+struct cosmic_wasm_wait {
+  struct pollfd *fds;
+  size_t count;
+  int64_t timeout_ns;
+};
+extern volatile struct cosmic_wasm_wait cosmic_wasm_waiting;
+volatile struct cosmic_wasm_wait cosmic_wasm_waiting;
+
+/* Whether the host started the program by [`cosmic_wasm_start`], whether the
+ * coroutine yielded for a wait, and when it last went on. */
+static bool hosted, parked;
+static int64_t resumed_ms;
+
+static int64_t now_ms (void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* How long a program that only asks what is ready may hold the thread:
+ * what it asks about changes only while the page has it. */
+#define HELD_MS 5
+
+bool cosmic_wait_parks (lua_State *L, struct pollfd *fds, nfds_t count, int64_t timeout_ns) {
+  if (!hosted) return false;
+  if (timeout_ns == 0 && now_ms() - resumed_ms < HELD_MS) return false;
+  if (L == running.thread && lua_isyieldable(L)) {
+    cosmic_wasm_waiting.fds = fds;
+    cosmic_wasm_waiting.count = count;
+    cosmic_wasm_waiting.timeout_ns = timeout_ns;
+    parked = true;
+    return true;
+  }
+  /* The clock goes on while the thread is held, but no descriptor does. */
+  if (timeout_ns != 0 && count > 0 && poll(fds, count, 0) == 0)
+    luaL_error(L, "a program in a page can wait for a descriptor in its main function or in a task of `cosmic.poll`, "
+                  "not in another coroutine or under a call of C");
+  return false;
+}
+
+static int finish (int status) {
+  cosmic_surface_finish(running.L);
+  sqlite3_close_v2(running.db);
+  free(running.read);
+  fflush(NULL);
+  return status;
+}
+
+/* Runs the program until it ends, and returns its exit status, or until it
+ * waits, and returns -1. */
+static int go_on (void) {
+  int results = 0;
+  resumed_ms = now_ms();
+  int status = lua_resume(running.thread, running.L, 0, &results);
+  if (status == LUA_YIELD && parked) {
+    parked = false;
+    fflush(NULL);
+    return -1;
+  }
+  if (status == LUA_OK) return finish(cosmic_main_status());
+  if (status == LUA_YIELD) return finish(complain("attempt to yield from outside a coroutine", NULL));
+  return finish(complain(lua_type(running.thread, -1) == LUA_TSTRING ? lua_tostring(running.thread, -1) : "failed", NULL));
+}
+
 int main (int argc, char **argv) {
   struct cosmic_wasm_carried program = { cosmic_wasm_program.database, cosmic_wasm_program.length };
   const char *path = NULL;
@@ -76,23 +154,41 @@ int main (int argc, char **argv) {
     if (argc < 3 || strcmp(argv[1], "--database") != 0)
       return complain("this core carries no program: run it with --database FILE", NULL);
     path = argv[2];
-    program.database = whole_file(path, &program.length);
+    program.database = running.read = whole_file(path, &program.length);
     if (program.database == NULL) return complain("cannot read it", path);
     argc -= 2;
     argv += 2;
   }
   sqlite3_initialize();
-  lua_State *L = cosmic_surface_open(argc > 0 ? argv[0] : "cosmic");
-  sqlite3 *db = L == NULL ? NULL : open_program(&program);
-  if (db == NULL) {
-    if (path != NULL) free(program.database);
-    return complain(L == NULL ? "no memory for a Lua state" : "it is not a cosmic database", path);
+  running.L = cosmic_surface_open(argc > 0 ? argv[0] : "cosmic");
+  running.db = running.L == NULL ? NULL : open_program(&program);
+  if (running.db == NULL) {
+    free(running.read);
+    return complain(running.L == NULL ? "no memory for a Lua state" : "it is not a cosmic database", path);
   }
-  cosmic_store_install(L, db, NULL);
-  int status = cosmic_run_main(L, argc, argv);
-  cosmic_surface_finish(L);
-  sqlite3_close_v2(db);
-  if (path != NULL) free(program.database);
-  fflush(NULL);
-  return status;
+  cosmic_store_install(running.L, running.db, NULL);
+  if (!hosted) return finish(cosmic_run_main(running.L, argc, argv));
+  if (!cosmic_prepare_main(running.L, argc, argv)) return finish(cosmic_main_status());
+  running.thread = lua_newthread(running.L);
+  lua_pushcfunction(running.thread, cosmic_call_main);
+  return go_on();
 }
+
+/* What wasi-libc's `_start` calls: the constructors, and `main` with the
+ * words the host has for it. */
+void __wasm_call_ctors (void);
+int __main_void (void);
+
+/* A host whose thread must be given back calls these two in place of
+ * `_start`: each returns the exit status of a program that has ended, or -1
+ * for one that waits as the record `cosmic_wasm_waiting` says. The host then resumes
+ * it once a descriptor is ready or the time has passed; sooner does no harm. */
+int cosmic_wasm_start (void);
+int cosmic_wasm_start (void) {
+  __wasm_call_ctors();
+  hosted = true;
+  return __main_void();
+}
+
+int cosmic_wasm_resume (void);
+int cosmic_wasm_resume (void) { return go_on(); }
