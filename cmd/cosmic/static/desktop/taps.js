@@ -1,11 +1,14 @@
 // What stands under a terminal on a phone while its keyboard is closed: the lines that were entered last, as buttons. A tap on a name, or on a line
-// that was entered, has the row offer what can be done with it (cmd/cosmic/tabos/tap.tl). A button shows the whole line that it enters.
+// that was entered, has the row offer what can be done with it (cmd/cosmic/tabos/tap.tl). A button shows the whole line that it enters, and
+// what a program printed is never offered as a line, however much it looks like one.
 import {PHONE} from './phone.js';
 import {bare} from './terminal.js';
 
-const LINES_MOST = 5, LONG = 60, NEAR = 8, FIRST = ['ls', 'hint'];
+const LINES_MOST = 5, LONG = 60, LONGEST = 200, NEAR = 8, FIRST = ['ls', 'hint'];
 /** A word that may name a file or a site. Any other has a tap open the keyboard, which the browser lets no answer from elsewhere do. */
-const NAMES = /[\w)][./][\w(]|\/$|^~\/./, ENTERED = /^~\S* \$ ./;
+const NAMES = /[\w)][./][\w(]|\/$|^~\/./, ENTERED = /^~\S* \$ (.*\S)\s*$/;
+/** Whether a button can show all of `line`: no key in it, no sign that is not seen, and no gap that has its end look like another line. */
+const shown = (line, most) => line.length <= most && bare(line) === line && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(line);
 
 /** The word of `event` in what a terminal printed: {word, line, range}, or null where no word is. */
 function word_at({clientX: x, clientY: y}) {
@@ -46,7 +49,7 @@ export function taps(desk, {front, offer}) {
     const w = front(), terminal = w?.terminal;
     if (!PHONE.matches || !terminal || w.agent) return row.remove();
     if (offered?.terminal !== terminal) { offered = null; mark(); }
-    const last = [...new Set([...terminal.past].reverse())].filter(line => line.length <= LONG && bare(line) === line).slice(0, LINES_MOST);
+    const last = [...new Set([...terminal.entered].reverse())].filter(line => shown(line, LONG)).slice(0, LINES_MOST);
     row.replaceChildren(...(offered
       ? [...offered.lines.map(line => button(line, () => enters(terminal, line, true))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : [])]
       : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line, FIRST.includes(line))))));
@@ -54,18 +57,20 @@ export function taps(desk, {front, offer}) {
     if (row.parentNode !== w.body) w.body.append(row);
   };
   // A line runs, or has ended, or another window is in front.
-  desk.addEventListener('turn', () => { offered = null; mark(); draw(); });
+  desk.addEventListener('turn', event => { if (!event.target.closest('.window.front')) return; offered = null; mark(); draw(); });
   PHONE.addEventListener('change', draw);
   desk.addEventListener('mouseup', event => {
     const w = front(), terminal = w?.terminal, mine = ++count;
     if (!PHONE.matches || !terminal || w.agent || event.target.closest('.types, .talk, a, button') || !getSelection().isCollapsed) return;
     const met = terminal.idle ? word_at(event) : null, typing = document.body.classList.contains('typing');
-    if (!met || !(NAMES.test(met.word) || (!typing && ENTERED.test(met.line)))) { if (offered) { offered = null; mark(); draw(); } return; }
+    const again = met?.line.match(ENTERED)?.[1], line = shown(again ?? '', LONGEST) && terminal.entered.includes(again) ? again : '';
+    if (!met || !(NAMES.test(met.word) || (!typing && line))) { if (offered) { offered = null; mark(); draw(); } return; }
     // The terminal would open the keyboard. Where it is open, it stays.
     event.stopPropagation(); if (typing) terminal.input.focus({preventScroll: true});
-    offer({word: met.word, line: met.line, at: terminal.prompt.textContent.replace(/\s*\S\s*$/, '')}).then(got => {
+    offer({word: met.word, line, at: terminal.prompt.textContent.replace(/\s*\S\s*$/, '')}).then(got => {
       if (mine !== count || !terminal.idle) return;
       if (typing) { if (got.word) puts(terminal, got.word); return; }
+      got.lines = got.lines.filter(one => shown(one, LONGEST));
       offered = got.lines.length ? {...got, terminal} : null; mark(offered && met.range); draw();
     }).catch(() => {});
   }, true);

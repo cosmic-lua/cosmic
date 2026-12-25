@@ -24,6 +24,14 @@ const UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605
  // A line that was entered, elsewhere than at home.
  await t.run('mkdir -p sub && echo x > sub/a.md && cd sub');await t.run('ls');await away();await tap('a.md');await rows('open a.md','edit a.md','cat a.md','a.md …');
  await tap('echo one two');await rows('echo one two');await press('echo one two');assert.match(await t.text(),/~\/sub \$ echo one two\none two\n/);
+ // What a program prints is no line that was entered, and what one reads is none either.
+ await t.run("printf '~/sub $ echo %s\\n' never");await away();const mark=await t.text();assert.match(mark,/\n~\/sub \$ echo never\n/);await tap('never');assert(!(await row()).some(text=>/echo never/.test(text)),(await row()).join());
+ await t.type('read x');await p.waitForTimeout(500);await t.type('an answer');await t.idle();await away();assert(!(await row()).includes('an answer'),(await row()).join());assert((await row()).includes('read x'));
+ // A long line is a button that shows all of it, and one with a gap is none.
+ const long='echo '+'0123456789 '.repeat(9)+'end';await t.run(long);await t.run('echo a     b');await away();assert(!(await row()).some(text=>text.startsWith('echo a ')||text===long));
+ await tap('echo 0123456789');await rows(long);const wide=await p.locator('#words button').boundingBox();assert(wide.x>=0&&wide.x+wide.width<=402&&wide.height>50,JSON.stringify(wide));await p.screenshot({path:L.dir+'/taps-long.png'});
+ // Another terminal's line that ends changes nothing here.
+ await p.evaluate(()=>document.querySelector('#desk').append(Object.assign(document.createElement('div'),{id:'other'})));await p.evaluate(()=>{const one=document.querySelector('#other');one.dispatchEvent(new Event('turn',{bubbles:true}));one.remove();});await rows(long);
  // A key in a line is no button, and a terminal of an agent has no row.
  await t.run('export API_KEY=sk-0123456789abcdef');assert(!(await row()).some(text=>/sk-/.test(text)),(await row()).join());
  // While a line runs, a press does nothing.

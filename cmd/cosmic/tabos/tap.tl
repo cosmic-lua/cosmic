@@ -6,7 +6,7 @@ local record Tap
   record Word
     --- the word: what stands there between two spaces
     word: string
-    --- the whole line that it is in, with its prompt where it has one
+    --- the line that the person entered, where the word stands in one, or else nothing
     line: string
     --- the directory that the prompt names now: `~`, or `~/sub`
     at: string
@@ -47,11 +47,10 @@ end
 --- What `tapped` offers, among the files `paths`, or nil where the word is nothing that a line can take.
 function Tap.offer(tapped: Tap.Word, paths: {string}): Tap.Offer?
   -- A line that was entered runs again, as it is.
-  local again = tapped.line:match("^~%S* %$ (.*%S)%s*$")
   local lines: mut {string} = {}
-  if again ~= nil then lines[1] = again end
+  if tapped.line ~= "" then lines[1] = tapped.line end
   local word = plain(tapped.word)
-  if word:find("^https?://[^%s'%c]+$") ~= nil then
+  if word:find("^https?://[!-&(-~]+$") ~= nil then
     lines[#lines + 1] = "open '" .. word .. "'"
     return { word = "'" .. word .. "'", lines = lines }
   end
@@ -83,7 +82,7 @@ function Tap.offer(tapped: Tap.Word, paths: {string}): Tap.Offer?
         lines[#lines + 1] = "cat " .. word
       end
     end
-  elseif again == nil then
+  elseif tapped.line == "" then
     return nil
   end
   return { word = if file or folder then word else "" end, lines = lines }
