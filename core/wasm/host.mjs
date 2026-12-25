@@ -1207,8 +1207,9 @@ export class Host {
     if (host && LOOPBACK.test(host) && !Object.hasOwn(this.schemes, 'tcp')) refuse(E.CONNREFUSED);
     const handler = Object.hasOwn(this.schemes, scheme) ? this.schemes[scheme] : refuse(E.NOENT);
     if (held && !handler.direct) refuse(E.ACCES);
-    // What it is named by where it fails: a WebSocket's subprotocols, after the `#`, may hold a token.
-    stream.url = url.split('#', 1)[0];
+    // What it is named by where it fails: a query, a WebSocket's subprotocols after a `#`, and what a program is started
+    // with after a `{` may hold a token.
+    stream.url = url.split(/[?#{]/, 1)[0];
     try { stream.handler = handler(url, stream, held); } catch (error) { stream.fail(error.message); }
     return stream;
   }
