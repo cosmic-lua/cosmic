@@ -186,7 +186,7 @@ export class Terminal {
   ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }
   /** The shell runs `whole`, which stands at the prompt, also where it was typed while something else ran. */
   runs(whole) {
-    if (this.idle) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '';
+    if (this.idle) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '', this.ran_line = whole;
     this.idle = false; this.whole = whole;
   }
   /** How wide a character is, in pixels. */

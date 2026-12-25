@@ -337,7 +337,7 @@ export class Kernel {
     this.live.add(program);
     const say = text => out(encoder.encode(text), 2);
     const writers = new Map();
-    worker.onerror = event => { say(`the program did not start: ${event.message ?? 'no worker'}\n`); program.kill(134); };
+    worker.onerror = event => { say(`the program did not start: ${event.message ?? 'no worker'}\n`); program.took = 0; program.kill(134); };
     // What an agent's program does after it changed a file waits until the file is kept, or refused.
     let turn = Promise.resolve();
     worker.onmessage = ({data}) => {

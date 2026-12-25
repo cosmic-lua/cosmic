@@ -113,8 +113,9 @@ export class Shell {
       this.exec(JSON.parse(rest.slice(cut + 1)), run).then(status => {
         run.over = true;
         for (const name of ['out', 'err']) this.said(run, name, {end: true});
-        // How much it read of what was typed, which one that was stopped does not say.
-        const read = run.program ? run.program.took : 0;
+        // How much it read of its input, which one that was stopped does not say. Nor does a verb of the page's: it may ask for a key,
+        // and what was typed before the question goes to nothing else.
+        const read = run.program ? run.program.took : run.name === 'cosmic' ? undefined : 0;
         to({bytes: encoder.encode(read === undefined ? String(status) : `${status} ${read}`)}); to({end: true});
       });
       return true;
@@ -132,6 +133,7 @@ export class Shell {
 
   /** Runs what the shell asks for: its status. */
   async exec({argv: [name, ...words], cwd, env, tty}, run) {
+    run.name = name;
     delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
     const say = name => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) this.said(run, name, {bytes}); };
     const io = {out: say('out'), err: say(tty[1] && tty[2] ? 'out' : 'err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, begun: program => {

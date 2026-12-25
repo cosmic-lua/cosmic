@@ -19,5 +19,10 @@ const assert = require('node:assert/strict'), L = require('./lib.cjs');
   await t.run("printf 'cosmic --version\\nread x\\necho \"<$x>\"\\n' > r.sh");
   await does(['sh r.sh', 'hello'], '<hello>', /<hello>\n/);
   await does(['echo piped | cosmic --version', 'echo E1'], '\nE1\n', /\$ echo E1\nE1\n/);
+  await does(["printf 'a\\nb\\n' | while read x; do cosmic --version; echo \"<$x>\"; done"], '<b>', /<a>\n[^]*<b>\n/);
+  // But a key that is typed before its question is run by no one, wherever it goes.
+  await t.type('cosmic key anthropic'); await t.type('echo sk-ant-early'); await p.waitForTimeout(3000);
+  await p.keyboard.press('Control+c'); await t.idle(); await t.type('echo end'); await p.waitForTimeout(500);
+  assert.doesNotMatch(await t.text(), /\nsk-ant-early\n/); assert.match(await t.text(), /\nend\n/); console.log('ok   a key before its question');
   await t.ctx.close(); console.log('PASS');
 })().catch(error => { console.log(error); process.exit(1); });

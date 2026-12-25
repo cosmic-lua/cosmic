@@ -3,7 +3,7 @@
 ---
 --- The page is asked by streams it serves at `/dev/url/`: `exec:<id>:<json>` starts a program and gives its status,
 --- `in:<id>`, `out:<id>` and `err:<id>` are its streams. After the status stands how much the program read of its input,
---- where it ended by itself: the shell reads the rest of what was typed. A page's `exec:` that is closed ends its program.
+--- where it ended by itself: the shell reads the rest. A page's `exec:` that is closed ends its program.
 
 local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
@@ -133,11 +133,11 @@ local function start_in_page(launch: Shells.Launch): integer?
   local into <close> = Page.open("in:" .. id)!
   local out <close> = Page.open("out:" .. id)!
   local err <close> = Page.open("err:" .. id)!
-  -- What was typed for the program, of which it may read less.
-  local typed: mut {string} = {}
+  -- What the program was given, of which it may read less.
+  local given: mut {string} = {}
   local feeding = task(function()
     feed(launch.streams[0], function(text: string): (true) | (nil, Failure)
-      if ttys[1] == true then typed[#typed + 1] = text end
+      given[#given + 1] = text
       return Descriptor.write(into.fd, text)
     end)
     local _, _ = into:close()
@@ -168,7 +168,7 @@ local function start_in_page(launch: Shells.Launch): integer?
   if input ~= nil and read ~= nil and read ~= "" then
     feeding:cancel()
     local _, _ = feeding:join()
-    input:back(table.concat(typed):sub(math.tointeger(tonumber(read))! + 1))
+    input:back(table.concat(given):sub(math.tointeger(tonumber(read))! + 1))
   end
   return math.tointeger(tonumber(code or "")) or 1
 end
