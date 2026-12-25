@@ -199,7 +199,7 @@ local class Shell
   --- alias, what was read into it or what a command said.
   mut kept: boolean
   aliases: mut {string: string}
-  --- Letters of `set`, each true where it is on; "pipefail" by its name.
+  --- Letters of `set`, each true where it is on; "pipefail" and "nowords" by their names.
   mut options: mut {string: boolean}
   mut args: {string}
   mut name: string

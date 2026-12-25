@@ -76,8 +76,8 @@ function Complete.commands(shell: Shells.Shell, programs: boolean): {string: boo
   return names
 end
 
---- Whether `line`, typed at the prompt of `shell`, is words for an agent; `replies` where one spoke last.
-function Complete.agents(shell: Shells.Shell, line: string, replies: boolean): boolean
+--- What says whether a line typed at the prompt of `shell` is words for an agent; `replies` where one spoke last.
+function Complete.whose(shell: Shells.Shell, replies: boolean): function(line: string): boolean
   local names: mut {string: boolean} = {}
   for name in pairs(Complete.commands(shell, true)) do
     names[name] = true
@@ -92,13 +92,14 @@ function Complete.agents(shell: Shells.Shell, line: string, replies: boolean): b
   for name in ("if then else elif fi for while until do done case esac select function time in"):gmatch("%a+") do
     names[name] = true
   end
-  return Whose.agents(line, {
+  local place: Whose.Place = {
     names = names, own = own, replies = replies,
     file = function(name: string): boolean
       local at, _ = Fs.stat(shell:place(name))
       return at ~= nil
     end,
-  })
+  }
+  return function(line: string): boolean return Whose.agents(line, place) end
 end
 
 function Complete.words(shell: Shells.Shell, line: string): Complete.Answer

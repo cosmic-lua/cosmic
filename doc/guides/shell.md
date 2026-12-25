@@ -64,6 +64,32 @@ subshell they hold for the programs that it starts, and not for cosmic's own
 commands. In the first shell they hold for those too, and a command that goes past
 `-f` or `-t` there ends the shell.
 
+## words for the agent
+
+Once there is a key for a model ([`cosmic agent key`](agent.md)), the prompt at a terminal
+takes plain words too. The sign of the prompt says before Enter where a line goes: `$` is
+the shell, and `✦` is the agent.
+
+```text
+~ $ cat strs.csv
+cat: strs.csv: No such file or directory
+~ ✦ why did that fail?
+```
+
+Ctrl-T turns the sign, and so gives the line to the other one. A line that
+begins with a command, or with a slip of one such as `gti status`, is the shell's. The
+rule guesses, so read the sign.
+
+The words run `cosmic agent ask`, with its sandbox and its cost. Each shell has one
+session, which its next words go on with. With them go the commands that ran since
+the last ones, and the status of each that failed, but not what they printed. A
+command that may hold a key is left out, and words that may hold one wait for a
+second Enter.
+
+What is pasted with its end of line, or comes all at once, is the shell's, and so are the
+lines of a text that goes on. `set -o nowords`, or `cosmic sh -o nowords`, leaves
+the prompt to commands alone.
+
 ## what a command does not do
 
 A command refuses an option that it does not have, and `help NAME` lists

@@ -1,5 +1,5 @@
 --- A line typed on a terminal, shown in color as it is typed, with the keys of a shell: the arrows, Home and End, the lines
---- typed before, Tab, and Ctrl-A, B, C, D, E, F, K, L, N, P, U and W.
+--- typed before, Tab, and Ctrl-A, B, C, D, E, F, K, L, N, P, T, U and W.
 ---
 --- [`LineEditor.State`] is the line and its keys, and asks nothing of the system; [`LineEditor.read`] is the terminal
 --- around it. The terminal is raw only while a line is read, so what runs between two lines has it as it was, and what is
@@ -144,12 +144,28 @@ local enum Outcome
   "end"
 end
 
+--- Whose a line is: that of whoever's prompt it is, or words for the other one ([`Other`]).
+local enum Way
+  "line"
+  "words"
+end
+
 --- What outlives a line: those before it, and the keys read past its end.
 local record History
   lines: mut {string}
   mut ahead: string
   --- Whether `ahead` begins inside a paste, which the terminal puts between two marks.
   mut pasting?: boolean
+  --- Whose the next line is, until it is empty; see `to` of the line.
+  mut to?: Way
+end
+
+--- Another reader of lines than the one whose prompt it is, as an agent beside a shell. Ctrl-T gives a line to the other one.
+local record Other
+  --- What stands in the prompt in place of its sign, `$` or the like, while the line is the other's.
+  sign: string
+  --- Whether a line is the other's, where the person does not say.
+  takes: function(text: string): boolean
 end
 
 --- The colors of a line's text, as escapes that move nothing.
@@ -165,6 +181,11 @@ local class Line
   history: History
   --- What Tab asks; where it is nil, Tab types two spaces.
   finish?: Finish
+  other?: Other
+  --- Whose the person said that the line is, until it is empty.
+  mut to?: Way
+  --- The text that was drawn as the other's, or nil.
+  mut words?: string
   --- The words that Tab found and that are to be shown.
   mut found: {string}
   --- The characters before the caret and after it.
@@ -185,7 +206,7 @@ local class Line
     local lines = self.history.lines
     if at < 1 or at > #lines + 1 then return end
     if self.at == #lines + 1 then self.mine = self.left .. self.right end
-    self.at = at
+    self.at, self.to = at, nil
     self.left, self.right = lines[at] or self.mine, ""
   end
 
@@ -199,6 +220,21 @@ local class Line
     else
       self.found = words
     end
+  end
+
+  --- The prompt, with the sign of whoever has the line as it stands.
+  function signed(self): string
+    local other, text = self.other, self.left .. self.right
+    if text:find("%S") == nil then self.to = nil end
+    self.words = nil
+    if other == nil or text:find("%S") == nil or self.to == "line" or (self.to == nil and not other.takes(text)) then
+      return self.prompt
+    end
+    self.words = text
+    -- The sign may be followed by what puts the colors back.
+    local head, colors = self.prompt:match("^(.-)[$%%#>](\27%[[%d;]*m) ?$")
+    if head ~= nil and colors ~= nil then return head .. colors .. other.sign end
+    return self.prompt:gsub("[$%%#>] ?$", "") .. other.sign
   end
 
   --- What takes the place of the line on a terminal of `columns`: the escapes that go back to where it began, its text, and
@@ -217,14 +253,15 @@ local class Line
     local up = if self.clear then "\27[H\27[2J" elseif self.row > 0 then ("\27[%dA"):format(self.row) else "" end
     self.clear = false
     local left, right = visible(self.left), visible(self.right)
-    local before = bare(self.prompt) .. left
+    local prompt = self:signed()
+    local before = bare(prompt) .. left
     local row, column = ends_at(before, columns)
     local last, taken = ends_at(before .. right, columns)
     -- A terminal waits at the end of a full row: a caret there goes on to the next.
     if column == columns then
       row, column = row + 1, 0
     end
-    local text = up .. "\r\27[J" .. self.prompt .. self.paint(left .. right)
+    local text = up .. "\r\27[J" .. prompt .. self.paint(left .. right)
     if taken == columns then
       text = text .. "\r\n"
       last = last + 1
@@ -322,6 +359,10 @@ local class Line
         self:recall(self.at + 1)
       elseif key == "\12" then
         self.clear = true
+      elseif key == "\20" then
+        if self.other ~= nil then
+          self.to = if self:signed() ~= self.prompt then "line" else "words" end
+        end
       elseif key == "\11" then
         self.right = ""
       elseif key == "\21" then
@@ -340,6 +381,7 @@ local class Line
       elseif key >= " " and c ~= "\27" then
         self.left = self.left .. key
       end
+      if self.left == "" and self.right == "" then self.to = nil end
     end
     return "more"
   end
@@ -350,6 +392,7 @@ local record LineEditor
   type History = History
   type Paint = Paint
   type Finish = Finish
+  type Other = Other
 
   record Answer
     outcome: Outcome
@@ -357,17 +400,19 @@ local record LineEditor
     text: string
     --- Whether the end of the line was pasted, not typed.
     pasted: boolean
+    --- Whether it is the other's: its sign was shown for this text before Enter, so nothing that came all at once is.
+    words: boolean
   end
 
   --- The line and where its caret is.
   type State = Line
 
   --- An empty line after `prompt`.
-  new: function(prompt: string, paint: Paint, history: History, finish?: Finish): State
+  new: function(prompt: string, paint: Paint, history: History, finish?: Finish, other?: Other): State
 
   --- Reads one line from the terminal `input`, which shows it at `output`; nil and why where either fails. The caller holds
   --- a [`Signal.guard`], so that no signal ends the program while the terminal is raw.
-  read: function(input: integer, output: integer, prompt: string, paint: Paint, history: History, finish?: Finish): (Answer) | (nil, Failure)
+  read: function(input: integer, output: integer, prompt: string, paint: Paint, history: History, finish?: Finish, other?: Other): (Answer) | (nil, Failure)
 
   --- Whether a line can be typed so at `input` and shown at `output`: both are a terminal whose modes can be set.
   fits: function(input: integer, output: integer): boolean
@@ -383,8 +428,10 @@ function LineEditor.fits(input: integer, output: integer): boolean
   return has_modes(input) and Proc.tty(input) and Proc.tty(output) and Env.get("TERM") ~= "dumb"
 end
 
-function LineEditor.new(prompt: string, paint: LineEditor.Paint, history: LineEditor.History, finish?: LineEditor.Finish): LineEditor.State
-  return { prompt = prompt, paint = paint, history = history, finish = finish, found = {}, left = "", right = "", at = #history.lines + 1, mine = "", row = 0, clear = false, rest = "" }
+function LineEditor.new(prompt: string, paint: LineEditor.Paint, history: LineEditor.History, finish?: LineEditor.Finish, other?: LineEditor.Other): LineEditor.State
+  local to = history.to
+  history.to = nil
+  return { prompt = prompt, paint = paint, history = history, finish = finish, other = other, to = to, words = nil, found = {}, left = "", right = "", at = #history.lines + 1, mine = "", row = 0, clear = false, rest = "" }
 end
 
 --- How many columns the terminal `fd` has.
@@ -414,7 +461,7 @@ local function pressed(input: integer): (string) | (nil, Failure)
 end
 
 function LineEditor.read(input: integer, output: integer, prompt: string, paint: LineEditor.Paint,
-                         history: LineEditor.History, finish?: LineEditor.Finish): (LineEditor.Answer) | (nil, Failure)
+                         history: LineEditor.History, finish?: LineEditor.Finish, other?: LineEditor.Other): (LineEditor.Answer) | (nil, Failure)
   local saved, _, errno = sys.tcgetattr(input)
   if saved == nil then return nil, Failure.system(errno) end
   local raw, _, refused = sys.tcraw(input, "kept")
@@ -424,18 +471,23 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
     local _, _ = sys.tcsetattr(input, saved)
     local _, _ = Descriptor.write(output, "\27[?2004l")
   end)
-  local state = LineEditor.new(prompt, paint, history, finish)
+  local state = LineEditor.new(prompt, paint, history, finish, other)
   -- What was printed before may have left its last line with no end, which the first drawing would clear: these spaces go
   -- on to the next row then, and fill this one where it is empty.
   -- The terminal is asked to mark what is pasted.
   local begun, broken = Descriptor.write(output, "\27[?2004h" .. (" "):rep(columns_of(output)) .. "\r")
   if begun == nil then return nil, broken end
   while true do
+    local seen = state.words
     local outcome = state:take(history.ahead)
     history.ahead = state.rest
     local columns = columns_of(output)
     local text = state.left .. state.right
-    if outcome ~= "more" then state.left, state.right = text, "" end
+    local words = outcome == "line" and seen == text and history.pasting ~= true
+    if outcome ~= "more" then
+      state.left, state.right = text, ""
+      state.to = if words then "words" else "line" end
+    end
     local shown, lost = Descriptor.write(output, state:drawn(columns) ..
         (if outcome == "interrupted" then "^C" else "" end) .. (if outcome == "more" then "" else "\r\n" end))
     if shown == nil then return nil, lost end
@@ -445,11 +497,11 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
         lines[#lines + 1] = text
         if #lines > KEPT then table.remove(lines, 1) end
       end
-      return { outcome = outcome, text = text, pasted = history.pasting == true }
+      return { outcome = outcome, text = text, pasted = history.pasting == true, words = words }
     end
     local keys, lost_keys = pressed(input)
     if keys == nil then return nil, lost_keys end
-    if keys == "" then return { outcome = "end", text = "", pasted = false } end
+    if keys == "" then return { outcome = "end", text = "", pasted = false, words = false } end
     history.ahead = history.ahead .. keys
   end
 end
