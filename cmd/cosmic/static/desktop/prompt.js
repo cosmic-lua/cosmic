@@ -55,5 +55,5 @@ export class Talk extends Chat {
   /** There is a key where words come here at all. One that went since is asked for at the prompt. */
   keyless() { this.on = false; this.note('There is no key for a model any more: cosmic key openrouter'); }
   /** What a program sees of it, or a page that is loaded again: the words, without what it did. */
-  static words(node) { return [...node.children].filter(one => one.matches('.mine, .theirs, .aside') && !(node.classList.contains('asked') && one === node.firstChild)).map(said).join('\n') + '\n'; }
+  static words(node) { return said(node, [...node.children].filter(one => one.matches('.mine, .theirs, .aside') && !(node.classList.contains('asked') && one === node.firstChild))) + '\n'; }
 }

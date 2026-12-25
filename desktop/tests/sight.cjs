@@ -13,8 +13,11 @@ const got=await p.evaluate(async()=>{
  T.print(Array.from({length:9000},(_,i)=>`\x1b[34mfile-${i}\x1b[0m some words of a line that is long enough\n`).join(''));await frames(3);
  const all=T.text(),took=[];for(let i=0;i<40;i++){const from=performance.now();T.print('one more\n');took.push(performance.now()-from);}
  // Someone who reads further up stays where they are as a message comes.
- chat.log.scrollTop=300;await frames(4);const {top}=chat.log.getBoundingClientRect(),read=[...chat.log.children].find(one=>one.getBoundingClientRect().bottom>top+20),was=read.getBoundingClientRect().top;chat.add(message('theirs page',200));await frames(4);
+ chat.log.scrollTop=300;await frames(4);const {top}=chat.log.getBoundingClientRect(),read=[...chat.log.children].find(one=>one.getBoundingClientRect().bottom>top+20),was=read.getBoundingClientRect().top;chat.add(message('theirs page',200));await frames(4);const stays=Math.abs(read.getBoundingClientRect().top-was)<2;
+ // What is opened at the end stays where it was clicked, also as more comes.
+ const opened=async(node,down,more)=>{const one=Object.assign(document.createElement('details'),{innerHTML:'<summary>what ran</summary>'+'<p>row</p>'.repeat(60)});more(one);down();await frames(4);const row=one.firstChild,at=row.getBoundingClientRect().top;row.click();await frames(4);const next=message('theirs page',30);more(next);await frames(4);return Math.abs(row.getBoundingClientRect().top-at)<2;};
+ const opens=[await opened(chat.log,()=>chat.down(),one=>chat.add(one)),await opened(T.node,()=>T.down(),one=>T.out.append(one))];
  const says=await tab.desk.windows().find(w=>w.chat===chat).says();
- return {bad,most:all.length,last:all.includes('file-8999')&&!all.includes('file-0 '),line:took.sort((a,b)=>a-b)[20],stays:Math.abs(read.getBoundingClientRect().top-was)<2,words:says.text.split('word').length-1===chat.log.textContent.split('word').length-1};});
-console.log(JSON.stringify(got));assert.deepEqual(got.bad,[]);assert(got.last&&got.most>3e5&&got.most<5e5,'the end is kept');assert(got.line<8,`a line took ${got.line} ms`);assert(got.stays,'the one who reads is moved');assert(got.words,'words are lost');
+ return {bad,opens,most:all.length,last:all.includes('file-8999')&&!all.includes('file-0 '),line:took.sort((a,b)=>a-b)[20],stays,words:says.text.split('word').length-1===chat.log.textContent.split('word').length-1};});
+console.log(JSON.stringify(got));assert.deepEqual(got.bad,[]);assert(got.last&&got.most>3e5&&got.most<5e5,'the end is kept');assert(got.line<8,`a line took ${got.line} ms`);assert.deepEqual(got.opens,[true,true],'what is opened moves');assert(got.stays,'the one who reads is moved');assert(got.words,'words are lost');
 await t.ctx.close();})().catch(error=>{console.log(error);process.exit(1);});

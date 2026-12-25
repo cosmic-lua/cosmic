@@ -163,10 +163,11 @@ export class Terminal {
     for (const [i, part] of text.split(/\x1b\[([\d;]*)m/).entries()) {
       if (i % 2) { this.colored(part); continue; }
       if (!part) continue;
+      const name = [kind, ...this.colors].join(' ') + (/[█▀▄]{4}/.test(part) ? ' dense' : '');
       for (let at = 0, end; at < part.length; at = end) {
         end = part.indexOf('\n', at + PART) + 1 || part.length;
         const text = part.slice(at, end);
-        this.add(Object.assign(el('span', [kind, ...this.colors].join(' ') + (/[█▀▄]{4}/.test(text) ? ' dense' : '')), {textContent: text}), text.length);
+        this.add(Object.assign(el('span', name), {textContent: text}), text.length);
       }
     }
   }
