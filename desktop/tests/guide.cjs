@@ -1,5 +1,5 @@
 // The guide's git section, button by button, against the stand-in for GitHub (see git.cjs).
-const L=require('./lib.cjs'),assert=require('assert');(async()=>{const d='/tmp/w/d/guide';require('fs').rmSync(d,{recursive:true,force:true});
+const L=require('./lib.cjs'),assert=require('assert');(async()=>{const d=L.dir+'/guide';require('fs').rmSync(d,{recursive:true,force:true});
 const t=await L.open(d,{viewport:{width:1440,height:860},permissions:['clipboard-read','clipboard-write']});
 for(const host of ['api.github.com','raw.githubusercontent.com'])await t.ctx.route(`https://${host}/**`,async route=>{const q=route.request(),h=q.headers(),cors={'access-control-allow-origin':'*','access-control-allow-headers':'*, authorization','access-control-allow-methods':'GET, POST, PATCH'};
  if(q.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});

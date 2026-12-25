@@ -2,7 +2,7 @@
 const {start}=require('./agent.cjs');
 const D='local d = require("mcp.desktop")\n';
 (async()=>{
-  const t=await start(process.env.PROF||'/tmp/ui-run'),{p,ctx,play,snippets,said}=t;let n=0;
+  const t=await start(process.env.PROF||require('./lib.cjs').dir+'/ui'),{p,ctx,play,snippets,said}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const all=sel=>p.locator(sel).allInnerTexts(),wait=ms=>p.waitForTimeout(ms),term=()=>p.evaluate(()=>document.querySelector('.term').innerText);
   const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say button[type=button]')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};

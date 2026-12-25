@@ -1,7 +1,7 @@
 // From a clone to a pull request in the tab, against the stand-in for GitHub of github.tl, and what the token is kept from.
-// First: a repository in /tmp/w/hub, and `cosmic desktop/tests/github.tl /tmp/w/hub` beside serve.mjs.
+// run.mjs makes the repository, WORK/hub, and starts github.tl.
 const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('child_process');(async()=>{
- const TOKEN='github_pat_0123456789abcdefghij',DIR='/tmp/w/d/git';require('fs').rmSync(DIR,{recursive:true,force:true});
+ const TOKEN='github_pat_0123456789abcdefghij',DIR=L.dir+'/git';require('fs').rmSync(DIR,{recursive:true,force:true});
  const t=await L.open(DIR),asked=[];
  const forward=async route=>{const q=route.request(),h=q.headers(),cors={'access-control-allow-origin':'*','access-control-allow-headers':'authorization, content-type','access-control-allow-methods':'GET, POST, PATCH'};
   if(q.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
@@ -24,7 +24,7 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  await t.type(TOKEN);await t.idle();assert(!(await t.text()).includes(TOKEN));
  await has('git pr','https://github.com/owner/repo/pull/');
  await has('git status','level with origin/topic');
- const git=(...a)=>execFileSync('git',['-C','/tmp/w/hub',...a],{encoding:'utf8'});
+ const git=(...a)=>execFileSync('git',['-C',L.dir+'/hub',...a],{encoding:'utf8'});
  assert.equal(git('log','-1','--format=%an|%s','topic').trim(),'Ann Öberg|Change it');
  assert.equal(git('diff','--stat','main','topic').trim().split('\n').length,3,'the two files alone');
  git('fsck','--strict');

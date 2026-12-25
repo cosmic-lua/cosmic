@@ -3,10 +3,10 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
 const UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
 const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let kept=null;self.keyboard=(height,offsetTop=0)=>{kept=height?{height,offsetTop}:null;to.dispatchEvent(new Event('resize'));};
  for(const name of ['height','offsetTop','scale'])Object.defineProperty(to,name,{get:()=>kept?.[name]??real[name]});Object.defineProperty(self,'visualViewport',{value:to,configurable:true});})()`};
-(async()=>{const d='/tmp/w/d/phone';fs.rmSync(d,{recursive:true,force:true});
+(async()=>{const d=L.dir+'/phone';fs.rmSync(d,{recursive:true,force:true});
  const t=await L.open(d,{viewport:{width:402,height:812},deviceScaleFactor:2,hasTouch:true,isMobile:true,userAgent:UA});
  await t.ctx.addInitScript(SEEN);await t.p.reload();await t.idle();
- const shot=n=>t.p.screenshot({path:`/tmp/w/phone-${n}.png`}),box=s=>t.p.locator(s).last().boundingBox();
+ const shot=n=>t.p.screenshot({path:`${L.dir}/phone-${n}.png`}),box=s=>t.p.locator(s).last().boundingBox();
  await shot(1);const help=await t.run('help');
  assert(help.split('\n').every(line=>line.length<=43),'help fits');
  // The keyboard as iOS 26 tells of it: 443 px are seen, which end above its bar.

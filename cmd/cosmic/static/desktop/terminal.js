@@ -69,11 +69,12 @@ export class Terminal {
     this.down();
   }
   plain(text, kind) {
-    // The shell marks its prompt: `A` before it with the status of the last line, `B` after it.
-    for (let mark; (mark = /\x1b\]133;([AB]);?(\d*)\x07|\x1b\[H\x1b\[2J/.exec(text));) {
+    // The marks of a prompt say nothing here, as any program may print them: `prompt:` of shell.js tells of one.
+    text = text.replace(/\x1b\]133;[^\x07\x1b]*\x07/g, '');
+    for (let mark; (mark = /\x1b\[H\x1b\[2J/.exec(text));) {
       this.show_text(text.slice(0, mark.index), kind);
       text = text.slice(mark.index + mark[0].length);
-      if (!mark[1]) this.clear(); else if (mark[1] === 'A') this.rest(Number(mark[2])); else this.ready();
+      this.clear();
     }
     this.show_text(text, kind);
   }

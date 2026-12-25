@@ -1,0 +1,63 @@
+--- `cosmic desktop`: the page it serves, and the modules of the tab's own node, are in this program, so it needs `tool`.
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
+local Net = require("cosmic.net")
+local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
+
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "core/wasm/host.mjs", letters = "r" } } }
+
+--- `cosmic desktop` at a port that was free a moment ago, and where it is once it says that it is there.
+local function served(): Child.Handle, string
+  for _ = 1, 5 do
+    local probe = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local at = "127.0.0.1:" .. tostring(assert(probe.address.port))
+    assert(probe:close())
+    local program = Test.cosmic({ "desktop", "--listen", at }, { timeout_ns = Child.FOREVER, stdout = "null", stderr = "stream" })
+    local child = assert(Child.start(program.argv, program.options))
+    local said = ""
+    while said:find("\n", 1, true) == nil do
+      local part = child.stderr_stream!:read(4096)
+      if part == nil or part == false or part == "" then break end
+      said = said .. part
+    end
+    if said:find("the desktop is at http://" .. at .. "/", 1, true) ~= nil then
+      return child, "http://" .. at
+    end
+    assert(child:close())
+    if said:find("no core for a browser", 1, true) ~= nil then
+      Test.skip("this cosmic was booted without its core for wasm")
+    end
+    assert(said:find("in use", 1, true) ~= nil, said)
+  end
+  error("no port stayed free")
+end
+
+local function test_the_page_is_in_the_program()
+  local child <close>, at = served()
+  local function get(path: string): Http.Reply
+    return assert(Http.get(at .. path, { timeout_ns = Clock.seconds(30) }))
+  end
+  local page = get("/")
+  assert(page.status == 200 and page.headers["content-type"]!:find("text/html", 1, true) ~= nil and page.body:find("app.js", 1, true) ~= nil)
+  assert(get("/your-database").body == page.body, "an address of the story is the page")
+  local script = get("/app.js")
+  assert(script.status == 200 and script.headers["content-type"]!:find("javascript", 1, true) ~= nil)
+  assert(get("/fonts/IBMPlexMono-Regular.woff2").status == 200)
+  assert(get("/host.mjs").body == assert(Fs.read("core/wasm/host.mjs")), "cmd/cosmic/static/desktop/host.mjs is to be a copy of core/wasm/host.mjs")
+  assert(get("/core.wasm").body:sub(1, 4) == "\0asm")
+  for _, path in ipairs({ "/tabos/9999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
+    assert(get(path).status == 404, path)
+  end
+  for _, name in ipairs({ "tabos", "cosmic" }) do
+    local size = get("/" .. name .. "/index.json").body:match('"size":(%d+)')
+    assert(size ~= nil and math.tointeger(tonumber(size))! > 1000000, name)
+    local part = get("/" .. name .. "/0.wasm").body
+    assert(#part == 64 * 4096 and part:sub(1, 15) == "SQLite format 3", name)
+  end
+  assert(child:stop(sys.SIGTERM))
+  assert(assert(child:wait(Clock.seconds(20))).code == 0)
+end

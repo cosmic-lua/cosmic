@@ -1,5 +1,5 @@
 // The first minutes as a newcomer has them, the sky that is a file, and what a bad sky.svg does.
-const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{const d='/tmp/w/d/story';fs.rmSync(d,{recursive:true,force:true});
+const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{const d=L.dir+'/story';fs.rmSync(d,{recursive:true,force:true});
 const t=await L.open(d,{viewport:{width:1280,height:800}});t.p.setDefaultTimeout(6000);await t.idle();
 const said=async(line,part)=>{const was=(await t.text()).length;await t.type(line);await t.p.waitForFunction(([was,part])=>[...document.querySelectorAll('.term')].at(-1).innerText.slice(was).includes(part),[was,part],{timeout:6000}).catch(()=>{throw new Error(`${line}: no ${part}`)});await t.p.waitForTimeout(100);};
 const lit=()=>t.p.evaluate(()=>document.querySelectorAll('img.heaven').length);

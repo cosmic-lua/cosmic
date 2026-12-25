@@ -17,12 +17,12 @@ const twice = work => work({}).catch(() => work({cache: 'reload'})).catch(error 
 
 let core;
 /** The core, compiled once: each program is an instance of it. */
-export const compiled = () => core ??= twice(async more => {
+const compiled = () => core ??= twice(async more => {
   const answer = await got('core.wasm', more, CORE_MOST_MS);
   return WebAssembly.compileStreaming(answer).catch(error => { throw new Error(`core.wasm did not compile: ${error.message}`); });
 }).catch(error => { core = null; throw error; });
 
-export class Program {
+class Program {
   /** The database in the folder `name`. */
   constructor(name) { Object.assign(this, {name, parts: [], workers: new Set()}); }
   /** Resolves once a program can start: `index` is known, and the parts that every start reads have come. */

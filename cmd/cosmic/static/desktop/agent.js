@@ -237,7 +237,7 @@ export class Agent {
     this.put(w, place);
   }
   /** Fails where a question to the person is in `w`, which stays as it is until they have answered. */
-  free(w) { if (w.node.contains(this.asker.node)) throw new Error('the person is asked something in that window: wait for the answer'); }
+  free(w) { if (w.key === 'invitation' || w.node.contains(this.asker.node)) throw new Error('the person is asked something in that window: wait for the answer'); }
   async open({what, ...place}) {
     this.room();
     const {desk} = this, placed = w => { this.set(w, place); return this.row(w); };
@@ -333,13 +333,16 @@ export class Agent {
     return this.look();
   }
   async close({windows}) {
-    const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && (w.chat.text.value.trim() || ((w.chat.busy || w.due) && w.starter !== this && (this.page || w.chat !== this.talk?.chat))))));
+    const all = windows.map(id => this.window(id)), at_work = () => all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && (w.chat.text.value.trim() || ((w.chat.busy || w.due) && w.starter !== this && (this.page || w.chat !== this.talk?.chat)))))), others = at_work();
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
     const written = all.find(w => w.chat?.text.value.trim() && !others.includes(w));
     if (written) throw new Error(`the person writes in window ${written.id} now`);
+    const begun = at_work().find(w => !others.includes(w) && !w.chat);
+    if (begun) throw new Error(`something began in window ${begun.id} meanwhile`);
     all.forEach(w => this.free(w));
-    for (const w of all) if (w.node.isConnected) w.shut();
+    // What is not saved goes too, as the person said.
+    for (const w of all) if (w.node.isConnected) { w.sure = true; w.shut(); }
     this.desk.did(this, `closed ${all.length === 1 ? 'a window' : all.length + ' windows'}`);
     return this.look();
   }

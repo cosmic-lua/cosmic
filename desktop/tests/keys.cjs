@@ -10,8 +10,8 @@ const PLAYED={
  'openrouter.ai':()=>'data: '+JSON.stringify({choices:[{delta:{content:'by openrouter'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',
 };
 (async()=>{
- fs.rmSync('/tmp/keys-prof',{recursive:true,force:true});
- const t=await L.open('/tmp/keys-prof'),seen=[];
+ fs.rmSync(L.dir+'/keys',{recursive:true,force:true});
+ const t=await L.open(L.dir+'/keys'),seen=[];
  await t.ctx.route(u=>!/^(localhost|127\.0\.0\.1)$/.test(u.hostname),async r=>{
   const q=r.request(),u=new URL(q.url());if(q.method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
   const h=q.headers();const size=(q.postDataBuffer()??'').length;seen.push({host:u.hostname,path:u.pathname,key:h['x-api-key']??h.authorization,direct:h['anthropic-dangerous-direct-browser-access'],model:q.method()==='POST'?JSON.parse(q.postData()||'{}').model:null,...(size>65536?{size}:{})});
@@ -48,5 +48,5 @@ const PLAYED={
   await t.run('cosmic key anthropic --clear');has(await t.run('cosmic agent ask hi'),'by openai');
   console.log('all passed');
  }catch(e){console.log('FAILED',e.message);process.exitCode=1;}
- await t.p.screenshot({path:'/tmp/keys.png'});await t.ctx.close();
+ await t.p.screenshot({path:L.dir+'/keys.png'});await t.ctx.close();
 })();

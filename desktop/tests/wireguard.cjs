@@ -1,7 +1,7 @@
 // The WireGuard tunnel of the tab, through `cosmic wireguard relay`, with no tailnet. It starts the relay and the far
 // end, wireguard.tl, itself; the page is at 8090.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert'),{spawn}=require('child_process'),path=require('path');
-const tree=path.join(__dirname,'../..'),d='/tmp/w/d/wireguard',cosmic=tree+'/bin/cosmic',kids=[];
+const tree=path.join(__dirname,'../..'),d=L.dir+'/wireguard',cosmic=tree+'/bin/cosmic',kids=[];
 const until=async(what,ms=30000)=>{for(const end=Date.now()+ms;Date.now()<end;await new Promise(r=>setTimeout(r,100)))if(await what())return;throw new Error('waited in vain: '+what)};
 const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';for(const s of [kid.stdout,kid.stderr])s.on('data',b=>{kid.said+=b});kids.push(kid);return kid};
 (async()=>{const base=process.env.URL??'http://localhost:8090/',origin=new URL(base).origin,token='relay-token-0123456789abcdef0123456789';

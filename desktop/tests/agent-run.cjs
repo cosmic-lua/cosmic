@@ -3,7 +3,7 @@ const {start}=require('./agent.cjs'),assert=require('assert');
 const D='local d = require("mcp.desktop")\n';
 const PART=process.env.PART??'';
 (async()=>{
- const t=await start(process.env.PROF??'/tmp/agent-prof'),{run,p}=t;let n=0;
+ const t=await start(process.env.PROF??require('./lib.cjs').dir+'/agent-run'),{run,p}=t;let n=0;
  const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
  const is=async(name,code,yes,said,asked=[])=>{const r=await run(D+code,yes);ok(name,said.test(r.said)&&r.asked.length===asked.length&&asked.every((a,i)=>a.test(r.asked[i])),r);return r;};
  const ids=()=>p.evaluate(()=>tab.desk.windows().map(w=>[w.id,w.kind()]));
@@ -141,6 +141,6 @@ const PART=process.env.PART??'';
   await p.waitForFunction(()=>document.querySelector('#working')&&!document.querySelector('#working').hidden);
   await p.waitForTimeout(4000);const a=Date.now();await p.click('#stop');await t.idle(10000);ok('stops in '+(Date.now()-a)+' ms',true);
   await p.waitForTimeout(500);ok('the strip goes',await p.evaluate(()=>document.querySelector('#working').hidden));
- }catch(e){console.log('ERROR',e.message);process.exitCode=1;await p.screenshot({path:'/tmp/agent-error.png'});}
+ }catch(e){console.log('ERROR',e.message);process.exitCode=1;await p.screenshot({path:require('./lib.cjs').dir+'/agent-error.png'});}
  console.log(n+' checks');await t.ctx.close();
 })();

@@ -7,7 +7,7 @@ const SAMPLES = Object.fromEntries([...readFileSync(new URL('../cmd/cosmic/tabos
 
 /** What the page gives a command: kernel.js. */
 export const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', TAB_DATA: '/data', COSMIC_BUILD_CACHE: '0'};
-export const schemes = ['page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn'];
+export const schemes = ['page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn', 'prompt'];
 /** The files of the terminal's directory. */
 export const files = {...SAMPLES, 'hello.tl': 'print("hello")\n'};
 /** How many runs the page waits for. */

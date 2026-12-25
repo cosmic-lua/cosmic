@@ -14,7 +14,7 @@ exports.start=async(dir,opt)=>{
    const args=['-sS','-X',q.method(),q.url(),'-H','authorization: '+(q.headers().authorization??''),'-H','content-type: application/json','--data-binary','@-'];
    const a=Date.now(),body=await new Promise(done=>{const c=execFile('curl',['--max-time','90',...args],{maxBuffer:1<<26},(e,out)=>done(out||String(e)));c.stdin.end(q.postData()??'');});
    console.log('model',Date.now()-a,'ms',body.length);
-   if(/completions/.test(u.pathname))fs.appendFileSync('/tmp/live.log',(q.postData()??'')+'\n==>\n'+body+'\n\n');
+   if(/completions/.test(u.pathname))fs.appendFileSync(require('./lib.cjs').dir+'/live.log',(q.postData()??'')+'\n==>\n'+body+'\n\n');
    return r.fulfill({status:200,headers:{...cors,'content-type':/^\s*[{[]/.test(body)?'application/json':'text/event-stream'},body});
   }
   assert(q.headers().authorization==='Bearer sk-or-v1-0123456789abcdef');

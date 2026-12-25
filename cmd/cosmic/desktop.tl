@@ -119,16 +119,14 @@ local function answering(core: string, say: function(line: string)): function(Se
   end
 end
 
---- Serves the desktop at `at`, with the core `core`, until a signal stops it: the exit code. `say` takes each line, and `on_ready` is given where
---- it listens, and the server.
-function verb.serve(at: ProxyLine.At, core: string, say: function(line: string), on_ready?: function(address: Net.Address, server: Net.Server)): integer
+--- Serves the desktop at `at`, with the core `core`, until a signal stops it: the exit code. `say` takes each line.
+local function serve(at: ProxyLine.At, core: string, say: function(line: string)): integer
   local ok, why = Server.serve{
     listeners = { at.address },
     limits = { body_bytes = 1 },
     handle = answering(core, say),
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+    on_ready = function(_: {Net.Address}, _: Net.Server)
       say("the desktop is at http://" .. at.shown .. "/ (Ctrl-C stops it)")
-      if on_ready ~= nil then on_ready(addresses[1]!, server) end
     end,
     on_error = function(trouble: string) say(trouble) end,
   }
@@ -147,7 +145,7 @@ end
 verb.spec = {
   name = "desktop",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.desktop_test" },
+  tests = { "cmd.cosmic.desktop_tool_test" },
   bare = true,
   parsed = function(read: verb_spec.Read): integer
     if #read.line.words > 0 then
@@ -164,10 +162,10 @@ verb.spec = {
       say("this cosmic has no core for a browser: " .. coreless)
       return bare.undone
     end
-    return verb.serve(at, core.bytes, say)
+    return serve(at, core.bytes, say)
   end,
   exits = "`desktop` serves until stopped: it exits 0 on a stop, 2 when it refuses the command line, and 5 where it cannot listen or this cosmic has no core for wasm.",
-  passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/desktop_test.tl)",
+  passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/desktop_tool_test.tl)",
 }
 
 return verb

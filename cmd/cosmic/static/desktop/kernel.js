@@ -62,7 +62,9 @@ export class Kernel {
     const {files} = await this.cosmic('files'), now = new Map();
     for (const {path, at, size} of files) {
       const was = this.files.get(path);
-      now.set(path, was?.at === at && was.bytes.length === size ? was : {at, bytes: from64((await this.cosmic('read', {path})).body)});
+      const bytes = was?.at === at && was.bytes.length === size ? was.bytes : await this.bytes(path);
+      // One may go while the others are read.
+      if (bytes) now.set(path, {at, bytes});
     }
     this.files = now;
     return [...now].map(([path, {bytes}]) => [path, bytes]);
@@ -72,12 +74,14 @@ export class Kernel {
   /** Writes a file, and gives it to every running program but `from`, which wrote it. */
   write(path, bytes, from) { return this.next(() => this.put(path, bytes, from)); }
   remove(path, from) { return this.next(() => this.drop(path, from)); }
-  async put(path, bytes, from) {
+  /** `like` is the mark of a file that `bytes` are a copy of. */
+  async put(path, bytes, from, like) {
     if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
     if (from?.inside) await this.keep(path, from);
     // What the person changes is theirs again, which is noted before it is so; what a program of theirs wrote that may run an
     // agent's code is in doubt.
     if (from?.inside) this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent');
+    else if (like) this.mark(path, like);
     else if (from && this.mixes(from)) this.mark(path, 'doubt');
     else if (this.marks.has(path) && !(this.marks.get(path) === 'mine' && !from)) { this.mark(path, null); await this.store(); }
     await this.cosmic('write', {path, body: to64(bytes)});
@@ -163,16 +167,36 @@ export class Kernel {
     try { for (const [path, who] of Object.entries(JSON.parse((await this.cosmic('secret', {name: 'touched'})).value || '{}'))) if (!this.marks.has(path)) this.marks.set(path, who); } catch {}
     this.known = true;
   }
+  /** The marks that go to the files `put` of a program of the person's: what holds the bytes of an agent's file is one, moved
+   *  or copied, and what `git` takes out of a repository that an agent wrote to is in doubt. */
+  async likes(put, from) {
+    const likes = new Map(), marked = this.others().filter(path => !path.endsWith('/')), sized = new Map();
+    if (from.words?.[0] === 'git') {
+      const bases = [...this.marks].filter(([, who]) => who === 'agent').map(([path]) => /^(.*?)\.git\//.exec(path)?.[1]).filter(base => base !== undefined);
+      if (bases.length) for (const [path] of put) if (!/(^|\/)\.git\//.test(path) && bases.some(base => path.startsWith(base))) likes.set(path, 'doubt');
+    }
+    if (!marked.length) return likes;
+    for (const [path, bytes] of put) if (bytes.length) sized.set(bytes.length, [...(sized.get(bytes.length) ?? []), [path, bytes]]);
+    const {files} = await this.cosmic('files'), there = new Map(files.map(file => [file.path, file]));
+    for (const path of marked) {
+      const file = there.get(path), same = sized.get(file?.size), was = this.files.get(path);
+      if (!same) continue;
+      const bytes = was?.at === file.at && was.bytes.length === file.size ? was.bytes : await this.bytes(path), who = this.marks.get(path) === 'doubt' ? 'doubt' : 'agent';
+      if (bytes) for (const [name, body] of same) if (likes.get(name) !== 'agent' && body.every((byte, i) => byte === bytes[i])) likes.set(name, who);
+    }
+    return likes;
+  }
   save(put, gone, say, from) {
     return this.next(async () => {
       let whole = true;
+      const likes = from.inside ? new Map() : await this.likes(put, from);
       if (from.inside) from.here = new Set((await this.cosmic('files')).files.map(({path}) => path));
       else if (!this.mixes(from)) {
-        const marked = put.filter(([path]) => this.marks.has(path));
+        const marked = put.filter(([path]) => this.marks.has(path) && !likes.has(path));
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
       }
-      for (const [path, bytes] of put) await this.put(path, bytes, from).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
+      for (const [path, bytes] of put) await this.put(path, bytes, from, likes.get(path)).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       for (const path of gone) from.lost.delete(path);
       if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });
@@ -380,19 +404,19 @@ export class Kernel {
     const way = await this.route(host, program.guarded, program.git);
     if (close === null) return;
     const then = (writes, closes) => { write = writes; close = closes; };
-    if (tls && way === 'browser') this.browser({host, port, agent: program.guarded, git: program.git}, to, then); else this.tcp({host, port}, to, then, tls);
+    if (tls && way === 'browser') this.browser({host, port, agent: program.guarded, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
   /** A connection by the tab's node, to a machine of the tailnet, or through the WireGuard tunnel or the exit node, which speaks TLS there where `tls` is set. */
-  tcp({host, port}, to, on, tls = false) {
+  tcp(site, to, on, tls = false) {
     const early = [];
     let conn, closed = false, turn = Promise.resolve();
     const send = bytes => { for (let at = 0; at < bytes.length; at += SEND_MOST) piece(bytes.subarray(at, at + SEND_MOST)); };
     const piece = bytes => { turn = turn.then(() => this.cosmic('send', {conn, body: to64(bytes)})).catch(error => to({why: error.message})); };
     on(bytes => conn === undefined ? early.push(bytes) : send(bytes), () => { closed = true; if (conn !== undefined) { this.conns.delete(conn); turn.finally(() => this.cosmic('send', {conn}).catch(() => {})); } });
     this.dialing++;
-    this.cosmic('dial', {host, port, tls}).then(got => {
+    this.cosmic('dial', {...site, tls}).then(got => {
       conn = got.conn;
       const held = this.early.filter(one => one.conn === conn);
       if (!--this.dialing) this.early = [];
