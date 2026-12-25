@@ -6,7 +6,16 @@
 const DONE = [[9, 22], [91, 13], [14, 71], [87, 66], [30, 7], [72, 93], [5, 47], [95, 40], [47, 95], [58, 5], [22, 90], [81, 28], [12, 9], [93, 88], [17, 42], [84, 82], [38, 91]];
 /** How far a star goes around the middle on its way out, in radians. */
 const SWIRL = 1.1;
-const rgb = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
+const known = new Map();
+/** The red, green and blue of any color of CSS. */
+function rgb(color) {
+  if (!known.has(color)) {
+    const pen = new OffscreenCanvas(1, 1).getContext('2d');
+    pen.fillStyle = color; pen.fillRect(0, 0, 1, 1);
+    known.set(color, [...pen.getImageData(0, 0, 1, 1).data.slice(0, 3)]);
+  }
+  return known.get(color);
+}
 export function sky(canvas, loading) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   let stars = [], all = [], timer, lit = [];
@@ -19,10 +28,12 @@ export function sky(canvas, loading) {
     let seed = 20261224;
     const next = () => { seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ seed >>> 12) >>> 0) / 2 ** 32; };
     stars = []; all = [];
-    for (let left = Math.round(wide * tall / 6000); left > 0; left--) {
+    const of = getComputedStyle(canvas), [star_color, glow, ember] = ['--star', '--glow', '--ember'].map(name => of.getPropertyValue(name).trim());
+    for (let left = Math.round(wide * tall / 3600); left > 0; left--) {
       const far = next() ** 3, star = {x: next() * wide, y: next() * tall, size: 0.45 + 0.75 * far, light: 0.2 + 0.6 * far, tint: next()};
+      star.color = star.tint < 0.12 ? glow : star.tint < 0.18 ? ember : star_color;
       pen.globalAlpha = star.light;
-      pen.fillStyle = star.tint < 0.12 ? '#97c4ff' : star.tint < 0.18 ? '#ffde80' : '#fafafa';
+      pen.fillStyle = star.color;
       pen.beginPath(); pen.arc(star.x, star.y, star.size, 0, 7); pen.fill();
       all.push(star);
       if (far > 0.35) stars.push(star);
@@ -49,6 +60,7 @@ export function sky(canvas, loading) {
   let settle, flying = false;
   draw(); shine();
   new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (!flying) { draw(); shine(); } }, 60); }).observe(canvas);
+  canvas.addEventListener('look', () => { if (!flying) draw(); });
   document.addEventListener('visibilitychange', shine); calm.addEventListener('change', shine);
   /** The stars of the galaxy as they stand now, in its own plane, and the way from there to the canvas. */
   function galaxy() {
@@ -70,7 +82,7 @@ export function sky(canvas, loading) {
   function fly(lasts) {
     const {out, plane, x, y} = galaxy(), back = plane.inverse(), round = 2 * Math.PI, turn = angle => ((angle % round) + round) % round;
     // Those that lie on about the same line from the middle go together, so that few ways cross.
-    const goals = all.map(star => { const {x: u, y: v} = back.transformPoint({x: star.x - x, y: star.y - y}); return {star, far: Math.hypot(u, v), angle: Math.atan2(v, u), tint: rgb(star.tint < 0.12 ? '#97c4ff' : star.tint < 0.18 ? '#ffde80' : '#fafafa')}; })
+    const goals = all.map(star => { const {x: u, y: v} = back.transformPoint({x: star.x - x, y: star.y - y}); return {star, far: Math.hypot(u, v), angle: Math.atan2(v, u), tint: rgb(star.color)}; })
       .sort((a, b) => turn(a.angle) - turn(b.angle));
     out.sort((a, b) => turn(a.angle - SWIRL) - turn(b.angle - SWIRL));
     const most = Math.max(...out.map(({far}) => far)), chosen = new Map(goals.map((goal, i) => [Math.floor(i * out.length / goals.length), goal]));

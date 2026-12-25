@@ -98,7 +98,8 @@ export class Chat {
   drop() { this.epoch++; const {program} = this; this.program = this.agent = this.starting = null; program?.kill(130); }
   give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
 
-  async say(text) {
+  /** Sends `text`, of the person's, or of a page they clicked in, which takes back no No. */
+  async say(text, page = false) {
     if (!text.trim() || this.stopped) return;
     if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
     const mine = this.epoch;
@@ -114,14 +115,14 @@ export class Chat {
     const there = await this.started() || (mine === this.epoch && await this.started());
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
-    this.agent.forgive();
+    if (!page) this.agent.forgive();
     this.give({type: steers && this.busy ? 'steer' : 'prompt', text});
   }
   /** The turn begins: its line says what goes on. */
   work() {
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], windows: new Set(), ran: 0};
+    line.append(says); this.turn = {line, says, did: [], windows: new Set(), files: new Set(), ran: 0};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -132,20 +133,37 @@ export class Chat {
     if (w) this.turn.windows.add(w);
     this.turn.says.textContent = said;
   }
+  /** The files of the person's that the agent changed. */
+  changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else { this.add(this.undos(names)); this.down(); } }
+  /** A row with a button for each of the files `names`, which gives back what the person had. */
+  undos(names) {
+    const row = el('p', 'links'), more = names.length - LINKS_MOST;
+    for (const path of names.slice(0, LINKS_MOST)) {
+      const button = el('button', 'undo', `Undo ${path}`);
+      button.dataset.path = path;
+      button.onclick = () => {
+        button.disabled = true;
+        this.page.undo(path).then(agents => { for (const one of this.log.querySelectorAll('.undo')) if (one.dataset.path === path) one.textContent = `${agents ? 'Undo' : 'Redo'} ${path}`; }, error => this.bad(error.message)).finally(() => { button.disabled = false; });
+      };
+      row.append(button);
+    }
+    if (more > 0) row.append(el('span', 'aside', `${more} more changed: what you had is in .old/`));
+    return row;
+  }
   rest(late = false) {
     this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping);
     this.live?.remove(); this.live = null; this.calls.clear();
     const {turn} = this;
     this.turn = null; this.page.working();
     if (!turn) return;
-    const {line, says, did, windows} = turn, ran = turn.ran;
+    const {line, says, did, windows, files} = turn, ran = turn.ran;
     if (!did.length && !ran) line.remove(); else says.textContent = did.length ? did.slice(-3).join(' · ') + (did.length > 3 ? ` · ${did.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
     // What was done stands above what the agent says of it.
     const last = line.previousElementSibling;
     if (line.isConnected && last?.classList.contains('theirs')) last.before(line);
     const open = [...windows].filter(w => w.node.isConnected).slice(-LINKS_MOST);
-    if (open.length) {
-      const row = el('p', 'links');
+    if (open.length || files.size) {
+      const row = this.undos([...files]);
       for (const w of open) { const button = el('button', '', w.name ?? w.heading()); button.onclick = () => this.page.front(w); row.append(button); }
       this.add(row);
     }

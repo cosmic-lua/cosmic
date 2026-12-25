@@ -254,7 +254,7 @@ export class Terminal {
     if (this.asking) { const {done} = this.asking; this.asking = null; this.field(); return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
     this.at = this.past.length;
-    if (this.idle) { this.idle = false; this.ran_line = line; }
+    if (this.idle) { this.idle = false; this.ran_line = line; this.shell.line?.(line); }
     this.program?.input(encoder.encode(line + '\n'));
   }
   /** Enters the line that stands at the prompt. */

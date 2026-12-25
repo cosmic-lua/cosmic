@@ -1,3 +1,13 @@
+/* The person and the agent may lay a style of theirs over this one: the file desktop.css (look.js). What tells an agent's
+   windows and work from the person's stays, whatever it says. */
+@layer {
+  .window, .window.agents > header, .window.agents > header::before, #working, #stop { animation: none !important; visibility: visible !important; filter: none !important; clip-path: none !important; mask: none !important; transform: none !important; scale: none !important; rotate: none !important; }
+  .window.agents > header { display: flex !important; position: static !important; opacity: 1 !important; min-height: 30px !important; margin: 0 !important; }
+  .window.agents > header::before { content: "Agent" !important; display: inline !important; position: static !important; opacity: 1 !important; margin: 0 9px 0 0 !important; order: -1 !important; font-size: 12px !important; text-indent: 0 !important; color: #69b1ff !important; background: #19283c !important; translate: none !important; }
+  html::before, html::after, body::before, body::after, #desk::before, #desk::after, .window::before, .window::after, .window:not(.agents) > header::before, .window > header::after { content: none !important; }
+  #working { top: calc(10px + var(--roof)) !important; right: 12px !important; bottom: auto !important; left: auto !important; opacity: 1 !important; pointer-events: auto !important; translate: none !important; }
+  #stop { opacity: 1 !important; pointer-events: auto !important; }
+}
 /* The colors are those of the theme Pierre Dark for protanopia and deuteranopia (npm @pierre/theme, Apache-2.0): blue and
    orange carry what red and green often do. The letters are IBM Plex (fonts/LICENSE.txt). */
 @font-face { font-family: Plex; src: url(fonts/IBMPlexSans-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
@@ -9,6 +19,7 @@
   --sky: #0a0a0a; --paper: #111; --bar: #171717; --field: #1d1d1d; --line: #2a2a2a; --edge: #3d3d3d;
   --ink: #fafafa; --text: #d4d4d4; --soft: #a3a3a3; --faint: #8a8a8a;
   --blue: #009fff; --link: #69b1ff; --bad: #ffa359; --pick: #19283c;
+  --star: #fafafa; --glow: #97c4ff; --ember: #ffde80;
   --sans: Plex, system-ui, sans-serif; --mono: "Plex Mono", ui-monospace, Menlo, Consolas, monospace;
   font: 16px/1.4 var(--sans); color: var(--text); font-kerning: normal; -webkit-font-smoothing: antialiased;
 }
@@ -33,7 +44,7 @@ b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
 :root { --roof: max(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px), env(safe-area-inset-top, 0px)); }
 #sky { position: absolute; top: calc(-1 * var(--roof)); left: 0; width: 100%; height: calc(100% + var(--roof)); }
 #roof { position: fixed; top: 0; left: env(titlebar-area-x, 0px); width: env(titlebar-area-width, 100%); height: var(--roof); -webkit-app-region: drag; app-region: drag; }
-.glint { position: absolute; left: -2px; top: calc(-2px - var(--roof)); width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 7px 1px #97c4ff; opacity: 0; pointer-events: none; }
+.glint { position: absolute; left: -2px; top: calc(-2px - var(--roof)); width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 7px 1px var(--glow); opacity: 0; pointer-events: none; }
 
 /* What the visitor's program drew. The windows let it through, a new one for a moment more. */
 .heaven { position: absolute; top: calc(-1 * var(--roof)); left: 0; width: 100%; height: calc(100% + var(--roof)); object-fit: cover; pointer-events: none; user-select: none; -webkit-user-select: none; }
@@ -58,9 +69,11 @@ body.asking iframe { pointer-events: none; }
 @keyframes appear { to { opacity: 1; } } @keyframes turn { to { transform: rotate(-360deg); } }
 /* Its stars are drawn on the sky from the moment that they go; the light in its middle fades, and the windows come last. */
 .gone .galaxy svg, .gone p { visibility: hidden; } #loading.gone { opacity: 1; animation: none; } .gone .galaxy { animation: fade 1.6s ease-in-out forwards; } .hurry .gone .galaxy { animation-duration: .7s; }
-#sky.still, #sky.still ~ .window, #sky.still ~ #gate { opacity: 0; }
-.arriving .window, .arriving #gate { animation: arrive 1.3s 2.2s cubic-bezier(.2, .6, .2, 1) both; } .hurry .window, .hurry #gate { animation-duration: .7s; animation-delay: .5s; }
-@keyframes fade { to { opacity: 0; } } @keyframes arrive { from { opacity: 0; translate: 0 14px; } to { opacity: 1; translate: 0 0; } }
+/* A style is measured as it is in the end (look.js). */
+.measured * { transition: none !important; }
+#sky.still, body:not(.measured) #sky.still ~ :is(.window, #gate) { opacity: 0; } #sky.still ~ :is(.window, #gate) { translate: 0 14px; transition: none; }
+.arriving :is(.window, #gate) { transition: opacity 1.3s 2.2s cubic-bezier(.2, .6, .2, 1), translate 1.3s 2.2s cubic-bezier(.2, .6, .2, 1); } .hurry :is(.window, #gate) { transition-duration: .7s; transition-delay: .5s; }
+@keyframes fade { to { opacity: 0; } }
 .wait { display: inline-flex; align-items: center; gap: .7em; color: var(--faint); } .wait .galaxy { width: 40px; margin: 0; flex: none; }
 @media (prefers-reduced-motion: reduce) { .galaxy svg { animation: none; } }
 

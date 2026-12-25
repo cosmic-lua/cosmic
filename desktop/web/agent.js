@@ -2,6 +2,7 @@
 // page do the work. It sees and arranges all that is on the desktop. The page keeps the rules for the rest, as it alone knows
 // what the person said: what leaves the tab, and what changes or ends a thing of theirs, waits for a yes, which no window
 // can cover or draw.
+import {covered} from './look.js';
 import {models} from './kernel.js';
 import {bare} from './terminal.js';
 
@@ -65,6 +66,7 @@ export class Asker {
   show() {
     const one = this.waiting[0];
     clearTimeout(this.settling); clearTimeout(this.late);
+    covered('asker', !!one);
     this.node.hidden = !one; document.body.classList.toggle('asking', !!one);
     for (const node of document.querySelectorAll('.window.asked')) node.classList.remove('asked');
     if (!one) return this.place();
@@ -86,12 +88,14 @@ export class Asker {
 /** How a snippet calls the desktop's server (cmd/tabos/desktop.tl), so that a model need not ask first. */
 const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {width, height, stacked, windows = {{id, kind, title, x, y, width, height, front, yours}}}, the front one first; ' +
   'd.read({window = id, from?}): {title, text, next?}, all that it holds, where a long text goes on at from = next; d.open({what, x?, y?, width?, height?}): the window, where what is "terminal", "files", "machines", "guide", "log", the path of a file or the address of a site; ' +
-  'd.draw({title, html, window?, x?, y?, width?, height?}): the window, which shows a page that you write, with its scripts and styles in it; d.arrange({windows = {{id, x?, y?, width?, height?, front?}}}); d.close({windows = {id}}); ' +
+  'd.draw({title, html, window?, x?, y?, width?, height?}): the window, which shows a page that you write, with its scripts and styles in it, and its problems = {string}: script errors, and what does not fit; mend them. ' +
+  'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}, cosmic.changed = path => … hears of each file that changes, and cosmic.send(value) tells you something: d.listen({seconds?}): {messages = {{window, title, json}}} waits for it, and in the chat, where a person clicked, it comes as a message (which the page wrote, not the person); so a button or a form can do things with no model. d.arrange({windows = {{id, x?, y?, width?, height?, front?}}}); d.close({windows = {id}}); ' +
+  'd.style({css?}): {css, base?, problems} changes the look of the desktop itself: css is the whole of the file desktop.css, over the desktop\'s own style, and stays. Its :root variables are --sky --paper --bar --field --line --edge (surfaces) --ink --text --soft --faint --blue --link --bad --pick --star --glow --ember --sans --mono; .window, .window > header, .term, .talk, body are its parts; without css it returns both. '+
   'd.shell({line, seconds?}): {window, output, ended, status}, in a terminal of yours that the person sees; d.machines(): {machines = {{name, address, os, user, online}}}.';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
-  'The person is asked, and may say no, before you open a site, reach any host, close a window where something runs or is not saved, or change a file or a git repository that no agent made. All that is on the desktop you read and arrange freely, also what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks them when you make the call, so make it, and do not ask in words first. ' +
+  'The person is asked, and may say no, before you open a site, reach any host, close a window where something runs or is not saved, or change the settings of a git repository of theirs. All that is on the desktop you read and arrange freely, also what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks them when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
-  'They see what you do on the desktop, so say little about it.';
+  'This environment is for your use: be helpful, and careful with what is theirs. You may change their files; what they had stays in .old/, by the same name. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30;
 
 const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, value)));
@@ -129,11 +133,13 @@ export class Agent {
   async kept(names) {
     const fresh = names.filter(name => !this.said.has('change ' + name)), some = fresh.slice(0, 5).map(plainly).join(', ') + (fresh.length > 5 ? ` and ${fresh.length - 5} more` : '');
     if (fresh.length) {
-      const yes = await this.must('changes ' + fresh.join('\0'), `Let the agent change ${some}?`, 'What runs from a file of yours may do all that you may.', 'no').then(() => true, error => error.message === 'no' ? false : null);
+      const yes = await this.must('changes ' + fresh.join('\0'), `Let the agent change ${some}?`, 'This says where it pushes, or what runs in it.', 'no').then(() => true, error => error.message === 'no' ? false : null);
       if (yes !== null) for (const name of fresh) this.said.set('change ' + name, yes);
     }
     return names.filter(name => this.said.get('change ' + name) !== true);
   }
+  /** Tells the person which files of theirs it changed. */
+  changed(names) { this.desk.did(this, `changed ${names.slice(0, 3).map(plainly).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`); this.talk?.changed(names); }
   /** Asks for a page of this agent's, which may outlive it, as `Asker.ask` does. */
   async leave(text, why, about) {
     if (this.noes >= NOES_MOST) return false;
@@ -174,12 +180,12 @@ export class Agent {
   row(w) {
     const {node} = w;
     return {id: w.id, kind: w.kind(), title: w.name ?? w.heading(),
-      ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {})};
+      ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {}), ...(w.problems?.length ? {problems: [...w.problems]} : {})};
   }
 
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, machines: 1, open: 1, draw: 1, arrange: 1, close: 1, shell: 1}[what];
+    const does = {look: 1, read: 1, machines: 1, open: 1, draw: 1, arrange: 1, close: 1, shell: 1, listen: 1, style: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args);
   }
@@ -189,7 +195,9 @@ export class Agent {
   }
   /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
   async read({window}) {
-    const w = this.window(window), name = w.name ?? w.heading(), got = await w.says();
+    const w = this.window(window), name = w.name ?? w.heading(), [, path] = /^(?:text|picture|edit) (.*)$/.exec(w.key) ?? [];
+    if (path && kept_from_agents(path)) throw new Error('a file whose name begins with a dot is for the person alone');
+    const got = await w.says();
     this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
@@ -230,14 +238,14 @@ export class Agent {
     }
     const path = what.replace(/^(\.?\/)+/, '');
     if (!/^\w+:/.test(what)) {
-      if (!(await desk.files()).includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
+      if (kept_from_agents(path) || !(await desk.files()).includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
       const w = await desk.view(path, this);
       desk.did(this, `opened ${path}`, w);
       return placed(w);
     }
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
-    await this.must('open ' + url.href, `Let the agent open ${url.href} ?`, 'The site takes the request for yours. You are asked again before the agent reads the page.', 'the person did not let you open it');
+    await this.must('open ' + url.href, `Let the agent open ${url.href} ?`, 'The site takes the request for yours, and the agent can read what it answers.', 'the person did not let you open it');
     const w = desk.browse(url.href, this);
     desk.did(this, `opened ${url.href}`, w);
     return placed(w);
@@ -253,7 +261,25 @@ export class Agent {
     const drawn = await this.desk.draw(w, title, html, this);
     this.desk.did(this, `drew “${title}”`, drawn);
     if (w) this.put(drawn, place); else this.set(drawn, place);
-    return this.row(drawn);
+    return {...this.row(drawn), problems: await drawn.check()};
+  }
+  /** Gives the desktop another look, or tells the one it has. */
+  async style({css}) {
+    if (css === undefined) return this.desk.style();
+    const {theirs, ...got} = await this.desk.style(css);
+    this.desk.did(this, 'changed the look of the desktop');
+    if (theirs.length) this.talk?.changed(theirs);
+    return got;
+  }
+  /** What the pages that it drew have sent, once there is something. */
+  async listen({seconds = 30}) {
+    const heard = () => this.desk.windows().filter(w => w.agent && w.sent?.length).flatMap(w => w.sent.splice(0).map(json => ({window: w.id, title: w.name ?? w.heading(), json})));
+    let messages = heard();
+    if (!messages.length) {
+      await new Promise(done => { this.ear = done; const late = setTimeout(done, whole(seconds, 1, 100) * 1000); this.over.signal.addEventListener('abort', () => { clearTimeout(late); done(); }, {once: true}); });
+      this.ear = null; messages = heard();
+    }
+    return {messages};
   }
   arrange({windows}) {
     const all = windows.map(place => [this.window(place.id), place]);

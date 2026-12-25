@@ -46,7 +46,7 @@
         const from = node.getAttribute(name);
         if (!from || own_blob.test(from) || (!scripts && node.localName === 'script')) continue;
         for (const gone of ['srcset', 'integrity', 'crossorigin']) node.removeAttribute(gone);
-        work.push(quiet(ask(real(from))).then(got => got ? node.setAttribute(name, blob(got)) : node.removeAttribute(name)));
+        work.push(quiet(ask(real(from))).then(got => (got || lost.push(from), got) ? node.setAttribute(name, blob(got)) : node.removeAttribute(name)));
       }
     };
     replace(SOURCES, 'src'); replace('video[poster]', 'poster');
@@ -68,7 +68,28 @@
     return Promise.all(work);
   }
 
-  async function draw({url, type, bytes, cookies}) {
+  /** What a page of the agent's has more than others: `cosmic`, by which it runs commands and sends messages; and what goes
+   *  wrong in it is told. */
+  let own_page = null, lost = [];
+  function tool() {
+    const wrong = text => port.postMessage({problem: String(text).slice(0, 500)});
+    for (const from of lost.splice(0)) wrong(`not loaded, as a page here reaches no network: ${from}`);
+    addEventListener('error', ({message, lineno, target}) => wrong(message ? `${message}${lineno ? ` (line ${lineno})` : ''}` : `a ${target.localName} did not load`), true);
+    addEventListener('unhandledrejection', ({reason}) => wrong(`not caught: ${reason?.message ?? reason}`));
+    addEventListener('securitypolicyviolation', ({blockedURI}) => wrong(`not loaded, as a page here reaches no network: ${blockedURI}`));
+    const {error} = console;
+    console.error = (...all) => { wrong(all.map(one => one?.message ?? String(one)).join(' ')); error.apply(console, all); };
+    const call = more => new Promise((done, fail) => { asked.set(++count, [done, fail]); port.postMessage({id: count, ...more}); });
+    own_page = self.cosmic = {
+      run: line => call({run: String(line)}).then(({output, status}) => ({output, status})),
+      send: value => call({send: JSON.stringify(value) ?? 'null'}).then(() => {}),
+      changed: null,
+    };
+  }
+  /** What of the page does not fit in its window. */
+  const measure = () => setTimeout(() => { const {scrollWidth, scrollHeight} = document.documentElement; port.postMessage({measured: [scrollWidth, scrollHeight, innerWidth, innerHeight]}); }, 100);
+
+  async function draw({url, type, bytes, cookies, tools}) {
     const text = () => new TextDecoder().decode(bytes);
     let page;
     if (/^text\/html|xhtml/.test(type)) {
@@ -93,6 +114,7 @@
     document.open();
     alone();
     if (site) { move(url); listen(cookies ?? ''); }
+    if (tools) tool();
     write.call(document, html);
     document.close();
     if (site) new MutationObserver(seen => { for (const {type, target, addedNodes} of seen) for (const node of type === 'attributes' ? [target] : addedNodes) if (node.nodeType === 1) load(node, false); })
@@ -281,6 +303,8 @@
     port = event.ports[0];
     port.onmessage = ({data}) => {
       if (data.draw) return void draw(data.draw).catch(error => port.postMessage({failed: String(error)}));
+      if (data.measure) return void measure();
+      if (data.changed !== undefined) { try { own_page?.changed?.(data.changed); } catch (error) { console.error(error); } return; }
       if (data.stream) return streams.get(data.stream)?.(data);
       const [done, fail] = asked.get(data.id) ?? [];
       asked.delete(data.id);

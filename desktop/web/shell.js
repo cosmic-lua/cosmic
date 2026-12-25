@@ -16,7 +16,7 @@ const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', '
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => !!this.program?.mixed), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
@@ -43,6 +43,14 @@ export class Shell {
     }
   }
   stop() { this.over = true; this.program?.kill(); }
+  /** Takes note of a line that goes to the prompt: whether it may run what an agent wrote. Only a plain one is over with
+   *  its end: after a part of a block, a function, a script read into this shell, or what runs beside, the shell stays so. */
+  line(text) {
+    const {program} = this;
+    if (!program || this.agent || program.stays) return;
+    program.mixed = this.kernel.names(text);
+    program.stays = program.mixed && (/[;&|(){}\\]/.test(text) || /(^|\s)(\.|source|eval|exec|alias|trap|if|then|else|do|for|while|until|case)(\s|$)/.test(text));
+  }
   /** Ctrl-C. A shell that does not answer it is ended by the next. */
   interrupt() {
     const now = Date.now();
@@ -122,8 +130,9 @@ export class Shell {
       case 'open': {
         if (!words[0]) throw new Error('open URL|FILE, or open chat|files|guide|log|machines|terminal');
         if (WINDOWS.has(words[0])) return void tab.window({agent: 'chat', terminal: 'another'}[words[0]] ?? words[0]);
-        const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd);
-        return void await tab.open(path !== null && files.some(file => file.path === path) ? path : words[0]);
+        const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
+        if (!file && !this.agent) await this.kernel.wary(this.program, `open ${words[0].slice(0, 500)}`);
+        return void await tab.open(file ? path : words[0]);
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
       case 'machines': case 'files': case 'log': tab.window(name); return;

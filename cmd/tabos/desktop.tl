@@ -38,6 +38,8 @@ local record Window
   yours: boolean
   --- the file that a drawing is kept in: a change to it shows in the window
   file?: string
+  --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit
+  problems?: {string}
 end
 
 local record Desktop
@@ -125,6 +127,38 @@ local record Shell
   line: string
   --- how long to wait for its end, 1 to 100 seconds; 30 without it
   seconds?: integer
+end
+
+local record Style
+  --- the whole of desktop.css, which lies over the desktop's own style; without it nothing changes
+  css?: string
+end
+
+local record Look
+  --- desktop.css
+  css: string
+  --- the desktop's own style, where no css is given: its variables stand in :root
+  base?: string
+  --- what is wrong with it, such as text that is hard to read; mend it
+  problems: {string}
+end
+
+local record Listen
+  --- how long to wait for the first, 1 to 100 seconds; 30 without it
+  seconds?: integer
+end
+
+local record Message
+  --- the window whose page sent it
+  window: integer
+  title: string
+  --- the value that the page gave cosmic.send, as JSON
+  json: string
+end
+
+local record Heard
+  --- the messages since the last call, the oldest first; none where none came in time
+  messages: {Message}
 end
 
 local record Ran
@@ -229,9 +263,23 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
       }),
       McpServer.structured_tool(Shape.record_of("Draw"), Shape.record_of("Window"), {
         name = "draw",
-        description = "Shows a page that you write in a window of yours: a chart, a table, a small tool.",
+        description = "Shows a page that you write in a window of yours: a chart, a table, a small tool. Mend what `problems` names.",
         call = function(args: Draw, _: McpServer.Call): (Window) | (nil, Failure)
           return put(ask, "draw", Shape.record_of("Window"), args)
+        end,
+      }),
+      McpServer.structured_tool(Shape.record_of("Style"), Shape.record_of("Look"), {
+        name = "style",
+        description = "Changes the look of the desktop itself: colors, letters, windows, sky. Without css it returns the style as it is.",
+        call = function(args: Style, _: McpServer.Call): (Look) | (nil, Failure)
+          return put(ask, "style", Shape.record_of("Look"), args)
+        end,
+      }),
+      McpServer.structured_tool(Shape.record_of("Listen"), Shape.record_of("Heard"), {
+        name = "listen",
+        description = "What the pages that you drew sent with cosmic.send: waits until there is something.",
+        call = function(args: Listen, _: McpServer.Call): (Heard) | (nil, Failure)
+          return put(ask, "listen", Shape.record_of("Heard"), args)
         end,
       }),
       McpServer.structured_tool(Shape.record_of("Arrange"), desktop, {
