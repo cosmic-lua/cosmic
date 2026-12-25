@@ -121,7 +121,7 @@ export class Chat {
   work() {
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], windows: new Set(), ran: 0};
+    line.append(says); this.turn = {line, says, did: [], windows: new Set(), files: new Set(), ran: 0};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -132,20 +132,31 @@ export class Chat {
     if (w) this.turn.windows.add(w);
     this.turn.says.textContent = said;
   }
+  /** The files of the person's that the agent changed. */
+  changed(names) { for (const name of names) this.turn?.files.add(name); }
   rest(late = false) {
     this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping);
     this.live?.remove(); this.live = null; this.calls.clear();
     const {turn} = this;
     this.turn = null; this.page.working();
     if (!turn) return;
-    const {line, says, did, windows} = turn, ran = turn.ran;
+    const {line, says, did, windows, files} = turn, ran = turn.ran;
     if (!did.length && !ran) line.remove(); else says.textContent = did.length ? did.slice(-3).join(' · ') + (did.length > 3 ? ` · ${did.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
     // What was done stands above what the agent says of it.
     const last = line.previousElementSibling;
     if (line.isConnected && last?.classList.contains('theirs')) last.before(line);
     const open = [...windows].filter(w => w.node.isConnected).slice(-LINKS_MOST);
-    if (open.length) {
+    if (open.length || files.size) {
       const row = el('p', 'links');
+      for (const path of [...files].slice(0, LINKS_MOST)) {
+        const button = el('button', 'undo', `Undo ${path}`);
+        button.onclick = () => {
+          const again = button.textContent.startsWith('Redo');
+          button.disabled = true;
+          this.page.undo(path, again).then(() => { button.textContent = `${again ? 'Undo' : 'Redo'} ${path}`; }, error => this.bad(error.message)).finally(() => { button.disabled = false; });
+        };
+        row.append(button);
+      }
       for (const w of open) { const button = el('button', '', w.name ?? w.heading()); button.onclick = () => this.page.front(w); row.append(button); }
       this.add(row);
     }

@@ -2,6 +2,7 @@
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
 import {invitation, invitations, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
+import {LOOK, base, dress} from './look.js';
 import {Agent, Asker, kept_from_agents, named} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
@@ -200,7 +201,8 @@ function lent(agent) {
 }
 
 const kernel = new Kernel(cosmic, COSMIC);
-kernel.changed = path => { changed(path).catch(error => note(error.message)); };
+kernel.asks = (text, why, more) => asker.ask(text, why, more);
+kernel.changed = path => { for (const w of windows.values()) w.hears?.(path); if (path === LOOK) dressed().then(problems => problems.forEach(note), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -542,6 +544,8 @@ async function trying() {
 }
 /** Opens the windows as they were, or a terminal alone. */
 async function back() {
+  await kernel.marked();
+  if ((await tab.files()).some(file => file.path === LOOK)) setTimeout(() => dressed().catch(error => note(error.message)));
   let was = {all: []}, top;
   try {
     was = JSON.parse((await tab.secret('desk')).value || '{"all": []}');
@@ -564,7 +568,19 @@ async function back() {
 // --- the agents of the terminals ----------------------------------------------------------------
 const agents = new Map(), asker = new Asker($('ask'));
 let agent_count = 0;
+/** Lays the person's style over the desktop, where there is one. */
+async function dressed() {
+  const css = await cosmic('read', {path: LOOK}).then(({body}) => decoder.decode(from64(body)), () => '');
+  return dress(css, [...windows.values()].filter(w => w.main || w.chat).map(w => w.node));
+}
 const desk = {
+  /** The look of the desktop, or with `css` another one, which is a file of the person's. */
+  async style(css) {
+    if (css === undefined) return {css: await cosmic('read', {path: LOOK}).then(({body}) => decoder.decode(from64(body)), () => ''), base: base(), problems: []};
+    if (!(await tab.files()).some(file => file.path === LOOK)) await kernel.write(LOOK, new Uint8Array());
+    const theirs = await kernel.drawn(LOOK, encoder.encode(css));
+    return {css, problems: await dressed(), theirs};
+  },
   windows: () => [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex),
   size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front,
   open: name => { open(name); return windows.get(name); },
@@ -572,8 +588,7 @@ const desk = {
   /** Shows the page `html`, which is kept as a file too: whoever changes the file sees the page change. */
   async draw(w, title, html, agent) {
     const names = new Set((await tab.files()).map(file => file.path)), leaf = title.toLowerCase().normalize('NFKD').replace(/[^a-z\d]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'drawing';
-    // A file that the person changed is theirs: the drawing goes on in another.
-    let file = w && kernel.made.has(w.file) ? w.file : null;
+    let file = w?.file;
     for (let i = 1; !file; i++) { const name = `${leaf}${i > 1 ? '-' + i : ''}.html`; if (!names.has(name)) file = name; }
     if (w && !w.node.isConnected) throw new Error('that window is closed');
     if (w) { w.draws(title, html); front(w); } else w = browse('', undefined, {agent, title, html});
@@ -845,7 +860,7 @@ function chat() {
   if (w.chat) { w.chat.text.focus(); return; }
   w.name = 'Chat'; aside(w);
   const seen = {
-    w, node: w.node, window: w.id, did: (text, about) => w.chat.did(text, about),
+    w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about),
     /** Takes the question `node` in, and says whether it is seen whole. */
     takes(node, forward) {
       if (!w.node.isConnected || !w.chat.busy) return false;
@@ -858,7 +873,7 @@ function chat() {
   Object.defineProperty(seen, 'chat', {get: () => w.chat});
   w.chat = new Chat(w.body, {
     models: async () => (await cosmic('hello')).models, key: name => type(`cosmic key ${name}`), front, working, title: model => w.title(`Chat · ${model.replace(/^[^/]*\//, '')}`),
-    remember: id => tab.secret('chat', String(id)).catch(error => note(error.message)),
+    undo: (path, again) => kernel.undo(path, again), remember: id => tab.secret('chat', String(id)).catch(error => note(error.message)),
     elsewhere: () => [...agents.values()].some(agent => agent.terminal && agent.goes_on),
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
@@ -950,6 +965,8 @@ async function typed(text, init) {
 /** Whether `host` opens here: the tailnet has it, or the WireGuard tunnel or an exit node carries it. */
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
+/** What a page of an agent's may do at a time: commands, the time of one, the letters of a message. */
+const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
@@ -970,6 +987,50 @@ function browse(url, from, {agent, title, html} = {}) {
   w.kind = () => { const at = now?.url ?? url; return is_drawn && at === DRAWN ? 'drawing' : plain.test(at) ? 'file' : 'site'; };
   w.site = () => { const at = now?.url ?? url; return plain.test(at) ? '' : URL.canParse(at) ? new URL(at).origin : at; };
   w.says = async () => { await settled; return {type: now?.type ?? '', body: to64(now?.bytes ?? new Uint8Array())}; };
+  // What the page has to say, where an agent wrote it: see `tool` in frame.html.
+  let port_now = null, measured = null;
+  w.sent = []; w.problems = [];
+  w.hears = path => { if (w.tools) port_now?.postMessage({changed: path}); };
+  /** What is wrong with the drawing: what its scripts raised, and what does not fit. */
+  w.check = async () => {
+    await settled;
+    const size = await new Promise(done => { measured = done; const late = Date.now() + 2500, ask = () => { if (port_now) port_now.postMessage({measure: true}); else if (Date.now() < late) setTimeout(ask, 30); }; ask(); setTimeout(() => done(null), 2500); });
+    measured = null;
+    const out = [...w.problems];
+    if (!size) out.push('the page did not finish in 2.5 s'); else if (size[0] > size[2] + 2 || size[1] > size[3] + 2) out.push(`the page is ${size[0]}x${size[1]} and its window shows ${size[2]}x${size[3]} of it: the rest is scrolled to`);
+    return out;
+  };
+  const wrote = () => is_drawn && now.url === DRAWN || (now.url.startsWith('tab:') && kernel.touched.has(decodeURIComponent(new URL(now.url).pathname.slice(1))));
+  let runs = 0, helper = null, may = null;
+  /** Asks for a page that no agent wrote, once while its window is open. */
+  const allowed = async () => {
+    if (!wrote() && !await (may ??= asker.ask(`Let the page ${named(w)} run commands here, and write to the agent?`, 'It reads and changes your files with them. It asks again before it reaches a host.', {about: w.node}))) throw new Error('the person did not let this page do that');
+  };
+  /** Runs `line` for the page, with no more rights than an agent's programs have. */
+  w.runs = async line => {
+    await allowed();
+    if (runs >= RUNS_MOST) throw new Error('too many commands of this page run already');
+    runs++;
+    helper ??= new Agent(++agent_count, desk, asker);
+    try {
+      let output = ''; const of = new TextDecoder();
+      const program = kernel.start(['sh', '-c', line], {agent: helper, inside: true, env: {HOME: '/home/tab', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
+      program.end();
+      const late = setTimeout(() => program.kill(124), RUN_MS), status = await program.done;
+      clearTimeout(late); await kernel.saving;
+      return {output, status};
+    } finally { runs--; }
+  };
+  /** Takes a message of the page: for the agent that listens, or else for the chat, if a hand made it. */
+  w.sends = async (json, by_hand) => {
+    await allowed();
+    if (json.length > SENT_MOST) throw new Error('a message holds 64 KB at most');
+    const {agent} = w, {ear} = agent ?? {};
+    if (ear || !by_hand) { w.sent.push(json); w.sent.splice(0, Math.max(0, w.sent.length - 100)); ear?.(); return; }
+    if (!talk()) throw new Error('no chat is open: type `open chat`');
+    if (Date.now() - (w.told ?? 0) < 1000) throw new Error('one message a second');
+    w.told = Date.now(); talk().say(`${named(w)} says: ${json}`);
+  };
   w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
@@ -995,7 +1056,15 @@ function browse(url, from, {agent, title, html} = {}) {
       const {port1: port, port2} = new MessageChannel();
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
-        if (data.ready) port.postMessage({draw: {url: page.url, type: page.type, bytes: page.bytes, cookies: page.cookies}});
+        const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
+        if (data.ready) { port_now = port; w.problems = []; port.postMessage({draw: {url: page.url, tools, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        else if (data.problem) { if (tools && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
+        else if (data.measured) measured?.(data.measured.map(Number));
+        else if (tools && (data.run !== undefined || data.send !== undefined)) {
+          // A click in a frame counts for the page around it too, which the frame's scripts cannot feign.
+          const id = Number(data.id), by_hand = navigator.userActivation.isActive && document.activeElement === fresh;
+          try { port.postMessage({id, ...(data.run !== undefined ? await w.runs(String(data.run)) : await w.sends(String(data.send), by_hand))}); } catch (error) { port.postMessage({id, error: error.message}); }
+        }
         else if (data.title && w.kind() !== 'drawing') w.title(String(data.title).slice(0, 200));
         else if (data.go) {
           // The frame's page wrote this, whatever it says. A form goes to its own site alone.
@@ -1053,7 +1122,7 @@ function browse(url, from, {agent, title, html} = {}) {
       };
       fresh.contentWindow.postMessage('open', '*', [port2]);
     };
-    frame?.over(); frame?.remove(); frame = fresh; w.body.append(fresh);
+    frame?.over(); frame?.remove(); frame = fresh; port_now = null; w.body.append(fresh);
   }
   back.onclick = () => { if (past.length > 1) { past.pop(); const {url: to, from} = past.at(-1); go(to, {from}, false); } };
   again.onclick = () => go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false);
@@ -1064,7 +1133,7 @@ function browse(url, from, {agent, title, html} = {}) {
     const end = /html/.test(now.type) && !/\.html?$/.test(leaf) ? '.html' : /^text\/plain/.test(now.type) && !/\.\w+$/.test(leaf) ? '.txt' : '';
     try { await tab.write(leaf + end, now.bytes); keep.textContent = 'Kept'; } catch (error) { w.title(error.message); }
   };
-  w.gone = () => frame?.over();
+  w.gone = () => { frame?.over(); helper?.end(); };
   w.body.append(tools);
   if (is_drawn) w.draws(title, html); else go(url, {from});
   return w;

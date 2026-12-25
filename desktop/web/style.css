@@ -1,3 +1,9 @@
+/* The person and the agent may lay a style of theirs over this one: the file desktop.css (look.js). What tells an agent's
+   windows and work from the person's stays, whatever it says. */
+@layer guard {
+  .window.agents > header::before { content: "Agent" !important; display: inline !important; visibility: visible !important; opacity: 1 !important; font-size: 12px !important; color: #69b1ff !important; background: #19283c !important; }
+  #working:not([hidden]), #stop { display: flex !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; translate: none !important; transform: none !important; }
+}
 /* The colors are those of the theme Pierre Dark for protanopia and deuteranopia (npm @pierre/theme, Apache-2.0): blue and
    orange carry what red and green often do. The letters are IBM Plex (fonts/LICENSE.txt). */
 @font-face { font-family: Plex; src: url(fonts/IBMPlexSans-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
@@ -9,6 +15,7 @@
   --sky: #0a0a0a; --paper: #111; --bar: #171717; --field: #1d1d1d; --line: #2a2a2a; --edge: #3d3d3d;
   --ink: #fafafa; --text: #d4d4d4; --soft: #a3a3a3; --faint: #8a8a8a;
   --blue: #009fff; --link: #69b1ff; --bad: #ffa359; --pick: #19283c;
+  --star: #fafafa; --glow: #97c4ff; --ember: #ffde80;
   --sans: Plex, system-ui, sans-serif; --mono: "Plex Mono", ui-monospace, Menlo, Consolas, monospace;
   font: 16px/1.4 var(--sans); color: var(--text); font-kerning: normal; -webkit-font-smoothing: antialiased;
 }
@@ -33,7 +40,7 @@ b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
 :root { --roof: max(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px), env(safe-area-inset-top, 0px)); }
 #sky { position: absolute; top: calc(-1 * var(--roof)); left: 0; width: 100%; height: calc(100% + var(--roof)); }
 #roof { position: fixed; top: 0; left: env(titlebar-area-x, 0px); width: env(titlebar-area-width, 100%); height: var(--roof); -webkit-app-region: drag; app-region: drag; }
-.glint { position: absolute; left: -2px; top: calc(-2px - var(--roof)); width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 7px 1px #97c4ff; opacity: 0; pointer-events: none; }
+.glint { position: absolute; left: -2px; top: calc(-2px - var(--roof)); width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 7px 1px var(--glow); opacity: 0; pointer-events: none; }
 
 body.asking iframe { pointer-events: none; }
 /* What the page asks for an agent lies over every window; nothing in a window can lie over it. */

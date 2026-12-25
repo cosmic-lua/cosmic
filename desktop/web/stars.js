@@ -11,10 +11,11 @@ export function sky(canvas) {
     let seed = 20261224;
     const next = () => { seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ seed >>> 12) >>> 0) / 2 ** 32; };
     stars = [];
+    const of = getComputedStyle(canvas), [star_color, glow, ember] = ['--star', '--glow', '--ember'].map(name => of.getPropertyValue(name).trim());
     for (let left = Math.round(wide * tall / 3600); left > 0; left--) {
       const far = next() ** 3, star = {x: next() * wide, y: next() * tall, size: 0.45 + 0.75 * far, light: 0.2 + 0.6 * far, tint: next()};
       pen.globalAlpha = star.light;
-      pen.fillStyle = star.tint < 0.12 ? '#97c4ff' : star.tint < 0.18 ? '#ffde80' : '#fafafa';
+      pen.fillStyle = star.tint < 0.12 ? glow : star.tint < 0.18 ? ember : star_color;
       pen.beginPath(); pen.arc(star.x, star.y, star.size, 0, 7); pen.fill();
       if (far > 0.35) stars.push(star);
     }
@@ -33,5 +34,6 @@ export function sky(canvas) {
   let settle;
   draw(); shine();
   new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { draw(); shine(); }, 60); }).observe(canvas);
+  canvas.addEventListener('look', draw);
   document.addEventListener('visibilitychange', shine); calm.addEventListener('change', shine);
 }

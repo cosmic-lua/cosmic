@@ -28,6 +28,13 @@ const joined = parts => {
   return all;
 };
 
+/** What of a repository an agent changes as it works in it: the rest, as where it pushes and what its hooks run, is asked for. */
+const WORKS = /\.git\/(objects|refs|logs)\/|\.git\/(index|HEAD|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD|MERGE_MSG|COMMIT_EDITMSG|packed-refs|shallow)(\.lock)?$/;
+/** What runs, and what runs it. */
+const CODE = /\.(tl|lua|sh)$|(^|\/)\.git\//, RUNNERS = new Set(['repl', 'run', 'sh', 'test', 'build', '-e']);
+/** Where the version of a file that the person had is kept, once an agent changes it. */
+export const before = path => '.old/' + path;
+
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
   constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve(), made: new Set(), touched: new Set()}); }
@@ -58,6 +65,7 @@ export class Kernel {
     if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
     // What the person changes is theirs again.
     if (from?.inside) this.touched.add(path); else { this.made.delete(path); this.touched.delete(path); }
+    this.marks();
     await this.cosmic('write', {path, body: to64(bytes)});
     for (const program of this.live) if (program !== from) program.tell([[path, bytes]]);
     this.changed?.(path);
@@ -67,7 +75,32 @@ export class Kernel {
     for (const program of this.live) if (program !== from) program.tell([[path, null]]);
   }
   /** Keeps the file `path` as one that an agent made, whose agents may change it. */
-  async drawn(path, bytes) { await this.write(path, bytes, {inside: true}); this.made.add(path); }
+  async drawn(path, bytes) {
+    const theirs = (await this.cosmic('files')).files.some(file => file.path === path) ? await this.old([path]) : [];
+    await this.write(path, bytes, {inside: true}); this.made.add(path);
+    return theirs;
+  }
+  /** Keeps what the person had of those of the files `paths` that no agent has changed since they wrote them. */
+  async old(paths) {
+    const theirs = paths.filter(path => !this.made.has(path) && !this.touched.has(path));
+    for (const path of theirs) await this.write(before(path), from64((await this.cosmic('read', {path})).body));
+    return theirs;
+  }
+  /** Puts back what the person had of `path`, and keeps what is there now in its place. `again` undoes that: what an agent
+   *  wrote is back, and counts as such. */
+  async undo(path, again) {
+    const read = path => this.cosmic('read', {path}).then(({body}) => from64(body), () => null), [was, now] = [await read(before(path)), await read(path)];
+    if (!was) throw new Error(`there is no version of ${path} from before`);
+    await this.write(path, was);
+    if (now) await this.write(before(path), now);
+    if (again) { this.touched.add(path); this.marks(); }
+  }
+  /** Remembers what agents changed, for the next time the page is loaded. */
+  marks() {
+    clearTimeout(this.marking);
+    this.marking = setTimeout(() => { this.cosmic('secret', {name: 'touched', value: JSON.stringify([...this.touched].slice(-2000))}).catch(() => {}); }, 200);
+  }
+  async marked() { try { for (const path of JSON.parse((await this.cosmic('secret', {name: 'touched'})).value || '[]')) this.touched.add(path); } catch {} }
   save(put, gone, say, from) {
     this.saving = this.saving.then(async () => {
       let whole = true;
@@ -93,8 +126,7 @@ export class Kernel {
     };
     for (const name of names) if (!not.has(name)) {
       const [, base] = /^(.*?\/)\.git(\/|$)/.exec(name) ?? [];
-      if (base && [...here.keys()].some(file => file.startsWith(base) && !this.made.has(file))) others.set(name, base + '.git');
-      else if (here.has(name) && !this.made.has(name) && !name.endsWith('/')) others.set(name, name);
+      if (base && !WORKS.test(name) && [...here.keys()].some(file => file.startsWith(base) && !this.made.has(file))) others.set(name, base + '.git');
     }
     if (others.size) {
       const things = [...new Set(others.values())], kept = new Set(from.agent ? await from.agent.kept(things) : things), now = await list();
@@ -104,7 +136,9 @@ export class Kernel {
       here = now;
       from.tell(await Promise.all(refused.map(async name => [name, here.has(name) ? await this.cosmic('read', {path: name}).then(({body}) => from64(body), () => null) : null])));
     }
-    for (const name of names) if (!not.has(name) && !here.has(name)) this.made.add(name);
+    const theirs = await this.old(names.filter(name => !not.has(name) && here.has(name) && !name.endsWith('/') && !/(^|\/)\.git\//.test(name)));
+    if (theirs.length) { say(`what the person had stays in ${theirs.slice(0, 5).map(before).join(' ')}${theirs.length > 5 ? ` and ${theirs.length - 5} more` : ''}\n`); from.agent?.changed(theirs); }
+    for (const name of names) if (!not.has(name)) { if (!here.has(name)) this.made.add(name); else if (gone.includes(name)) this.touched.add(name); }
     this.save(put.filter(([name]) => !not.has(name)), gone.filter(name => !not.has(name)), say, from);
     return this.saving;
   }
@@ -114,13 +148,14 @@ export class Kernel {
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
    *  `typed`: the shell of a terminal starts it, for the person.
+   *  `mixed`: it may do what an agent wrote, as what started it did.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, draws}) {
+  start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
     const missed = [], git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, lost: new Set(),
-      words, shell: !!serve, agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
+      words, shell: !!serve, typed, mixed: mixed || RUNNERS.has(words[0]) || words.some(word => /\.(tl|lua|sh)$/.test(word)), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -162,7 +197,7 @@ export class Kernel {
       else if (kind === 'run') {
         const [number, list] = [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
         const child = {early: [], print: null};
-        child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
+        child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.mixed, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
         child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
         children.set(number, child);
         on(bytes => child.program.input(bytes), () => child.program.kill());
@@ -213,6 +248,20 @@ export class Kernel {
     to({opened: true});
   }
 
+  /** Asks before a program of the person's connects, where it may run what an agent wrote: it reaches all that they reach. */
+  async wary({words, shell, typed, mixed}, host, signal) {
+    const code = [...this.touched].filter(name => CODE.test(name));
+    // A shell runs a script within itself: what the script starts looks as if the person had typed it.
+    if (!code.length || !(mixed || ((shell || typed) && code.some(name => name.endsWith('.sh'))))) return;
+    const said = this.trusted ??= new Map();
+    if (!said.has(host)) {
+      const asked = this.asks(`Let ${shell ? 'the shell' : 'cosmic ' + words.join(' ').slice(0, 200)} connect to ${host}?`, `It may run ${code.slice(0, 3).join(', ')}, which an agent wrote or changed.`, {signal});
+      said.set(host, asked);
+      if (await asked !== true) said.delete(host);
+    }
+    if (await said.get(host) !== true) throw new Error(`not connected to ${host}: an agent changed what this may run`);
+  }
+
   /** Opens a program's connection. An agent has the models alone, and what it started has nothing, until the person says
    *  yes to a host: a machine of the tailnet would take it for the person, and any other could be told what it read. */
   async connect(kind, rest, program, to, on) {
@@ -226,6 +275,7 @@ export class Kernel {
       if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
       await agent.reach(host, gone.signal);
     }
+    if (!program.guarded) await this.wary(program, host, gone.signal);
     const way = await this.route(host, program.guarded, program.git);
     if (close === null) return;
     const then = (writes, closes) => { write = writes; close = closes; };

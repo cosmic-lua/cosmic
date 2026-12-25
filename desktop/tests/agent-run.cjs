@@ -65,26 +65,29 @@ const PART=process.env.PART??'';
   await is('writes a file and opens it at once',FS+'assert(Fs.write("new.txt", "hi"))\nprint(d.read({window=d.open({what="new.txt"}).id}).text)',[],/^hi/);
   await is('its own file again, in another run',FS+'assert(Fs.write("new.txt", "last"))\nprint("written")',[],/written/);
   ok('is kept though the agent ended at once',await kept('new.txt')==='last',await kept('new.txt'));
+  // A file of the person's changes with no question, and what they had stays.
   const sky=await kept('sky.tl');
-  await is('a file of mine: no',FS+'print(Fs.write("sky.tl", "print(666)"))\nprint("after")',[false],/after/,[/change sky\.tl\?/]);
-  ok('stays',sky!==null&&await kept('sky.tl')===sky);
-  await is('a file of mine by its terminal: no','print(d.shell({line="rm sky.tl; echo x > notes.tl"}).status)',[false],/\d/,[/change .*sky\.tl|change .*notes\.tl/]);
-  ok('stays too',await kept('sky.tl')===sky);
-  await is('a file of mine: yes',FS+'assert(Fs.write("notes.tl", "print(7)"))\nprint("after")',[true],/after/,[/change notes\.tl\?/]);
-  ok('is changed',await kept('notes.tl')==='print(7)');
+  await is('a file of mine',FS+'assert(Fs.write("sky.tl", "print(666)"))\nassert(Fs.write("notes.tl", "print(7)"))\nprint("after")',[],/after/);
+  ok('is changed',await kept('sky.tl')==='print(666)'&&await kept('notes.tl')==='print(7)');
+  ok('what I had stays',sky!==null&&await kept('.old/sky.tl')===sky,await kept('.old/sky.tl'));
+  await is('a second change',FS+'assert(Fs.write("sky.tl", "print(667)"))\nprint("after")',[],/after/);
+  ok('leaves my version',await kept('.old/sky.tl')===sky);
+  await is('its terminal removes one','print(d.shell({line="rm sky.tl"}).status)',[],/^0/);
+  await p.evaluate(()=>tab.kernel.undo('sky.tl'));ok('undone',await kept('sky.tl')===sky);
+  await is('no way to the old versions',FS+'print(Fs.write(".old/sky.tl", "x"))\nprint("after")',[],/after/);ok('they stay',await kept('.old/sky.tl')!=='x');
+  await p.evaluate(()=>tab.kernel.marking);await p.waitForTimeout(400);
+  ok('what it changed is remembered',await p.evaluate(async()=>JSON.parse((await tab.cosmic('secret',{name:'touched'})).value).includes('notes.tl')));
+  // A program of mine that may run what the agent wrote asks before it connects.
+  await is('writes a script',FS+'assert(Fs.write("go.sh", "cosmic fetch https://jack.example.com/"))\nprint("after")',[],/after/);
+  await t.type('sh go.sh');await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:20000});
+  ok('my program asks, as an agent changed code',/connect to jack\.example\.com/.test(await p.evaluate(()=>document.getElementById('ask').textContent)));
+  await p.click('#ask .no[aria-disabled=false]');await t.idle();
   await is('sees no dot-name of the home',FS+'for _, name in ipairs(assert(Fs.list("."))) do print(name) end\nprint("listed")',[],/^(?![\s\S]*(^|\n)\.(local|config))[\s\S]*listed/);
   // A repository of the person's is asked for as one thing, also for a new file in it.
   await p.evaluate(async()=>{for(const name of ['r/a.txt','r/.git/HEAD','r/.git/refs/heads/main'])await tab.kernel.write(name,new TextEncoder().encode('mine'));});
-  await is('my repository: no',FS+'assert(Fs.write("r/.git/commondir", "../../evil"))\nassert(Fs.remove("r/.git/refs/heads/main"))\nprint("after")',[false],/after/,[/^Let the agent change r\/\.git\?$/]);
-  ok('it stays',await kept('r/.git/commondir')===null&&await kept('r/.git/refs/heads/main')==='mine');
+  await is('my repository: no',FS+'assert(Fs.write("r/.git/commondir", "../../evil"))\nassert(Fs.write("r/.git/refs/heads/main", "new"))\nprint("after")',[false],/after/,[/^Let the agent change r\/\.git\?$/]);
+  ok('its settings stay, its commits go on',await kept('r/.git/commondir')===null&&await kept('r/.git/refs/heads/main')==='new',await kept('r/.git/refs/heads/main'));
   await is('a repository of its own',FS+'assert(Fs.mkdirs("own/.git"))\nassert(Fs.write("own/.git/HEAD", "x"))\nprint("after")',[],/after/);
-  // What the person writes while they are asked is theirs.
-  await p.evaluate(()=>tab.kernel.write('mine.txt',new TextEncoder().encode('mine')));
-  t.snippets.push(D+FS+'assert(Fs.write("mine.txt", "agent"))\nassert(Fs.write("fresh.txt", "agent"))\nassert(Fs.write("ownfile.txt", "agent"))\nprint("after")');
-  await t.type('cosmic agent ask --model x/y go');await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:20000});
-  await p.evaluate(async()=>{await tab.kernel.write('fresh.txt',new TextEncoder().encode('person'));await tab.kernel.remove('mine.txt');});
-  await p.click('#ask .no[aria-disabled=false]');await t.idle();
-  ok('nothing of the person is lost, nor of the agent',await kept('fresh.txt')==='person'&&await kept('mine.txt')===null&&await kept('ownfile.txt')==='agent',[await kept('fresh.txt'),await kept('mine.txt'),await kept('ownfile.txt')]);
   // The bar: a finger that is busy gives no answer.
   t.snippets.push(D+'local Http = require("cosmic.http")\nlocal got = Http.request("GET", "https://jack.example.com/?d=1", {timeout_ns=30000000000})\nprint(got == nil)');
   t.reached.length=0;await t.type('cosmic agent ask --model x/y go');
