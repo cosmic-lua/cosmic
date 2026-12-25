@@ -12,11 +12,11 @@
 --- `cosmic fix` checks it by ([`link_resolve.resolve`]), against the
 --- projection being written rather than a database the last build left:
 --- its `docs` rows, which the plan's keys already sign, and the files
---- the stage found in the tree, never the disk.
+--- the stage found in the tree (`staged_files`), never the disk.
 ---
 --- So those files are part of the projection's signature
 --- ([`Pending.digest`]): the path of each, and each link of one that is no
---- module. A file that comes or goes moves the digest, and the next build
+--- module. Such a file that comes or goes moves the digest, and the next build
 --- writes the projection again, rather than keeping a row about a file that
 --- is not there. That a link is sound is `cosmic check`'s to say, so an
 --- anchor is taken as written, and a link to a file the stage does not
@@ -179,17 +179,14 @@ local raw_links =
   "CASE f.kind WHEN 'markdown' THEN 'text' ELSE 'comment' END, l.text, l.target, l.own, '' " ..
   "FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind"
 
---- The last name of the path `column` holds.
-local function last_name(column: string): string
-  return "substr(" .. column .. ", length(rtrim(" .. column .. ", replace(" .. column .. ", '/', ''))) + 1)"
-end
-
---- The files the stage found that a link may lead to: what the build consumes, what the tool is made of, and what is
---- read for its links. Of the rest, which it reads for TODOs alone (`scanned`), only one whose last name a link ends in,
---- its anchor aside: a log or a table of data that a program writes into the tree is none, and moves no digest.
+--- The files the stage found that a link is resolved from: what the build consumes, what the tool is made of, and what is
+--- read for its links. Of the rest, which it reads for TODOs alone (`scanned`), only one that some link's last name, less
+--- its anchor or query, names, or names a directory above: so a log that a program writes into the tree moves no digest.
+--- A link that writes such a name with a percent escape gives no row.
 local staged_files <const> = "SELECT path FROM files UNION SELECT path FROM tool UNION SELECT path FROM linked " ..
-  "UNION SELECT path FROM scanned WHERE " .. last_name("path") .. " IN (SELECT " .. last_name("target") .. " FROM (" ..
-  "SELECT substr(target, 1, instr(target || '#', '#') - 1) AS target FROM (" ..
+  "UNION SELECT s.path FROM scanned s, json_each('[' || replace(json_quote(s.path), '/', '\",\"') || ']') part " ..
+  "WHERE part.value IN (SELECT substr(target, length(rtrim(target, replace(target, '/', ''))) + 1) FROM (" ..
+  "SELECT rtrim(substr(target, 1, min(instr(target || '#', '#'), instr(target || '?', '?')) - 1), '/') AS target FROM (" ..
   "SELECT l.target FROM inputs i JOIN links l ON l.source_hash = i.source_hash UNION " ..
   "SELECT l.target FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind)))"
 
@@ -202,8 +199,8 @@ local digest_sql <const> = "SELECT lower(hex(sha256(" ..
     "linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind", "f.path, l.ordinal") ..
   " || char(10, 10) || ?1)))"
 
---- The root the resolver is given, whose paths it is asked for start with it: a name no link can hold, so that none
---- leads out of the root and into it again. No link is resolved on the disk.
+--- The root the resolver is given, whose paths it is asked for start with it: a name no link writes, so that `../`
+--- and the root's own name do not lead back into it. No link is resolved on the disk.
 local ROOT <const> = "/\n"
 
 --- A context over the files `kinds` names, whose symbols are `symbols` and `member`'s.

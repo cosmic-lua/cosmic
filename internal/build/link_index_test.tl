@@ -515,7 +515,7 @@ local function test_links_are_taken_from_the_projection_only_where_nothing_they_
   assert(work.close(handle))
 end
 
---- An edit to a body leaves the digest; a file that comes, and one renamed, move it though no link asked for it.
+--- An edit to a body leaves the digest; a Markdown file that comes, and one renamed, move it though no link asked for it.
 local function test_the_digest_follows_the_files_and_not_their_text(tmp: string)
   local root = assert(Fs.absolute(tmp)) .. "/project"
   write_project(root, "greet.hello", "bye")
@@ -540,7 +540,7 @@ local function test_the_digest_follows_the_files_and_not_their_text(tmp: string)
   -- A file that nothing but its TODOs is read of counts where a link ends in its name.
   assert(Fs.write(root .. "/day.csv", "a,b\n"))
   assert(digest() == first, "a file of data that no link names moved it")
-  assert(Fs.write(root .. "/notes.md", source("See [the night](night.csv#a).")))
+  assert(Fs.write(root .. "/notes.md", source("See [the night](night.csv).")))
   local linked = digest()
   assert(Fs.write(root .. "/night.csv", "a,b\n"))
   assert(digest() ~= linked, "a file of data that a link names did not move it")
@@ -555,12 +555,16 @@ local function test_a_directory_is_a_row_and_an_unstaged_file_is_none(tmp: strin
   assert(Fs.mkdirs(root .. "/vendor/lib"))
   assert(Fs.write(root .. "/doc/deep/a.md", source("# A")))
   assert(Fs.write(root .. "/vendor/lib/README.md", source("# Lib")))
-  assert(Fs.write(root .. "/README.md", source("See [docs](doc), [deep](doc/deep/) and [lib](vendor/lib/README.md).")))
+  assert(Fs.mkdirs(root .. "/data/day"))
+  assert(Fs.write(root .. "/data/day/a.csv", "a,b\n"))
+  assert(Fs.write(root .. "/README.md", source("See [docs](doc), [deep](doc/deep/) and [lib](vendor/lib/README.md).",
+    "See [data](data/), [day](data/day?plain=1) and [a](./data/day/a.csv).")))
   local handle = assert(work.open(root))
   local out = support.build_dir(root) .. "/cosmic.db"
   build_links(handle, out)
   assert(work.close(handle))
-  same(file_links(out), { "README.md:1:5 text file  doc#", "README.md:1:18 text file  doc/deep#" })
+  same(file_links(out), { "README.md:1:5 text file  doc#", "README.md:1:18 text file  doc/deep#",
+    "README.md:2:5 text file  data#", "README.md:2:20 text file  data/day#", "README.md:2:48 text file  data/day/a.csv#" })
 end
 
 --- A file that goes, or is renamed, takes its rows with it, and moves

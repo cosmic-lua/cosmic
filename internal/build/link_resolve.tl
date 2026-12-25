@@ -3,7 +3,7 @@
 --- the build indexes each link by ([`internal.build.link_index`]). Resolution
 --- reads only through its context, so each of them hands it a world of
 --- its own: `fix` the disk ([`on_disk`]) and the project's databases, the
---- build the disk and the projection it is writing. See [`internal.build.links`]
+--- build the files its stage found and the projection it is writing. See [`internal.build.links`]
 --- for the order a target is resolved in.
 
 local Fs = require("cosmic.fs")
