@@ -192,6 +192,13 @@ const tab = {
     if (!keep.lock) throw new Error('this tab has no lock');
     await move(await Lock.open(), undefined, null);
   }),
+  /** Saves a cosmic with the desktop in it. */
+  download: async () => {
+    const {hand, pack} = await import('./carry.js');
+    let made;
+    await change(async () => { await kernel.saving; await kernel.store(); made = await pack(cosmic, COSMIC); });
+    return hand(made);
+  },
   erase: () => erase(), secret: (name, value) => cosmic('secret', {name, value}),
   /** What each part of `text`, a file of that name, is: see highlight.js. */
   colors: async (text, name) => (await cosmic('highlight', {text, name})).spans,
@@ -400,6 +407,7 @@ async function desktop(key) {
   // A fast start says nothing.
   const slow = setTimeout(() => who('loading'), 3000);
   try { await start(key); } finally { clearTimeout(slow); if ($('who').textContent === 'loading') who(''); }
+  if (carried()) await arrive();
   $('gate').hidden = true; covered('gate', false);
   await kernel.marked();
   const all = rest();
@@ -417,6 +425,7 @@ async function desktop(key) {
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
+  if (carried() && (await tab.secret('carried')).value !== carried()) shellWindow().terminal.say('This cosmic carries another desktop than the one you see, which this browser had already.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
   // After the command line has loaded, so that nothing is loaded twice.
   all.then(kept).catch(error => note(error.message));
 }
@@ -1562,6 +1571,16 @@ async function land() {
     }, true);
   }
   await desktop();
+}
+/** What names the desktop in the cosmic that serves this page, or undefined. */
+const carried = () => document.documentElement.dataset.carries;
+/** Opens the desktop that the cosmic which serves this page carries, where this browser has none. */
+async function arrive() {
+  if (!(await cosmic('empty')).empty) return;
+  await lingered;
+  splash('Your desktop is in this cosmic', 'Its key opens it in this browser, and you go on where you were.', 'Open', null);
+  const {unpack} = await import('./carry.js');
+  await unpack(cosmic, {name: carried(), act: $('act'), say: text => { $('note').textContent = text; }, seal: tab.unsealed() ? async () => { if (!tab.locked()) await tab.lock(); } : null});
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }

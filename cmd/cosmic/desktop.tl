@@ -12,6 +12,7 @@ local Defer = require("cosmic.defer")
 local Embed = require("internal.build.embed")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Server = require("cosmic.http.server")
@@ -71,12 +72,28 @@ local function node(): (string) | (nil, Failure)
   return Fs.read(path)
 end
 
+--- The page. It names the desktop that this cosmic carries, if one was put in it (cmd/cosmic/tabos/carry.tl).
+local function page(): (File) | (nil, Failure)
+  local index, why = carried("index.html")
+  if index == nil then return nil, why end
+  local state = carried("state.sealed")
+  if state == nil then return index end
+  local data = index.data:gsub("<html ", '<html data-carries="' .. Hash.hex_sha256(state.data):sub(1, 16) .. '" ', 1)
+  return { type = index.type, data = data }
+end
+
 --- What gives each file, from the core `core`: a database is made once.
 local function files(core: string): function(path: string): (File) | (nil, Failure)
   local made: mut {string: string} = {}
   local makers: {string: function(): (string) | (nil, Failure)} = { cosmic = Store.own_database, tabos = node }
   return function(path: string): (File) | (nil, Failure)
     if path == "core.wasm" then return { type = "application/wasm", data = core } end
+    if path == "launcher.bin" then
+      local head, why = Embed.portable.prefix()
+      if head == nil then return nil, Failure.new(why) end
+      return { type = "application/octet-stream", data = head }
+    end
+    if path == "index.html" then return page() end
     local program, name = path:match("^(%l+)/([%w.]+)$")
     local maker = if program ~= nil then makers[program] else nil end
     if program == nil or name == nil or maker == nil then return carried(path) end

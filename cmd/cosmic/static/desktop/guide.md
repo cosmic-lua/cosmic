@@ -220,3 +220,12 @@ Encrypt what this tab keeps, with a passkey:
 ```sh
 cosmic lock
 ```
+
+Go on at another computer, with all that is here in one file:
+
+```sh
+cosmic download
+```
+
+The file is a cosmic that runs on a Mac and on Linux, and `sh my-cosmic desktop` opens this desktop there. The page shows its
+key once: keep it in your password manager.

@@ -15,6 +15,15 @@ Without the passkey, nobody can open them again: not you, either.
 
 Takes the lock of \`cosmic lock\` off. The files and keys stay, and are no longer encrypted.
 `,
+  download: `usage: cosmic download
+
+Saves this cosmic as one file, with your files, your keys and your windows sealed in it.
+It runs on a Mac and on Linux. There, \`sh my-cosmic desktop\` goes on where you are now.
+The page shows the key that opens it once: keep it in your password manager.
+
+This tab goes on as it is, and the two do not follow each other.
+Your tailnet sees the other one as a new machine, once you join there.
+`,
   erase: `usage: cosmic erase
 
 Erases the files and keys that this tab keeps, after it has asked you.
@@ -36,16 +45,21 @@ export class Verbs {
    *  is typed, `io.cwd` and `io.env` are what the shell gives it, and `io.begun` takes the program once it is started. */
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
-    if (this.agent && /^(tailscale|wireguard|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    if (this.agent && /^(tailscale|wireguard|lock|unlock|erase|download|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
-    if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|down|logout|serve)$/.test(rest[0])) || /^(un)?lock$/.test(verb))) await this.kernel.wary({mixed: this.mixed()}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
+    if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|down|logout|serve)$/.test(rest[0])) || /^((un)?lock|download)$/.test(verb))) await this.kernel.wary({mixed: this.mixed()}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.asked(words, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.asked(words, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
+    if (verb === 'download') {
+      io.out('One moment: this puts your desktop in a file.\n');
+      io.out(await tab.download() ? 'Saved. Where you want to go on: sh my-cosmic desktop\n' : 'The file was not saved.\n');
+      return;
+    }
     if (verb === 'erase') {
       const sure = await this.held(this.terminal.ask('Erase the keys and files of this tab? Type yes: '));
       if (sure.trim() === 'yes') await tab.erase(); else io.out('Nothing was erased.\n');

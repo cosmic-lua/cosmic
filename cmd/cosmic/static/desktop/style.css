@@ -196,3 +196,6 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
   .typing #desk:has(.window.front :is(.term, .editor)) #keys { display: flex; } #desk:has(.window.front .editor) #keys button:not(.sign) { display: none; }
   button { padding: 9px 10px; } .talk .asks button { min-height: 44px; } .talk .asks :is(input, select, textarea), .tools input, textarea, .say textarea, .colors { font-size: 16px; } .line .colors { font-size: inherit; }
 }
+#carry { width: min(480px, calc(100% - 24px)); padding: 26px 28px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 10px; } #carry::backdrop { background: rgb(0 0 0 / .6); }
+#carry code { display: block; margin: 14px 0 18px; font: 600 17px/1.5 var(--mono); user-select: all; overflow-wrap: anywhere; } #carry p { color: var(--soft); }
+#gate input ~ button { display: block; margin-top: 8px; } #gate input { display: block; box-sizing: border-box; width: 100%; margin: 0 0 14px; padding: 9px 11px; font: 15px var(--mono); color: var(--ink); background: var(--bar); border: 1px solid var(--edge); border-radius: 6px; }

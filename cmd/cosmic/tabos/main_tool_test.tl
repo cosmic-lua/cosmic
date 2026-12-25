@@ -3,7 +3,9 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Carry = require("cmd.cosmic.tabos.carry")
 local Codec = require("cosmic.codec")
+local Fs = require("cosmic.fs")
 local Home = require("cmd.cosmic.tabos.home")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -91,4 +93,26 @@ local function test_to_forget_the_node_keeps_what_is_the_persons(tmp: string)
   assert(keys:forget())
   assert(keys:read("secret.openrouter") == "a key" and keys:read("wireguard.config") == "a tunnel")
   assert(keys:read("tab.control") == false and keys:read("tab.name") == false)
+end
+
+local function test_a_desktop_opens_only_where_none_is(tmp: string)
+  local from, to = tmp .. "/from", tmp .. "/to"
+  for _, dir in ipairs({ from, to }) do
+    assert(Fs.mkdirs(dir))
+  end
+  assert(assert(Home.open(from)):write("secret.openrouter", "a key"))
+  local key = assert(Carry.key())
+  local sealed = assert(Carry.sealed(from, tmp, key))
+  local function unpack(with: string): {string}
+    assert(Fs.write(tmp .. "/state.sealed", sealed))
+    return answers(to, { { ["do"] = "empty" }, { ["do"] = "unpack", work = tmp, key = with, name = "one" }, { ["do"] = "secret", name = "openrouter" } })
+  end
+  local got = unpack(assert(Carry.key()))
+  assert(got[1] == '{"empty":true}' and got[2]!:find("does not open", 1, true) ~= nil and got[3] == '{"value":""}', table.concat(got, " "))
+  got = unpack(key)
+  assert(got[1] == '{"empty":true}' and got[3] == '{"value":"a key"}', table.concat(got, " "))
+  assert(assert(Home.open(to)):read("secret.carried") == "one")
+  got = unpack(key)
+  assert(got[1] == '{"empty":false}' and got[2]!:find("has a desktop here already", 1, true) ~= nil, table.concat(got, " "))
+  assert(not assert(Fs.status(tmp .. "/state.sealed")).exists)
 end
