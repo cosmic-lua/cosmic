@@ -1,6 +1,7 @@
 // The page's side of a terminal's shell. The shell is `cosmic sh`, a program as any other: this starts it, tells it of
 // Ctrl-C, and runs the programs it starts, some of which are windows of this page.
 import {COSMIC} from './kernel.js';
+import {bare} from './terminal.js';
 import {Verbs} from './verbs.js';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -12,10 +13,16 @@ const HERE = '/home/tab';
 /** The commands that the shell leaves to this page. */
 const PAGE = ['comment', 'cosmic', 'desk', 'edit', 'hint', 'install', 'mesg', 'open'];
 
-/** All that goes into a command of the page, as text, or null where it was stopped. */
-const all = io => new Promise(done => {
-  const text = new TextDecoder(), one = {took: 0, kill: () => done(null), input: bytes => { one.took += bytes.length; said += text.decode(bytes, {stream: bytes.length > 0}); if (!bytes.length) done(said); }};
-  let said = '';
+const HEAD_MOST = 16_000, TAIL_MOST = 8_000;
+/** The text that goes into a command of the page, its start and its end where it is long, or null where the command was stopped. */
+const taken = io => new Promise(done => {
+  const text = new TextDecoder(), one = {took: 0, kill: () => done(null), input: bytes => {
+    one.took += bytes.length;
+    const more = tail + text.decode(bytes, {stream: bytes.length > 0}), room = HEAD_MOST - head.length;
+    head += more.slice(0, room); long ||= more.length - room > TAIL_MOST; tail = more.slice(room).slice(-TAIL_MOST);
+    if (!bytes.length) done(long ? `${head}\n…\n${tail}` : head + tail);
+  }};
+  let head = '', tail = '', long = false;
   io.begun(one);
 });
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
@@ -33,7 +40,7 @@ export class Shell {
       this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), exec: (asked, run) => this.exec(asked, run), agent: this.agent, inside: !!this.agent,
-        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|mesg)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^hint.*\n/, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
+        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(comment|hint|install|mesg)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^(hint|LINE \| comment) .*\n/gm, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
       });
       terminal.attach(program);
       const late = setTimeout(() => { waits = terminal.wait('Loading cosmic, once…'); }, 1000);
@@ -151,9 +158,11 @@ export class Shell {
       case 'comment': {
         // What came in goes to the chat, with where it is from and the person's words.
         if (io.terminal) throw new Error('LINE | comment [WORDS…], or comment [WORDS…] < FILE');
-        const text = await all(io);
-        if (!text?.trim()) throw new Error('nothing came in');
-        return void await tab.comment({words: text, most: 8000, from: `what went into comment by the line \`${(this.terminal.ran_line ?? '').slice(0, 80)}\``}, words.join(' '));
+        // A line in the background may be long gone from the prompt when its input ends.
+        const line = this.terminal.ran_line, text = await taken(io);
+        if (text === null) return 130;
+        if (!text.trim()) throw new Error('nothing came in');
+        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal);
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
       case 'hint': io.out(await tab.hint()); return;

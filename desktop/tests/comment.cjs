@@ -29,9 +29,12 @@ const {start}=require('./agent.cjs');
  await t.type('echo sk-or-v1-0123456789abcdef hello');await t.idle();await select('.term','sk-or-v1-0123456789abcdef hello');await comment('what is this');
  ok('a key in a terminal does not go along',/hello/.test(await mine())&&!/0123456789/.test(await mine())&&/in the terminal of window \d+/.test(await mine()),await mine());
  const sent=async line=>{await t.type(line);await t.idle();for(let i=0;i<60&&(await p.evaluate(()=>!document.querySelector('.say .stop').hidden)||i<5);i++)await wait(100);await wait(300);return mine();};
- let got=await sent("printf 'one\\ntwo sk-or-v1-0123456789abcdef\\n' | comment why is this");ok('a line of the shell comments on what it prints',/^> one\n> two (?!sk-or-v1-0123456789abcdef).*\n\(what went into comment by the line `printf .*\)\n\nwhy is this$/.test(got),got);
+ let got=await sent("printf 'one\\ntwo sk-or-v1-0123456789abcdef\\n' | comment why is this");ok('a line of the shell comments on what it prints',/^> one\n> two .*\n\(what went into comment by the line `printf .*\)\n\nwhy is this$/.test(got)&&!/0123456789/.test(got),got);
  got=await sent('comment shorter, please < plan.md');ok('and on a file',/^> # Plan\n[^]*shorter, please$/.test(got),got);
  await t.type('comment what; echo status $?');await t.idle();ok('but not on nothing',/LINE \| comment[^]*status 1/.test(await t.text()),(await t.text()).slice(-300));
+ // What waits for the next message stays, and so does the caret.
+ await select('.window .page h1 ~ ul','that');await comment();got=await sent('seq 1 90000 | comment how many');ok('a long text in part, alone',/^> 1\n[^]* … [^]*> 90000\n/.test(got)&&got.length<20000&&!/plan\.md/.test(got),got.slice(0,200)+got.length);
+ ok('the words that waited still wait',await p.locator('.quotes p span').innerText()==='that');ok('the caret stays in the terminal',await p.evaluate(()=>!!document.activeElement.closest('.term')));await p.click('.quotes button');
  await t.type('open files');await p.waitForSelector('.window .ui-rows, .window[class*=apps], .window .body');await wait(1500);
  if(await select('.window:last-of-type .body','plan.md')){await comment('this one');ok('words of an app',/in window \d+, "Files"/.test(await mine()),await mine());}else ok('words of an app',false);
  const model=await p.evaluate(()=>getSelection().isCollapsed);ok('the selection is gone',model);

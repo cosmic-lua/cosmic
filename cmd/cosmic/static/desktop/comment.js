@@ -41,7 +41,7 @@ async function selected(page) {
 
 /** Puts the button beside each selection. `page` has `holds(node)`, the window around it; `bare(text)`, with no keys in it;
  *  `chat(w)`, the window of the talk that takes a remark on `w`,
- *  or null, and with `opens` a new one where it can; and `front(w)`. */
+ *  which it opens where there is none; `may(w)`, whether one can; and `front(w)`. */
 export function commenting(page) {
   const button = document.createElement('button');
   Object.assign(button, {id: 'comment', textContent: 'Comment', hidden: true}); document.body.append(button);
@@ -49,7 +49,7 @@ export function commenting(page) {
   const look = async () => {
     const mine = ++turn, got = await selected(page).catch(() => null);
     if (mine !== turn) return;
-    now = got && page.chat(got.w) ? got : null; button.hidden = !now;
+    now = got && page.may(got.w) ? got : null; button.hidden = !now;
     if (!now) return;
     const box = got.field?.getBoundingClientRect(), {offsetWidth: width, offsetHeight: height} = button;
     // A field does not tell where its selection is: the button goes to where the pointer was last, if that is in it.
@@ -65,7 +65,7 @@ export function commenting(page) {
   button.onpointerdown = event => event.preventDefault(); button.onmousedown = event => event.preventDefault();
   button.onclick = () => {
     const it = now; button.hidden = true; now = null;
-    const w = it && page.chat(it.w, true);
+    const w = it && page.chat(it.w);
     if (!w) return;
     getSelection().removeAllRanges(); page.front(w); w.chat.quote(it);
   };

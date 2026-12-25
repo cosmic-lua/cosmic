@@ -13,7 +13,7 @@ import {Terminal, bare} from './terminal.js';
 import {COSMIC, Unloaded, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
-import {commenting} from './comment.js';
+import {commenting, quoted} from './comment.js';
 import {finder, finding} from './find.js';
 import {colored, editor} from './highlight.js';
 import {runs_app} from './views.js';
@@ -268,11 +268,15 @@ const tab = {
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
   /** What acts at the desktop for a program or a page of the person's, as an agent may: whoever takes it ends it. */
   hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
-  /** Puts the words of `quote` in the chat, the one in front or a new one, and sends them with `remark`, where there is one. */
-  async comment(quote, remark) {
-    const w = stack().find(w => w.chat && !w.terminal && !w.agent) ?? chat();
-    front(w); w.chat.quote({...quote, words: bare(quote.words)});
-    if (remark) await w.chat.say(remark);
+  /** Sends the words of `quote` to the chat with `remark`; without one, they wait there for what the person writes next. `terminal` ran the line. */
+  async comment(quote, remark, terminal) {
+    if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic key openrouter');
+    const at = document.activeElement, w = talk_on() ?? chat();
+    quote.words = bare(quote.words);
+    if (remark) { desk.sayable(remark, w); at?.focus({preventScroll: true}); front(w); return w.chat.say(`${quoted(quote)}\n${remark}`, false, true); }
+    front(w); w.chat.quote(quote);
+    // The person may type elsewhere by now.
+    if (at !== terminal.input || at.value) at?.focus({preventScroll: true});
   },
   install: () => install(), edit: path => edit(path, undefined, true), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
@@ -1234,10 +1238,11 @@ async function guide(part) {
   }
   to();
 }
+/** The window of the talk that takes a remark on `w`: where the words are, that of the agent whose window it is, or the one in front. */
+const talk_on = w => [w, w?.agent?.talk?.w, ...desk.windows()].find(one => one?.chat && !one.terminal && one.node.isConnected);
 commenting({
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare, front,
-  // The talk where the words are, that of the agent whose window it is, the one in front, or a new one, where a model has a key.
-  chat: (w, opens) => [w, w.agent?.talk?.w, ...desk.windows()].find(one => one?.chat && !one.terminal && one.node.isConnected) ?? (windows.get('terminal 1')?.chat?.on ? opens ? chat() : w : null),
+  chat: w => talk_on(w) ?? chat(), may: w => !!talk_on(w) || windows.get('terminal 1')?.chat?.on === true,
 });
 /** What the page does for the talk of `w`: `number` and `held`, the name it is kept by, are those of a chat, and `titled` its title. */
 function talked(w, {number, held, titled}) {
