@@ -2,12 +2,13 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
-Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" } } }
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "core/wasm/host.mjs", letters = "r" } } }
 
 --- `cosmic desktop` at a port that was free a moment ago, and where it is once it says that it is there.
 local function served(): Child.Handle, string
@@ -46,6 +47,7 @@ local function test_the_page_is_in_the_program()
   local script = get("/app.js")
   assert(script.status == 200 and script.headers["content-type"]!:find("javascript", 1, true) ~= nil)
   assert(get("/fonts/IBMPlexMono-Regular.woff2").status == 200)
+  assert(get("/host.mjs").body == assert(Fs.read("core/wasm/host.mjs")), "cmd/cosmic/static/desktop/host.mjs is to be a copy of core/wasm/host.mjs")
   assert(get("/core.wasm").body:sub(1, 4) == "\0asm")
   for _, path in ipairs({ "/tabos/9999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
     assert(get(path).status == 404, path)

@@ -1,10 +1,11 @@
 # desktop
 
-The page at https://use.cosmic.as: a desktop in a browser tab whose terminal runs cosmic. This is its source while it
-is worked on, in a branch; `cosmic` itself is to serve it.
+The page at https://use.cosmic.as: a desktop in a browser tab whose terminal runs cosmic. `cosmic desktop` serves it from
+the cosmic's own file; here is what publishes it for a server of plain files, and what tests it.
 
-- cmd/cosmic/static/desktop is the page, which a cosmic carries. `programs.sh` makes its programs in `out/`, which are not kept here: `core.wasm`, the core of both, and the
-  databases of `cosmic` and of `tabos` (`cmd/cosmic/tabos`) in parts of 256 KB. The pages a start reads lie in the first parts,
+- `../cmd/cosmic/static/desktop/` is the page, which a cosmic carries. Its `host.mjs` is that of `core/wasm`, byte for byte.
+- `programs.sh` makes its programs in `out/`, which are not kept here: `core.wasm`, the core of both, and the databases of
+  `cosmic` and of `tabos` (`cmd/cosmic/tabos`) in parts of 256 KB. The pages a start reads lie in the first parts,
   so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
 - `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet.
@@ -36,7 +37,7 @@ is worked on, in a branch; `cosmic` itself is to serve it.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
-- `tests/` drive the page with Playwright, beside a Headscale that `services.sh` starts.
+- `tests/` drive the page with Playwright: `node desktop/tests/run.mjs`, after a boot with `-Dboot-cores=all` and `programs.sh`.
 
 A link can bring the key to join a tailnet with ([`invite.js`]):
 `https://use.cosmic.as/#auth-key=KEY`, and for a control server of your own `&login-server=https://headscale.example.com`,
