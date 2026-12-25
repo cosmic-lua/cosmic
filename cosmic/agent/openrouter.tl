@@ -1,7 +1,7 @@
 --- @public
 --- OpenRouter as a [`cosmic.agent.provider`]: many vendors' models behind
 --- one key, through OpenAI's chat completions API with tool calls. Use
---- it with `cosmic agent --provider openrouter --model anthropic/claude-haiku-4.5`, or
+--- it with `cosmic agent --provider openrouter --model anthropic/claude-haiku-5.5`, or
 --- another model of the form `maker/model` (the models are listed at
 --- https://openrouter.ai/models; a model must support tools).
 ---
@@ -50,6 +50,8 @@ local Sse = require("cosmic.http.sse")
 local record OpenRouter
   --- OpenRouter's chat completions API.
   provider: Provider
+  --- The model `cosmic agent` asks where none is named.
+  MODEL: string
   --- The API's root, from OPENROUTER_BASE_URL in the environment `env` reads, else the default.
   base_url: function(env: function(string): string?): string
   --- What signs requests, from the environment `env` reads: nil and why where it has no key.
@@ -63,6 +65,7 @@ local record OpenRouter
 end
 
 OpenRouter.COMPACT_AT = 100000
+OpenRouter.MODEL = "anthropic/claude-sonnet-5.6"
 
 --- The least step in prices worth a summary: before a lower one (Qwen has some at 32000), what the system prompt, the
 --- tools and the newest step read leaves little to sum up, and a summary would be asked for over and over.
@@ -107,25 +110,12 @@ local NO_INPUT <const>: {string: Json.Value} = {}
 
 --- The API's root, from OPENROUTER_BASE_URL in the environment `env` reads, else the default.
 function OpenRouter.base_url(env: function(string): string?): string
-  local set = env("OPENROUTER_BASE_URL")
-  if set ~= nil and set ~= "" then return (set:gsub("/+$", "")) end
-  return ROOT
-end
-
---- What signs every request with `headers`.
-local function fixed(headers: {string: string}): Auth.Sign
-  return function(): ({string: string}) | (nil, Failure)
-    return headers
-  end
+  return Auth.root(env, "OPENROUTER_BASE_URL", ROOT)
 end
 
 --- What signs requests, from the environment `env` reads: nil and why where it has no key.
 function OpenRouter.sign(env: function(string): string?): (Auth.Sign) | (nil, Failure)
-  local key = env("OPENROUTER_API_KEY")
-  if key == nil or key == "" then
-    return nil, Failure.new("no credential: set OPENROUTER_API_KEY (cosmic docs cosmic.agent.openrouter)")
-  end
-  return fixed({ authorization = "Bearer " .. key })
+  return Auth.bearer(env, "OPENROUTER_API_KEY", "cosmic.agent.openrouter")
 end
 
 --- The text of a message's content, which is a string or blocks.
@@ -279,7 +269,10 @@ local function chat_messages(input: Provider.Input): {Json.Value}
         -- The model's reasoning goes back as it came, so a reasoning model keeps its thinking across tool turns.
         -- Only to the model that wrote it: another reads its signatures as none of its own.
         local thought = message["reasoning_details"]
-        if thought ~= nil and message["reasoning_model"] == input.model then
+        -- What OpenAI's own API gave ([`cosmic.agent.openai`]) names blocks, and is no record this one takes.
+        local first = Json.object_of((Json.array_of(thought) or {})[1])
+        if thought ~= nil and message["reasoning_model"] == input.model and not (first ~= nil and
+            (first["block"] ~= nil or first["type"] == "reasoning")) then
           sent["reasoning_details"] = thought
         end
         out[#out + 1] = sent

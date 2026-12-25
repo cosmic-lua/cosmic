@@ -1487,7 +1487,7 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
     local held = real or kept
     if held == root or held:sub(1, #root + 1) == root .. "/" or root == "/" then
       return nil, Failure.new("the working directory " .. root .. " holds " .. held ..
-          ", where the agent keeps its sessions or its MCP config; run it in a project's directory, or with --sandbox off")
+          ", where the agent keeps its sessions, its MCP config or its keys; run it in a project's directory, or with --sandbox off")
     end
   end
   local letters = if config.mode == "write" then "rwxc" else "rx" end
@@ -1659,8 +1659,8 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
       local real, _ = Fs.absolute(kept)
       local held = real or kept
       if Fs.within(held, g.path) or Fs.within(g.path, held) then
-        return nil, Failure.new("--grant " .. g.path .. " reaches " .. held .. ", where the agent keeps its sessions or its MCP " ..
-            "config, which no tool may change")
+        return nil, Failure.new("--grant " .. g.path .. " reaches " .. held .. ", where the agent keeps its sessions, its MCP " ..
+            "config or its keys, which no tool may change")
       end
     end
     grants[#grants + 1] = g
@@ -1755,7 +1755,7 @@ function Policy.of(cwd: string, config: Policy.Config): (Sandbox.Policy) | (nil,
     for _, kept in ipairs(config.kept_out or {}) do
       local real_kept, _ = Fs.absolute(kept)
       if Fs.within(real_cert, real_kept or kept) then
-        return nil, Failure.new("SSL_CERT_FILE " .. cert_file .. " is where the agent keeps its sessions or its MCP config, " ..
+        return nil, Failure.new("SSL_CERT_FILE " .. cert_file .. " is where the agent keeps its sessions, its MCP config or its keys, " ..
             "which no tool may read")
       end
     end

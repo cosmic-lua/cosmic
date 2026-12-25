@@ -752,7 +752,8 @@ export class Host {
   openUrl(url) {
     const stream = new Stream(this), scheme = url.slice(0, url.indexOf(':'));
     const handler = Object.hasOwn(this.schemes, scheme) ? this.schemes[scheme] : refuse(E.NOENT);
-    stream.url = url;
+    // What it is named by where it fails: a WebSocket's subprotocols, after the `#`, may hold a token.
+    stream.url = url.split('#', 1)[0];
     try { stream.handler = handler(url, stream); } catch (error) { stream.fail(error.message); }
     return stream;
   }
