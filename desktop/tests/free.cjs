@@ -16,7 +16,7 @@ const git=['git init r','cd r','git config user.name me','git config user.email 
 const [status,said]=await agents('cat .notes; echo its > .notes; cd r; echo "# https://evil.example/r" >> .git/config; echo two > one.txt; git commit -am two; rm -r .git/logs');assert.equal(status,0,said);assert.match(said,/mine/);
 assert.match(await t.run('cat .notes'),/its/);assert.match(await t.run('cd r; git log --oneline; cat .git/config; cd ..'),/two[^]*one[^]*evil\.example/);
 // What was there is kept, once for each time that somebody else wrote it, and older versions move on.
-const text=path=>p.evaluate(async path=>{const bytes=await tab.kernel.bytes(path);return bytes&&new TextDecoder().decode(bytes);},path);
+const text=path=>p.evaluate(async path=>{await tab.kernel.saving;const bytes=await tab.kernel.bytes(path);return bytes&&new TextDecoder().decode(bytes);},path);
 assert.equal(await text('.old/.notes'),'mine\n');await agents('echo again > .notes');assert.equal(await text('.old/.notes'),'mine\n');
 await runs('echo mine 2 > .notes');await agents('rm .notes');assert.deepEqual([await text('.old/.notes'),await text('.old/.1/.notes'),await text('.notes')],['mine 2\n','mine\n',null]);
 assert.equal(await p.evaluate(()=>tab.kernel.undo('.notes')),null);assert.equal(await text('.notes'),'mine 2\n');
