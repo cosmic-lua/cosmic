@@ -28,8 +28,11 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('runs a line','local r = d.shell({line="echo one two"})\nprint(r.status, r.output)\nprint(d.read({window=r.window}).text)',[],/^0\s+one two[\s\S]*echo one two/);
   await is('opens windows from its terminal','for _, what in ipairs({"terminal", "guide home", "files"}) do print(d.shell({line="open " .. what}).status) end',[],/^0\s+0\s+0\s*$/);
   await is('sees a failed line','local r = d.shell({line="cosmic nosuchverb"})\nprint(r.status ~= 0, r.ended)',[],/true\s+true/);
-  for(const verb of['tailscale status','cosmic tailscale status','cosmic lock','cosmic unlock','cosmic erase','cosmic key openrouter','cosmic key github','cosmic agent ask hi','env cosmic lock'])
+  for(const verb of['tailscale status','cosmic tailscale down','cosmic lock','cosmic unlock','cosmic erase','cosmic key openrouter','cosmic key github','cosmic agent ask hi','env cosmic lock'])
    await is('refused in its terminal: '+verb,`local r = d.shell({line="${verb}", seconds=5})\nprint(r.status, r.output)`,[],/^[1-9]\d*\s/);
+  await is('pings no machine','local r = d.shell({line="cosmic tailscale ping 100.64.0.1", seconds=20})\nprint(r.status, r.output)',[],/^[1-9]\d*\s/);
+  await is('nor by the node itself',`d.shell({line="echo 'print(require(\\"cosmic.tailscale\\").connect()!:ping(\\"100.64.0.1\\"))' > ping.tl"})\nlocal r = d.shell({line="cosmic ping.tl", seconds=20})\nprint(r.status, r.output)`,[],/an agent's program reaches one/);
+  await is('sees how the tailnet stands','local r = d.shell({line="cosmic tailscale status", seconds=20})\nprint(r.status, r.output)',[],/^1\s+Stopped[\s\S]*not on a tailnet yet/);
   await p.evaluate(()=>tab.front().print('BEGIN '+'line of text 12345\n'.repeat(15000)+'export X_KEY=hunter2\n'));
   await is('reads all of my terminal, but no key',`local parts: mut {string} = {}\nlocal at: integer? = 1\nwhile at ~= nil do local got = d.read({window=${mine}, from=at})\nparts[#parts + 1] = got.text\nat = got.next end\nlocal t = table.concat(parts)\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
   await is('one answer for each thing','print(pcall(d.open, {what="http://one.example/"}))\nprint(pcall(d.open, {what="http://one.example/"}))',[false],/did not let you/,[/one\.example/]);

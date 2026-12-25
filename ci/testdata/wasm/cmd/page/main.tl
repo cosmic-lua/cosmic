@@ -320,7 +320,7 @@ local function main(words: {string}): integer
   assert(conn:write("by address"))
   local back, _ = conn:read(100)
   print("tcp " .. tostring(back))
-  print("https " .. assert(Http.request("POST", "https://far.example/x", { body = "sent", classical = true, timeout_ns = Clock.seconds(5) })).body)
+  print("https " .. assert(Http.request("POST", "https://far.example/x", { body = ("x"):rep(300000) .. "sent", classical = true, timeout_ns = Clock.seconds(5) })).body)
   local _, refused = Net.dial("nowhere.example", 7)
   print("refused " .. tostring(refused) .. " " .. tostring(refused!.errno == sys.ECONNREFUSED))
   local _, late = Net.dial("silent.example", 7, { timeout_ns = Clock.ms(20) })
@@ -338,7 +338,7 @@ local function main(words: {string}): integer
   print("tls " .. tostring(bare))
   local _, unpinned = Http.get("https://far.example/", { pin = "sha256//" .. ("A"):rep(43) .. "=", timeout_ns = Clock.seconds(5) })
   print("pin " .. tostring(unpinned))
-  print("proxy " .. assert(Http.get("http://plain.example/x", { timeout_ns = Clock.seconds(5) })).body)
+  print("plain " .. assert(Http.get("http://plain.example/x", { timeout_ns = Clock.seconds(5) })).body)
   local set = Worker.new({ "page", "agent", "worker" })
   for i = 1, 2 do
     local answer = assert(Worker.run(set, "print(" .. tostring(i) .. ")", { cwd = "/", seconds = 5, modules = {} }))

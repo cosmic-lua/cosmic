@@ -14,8 +14,6 @@ local record Desk
   write: function(name: string, value: string): (true) | (nil, Failure)
   --- How the tailnet stands, as the page is told it.
   status: function(): ({string: Json.Value}) | (nil, Failure)
-  --- The milliseconds that a machine takes to answer.
-  ping: function(host: string): (number) | (nil, Failure)
   serve: function(on: boolean): (true) | (nil, Failure)
   --- Whether a WireGuard tunnel carries every site.
   tunneled: function(): boolean
@@ -62,17 +60,8 @@ local record Commands
   type Answer = Answer
 end
 
-local TAILSCALE <const> = "cosmic tailscale up [--hostname=NAME] [--login-server=URL] [--control-key=KEY] [--auth-key=KEY] [--exit-node=NAME], down, logout, status, ping NAME or serve on|off"
+local TAILSCALE <const> = "cosmic tailscale up [--hostname=NAME] [--login-server=URL] [--control-key=KEY] [--auth-key=KEY] [--exit-node=NAME], down, logout or serve [on|off]"
 local KEY <const> = "cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it"
-
---- `text` with spaces up to `width` characters.
-local function wide(text: string, width: integer): string
-  return text .. (" "):rep(width - (utf8.len(text) or #text))
-end
-
-local function row(address: string, name: string, user: string, os: string, state: string): string
-  return wide(address, 16) .. " " .. wide(name, 24) .. " " .. wide(user, 24) .. " " .. wide(os, 8) .. " " .. state .. "\n"
-end
 
 --- The string `name` of `one`, "" for none.
 local function of(one: {string: Json.Value}, name: string): string
@@ -143,22 +132,6 @@ local function up(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   return { text = text }
 end
 
-local function status(desk: Desk): (Answer) | (nil, Failure)
-  local me, why = desk.status()
-  if me == nil then return nil, why end
-  local out: mut {string} = { row(of(me, "address"), of(me, "name"), "", "this tab", if me["serving"] == true then "serves its files" else "" end) }
-  for _, peer in ipairs(machines(me)) do
-    local exit = of(peer, "exit")
-    out[#out + 1] = row(of(peer, "address"), short(peer), of(peer, "user"), of(peer, "os"),
-      (if peer["online"] == true then "online" else "offline" end) ..
-        (if exit == "used" then ", the exit node" elseif exit == "offered" then ", offers an exit node" else "" end))
-  end
-  if of(me, "exit_why") ~= "" then
-    out[#out + 1] = "The exit node " .. of(me, "exit") .. " carries nothing: " .. of(me, "exit_why") .. "\n"
-  end
-  return { text = table.concat(out) }
-end
-
 local function tailscale(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   local verb, word = asked.words[2], asked.words[3]
   if verb == "up" then return up(desk, asked) end
@@ -166,16 +139,14 @@ local function tailscale(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
     return { ends = "down", text = "The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n" }
   elseif verb == "logout" then
     return { ends = "logout", text = "The machine's key is erased here. Remove the machine from the tailnet's own list too.\n" }
-  elseif verb == "status" then
-    return status(desk)
-  elseif verb == "ping" then
-    if word == nil or #asked.words > 3 then return nil, Failure.new("ping NAME") end
-    local ms, why = desk.ping(word)
-    if ms == nil then return nil, why end
-    return { text = ("%s answered in %.1f ms\n"):format(word, ms) }
   elseif verb == "serve" then
+    if word == nil then
+      local me, lost = desk.status()
+      if me == nil then return nil, lost end
+      return { text = if me["serving"] == true then "on: your tailnet sees the files of this tab\n" else "off\n" end }
+    end
     if not (word == "on" or word == "off") or #asked.words > 3 then
-      return nil, Failure.new("serve on|off: whether the tailnet sees the files of this tab")
+      return nil, Failure.new("serve [on|off]: whether the tailnet sees the files of this tab")
     end
     local ok, why = desk.serve(word == "on")
     if ok == nil then return nil, why end

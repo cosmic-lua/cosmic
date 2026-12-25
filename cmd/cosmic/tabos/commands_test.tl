@@ -23,7 +23,6 @@ local function run(kept: mut {string: string}, words: {string}, typed?: string, 
       if status == nil then return nil, Failure.new("off") end
       return status
     end,
-    ping = function(_host: string): (number) | (nil, Failure) return 1.25 end,
     serve = function(_on: boolean): (true) | (nil, Failure) return true end,
     tunneled = function(): boolean return false end,
     sign_in = function(): (string) | (nil, Failure) return "https://openrouter.ai/auth?x" end,
@@ -71,7 +70,7 @@ local function test_a_join_is_the_pages()
   assert(first.join!["name"] == "nas" and first.join!["exit"] == "" and first.join!["auth"] == nil)
   local _, known = run({ ["tab.control"] = "https://x" }, { "tailscale", "up" })
   assert(known ~= nil and known.seal == false, "a machine that is there already keeps no new secret")
-  assert(run({}, { "tailscale", "up", "--help" }):find("^usage: cosmic tailscale up") ~= nil and run({}, { "tailscale", "status", "-h" }):find("^usage: ") ~= nil)
+  assert(run({}, { "tailscale", "up", "--help" }):find("^usage: cosmic tailscale up") ~= nil and run({}, { "tailscale", "down", "-h" }):find("^usage: ") ~= nil)
   for _, words in ipairs({ { "x" }, { "--bogus" }, { "--hostname" }, { "-auth-key=tskey-1" }, { "--auth-key", "-tskey-1" } }) do
     local said = run({}, { "tailscale", "up", table.unpack(words) })
     assert(said:find("options alone", 1, true) ~= nil and said:find("tskey") == nil, said)
@@ -82,14 +81,9 @@ local function test_a_join_is_the_pages()
 end
 
 local function test_the_other_words()
-  assert(run({}, { "tailscale", "status" }, nil, standing("")) ==
-      "100.64.0.9       cosmic                                            this tab serves its files\n" ..
-      "100.64.0.1       gopeer                   wm                       linux    online, offers an exit node\n" ..
-      "100.64.0.2       old                      wm                       macOS    offline\n")
-  assert(run({}, { "tailscale", "status" }) == "off")
-  assert(run({}, { "tailscale", "ping", "nas" }) == "nas answered in 1.2 ms\n" and run({}, { "tailscale", "ping" }) == "ping NAME")
   assert(run({}, { "tailscale", "serve", "on" }, nil, standing("")) == "Your tailnet sees the files of this tab at http://cosmic.tail1.ts.net/\n")
-  assert(run({}, { "tailscale", "serve" }):find("serve on|off", 1, true) ~= nil)
+  assert(run({}, { "tailscale", "serve" }, nil, standing("")) == "on: your tailnet sees the files of this tab\n" and run({}, { "tailscale", "serve" }) == "off")
+  assert(run({}, { "tailscale", "serve", "x" }):find("serve [on|off]", 1, true) ~= nil)
 end
 
 local function test_the_rows_of_the_machines()

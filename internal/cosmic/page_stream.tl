@@ -16,7 +16,7 @@
 --- `exec:<id>:<json>` starts it and gives its status, and `in:<id>`, `out:<id>` and `err:<id>` are its streams.
 ---
 --- A host that is an IPv6 address is in brackets. The page makes a connection as it likes and may ask the person first, so it is
---- the page that holds a host to an address, and no proxy of the environment is asked. A stream stays open until it is
+--- the page that holds a host to an address. A stream stays open until it is
 --- closed or the program ends.
 
 local Clock = require("cosmic.clock")
