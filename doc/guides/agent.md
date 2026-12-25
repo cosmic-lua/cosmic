@@ -502,12 +502,12 @@ These flags change it:
   `--auto` asks the judge. A directory opens with all that is in it,
   hidden files too. The judge decides alone only on a path in your home
   with no hidden name in the path itself, and on writing only where no
-  git repository is and no program of your `PATH`; the rest it leaves to
+  git repository is and no program of your `PATH`, nor what a link there leads to; the rest it leaves to
   you. After a yes the session starts again with the path open, and goes
   on with the same turn: programs that a snippet left running end, MCP
   servers start anew, and so does a `--budget`. One run opens at most 16
-  paths. After a no the same path is not asked about again until you
-  write, and after three no path is.
+  paths. After a no the same request is not heard again until you
+  write, and after three none is.
   The path is closed when the run ends. The session has to be held in a
   sandbox of its own, so not on macOS yet, nor under `rpc`.
 - `--uncap dir`: commands may make and change git repositories in this

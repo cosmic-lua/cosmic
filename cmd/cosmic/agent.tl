@@ -350,8 +350,9 @@ local record Openings
   asker?: Ask.Asker
   --- The judge, with what it refused so far.
   mut judged?: Auto.Judged
-  --- How many paths were opened.
-  mut opened: integer
+  --- The first command line, and the grants of what was opened since.
+  first: {string}
+  mut opened: mut {string}
   --- Why each was refused since the person last wrote, by the grant, and how many requests that were.
   mut refused: mut {string: string}
   mut refusals: integer
@@ -363,8 +364,7 @@ end
 local record Again
   --- The command line: the one before, with one more `--grant` for each path.
   argv: {string}
-  --- The one before, and the new grants, for where the session does not start with them; nil where it is the one before.
-  before?: {string}
+  --- The new grants, for where the session does not start with them: none where it goes on without.
   granted: {string}
   --- The session.
   id: integer
@@ -1626,6 +1626,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
       local _ = poll()
       for _, lines in ipairs({ steers, later }) do
         for _, line in ipairs(lines) do
+          if line == "/exit" then return bare.ok end
           r.io.err("cosmic: agent: not sent, type it again: " .. line)
         end
       end
@@ -2161,9 +2162,26 @@ end
 local MOST_GRANTED <const> = 16
 local MOST_REFUSED <const> = 3
 
---- Whether the grants of `config`, with which a session runs, let it do all of `letters` at `path` already; nil where they
---- let it do less there than it could have been given.
-local function covered(config: Policy.Config, path: string, letters: string): boolean?
+--- The command line that starts a session with what `openings` opened, but for what is gone since, which `tell` hears.
+local function opened_line(openings: Openings, tell: function(line: string)): {string}
+  local first = openings.first
+  local out: mut {string} = { first[1] or "agent", first[2] or "ask" }
+  for _, grant in ipairs(openings.opened) do
+    local there, _ = Fs.status(grant:match("^(.*):[rwxc]+$") or grant)
+    if there ~= nil and there.exists then
+      out[#out + 1] = "--grant=" .. grant
+    else
+      tell("cosmic: agent: the session goes on without " .. grant .. ", which is gone")
+    end
+  end
+  for at = 3, #first do
+    out[#out + 1] = first[at]
+  end
+  return out
+end
+
+--- What the grants of `config`, with which a session runs, let it do at `path` already, as letters; nil where none does.
+local function covered(config: Policy.Config, path: string): string?
   local nearest, held = "", ""
   for _, each in ipairs(config.grants) do
     local real, _ = Fs.absolute(each.path)
@@ -2172,11 +2190,7 @@ local function covered(config: Policy.Config, path: string, letters: string): bo
       if real == nearest then held = held .. each.letters end
     end
   end
-  if nearest == "" then return false end
-  for letter in letters:gmatch(".") do
-    if held:find(letter, 1, true) == nil then return nil end
-  end
-  return true
+  return if nearest == "" then nil else held end
 end
 
 --- Decides on `request` of a session that runs held in `here`, by the judge where there is one, and by the person: why the
@@ -2188,13 +2202,17 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
     if asker == nil then return "nobody is there to ask", false end
     return if asker:once(request.question, "Allow it this once?", request.why) == true then nil else "the user did not allow it" end, false
   end
-  local wanted, why = AgentGrant.wanted(request.path, request.letters, here, r.io.env("HOME"), r.io.env("PATH"))
-  if wanted == nil then return tostring(why), false end
-  local grant = wanted.path .. ":" .. wanted.letters
   local now, now_why = config_of(r, got, here)
   if now == nil then return now_why, false end
-  local open = covered(now, wanted.path, wanted.letters)
-  if open == true then return nil, true end
+  local real, _ = Fs.absolute(request.path)
+  local open = if real ~= nil then covered(now, real) else nil end
+  if open ~= nil and request.letters:find("[^" .. open .. "]") == nil and request.letters ~= "" then
+    return nil, true
+  end
+  -- A grant below another takes its place there, so it gives what that one gave too.
+  local wanted, why = AgentGrant.wanted(request.path, request.letters .. (open or ""), here, r.io.env("HOME"), r.io.env("PATH"))
+  if wanted == nil then return tostring(why), false end
+  local grant = wanted.path .. ":" .. wanted.letters
   for _, each in ipairs(granted) do
     if each == grant then return nil, false end
   end
@@ -2205,7 +2223,7 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   if openings.refusals >= MOST_REFUSED then
     return "too many requests were refused: ask for no path before the user writes", false
   end
-  if openings.opened >= MOST_GRANTED then
+  if #openings.opened + #granted >= MOST_GRANTED then
     return "this run opened " .. tostring(MOST_GRANTED) .. " paths, and opens no more", false
   end
   -- What a start with it would refuse is refused before anyone is asked.
@@ -2226,7 +2244,6 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   if held_to == nil then return tostring(held_why), false end
   local function yes(): string?, boolean
     granted[#granted + 1] = grant
-    openings.opened = openings.opened + 1
     return nil, false
   end
   local function no(said: string): string?, boolean
@@ -2244,9 +2261,9 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
     if said then return yes() end
     return no("the user did not allow it.")
   end
-  if open == nil then return person("a --grant opened it for less") end
+  if open ~= nil then return person("so far it is open for less") end
   if judged == nil or wanted.left ~= nil then return person(wanted.left) end
-  local found = judged:judge("let the sandbox of the agent " .. wanted.does)
+  local found = judged:judge("have the sandbox of the agent opened to " .. wanted.does)
   if found == nil then return "stopped", false end
   if found.answer == "ask" then return person("auto mode is not sure: " .. found.why) end
   if found.answer == "no" then return no("auto mode refused: " .. found.why) end
@@ -2313,7 +2330,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   if answers(r, got) then
     -- Asked here and not in the session, which is held so that it cannot reach a host by itself.
     local openings: Openings = if from ~= nil then from.openings else
-      { asker = if asks(r, got) then Ask.new() else nil end, judged = nil, opened = 0, refused = {}, refusals = 0, said = 0 } end
+      { asker = if asks(r, got) then Ask.new() else nil end, judged = nil, first = argv, opened = {}, refused = {}, refusals = 0, said = 0 } end
     local asker = openings.asker
     local pipes, pipes_why = Auto.pipes(if from ~= nil then from.auto else judges(got) end)
     if pipes == nil then
@@ -2393,14 +2410,10 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local done = ended
     if done ~= nil and done.code == AGAIN and #granted > 0 and id ~= nil then
       handed.release()
-      local again: mut {string} = { argv[1] or "agent", name }
       for _, grant in ipairs(granted) do
-        again[#again + 1] = "--grant=" .. grant
+        openings.opened[#openings.opened + 1] = grant
       end
-      for at = 3, #argv do
-        again[#again + 1] = argv[at]
-      end
-      r.again = { argv = again, before = argv, granted = granted, id = id, auto = said.auto, openings = openings, started = false }
+      r.again = { argv = opened_line(openings, r.io.err), granted = granted, id = id, auto = said.auto, openings = openings, started = false }
       return bare.ok
     end
   else
@@ -2929,14 +2942,18 @@ local function run_all(read: verb_spec.Read, io?: verb.Io): integer
     code = verb_spec.run("agent", Verb, from.argv, function(next_read: verb_spec.Read): integer
       return run_read(next_read, io, from, nexts)
     end, function(_: string) end, (io or standard).err)
-    local before = from.before
-    if before ~= nil and not from.started and (code == bare.undone or code == bare.refused) then
+    if #from.granted > 0 and not from.started and (code == bare.undone or code == bare.refused) then
       local without = table.concat(from.granted, ", ");
       (io or standard).err("cosmic: agent: the session does not start with " .. without .. ": it goes on without")
-      for _, grant in ipairs(from.granted) do
-        from.openings.refused[grant] = "the sandbox does not start with it."
+      local kept: mut {string} = {}
+      for at, grant in ipairs(from.openings.opened) do
+        if at <= #from.openings.opened - #from.granted then kept[#kept + 1] = grant end
       end
-      nexts[1] = { ...from, argv = before, before = nil, granted = {}, started = false }
+      from.openings.opened = kept
+      for _, grant in ipairs(from.granted) do
+        from.openings.refused[grant] = "the sandbox did not start with it, or with what was opened beside it."
+      end
+      nexts[1] = { ...from, argv = opened_line(from.openings, (io or standard).err), granted = {}, started = false }
     end
   end
 end

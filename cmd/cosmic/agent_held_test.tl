@@ -802,24 +802,30 @@ local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
   assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
 end
 
---- A session that does not start with a path it was granted goes on without it.
+--- A session that does not start with a path it was granted goes on without it, and without one opened before that is gone.
 local function test_a_session_goes_on_without_a_path_it_does_not_start_with(tmp: string)
   local base = assert(Fs.absolute(searchable.open(tmp)))
   assert(Fs.mkdirs(base .. "/home"))
-  assert(Fs.write(base .. "/home/data", "x"))
+  for _, name in ipairs({ "keep", "data" }) do
+    assert(Fs.write(base .. "/home/" .. name, "x"))
+  end
   local mine: mut {string} = {}
   local ran, _ = asked(tmp, { "ask", "--auto", "PERSON-WORDS" }, function(body: string): string
     if body:find("You decide whether an act", 1, true) ~= nil then
-      assert(Fs.remove(base .. "/home/data"))
+      if body:find("home/data", 1, true) ~= nil then
+        assert(Fs.remove(base .. "/home/keep"))
+        assert(Fs.remove(base .. "/home/data"))
+      end
       return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "yes"}')))
     end
     mine[#mine + 1] = body
-    if #mine > 1 then return assert(Json.encode(agent_fixture.text_reply("ANSWER"))) end
-    return assert(Json.encode({ content = { { type = "tool_use", id = "t1", name = "run",
-      input = { code = 'Host.request_access("../home/data", "r")' } } }, stop_reason = "tool_use" }))
+    if #mine > 2 then return assert(Json.encode(agent_fixture.text_reply("ANSWER"))) end
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(#mine), name = "run",
+      input = { code = 'Host.request_access("../home/' .. (if #mine == 1 then "keep" else "data" end) .. '", "r")' } } }, stop_reason = "tool_use" }))
   end)
-  assert(ran.code == 0 and #mine == 2 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
-  assert(ran.err:find("the session does not start with .*home/data:r: it goes on without") ~= nil, ran.err)
+  assert(ran.code == 0 and #mine == 3 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.err:find("the session goes on without [^\n]*home/keep:r, which is gone") ~= nil and
+      ran.err:find("the session goes on without [^\n]*home/data:r, which is gone") ~= nil, ran.err)
 end
 
 --- What a chat on a terminal asks about paths: a yes opens one, however long it took, and once it is open nobody is asked
@@ -842,7 +848,8 @@ local function test_a_chat_asks_about_a_path_on_its_terminal(tmp: string)
   local steps: {string} = {
     'Host.request_access("../home/d\u{E4}ta", "r")\nprint("OPENED")',
     'print(pcall(Host.request_access, "../home/d\u{E4}ta/a.txt", "r"))\nprint((require("cosmic.fs").read("../home/d\u{E4}ta/a.txt")))',
-    'for _ = 1, 2 do print(pcall(Host.request_access, "../home/other", "r")) end',
+    'Host.request_access("../home/d\u{E4}ta/a.txt", "w")',
+    'print((require("cosmic.fs").read("../home/d\u{E4}ta/a.txt")))\nfor _ = 1, 2 do print(pcall(Host.request_access, "../home/other", "r")) end',
     'Host.request_access("../home/third", "r")',
   }
   local bodies: mut {string} = {}
@@ -885,6 +892,11 @@ local function test_a_chat_asks_about_a_path_on_its_terminal(tmp: string)
     -- Longer than the snippet may run.
     assert(Clock.sleep(Clock.ms(1500)))
     assert(sys.write(started.master, "y\r"))
+    -- What was open stays so, and is in the question.
+    see("read, write the file")
+    see("[y/n]")
+    assert(Clock.sleep(Clock.ms(1100)))
+    assert(sys.write(started.master, "y\r"))
     see("/home/other\"")
     see("[y/n]")
     assert(Clock.sleep(Clock.ms(1100)))
@@ -899,8 +911,8 @@ local function test_a_chat_asks_about_a_path_on_its_terminal(tmp: string)
     assert(sys.close(started.master))
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
-  assert(#bodies == 4, shown)
+  assert(#bodies == 5, shown)
   assert(bodies[2]:find("OPENED", 1, true) ~= nil and bodies[3]:find("true\\nINSIDE", 1, true) ~= nil, bodies[3])
-  local _, refusals = bodies[4]:gsub("the user did not allow it", "")
-  assert(refusals == 2 and bodies[4]:find("Do not ask again", 1, true) ~= nil, bodies[4])
+  local _, refusals = bodies[5]:gsub("the user did not allow it", "")
+  assert(refusals == 2 and bodies[5]:find("Do not ask again", 1, true) ~= nil and select(2, bodies[5]:gsub("INSIDE", "")) == 2, bodies[5])
 end

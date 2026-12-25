@@ -14,6 +14,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Policy = require("cosmic.agent.policy")
 local TerminalText = require("internal.build.terminal_text")
+local sys = require("cosmic.sys")
 
 local record AgentGrant
   --- One such request.
@@ -54,11 +55,20 @@ local function in_repository(path: string): boolean
   return #held.found > 0 or #held.unlisted > 0 or #held.out > 0
 end
 
---- Whether `path` holds a directory of `programs`, a PATH, or lies in one.
+--- Whether `path` holds a directory of `programs`, a PATH, or lies in one, or a link in one leads to it or below it.
 local function holds_programs(path: string, programs: string): boolean
   for entry in programs:gmatch("[^:]+") do
     local real, _ = Fs.absolute(entry)
     if real ~= nil and (Fs.within(real, path) or Fs.within(path, real)) then return true end
+    local names, _ = sys.readdir(real or entry)
+    -- One that is not there runs nothing; one that cannot be read may hold a link.
+    if names == nil and real ~= nil then return true end
+    for name, kind in pairs(names or {}) do
+      if kind ~= "dir" and kind ~= "file" then
+        local target, _ = Fs.absolute(entry .. "/" .. name)
+        if target ~= nil and Fs.within(target, path) then return true end
+      end
+    end
   end
   return false
 end
@@ -111,6 +121,13 @@ function AgentGrant.wanted(path: string, letters: string, cwd: string, home?: st
       kept = kept .. letter
       does[#does + 1] = word
     end
+  end
+  -- A start refuses these, so they are refused with what to ask for.
+  local function has(letter: string): boolean return kept:find(letter, 1, true) ~= nil end
+  if has("x") and not has("r") then return nil, Failure.new("x needs r too") end
+  if has("c") and not has("w") then return nil, Failure.new("c needs w too") end
+  if status.is_dir and has("w") and not has("c") then
+    return nil, Failure.new("a directory that is written needs c too: ask for rwc")
   end
   local home_real: string? = if home ~= nil then Fs.absolute(home) else nil end
   local kind = if status.is_dir then "the directory " else "the file " end

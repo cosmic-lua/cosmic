@@ -7,16 +7,18 @@ local Fs = require("cosmic.fs")
 --- in or around the working directory is asked of nobody.
 local function test_who_decides_on_a_path(tmp: string)
   local home = assert(Fs.absolute(tmp)) .. "/home"
-  for _, dir in ipairs({ "work/sub", "data", "a.b/.c/d", "Library/x", "src/one/.git", "src/one/lib", "src/two", "bare.git/hooks", "bin/x", "bad\xFF" }) do
+  for _, dir in ipairs({ "work/sub", "data", "a.b/.c/d", "Library/x", "src/one/.git", "src/one/lib", "src/two", "bare.git/hooks", "bin/x", "tools", "bad\xFF" }) do
     assert(Fs.mkdirs(home .. "/" .. dir))
   end
   assert(Fs.write(home .. "/data/a.txt", "a"))
   assert(Fs.symlink(home .. "/a.b/.c", home .. "/work/link"))
   assert(Fs.write(home .. "/bare.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(home .. "/tools/prog", "x"))
+  assert(Fs.symlink("../tools/prog", home .. "/bin/prog"))
   local work = home .. "/work"
   for _, case in ipairs({ { "data", "r", "yes" }, { "data", "cwr", "yes" }, { "data/a.txt", "r", "yes" }, { "a.b", "r", "yes" },
       { "a.b/.c/d", "r", "no" }, { "work/link", "r", "no" }, { "Library/x", "r", "no" }, { "", "r", "" }, { "src/one", "r", "yes" },
-      { "src/one", "rw", "no" }, { "src/one/lib", "rw", "no" }, { "src", "rw", "no" }, { "src/two", "rw", "yes" }, { "bare.git/hooks", "rwc", "no" }, { "bin", "r", "yes" }, { "bin", "rwc", "no" }, { "bin/x", "w", "no" },
+      { "src/one", "rwc", "no" }, { "src/one/lib", "rwc", "no" }, { "src", "rwc", "no" }, { "src/two", "rwc", "yes" }, { "src/two", "rw", "" }, { "data", "c", "" }, { "data", "x", "" }, { "data/a.txt", "rw", "yes" }, { "tools", "r", "yes" }, { "tools", "rwc", "no" }, { "tools/prog", "w", "no" }, { "bare.git/hooks", "rwc", "no" }, { "bin", "r", "yes" }, { "bin", "rwc", "no" }, { "bin/x", "rwc", "no" },
       { "work", "r", "" }, { "work/sub", "rw", "" }, { "none", "r", "" }, { "data", "", "" }, { "data", "rq", "" } }) do
     local path, letters, want = case[1]!, case[2]!, case[3]!
     local wanted, _ = AgentGrant.wanted(home .. "/" .. path, letters, work, home, "/nowhere:" .. home .. "/bin")
