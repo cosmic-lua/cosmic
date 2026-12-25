@@ -67,11 +67,11 @@ local Cipher = require("cosmic.cipher")
 local Derp = require("cosmic.tailnet.derp")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Disco = require("cosmic.tailnet.disco")
-local type Exchange = require("cosmic.tailnet.exchange")
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
 local Keys = require("cosmic.key")
 local Net = require("cosmic.net")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Stun = require("cosmic.tailnet.stun")
@@ -207,10 +207,6 @@ local record Options
   --- where 0), as Go's TS_DEBUG_USE_DERP_HTTP does: for a development
   --- server (`derper -dev`, headscale's embedded one) and tests.
   derp_http?: boolean
-  --- Reaches the DERP servers by WebSocket ([`Derp.Options.web_socket`])
-  --- and binds no UDP socket, so that DERP carries every datagram: for a
-  --- program in a browser.
-  web_socket?: Exchange.WebSocketDial
   --- The time, in nanoseconds of a monotonic clock, the disco timers
   --- run on: [`Clock.monotonic_ns`] by default. A test that moves its
   --- own calls [`Socket.tick`].
@@ -1361,7 +1357,6 @@ local class Socket
       if not node.stun_only then
         local client, why = Derp.connect(node, self.opts.node, {
           preferred = c.region == self.home, server_key = c.server_keys[node.name], http = self.opts.derp_http == true,
-          web_socket = self.opts.web_socket,
         })
         if client ~= nil then
           c.server_keys[node.name] = client.server_key
@@ -1867,7 +1862,7 @@ local class Socket
   --- nothing.
   function check_link(self, now: integer)
     self.next_link = now + LINK_CHECK_NS
-    if self.opts.web_socket ~= nil then return end
+    if Pages.web_socket ~= nil then return end
     if #self.udp == 0 then
       local _ = self:bind_again()
       if #self.udp > 0 then
@@ -1956,7 +1951,7 @@ local class Socket
     end
     local old_tasks = self.tasks
     self.tasks = {}
-    if self.opts.web_socket ~= nil then return nil end
+    if Pages.web_socket ~= nil then return nil end
     local port = self.port
     local udp, why = UdpPair.bind(port, self.opts.host)
     if udp == nil and port ~= 0 then udp, why = UdpPair.bind(0, self.opts.host) end
@@ -2111,13 +2106,14 @@ end
 --- Binds the socket's UDP sockets: one on every IPv4 address at
 --- `opts.port`, and one on every IPv6 address at the same port, or
 --- another where that one is taken (an IPv6 socket that takes IPv4 too);
---- with `opts.host`, one there alone. Nil and a [`Failure`] where no
+--- with `opts.host`, one there alone. In a web page, which has no UDP, it
+--- binds none, and DERP carries every datagram. Nil and a [`Failure`] where no
 --- socket binds. Raises on keys that are not X25519.
 function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   if opts.node.alg ~= "x25519" or opts.disco.alg ~= "x25519" then
     error("magicsock: node and disco must be X25519 keys", 2)
   end
-  local relayed = opts.web_socket ~= nil
+  local relayed = Pages.web_socket ~= nil
   local udp: {UdpPair.Udp} = {}
   if not relayed then
     local bound, last = UdpPair.bind(opts.port or 0, opts.host)

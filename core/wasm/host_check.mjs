@@ -325,22 +325,24 @@ function worker() {
   }, out: (url, stream) => {
     prints.set(url.slice(4), stream); stream.opened();
     return {write() {}, close: () => { ends.push('out'); }};
-  }, ended: (_, stream) => { stream.opened(); stream.push(Buffer.from(ends.join(' '))); return {write() {}, close() {}}; }};
+  }, wss: url => ({write() {}, close: () => { ends.push(url.replace(/=.*#/, '#')); }}), // it never opens
+  ended: (_, stream) => { stream.opened(); stream.push(Buffer.from(ends.join(' '))); return {write() {}, close() {}}; }};
 }
 /** The host of cmd/page, given `more` options, with all that program asks for. */
 function hosted(said, {env, ...more}) {
-  const {run, out, ended} = worker();
-  const host = new Host({schemes: {echo, tcp, tls, run, out, ended}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
+  const {run, out, wss, ended} = worker();
+  const host = new Host({schemes: {echo, tcp, tls, wss, run, out, ended}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
     out: (fd, bytes) => fd === 1 && said.push(bytes), ...more});
   setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
   return host;
 }
 const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped late\ntcp by address\nhttps tls:far.example:443\n` +
   'refused Connection refused true\nsilent timeout\n' +
+  'tailnet.control: no attempt reached the server (https: tailnet.control: the WebSocket: wss://silent.example/ts2021: timed out)\n' +
   'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
   'proxy GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["agent","worker","--modules","none"] print(${i})\n`).join('') +
-  `ended out run\nheld worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without\nvisits ${visit}\n`;
+  `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol out run\nheld worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without\nvisits ${visit}\n`;
 
 /** A program laid out in parts runs on the bare core, in the directory PWD names. */
 async function parts() {
@@ -472,7 +474,7 @@ sandbox: restrict: a web page holds a child to a policy, not the running program
 function hides() {
   const said = [], host = new Host({schemes: {wss: (_, stream) => { stream.fail('refused'); return {}; }}, out: (_, bytes) => said.push(bytes)});
   host.openUrl('wss://relay.example/?a=b#plain,token.secret');
-  assert.equal(Buffer.concat(said).toString(), 'wss://relay.example/?a=b: refused\n');
+  assert.equal(Buffer.concat(said).toString(), 'wss://relay.example/: refused\n');
 }
 
 /** A policy reads a host as the browser does, and leaves out what it does not know. */

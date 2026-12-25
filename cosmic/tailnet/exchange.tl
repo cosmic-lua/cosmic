@@ -4,11 +4,9 @@
 --- carries another protocol, and control's `GET /key`.
 
 local Clock = require("cosmic.clock")
-local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
 local Message = require("cosmic.http.message")
-local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 
@@ -24,50 +22,6 @@ local record Exchange
     --- The bytes read past the response.
     rest: string
   end
-
-  --- Opens a WebSocket to a `wss://` or `ws://` URL, offering
-  --- `protocols`, as a stream of bytes: what each binary message holds,
-  --- in order, with no mark of where one ends. It may wait: a caller that
-  --- has waited enough cancels its task.
-  type WebSocketDial = function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
-end
-
---- What `dial` opens to `url`, which has `limit_ns` to do so. A stream
---- that comes later is closed. Outside a task of [`Poll.run`] no limit
---- holds but `dial`'s own.
-function Exchange.web_socket(dial: Exchange.WebSocketDial, url: string, protocols: {string}, limit_ns: integer): (Stream.Duplex) | (nil, Failure)
-  if not Poll.in_task() then return dial(url, protocols) end
-  local over = false
-  local made: Stream.Duplex? = nil
-  local why: Failure? = nil
-  local task = Poll.spawn(function()
-    local ran, raised = pcall(function()
-      local stream, refused = dial(url, protocols)
-      if stream ~= nil and over then
-        local _, _ = stream:close()
-        return
-      end
-      made, why = stream, refused
-    end)
-    if not ran then why = Failure.new("the WebSocket's opener raised: " .. tostring(raised)) end
-  end)
-  local given = false
-  -- Also where the task that waits here is cancelled or killed.
-  local _ <close> = Defer.new(function()
-    over = true
-    task:cancel()
-    local stream: Stream.Duplex? = made
-    if stream ~= nil and not given then local _, _ = stream:close() end
-  end)
-  local joined, late = task:join(limit_ns)
-  local stream: Stream.Duplex? = made
-  if stream ~= nil then
-    given = true
-    return stream
-  end
-  local refused: Failure? = why
-  if refused ~= nil then return nil, refused end
-  return nil, if joined then Failure.new("the WebSocket's opener gave no stream") else late end
 end
 
 --- The Host header of `host` at `port`, over TLS where `secure`.
