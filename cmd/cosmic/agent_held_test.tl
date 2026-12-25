@@ -723,7 +723,7 @@ local function test_auto_mode_judges_a_push_and_a_tool_call(tmp: string)
   assert(Fs.write(base .. "/work/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
   local git_config = base .. "/work/.git/config"
   assert(Fs.write(git_config, assert(Fs.read(git_config)) .. '[remote "origin"]\n\turl = https://github.com/acme/shop\n'))
-  local read, judges = refused_call(tmp, {}, 'local ok, why = pcall(Host.git_push, "agent/x")\nprint(ok, why)', { GH_TOKEN = "t" })
+  local read, judges = refused_call(tmp, {}, 'local ok, why = pcall(Host.git_push, "agent/x")\nprint(ok, why)', { GITHUB_TOKEN = "t" })
   assert(#judges == 1 and judges[1]:find("PERSON-WORDS", 1, true) ~= nil and judges[1]:find("agent/x", 1, true) ~= nil and
       judges[1]:find("acme/shop", 1, true) ~= nil and
       judges[1]:find("CARRIED.txt", 1, true) ~= nil and judges[1]:find("OLD.txt", 1, true) == nil, judges[1])
