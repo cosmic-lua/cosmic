@@ -105,6 +105,27 @@ function Ways.suffix(dns: string): string
   return if String.contains(rest, ".") then rest else "" end
 end
 
+--- The name and the port ("" for none) in `typed`, which has no scheme: of `me:word@grafana:3000/d`, `grafana` and `3000`. An IPv4
+--- address in IPv6's form is that of IPv4.
+function Ways.host(typed: string): (string, string)
+  local at = (typed:match("^[^/?#]*") or ""):gsub("^.*@", "")
+  local host = (at:match("^%[([^%]]*)%]") or at:match("^[^:]*") or ""):lower():gsub("%.$", "")
+  local high, low = host:match("^::ffff:(%x+):(%x+)$")
+  local a, b = math.tointeger(tonumber(high or "", 16)), math.tointeger(tonumber(low or "", 16))
+  if a ~= nil and b ~= nil then host = ("%d.%d.%d.%d"):format(a >> 8, a & 255, b >> 8, b & 255) end
+  return host, at:match(":(%d+)$") or ""
+end
+
+--- The addresses to try, in this order, for `typed`, which has no scheme. A `public` site is asked by https, or by http at a port that it
+--- names, and never by less because it was not reached. A machine's site is mostly http, and one of a Tailscale `service` is https; where nothing
+--- listens for the one, the other is tried.
+function Ways.sites(typed: string, service: boolean, public: boolean): {string}
+  local http, https = "http://" .. typed, "https://" .. typed
+  local host, port = Ways.host(typed)
+  if public then return { if port ~= "" and port ~= "443" then http else https end } end
+  return if service or String.ends_with(host, ".ts.net") then { https, http } else { http, https } end
+end
+
 --- Whether `host` is a company's, whose key goes by the browser alone.
 function Ways.company(host: string): boolean
   for _, one in ipairs(Ways.COMPANIES) do

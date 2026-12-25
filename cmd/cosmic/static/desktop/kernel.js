@@ -171,7 +171,7 @@ export class Kernel {
     const missed = [], runs = new Map(), git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
-      input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
+      input: bytes => program.give({input: bytes}), give: (message, moved) => { if (live) worker.postMessage(message, moved); else waiting.push([message, moved]); },
       // Ctrl-D: what is read ends once, for whichever program reads.
       mark: () => program.give({mark: true}),
       end: () => program.input(new Uint8Array()),
@@ -185,7 +185,7 @@ export class Kernel {
       },
     };
     // What it starts by itself, as an agent does its worker: held as it is.
-    exec ??= ({args: [, ...list], env: {TERM_PROGRAM, ...env}, terminal: [types, shows], policies}, run) => {
+    exec ??= ({args: [, ...list], env: {TERM_PROGRAM, COSMIC_WINDOW, ...env}, terminal: [types, shows], policies}, run) => {
       const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, policies, out: (bytes, fd) => run.said(fd, bytes)});
       run.begun(child);
       return child.done;
@@ -248,7 +248,7 @@ export class Kernel {
       if (over) return this.command.stop(worker);
       live = true;
       for (const changes of missed) worker.postMessage({changes});
-      for (const message of waiting) worker.postMessage(message);
+      for (const one of waiting) worker.postMessage(...one);
     }).catch(error => { say(`cosmic did not start: ${error.message}\n`); program.kill(134); });
     return program;
   }
