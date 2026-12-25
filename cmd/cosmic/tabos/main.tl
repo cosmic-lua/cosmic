@@ -144,7 +144,7 @@ local class Desk
     local node, why = self:online()
     if node == nil and not self.tunnel:wanted() then return nil, why end
     local on = words((self.keys:read("tab.control"))) ~= "" and words((self.keys:read("tab.down"))) == ""
-    return Tunnels.ways(self.tunnel, { node = node, tailnet = if node ~= nil then node:suffix() else words((self.keys:read("secret.suffix"))) end,
+    return Tunnels.ways(self.tunnel, { node = node, tailnet = if node ~= nil then Ways.suffix("x." .. node:suffix()) else words((self.keys:read("secret.suffix"))) end,
       away = if node == nil and on then why else nil end, exits = self:way_out() ~= "" })
   end
 
@@ -513,8 +513,14 @@ local class Desk
   end
 
   --- Dials a machine of the tailnet for a program: the connection's number. What it sends arrives in events.
-  --- With `tls` the node speaks TLS to the machine, and the program does not.
-  function dial(self, host: string, port: integer, tls: boolean): (Ask) | (nil, Failure)
+  --- With `tls` the node speaks TLS to the machine, and the program does not. It goes the way that [`way`] says for
+  --- `agent` and `git`, or nowhere: the browser's own way is https alone, and the page takes that.
+  function dial(self, host: string, port: integer, tls: boolean, agent: boolean, git: boolean): (Ask) | (nil, Failure)
+    local led, lost = self:way(host, agent, git)
+    if led == nil then return nil, lost end
+    if led == "browser" then
+      return nil, Failure.new(("%s:%d: a web page reaches the public by https alone"):format(host, port))
+    end
     local ways, why = self:ways()
     if ways == nil then return nil, why end
     local suffix = ways:suffix()
@@ -650,7 +656,7 @@ local class Desk
       if not (host is string) or not (port is integer) then
         return nil, Failure.new("dial takes a host and a port")
       end
-      return self:dial(host, port, ask["tls"] == true)
+      return self:dial(host, port, ask["tls"] == true, ask["agent"] == true, ask["git"] == true)
     elseif what == "send" then
       local number, body = ask["conn"], ask["body"]
       if not (number is integer) then return nil, Failure.new("send takes a connection") end
