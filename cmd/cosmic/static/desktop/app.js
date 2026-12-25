@@ -237,7 +237,7 @@ const events = new Events();
 events.heard = event => { for (const w of windows.values()) w.hears?.(event); };
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { unkept_read(path); if (!path.startsWith('.')) events.tell('file', {path}); for (const w of windows.values()) w.follows?.(path, from); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { unkept_read(path); if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of windows.values()) w.follows?.(path, from); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -351,7 +351,7 @@ async function change(work) {
   let over; changing = new Promise(done => { over = done; });
   const apps = [...windows.values()].filter(w => w.rest);
   // One whose window was closed may still write what it was to keep.
-  try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); }
+  try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest && !one.shell).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); }
 }
 /** Moves everything to a new store with another key, or with none, then erases the old one. */
 async function move(from_key, key, lock) {
@@ -1362,7 +1362,7 @@ function browse(url, from, {agent, title, html} = {}) {
   w.acts = async (what, args) => {
     if (what === 'wait') throw new Error('a page hears what happens by cosmic.on(kind, does)');
     if (!PAYS.test(what)) { allowed(); return hand().act(what, args); }
-    // One press pays for one message, however long the question about the page takes.
+    // One press pays for one message.
     const at = pressed(w) ? w.pressed : 0;
     w.pressed = 0;
     try { allowed(); return await hand().act(what, args, at > 0); } catch (error) { w.pressed ||= at; throw error; }
