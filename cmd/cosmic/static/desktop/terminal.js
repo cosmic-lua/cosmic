@@ -34,7 +34,7 @@ const words_of = node => node.classList.contains('talk') ? Talk.words(node) : no
 
 export class Terminal {
   constructor(body) {
-    Object.assign(this, {past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
+    Object.assign(this, {past: [], entered: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
@@ -202,11 +202,11 @@ export class Terminal {
     const end = () => { const whole = line.map(([, part]) => part).join(''), said = masked(whole); if (said !== whole) put(line[0][0], said); else for (const [name, part] of line) put(name, part); line = []; };
     for (const [name, part] of all.reverse()) for (const piece of part.split(/(?<=\n)/)) { line.push([name, piece]); if (piece.endsWith('\n')) end(); }
     end();
-    return {text, past: this.past.slice(-200).map(masked)};
+    return {text, past: this.past.slice(-200).map(masked), entered: this.entered.slice(-20).filter(line => masked(line) === line)};
   }
-  back({text, past}) {
+  back({text, past, entered = []}) {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
-    this.past = past.map(String); this.at = this.past.length; this.down();
+    this.past = past.map(String); this.entered = entered.map(String); this.at = this.past.length; this.down();
   }
   /** The shell is to prompt, after a line that ended with `status`, or for the rest of one in which `quote` is open. */
   rest(status, quote) {
@@ -311,6 +311,8 @@ export class Terminal {
     this.tail = ''; this.prompt.textContent = ''; this.down();
     if (this.asking) { const {done} = this.asking; this.asking = null; this.field(); return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
+    // `past` also has what a program read.
+    if (line.trim() && this.idle && !this.goes_on) this.entered.push(line);
     this.at = this.past.length;
     this.shown = true;
     if (this.idle) { this.idle = false; this.ran_line = line; }
@@ -364,6 +366,7 @@ export class Terminal {
         // What is said while it works stands in its part, above.
         if (!talk.works()) this.put(this.signed() + line + '\n', 'typed');
         if (line !== this.past.at(-1)) this.past.push(line);
+        this.entered.push(line);
         this.at = this.past.length; this.down();
         talk.takes(line, since).catch(error => talk.note(error.message));
       }
