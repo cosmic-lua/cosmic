@@ -91,7 +91,7 @@ export class Shell {
         text += lines.decode(bytes, {stream: true});
         for (let cut; (cut = text.indexOf('\n')) >= 0;) {
           const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
-          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else if (mark === 'J') this.jobs = true; else { this.terminal.idle = false; this.terminal.whole = rest.replaceAll('\r', '\n').trim(); this.line(rest); }
+          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else if (mark === 'J') this.jobs = true; else { this.terminal.runs(rest.replaceAll('\r', '\n').trim()); this.line(rest); }
         }
       }, () => {});
       return true;
@@ -113,7 +113,9 @@ export class Shell {
       this.exec(JSON.parse(rest.slice(cut + 1)), run).then(status => {
         run.over = true;
         for (const name of ['out', 'err']) this.said(run, name, {end: true});
-        to({bytes: encoder.encode(String(status))}); to({end: true});
+        // How much it read of what was typed, which one that was stopped does not say.
+        const read = run.program ? run.program.took : 0;
+        to({bytes: encoder.encode(read === undefined ? String(status) : `${status} ${read}`)}); to({end: true});
       });
       return true;
     }

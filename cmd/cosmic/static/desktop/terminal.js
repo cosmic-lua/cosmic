@@ -184,6 +184,11 @@ export class Terminal {
   }
   /** The shell waits for a line. */
   ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }
+  /** The shell runs `whole`, which stands at the prompt, also where it was typed while something else ran. */
+  runs(whole) {
+    if (this.idle) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '';
+    this.idle = false; this.whole = whole;
+  }
   /** How wide a character is, in pixels. */
   wide() { const probe = el('span', ''); probe.textContent = '0'.repeat(50); this.out.append(probe); const wide = probe.getBoundingClientRect().width / 50; probe.remove(); return wide || 8; }
   link(url) {
