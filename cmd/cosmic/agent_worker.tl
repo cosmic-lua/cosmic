@@ -126,6 +126,9 @@ end
 
 --- What a snippet returned, as a response line holds it: its JSON where that is within MAX_OUTPUT, else its text, cut.
 local function value_of(value: any): Json.Value
+  if type(value) == "function" then
+    return "a function, which was not called: a snippet's own lines run, with no `return function` around them"
+  end
   local text, _ = Json.encode_any(value)
   if text ~= nil and #text <= MAX_OUTPUT then
     local decoded, _ = Json.decode(text, { null_value = Json.null })
