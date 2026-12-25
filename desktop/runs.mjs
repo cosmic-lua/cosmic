@@ -5,16 +5,19 @@ import {readFileSync} from 'fs';
 
 const SAMPLES = Object.fromEntries(['samples', 'sequel'].flatMap(name => [...readFileSync(new URL(`../cmd/cosmic/tabos/${name}.tl`, import.meta.url), 'utf8').matchAll(/^  \["([^"]+)"\] = \[==\[\n(.*?)\]==\]/gms)]).map(([, name, text]) => [name, text]));
 
-/** What the page gives a command: kernel.js. */
-export const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', TAB_DATA: '/data', COSMIC_BUILD_CACHE: '0'};
-export const schemes = ['page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn', 'prompt'];
+/** What the page gives a command (kernel.js), and the directory of the node's store. */
+export const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', TAB_DATA: '/home/tab', COSMIC_BUILD_CACHE: '0'};
+export const schemes = ['exec', 'in', 'err', 'interrupt', 'complete', 'drawn', 'prompt'];
 /** The files of the terminal's directory. */
 export const files = {...SAMPLES, 'hello.tl': 'print("hello")\n'};
 /** How many runs the page waits for. */
 export const starts = 3;
-/** The words of each run. */
+/** What the page asks the node soon after its start, and what it asks for the agent. */
+const ASKED = [{do: 'env'}, {do: 'command', words: ['key']}, {do: 'components'}, {do: 'markdown', text: '# a\n`b`'}, {do: 'highlight', name: 'a.tl', text: 'local a = 1'},
+  {do: 'way', host: 'example.com'}, {do: 'desktop', agent: 1, line: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'}];
+/** The words of each run, and what it reads. */
 export const runs = [
-  ['desktop', '--node'], ['sh', '-i'], ['sh', '-c', 'ls -l; cat notes.tl | head -2; grep Orion stars.csv | wc'], ['--version'], ['sky.tl'],
+  ['desktop', '--node'], ['sh', '-i'], ['sh', '-c', 'ls -l; cat notes.tl | head -2; grep Orion stars.csv | wc'], {words: ['desktop', '--node'], input: ASKED.map((ask, id) => JSON.stringify({id, ...ask}) + '\n').join('')}, ['--version'], ['sky.tl'],
   ['repl', '--prompt'], ['lost.tl'], ['hello.tl'], ['help'],
   ['sql', 'SELECT hours, degrees FROM stars WHERE constellation IS NULL', 'stars.csv'], ['notes.tl', 'Look', 'up'], ['qr', 'https://use.cosmic.as'],
   ['time', 'add', 'now', '90d'], ['hash', 'stars.csv'], ['archive', 'create', 'sky.zip', 'stars.csv', 'sky.tl'],

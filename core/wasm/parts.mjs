@@ -5,7 +5,7 @@
 //
 // PROGRAM is what `cosmic build --arch wasi-wasm32` or `cosmic pack` writes. `FOLDER.core.wasm` gets the core it was
 // written on, and FOLDER `index.json` and the parts, `0.wasm` and on, which are named so because web hosts compress a
-// file of that type. RUNS is a module that exports `runs`, the words of each run of the program: the pages they read lead,
+// file of that type. RUNS is a module that exports `runs`, the words of each run of the program, or `{words, input}`: the pages they read lead,
 // in the order they are read, and those of the first run, or of the first `starts`, are what the page waits for. It may
 // export `files` too, the texts in the directory the program runs in (its `env`'s PWD, or /work), `env`, and `schemes`, the
 // names of those the page has, each a stream here that says nothing. Without RUNS the program runs once with no words,
@@ -74,7 +74,7 @@ const {core, database} = apart();
 if (database.length % PAGE !== 0 || database.readUInt16BE(16) !== PAGE) throw new Error('its pages are not of 4096 bytes');
 
 /** The pages one run reads, in order, into `first`. A program that waits is ended after some seconds. */
-async function run(module, words, first) {
+async function run(module, words, input, first) {
   const read = {size: database.length, flush() {}, read(into, at) {
     const part = database.subarray(at, at + into.length);
     for (let page = Math.floor(at / PAGE); page * PAGE < at + part.length; page++) first.add(page);
@@ -89,6 +89,7 @@ async function run(module, words, first) {
   host.parents(home + '/');
   host.nodes.get('/program.db').bytes = read;
   host.stdin.opened();
+  if (input) host.stdin.push(Buffer.from(input));
   if (words.length > 0) host.stdin.end();
   let late;
   await Promise.race([host.run(module), new Promise(done => { late = setTimeout(done, RUN_MOST_MS); })]);
@@ -96,9 +97,9 @@ async function run(module, words, first) {
 }
 const first = new Set(), module = await WebAssembly.compile(core);
 let start = 0;
-for (const [at, words] of runs.entries()) {
-  const before = first.size;
-  await run(module, words, first);
+for (const [at, one] of runs.entries()) {
+  const {words, input} = Array.isArray(one) ? {words: one} : one, before = first.size;
+  await run(module, words, input, first);
   console.log(`${words.join(' ')}: ${first.size - before} pages more`);
   if (at < starts) start = Math.ceil(first.size / PER);
 }
