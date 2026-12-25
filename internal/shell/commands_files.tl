@@ -842,9 +842,6 @@ local function under(command: Command, name: string, each: function(string, sys.
 end
 
 local function chmod(command: Command): integer
-  if Machine.in_wasm() then
-    command:stop("files have no modes on this system; a script runs without one")
-  end
   local args: mut {string} = {}
   local tree, says = false, false
   for i, word in ipairs(command.args) do
@@ -1092,8 +1089,6 @@ local function install(command: Command): integer
   local mode = mode_of(text, 0, options:has("d"))
   if mode == nil then command:stop("`" .. text .. "` is no mode") end
   local function finish(name: string)
-    -- Where files have no modes, `install` still puts them in their place.
-    if Machine.in_wasm() then return end
     local ok, why = Fs.chmod(command:path(name), mode)
     command:did(name, ok, why)
     local user, group = options.values["o"], options.values["g"]
