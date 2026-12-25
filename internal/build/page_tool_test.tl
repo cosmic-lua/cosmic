@@ -23,6 +23,5 @@ local function test_a_copy_of_the_program_becomes_the_tool_of_a_tree(tmp: string
 end
 
 local function test_outside_a_page_nothing_is_entered(tmp: string)
-  assert(not page_tool.in_page)
   assert(page_tool.enter(tmp, { "test" }) == nil)
 end

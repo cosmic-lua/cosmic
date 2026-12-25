@@ -27,8 +27,7 @@ end
 
 --- In a page, hands `argv` to the tool of cosmic's own tree where `root` is one ([`page_tool.enter`]).
 local function in_page(argv: {string}, root: string): integer?
-  local names, _ = require("cosmic.sys").uname()
-  if names == nil or names.sysname ~= "wasi" then return nil end
+  if not require("internal.cosmic.wasm").here then return nil end
   return require("internal.build.page_tool").enter(root, argv)
 end
 
