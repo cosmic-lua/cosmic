@@ -392,6 +392,16 @@ cafe x
 hllo
 ab
 h__
+$ echo hi | tee nope/x f2; cat f2; echo 'hello wide world' | fold -sw 8; seq 9 | shuf -n3 | wc -l; seq 9999 | base32 | base32 -d | md5sum; printf abc | base64 -w0; echo
+tee: nope/x: No such file or directory
+hi
+hi
+hello 
+wide 
+world
+3
+05fda6bec6aabc94d0fc54380ace8412  -
+YWJj
 $ printf '%d\n' 99999999999999999999; printf '%d %s\n' 5 x 6; timeout 0.1 tail -f a; echo $?
 9223372036854775807
 printf: `99999999999999999999` is out of range

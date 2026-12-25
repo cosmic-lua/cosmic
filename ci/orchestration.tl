@@ -1932,36 +1932,6 @@ local function format_check(p: PlatformContext): integer
   return checked(p.operation, "format check", format_command(p.root))
 end
 
---- The release vendor libraries of every target, built and packed into
---- `<work>/vendor-libs` (internal/build/vendor_libs.tl's `pack`): a bundle per
---- target and the vendor-libs.pin naming them, which prerelease.yml
---- publishes as the release of their key. A full run's x86_64 Linux leg
---- runs it after `assemble`, which compiled them for every core, so
---- zig's cache already holds each. Beside them goes vendor-libs.source,
---- `commit <sha>` of the commit packed (GITHUB_SHA), which publishing holds
---- to the commit it publishes for (ci/prerelease.tl's vendor_assets), so
---- an artifact of another commit is never published under its key.
-local function phase_vendor_libs(p: PlatformContext): integer
-  local c = p.operation
-  local root = p.root
-  local commit = named("GITHUB_SHA")
-  if commit == nil or not commit:match("^" .. ("%x"):rep(40) .. "$") then
-    local _, _ = Descriptor.put(Descriptor.stderr, "vendor library bundles: GITHUB_SHA names no commit to record\n")
-    return 1
-  end
-  local built = p.work .. "/vendor-build"
-  local s = checked(c, "vendor library build",
-    { root .. "/bin/zig", "build", "vendor-libs", "--prefix", built })
-  if s ~= 0 then return s end
-  local out = p.work .. "/vendor-libs"
-  s = checked(c, "vendor library bundles",
-    { root .. "/bin/cosmic", "--standalone", root .. "/internal/build/vendor_libs.tl", "pack", root,
-      built .. "/vendor-libs-manifest.tsv", built .. "/vendor-libs", out })
-  if s ~= 0 then return s end
-  write(out .. "/vendor-libs.source", "commit " .. commit .. "\n")
-  return 0
-end
-
 --- The fixture runtime (`<work>/runtime`) from the product and the checked core: the hook cores' build, the sanitized
 --- core beside them, and [`RuntimeSetup.build`]. Needs `zig build sanitized` to have run, and the product to stand.
 local function build_runtime(p: PlatformContext): integer
@@ -2451,8 +2421,6 @@ local function platform_impl(phase: string, option: string, p: PlatformContext):
     return phase_attest(p)
   elseif phase == "host" then
     return phase_host(p)
-  elseif phase == "vendor-libs" then
-    return phase_vendor_libs(p)
   end
   error("unknown platform phase: " .. phase)
 end

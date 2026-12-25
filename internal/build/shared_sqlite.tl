@@ -78,6 +78,9 @@ function shared_sqlite.transact(db: Sqlite.Handle, steps: function(): (boolean, 
   return false, if said ~= "" then said else shared_sqlite.unsettled(doing, why) end
 end
 
+local system, _ = sys.uname()
+local in_page <const> = system ~= nil and system.sysname == "wasi"
+
 --- Puts `db` in write-ahead mode, so a run's reads never wait on
 --- another's write. The switch is one statement that reads the file's
 --- header, then writes it. When another connection holds the write lock
@@ -87,7 +90,8 @@ end
 --- busy timeout on each try. So the switch runs with no busy timeout,
 --- and [`shared_sqlite.while_locked`] tries it again; once the other's
 --- switch is written, this one reads the header and has nothing to
---- write. Any mode but "wal" returned is a failure.
+--- write. Any mode but "wal" returned is a failure, except in a page,
+--- whose SQLite has no such mode.
 local function to_wal(db: Sqlite.Handle, wait_ns: integer): boolean, string
   return shared_sqlite.while_locked(function(): (true) | (nil, Failure)
     local rows, why = db:rows("PRAGMA journal_mode = WAL")
@@ -97,7 +101,9 @@ local function to_wal(db: Sqlite.Handle, wait_ns: integer): boolean, string
         why.extended_code, why.kind)
     end
     local mode = if rows[1] ~= nil then rows[1]:text(1) else "" end
-    if mode ~= "wal" then return nil, Failure.new("journal mode is " .. mode .. ", not wal") end
+    if mode ~= "wal" and not in_page then
+      return nil, Failure.new("journal mode is " .. mode .. ", not wal")
+    end
     return true
   end, wait_ns)
 end
