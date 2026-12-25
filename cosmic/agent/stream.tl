@@ -7,6 +7,9 @@
 --- input, and the message's `bad_calls` says why, by the call's id, so
 --- the agent tells the model rather than fail the turn.
 ---
+--- The parts that any provider's stream needs are here too, for the readers of [`cosmic.agent.openai`] and
+--- [`cosmic.agent.openrouter`]: its events ([`Stream.events`]), a call's input, a count of tokens and an error's words.
+---
 ---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)
 
 local Failure = require("cosmic.failure")
@@ -64,12 +67,21 @@ function Stream.events(read: Stream.Read, act: function(event: {string: Json.Val
   return whole
 end
 
---- What an error object says, as the provider wrote it: its code or its type, and its message.
+--- What the error `e` of a stream or a reply says, as the provider wrote it: its code, or else its type, and its
+--- message; all of it where it has no message.
 function Stream.said(e?: Json.Value): string
+  if e == nil or e == Json.null then return "an error" end
+  if e is string then return e end
   local err = Json.object_of(e) or {}
   local message, code, kind = err["message"], err["code"], err["type"]
-  local named = if code is string or code is number then tostring(code) elseif kind is string then kind else nil end
-  return (if named ~= nil then named .. ": " else "" end) .. (if message is string then message else "an error" end)
+  if not (message is string) then
+    local whole, _ = Json.encode(e)
+    return whole or "an error"
+  end
+  -- An event that is the error itself has the type "error", which says nothing.
+  local named = if code is string or code is number then tostring(code) .. ": "
+    elseif kind is string and kind ~= "error" then kind .. ": " else "" end
+  return named .. message
 end
 
 --- The input of a tool's call that a stream gave as the text `json`, blank for none. Nil and why where that is
@@ -100,7 +112,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
   local last = -1
   local started, stopped = false, false
 
-  local read_on, why = Stream.events(read, function(event: {string: Json.Value}): (boolean) | (nil, Failure)
+  local whole, why = Stream.events(read, function(event: {string: Json.Value}): (boolean) | (nil, Failure)
     local kind = event["type"]
     local at = event["index"]
     local index = Json.integer_of(at) or -1
@@ -170,7 +182,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
     end
     return stopped
   end)
-  if read_on == nil then return nil, why end
+  if whole == nil then return nil, why end
   if not started then return nil, Failure.new("the stream ended before its message began") end
   if not stopped then return nil, Failure.new("the stream ended before its message did") end
   local content: mut {Json.Value} = {}

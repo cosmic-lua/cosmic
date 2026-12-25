@@ -38,6 +38,16 @@ local function test_a_streamed_reply_is_put_back_together()
   local failed, why = Streamed.message(reading(wire:sub(1, 200) .. "\n\ndata: {\"type\":\"error\",\"error\":" ..
       "{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"))
   assert(failed == nil and tostring(why) == "the stream failed: overloaded_error: Overloaded", why)
+  -- An error with no message is told whole.
+  for given, says in pairs({ ['{"detail":"why","type":"api_error"}'] = '{"detail":"why","type":"api_error"}',
+      ['"upstream reset"'] = "upstream reset", ["null"] = "an error" }) do
+    local none, none_why = Streamed.message(reading('data: {"type":"error","error":' .. given .. "}\n\n"))
+    assert(none == nil and tostring(none_why) == "the stream failed: " .. says, none_why)
+  end
+  -- A `[DONE]` ends no message of this API that its own last event did not.
+  local undone, undone_why = Streamed.message(reading(wire:sub(1, assert(wire:find("event: ping", 1, true)) - 1) ..
+      "data: [DONE]\n\n"))
+  assert(undone == nil and tostring(undone_why):find("ended before its message did", 1, true) ~= nil, undone_why)
   -- CRLF split across reads; a last event with no blank line after; a call with no input.
   local crlf = wire:gsub("\n\n", "\r\n\r\n")
   local cr = assert(crlf:find("\r\n\r\n", 100, true))
