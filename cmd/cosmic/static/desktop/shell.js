@@ -129,9 +129,9 @@ export class Shell {
       case 'cosmic': return this.verbs.run(words, io);
       case 'open': {
         if (!words[0]) throw new Error('open URL|FILE, or open agent|chat|files|guide|log|machines|terminal');
-        if (words[0] === 'chat' && /^\d+$/.test(words[1] ?? '')) return void tab.window('chat ' + words[1]);
-        if (words[0] === 'guide' && words[1] === 'home') return void tab.window('home');
-        if (WINDOWS.has(words[0])) return void tab.window(words[0] === 'terminal' ? 'another' : words[0]);
+        if (words[0] === 'chat' && /^\d+$/.test(words[1] ?? '')) return void await tab.window('chat ' + words[1]);
+        // An agent opens a window by its name, as `desk open` does.
+        if (WINDOWS.has(words[0])) return void await tab.window(this.agent ? words[0] : words[0] === 'terminal' ? 'another' : words[0] === 'guide' && words[1] === 'home' ? 'home' : words[0]);
         const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
         if (!file && !this.agent) await this.kernel.wary(this.program, `open ${words[0].slice(0, 500)}`);
         return void await tab.open(file ? path : words[0]);
