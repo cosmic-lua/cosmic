@@ -18,7 +18,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary: the page asks before it opens
   a site or reaches a host, and the models are the only hosts it has unasked. A yes is for all agents and pages: the secret `hosts` keeps
-  it, `cosmic hosts` shows and forgets them, and another network has none of them. In the tab it is free: files, repositories,
+  it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
+  only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
   for themselves, and the chat has an Undo. What the person runs
   in a terminal acts for the person, also where an agent wrote it, as in any other system.

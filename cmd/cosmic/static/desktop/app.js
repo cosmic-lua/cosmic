@@ -911,7 +911,7 @@ async function view(path, agent) {
   return w;
 }
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
-async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'null'); else open_out(to); }
+async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'agent'); else open_out(to); }
 /** Opens `path` in an editor. `typing`: the person asked for it, and types in it next. */
 async function edit(path, draft, typing = false) {
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
@@ -1616,7 +1616,7 @@ function browse(url, from, {agent, title, html} = {}) {
     try { await tab.write(leaf + end, now.bytes); keep.textContent = 'Kept'; } catch (error) { w.title(error.message); }
   };
   const halt = () => { for (const program of running) program.kill(); };
-  w.gone = () => { frame?.over(); halt(); helper?.end(); };
+  w.gone = () => { turn++; frame?.over(); halt(); helper?.end(); };
   w.body.append(tools);
   if (is_drawn) w.draws(title, html); else go(url, {from});
   return w;
