@@ -268,7 +268,6 @@ local class Desk
         return self.keys:write(name, value)
       end,
       status = function(): (Ask) | (nil, Failure) return self:status() end,
-      ping = function(host: string): (number) | (nil, Failure) return self:ping(host) end,
       serve = function(on: boolean): (true) | (nil, Failure) return self:serve_for(on) end,
       tunneled = function(): boolean return self.tunnel:carries_all() end,
       sign_in = function(): (string) | (nil, Failure) return self:sign_in() end,
@@ -567,15 +566,6 @@ local class Desk
     return true
   end
 
-  --- Times a machine's answer through the tunnel, in milliseconds.
-  function ping(self, host: string): (number) | (nil, Failure)
-    local node, why = self:online()
-    if node == nil then return nil, why end
-    local pong, why2 = node:ping(host, "TSMP", Clock.seconds(5))
-    if pong == nil then return nil, why2 end
-    return pong.latency_ns / 1e6
-  end
-
   --- Dials a machine of the tailnet for a program: the connection's number. What it sends arrives in events.
   --- With `tls` the node speaks TLS to the machine, and the program does not. It goes the way that [`way`] says for
   --- `agent` and `git`, or nowhere: the browser's own way is https alone, and the page takes that.
@@ -841,6 +831,13 @@ local class Desk
       return self:leave()
     elseif what == "status" then
       return self:status()
+    elseif what == "localapi" then
+      local LocalApi = require("cmd.cosmic.tabos.local_api")
+      local request = ask["request"]
+      if not (request is string) then return nil, Failure.new("localapi takes a request") end
+      local node, why = self:online()
+      return { reply = LocalApi.answer(request, if node ~= nil then LocalApi.of(node) else nil end,
+        if why ~= nil then why.message else "" end, ask["agent"] == true) }
     elseif what == "fetch" then
       local ways, why = self:ways()
       if ways == nil then return nil, why end

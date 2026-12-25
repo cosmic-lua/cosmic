@@ -8,6 +8,7 @@ import {Agent, Asker, named, plainly} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
+import {said} from './sight.js';
 import {Terminal, bare} from './terminal.js';
 import {COSMIC, Unloaded, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
@@ -776,7 +777,7 @@ function show(key, title, wide, tall, right = false) {
   if (!w) {
     const node = $('window').content.firstElementChild.cloneNode(true), head = node.firstElementChild;
     w = {key, id: ++window_count, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => head.firstElementChild.textContent,
-      says: async () => ({text: w.body.innerText}), shut: () => head.lastElementChild.click(), title: text => { head.firstElementChild.textContent = text; }};
+      says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { head.firstElementChild.textContent = text; }};
     const desk = $('desk').getBoundingClientRect(), beside = windows.get('guide')?.node.offsetLeft ?? 0, step = placed++ % 7;
     // A new window leaves the guide to be read, where there is room beside it.
     const room = {width: beside > wide + 30 ? beside : desk.width, height: desk.height};
