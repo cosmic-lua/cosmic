@@ -710,6 +710,13 @@ const desk = {
   agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
+  /** The source of the app `name`: the person's, or the desktop's own. */
+  async app(name) {
+    for (const kind of Object.hasOwn(OWN, name) ? ['tl'] : ['html', 'tl']) { const file = app_file(name, kind), bytes = file && await kernel.bytes(file); if (bytes) return {file, text: decoder.decode(bytes), built_in: false}; }
+    if (!Object.hasOwn(OWN, name)) throw new Error(`there is no app ${name}: of the desktop's own there is ${Object.keys(OWN).join(', ')}`);
+    const file = app_file(name, 'tl');
+    return {file, text: await own_text(file), built_in: true};
+  },
   holds, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,

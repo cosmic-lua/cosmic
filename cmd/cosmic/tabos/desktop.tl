@@ -90,6 +90,19 @@ local record Open
   height?: integer
 end
 
+local record Named
+  --- the app's name, as `open` takes it: "files", or NAME of apps/NAME.tl or apps/NAME.html
+  name: string
+end
+
+local record Source
+  --- the file that it has, or is to have, on the desktop
+  file: string
+  text: string
+  --- whether it is the desktop's own, and there is no such file yet: write one, and it takes the place of this
+  built_in: boolean
+end
+
 local record Draw
   title: string
   --- true keeps it for good, as the file apps/TITLE.html, which opens again with the desktop
@@ -367,6 +380,8 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
         "The machines of the person's tailnet."),
       asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
         "Opens a window, or brings the one there is to the front. For a site the person is asked first."),
+      asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
+        "The source of an app, also of a window that is one of the desktop's own. Write it changed to its file, and the window shows that."),
       asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
         "Shows a page that you write in a window of yours: a chart, a table, a small tool. Mend what `problems` names."),
       asks(ask, "ask", Shape.record_of("Question"), Shape.record_of("Asked"),
