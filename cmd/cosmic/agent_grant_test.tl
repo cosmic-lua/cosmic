@@ -7,7 +7,7 @@ local Fs = require("cosmic.fs")
 --- in or around the working directory is asked of nobody.
 local function test_who_decides_on_a_path(tmp: string)
   local home = assert(Fs.absolute(tmp)) .. "/home"
-  for _, dir in ipairs({ "work/sub", "data", "a.b/.c/d", "Library/x", "src/one/.git", "src/one/lib", "src/two", "bare.git/hooks", "bin/x", "tools", "go", "later", "apps", "bad\xFF" }) do
+  for _, dir in ipairs({ "work/sub", "data", "a.b/.c/d", "Library/x", "src/one/.git", "src/one/lib", "src/two", "bare.git/hooks", "bin/x", "tools", "go", "later", "apps" }) do
     assert(Fs.mkdirs(home .. "/" .. dir))
   end
   assert(Fs.write(home .. "/data/a.txt", "a"))
@@ -35,5 +35,8 @@ local function test_who_decides_on_a_path(tmp: string)
   assert(Fs.mkdirs(outside))
   assert(assert(AgentGrant.wanted(outside, "r", work, home)).left ~= nil)
   assert(assert(AgentGrant.wanted(home .. "/data", "r", work, nil)).left ~= nil)
+  -- Only some filesystems hold a name that is not UTF-8; APFS (macOS) refuses it. It is not opened, whether it is there or not.
+  local made, why = Fs.mkdirs(home .. "/bad\xFF")
+  assert(made or tostring(why):find("Illegal byte sequence", 1, true) ~= nil, tostring(why))
   assert(AgentGrant.wanted(home .. "/bad\xFF", "r", work, home) == nil)
 end
