@@ -24,6 +24,8 @@ local record Components
     html: string
     --- What is wrong with it: a component that is not there, or too many.
     problems: {string}
+    --- The files that it is made of beside its own: "tag.html", "tag.css".
+    used: {string}
   end
 
   --- Those that are there without a file; a file of the same name goes first.
@@ -32,6 +34,9 @@ end
 
 --- The deepest that components hold others, and the most bytes that they make of a page.
 local DEPTH <const>, MOST <const> = 6, 8 * 1024 * 1024
+
+--- The most components of a page, those within others too: each is made whole anew.
+local TAGS_MOST <const> = 5000
 
 --- The elements whose text holds no tags.
 local RAW <const>: {string: boolean} = { script = true, style = true, textarea = true, title = true }
@@ -86,7 +91,7 @@ local function names_of(files: {string}): {string}
     names[#names + 1] = name
   end
   for _, path in ipairs(files) do
-    local name = path:match("^([%w%-]+)%.html$")
+    local name = path:match("^([%l%d%-]+)%.html$")
     if name ~= nil and not (seen[name] == true) then
       seen[name] = true
       names[#names + 1] = name
@@ -137,7 +142,10 @@ function Components.whole(html: string, files: {string}, file: function(name: st
   local told: mut {string: boolean} = {}
   local styles: mut {string} = {}
   local read: mut {string: Components.Component} = {}
-  local made = 0
+  local made, count = 0, 0
+  -- Those whose own markup is being made whole.
+  local around: mut {string: boolean} = {}
+  local used: mut {string} = {}
   local function problem(text: string)
     if told[text] == true then return end
     told[text] = true
@@ -149,6 +157,9 @@ function Components.whole(html: string, files: {string}, file: function(name: st
     local one = found(name, file)
     if one == nil then return nil end
     read[name] = one
+    for _, path in ipairs({ name .. ".html", name .. ".css" }) do
+      if file(path) ~= nil then used[#used + 1] = path end
+    end
     if one.css ~= "" then styles[#styles + 1] = one.css end
     return one
   end
@@ -188,8 +199,10 @@ function Components.whole(html: string, files: {string}, file: function(name: st
         if one == nil then
           problem("there is no component c-" .. name .. ": there are c-" .. table.concat(names_of(files), ", c-"))
           out[#out + 1] = body
-        elseif depth >= DEPTH or made > MOST then
-          problem("c-" .. name .. " is left out: components hold others " .. tostring(DEPTH) .. " deep, and make 8 MB of a page at most")
+        elseif around[name] == true then
+          problem("c-" .. name .. " is left out where it holds itself")
+        elseif depth >= DEPTH or made > MOST or count >= TAGS_MOST then
+          problem("c-" .. name .. " is left out: components hold others " .. tostring(DEPTH) .. " deep, and a page at most " .. tostring(TAGS_MOST) .. " and 8 MB")
         else
           -- The inner slots first, as a value for a tag that lacks one may be another slot.
           local markup = one.markup
@@ -199,7 +212,10 @@ function Components.whole(html: string, files: {string}, file: function(name: st
               return given[slot:lower()] or without
             end)
           end
+          count = count + 1
+          around[name] = true
           local inner = walk(markup, 1, "", depth + 1)
+          around[name] = false
           local whole = inner:gsub("{{body}}", function(): string
             made = made + #body
             return if made > MOST then "" else body end
@@ -215,13 +231,13 @@ function Components.whole(html: string, files: {string}, file: function(name: st
     return table.concat(out), #text + 1
   end
   local whole = walk(html, 1, "", 0)
-  if #styles == 0 then return { html = whole, problems = problems } end
+  if #styles == 0 then return { html = whole, problems = problems, used = used } end
   local style = "<style>" .. table.concat(styles, "\n") .. "</style>"
   -- Before the page's own styles, so that those win; and after a doctype, which has to be first.
   local head = whole:match("^%s*<![Dd][Oo][Cc][^>]*>()") or 1
   local _, inside = whole:find("<[Hh][Ee][Aa][Dd][^>]*>", head)
   local at = if inside ~= nil then inside + 1 else head end
-  return { html = whole:sub(1, at - 1) .. style .. whole:sub(at), problems = problems }
+  return { html = whole:sub(1, at - 1) .. style .. whole:sub(at), problems = problems, used = used }
 end
 
 return Components

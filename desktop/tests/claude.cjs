@@ -59,7 +59,7 @@ async function answers(r){
  const files=()=>p.evaluate(async()=>Object.fromEntries(await Promise.all((await tab.cosmic('files')).files.map(async f=>[f.path,f.size>20000?`(${f.size} bytes)`:new TextDecoder().decode(await tab.kernel.bytes(f.path))]))));
  const wins=()=>p.evaluate(()=>tab.desk.windows().map(w=>({title:w.name??w.heading?.(),key:w.key,app:!!w.app,problems:w.problems??[],box:[w.node.offsetLeft,w.node.offsetTop,w.node.offsetWidth,w.node.offsetHeight]})));
  const asked=[],question=()=>p.evaluate(()=>document.getElementById('ask')?.hidden??true?null:document.querySelector('#ask .text').textContent);
- const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say button[type=button]')].some(b=>!b.hidden));
+ const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say .stop')].some(b=>!b.hidden));
  /** Says `text` in the first chat, answers each question with No, and waits until every agent rests. */
  const say=async(text,most=420000)=>{
   const a=Date.now(),n=asks;asked.length=0;await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat')||tab.open('chat'));await wait(1200);

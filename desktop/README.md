@@ -32,8 +32,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   stand above the message field with where they are from, and go with the next message.
 - [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
   key that the tab holds, and the words come into the message field, to be read before they are sent.
-- "Sign in with OpenRouter" in a chat with no key goes to that site and back to the same address; the key goes to the store
-  as a typed one does.
+- "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
+  made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
   cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
   to one another before the person must do something for them, as each costs money. So a page writes to an agent only where

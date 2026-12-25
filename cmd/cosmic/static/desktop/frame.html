@@ -140,7 +140,8 @@
       });
       for (const gone of copy.querySelectorAll('script, noscript, template')) gone.remove();
       const {scrollX, scrollY} = window, body = copy.querySelector('body'), of = node => getComputedStyle(node).backgroundColor, none = 'rgba(0, 0, 0, 0)';
-      copy.style.cssText += `; display: block; width: ${width}px; min-height: ${height}px; translate: ${-scrollX}px ${-scrollY}px;`;
+      // Not `translate`, which would take what is fixed with it.
+      copy.style.cssText += `; display: block; position: relative; left: ${-scrollX}px; top: ${-scrollY}px; width: ${width}px; min-height: ${height}px;`;
       if (body) body.style.minHeight = getComputedStyle(document.body).minHeight;
       // No text of the page's may end the image's markup: the serializer writes it as XML, where a control character has no place.
       const markup = new XMLSerializer().serializeToString(copy).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '');

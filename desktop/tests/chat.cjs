@@ -5,7 +5,7 @@ const D='local d = require("mcp.desktop")\n';
   const t=await start(process.env.PROF||require('./lib.cjs').dir+'/chat'),{p,ctx,play,snippets,said}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const talk=()=>p.evaluate(()=>document.querySelector('.talk').innerText.trim()),all=sel=>p.locator('.talk '+sel).allInnerTexts();
-  const busy=()=>p.evaluate(()=>!document.querySelector('.say button[type=button]').hidden),rest=async()=>{await p.waitForTimeout(150);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy: '+await talk());await p.waitForTimeout(100);}await p.waitForTimeout(300);};
+  const busy=()=>p.evaluate(()=>!document.querySelector('.say .stop').hidden),rest=async()=>{await p.waitForTimeout(150);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy: '+await talk());await p.waitForTimeout(100);}await p.waitForTimeout(300);};
   const say=async(text,code)=>{if(code)snippets.push(D+code);await p.fill('.say textarea',text);await p.keyboard.press('Enter');await p.waitForTimeout(100);};
   const asked=async()=>{await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:20000});return p.evaluate(()=>({text:document.querySelector('#ask .text').textContent,within:!!document.querySelector('.talk #ask')}));};
   const last=()=>said.at(-1),kinds=()=>p.evaluate(()=>[...document.querySelectorAll('.window')].map(w=>w.querySelector('h2').textContent));
@@ -95,7 +95,7 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   await p.click('#ask .no');await rest();ok('no',/did not let you/.test(last()),last());
   await p.evaluate(()=>{const {style}=document.querySelector('.talk').closest('.window');Object.assign(style,{left:'900px',top:'20px',width:'400px',height:'600px'});});
 
-  play.wait=6000;await say('slow','print("never")');await p.waitForTimeout(600);await p.click('.say button[type=button]');
+  play.wait=6000;await say('slow','print("never")');await p.waitForTimeout(600);await p.click('.say .stop');
   const a=Date.now();await rest();ok('Stop ends it soon',Date.now()-a<3500,Date.now()-a);
   play.wait=0;snippets.length=0;await say('after','print("after stop")');await rest();
   ok('and the talk goes on',(await all('.mine')).filter(x=>x==='after').length===1&&(await all('.theirs')).at(-1)==='done'&&!(await all('.bad')).length,await talk());
@@ -103,9 +103,9 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   ok('what is written while it works is taken',(await all('.mine')).filter(x=>x==='and this too').length===1&&!await p.locator('.unsaid').count(),await talk());
 
   // What a stop leaves, and what it takes along.
-  const mine=(await all('.mine')).length;play.wait=6000;await say('kill me','print("x")');await p.waitForTimeout(500);await p.click('.say button[type=button]');await rest();play.wait=0;snippets.length=0;
+  const mine=(await all('.mine')).length;play.wait=6000;await say('kill me','print("x")');await p.waitForTimeout(500);await p.click('.say .stop');await rest();play.wait=0;snippets.length=0;
   await say('once');await rest();ok('nothing is shown twice after a stop',(await all('.mine')).length===mine+2,await talk());
-  play.wait=900;const asks=said.length;await say('first','print("x")');await p.waitForTimeout(300);await say('second');await p.waitForTimeout(50);await p.click('.say button[type=button]');await rest();play.wait=0;await p.waitForTimeout(2500);
+  play.wait=900;const asks=said.length;await say('first','print("x")');await p.waitForTimeout(300);await say('second');await p.waitForTimeout(50);await p.click('.say .stop');await rest();play.wait=0;await p.waitForTimeout(2500);
   ok('a stop takes what waits along',!await busy()&&said.length<=asks+1&&!(await all('.theirs')).slice(-1).includes('second'),[asks,said.length,await talk()]);snippets.length=0;
   // A question that moves takes no answer for a while.
   await p.evaluate(()=>{const log=document.querySelector('.talk');log.closest('.window').style.height='420px';log.scrollTop=log.scrollHeight;});

@@ -19,6 +19,9 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  got=await run(D+'local w = d.draw({title="Typed", html=[[<body style="margin:0"><input id=i style="width:300px"><div id=s style="height:100px;overflow:auto"><div style="height:200px;background:rgb(250,0,0)"></div><div style="height:400px;background:rgb(0,0,250)"></div></div><p style="color:var(--ink)">&amp; é \u{1F600}</p>]]})\nd.script({window=w.window, js="i.value = \'typed\'; s.scrollTop = 250"})\nHost.show(d.picture({window=w.window}))');
  one=await seen(play.shown.at(-1),[[.5,.14]]);save('typed',play.shown.at(-1));
  ok('as it is scrolled',near(one.at[0],[0,0,250]),one);
+ got=await run(D+'local w = d.draw({title="Fixed", html=[[<body style="margin:0;background:rgb(0,0,250)"><div style="position:fixed;top:0;left:0;right:0;height:30px;background:rgb(250,0,0)"></div><div style="height:3000px"></div><div style="position:absolute;top:520px;left:0;width:50%;height:60px;background:rgb(250,250,0)"></div><div style="position:fixed;bottom:0;left:0;right:0;height:30px;background:rgb(0,200,0)"></div>]]})\nHost.show(d.picture({window=w.window}))\nd.script({window=w.window, js="scrollTo(0, 500)"})\nHost.show(d.picture({window=w.window}))');
+ for(const url of play.shown.slice(-2)){one=await seen(url,[[.4,.01],[.4,.99],[.4,.5]]);save('fixed',url);ok('what is fixed stays where it is seen',near(one.at[0],[250,0,0])&&near(one.at[1],[0,200,0])&&near(one.at[2],[0,0,250]),one);}
+ one=await seen(play.shown.at(-1),[[.25,50/one.size[1]]]);ok('and the rest is scrolled',near(one.at[0],[250,250,0]),one);
  got=await run(D+'print(pcall(d.picture, {window=1}))\nHost.show("no")');
  ok('no picture of a terminal, and none of words',/false.*no drawing of yours/.test(got.said)&&/not an image/.test(got.said),got.said);
 
@@ -27,7 +30,11 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  const look=()=>{const e=document.querySelector('em.t');return e&&[document.querySelector('.c-card h3').textContent,document.querySelector('.c-stat b').textContent,e.textContent,getComputedStyle(e).color].join('|');};
  ok('the others are made whole',await within(look)==='Orders|17|new|rgb(1, 2, 3)',await within(look));
  ok('the file keeps the tags',await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('parts.html')).includes('<c-stat value=17')));
- // The next session is told of them, without a file of theirs being read.
+ // One of a file that no agent drew is asked about, as such a page is.
+ await p.evaluate(()=>tab.kernel.write('components/theirs.html',new TextEncoder().encode('<script>cosmic.run("echo ran").then(()=>document.title="ran",e=>document.title="no")</script>')));
+ got=await run(D+'d.draw({title="Theirs", html="<c-theirs/>"})\nHost.sleep(1)'.replace('Host.sleep(1)','require("cosmic.clock").sleep(1000000000)'));
+ ok('a component that no agent drew is asked about',got.asked.some(q=>/run commands here/.test(q)),got.asked);
+ // The next session is told of them, by the comments that they begin with.
  await run('print(1)');
  ok('a new session knows of them',/Components of theirs: \\?"c-bar: .*c-tag: a tag: text/.test(t.system()),t.system().slice(-900));
  await t.ctx.close();

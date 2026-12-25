@@ -31,7 +31,12 @@ export class Ear {
     }
     const parts = [], from = Date.now(), over = () => { for (const track of stream.getTracks()) track.stop(); clearTimeout(this.late); };
     if (this.gone) return over();
-    const recorder = this.recorder = new MediaRecorder(stream, {mimeType: this.type, audioBitsPerSecond: 32_000});
+    let recorder;
+    try { recorder = new MediaRecorder(stream, {mimeType: this.type, audioBitsPerSecond: 32_000}); recorder.start(); } catch (error) {
+      over(); this.shows('rests');
+      return this.told(`This browser does not record: ${error.message}`);
+    }
+    this.recorder = recorder;
     recorder.ondataavailable = ({data}) => parts.push(data);
     recorder.onstop = async () => {
       over(); this.recorder = null;
@@ -41,7 +46,7 @@ export class Ear {
       try { this.write(await this.hear(new Uint8Array(await new Blob(parts).arrayBuffer()), recorder.mimeType)); } catch (error) { if (!this.gone) this.told(error.message); }
       this.shows('rests');
     };
-    recorder.start(); this.late = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, MOST_MS);
+    this.late = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, MOST_MS);
     this.shows('hears');
   }
   /** Puts `words` where the person writes. */
@@ -51,5 +56,5 @@ export class Ear {
     text.setRangeText((start && !/\s$/.test(value.slice(0, start)) ? ' ' : '') + words, start, end, 'end');
     text.dispatchEvent(new Event('input')); text.focus();
   }
-  drop() { this.gone = true; if (this.recorder) this.recorder.stop(); }
+  drop() { this.gone = true; clearInterval(this.clock); if (this.recorder) this.recorder.stop(); }
 }

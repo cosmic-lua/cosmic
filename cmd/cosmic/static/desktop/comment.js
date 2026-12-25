@@ -21,7 +21,7 @@ async function selected(page) {
   if (field?.matches?.('.editor textarea') && field.selectionEnd > field.selectionStart) {
     const {selectionStart: start, selectionEnd: end, value} = field, w = page.holds(field);
     if (!w || !value.slice(start, end).trim()) return null;
-    return {words: value.slice(start, end), from: `${w.key.replace(/^edit /, '')}, ${lines(value, start, end)}`, w, at: null, field};
+    return {words: value.slice(start, end), from: `${JSON.stringify(w.key.replace(/^edit /, ''))}, ${lines(value, start, end)}`, w, at: null, field};
   }
   if (!chosen.rangeCount || chosen.isCollapsed) return null;
   const range = chosen.getRangeAt(0), of = node => (node.nodeType === 1 ? node : node.parentElement)?.closest('.theirs, .mine, .page, .text, .term');
@@ -31,7 +31,7 @@ async function selected(page) {
   const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = (from, more) => ({words, from, w, at, ...more});
   if (within.matches('.talk *')) return said(within.matches('.mine') ? 'I wrote that' : 'you wrote that');
   if (within.matches('.term')) return said(`in the terminal of window ${w.id}`, {words: page.bare(words)});
-  const path = w.key.replace(/^text /, '');
+  const path = JSON.stringify(w.key.replace(/^text /, ''));
   if (within.matches('.text')) { const before = range.cloneRange(); before.selectNodeContents(within); before.setEnd(range.startContainer, range.startOffset); const start = before.toString().length; return said(`${path}, ${lines(within.textContent, start, start + words.length)}`); }
   // Rendered: its line is known where the file has the words once.
   const {text} = await w.says(), first = words.trim().split('\n')[0].slice(0, 60), found = text.indexOf(first);

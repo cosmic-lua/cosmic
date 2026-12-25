@@ -14,6 +14,8 @@ const {start}=require('./agent.cjs');
  status=402;body={error:{message:'Insufficient credits'}};await speak();
  ok('why there are no words',/OpenRouter did not write that down: Insufficient credits/.test(await p.innerText('.talk'))&&await p.inputValue('.say textarea')==='Now: Draw a clock.',await p.innerText('.talk'));
  await ear.click();await p.waitForSelector('.ear.on');await p.evaluate(()=>document.querySelector('.talk').closest('.window').querySelector('.close').click());await p.waitForTimeout(500);
+ await t.type('open chat');await p.waitForSelector('.say .ear');await p.waitForTimeout(800);await p.evaluate(()=>{const was=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);self.WAS=MediaRecorder;navigator.mediaDevices.getUserMedia=async x=>self.heard=await was(x);self.MediaRecorder=class{constructor(){throw new Error('no such sound');}};});
+ await ear.click();await p.waitForTimeout(500);ok('a recorder that does not start lets the microphone go',await p.evaluate(()=>heard.getTracks().every(track=>track.readyState==='ended')&&!document.querySelector('.ear').disabled)&&/does not record: no such sound/.test(await p.innerText('.talk')));await p.evaluate(()=>{self.MediaRecorder=WAS;});
  ok('a talk that is closed hears no more, and sends nothing',heard.length===2,heard.length);
  await t.type('cosmic key openrouter --clear');await t.idle();await t.type('cosmic key anthropic');await p.waitForTimeout(300);await t.type('sk-ant-0123456789abcdef');await t.idle();await t.type('open chat');await p.waitForSelector('.say .ear');await p.waitForTimeout(800);await speak();
  ok('Claude alone does not hear',/models do not hear: sign in with OpenRouter/.test(await p.innerText('.talk')),await p.innerText('.talk'));

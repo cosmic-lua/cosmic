@@ -1204,19 +1204,23 @@ function browse(url, from, {agent, title, html} = {}) {
   const at = () => is_drawn && (!now || now.url === DRAWN) ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
   const may = new Map(), running = new Set();
   let helper = null, waits = 0;
+  w.parts = [];
   /** What acts for the page. */
   const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`});
+  /** Whether an agent drew the page and each component in it, or the person let them. */
+  const known = () => [at(), ...w.parts].every(path => /^(drawn|mine)$/.test(kernel.marks.get(path)));
   /** Asks for a page that no agent wrote, once while its window is open. */
   const allowed = async () => {
     await kernel.saving;
     const path = at();
-    if (/^(drawn|mine)$/.test(kernel.marks.get(path))) { w.trusts = true; return; }
+    if (known()) { w.trusts = true; return; }
     if (!may.has(path)) may.set(path, asker.ask(`Let the page ${named(w)} run commands here, and write to the agent?`, 'It reads and changes your files with them. It asks again before it reaches a host.', {about: w.node}));
     const yes = await may.get(path);
     if (yes === null) may.delete(path);
     if (!yes || at() !== path) throw new Error('the person did not let this page do that');
     w.trusts = true;
-    // An app of the person's is asked for once, until an agent changes it.
+    // An app of the person's, and a component, is asked for once, until an agent changes it.
+    for (const one of w.parts) if (kernel.marks.get(one) !== 'drawn') kernel.mark(one, 'mine');
     if (w.app) kernel.mark(path, 'mine');
   };
   /** Runs `line` for the page, with no more rights than an agent's programs have. */
@@ -1276,10 +1280,10 @@ function browse(url, from, {agent, title, html} = {}) {
     else try { page = await typed(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
     if (mine !== turn) return;
     // Its components are put in as it is shown: the file keeps their tags.
-    let wrong = [];
+    let wrong = [], parts = [];
     if (plain.test(page.url) && /html/.test(page.type) && page.bytes.length < BODY_MOST) {
       const text = decoder.decode(page.bytes);
-      if (/<c-/i.test(text)) { const {html, problems} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; }
+      if (/<c-/i.test(text)) { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; parts = used; }
       if (mine !== turn) return;
     }
     if (!going) past.pop();
@@ -1301,7 +1305,7 @@ function browse(url, from, {agent, title, html} = {}) {
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
         const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.parts = parts; w.trusts = tools && known(); port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
         else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.

@@ -19,7 +19,7 @@ export class Chat {
   constructor(body, page, id) {
     Object.assign(this, {page, id, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
     this.log = el('div', 'talk'); this.log.role = 'log';
-    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', '', 'Stop');
+    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
     this.text.dataset.path = 'chat.txt';
     this.quotes = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;

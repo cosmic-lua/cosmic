@@ -47,6 +47,8 @@ end
 local function test_tags_hold_others()
   is("<c-pair one=1>end</c-pair>", BIG .. "<b>1</b><b>2</b>end")
   is("<c-box><c-box>x</c-box></c-box>", "<i><i>x!</i>!</i>")
+  local used = whole("<c-pair/><c-card/><c-big/>").used
+  assert(table.concat(used, " ") == "pair.html big.html big.css", table.concat(used, " "))
 end
 
 --- What a slot takes is no pattern and no other slot.
@@ -71,8 +73,10 @@ local function test_what_is_wrong_is_told()
   local got = whole("<c-nope><p>kept</p></c-nope><c-nope/>")
   assert(got.html == "<p>kept</p>" and #got.problems == 1, got.html)
   assert(got.problems[1]!:find("no component c-nope: there are c-bar, c-big, c-box, c-card", 1, true) ~= nil, got.problems[1])
-  local deep = whole("<c-loop>" .. string.rep("x", 1000000) .. "</c-loop>")
-  assert(#deep.problems == 1 and #deep.html < 20000000, tostring(#deep.html))
+  local itself = whole("<c-loop>x</c-loop>")
+  assert(itself.problems[1] == "c-loop is left out where it holds itself" and itself.html == "", itself.html)
+  local many = whole(("<c-in>x</c-in>"):rep(6000))
+  assert(#many.problems == 1 and many.problems[1]!:find("5000", 1, true) ~= nil, many.problems[1])
 end
 
 local function test_those_that_need_no_file()

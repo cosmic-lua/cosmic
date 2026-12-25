@@ -10,6 +10,7 @@ local Failure = require("cosmic.failure")
 local Home = require("cmd.cosmic.tabos.home")
 local HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
+local type Oauth = require("cosmic.oauth")
 local type McpServer = require("cosmic.mcp.server")
 local type Net = require("cosmic.net")
 local Pipes = require("cmd.cosmic.tabos.pipe")
@@ -99,8 +100,8 @@ local class Desk
   --- The questions the page holds, by number.
   asked: mut {integer: Asked}
   mut questions: integer
-  --- What the page's challenge of a sign-in to OpenRouter was made from, "" for none.
-  mut verifier: string
+  --- What the page's challenge of a sign-in to OpenRouter was made from, until one signed in.
+  mut pkce?: Oauth.Pkce
   answers: Poll.Waiters
 
   function send(self, value: Ask)
@@ -225,10 +226,13 @@ local class Desk
   --- The page where a person signs in to OpenRouter.
   function sign_in(self): (string) | (nil, Failure)
     -- Opened when one signs in: what it brings is not to hold up a start.
-    local Oauth, OpenRouterSignIn = require("cosmic.oauth"), require("cosmic.agent.openrouter_sign_in")
-    local pkce, why = Oauth.pkce()
+    local Pkce, OpenRouterSignIn = require("cosmic.oauth").pkce, require("cosmic.agent.openrouter_sign_in")
+    -- A page that is open in another terminal, or a code that failed, goes on with the same: the last one is good for all.
+    local held = self.pkce
+    if held ~= nil then return OpenRouterSignIn.url(held.challenge, "cosmic in a tab") end
+    local pkce, why = Pkce()
     if pkce == nil then return nil, why end
-    self.verifier = pkce.verifier
+    self.pkce = pkce
     return OpenRouterSignIn.url(pkce.challenge, "cosmic in a tab")
   end
 
@@ -268,10 +272,14 @@ local class Desk
       sign_in = function(): (string) | (nil, Failure) return self:sign_in() end,
       signed_in = function(pasted: string): (string) | (nil, Failure)
         local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
-        return OpenRouterSignIn.key(pasted, self.verifier, { timeout_ns = Clock.seconds(30),
+        local pkce = self.pkce
+        local got, why = OpenRouterSignIn.key(pasted, if pkce ~= nil then pkce.verifier else "" end, { timeout_ns = Clock.seconds(30),
           request = function(method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
             return self:browse(method, url, how)
           end })
+        if got == nil then return nil, why end
+        self.pkce = nil
+        return got
       end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true })
     if got == nil then return nil, why end
     local out: mut {string: Json.Value} = { text = got.text, seal = got.seal == true, before = got.before or "", link = got.link or "",
@@ -891,7 +899,11 @@ local class Desk
       for i, problem in ipairs(whole.problems) do
         problems[i] = problem
       end
-      return { html = whole.html, problems = Json.array(problems) }
+      local used: mut {Json.Value} = {}
+      for i, name in ipairs(whole.used) do
+        used[i] = "components/" .. name
+      end
+      return { html = whole.html, problems = Json.array(problems), used = Json.array(used) }
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end
@@ -935,7 +947,7 @@ return function(_argv: {string}): integer
       return Pipes.taken_web_socket(url, protocols, Clock.seconds(15))
     end else nil end)
     local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
-      agents = {}, asked = {}, questions = 0, verifier = "", answers = Poll.waiters("tabos: outside its run") }
+      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run") }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then
