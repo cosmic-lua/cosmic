@@ -67,7 +67,8 @@ end
 --- A file to write.
 local record Put
   path: string
-  body: string
+  --- Its bytes, asked for once its turn comes, as many files may come at once.
+  body: function(): (string) | (nil, Failure)
   mode?: integer
 end
 
@@ -90,9 +91,15 @@ local record Saved
   agent?: boolean
 end
 
+local NAME <const> = "a file's name has 1 to 200 bytes and no control characters"
+--- Whether a file may have the name `path`.
+local function is_name(path: string): boolean
+  return #path > 0 and #path <= 200 and path:find("%c") == nil
+end
+
 --- Whether `path` is of the versions from before.
 local function is_old(path: string): boolean
-  return path:sub(1, #OLD) == OLD
+  return path == ".old" or path:sub(1, #OLD) == OLD
 end
 
 --- Whether an agent's change to `path` keeps the version from before: what git and the programs keep for themselves has none.
@@ -124,22 +131,13 @@ local class Files
     return row:blob(1), row:text(2), if row:null(3) then nil else row:integer(3) end
   end
 
-  --- Writes a file, for an `agent` or somebody else. It keeps the mode that it has where `mode` is nil, and its name says its
-  --- type where `kind` is nil. It is written `at` that time, now where nil.
-  function write(self, path: string, body: string, kind?: string, mode?: integer, agent?: boolean, at?: integer): (true) | (nil, Failure)
-    if #path == 0 or #path > 200 or path:find("%c") ~= nil then
-      return nil, Failure.new("a file's name has 1 to 200 bytes and no control characters")
-    end
+  --- Writes a file `at` that time, now where nil, for an `agent` or somebody else. It keeps the mode that it has where `mode`
+  --- is nil.
+  function write(self, path: string, body: string, mode?: integer, agent?: boolean, at?: integer): (true) | (nil, Failure)
+    if not is_name(path) then return nil, Failure.new(NAME) end
     return self.db:run("INSERT INTO file (path, type, body, at, mode, agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (path) DO UPDATE SET type = excluded.type, body = excluded.body, at = excluded.at, mode = coalesce(excluded.mode, mode), agent = excluded.agent",
-      { path, kind or TYPES[path:match("%.(%w+)$") or ""] or "application/octet-stream", Sqlite.blob(body), at or (Clock.now_ns() // 1000000),
+      { path, TYPES[path:match("%.(%w+)$") or ""] or "application/octet-stream", Sqlite.blob(body), at or (Clock.now_ns() // 1000000),
         mode or Sqlite.NULL, if agent == true then 1 else 0 end })
-  end
-
-  function remove(self, path: string): (true) | (nil, Failure)
-    local ok, why = self.db:run("DELETE FROM file WHERE path = ?1", { path })
-    if ok == nil then return nil, why end
-    if self.db:changes() == 0 then return nil, Failure.new("no file " .. path) end
-    return true
   end
 
   --- Gives the file `from` the name `to`, in place of what has that name: whether there is such a file.
@@ -154,9 +152,9 @@ local class Files
     return true
   end
 
-  --- Whether the file `one` is there already, as it is.
-  function has(self, one: Put): (boolean) | (nil, Failure)
-    local rows, why = self.db:rows("SELECT 1 FROM file WHERE path = ?1 AND body = ?2 AND (?3 IS NULL OR mode = ?3)", { one.path, Sqlite.blob(one.body), one.mode or Sqlite.NULL })
+  --- Whether the file `path` is there already as it would be written.
+  function has(self, path: string, body: string, mode?: integer): (boolean) | (nil, Failure)
+    local rows, why = self.db:rows("SELECT 1 FROM file WHERE path = ?1 AND body = ?2 AND (?3 IS NULL OR mode = ?3)", { path, Sqlite.blob(body), mode or Sqlite.NULL })
     if rows == nil then return nil, why end
     return #rows > 0
   end
@@ -205,18 +203,26 @@ local class Files
         if agent and one.path == OLD then continue end
         if agent and is_old(one.path) then
           lose(one.path, OURS)
-        elseif #one.body > MOST then
-          lose(one.path, "a file here holds 24 MB at most")
+        elseif not is_name(one.path) then
+          lose(one.path, NAME)
         else
-          local there, unread = self:has(one)
+          local body, unread = one.body()
+          if body == nil then return nil, unread end
+          if #body > MOST then
+            lose(one.path, "a file here holds 24 MB at most")
+            continue
+          end
+          local there: boolean? = nil
+          there, unread = self:has(one.path, body, one.mode)
           if there == nil then return nil, unread end
           if there then continue end
           if agent then
             local kept, why2 = self:keep(one.path, saved, changed)
             if kept == nil then return nil, why2 end
           end
-          local wrote, why3 = self:write(one.path, one.body, nil, one.mode, agent, saved.at)
-          if wrote == nil then lose(one.path, why3.message) else changed(one.path) end
+          local wrote, why3 = self:write(one.path, body, one.mode, agent, saved.at)
+          if wrote == nil then return nil, why3 end
+          changed(one.path)
         end
       end
       if #saved.lost > 0 then return true end
@@ -229,8 +235,9 @@ local class Files
           local kept, why2 = self:keep(path, saved, changed)
           if kept == nil then return nil, why2 end
         end
-        local removed = self:remove(path)
-        if removed ~= nil then changed(path) end
+        local removed, why3 = self.db:run("DELETE FROM file WHERE path = ?1", { path })
+        if removed == nil then return nil, why3 end
+        if self.db:changes() > 0 then changed(path) end
       end
       return true
     end)
@@ -240,7 +247,8 @@ local class Files
 
   --- Gives `path` and the version from before each other's place. Where it was gone, it is back.
   function undo(self, path: string): (Saved) | (nil, Failure)
-    local HELD <const> = OLD .. ".held"
+    -- A name that no file has.
+    local HELD <const> = "\n"
     local agent: boolean? = nil
     local ok, why = self.db:transact(function(): (true) | (nil, Failure)
       local held, why2 = self:move(path, HELD)

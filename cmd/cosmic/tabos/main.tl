@@ -988,17 +988,22 @@ local class Desk
       if mode ~= nil then got["mode"] = mode end
       return got
     elseif what == "save" then
-      local put: mut {Home.Put} = {}
+      local put, came: mut {Home.Put}, mut {string} = {}, {}
+      local _ <close> = Defer.new(function()
+        for _, file in ipairs(came) do
+          local _, _ = Fs.remove(file)
+        end
+      end)
       for i, one in ipairs(Json.array_of(ask["put"]) or {}) do
         local change = Json.object_of(one) or {}
         local path, file, mode = change["path"], change["file"], change["mode"]
         if not (path is string) or not (file is string) then
           return nil, Failure.new("save takes files, each with its path")
         end
-        local body, why = Fs.read(file)
-        if body == nil then return nil, why end
-        local _, _ = Fs.remove(file)
-        put[i] = { path = path, body = body, mode = if mode is integer then mode else nil end }
+        put[i] = { path = path, mode = if mode is integer then mode else nil end, body = function(): (string) | (nil, Failure)
+          return Fs.read(file)
+        end }
+        came[#came + 1] = file
       end
       local gone: mut {string} = {}
       for i, path in ipairs(Json.array_of(ask["gone"]) or {}) do

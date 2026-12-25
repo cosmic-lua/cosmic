@@ -1,5 +1,6 @@
 --- What the tab keeps.
 local Test = require("cosmic.test")
+local type Failure = require("cosmic.failure")
 local Home = require("cmd.cosmic.tabos.home")
 local Sqlite = require("cosmic.sqlite")
 
@@ -7,13 +8,18 @@ Test.policy{}
 
 local function test_a_file_keeps_its_mode_until_one_is_given(tmp: string)
   local _, files = assert(Home.open(tmp))
-  assert(files:write("run.sh", "one", "text/plain", 493))
-  assert(files:write("run.sh", "two", "text/plain"))
-  assert(files:write("a.txt", "a", "text/plain"))
+  assert(files:write("run.sh", "one", 493))
+  assert(files:write("run.sh", "two"))
+  assert(files:write("a.txt", "a"))
   local list = assert(files:list())
   assert(list[1]!.mode == nil and list[2]!.mode == 493)
-  assert(files:write("run.sh", "two", "text/plain", 420))
+  assert(files:write("run.sh", "two", 420))
   assert(assert(files:list())[2]!.mode == 420)
+end
+
+--- What gives `body`.
+local function is(body: string): function(): (string) | (nil, Failure)
+  return function(): (string) | (nil, Failure) return body end
 end
 
 --- The path of each file and whose it is, in a word.
@@ -28,7 +34,7 @@ end
 local function test_an_agents_change_keeps_what_was_there_once(tmp: string)
   local _, files = assert(Home.open(tmp))
   local function put(path: string, body: string, agent: boolean): Home.Saved
-    return assert(files:save({ { path = path, body = body } }, {}, agent))
+    return assert(files:save({ { path = path, body = is(body) } }, {}, agent))
   end
   put("a", "mine", false)
   local first = put("a", "its", true)
@@ -50,8 +56,8 @@ end
 
 local function test_undo_gives_one_for_the_other(tmp: string)
   local _, files = assert(Home.open(tmp))
-  assert(files:save({ { path = "a", body = "mine", mode = 493 } }, {}, false))
-  assert(files:save({ { path = "a", body = "its", mode = 420 } }, {}, true))
+  assert(files:save({ { path = "a", body = is("mine"), mode = 493 } }, {}, false))
+  assert(files:save({ { path = "a", body = is("its"), mode = 420 } }, {}, true))
   assert(assert(files:undo("a")).agent == false and whose(files) == ".old/a*=its a=mine")
   assert(assert(files:list())[2]!.mode == 493)
   assert(assert(files:undo("a")).agent == true and whose(files) == ".old/a=mine a*=its")
@@ -65,11 +71,11 @@ end
 
 local function test_a_refused_file_leaves_the_others(tmp: string)
   local _, files = assert(Home.open(tmp))
-  assert(files:save({ { path = "a", body = "mine" } }, {}, false))
-  local saved = assert(files:save({ { path = "b", body = "its" }, { path = ".old/a", body = "its" }, { path = ("x"):rep(201), body = "" },
-    { path = ".old/", body = "" } }, { "a" }, true))
-  assert(#saved.lost == 2 and saved.lost[1]!.path == ".old/a" and whose(files) == "a=mine b*=its", whose(files))
-  assert(assert(files:save({ { path = "big", body = ("x"):rep((24 << 20) + 1) } }, {}, false)).lost[1]!.why:find("24 MB", 1, true) ~= nil)
+  assert(files:save({ { path = "a", body = is("mine") } }, {}, false))
+  local saved = assert(files:save({ { path = "b", body = is("its") }, { path = ".old/a", body = is("its") }, { path = ".old", body = is("its") }, { path = ("x"):rep(201), body = is("") },
+    { path = ".old/", body = is("") } }, { "a" }, true))
+  assert(#saved.lost == 3 and saved.lost[1]!.path == ".old/a" and whose(files) == "a=mine b*=its", whose(files))
+  assert(assert(files:save({ { path = "big", body = is(("x"):rep((24 << 20) + 1)) } }, {}, false)).lost[1]!.why:find("24 MB", 1, true) ~= nil)
   assert(#assert(files:save({}, { "a", "never", ".old/x/" }, true)).lost == 0 and whose(files) == ".old/a=mine b*=its", whose(files))
 end
 

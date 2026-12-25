@@ -83,16 +83,17 @@ export class Kernel {
   async keep(put, gone, from) {
     const give = {}, files = put.map(([path, blob, mode], i) => { const file = `/tmp/save.${i}`; give[file] = blob; return {path, file, mode}; });
     const saved = await this.cosmic('save', {put: files, gone, agent: !!from?.inside, give});
-    await this.told(saved.changed, from, new Map(put.map(one => [one[0], one])), saved.at);
+    await this.told(saved.changed, from, new Map([...put, ...gone.map(path => [path])].map(one => [one[0], one])), saved.at);
     return saved;
   }
   /** Gives the files `paths`, which changed, to every running program but `from`, which wrote those that `known` has. */
   async told(paths, from, known = new Map(), at) {
+    const heard = [...this.live].some(program => program !== from || paths.some(path => !known.has(path)));
     const changes = await Promise.all(paths.map(async path => {
-      const [, blob, mode] = known.get(path) ?? [];
-      if (blob) return [path, blob, mode];
-      const file = known.has(path) ? null : await this.held(path);
-      return [path, file?.blob ?? null, file?.mode];
+      const [, blob = null, mode] = known.get(path) ?? [];
+      if (known.has(path) || !heard) return [path, blob, mode];
+      const file = await this.held(path);
+      return [path, file?.blob ?? null, file?.mode ?? 0o644];
     }));
     for (const [path, blob] of changes) if (known.has(path) && blob) this.files.set(path, {at, blob}); else this.files.delete(path);
     for (const program of this.live) { const news = program === from ? changes.filter(([path]) => !known.has(path)) : changes; if (news.length) program.tell(news); }
@@ -116,7 +117,7 @@ export class Kernel {
   save(put, gone, say, from) {
     return this.next(async () => {
       let saved;
-      try { saved = await this.keep(put, gone, from); } catch (error) { saved = {theirs: [], lost: put.map(([path]) => ({path, why: error.message}))}; }
+      try { saved = await this.keep(put, gone, from); } catch (error) { saved = {theirs: [], lost: [...put.map(([path]) => path), ...gone].map(path => ({path, why: error.message}))}; }
       for (const path of [...put.map(([path]) => path), ...gone]) from.lost.delete(path);
       for (const {path, why} of saved.lost) { from.lost.add(path); say(`${path} was not ${gone.includes(path) ? 'removed' : 'kept'}: ${why}\n`); }
       const {theirs} = saved;
