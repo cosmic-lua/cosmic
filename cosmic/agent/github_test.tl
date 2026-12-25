@@ -121,30 +121,47 @@ local function test_from_reads_one_credential()
   assert(forge.prefix == "bot/", "a set prefix")
 end
 
---- What a push carries is told by the commits and files the origin's default branch lacks, and a push of another commit
---- than the judged one is refused.
+--- What a push carries is told by the messages of the commits the origin's default branch lacks and each file they
+--- change, a file taken back too; a push of another commit than the judged one is refused.
 local function test_a_judged_push_carries_what_was_judged(tmp: string)
   local dir = tmp .. "/repo"
   local repo = assert(Git.init(dir))
   local who: Git.Person = { name = "A", email = "a@example.com", time = 0, tz = "+0000" }
-  local function commit(name: string): string
-    assert(Fs.write(dir .. "/" .. name, name))
+  local function commit(name: string, text: string?): string
+    if text == nil then
+      assert(Fs.remove(dir .. "/" .. name))
+    else
+      assert(Fs.mkdirs(dir .. "/sub/deep"))
+      assert(Fs.write(dir .. "/" .. name, text))
+    end
     assert(repo:add({ name }))
-    return assert(repo:commit({ message = "add " .. name .. "\n\nmore", author = who, committer = who }))
+    return assert(repo:commit({ message = "change " .. name .. "\n\nmore", author = who, committer = who }))
   end
-  local base = commit("a.txt")
+  local config = dir .. "/.git/config"
+  assert(Fs.write(config, assert(Fs.read(config)) .. '[remote "origin"]\n\turl = ' .. ORIGIN .. "\n"))
+  local base = commit("sub/deep/a.txt", "a")
+  local forge = forge_of({})
+  local carried = assert(AgentGithub.carried(forge, repo, "agent/x"))
+  assert(carried.given == nil and assert(carried.unread):find("no default branch", 1, true) ~= nil)
   assert(Fs.mkdirs(dir .. "/.git/refs/remotes/origin"))
   assert(Fs.write(dir .. "/.git/refs/remotes/origin/main", base .. "\n"))
   assert(Fs.write(dir .. "/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
-  local head = commit("b.txt")
-  local carried = assert(AgentGithub.carried(repo))
-  assert(carried.head == head and carried.given == '{"commits":["add b.txt"],"files":["b.txt"]}', carried.given)
-  local config = dir .. "/.git/config"
-  assert(Fs.write(config, assert(Fs.read(config)) .. '[remote "origin"]\n\turl = ' .. ORIGIN .. "\n"))
-  local forge = forge_of({})
+  local _ = commit("sub/deep/x.env", "secret")
+  local head = commit("sub/deep/x.env", nil)
+  carried = assert(AgentGithub.carried(forge, repo, "agent/x"))
+  assert(carried.head == head and carried.given == '{"commits":["change sub/deep/x.env\\n\\nmore","change sub/deep/x.env\\n\\nmore"],"files":["sub/deep/x.env"]}',
+    tostring(carried.given))
+  local got, why = AgentGithub.carried(forge, repo, "main")
+  refused(got, why, "does not start with agent/")
   forge.judged = { ["agent/x"] = base }
-  local pushed, why = AgentGithub.push(forge, assert(Git.open(dir)), "agent/x")
-  refused(pushed, why, "HEAD moved to " .. head)
+  local pushed, push_why = AgentGithub.push(forge, assert(Git.open(dir)), "agent/x")
+  refused(pushed, push_why, "HEAD moved to " .. head)
+  local _ = commit("long.txt", "x")
+  for n = 1, 50 do
+    local _ = commit("long.txt", tostring(n))
+  end
+  carried = assert(AgentGithub.carried(forge, repo, "agent/x"))
+  assert(carried.given == nil and assert(carried.unread):find("more than auto mode can read", 1, true) ~= nil)
 end
 
 --- An App's installation token is made for the origin once, and used again within its time; a key that cannot be
@@ -178,7 +195,9 @@ local function test_push_makes_a_branch_and_moves_it_forward(tmp: string)
   local repo = scratch(tmp, ORIGIN)
   local sent: mut {string} = {}
   local forge = forge_of({ advertised({}), reported("refs/heads/agent/x") }, sent)
+  forge.judged = { ["agent/x"] = THIRD }
   local pushed = assert(AgentGithub.push(forge, repo, "agent/x"))
+  forge.judged = nil
   assert(pushed.branch == "agent/x" and pushed.oid == THIRD, pushed.oid)
   assert(sent[1]!:find("^GET /whilp/scratch.git/info/refs%?service=git%-receive%-pack ") ~= nil, sent[1]!)
   assert(sent[2]!:find("Authorization: Basic " .. Codec.base64("x-access-token:t") .. "\r\n", 1, true) ~= nil,

@@ -709,12 +709,24 @@ end
 local function test_auto_mode_judges_a_push_and_a_tool_call(tmp: string)
   local base = assert(Fs.absolute(searchable.open(tmp)))
   assert(Fs.mkdirs(base .. "/work"))
-  assert(Git.init(base .. "/work"))
+  local repo = assert(Git.init(base .. "/work"))
+  local who: Git.Person = { name = "A", email = "a@example.com", time = 0, tz = "+0000" }
+  local oid = ""
+  for _, name in ipairs({ "OLD.txt", "CARRIED.txt" }) do
+    assert(Fs.write(base .. "/work/" .. name, name))
+    assert(repo:add({ name }))
+    local now = assert(repo:commit({ message = name, author = who, committer = who }))
+    if oid == "" then oid = now end
+  end
+  assert(Fs.mkdirs(base .. "/work/.git/refs/remotes/origin"))
+  assert(Fs.write(base .. "/work/.git/refs/remotes/origin/main", oid .. "\n"))
+  assert(Fs.write(base .. "/work/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
   local git_config = base .. "/work/.git/config"
   assert(Fs.write(git_config, assert(Fs.read(git_config)) .. '[remote "origin"]\n\turl = https://github.com/acme/shop\n'))
   local read, judges = refused_call(tmp, {}, 'local ok, why = pcall(Host.git_push, "agent/x")\nprint(ok, why)', { GITHUB_TOKEN = "t" })
   assert(#judges == 1 and judges[1]:find("PERSON-WORDS", 1, true) ~= nil and judges[1]:find("agent/x", 1, true) ~= nil and
-      judges[1]:find("acme/shop", 1, true) ~= nil, judges[1])
+      judges[1]:find("acme/shop", 1, true) ~= nil and
+      judges[1]:find("CARRIED.txt", 1, true) ~= nil and judges[1]:find("OLD.txt", 1, true) == nil, judges[1])
   assert(read:find("Blocked: auto mode refused to push HEAD", 1, true) ~= nil and read:find("JUDGE-WHY", 1, true) ~= nil, read)
   local config = base .. "/mcp.json"
   assert(Fs.write(config, '{"servers": {"mail": {"command": ["/bin/false"], "sandbox": "off"}}}'))

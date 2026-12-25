@@ -38,11 +38,9 @@ local REFUSED_IN_ALL <const> = 20
 --- How many times the judge is asked while the same tool calls run.
 local ASKED_AT_ONCE <const> = 64
 
---- How many acts that the judge was not sure of are remembered until the person wrote.
-local MOST_UNSURE <const> = 8
-
---- How many bytes of what such an act was given are remembered.
-local MOST_UNSURE_GIVEN <const> = 2000
+--- How many acts that were allowed are told to the judge, and how many bytes of what each was given.
+local MOST_DONE <const> = 20
+local MOST_DONE_GIVEN <const> = 500
 
 --- The most of the judge's reason that is kept, in bytes.
 local MOST_WHY <const> = 500
@@ -92,14 +90,15 @@ local class Judged
   mut said: integer
   mut in_a_row: integer
   mut in_all: integer
-  --- The acts the judge was not sure of since the person last wrote, and those before that: the person may have answered
-  --- about them.
-  mut unsure: mut {Judge.Unsure}
-  mut answered: {Judge.Unsure}
+  --- What [`Judged:refusal`] let by, the newest [`MOST_DONE`] of it.
+  done: mut {Judge.Done}
+  --- Held while one act is judged by [`Judged:refusal`], so that the next is judged with it.
+  one: Poll.Lock
 
   --- What the judge says of `does` with `given` ([`Judge.Act`]), which the calls that run now would do: nil where the
-  --- task that asks was cancelled. Where `each`, a yes is for this one time alone, and the next is judged anew.
-  function judge(self, does: string, given?: string, each?: boolean): Kept?
+  --- task that asks was cancelled. Where `each`, a yes is for this one time alone, and the next is judged anew. `unread`
+  --- says why nobody can judge it but the person.
+  function judge(self, does: string, given?: string, each?: boolean, unread?: string): Kept?
     local key = does .. "\0" .. (given or "")
     local talk, talk_why = self.talk()
     local code = if talk ~= nil then Judge.running(talk.messages) else nil end
@@ -109,19 +108,18 @@ local class Judged
       local said = if talk ~= nil then Judge.said(talk.messages) else self.said end
       if said ~= self.said then
         self.said, self.in_a_row, self.in_all = said, 0, 0
-        self.answered, self.unsure = self.unsure, {}
       end
     end
     local kept = self.kept
     local found = kept[key]
-    if each == true and found ~= nil and (found.answer == nil or found.answer == "yes") then
+    if each == true and found ~= nil and found.answer == "yes" then
       found = nil
     end
     if found ~= nil and found.answer == nil then
       local woken, _ = found.told:wait()
       if not woken then return nil end
       -- One whose connection ended before the judge answered is asked anew.
-      if found.answer == nil then return self:judge(does, given, each) end
+      if found.answer == nil then return self:judge(does, given, each, unread) end
     end
     if found == nil then
       local fresh: Kept = { why = "", told = Poll.notifier() }
@@ -130,10 +128,12 @@ local class Judged
         if fresh.answer == nil then kept[key] = nil end
         fresh.told:notify_all()
       end)
-      local act: Judge.Act = { does = does, given = given, unsure = self.answered, code = code }
+      local act: Judge.Act = { does = does, given = given, done = self.done, code = code }
       local verdict: Judge.Verdict
       if talk == nil then
         verdict = { answer = "ask", why = "the conversation cannot be read: " .. tostring(talk_why), ns = 0 }
+      elseif unread ~= nil then
+        verdict = { answer = "ask", why = unread, ns = 0 }
       elseif self.in_a_row >= REFUSED_IN_A_ROW or self.in_all >= REFUSED_IN_ALL then
         verdict = { answer = "ask", why = "the judge refused too often to be asked again before the user writes", ns = 0 }
       elseif code == nil then
@@ -149,7 +149,9 @@ local class Judged
         -- The conversation went on meanwhile, as a program that an earlier call left running may connect at any time: the
         -- judge did not see all of it.
         local now, _ = self.talk()
-        if now == nil or #now.messages ~= place then return self:judge(does, given, each) end
+        if now == nil or #now.messages ~= place then
+          return self:judge(does, given, each, unread)
+        end
       end
       if verdict.answer == "yes" then
         self.in_a_row = 0
@@ -189,32 +191,29 @@ local class Judged
     return if said ~= nil then "once" else nil end
   end
 
-  --- Why the calls that run may not do `does` with `given`, for the model to read; nil where they may. Where the judge is
-  --- not sure, the model is told to ask the person, whose next message then says it.
-  function refusal(self, does: string, given?: string): string?
-    local found = self:judge(does, given, true)
+  --- Why the calls that run may not do `does` with `given`, for the model to read; nil where they may, this once. Where
+  --- the judge is not sure, the model is told to ask the person, whose own words then say it. Where `unread` says why the
+  --- judge cannot know what it does, it is not asked.
+  function refusal(self, does: string, given?: string, unread?: string): string?
+    local taken, _ = self.one:acquire()
+    if taken == nil then return "stopped" end
+    local _ <close> = Defer.new(function() self.one:release() end)
+    local found = self:judge(does, given, true, unread)
     if found == nil then return "stopped" end
-    local cut = if given ~= nil then String.as_utf8(String.cut(given, MOST_UNSURE_GIVEN)) else nil end
     if found.answer == "yes" then
-      -- What the person confirmed was done, once: it says nothing of a second time.
-      local left: mut {Judge.Unsure} = {}
-      for _, each in ipairs(self.answered) do
-        if each.does ~= does or each.given ~= cut then left[#left + 1] = each end
-      end
-      self.answered = left
+      local short = if given ~= nil then String.as_utf8(String.cut(given, MOST_DONE_GIVEN)) else nil end
+      local now: Judge.Done = { does = does, given = if given ~= nil and short ~= nil and #given > MOST_DONE_GIVEN then short .. " (cut)" else short end }
+      self.done[#self.done + 1] = now
+      if #self.done > MOST_DONE then table.remove(self.done, 1) end
       return nil
     end
     if found.answer == "no" then
       return "auto mode refused to " .. does .. ": " .. found.why .. " Do it another way within what the user asked for, or " ..
         "tell them what you need."
     end
-    local unsure = self.unsure
-    local last = unsure[#unsure]
-    if #unsure < MOST_UNSURE and (last == nil or last.does ~= does or last.given ~= cut) then
-      unsure[#unsure + 1] = { does = does, given = cut }
-    end
     return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try it again now: " ..
-      "end your turn, tell the user what you would do, and ask them to confirm it."
+      "end your turn, tell the user what you would do and with what, and ask them to say in their own words that you may: " ..
+      "a bare yes does not tell auto mode what they mean."
   end
 end
 
@@ -253,7 +252,7 @@ local NOTES_FD <const> = 202
 --- sure. `unsure_said` begins the note of such an answer where there is no `person`.
 function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker,
                   unsure_said?: string): Judged
-  return { talk = talk, note = note, person = person, unsure_said = unsure_said or "not sure, and nobody to ask: ", unsure = {}, answered = {}, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
+  return { talk = talk, note = note, person = person, unsure_said = unsure_said or "not sure, and nobody to ask: ", done = {}, one = Poll.lock("auto mode judges in a task"), kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
 end
 
 --- Makes the pipes for a session about to be started held.
