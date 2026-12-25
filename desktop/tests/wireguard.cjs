@@ -56,7 +56,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  // Everything through it: a public name too, though not an agent's. While the relay is away, nothing goes another way.
  assert.match(await up('full.conf '+URL_),/every site is now reached/);assert.match(await t.run('cosmic fetch http://public.example.com/seven'),/at \/seven/);
  assert.equal(await ways(['public.example.com',false],['public.example.com',true],['elsewhere.example.com',false]),'node,browser,node');
- await p.evaluate(()=>{tab.browse('nas.home.test/typed')});await p.waitForTimeout(2500);assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/at \/typed/);
+ await p.evaluate(()=>{tab.browse('nas.home.test/typed it')});await p.waitForTimeout(2500);assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/at \/typed%20it/);
  r.kill();await p.waitForTimeout(500);await p.reload();await t.idle();
  assert.equal(await ways(['nas.home.test',true]),'node'); // For an agent that is a refusal, and no question to the public DNS.
  assert.equal(await ways(['public.example.com',false],['public.example.com',true]),'node,browser');assert.match(await t.run('cosmic fetch http://public.example.com/eight',90000),/tunnel|not up|relay/);
