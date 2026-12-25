@@ -31,7 +31,7 @@ local function test_of_a_line_that_ran_a_doubt_is_enough()
   }) do
     assert(Words.secret(line, true), line)
   end
-  for _, line in ipairs({ "ls -la", "cat strs.csv", "make test", "make -j4 all", "git push origin main", "cat keys.txt" }) do
+  for _, line in ipairs({ "ls -la", "cat strs.csv", "make test", "make -j4 all", "ls -al", "mkdir -p x/y", "git commit -am fix", "./configure --prefix=/usr", "docker run ubuntu", "git push origin main", "cat keys.txt" }) do
     assert(not Words.secret(line, true), line)
   end
 end

@@ -184,7 +184,7 @@ local class Line
   other?: Other
   --- Whose the person said that the line is, until it is empty.
   mut to?: Way
-  --- The text that was drawn as the other's, or nil.
+  --- The text that was drawn last as the other's; nil where it was not, or where another line stands there since.
   mut words?: string
   --- The words that Tab found and that are to be shown.
   mut found: {string}
@@ -206,7 +206,7 @@ local class Line
     local lines = self.history.lines
     if at < 1 or at > #lines + 1 then return end
     if self.at == #lines + 1 then self.mine = self.left .. self.right end
-    self.at, self.to = at, nil
+    self.at, self.to, self.words = at, nil, nil
     self.left, self.right = lines[at] or self.mine, ""
   end
 
@@ -361,7 +361,9 @@ local class Line
         self.clear = true
       elseif key == "\20" then
         if self.other ~= nil then
+          local shown = self.words
           self.to = if self:signed() ~= self.prompt then "line" else "words" end
+          self.words = shown
         end
       elseif key == "\11" then
         self.right = ""
@@ -381,7 +383,7 @@ local class Line
       elseif key >= " " and c ~= "\27" then
         self.left = self.left .. key
       end
-      if self.left == "" and self.right == "" then self.to = nil end
+      if self.left == "" and self.right == "" then self.to, self.words = nil, nil end
     end
     return "more"
   end
@@ -478,8 +480,8 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
   local begun, broken = Descriptor.write(output, "\27[?2004h" .. (" "):rep(columns_of(output)) .. "\r")
   if begun == nil then return nil, broken end
   while true do
-    local seen = state.words
     local outcome = state:take(history.ahead)
+    local seen = state.words
     history.ahead = state.rest
     local columns = columns_of(output)
     local text = state.left .. state.right

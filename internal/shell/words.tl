@@ -21,6 +21,9 @@ local PROGRAMS_NS <const> = Clock.seconds(30)
 
 --- The begins of the keys of some services.
 local KEYS <const>: {string} = { "tskey%-", "sk%-", "sk_live_", "sk_test_", "rk_live_", "gh[pousr]_", "github_pat_", "xox%a%-", "AKIA", "glpat%-", "npm_", "AIza", "hf_", "xai%-", "ya29%.", "eyJ" }
+--- Programs that take a password after -p, -a or -u.
+local TAKERS <const>: {string: boolean} = { mysql = true, mysqldump = true, mysqladmin = true, mariadb = true, ["redis-cli"] = true, docker = true,
+  podman = true, helm = true, curl = true, wget = true, http = true, ldapsearch = true, sqlcmd = true, mongosh = true, mongo = true }
 --- What stands before a secret, in a sentence or in a command.
 local NAMES <const>: {string} = { "key", "token", "secret", "pass", "passwd", "pwd", "password", "passphrase", "passcode", "credential", "credentials", "bearer", "basic" }
 
@@ -42,10 +45,13 @@ local function secret(text: string, command?: boolean): boolean
   end
   local low = text:lower()
   if command == true then
-    -- NAME=x, a header, and options that often take a password: -p, -a, -u and any named as one.
-    if low:find("%f[%w_][%a_][%w_]*%+?=") ~= nil or low:find("%s%-[apu]%s*[^%s-]") ~= nil or low:find("authorization", 1, true) ~= nil or
+    -- NAME=x, a header, an option named as a password, and -p, -a or -u of a program that takes one so.
+    if (" " .. low):find("[%s;&|(][%a_][%w_]*%+?=") ~= nil or low:find("authorization", 1, true) ~= nil or
         low:find("%f[%w]sshpass%f[%W]") ~= nil then
       return true
+    end
+    for name in low:gmatch("[%w_-]+") do
+      if TAKERS[name] == true and low:find("%s%-[apu]%s*[^%s-]") ~= nil then return true end
     end
     for _, name in ipairs(NAMES) do
       if low:find(name .. "[%w_]*[\"']?%s*[=:]%s*%S") ~= nil or low:find("%-%-?[%w%-]*" .. name .. "[%w%-]*%s+%S") ~= nil or
@@ -182,7 +188,8 @@ local class Prompt
     local text = String.as_utf8((line:gsub("%s+$", "")))
     if text == "" then return end
     if secret(text, true) then
-      text = (text:match("^[%w_./-]+%f[%s]") or "") .. " (the rest may hold a key)"
+      local first = text:match("^[%w_./-]+%f[%s]") or ""
+      text = if first == "" or secret(first, true) then "(a line that may hold a key)" else first .. " (the rest may hold a key)" end
     elseif #text > LENGTH then
       text = String.cut(text, LENGTH) .. " ..."
     end

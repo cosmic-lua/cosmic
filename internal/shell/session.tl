@@ -361,7 +361,13 @@ local function converse(shell: Shell, input: Flow.Input): integer
     if list ~= nil or asked ~= nil or dropped then
       local ended, left = attended(shell, function()
         if asked ~= nil then
-          shell.status = talk!:ask(asked!)
+          -- A turn that Ctrl-C ended is left by an error, and the shell's own trap for it runs all the same.
+          local answered, trouble = pcall(function() shell.status = talk!:ask(asked!) end)
+          if #shell.caught > 0 then
+            if not answered then shell.status = 130 end
+            shell:trapped()
+          end
+          if not answered then error(trouble, 0) end
         elseif list ~= nil then
           shell:run(list!)
         else

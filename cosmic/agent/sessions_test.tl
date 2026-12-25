@@ -211,5 +211,6 @@ local function test_a_session_is_found_by_the_mark_of_its_first_prompt()
   local first, second = assert(Sessions.start(db, "/a", "m", 0)), assert(Sessions.start(db, "/b", "m", 0))
   assert(db:run("INSERT INTO messages (session, seq, message) VALUES (?1, 1, '{\"content\":\"hi mark-1\"}'), (?2, 1, '{}'), (?2, 2, '\"mark-1\"')",
     { { integer = first }, { integer = second } }))
+  assert(Sessions.fork(db, first, "/c", "m", 1))
   assert(Sessions.marked(db, "mark-1") == first and Sessions.marked(db, "mark-2") == false)
 end
