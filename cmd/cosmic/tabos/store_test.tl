@@ -591,6 +591,181 @@ local function test_a_begin_that_was_cut_off_keeps_what_others_have(tmp: string)
   end)
 end
 
+local function test_a_key_that_gives_way_is_kept(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.keys:write("secret.github", "old"))
+    end)
+    assert(Stored.settle(mac, true, "before"))
+    local first = desk(it).held
+    local all: mut {string: string} = {}
+    for name, body in pairs(desk(it).pieces) do
+      all[name] = body
+    end
+    assert(mac.keys:write("secret.github", "new of mac"))
+    assert(assert(Stored.save(mac, false)).saved)
+    desk(it).held = first
+    for name, body in pairs(all) do
+      desk(it).pieces[name] = body
+    end
+    assert(#assert(Stored.settle(mac, true, "before")).services == 1)
+    assert(phone:kept("secret.github") == "old" and mac:kept("secret.github") == "old" and mac:kept("secret.github.other") == "new of mac")
+    local said = assert(Stored.said(mac, true))
+    assert(said:find("cosmic key github --other", 1, true) ~= nil and assert(Stored.said(mac, false)) == said and assert(Stored.said(mac, false)) == "")
+    -- The other device has it too, and each of three keys stays.
+    assert(phone.keys:write("secret.github", "new of phone"))
+    assert(assert(Stored.save(mac, false)).saved)
+    assert(Stored.settle(phone, false, "elsewhere"))
+    assert(assert(Stored.save(phone, false)).saved)
+    assert(Stored.settle(mac, true, "before"))
+    assert(mac:kept("secret.github") == "new of phone" and mac:kept("secret.github.other") == "new of mac", mac:kept("secret.github.other"))
+  end)
+end
+
+local function test_a_lost_answer_and_a_save_after_it_ask_nothing(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.files:write("a.txt", "one"))
+    end)
+    assert(Stored.settle(mac, true, "before"))
+    assert(mac.files:write("a.txt", "two"))
+    it.lose = true
+    assert(Stored.save(mac, false) == nil)
+    assert(#assert(Stored.settle(phone, true, "before")).paths == 0)
+    assert(phone.files:write("a.txt", "three"))
+    assert(assert(Stored.save(phone, false)).saved)
+    local news = assert(Stored.look(mac))
+    local changed = news.changed
+    local aside = assert(Stored.settle(mac, true, "before"))
+    assert(not changed and #aside.paths == 0, "QUESTION " .. tostring(changed) .. " paths " .. tostring(#aside.paths) .. " " .. tostring(aside.paths[1]))
+  end)
+end
+
+local function test_a_begin_with_no_door_yet_says_so(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = device(it, tmp, "mac"), device(it, tmp, "phone")
+    -- The tab ends as store.due is to be written.
+    assert(mac.keys.db:exec("CREATE TRIGGER cut BEFORE INSERT ON keep WHEN NEW.name = 'store.due' AND EXISTS (SELECT 1 FROM keep WHERE name = 'store.on') BEGIN SELECT RAISE(ABORT, 'cut'); END"))
+    assert(Stored.begin(mac, INVITE, ONE) == nil)
+    assert(mac.keys.db:exec("DROP TRIGGER cut"))
+    if mac:on() then
+      assert(mac:kept("store.due") ~= "")
+    else
+      assert(Stored.begin(mac, INVITE, ONE))
+    end
+    assert(Stored.door(mac, ONE))
+    assert(Stored.find(phone, ONE))
+  end)
+end
+
+local function test_what_is_here_goes_on_while_the_store_is_asked(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.files:write("a.txt", "one"))
+    end)
+    assert(phone.files:write("p.txt", "p"))
+    assert(assert(Stored.save(phone, false)).saved)
+    local slow: mut {Stored.Store} = {}
+    local stopped: mut {boolean} = {}
+    slow[1] = Stored.of(mac.keys, mac.files, mac.dir, mac.work, ORIGIN, function(method: string, url: string, headers: {string: string}, body: string): (Stored.Reply) | (nil, Failure)
+      if #stopped == 0 then
+        stopped[1] = Stored.stay(slow[1]!)
+      end
+      return served(it, method, url, headers, body)
+    end)
+    local got = Stored.settle(slow[1]!, true, "before")
+    assert(got == nil and stopped[1] == true, "SETTLED " .. tostring(got ~= nil) .. " STOPPED " .. tostring(stopped[1]))
+    assert(phone:on())
+  end)
+end
+
+local function test_a_key_that_gave_way_elsewhere_is_kept(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.keys:write("secret.github", "old"))
+    end)
+    assert(Stored.settle(mac, true, "before"))
+    local first = desk(it).held
+    local all: mut {string: string} = {}
+    for name, body in pairs(desk(it).pieces) do
+      all[name] = body
+    end
+    assert(mac.files:write("m.txt", "m"))
+    assert(assert(Stored.save(mac, false)).saved)
+    desk(it).held = first
+    for name, body in pairs(all) do
+      desk(it).pieces[name] = body
+    end
+    assert(phone.keys:write("secret.github", "new of phone"))
+    assert(assert(Stored.save(phone, false)).saved)
+    assert(assert(Stored.look(mac)).apart)
+    assert(Stored.settle(mac, false, "elsewhere"))
+    assert(assert(Stored.save(mac, false)).saved)
+    local news = assert(Stored.look(phone))
+    assert(news.newer ~= nil and not news.changed)
+    assert(Stored.settle(phone, true, "before"))
+    assert(phone:kept("secret.github") == "old" and phone:kept("secret.github.other") == "new of phone")
+  end)
+end
+
+local function test_a_store_that_loses_pieces_is_left_alone(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac = device(it, tmp, "mac")
+    assert(mac.files:write("a.txt", "one"))
+    local parts: mut {string} = {}
+    for j = 1, 300 do
+      parts[j] = Hash.hkdf("sha512", "seed", "", tostring(j), 16000)
+    end
+    assert(mac.files:write("big", table.concat(parts), nil, false, 1))
+    assert(Stored.begin(mac, INVITE, ONE))
+    assert(mac.files:write("a.txt", "two"))
+    it.says = answer(400, { why = "a piece is not here" })
+    assert(Stored.save(mac, false) == nil)
+    local was = it.sent
+    assert(Stored.save(mac, false) == nil)
+    assert(it.sent == was)
+  end)
+end
+
+local function test_a_store_without_the_desktop_says_what_helps(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac = device(it, tmp, "mac")
+    assert(Stored.begin(mac, INVITE, ONE))
+    for name in pairs(it.boxes) do
+      it.boxes[name] = nil
+    end
+    assert(mac.files:write("a.txt", "two"))
+    local got, why = Stored.save(mac, true)
+    assert(got == nil and why.message:find("cosmic store off", 1, true) ~= nil)
+    assert(Stored.finish(mac))
+    assert(Stored.begin(mac, INVITE, ONE))
+  end)
+end
+
+local function test_a_device_that_was_long_away_follows(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.files:write("a.txt", "one"))
+    end)
+    assert(Stored.settle(mac, true, "before"))
+    for i = 1, 2100 do
+      assert(mac.files:write("a.txt", "v" .. tostring(i), nil, false, i))
+      assert(assert(Stored.save(mac, false)).saved)
+    end
+    local news = assert(Stored.look(phone))
+    local aside = assert(Stored.settle(phone, true, "before"))
+    assert(not news.changed and #aside.paths == 0, "QUESTION AFTER 2100 " .. tostring(news.changed) .. " " .. tostring(aside.paths[1]))
+  end)
+end
+
 local function test_a_save_goes_on_and_waits_as_it_is_told(tmp: string)
   Poll.run(function()
     local it = server()
@@ -635,7 +810,7 @@ local function test_a_save_goes_on_and_waits_as_it_is_told(tmp: string)
     assert(Stored.save(mac, false))
     local slow: mut {Stored.Store} = {}
     slow[1] = Stored.of(phone.keys, phone.files, phone.dir, phone.work, ORIGIN, function(method: string, url: string, headers: {string: string}, body: string): (Stored.Reply) | (nil, Failure)
-      if url:find("/piece/", 1, true) ~= nil then slow[1]!.stay = true end
+      if url:find("/piece/", 1, true) ~= nil then Stored.stay(slow[1]!) end
       return served(it, method, url, headers, body)
     end)
     assert(Stored.settle(slow[1]!, true, "before") == nil and text(phone, "a.txt") == "two")

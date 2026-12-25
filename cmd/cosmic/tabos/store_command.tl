@@ -53,16 +53,10 @@ other devices. On its own, it says how the store stands.
 
 It takes your files, your keys and your windows. The keys of a tailnet's machine stay on their device.
 Where two devices changed apart, you say which one goes on, and the files that changed on the other are kept in a folder. Where
-both have a key for the same service, that of the one that goes on is used.
+both have a key for the same service, that of the one that goes on is used, and `cosmic key NAME --other` uses the other.
 The passkey locks the desktop on this device too, as `cosmic lock` does. If you lose it, nobody can open your desktop, there
 or here: not you, either.
 ]]
-
---- `count` files, and the folder that has them.
-local function aside(count: integer, folder: string): string
-  if count == 0 then return "" end
-  return " " .. (if count == 1 then "1 file" else tostring(count) .. " files" end) .. " that only this device had: " .. folder
-end
 
 --- Does what `asked` says. `trouble` is why the last save did not work, "" where it did, and `split` whether another device saved
 --- apart.
@@ -80,7 +74,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if not on then
       return { text = "This desktop is on this device alone. `cosmic store on` keeps it for your other devices too, and `cosmic store open` brings one here.\n" }
     end
-    local _, at = store:last()
+    local at = store:known("store.last").at
     return { at = at, text = "Stored, sealed by your passkey. The last save here was at {at}.\n" ..
         (if split then "Another device saved since, so nothing is saved until you choose which one goes on: load the page again.\n" elseif trouble ~= "" then "The next one did not work yet: " .. trouble .. "\n" else "" end) ..
         (if store:kept("store.due") ~= "" then "The passkey that locks this desktop does not open the stored one yet: `cosmic store on` mends that.\n" else "" end) }
@@ -127,13 +121,13 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
     if typed == nil then
       local there, why = Stored.find(store, secret)
       if there == nil then return nil, why end
-      return { at = there.at, text = "Your desktop was saved at {at}. It takes the place of this one, and the files that only this device has are kept in a folder. Keys of services that both have are those of the stored one.\n", question = "Open it here? Type yes: " }
+      return { at = there.at, text = "Your desktop was saved at {at}. It takes the place of this one, and the files that only this device has are kept in a folder. For a service that both have a key for, that of the stored one is used, and yours is kept beside it.\n", question = "Open it here? Type yes: " }
     end
     if typed ~= "yes" then return { text = "Nothing was changed.\n" } end
     if not asked.locked then return { text = "", seal = true } end
     local kept, why = Stored.open(store, secret, "before-" .. asked.stamp)
     if kept == nil then return nil, why end
-    return { text = "Your desktop is here." .. aside(#kept.paths, kept.folder) .. "\n", reload = true }
+    return { text = "Your desktop is here.\n", reload = true }
   end
   if not on and store:kept("store.key") == "" then
     return nil, Failure.new("this desktop is not stored")

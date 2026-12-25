@@ -1,6 +1,7 @@
 --- The commands of the tab's terminal that are the tab's own work: `cosmic tailscale` and `cosmic key`. It reads their
 --- words and says theirs. What only the page can do, a passkey and a join, it asks of the page.
 
+local Carry = require("cmd.cosmic.tabos.carry")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
@@ -61,7 +62,7 @@ local record Commands
 end
 
 local TAILSCALE <const> = "cosmic tailscale up [--hostname=NAME] [--login-server=URL] [--control-key=KEY] [--auth-key=KEY] [--exit-node=NAME], down, logout or serve [on|off]"
-local KEY <const> = "cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it"
+local KEY <const> = "cosmic key anthropic|openai|openrouter|github [--clear | --other]; the key is asked for, so that no history holds it. --other uses the one of another device that gave way to this one"
 
 --- The string `name` of `one`, "" for none.
 local function of(one: {string: Json.Value}, name: string): string
@@ -172,30 +173,56 @@ local function key_of(one: Ways.Company, text: string): boolean
   return is_key(text, one.begins, 10, one.most)
 end
 
+--- Has the key of `id` that gave way to another be the one that is used, and that one be the last of those that wait.
+local function others(desk: Desk, id: string): (Answer) | (nil, Failure)
+  local name = "secret." .. id
+  local held, now = desk.read(name .. Carry.OTHER), desk.read(name)
+  local first = held:match("^[^\n]+")
+  if first == nil then return nil, Failure.new("no other key for " .. id .. " is kept") end
+  local rest = held:sub(#first + 2)
+  if now ~= "" and now ~= first then rest = (if rest ~= "" then rest .. "\n" else "" end) .. now end
+  -- One that is in both places is no loss where the tab ends between these.
+  for _, one in ipairs({ { name .. Carry.OTHER, first .. "\n" .. rest }, { name, first }, { name .. Carry.OTHER, rest } }) do
+    local ok, why = desk.write(one[1]!, one[2]!)
+    if ok == nil then return nil, why end
+  end
+  return { text = "The other key for " .. id .. " is used now" .. (if now ~= "" then ", and the one before it is kept: the same command brings it back" else "" end) .. ".\n" }
+end
+
 local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
-  local got, bad = Flags.parse(asked.words, 2, { ["--clear"] = false })
+  local got, bad = Flags.parse(asked.words, 2, { ["--clear"] = false, ["--other"] = false })
   if got == nil then return nil, bad end
-  local id, clear = got.words[1], got.set["--clear"] == true
-  if id == nil and not clear then
+  local id, clear, other = got.words[1], got.set["--clear"] == true, got.set["--other"] == true
+  if id == nil and not clear and not other then
     local out: mut {string} = {}
-    for _, one in ipairs(Ways.COMPANIES) do
-      out[#out + 1] = one.id .. ": " .. (if desk.read("secret." .. one.id) ~= "" then "kept in this tab" else "none" end)
+    local function says(name: string)
+      local line = name .. ": " .. (if desk.read("secret." .. name) ~= "" then "kept in this tab" else "none" end) ..
+        (if desk.read("secret." .. name .. Carry.OTHER) ~= "" then ", and one of another device: `cosmic key " .. name .. " --other` uses it" else "" end)
+      out[#out + 1] = line
     end
-    out[#out + 1] = "github: " .. (if desk.read("secret.github") ~= "" then "kept in this tab" else "none" end)
+    for _, one in ipairs(Ways.COMPANIES) do
+      says(one.id)
+    end
+    says("github")
     return { text = table.concat(out, "\n") .. "\n" }
   end
   local company: Ways.Company? = nil
   for _, one in ipairs(Ways.COMPANIES) do
     if one.id == id then company = one end
   end
-  if id == nil or #got.words > 1 or (company == nil and id ~= "github") then
+  if id == nil or #got.words > 1 or (company == nil and id ~= "github") or (clear and other) then
     return nil, Failure.new(KEY)
   end
   if clear then
     local ok, why = desk.write("secret." .. id, "")
     if ok == nil then return nil, why end
+    if desk.read("secret." .. id .. Carry.OTHER) ~= "" then
+      ok, why = desk.write("secret." .. id .. Carry.OTHER, "")
+      if ok == nil then return nil, why end
+    end
     return { text = "Forgotten.\n" }
   end
+  if other then return others(desk, id) end
   if not asked.again then
     if company ~= nil and company.id == "openrouter" then
       local page, why = desk.sign_in()

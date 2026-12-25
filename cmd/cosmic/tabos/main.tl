@@ -255,7 +255,8 @@ local class Desk
 
   --- What the page asks of the store by itself. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
   --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
-  --- whether there was one. `door`: the passkey of `secret` opens it too.
+  --- whether there was one. `door`: the passkey of `secret` opens it too, and `due` comes before
+  --- that passkey locks this tab. What the person is to be told is `said`, which a `settle` before a `reload` leaves for the `look` after it.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
     if self:kept("store.on") == "" then return { on = false } end
@@ -266,11 +267,17 @@ local class Desk
     local Store = require("cmd.cosmic.tabos.store")
     if what == "look" then
       local news, why = Store.look(self:store())
-      if news == nil then return nil, why end
+      if news == nil then
+        -- The next save finds it again, and has the page ask.
+        self.split = false
+        return nil, why
+      end
+      local said, why2 = Store.said(self:store(), false)
+      if said == nil then return nil, why2 end
       local newer = news.newer
       self.split = newer ~= nil
-      if newer == nil then return { on = true } end
-      return { on = true, newer = true, at = newer.at, changed = news.changed }
+      if newer == nil then return { on = true, said = said } end
+      return { on = true, newer = true, at = newer.at, changed = news.changed, said = said }
     elseif what == "door" then
       local secret = Codec.unbase64(Json.string_of(ask["secret"]) or "")
       if secret == nil or #secret ~= 32 then
@@ -281,17 +288,21 @@ local class Desk
       return { on = true }
     end
     if what == "stay" then
-      local there = self:store()
-      there.stay = true
-      return { on = true, stopped = there.settling }
+      return { on = true, stopped = Store.stay(self:store()) }
+    elseif what == "due" then
+      local ok, why = Store.due(self:store())
+      if ok == nil then return nil, why end
+      return { on = true }
     end
     local theirs = ask["theirs"] == true
     local aside, why = Store.settle(self:store(), theirs, (if theirs then "before-" else "elsewhere-" end) .. (Json.string_of(ask["stamp"]) or ""))
-    if aside == nil then return nil, why end
     self.split = false
+    if aside == nil then return nil, why end
+    local said, why2 = Store.said(self:store(), ask["reload"] == true)
+    if said == nil then return nil, why2 end
     if theirs then self.story = Story.open(self.keys, self.files) end
     self:event("files", {})
-    return { on = true, folder = aside.folder, aside = Json.array(table.move(aside.paths, 1, #aside.paths, 1, {})) }
+    return { on = true, said = said, aside = Json.array(table.move(aside.paths, 1, #aside.paths, 1, {})) }
   end
 
   --- The words of `sound`, which the page recorded in the form `kind`: by the first company that hears and has a key here.

@@ -212,8 +212,9 @@ const tab = {
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
     const {signal} = Lock.over, {key, lock, secret} = await Lock.make(signal);
     signal.throwIfAborted();
-    await move(undefined, key, lock);
     // The new passkey opens the stored desktop too, where there is one.
+    await cosmic('store', {what: 'due'});
+    await move(undefined, key, lock);
     await cosmic('store', {what: 'door', secret: to64(secret)}).catch(error => note(error.message));
     return {id: from64(lock.id), secret};
   }),
@@ -222,7 +223,11 @@ const tab = {
     const ask = () => tab.command({...given, locked: !!keep.lock});
     if (given.words[1] !== 'open') return ask();
     if (!given.typed) { busy(); return ask(); }
-    return change(async () => { await typed_kept(); const got = await ask(); if (got.reload) leaving = true; return got; });
+    // What is typed as the other one comes would go with this one.
+    return change(async () => {
+      await typed_kept(); const at = document.activeElement; $('desk').inert = true;
+      try { const got = await ask(); if (got.reload) leaving = true; return got; } finally { if (!leaving) { $('desk').inert = false; at?.focus(); } }
+    });
   },
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
@@ -455,35 +460,47 @@ function stamp() {
   const now = new Date(), two = number => String(number).padStart(2, '0');
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
 }
+/** Tells the person what the store put aside, in the first terminal, or once there is one. */
+let untold = '';
+function put_aside(said) {
+  if (!said) return;
+  note(said.trim());
+  const w = [...windows.values()].find(w => w.main);
+  if (w) w.terminal.say(said, 'hint'); else untold += said;
+}
 let deciding = null;
 /** Has the person say which desktop goes on, this one or the one that another device saved. `begun` is whether this one is open already. */
 function elsewhere(news, begun = true) {
   return deciding ??= (async () => {
     const {choose} = await import('./carry.js');
     await choose(news, async theirs => {
-      const settle = () => cosmic('store', {what: 'settle', theirs, stamp: stamp()});
-      if (!begun || !theirs) { const {aside, folder} = await settle(); if (aside.length) { await kernel.next(() => kernel.told(aside)); note(`The files that only the other one had are in ${folder}`); } return; }
+      const reload = begun && theirs, settle = () => cosmic('store', {what: 'settle', theirs, reload, stamp: stamp()});
+      if (!reload) { const {aside, said} = await settle(); if (aside.length) await kernel.next(() => kernel.told(aside)); return put_aside(said); }
       await change(async () => { await typed_kept(); await settle(); leaving = true; });
       location.reload();
     });
   })().catch(error => note(error.message)).finally(() => { deciding = null; });
 }
+const looked = news => { put_aside(news.said); if (news.newer) return elsewhere(news); };
 /** Asks the store, and has the person say which one goes on where it has another. */
-const ask_elsewhere = () => cosmic('store', {what: 'look'}).then(news => { if (news.newer) return elsewhere(news); }).catch(error => note(error.message));
+const ask_elsewhere = () => cosmic('store', {what: 'look'}).then(looked).catch(error => note(error.message));
 /** Whether another device saved this desktop since, where it is stored: that one goes on if nothing changed here, and else the person says which. */
 async function followed() {
   const look = cosmic('store', {what: 'look'}), news = await Promise.race([look, new Promise(done => setTimeout(done, 2500))]);
   // No start waits longer for the network.
-  if (!news) return void look.then(news => { if (news.newer) return elsewhere(news); }).catch(error => note(error.message));
+  if (!news) return void look.then(looked).catch(error => note(error.message));
+  put_aside(news.said);
   if (!news.newer) return;
   if (news.changed) return elsewhere(news, false);
   who('opening what another device saved');
   // A slow network keeps nobody out: after a while what is here goes on, and the person is asked.
-  let late;
+  let late; const settling = cosmic('store', {what: 'settle', theirs: true, stamp: stamp()}); settling.catch(() => {});
   const end = new Promise(done => { late = setTimeout(done, 10_000, true); });
   try {
-    if (await Promise.race([cosmic('store', {what: 'settle', theirs: true, stamp: stamp()}), end]) !== true) return;
-    if ((await cosmic('store', {what: 'stay'})).stopped) setTimeout(() => elsewhere(news), 0);
+    const got = await Promise.race([settling, end]);
+    if (got !== true) put_aside(got.said);
+    else if ((await cosmic('store', {what: 'stay'})).stopped) setTimeout(() => elsewhere(news), 0);
+    else put_aside((await settling).said);
   } finally { clearTimeout(late); who(''); }
 }
 async function desktop(key) {
@@ -502,6 +519,7 @@ async function desktop(key) {
   await lingered; await back(); heaven.open(hurry); localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
+  if (untold) { [...windows.values()].find(w => w.main)?.terminal.say(untold, 'hint'); untold = ''; }
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => {
     if (document.hidden) keepShape().then(() => cosmic('store', {what: 'save'})).catch(() => {});

@@ -17,12 +17,16 @@ local Home = require("cmd.cosmic.tabos.home")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
 local Sqlite = require("cosmic.sqlite")
+local String = require("cosmic.string")
+local Ways = require("cmd.cosmic.tabos.ways")
 local layout = require("internal.cosmic.artifact_layout")
 
 --- What [`Carry.replace`] put aside.
 local record Aside
   folder: string
   paths: {string}
+  --- The services for which each side had another key. That of the one that goes on is used, and the other is kept beside it: [`Carry.OTHER`].
+  services: {string}
   --- Whether this desktop is now the other one, as it is, with nothing more in it.
   same: boolean
 end
@@ -31,9 +35,12 @@ local record Carry
   type Aside = Aside
   --- Where the sealed part lies in a cosmic, among the files of the page ([`cmd.cosmic.desktop`]).
   PATH: string
+  --- What follows the name of a service's key for those of other devices that gave way to it, one in each line.
+  OTHER: string
 end
 
 Carry.PATH = "desktop/state.sealed"
+Carry.OTHER = ".other"
 
 --- What a sealed part begins with, which its seal is bound to.
 local MAGIC <const> = "cosmic desktop 1\n"
@@ -307,9 +314,21 @@ local function secrets(db: Sqlite.Handle, from: string): ({string: string}) | (n
   return out
 end
 
---- Brings the keys of the database `state` into `keys`, where `theirs` go on: each key that only one side changed is as that side has it, and one that both
---- changed is as the side has it that goes on, but for one that was removed there and is another here. It returns how many keys came from the side that does not go on.
-local function keyed(keys: Home.Keys, theirs: boolean): (integer) | (nil, Failure)
+--- The lines of `first`, then those of `second` that are not among them.
+local function lines_of(first: string, second: string): string
+  local seen: mut {string: boolean} = {}
+  local out: mut {string} = {}
+  for line in (first .. "\n" .. second):gmatch("[^\n]+") do
+    if seen[line] == nil then out[#out + 1] = line end
+    seen[line] = true
+  end
+  return table.concat(out, "\n")
+end
+
+--- Brings the keys of the database `state` into `keys`, where `theirs` go on. A key that only one side changed is as that side has it. Where both
+--- changed it, it is as the side has it that goes on, but for one that was removed there and is another here; and the key of a service that gives
+--- way is kept beside it. It returns how many keys came from the side that does not go on, and the services with a key that gave way.
+local function keyed(keys: Home.Keys, theirs: boolean): (integer, {string}) | (nil, Failure)
   local db = keys.db
   local mine, why = secrets(db, "main.keep")
   if mine == nil then return nil, why end
@@ -329,17 +348,33 @@ local function keyed(keys: Home.Keys, theirs: boolean): (integer) | (nil, Failur
   end
   for name, held in pairs(lost) do
     local won = wins[name] or ""
-    local changed = common[name] ~= Hash.hex_sha256(held)
-    if changed and held ~= won and (won == "" or common[name] == Hash.hex_sha256(won)) then
+    if held == won or common[name] == Hash.hex_sha256(held) then continue end
+    if won == "" or common[name] == Hash.hex_sha256(won) then
       out[name] = held
       more = more + 1
+    elseif String.ends_with(name, Carry.OTHER) then
+      out[name] = lines_of(won, held)
+      more = more + 1
     end
+  end
+  local services: mut {string} = {}
+  local all: mut {string} = { "github" }
+  for _, one in ipairs(Ways.COMPANIES) do
+    all[#all + 1] = one.id
+  end
+  for _, id in ipairs(all) do
+    local name = "secret." .. id
+    local held, now = lost[name] or "", out[name] or ""
+    if held == "" or held == now or common[name] == Hash.hex_sha256(held) then continue end
+    out[name .. Carry.OTHER] = lines_of(held, out[name .. Carry.OTHER] or "")
+    services[#services + 1] = id
+    more = more + 1
   end
   for name, held in pairs(out) do
     local ok, why4 = keys:write(name, held)
     if ok == nil then return nil, why4 end
   end
-  if not theirs then return more end
+  if not theirs then return more, services end
   local ok, why5 = db:exec("DELETE FROM main.keep WHERE (" .. PASSING .. ") AND NOT (" .. MACHINE .. "); " ..
       "INSERT INTO main.keep (name, value) SELECT name, value FROM state.keep WHERE (" .. PASSING .. ") AND NOT (" .. MACHINE .. ")")
   if ok == nil then return nil, why5 end
@@ -352,12 +387,12 @@ local function keyed(keys: Home.Keys, theirs: boolean): (integer) | (nil, Failur
   end
   local control, why7 = value_of(db, "main.keep", "tab.control")
   if control == nil then return nil, why7 end
-  if control ~= "" then return more end
+  if control ~= "" then return more, services end
   ok, why5 = db:exec("INSERT OR REPLACE INTO main.keep (name, value) SELECT name, value FROM state.keep WHERE name LIKE 'tab.%' OR name = 'secret.suffix'")
   if ok == nil then return nil, why5 end
   ok, why5 = keys:write("tab.down", "yes")
   if ok == nil then return nil, why5 end
-  return more
+  return more, services
 end
 
 --- The two sides of [`Carry.replace`].
@@ -440,15 +475,17 @@ function Carry.replace(keys: Home.Keys, files: Home.Files, dir: string, path: st
   local ok, why5 = keys.db:run("ATTACH DATABASE ?1 AS state", { path })
   if ok == nil then return nil, why5 end
   local more = 0
+  local services: mut {string} = {}
   done, why2 = keys.db:transact(function(): (true) | (nil, Failure)
-    local count, why6 = keyed(keys, how.theirs)
-    if count == nil then return nil, why6 end
+    local count, gave = keyed(keys, how.theirs)
+    if count == nil then return nil, gave end
     more = count
+    services = table.move(gave, 1, #gave, 1, {})
     return true
   end)
   local _, _ = keys.db:exec("DETACH DATABASE state")
   if done == nil then return nil, why2 end
-  return { folder = folder, paths = paths, same = how.theirs and more == 0 and #paths == 0 }
+  return { folder = folder, paths = paths, services = services, same = how.theirs and more == 0 and #paths == 0 }
 end
 
 --- Copies the rest of `from` to `into`, and to `hasher`.
