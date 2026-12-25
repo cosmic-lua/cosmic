@@ -82,6 +82,10 @@
 ---                                          step (SIGINT stops a tool or
 ---                                          a request at once)
 ---     {"type":"resume"}                    finishes an unfinished turn
+---     {"type":"history"}                   tells the messages so far, each
+---                                          a message event with
+---                                          "past":true, then
+---                                          {"type":"history","messages":4}
 ---
 --- Between turns, steer and follow_up run as prompts.
 ---
@@ -1386,7 +1390,11 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if c ~= nil and c["type"] == "steer" and text is string and c["attachments"] == nil then
           steers[#steers + 1] = text
         elseif c ~= nil and c["type"] == "abort" then
-          stopping = true
+          -- What was sent before it is not to run either.
+          stopping, queue = true, {}
+          for i = #steers, 1, -1 do
+            table.remove(steers, i)
+          end
         elseif c ~= nil then
           queue[#queue + 1] = c
         end
@@ -1400,11 +1408,18 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if line == nil then return bare.ok end
         c = command(line)
       end
-      if c ~= nil then
+      if c ~= nil and c["type"] == "history" then
+        for _, message in ipairs(s.messages) do
+          emit(r, { type = "message", past = true, message = message })
+        end
+        emit(r, { type = "history", messages = #s.messages })
+      elseif c ~= nil and c["type"] == "abort" then
+        -- The turn that it was for has ended.
+      elseif c ~= nil then
         local kind, text = c["type"], c["text"]
         local go: Go? = nil
         local refusal = "not a command: prompt, steer, follow_up (each with text; prompt and follow_up with " ..
-          "attachments, if any), abort or resume"
+          "attachments, if any), abort, resume or history"
         if kind == "steer" and c["attachments"] ~= nil then
           refusal = "steer takes no attachments: send them with a prompt or a follow_up"
         elseif (kind == "prompt" or kind == "steer" or kind == "follow_up") and text is string and

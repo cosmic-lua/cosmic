@@ -296,6 +296,12 @@ local function test_json_rpc_and_resume_on_the_command_line()
     r.out)
   r = cli({ "rpc", "--continue" }, KEYED, { text_reply("x") }, { '{"type":"resume"}' })
   assert(r.out:find('"error":"no unfinished turn"', 1, true) ~= nil, r.out)
+  -- What was said so far, for a program that shows it: before a turn of this run, and after one.
+  r = cli({ "rpc", "--continue" }, KEYED, { text_reply("more") },
+    { '{"type":"history"}', '{"type":"prompt","text":"then"}', '{"type":"history"}' })
+  local before, after = r.out:match('"messages":(%d+),"type":"history".*"messages":(%d+),"type":"history"')
+  assert(before ~= nil and tonumber(after) == tonumber(before)! + 2, r.out)
+  assert(select(2, r.out:gsub('"past":true', "")) == tonumber(before)! + tonumber(after)!, r.out)
   assert(cli({ "rpc", "x" }, KEYED, {}).code == Flags.REFUSED)
   -- A prompt and a follow_up carry files as base64; one that cannot be read is an error event, and no turn.
   local png, wav = Codec.base64("\137PNG\r\n\26\nrest"), Codec.base64("RIFF\0\0\0\0WAVEfmt ")
