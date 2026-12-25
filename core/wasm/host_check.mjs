@@ -568,12 +568,6 @@ async function programs() {
   }
 }
 
-await agrees('plain', {spare: 8});
-await agrees('sealed', sealed);
-await refusals();
-await tampering();
-mounts();
-marks();
 /** What a Blob held is gone once it is cut to nothing, whether it was read before or not, and what is cut in part stays. */
 function blobs() {
   // What a worker has to read a Blob at once, which Node has not.
@@ -588,6 +582,12 @@ function blobs() {
   delete globalThis.FileReaderSync;
 }
 
+await agrees('plain', {spare: 8});
+await agrees('sealed', sealed);
+await refusals();
+await tampering();
+mounts();
+marks();
 hides();
 policies();
 blobs();
