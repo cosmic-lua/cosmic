@@ -13,7 +13,7 @@ import {COSMIC, Unloaded, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
-import {editor} from './highlight.js';
+import {colored, editor} from './highlight.js';
 import {question, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 
@@ -895,7 +895,11 @@ async function view(path, agent) {
   if (/html/.test(kind) || !text) return browse('tab:/' + encodeURIComponent(path), undefined, {agent});
   const w = shown(show('text ' + path, path, 640, 520), agent);
   w.says = async () => ({text: decoder.decode(bytes)});
-  if (!/\.md$/i.test(path)) { w.body.replaceChildren(el('pre', decoder.decode(bytes), {className: 'text', tabIndex: 0})); return w; }
+  if (!/\.md$/i.test(path)) {
+    const text = el('pre', null, {className: 'text', tabIndex: 0});
+    colored(text, decoder.decode(bytes), said => tab.colors(said, path)).catch(error => note(error.message)); w.body.replaceChildren(text);
+    return w;
+  }
   const page = el('div', null, {className: 'page'});
   page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
   linked(page, to => {
