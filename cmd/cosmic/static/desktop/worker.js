@@ -46,8 +46,8 @@ const pooled = async (pool, create = false) => (await navigator.storage.getDirec
 
 /** Makes the pool `pool`, whose files `key` opens. */
 async function make(pool, key) {
-  // Its key lies beside it, with the file that is to hold the lock, and then the word that it is whole: a page that finds that
-  // word takes this pool and erases the other, and one that does not erases this.
+  // Its key lies beside it, with the file that is to hold the lock, and then the word that it is whole: a page that does not
+  // find that word erases this and makes another.
   const at = await pooled(pool, true);
   await put(at, 'key', to64(key)); await put(at, 'lock', ''); await put(at, 'whole', 'yes');
 }
