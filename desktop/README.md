@@ -29,7 +29,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `script`. It has the look of the desktop, whose variables every page of a file can use. Any other page of a file asks once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
   or the last two starts did not last, and is there again at the start after.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
-  address. So a page with scripts lies in a frame that `sw.js` answers with `Connection-Allowlist`, which Chrome knows since
+  address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
   holds the ways out; it needs Playwright's `chromium` channel, as its headless shell connects ahead for no page.
 - `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the

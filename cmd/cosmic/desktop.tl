@@ -123,6 +123,12 @@ local function answering(core: string, say: function(line: string)): function(Se
     end
     local headers: mut {string: string} = { ["Content-Type"] = found.type, ["Cache-Control"] = "no-cache",
       ["X-Content-Type-Options"] = "nosniff", ["Vary"] = "Accept-Encoding" }
+    -- The frame of a drawn page, whose scripts run where the browser lets it connect to nothing: what sw.js of the page
+    -- answers with where the desktop is published, as it has a service worker there alone.
+    if path == "frame.html" and request.query == "held" then
+      headers["Connection-Allowlist"] = "(response-origin)"
+      return { status = 200, headers = headers, body = (found.data:gsub('<meta charset="utf%-8">', '%0<meta name="held">', 1)) }
+    end
     local zipped = found.gzip
     if zipped ~= nil and Server.encoding(request.headers["accept-encoding"], { "gzip" }) == "gzip" then
       headers["Content-Encoding"] = "gzip"
