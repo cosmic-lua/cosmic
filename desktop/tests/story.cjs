@@ -25,11 +25,19 @@ await t.type('cosmic sky.tl');await t.p.waitForSelector('.gazing');await t.p.wai
 const seen=await t.p.evaluate(()=>{const m=new DOMMatrix(getComputedStyle([...document.querySelectorAll('.heaven')].at(-1)).transform),i=[...document.querySelectorAll('.heaven')].at(-1),k=Math.max(i.clientWidth/960,i.clientHeight/520),at=m.transformPoint({x:i.clientWidth/2+(484-480)*k,y:i.clientHeight/2+(474.7-260)*k});return[at.x/innerWidth,at.y/innerHeight,getComputedStyle(document.querySelector('.window')).opacity,document.querySelector('.term').innerText.includes('There you are')]});
 assert(Math.abs(seen[0]-0.5)<0.03&&Math.abs(seen[1]-0.45)<0.03&&seen[2]==='0'&&seen[3]===false,seen.join(' '));
 await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('There you are, Ada.'),null,{timeout:9000});await t.p.waitForFunction(()=>getComputedStyle(document.querySelector('.window')).opacity==='1');
-await said('cosmic notes.tl','leave me a word');await said('cosmic notes.tl Its name is Ada','5. Its name is Ada');
-await t.type('cosmic repl');await t.p.waitForTimeout(700);await t.type('exit()');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Someone has answered you'));
-await said('cat reply.txt','Ada. That is a better name');
+await said('cosmic notes.tl','leave me a word');// A quote left open says so, and nothing of it counts as done.
+const shows=words=>t.p.waitForFunction(words=>document.querySelector('.term').innerText.includes(words),words,{timeout:8000});
+const tap=async words=>{await t.p.locator('.types',{hasText:words}).last().click();assert.equal(await t.p.evaluate(()=>tab.front().input.value),words);await t.p.keyboard.press('Enter');};
+await t.type("cosmic notes.tl It's Ada");await shows('A quote in that line is open');await t.type('ls');await t.p.waitForTimeout(700);
+assert(!/It is written down/.test(await t.p.evaluate(()=>document.querySelector('.term').innerText)));await tap("'");await shows('It is written down in a database');
+// What is offered can be tapped inside of a program too.
+await tap('cosmic repl');await t.p.waitForTimeout(700);await tap('2.512 ^ (1.98 - 0.85)');await shows('2.83');await tap('exit()');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Someone has answered you'));
+await said('cat reply.txt','Ada. That is a better name');await shows('Would Ada look good with a ring');
+await t.run('edit sky.tl');const ring=t.p.locator('.window',{has:t.p.locator('[data-path="sky.tl"]')});await ring.locator('textarea').fill((await ring.locator('textarea').inputValue()).replace('boolean = false','boolean = true'));await ring.locator('button',{hasText:'Run'}).click();await shows('It suits Ada.');
+// Where a window closes, the terminal in front has the keyboard.
+await ring.locator('.close').click();
 await t.type('cosmic lock');await t.p.waitForTimeout(500);const live=await t.p.evaluate(()=>tab.front().idle);if(!live)await t.p.keyboard.press('Control+c');
-await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Would Ada look good with a ring'),null,{timeout:6000});
+await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('What else could you draw'),null,{timeout:6000});
 // It is there after a reload, and nothing is said again.
 await t.p.reload();await t.idle();await t.p.waitForSelector('img.heaven');await one();
 // Nothing in the file runs or is asked for, and one that is damaged changes nothing.

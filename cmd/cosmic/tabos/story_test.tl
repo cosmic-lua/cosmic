@@ -58,14 +58,19 @@ local function test_the_story_goes_on_as_it_is_followed()
   has(named, "This is cosmic,")
   has(named, "cosmic notes.tl")
   assert(files:write("notes.db", "", "text/plain"))
-  has(after(story, "cosmic notes.tl"), "cosmic notes.tl It has a name now")
-  has(after(story, "cosmic notes.tl It has a name now"), "cosmic repl")
+  has(after(story, "cosmic notes.tl"), 'cosmic notes.tl "It has a name now"')
+  has(after(story, 'cosmic notes.tl "It has a name now"'), "cosmic repl")
   assert(files:read("reply.txt") == nil)
   local answered = assert(story:act({ about = "line", line = "cosmic repl", status = 0 }))
   has(tostring(answered["say"]), "cat reply.txt")
   assert(Json.encode(answered["wrote"]!) == '["reply.txt"]', "the page gives it to the programs that run")
   has(assert(files:read("reply.txt")), "\nB & <b>. That is a better name")
-  has(after(story, "cat reply.txt"), "cosmic lock")
+  has(after(story, "cat reply.txt"), "good with a ring")
+  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("RING <const>: boolean = false", "RING <const>: boolean = true")), "text/plain"))
+  local ringed = assert(story:act({ about = "line", line = "cosmic sky.tl", status = 0 }))
+  assert(ringed["shows"] == "star")
+  has(tostring(ringed["say"]), "It suits B & <b>.")
+  has(tostring(ringed["say"]), "cosmic lock")
   -- Who makes no passkey is not held up, and hears of it again.
   has(after(story, "cosmic lock", 130), "cosmic docs")
   assert(not (story.seen["lock"] == true))
@@ -97,7 +102,7 @@ local function test_who_finds_the_notes_alone_is_asked_for_a_word_too()
   for _ = 1, 8 do
     all = all .. hint(story)
   end
-  has(all, "cosmic notes.tl Its name is Ada")
+  has(all, 'cosmic notes.tl "Its name is Ada"')
 end
 
 local function test_a_sample_that_is_as_it_came_makes_way()
@@ -106,6 +111,13 @@ local function test_a_sample_that_is_as_it_came_makes_way()
   assert(files:write("stars.csv", "mine\n", "text/csv"))
   assert(story:act({ about = "arrive", name = "" }))
   assert(files:read("notes.tl") == "print(1)\n" and files:read("stars.csv") == "mine\n")
+end
+
+local function test_a_sky_that_knows_of_no_ring_is_not_asked_for_one()
+  local story, files = fresh("here story ls light edit check sql name notes word repl reply")
+  assert(files:write("sky.tl", "print(1)\n", "text/plain"))
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
+  has(hint(story), "cosmic lock")
 end
 
 local function test_who_does_other_things_is_left_alone()
@@ -125,7 +137,7 @@ local function test_hint_goes_on_where_it_is_asked_twice()
   assert(story:act({ about = "arrive", name = "" }))
   has(hint(story), "ls")
   has(hint(story), "cosmic sky.tl")
-  has(hint(story), "0 of 19")
+  has(hint(story), "0 of 20")
 end
 
 local function test_a_sample_that_comes_late_is_no_change_of_the_visitor()
@@ -206,6 +218,6 @@ end
 local function test_a_place_that_goes_with_the_tab_says_so()
   local story = fresh()
   has(tostring(assert(story:act({ about = "arrive", name = "your-fresh-start" }))["motd"]), "never met you")
-  story.offered = 11
+  story.offered = 12
   has(tostring(assert(story:act({ about = "hint", fresh = true }))["say"]), "goes with the tab")
 end

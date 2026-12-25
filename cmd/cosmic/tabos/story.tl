@@ -37,6 +37,8 @@ local record Now
   star: string
   --- The visitor was told of the notes of whoever was here before.
   mut told: boolean
+  --- Whether the star of stars.csv that belongs nowhere has a ring in sky.tl: "true" or "false", or "" where that program knows of none.
+  ring: string
   --- The visitor named the star and left a word, and the answer has a file to stand in.
   answer: boolean
 end
@@ -47,6 +49,8 @@ local record Step
   words: string
   --- A line that does it as it stands, on a first visit and on a phone too.
   line: string
+  --- Words that stand below the line.
+  below?: string
   --- The Lua patterns of the lines that do it.
   by: {string}
   --- Whether it can be done now.
@@ -71,8 +75,7 @@ I saw a light in the south.
 
 {star}. That is a better name than the one that I had for it, which was a number.
 
-I kept this place for some time. I drew the sky, and I left it with one star that had no name and
-one program that did not start, for want of a single letter. {mended}
+I kept this place for some time. I drew the sky, and I left it with one star that had no name and one program that did not start, for want of a single letter. {mended}
 
 It is yours now. Change what you like. You will not break anything here that you cannot mend.
 
@@ -105,22 +108,28 @@ local STEPS <const>: {Step} = {
     when = function(now: Now): boolean
       return now.has["notes.tl"] == true and not (now.has["notes.db"] == true)
     end },
-  { name = "word", words = "You did all that they asked for, but one thing. Leave them a word.", line = "cosmic notes.tl Its name is {star}", by = { "^cosmic %S*notes%.tl%s+%S" },
+  { name = "word", words = "You did all that they asked for, but one thing. Leave them a word, between quotes.", line = 'cosmic notes.tl "Its name is {star}"', by = { "^cosmic %S*notes%.tl%s+%S" },
     when = function(now: Now): boolean
       return now.told and now.has["notes.db"] == true and now.star ~= "" and now.star ~= "?"
     end,
     after = "It is written down in a database, notes.db, and stands there the next time that the program runs." },
-  { name = "repl", words = "How much brighter than the pole star is {star}? Ask the language itself. In it, enter `2.512 ^ (1.98 - 0.85)`, and then `exit()`.", line = "cosmic repl", by = { "^cosmic repl", "^repl" } },
+  { name = "repl", words = "How much brighter than the pole star is {star}? Ask the language itself.", line = "cosmic repl",
+    below = "In it, enter `2.512 ^ (1.98 - 0.85)`, and then `exit()`.", by = { "^cosmic repl", "^repl" } },
   { name = "reply", words = "Someone has answered you.", line = "cat reply.txt", by = { "^cat reply%.txt" }, when = function(now: Now): boolean
     return now.answer
   end },
+  { name = "ring", words = "Would {star} look good with a ring? The program that draws the sky can give it one: near its top, change `false` to `true`, and press Run.",
+    line = "edit sky.tl", by = { DRAW }, when = function(now: Now): boolean
+      return now.ring ~= "" and now.star ~= "" and now.star ~= "?"
+    end,
+    did = function(now: Now): boolean return now.ring == "true" end, after = "It suits {star}.", shows = "star" },
   { name = "lock", words = "All of this is yours to keep. A passkey can lock it, so that only you open it again. That can wait: `hint` goes on.", line = "cosmic lock",
     by = { "^cosmic lock%s*$" }, when = function(now: Now): boolean return not now.locked end },
-  { name = "docs", words = "Would {star} look good with a ring? How to draw one is written down, as all is that cosmic can do.", line = "cosmic docs Svg.circle", by = { "^cosmic docs" } },
+  { name = "docs", words = "What else could you draw? How to do it is written down, as all is that cosmic can do.", line = "cosmic docs Svg", by = { "^cosmic docs" } },
   { name = "guide", words = "All of this is one file, and it runs on your computer, too.", line = "guide home", by = { "^guide" } },
   { name = "git", words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
     by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
-  { name = "agent", words = "Someone here writes programs. They need a key.", line = "cosmic key openrouter", by = { "^cosmic key %l", "^cosmic agent key %l" },
+  { name = "agent", words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic key openrouter", by = { "^cosmic key %l", "^cosmic agent key %l" },
     when = function(now: Now): boolean return not now.model end, did = function(now: Now): boolean
       return now.model
     end,
@@ -138,7 +147,7 @@ local STEPS <const>: {Step} = {
 local REFUSED <const> = 4
 
 --- The number of the step that ends the story, `lock`; those after it are doors.
-local STORY <const> = 11
+local STORY <const> = 12
 
 --- The number of the step `name`.
 local NAME <const> = 6
@@ -220,6 +229,7 @@ local FORMER_SAMPLES <const>: {string: string} = {
   ["fded01f0093558c28964402302eba95de6d929b6515bd92ac822a181b4e63416"] = "stars.csv",
   ["aafb26bccfb2f095660006b1a49e50d1a0e45dd05f6c97f0a397b9a03b9e1af3"] = "lost.tl",
   ["0184291bfd659aed18504c1234dff5f7cc46e83ddc9d16bea6c2e0ac00971320"] = "notes.tl",
+  ["9b47d5619366148e3665b849b6bb4c0c182dc6bc6fc8175b3a6cd743d383acf7"] = "sky.tl",
   ["c2a9beaba735dc37492661b2502cb0849d8c894bf8678e8e8801aae63b4af4d4"] = "notes.tl",
 }
 
@@ -301,7 +311,7 @@ local class Story
     for _, file in ipairs(list) do
       has[file.path] = true
     end
-    local star = ""
+    local star, sky = "", self:text("sky.tl")
     for line in self:text("stars.csv"):gmatch("[^\r\n]+") do
       if line:find(",11.90,-49.50,", 1, true) ~= nil then
         star = first_cell(line):match("^%s*(.-)%s*$") or ""
@@ -309,7 +319,7 @@ local class Story
       end
     end
     return { model = ask["model"] == true, up = ask["up"] == true, locked = ask["locked"] == true, offered = ask["offered"] == true, fresh = ask["fresh"] == true, has = has,
-      changed = has["sky.tl"] == true and self:text("sky.tl") ~= self.came, star = star, told = self.seen["told-notes"] == true,
+      changed = has["sky.tl"] == true and sky ~= self.came, ring = sky:match("local RING <const>: boolean = (%l+)") or "", star = star, told = self.seen["told-notes"] == true,
       answer = self.seen["word"] == true and star ~= "" and star ~= "?" and (self.seen["answered"] == true or not (has["reply.txt"] == true)) }
   end
 
@@ -340,14 +350,15 @@ local class Story
     elseif step.name == "name" and now.star ~= "?" then
       words, line = "It has a name now. Draw again.", "cosmic sky.tl"
     elseif step.name == "word" and now.star:find("^[%w \128-\255-]+$") == nil then
-      line = "cosmic notes.tl It has a name now"
+      line = 'cosmic notes.tl "It has a name now"'
     elseif step.name == "reply" and not (self.seen["answered"] == true and now.has["reply.txt"] == true) then
       local mended = if self.seen["finished"] == true then "You mended both." elseif not (now.has["lost.tl"] == true) then "The star has its name now." else "The star has its name now. The letter is still yours to find, in lost.tl." end
       local ok, _ = self:put("reply.txt", called((REPLY:gsub("{mended}", mended)), now.star))
       if ok ~= nil then self.seen["answered"] = true end
     end
     words, line = called(words, now.star), called(line, now.star)
-    return linked(words) .. "\n\n    " .. typed(line) .. "\n"
+    local below = step.below
+    return linked(words) .. "\n\n    " .. typed(line) .. "\n" .. (if below ~= nil then "\n" .. linked(below) .. "\n" else "" end)
   end
 
   --- What `line`, which ended with `status`, did: the words that follow it, or "".
@@ -502,6 +513,11 @@ local class Story
       if held ~= nil and Hash.hex_sha256(held) == hash then
         local ok, trouble = self:put(path, Samples[path]!)
         if ok == nil then bad = trouble end
+        if path == "sky.tl" then
+          self.came = Samples[path]!
+          local kept, lost = self.keys:write("secret.story.sky", self.came)
+          if kept == nil then bad = lost end
+        end
         if path == "notes.tl" and self.files:read("notes.db") ~= nil then
           self.seen["old-notes"] = true
         end

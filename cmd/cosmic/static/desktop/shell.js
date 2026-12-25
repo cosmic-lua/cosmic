@@ -80,7 +80,7 @@ export class Shell {
         text += lines.decode(bytes, {stream: true});
         for (let cut; (cut = text.indexOf('\n')) >= 0;) {
           const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
-          if (mark === 'A') this.terminal.rest(Number(rest)); else if (mark === 'B') this.terminal.ready(); else { this.terminal.idle = false; this.line(rest); }
+          if (mark === 'A') this.terminal.rest(parseInt(rest), rest.endsWith(' more')); else if (mark === 'B') this.terminal.ready(); else { this.terminal.idle = false; this.terminal.whole = rest.replaceAll('\r', '\n').trim(); this.line(rest); }
         }
       }, () => {});
       return true;

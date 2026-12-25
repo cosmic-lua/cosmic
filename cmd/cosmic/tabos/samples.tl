@@ -60,6 +60,8 @@ local LINES <const> = "dodgerblue"
 local STARS <const> = "white"
 local NAMES <const> = "lightskyblue"
 local DUST <const> = 900
+-- A ring for the star that belongs nowhere: true, or false.
+local RING <const>: boolean = false
 
 local db = assert(Sqlite.memory())
 assert(CsvFile.load(db, "stars", { path = "stars.csv" }))
@@ -84,12 +86,15 @@ for _, row in ipairs(assert(db:rows(FIGURES))) do
 end
 
 -- The brighter the star, the larger the dot and its glow. A magnitude is less where a star is brighter.
-local stars = assert(db:rows("SELECT coalesce(name, ''), hours, degrees, magnitude FROM stars"))
+local stars = assert(db:rows("SELECT coalesce(name, ''), hours, degrees, magnitude, constellation IS NULL FROM stars"))
 for _, row in ipairs(stars) do
   local x, y = 960 * (1 - (row:number(2) / 24)), (520 * (92 - row:number(3))) / 155
   local size = 2.7 - (row:number(4) * 0.6)
   drawn[#drawn + 1] = Svg.circle(x, y, size * 5, { fill = "url(#glow)" })
   drawn[#drawn + 1] = Svg.circle(x, y, size, { fill = STARS })
+  if RING and row:integer(5) == 1 then
+    drawn[#drawn + 1] = Svg.el("ellipse", { cx = x, cy = y, rx = size * 3.6, ry = size * 1.2, fill = "none", stroke = "gold", transform = ("rotate(-20 %.1f %.1f)"):format(x, y) })
+  end
   if size > 1.8 then
     drawn[#drawn + 1] = Svg.text(x + 9, y + 4, row:text(1), { fill = NAMES, opacity = 0.8 })
   end

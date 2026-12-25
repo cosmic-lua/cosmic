@@ -19,6 +19,16 @@ export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(----
   .replace(/([\w-]*(?:key|token|secret|pass|passw(?:or)?d|passwd|pwd|passphrase|auth|credential|cookie|signature)[\w-]*["']?(?:\s*[:=]|\s(?:\\\s)?)\s*)("[^"]*"?|'[^']*'?|[^\s,;&|]+)/gi, (all, name) => /[:=]\s*$/.test(name) && !/^(OLD)?PWD=/.test(name) || /^-/.test(name) ? name + '…' : all)
   .replace(/[\w+/=.-]{20,}/g, word => /\d/.test(word) && /[a-z]/i.test(word) && !word.split(/[/.-]/).every(part => /^([a-z]{0,20}|\d{1,4})$/i.test(part)) ? '…' : word);
 
+/** The quote that is open at the end of `text`, as a shell reads it, or null. */
+function open_quote(text) {
+  let open = null;
+  for (let i = 0; i < text.length; i++) {
+    const one = text[i];
+    if (one === '\\' && open !== "'") i++; else if (open) { if (one === open) open = null; } else if (one === '"' || one === "'") open = one;
+  }
+  return open;
+}
+
 export class Terminal {
   constructor(body, {close}) {
     Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: []});
@@ -34,7 +44,7 @@ export class Terminal {
     this.out.setAttribute('role', 'log');
     this.node.onclick = event => {
       const line = event.target.closest('.types')?.textContent;
-      if (line === undefined || !this.idle || !getSelection().isCollapsed) return;
+      if (line === undefined || !(this.idle || this.program) || this.asking || this.quiet || !getSelection().isCollapsed) return;
       // What is being typed stays.
       if (this.input.value && this.input.value !== this.offered) return;
       this.input.value = this.offered = line; this.hues.draw(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
@@ -165,16 +175,21 @@ export class Terminal {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
     this.past = past.map(String); this.at = this.past.length; this.down();
   }
-  /** The shell is to prompt, after a line that ended with `status`. */
-  rest(status) {
+  /** The shell is to prompt, after a line that ended with `status`, or for the rest of one that is not whole yet: `more`. */
+  rest(status, more = false) {
     this.colors = []; this.drawing = null; this.named?.('');
     this.status = status; this.tap = null;
     for (const done of this.rests.splice(0)) done();
     if (this.tail) this.show_text('\n', '');
-    const line = this.ran_line;
-    this.ran_line = null;
+    // What ran is what the shell says, which may be more than one line, or none of what was typed.
+    const line = this.ran_line, {whole} = this;
+    this.ran_line = this.whole = null;
     if (line != null) this.ended?.(line, status);
-    if (line != null) this.ran?.(line, status, this)?.catch?.(() => {});
+    if (line != null && whole != null) this.ran?.(whole, status, this)?.catch?.(() => {});
+    this.entry = more ? `${this.entry ?? ''}${line ?? ''}\n` : null;
+    const quote = more && this.ran ? open_quote(this.entry) : null;
+    if (quote && !this.warned) this.print(`\nA quote in that line is open, so the shell waits for its end. Type \x1b]8;;type:\x07${quote}\x1b]8;;\x07 and Enter to close it. Text with a ' in it goes between two ".\n\n`, 'hint');
+    this.warned = !!quote;
   }
   /** The shell waits for a line. */
   ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }

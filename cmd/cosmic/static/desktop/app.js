@@ -753,8 +753,11 @@ function show(key, title, wide, tall, right = false) {
     if (right) { node.style.left = Math.max(8, room.width - wide - 20) + 'px'; node.style.top = '16px'; placed--; }
     // On a phone a bar opens its window once the finger has left it: what lies there next is not touched as well.
     node.addEventListener('pointerdown', () => { if (!PHONE.matches) front(w); });
-    head.onclick = event => { if (PHONE.matches && !event.target.closest('button') && !node.classList.contains('front')) front(w); };
-    head.lastElementChild.onclick = () => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) front(next); };
+    head.onclick = event => {
+      if (event.target.closest('button')) return;
+      if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true}); else if (!node.classList.contains('front')) front(w);
+    };
+    head.lastElementChild.onclick = () => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) { front(next); if (!PHONE.matches) next.terminal?.input.focus({preventScroll: true}); } };
     head.ondblclick = event => { if (!event.target.closest('button') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
       if (event.target.closest('button') || node.classList.contains('wide') || PHONE.matches) return;
@@ -930,7 +933,10 @@ async function story(about, more) {
 async function goes_on(path) {
   const w = [...windows.values()].filter(w => w.terminal?.idle && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
   if (path !== 'stars.csv' || !w) return;
-  const {say} = await story('saved'); if (say) w.terminal.say(say, 'hint');
+  const {say} = await story('saved'); if (!say) return;
+  w.terminal.say(say, 'hint');
+  // On a phone the terminal is folded away, and the way on with it.
+  if (PHONE.matches) front(w);
 }
 const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;
 /** Says what follows from a line that a terminal ran. Where that changed the sky, the windows go for a moment first. */
