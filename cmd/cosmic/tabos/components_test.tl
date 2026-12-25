@@ -47,8 +47,6 @@ end
 local function test_tags_hold_others()
   is("<c-pair one=1>end</c-pair>", BIG .. "<b>1</b><b>2</b>end")
   is("<c-box><c-box>x</c-box></c-box>", "<i><i>x!</i>!</i>")
-  local used = whole("<c-pair/><c-card/><c-big/>").used
-  assert(table.concat(used, " ") == "pair.html big.html big.css", table.concat(used, " "))
 end
 
 --- What a slot takes is no pattern and no other slot.

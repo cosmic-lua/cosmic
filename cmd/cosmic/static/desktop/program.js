@@ -3,18 +3,7 @@
 import {Host, PartedBytes} from './host.mjs';
 
 const streams = new Map(), kept = new Map(), modes = new Map(), encoder = new TextEncoder();
-// The page is told of each file that is opened to be read before all that comes after it: one may be an agent's.
-const opened = new Set(), READS = 2n, WRITES = 64n, hold = Host.prototype.hold;
-Host.prototype.hold = function (fd, open) {
-  const name = open.kind === 'file' && open.path && BigInt(open.rights) & READS ? outside(open.path) : null;
-  if (name) opened.add(name);
-  if (open.kind === 'file' && open.path && BigInt(open.rights) & WRITES && beyond(open.path)) held.delete(open.path);
-  return hold.call(this, fd, open);
-};
-const send = message => {
-  if (opened.size) { self.postMessage({opened: [...opened]}); opened.clear(); }
-  self.postMessage(message);
-};
+const send = message => self.postMessage(message);
 let next = 0, agent = false, host, database;
 
 function remote(url, stream, held = false, named = true) {
@@ -35,10 +24,6 @@ function remote(url, stream, held = false, named = true) {
 const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
-
-/** Whether `path` is a file of this program alone, which the page never sees, and which files it had there so far. */
-const beyond = path => outside(path) === null && path !== '/cosmic.db', held = new Map();
-let away = false;
 
 /** Where a build of cosmic's own tree keeps what it compiled. The page gives what is there at first (`builds` in kernel.js). */
 const BUILDS = '/root/.cache/cosmic/build/cache.db';
@@ -72,8 +57,6 @@ function changes() {
   for (const [path, node] of host.nodes) {
     // A directory is kept while it is empty, as a name that ends in a slash.
     const empty = node.kind === 'dir' && path.startsWith(HERE) && !parents.has(path);
-    // One that is open may get more after this.
-    if (node.kind === 'file' && held.get(path) !== node && beyond(path)) { away = true; if (!node.users) held.set(path, node); }
     const name = empty ? outside(path) + '/' : node.kind === 'file' && node.bytes ? outside(path) : null;
     if (!name) continue;
     seen.add(name);
@@ -89,8 +72,7 @@ function changes() {
     if (!empty) modes.set(name, node.mode);
   }
   for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); modes.delete(name); gone.push(name); }
-  if (put.length || gone.length || away) send({put, gone, away});
-  away = false;
+  if (put.length || gone.length) send({put, gone});
 }
 
 self.onmessage = async ({data}) => {
@@ -127,7 +109,6 @@ self.onmessage = async ({data}) => {
     for (let at = BUILDS.lastIndexOf('/'); at > HOME.length; at = BUILDS.lastIndexOf('/', at - 1)) host.nodes.get(BUILDS.slice(0, at)).mode = 0o700;
   }
   for (const [name, , mode] of files) if (name.endsWith('/')) host.parents(inside(name)); else { const node = host.nodes.get(inside(name)); node.mode = mode ?? node.mode; modes.set(name, node.mode); }
-  for (const [path, node] of host.nodes) held.set(path, node);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.
