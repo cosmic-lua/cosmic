@@ -1,6 +1,7 @@
 // The page's part of a program's system calls: it starts programs, joins their streams to the tailnet, to the browser's
 // own fetch or to one another, and keeps their files.
 import {Runs} from './runs.js';
+import {windowed} from './windows.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 export const from64 = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), c => c.charCodeAt(0));
 export function to64(bytes) {
@@ -43,7 +44,7 @@ function cosmics(at, files) {
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
-  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), windows: [], files: new Map(), saving: Promise.resolve()}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -191,10 +192,10 @@ export class Kernel {
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
       if (serve?.(kind, rest, to, on) || children.serve(kind, rest, to, on)) return;
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
-      else if (kind === 'unix' && rest === DESKTOP && (agent || !program.guarded)) {
+      else if ((kind === 'window' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; program.done.then(() => hand.end()); }
-        this.desktop(agent ?? program.hand, to, on);
+        if (kind === 'window') windowed(rest, agent ?? program.hand, to, on); else this.desktop(agent ?? program.hand, to, on);
       }
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
@@ -220,7 +221,7 @@ export class Kernel {
       }
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name];
-      await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal});
+      await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, windows: this.windows});
       if (over) return this.command.stop(worker);
       live = true;
       if (missed.length) worker.postMessage({changes: missed});
@@ -228,6 +229,9 @@ export class Kernel {
     }).catch(error => { say(`cosmic did not start: ${error.message}\n`); program.kill(134); });
     return program;
   }
+
+  /** Tells the programs which windows there are, by their numbers. */
+  shows(windows) { this.windows = windows; for (const program of this.live) program.give({windows}); }
 
   /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */
   async route(host, agent = false, git = false) { return (await this.cosmic('way', {host, agent, git})).way; }

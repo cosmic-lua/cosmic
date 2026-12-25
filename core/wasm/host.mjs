@@ -913,14 +913,18 @@ export class Host {
     if (first) throw first;
   }
   async instance(module) {
-    const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: this.calls()});
+    // Those that may wait for what the page answers of an offered file.
+    const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write'].includes(name);
+    const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
+    const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
     if (this.stopped) throw this.stopped;
     this.memory = exports.memory;
-    let status = exports.cosmic_wasm_start();
+    const pauses = call => Host.PAUSES ? WebAssembly.promising(call) : call, resume = pauses(exports.cosmic_wasm_resume);
+    let status = await pauses(exports.cosmic_wasm_start)();
     while (status === -1) {
       await this.wait(exports.cosmic_wasm_waiting.value);
       if (this.stopped) throw this.stopped;
-      status = exports.cosmic_wasm_resume();
+      status = await resume();
     }
     return status;
   }
@@ -1130,6 +1134,27 @@ export class Host {
     }
   }
   changed() { this.wake?.(); }
+  /** Whether the browser can pause a program inside a call of the host's (JSPI). */
+  static PAUSES = 'Suspending' in WebAssembly && 'promising' in WebAssembly;
+  /** Resolves once `ready()`, for one call that the program is paused in, whatever coroutine or C it is under. All of the
+   *  program stands still meanwhile, its tasks too. */
+  async paused(ready) {
+    while (!this.stopped && !ready()) await new Promise(resolve => { this.wake = resolve; });
+    this.wake = null;
+    if (this.stopped) throw this.stopped;
+  }
+  /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
+   *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until they are taken. */
+  offer(path, url) {
+    this.parents(path);
+    this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666), {url}));
+  }
+  async answered(path, url, at) {
+    const stream = Object.assign(this.openUrl(url), {url: path, offered: true});
+    await this.paused(() => stream.open || stream.ended);
+    if (stream.failed) refuse(E.NOENT);
+    this.view.setUint32(at, this.descriptor(stream), true);
+  }
 
   text(at, length) {
     try { return strict.decode(this.bytes(at, length).slice()); } catch { return refuse(E.ILSEQ); }
@@ -1342,7 +1367,9 @@ export class Host {
       fd_read: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, open.node?.name === 'zero' ? this.parts(list, count, part => part.fill(0).length) : 0);
-        if (open.kind === 'stream') return u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
+        const read = () => u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
+        if (open.offered && !open.readable()) return this.paused(() => open.readable()).then(read);
+        if (open.kind === 'stream') return read();
         const {node} = this.file(fd, READS), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
         open.at += total;
         u32(at, total);
@@ -1354,7 +1381,9 @@ export class Host {
       fd_write: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, this.parts(list, count, part => { if (open.number) this.out(open.number, part.slice()); return part.length; }));
-        if (open.kind === 'stream') return u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
+        if (open.kind === 'stream') u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
+        if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); });
+        if (open.kind === 'stream') return;
         const {node} = this.file(fd, WRITES);
         if (open.flags & 1) open.at = node.bytes.size;
         const total = this.parts(list, count, (part, done) => node.bytes.write(part, open.at + done));
@@ -1409,6 +1438,7 @@ export class Host {
         node ??= this.make(path, 'file');
         this.making = undefined;
         if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, by: this, flags}));
+        if (node.url) return this.answered(path, `${node.url}?${rights & READS ? 'r' : ''}${rights & WRITES ? 'w' : ''}`, at);
         if (node.kind === 'device') return u32(at, this.descriptor({kind: 'device', node, flags}));
         if (how & 8) node.bytes.resize(0);
         u32(at, this.descriptor({kind: 'file', node, path, by: this, at: 0, flags, rights}));
@@ -1512,14 +1542,15 @@ export class Host {
         u32(at, events.length);
       },
     };
+    const errno = error => {
+      if (error instanceof Refusal) return error.errno;
+      // A buffer too large to make, and what the browser refuses of its storage.
+      if (error instanceof RangeError || error.name === 'QuotaExceededError') return E.NOSPC;
+      if (error instanceof DOMException) return E.IO;
+      throw error;
+    };
     const guarded = call => (...words) => {
-      try { call(...words); return E.OK; } catch (error) { 
-        if (error instanceof Refusal) return error.errno;
-        // A buffer too large to make, and what the browser refuses of its storage.
-        if (error instanceof RangeError || error.name === 'QuotaExceededError') return E.NOSPC;
-        if (error instanceof DOMException) return E.IO;
-        throw error;
-      }
+      try { return call(...words)?.then(() => E.OK, errno) ?? E.OK; } catch (error) { return errno(error); }
     };
     return new Proxy({}, {get: (_, name) => guarded(table[name] ?? (() => refuse(E.NOSYS)))});
   }

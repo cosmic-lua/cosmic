@@ -567,6 +567,30 @@ async function programs() {
   }
 }
 
+/** A program reads and writes files that its page answers later, in any coroutine and beneath C. Node pauses one
+ *  from 24 on: all else here runs as in a browser that cannot. */
+async function offered() {
+  const said = [], told = [];
+  let word = 'late';
+  const late = (url, stream) => {
+    let unsent = 0;
+    setTimeout(() => {
+      if (url.startsWith('late:gone')) return stream.fail('it is gone');
+      stream.opened();
+      if (url.endsWith('?r')) setTimeout(() => { stream.push(Buffer.from(word)); stream.end(); }, 5);
+    }, 5);
+    return {unsent: () => unsent, close() {}, write(bytes) {
+      unsent += bytes.length;
+      setTimeout(() => { if (`${Buffer.from(bytes)}` === 'no') return stream.fail('not that'); word += ` ${Buffer.from(bytes)}`; unsent = 0; host.changed(); }, 5);
+    }};
+  };
+  const host = new Host({args: ['page', 'offered'], schemes: {late}, out: (fd, bytes) => (fd === 1 ? said : told).push(bytes)});
+  for (const name of ['word', 'gone']) host.offer(`/offered/${name}`, `late:${name}`);
+  assert.equal(await host.run(await WebAssembly.compile(readFileSync(program))), 0, Buffer.concat(told).toString());
+  assert.equal(Buffer.concat(said).toString(), 'offered late\nwritten late twice\nrefused true\ngone true\nbeneath C: late twice\n');
+  assert.equal(Buffer.concat(told).toString(), '/offered/word: not that\n/offered/gone: it is gone\n');
+}
+
 /** What a Blob held is gone once it is cut to nothing, whether it was read before or not, and what is cut in part stays. */
 function blobs() {
   // What a worker has to read a Blob at once, which Node has not.
@@ -595,6 +619,7 @@ await kept();
 if (program) {
   await programs();
   await parts();
+  if (Host.PAUSES) await offered(); else console.log('host_check: files that the page answers were not tried: this Node cannot pause a program');
 }
 for (let seed = 1; seed <= Number(runs); seed++) {
   try { await stops(seed); } catch (error) {

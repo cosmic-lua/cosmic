@@ -10,11 +10,14 @@ function remote(url, stream, held = false, named = true) {
   // What the shell starts reads the files as the shell left them.
   if (/exec:/.test(url)) changes();
   const id = ++next;
+  let unsent = 0;
   streams.set(id, stream);
   send({open: id, url, held, named});
   return {
+    // Of an offered file, whose page says when it has done what was written.
+    unsent: () => unsent, done() { unsent = 0; host.changed(); },
     // Whoever is told that a file is written finds it.
-    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); send({write: id, bytes: bytes.slice()}); },
+    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); if (stream.offered) unsent += bytes.length; send({write: id, bytes: bytes.slice()}); },
     close() { streams.delete(id); send({close: id}); },
   };
 }
@@ -23,6 +26,7 @@ function remote(url, stream, held = false, named = true) {
  *  directory, which holds what programs keep for themselves. */
 const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
+const WINDOWS = '/dev/windows/';
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
 
 /** Where a build of cosmic's own tree keeps what it compiled. The page gives what is there at first (`builds` in kernel.js). */
@@ -57,6 +61,14 @@ function take(name, blob, mode) {
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
 }
 
+/** Offers the files of the windows that the desktop has now, and takes back those of the others. */
+function windows(ids) {
+  if (!Host.PAUSES) return;
+  host.parents(WINDOWS);
+  for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !ids.includes(Number(path.slice(WINDOWS.length).split('/')[0]))) host.nodes.delete(path);
+  for (const id of ids) for (const name of ['ctl', 'body']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
+}
+
 /** Tells the page what the program changed since the last time. */
 function changes() {
   const put = [], gone = [], seen = new Set(), parents = new Set();
@@ -83,15 +95,17 @@ self.onmessage = async ({data}) => {
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
   if (data.blob) return database.take(data.part, data.blob);
   if (data.changes) { for (const change of data.changes) take(...change); return; }
+  if (data.windows && host) return windows(data.windows);
   if (data.stream) {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();
+    if (data.done) stream?.handler.done();
     if (data.bytes) stream?.push(data.bytes);
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal} = data, schemes = {};
-  for (const name of ['unix', 'exec', 'in', 'out', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
+  for (const name of ['unix', 'exec', 'in', 'out', 'err', 'interrupt', 'complete', 'drawn', 'prompt', 'window']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
@@ -112,6 +126,7 @@ self.onmessage = async ({data}) => {
   }
   // A database may be a program, which starts only with a mode that lets it.
   for (const [name, blob, mode] of files) place(name, blob, mode);
+  windows(data.windows);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.
