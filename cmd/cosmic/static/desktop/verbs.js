@@ -36,6 +36,8 @@ export class Verbs {
    *  is typed, `io.cwd` and `io.env` are what the shell gives it, and `io.begun` takes the program once it is started. */
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
+    // Each of these may ask for a secret, also where it fails before it does.
+    if (/^(key|lock|unlock|erase|wireguard)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
     if (this.agent && /^(tailscale|wireguard|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
@@ -86,6 +88,7 @@ export class Verbs {
   async asked(words, io) {
     const {tab, terminal} = this, ask = {words, cwd: io.cwd}, held = more => this.held(tab.command({...ask, ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
     let got = await held({});
+    if (got.seal) io.asks?.();
     if (got.seal) await this.quietly(async () => {
       await this.seal(io, got.begins);
       if (!got.question) return;

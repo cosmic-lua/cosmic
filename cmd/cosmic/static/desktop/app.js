@@ -968,14 +968,14 @@ async function goes_on(path) {
 const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;
 /** Says what follows from a line that a terminal ran. Where that changed the sky, the windows go for a moment first. */
 async function ran(line, status, terminal) {
-  const {touched} = hands, {say, shows, star} = await story('line', {line, status});
+  const {touched} = hands, {say, shows, star, lasts} = await story('line', {line, status});
   if (shows) {
     await painted().catch(() => {});
     // Not from someone who goes on typing, or who is asked something.
     if (hands.touched === touched && !terminal.input.value && !asker.waiting.length && !waiting) {
       // The keyboard of a phone lies over half of the sky.
       if (PHONE.matches) document.activeElement?.blur();
-      await heaven.gaze(star);
+      await heaven.gaze(star, lasts);
     }
   }
   if (say) terminal.say(say, 'hint');
@@ -1289,6 +1289,7 @@ function browse(url, from, {agent, title, html} = {}) {
     return {type, body};
   };
   const sent = async what => {
+    if (STILL) throw new Error('pages run no scripts here for now');
     if (tried) throw new Error('a script runs in that page already');
     const id = ++tries; let watch;
     try {
@@ -1441,7 +1442,7 @@ function browse(url, from, {agent, title, html} = {}) {
     page.parts = []; page.made = [];
     if (plain.test(page.url) && /html/.test(page.type) && page.bytes.length < BODY_MOST) {
       const text = decoder.decode(page.bytes);
-      if (/<c-/i.test(text)) { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; page.made = [html]; }
+      if (/<c-/i.test(text)) { try { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; page.made = [html]; } catch (error) { wrong = [`its components: ${error.message}`]; } }
       if (mine !== turn) return;
     }
     if (!going) past.pop();

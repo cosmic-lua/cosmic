@@ -31,6 +31,7 @@ local TerminalText = require("internal.build.terminal_text")
 local Time = require("cosmic.time")
 local bare = require("internal.build.bare")
 local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic git` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -694,14 +695,13 @@ end
 
 --- What this process gives a run.
 local function standard(): verb.Io
-  local host, _ = sys.uname()
   local home = Env.get("HOME")
   local noisy = Proc.tty(2)
   local cwd, _ = Fs.absolute(".")
   return {
     out = bare.out, err = bare.err, cwd = cwd or ".",
     token = Env.get("GITHUB_TOKEN") or Env.get("GH_TOKEN") or "",
-    api = host ~= nil and host.sysname == "wasi", terminal = Proc.tty(1),
+    api = Wasm.here, terminal = Proc.tty(1),
     progress = function(done: integer, of: integer)
       if noisy then
         local _, _ = Fs.stderr:write(("\r%d of %d files"):format(done, of) .. (if done == of then "\n" else "" end))

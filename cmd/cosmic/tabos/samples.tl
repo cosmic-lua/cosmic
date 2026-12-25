@@ -60,7 +60,7 @@ local LINES <const> = "dodgerblue"
 local STARS <const> = "white"
 local NAMES <const> = "lightskyblue"
 local DUST <const> = 900
--- A ring for the star that belongs nowhere: true, or false.
+-- A ring for the star that belonged nowhere: true, or false.
 local RING <const>: boolean = false
 
 local db = assert(Sqlite.memory())
@@ -80,13 +80,13 @@ end
 -- Each constellation is one line through its stars, in the order of the file.
 local FIGURES <const> = [[
   SELECT group_concat(round(960 * (1 - hours / 24.0), 1) || ',' || round(520 * (92 - degrees) / 155.0, 1), ' ')
-  FROM (SELECT * FROM stars ORDER BY rowid) GROUP BY constellation]]
+  FROM (SELECT * FROM stars WHERE constellation IS NOT NULL ORDER BY rowid) GROUP BY constellation]]
 for _, row in ipairs(assert(db:rows(FIGURES))) do
   drawn[#drawn + 1] = Svg.el("polyline", { points = row:text(1), fill = "none", stroke = LINES, opacity = 0.5 })
 end
 
 -- The brighter the star, the larger the dot and its glow. A magnitude is less where a star is brighter.
-local stars = assert(db:rows("SELECT coalesce(name, ''), hours, degrees, magnitude, constellation IS NULL FROM stars"))
+local stars = assert(db:rows("SELECT coalesce(name, ''), hours, degrees, magnitude, hours = 11.90 AND degrees = -49.50 FROM stars"))
 for _, row in ipairs(stars) do
   local x, y = 960 * (1 - (row:number(2) / 24)), (520 * (92 - row:number(3))) / 155
   local size = 2.7 - (row:number(4) * 0.6)

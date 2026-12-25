@@ -48,6 +48,10 @@ for(const [name,html] of Object.entries(TEXTS))await draw('text '+name,`<body>${
 if(!only){await p.evaluate(h=>tab.desk.draw(null,'wall',h,null,false),`<!doctype html><title>x</title><style>b{color:rgb(1,2,3)} i{background:url(${O})}</style><body><script>document.body.append('ran')</script><h1>Title</h1><b onclick="1">bold</b><svg viewBox="0 0 9 9"><linearGradient id=g></linearGradient><circle r=4 fill="url(#g)"/></svg><table><tr><td>cell</table><c-card>in a card</c-card><a href="${O}">away</a>`);await p.waitForTimeout(700);
 const f=p.frames().at(-1);assert.equal(await f.locator('b').evaluate(b=>getComputedStyle(b).color),'rgb(1, 2, 3)');const html=await f.content();assert(/Title/.test(html)&&/<circle[^>]*url\(#g\)/.test(html)&&/<td>cell/.test(html)&&/in a card/.test(html)&&/away/.test(html),html);assert(!/<script|onclick|ran<|127\.0\.0\.1/.test(html.replace(/<b>.*?<\/b>/,'')),html);
 assert(await p.locator('.still').last().isVisible());if(process.env.SHOT)await p.screenshot({path:process.env.SHOT});}
+// A name in the page hides nothing of it, and no script that an agent sends runs, whatever came of the page.
+if(!only){await p.evaluate(()=>tab.desk.draw(null,'wall','<form><input name=attributes><input name=childNodes><input name=nodeType><input name=localName><b>in a form</b></form><img name=documentElement><img name=title><img name=body>',null,false));await p.waitForTimeout(700);
+assert.match(await p.frames().at(-1).content(),/<form>|<div>.*in a form/s);
+for(const what of [w=>w.tries('return 42'),w=>w.pictured()])assert.match(await p.evaluate(`(${what})([...tab.desk.windows()].find(w=>w.tries&&w.kind()==='drawing')).then(got=>'ran '+JSON.stringify(got),error=>error.message)`),/run no scripts/);}
 // Nor does a page of a file run a script, whoever wrote it.
 if(!only){await t.run("echo '<h1>own</h1><script>document.title=1;document.body.append(1+1)</script>' > own.html");await t.type('open own.html');await p.waitForTimeout(1200);assert.match(await p.frames().at(-1).content(),/<h1>own<\/h1>\s*<\/body>/);}
 console.log('leaks',JSON.stringify(leaks));if(process.env.EXPECT!=='leaks')assert.deepEqual(leaks,[]);
