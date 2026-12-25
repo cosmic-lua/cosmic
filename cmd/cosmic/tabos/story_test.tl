@@ -105,7 +105,7 @@ local function test_the_second_part_ends_at_the_last_star()
   assert(placed["shows"] == "both" and Json.encode(placed["star"]!) == "[0.375,0.375]")
   has(tostring(placed["say"]), 'cosmic signal.tl "Hello Wren"')
   local sent = assert(story:act({ about = "line", line = 'cosmic signal.tl "Hello Wren"', status = 0 }))
-  assert(sent["shows"] == "both" and sent["lasts"] == 16000)
+  assert(sent["shows"] == "both" and sent["lasts"] == 19000)
   has(tostring(sent["say"]), "cosmic signal.tl answer.csv")
   assert(files:read("answer.csv") == Sequel["answer.csv"]!)
   has(after(story, "cosmic signal.tl answer.csv"), "edit stars.csv")
@@ -169,6 +169,29 @@ end
 local function test_who_stands_at_a_door_hears_of_the_story()
   local story = sequel("offer-docs said-docs", NAMED)
   has(hint(story), "head signal.csv")
+  local door = sequel("offer-lock said-lock", NAMED)
+  has(after(door, "cosmic lock"), "head signal.csv")
+end
+
+local function test_a_star_that_is_there_is_only_to_be_drawn()
+  local story = sequel("signal count read letter", NAMED .. "Wren,,10,-38,1.2\n")
+  local said = hint(story)
+  has(said, "They are in the file now.")
+  assert(not said:find("echo", 1, true))
+  assert(after(story, "cosmic signal.tl signal.csv") == "", "to read is not to send")
+end
+
+local function test_an_end_with_stars_left_says_so()
+  local story = sequel("signal count read letter place answer", (NAMED:gsub("Ada,,", "Ada,The Lamp,")) .. "Wren,The Lamp,10,-38,1.2\n")
+  has(after(story, "cosmic postcard.tl"), "some stars are dark still")
+end
+
+local function test_a_picture_of_the_visitor_is_left_alone()
+  local story, files = sequel("", NAMED)
+  local mine = '<svg viewBox="0 0 10 10"></svg>'
+  assert(files:write("sky.svg", mine, "image/svg+xml"))
+  has(hint(story), "blinks")
+  assert(files:read("sky.svg") == mine)
 end
 
 local function test_who_left_a_word_finds_an_answer_when_they_come_back()

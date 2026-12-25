@@ -173,22 +173,24 @@ local function lamp(x: number, y: number, words: string, begin: number, times: i
   for i, time in ipairs(at) do
     parts[i] = ("%.5f"):format(time / now)
   end
-  local takes = now * 0.18
+  local takes = now * 0.14
   local light = ('<circle cx="%.1f" cy="%.1f" r="26" fill="url(#shine)" opacity="0"><animate attributeName="opacity" calcMode="discrete" begin="%.1fs" dur="%.1fs" repeatCount="%d" values="%s" keyTimes="%s"/></circle>'):format(
     x, y, begin, takes, times, table.concat(lights, ";"), table.concat(parts, ";"))
   return light, takes
 end
 
 --- Has the star that was in no constellation send `words`, in the picture sky.svg, until that is drawn again.
-local function send(words: string)
+local function send(words: string): boolean
   local mine, takes = lamp(484, 474.7, words, 0, 1)
-  -- Something comes back, from 10 hours and -38 degrees.
-  local theirs = lamp(560, 436.1, "Hello", takes, 5)
+  -- Something comes back, from 10 hours and -38 degrees, and does not wait for the end of a long story.
+  local theirs = lamp(560, 436.1, "Hello", math.min(takes, 13), 5)
   local both = '<g id="lamp"><style>@media (prefers-reduced-motion: reduce) { #lamp { display: none } }</style>' ..
     '<radialGradient id="shine"><stop stop-color="white"/><stop offset="0.3" stop-color="gold" stop-opacity="0.7"/><stop offset="1" stop-color="gold" stop-opacity="0"/></radialGradient>' ..
     mine .. theirs .. "</g></svg>"
   local sky = assert(Fs.read("sky.svg"))
-  assert(Fs.write("sky.svg", (sky:gsub('<g id="lamp".-</g>', ""):gsub("</svg>%s*$", (both:gsub("%%", "%%%%"))))))
+  if sky:find('viewBox="0 0 960 520"', 1, true) == nil or sky:find("</svg>%s*$") == nil then return false end
+  sky = sky:gsub('<g id="lamp"><style>.-</g>', ""):gsub("</svg>%s*$", "")
+  return Fs.write("sky.svg", sky .. both) ~= nil
 end
 
 return function(words: {string}): integer
@@ -206,7 +208,10 @@ return function(words: {string}): integer
     print("The lamp has no letters for that.")
     return 1
   end
-  send(sent)
+  if not send(sent) then
+    print("There is no star to send it: 'cosmic sky.tl' draws the sky.")
+    return 1
+  end
   print("Sent: " .. sent)
   return 0
 end

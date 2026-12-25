@@ -72,6 +72,8 @@ local record Step
   failed?: boolean
   --- A Lua pattern of the files of the second part that it needs: those that are not there come with it.
   brings?: string
+  --- A Lua pattern of lines that do not do it, though `by` has them.
+  but?: string
   --- Said once it is done.
   after?: string
   --- The windows go for a moment, so that the sky is seen: "sky", "star" for the one with the visitor's name, or "both" for that and Wren's.
@@ -171,11 +173,11 @@ local STEPS <const>: {Step} = {
       return now.wren ~= ""
     end,
     after = "There they are. They were next to you all the time.", shows = "both" },
-  { name = "answer", brings = "^signal", words = "They have waited long. {star} can be a lamp, too: write what you like.", line = 'cosmic signal.tl "Hello Wren"', by = { "^cosmic %S*signal%.tl%s+%S" },
+  { name = "answer", but = "%.csv%s*$", brings = "^signal", words = "They have waited long. {star} can be a lamp, too: write what you like.", line = 'cosmic signal.tl "Hello Wren"', by = { "^cosmic %S*signal%.tl%s+%S" },
     when = function(now: Now): boolean return now.wren ~= "" and now.has["sky.svg"] == true end, did = function(now: Now): boolean
       return now.wren ~= ""
     end,
-    shows = "both", lasts = 16000 },
+    shows = "both", lasts = 19000 },
   { name = "back", brings = "^answer", words = "Something blinks back. That was written down, too.", line = "cosmic signal.tl answer.csv", by = { "^cosmic %S*signal%.tl%s+%S*answer%.csv" }, when = function(now: Now): boolean
     return now.wren ~= ""
   end },
@@ -189,7 +191,7 @@ local STEPS <const>: {Step} = {
   { name = "card", brings = "^postcard", words = "Make a postcard of it.", line = "cosmic postcard.tl", by = { "^cosmic %S*postcard%.tl" }, when = function(now: Now): boolean
     return now.joined ~= "" and now.has["sky.svg"] == true
   end,
-    after = "It has a back: `open postcard.html`\n\nThat was the last star of {of}. The sky is yours, and so is every program that drew it.\n\nThe machine goes on. `cosmic lock` keeps all of this behind a passkey. `guide` shows more. `open chat` brings an AI agent, with a key of yours. `guide home` puts cosmic on your computer." },
+    after = "It has a back: `open postcard.html`\n\n{last} The sky is yours, and so is every program that drew it.\n\nThe machine goes on. `cosmic lock` keeps all of this behind a passkey. `guide` shows more. `open chat` brings an AI agent, with a key of yours. `guide home` puts cosmic on your computer." },
   { name = "lock", door = true, words = "All of this is yours to keep. A passkey can lock it, so that only you open it again.", line = "cosmic lock",
     by = { "^cosmic lock%s*$" }, when = function(now: Now): boolean return not now.locked end },
   { name = "docs", door = true, words = "What else could you draw? How to do it is written down, as all is that cosmic can do.", line = "cosmic docs Svg", by = { "^cosmic docs" } },
@@ -265,8 +267,8 @@ local function first_cell(line: string): string
   return (text:gsub("%z", '"'))
 end
 
---- The cell `at` of `line`, a line of a CSV file, without the blanks around it.
-local function cell(line: string, at: integer): string
+--- The cell `at` of `line`, a line of a CSV file, without the blanks around it, or `whole`.
+local function cell(line: string, at: integer, whole?: boolean): string
   for _ = 2, at do
     -- A quote in a cell is written twice, and what ends the cell comes after them.
     local plainly = line:gsub('""', "  ")
@@ -274,7 +276,8 @@ local function cell(line: string, at: integer): string
     if comma == nil then return "" end
     line = line:sub(comma + (if line:sub(1, 1) == '"' then 2 else 1 end))
   end
-  return first_cell(line):match("^%s*(.-)%s*$") or ""
+  local text = first_cell(line)
+  return if whole == true then text else text:match("^%s*(.-)%s*$") or "" end
 end
 
 --- `line` as a link that writes it at the prompt.
@@ -401,7 +404,7 @@ local class Story
 
   function put(self, path: string, body: string): (true) | (nil, Failure)
     self.wrote[#self.wrote + 1] = path
-    return self.files:write(path, body, if path:find("%.csv$") ~= nil then "text/csv" else "text/plain; charset=utf-8" end)
+    return self.files:write(path, body, if path:find("%.csv$") ~= nil then "text/csv" elseif path:find("%.svg$") ~= nil then "image/svg+xml" else "text/plain; charset=utf-8" end)
   end
 
   function now(self, ask: Ask): (Now) | (nil, Failure)
@@ -415,14 +418,14 @@ local class Story
     local figure, other = "", ""
     for line in self:text("stars.csv"):gmatch("[^\r\n]+") do
       if line:find(",11.90,-49.50,", 1, true) ~= nil then
-        star, figure = cell(line, 1), cell(line, 2)
+        star, figure = cell(line, 1), cell(line, 2, true)
         if star == "" then star = "?" end
       elseif cell(line, 3) == "10" and cell(line, 4) == "-38" then
-        wren, other = cell(line, 1), cell(line, 2)
+        wren, other = cell(line, 1), cell(line, 2, true)
       end
     end
     if figure == other then joined = figure end
-    return { replied = self.seen["reply"] == true or self.seen["answered"] == true, wren = wren, joined = joined, reads = self.seen["letter"] == true or self:text("signal.tl"):find("%f[%w]H%f[%W][\"'%]]*%s*=%s*[\"']%.%.%.%.[\"']") ~= nil, model = ask["model"] == true, up = ask["up"] == true, locked = ask["locked"] == true, offered = ask["offered"] == true, fresh = ask["fresh"] == true, has = has,
+    return { replied = self.seen["reply"] == true or self.seen["answered"] == true or (self.seen["word"] == true and has["reply.txt"] == true), wren = wren, joined = joined, reads = self.seen["letter"] == true or self:text("signal.tl"):find("%f[%w]H%f[%W][\"'%]]*%s*=%s*[\"']%.%.%.%.[\"']") ~= nil, model = ask["model"] == true, up = ask["up"] == true, locked = ask["locked"] == true, offered = ask["offered"] == true, fresh = ask["fresh"] == true, has = has,
       changed = has["sky.tl"] == true and sky ~= self.came, ring = sky:match("local RING <const>: boolean = (%l+)") or "", star = star, told = self.seen["told-notes"] == true,
       answer = self.seen["word"] == true and star ~= "" and star ~= "?" and (self.seen["answered"] == true or not (has["reply.txt"] == true)) }
   end
@@ -444,7 +447,8 @@ local class Story
   --- Makes the place in sky.svg blink from which the signal comes, until the sky is drawn anew.
   function blink(self)
     local picture = self:text("sky.svg")
-    if picture:find("</svg>%s*$") == nil or picture:find('id="lamp"', 1, true) ~= nil then
+    -- A picture that sky.tl did not draw has no such place.
+    if picture:find('viewBox="0 0 960 520"', 1, true) == nil or picture:find("</svg>%s*$") == nil or picture:find('id="lamp"', 1, true) ~= nil then
       return
     end
     local _, _ = self:put("sky.svg", (picture:gsub("</svg>%s*$", LAMP)))
@@ -462,6 +466,8 @@ local class Story
       words, line = "You can ask the list of stars yourself.", QUERY
     elseif step.name == "name" and now.star ~= "?" then
       words, line = "It has a name now. Draw again.", "cosmic sky.tl"
+    elseif step.name == "place" and now.wren ~= "" then
+      words, line = "They are in the file now. Draw it.", "cosmic sky.tl"
     elseif step.name == "join" and now.joined ~= "" then
       words, line = "They are together now. Draw it.", "cosmic sky.tl"
     elseif step.name == "word" and now.star:find("^[%w \128-\255-]+$") == nil then
@@ -478,7 +484,7 @@ local class Story
       end
     end
     if step.name == "signal" then self:blink() end
-    if step.name == "place" and self:text("stars.csv"):find("[^\r\n]$") ~= nil then
+    if step.name == "place" and now.wren == "" and self:text("stars.csv"):find("[^\r\n]$") ~= nil then
       line = "echo >> stars.csv && " .. line
     end
     words, line = called(words, now.star), called(line, now.star)
@@ -497,6 +503,8 @@ local class Story
         for _, pattern in ipairs(step.by) do
           does = does or typed_part:find(pattern) ~= nil
         end
+        local but = step.but
+        does = does and (but == nil or typed_part:find(but) == nil)
         local did = step.did
         if does and not (self.seen[step.name] == true) and (status == 0 or (step.failed == true and status == REFUSED)) and (did == nil or did(now)) then
           self.seen[step.name] = true
@@ -517,7 +525,7 @@ local class Story
             words = words:gsub("your files stay in this browser", "your files stay in this tab, and go with it")
           end
           if words ~= nil then
-            said[#said + 1] = linked(called((words:gsub("{of}", tostring(STARS)):gsub("{joined}", { ["{joined}"] = plain(now.joined) })), now.star))
+            said[#said + 1] = linked(called((words:gsub("{last}", if self:dark() == 0 then ("That was the last star of %d."):format(STARS) else "That is where the story ends, and some stars are dark still: `hint` knows of them." end):gsub("{joined}", { ["{joined}"] = plain(now.joined) })), now.star))
           end
           if step.shows ~= nil then self.shows, self.lasts = step.shows, step.lasts or 0 end
           if follows and not (step.door == true) and not (self.seen["counted"] == true) then
@@ -549,6 +557,11 @@ local class Story
     end
     if self.seen["mute"] == true then return "" end
     local at = if follows then self:next(now, self.offered, false) else 0 end
+    -- Behind a door the story goes on, where it is not at its end.
+    if at > STORY then
+      local story = self:next(now, 0, false)
+      if story <= STORY and story ~= self.offered then at = story end
+    end
     if at ~= 0 then
       said[#said + 1] = self:offer(at, now)
       -- Its words name `hint` as the way on.
@@ -583,6 +596,15 @@ local class Story
     return Json.array({})
   end
 
+  --- How many stars of the story are not lit.
+  function dark(self): integer
+    local count = 0
+    for _, step in ipairs(STEPS) do
+      if not (self.seen[step.name] == true) and not (step.door == true) then count = count + 1 end
+    end
+    return count
+  end
+
   --- What `hint` answers. Asked twice, it goes on to another.
   function hint(self, now: Now): string
     local before = math.max(self.offered, 1)
@@ -590,10 +612,7 @@ local class Story
     -- Whoever stands at a door hears of the story first, where it goes on.
     local story = if before > STORY and not self.hinted then self:next(now, 0, false) else 0 end
     if story ~= 0 and story <= STORY then at = story end
-    local dark = 0
-    for _, step in ipairs(STEPS) do
-      if not (self.seen[step.name] == true) and not (step.door == true) then dark = dark + 1 end
-    end
+    local dark = self:dark()
     if at == 0 then return "Every star that can be lit is lit.\n" end
     local words = self:offer(at, now)
     self.hinted = true
@@ -744,6 +763,7 @@ local class Story
         if not self.together then say = "\n" .. self:offer(JOIN, now) .. "\n" end
         self.together = true
       elseif self.offered == JOIN and not (self.seen["join"] == true) and not (self.seen["mute"] == true) and now.wren ~= "" then
+        self.together = false
         say = "\nNot yet: the constellation has to be the same in both lines, letter for letter. Wren's line is the last one.\n\n"
       end
     elseif about == "rest" then

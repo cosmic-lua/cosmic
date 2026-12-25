@@ -148,7 +148,7 @@ export function sky(canvas, loading) {
      *  and height, brings that one near. Ends early for whoever presses a key or taps, and answers when the windows are back. */
     async gaze(at, longer = 0) {
       if (!shown || document.hidden) return;
-      const near = at?.length === 2, lasts = longer || (near ? 5600 : 2800), way = 2240 / lasts, over = new AbortController(), {classList} = document.body;
+      const near = at?.length === 2, lasts = (!calm.matches && longer) || (near ? 5600 : 2800), way = 2240 / lasts, over = new AbortController(), {classList} = document.body;
       clearTimeout(looks); classList.remove('looking'); classList.add('gazing');
       let moves = null;
       try {
