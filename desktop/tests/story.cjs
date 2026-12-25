@@ -61,5 +61,5 @@ await t.run('rm sky.svg');await t.p.waitForFunction(()=>!document.querySelector(
 // What another version kept goes at the next start.
 const kept=()=>t.p.evaluate(async()=>{const all=[];for await(const name of (await navigator.storage.getDirectory()).keys())all.push(name);return all.join()});
 await t.p.evaluate(async()=>(await (await navigator.storage.getDirectory()).getDirectoryHandle('tab-fresh',{create:true})).getFileHandle('0',{create:true}));assert.match(await kept(),/tab-fresh/);
-await t.p.reload();await t.idle();assert.equal(await kept(),'tab-os');
+await t.p.reload();await t.idle();assert.match(await kept(),/^tab-os-\d+$/);
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log('FAIL',e.message);process.exit(1)});
