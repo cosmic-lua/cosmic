@@ -32,6 +32,6 @@ await bar.press('Enter');await p.waitForFunction(()=>document.querySelector('.fi
 await t.type('edit y.txt');const text=p.locator('.editor textarea').last();await text.waitFor();await p.waitForTimeout(600);await text.click();await p.keyboard.press('Control+f');await finds('two','1 of 2');await text.click();await p.keyboard.press('Control+End');await p.keyboard.type('more');await p.locator('.find button').last().click();await p.keyboard.type('!');
 assert.equal(await text.inputValue(),'one two\nthree two\nmore!');
 // The caret stays where the person went on in the text, also after Ctrl-G there.
-await t.type('edit two.txt');const two=p.locator('.editor textarea').last();await two.waitFor();await two.fill('one two\nthree two\n');await p.keyboard.press('Control+f');await finds('two','1 of 2');await two.click();await p.keyboard.press('Control+g');await p.keyboard.press('Control+End');await p.keyboard.type('more');
+await t.type('edit two.txt');const two=p.locator('textarea[data-path="two.txt"]');await two.waitFor();await two.fill('one two\nthree two\n');await p.keyboard.press('Control+f');await finds('two','1 of 2');await two.click();await p.keyboard.press('Control+g');await p.keyboard.press('Control+End');await p.keyboard.type('more');
 await p.locator('.find').getByRole('button',{name:'Close'}).click();await p.keyboard.type('!');assert.equal(await two.inputValue(),'one two\nthree two\nmore!');
 await t.ctx.close();})().catch(error=>{console.log(error);process.exit(1);});
