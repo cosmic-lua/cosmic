@@ -21,6 +21,7 @@ local H1 = require("cosmic.http.h1")
 local type H2 = require("cosmic.http.h2")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.http.proxy")
 local Scripts = require("cosmic.http.script")
@@ -614,6 +615,9 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   local parts = hop.parts
   local host = parts.host
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
+  if Pages.here() and opts.dial == nil and opts.via == nil and opts.script == nil then
+    return Pages.connect(("%s:%s:%d"):format(if parts.scheme == "https" then "tls" else "tcp" end, host, port))
+  end
   local client: Tls.Client? = nil
   if parts.scheme == "https" then
     local made, unmade = tls_client(opts, hop.first, protocol)
@@ -1015,7 +1019,8 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
     body = body, length = sent.length, host = parts.host, port = port, closing = Fields.lists(connection, "close"),
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES,
       low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS },
-    body_first = scripted,
+    -- A page's stream takes a write whole, and has no part of one to offer.
+    body_first = scripted or (Pages.here() and not Poll.in_task()),
     give_back = function(conn: Net.Conn, parser: wire.Parser)
       if scripted then
         local _, _ = conn:close()

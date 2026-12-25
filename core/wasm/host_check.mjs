@@ -246,13 +246,28 @@ async function programs() {
     stream.opened();
     return {write: bytes => { setTimeout(() => stream.push(bytes), 5); }, close() {}};
   };
+  const tcp = (url, stream) => {
+    if (url === 'tcp:192.0.2.1:7') return echo(url, stream);
+    throw new Error('no way there');
+  };
+  // The page's TLS: a request comes in the clear.
+  const tls = (url, stream) => {
+    let asked = '';
+    stream.opened();
+    return {write: bytes => {
+      asked += Buffer.from(bytes);
+      if (asked.endsWith('\r\n\r\nsent')) stream.push(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Length: ${url.length}\r\n\r\n${url}`));
+    }, close() {}};
+  };
   for (const visit of [1, 2]) {
-    const said = [], host = new Host({args: ['page'], schemes: {echo}, out: (_, bytes) => said.push(bytes)});
+    const said = [], host = new Host({args: ['page'], schemes: {echo, tcp, tls}, out: (fd, bytes) => fd === 1 && said.push(bytes)});
+    setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
     const files = await PrivateFiles.open('program', sealed);
     host.mount('/data', files);
     const status = await host.run(compiled);
     files.close();
-    assert.equal(Buffer.concat(said).toString(), `turns 1000000 600000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`);
+    assert.equal(Buffer.concat(said).toString(), `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped late\ntcp by address\nhttps tls:far.example:443\n` +
+      `dial tcp:nowhere.example:7: Connection refused\nvisits ${visit}\n`);
     assert.equal(status, 7);
   }
 }

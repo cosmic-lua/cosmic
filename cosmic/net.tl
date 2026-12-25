@@ -80,6 +80,7 @@ local type Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("internal.cosmic.ip")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local errors = require("internal.cosmic.errors")
 local Resolver = require("internal.cosmic.resolver")
@@ -1421,6 +1422,10 @@ end
 ---     local conn = assert(Net.connect(Net.tcp("93.184.215.14", 443),
 ---       { tls = client, server_name = "example.com", timeout_ns = Clock.seconds(10) }))
 function Net.connect(address: Net.Address, opts?: Net.ConnectOptions): (Net.Conn) | (nil, Failure)
+  if Pages.here() then
+    if address.kind == "unix" then return Pages.connect("unix:" .. (address.path or "")) end
+    return Pages.connect(("tcp:%s:%d"):format(address.host or "", address.port or 0))
+  end
   local conn, why = connecting(address, opts)
   if conn == nil then return nil, why end
   return conn
@@ -1941,6 +1946,9 @@ function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Con
   Poll.checked_ns(o.connect_ns, "net", "opts.connect_ns", 2)
   if o.server_name ~= nil and o.tls == nil then
     error("net: opts.server_name is what opts.tls asks for, and there is no opts.tls", 2)
+  end
+  if Pages.here() then
+    return Pages.connect(("%s:%s:%d"):format(if o.tls ~= nil then "tls" else "tcp" end, host, port))
   end
   return dialing(host, port, o)
 end

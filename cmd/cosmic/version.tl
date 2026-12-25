@@ -119,13 +119,18 @@ end
 --- name where it has one ([`build_name`]): `cosmic <hex> [<name>]`.
 --- The digest is hashed once per file and kept ([`file_digest`]).
 function version.run(argv: {string}): integer
-  local Proc = require("cosmic.proc")
+  local name = build_name()
   local extra = argv[2]
   if extra ~= nil then
     log:complain("--version takes nothing after it, not " .. (if extra == "" then "an empty word" else extra end))
     return 2
   end
-  local path, path_trouble = Proc.executable()
+  local path, path_trouble, errno = require("cosmic.sys").executable()
+  if path == nil and errno == require("cosmic.sys").ENOSYS then
+    -- A program in a page has no file to hash.
+    log:say("cosmic wasm" .. (if name ~= nil then " " .. name else "" end))
+    return 0
+  end
   if path == nil then
     log:complain("--version: " .. tostring(path_trouble))
     return 5
@@ -136,7 +141,6 @@ function version.run(argv: {string}): integer
     return 5
   end
   require("cmd.cosmic.stale").say_if_stale()
-  local name = build_name()
   log:say("cosmic " .. digest .. (if name ~= nil then " " .. name else "" end))
   return 0
 end
