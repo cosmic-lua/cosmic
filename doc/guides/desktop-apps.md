@@ -65,13 +65,15 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
 
 - Words: [`Ui.text`], with a tone such as `"title"`, `"soft"` or `"bad"`.
 - To press: [`Ui.button`], and [`Ui.check`], a box with a tick.
-- To fill in: [`Ui.field`], of one line or several, and [`Ui.choice`].
+- To fill in: [`Ui.field`], of one line or several, [`Ui.choice`], and
+  [`Ui.slider`], a knob from 0 to 1.
 - To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
 - To show: [`Ui.meter`], a bar, and [`Ui.picture`], an SVG made with
   [`cosmic.svg`], such as a chart.
 - To draw on: [`Ui.surface`], for what an SVG is too slow for, such as many
   points or what moves. The app draws on it with a [`Ui.Pen`], and hears where
-  the pointer is.
+  the pointer is. Its `shade` has the graphics card draw, by a shader in WGSL,
+  such as a photo while its colors change. `pen.gpu` says where there is none.
 
 A list whose rows come and go gives each a name with [`Ui.keyed`], so that a
 caret or a tick stays with its row.
@@ -191,6 +193,7 @@ or `desk arrange '{"tile": [1, 2]}'`.
 [`Ui.Pen`]: ../../cosmic/ui.tl
 [`Ui.picture`]: ../../cosmic/ui.tl
 [`Ui.row`]: ../../cosmic/ui.tl
+[`Ui.slider`]: ../../cosmic/ui.tl
 [`Ui.surface`]: ../../cosmic/ui.tl
 [`Ui.table`]: ../../cosmic/ui.tl
 [`Ui.text`]: ../../cosmic/ui.tl

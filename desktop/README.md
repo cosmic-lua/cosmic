@@ -17,7 +17,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary: the page asks before it opens
-  a site or reaches a host, once for each, and the models are the only hosts it has unasked. In the tab it is free: files, repositories,
+  a site or reaches a host, and the models are the only hosts it has unasked. A yes is for all agents and pages: the secret `hosts` keeps
+  it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
+  only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
   for themselves, and the chat has an Undo. What the person runs
   in a terminal acts for the person, also where an agent wrote it, as in any other system.
@@ -28,8 +30,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
   `cosmic.on` hear of it.
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
-  the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it read
-  (kept for an app in the secret `reads`), and the two above; what goes wrong in it is told to the agent, which tries it with
+  the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it reach,
+  and the two above; what goes wrong in it is told to the agent, which tries it with
   `script`. It has the look of the desktop, whose variables every page of a file can use, and so has a page that uses them or has no style. Any other page of a file can do the same. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
   or the last two starts did not last, and is there again at the start after.
 - An app may be Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
@@ -40,6 +42,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - Such an app may draw on a canvas ([`Ui.surface`]). The page hands the canvas to the program's worker, where [`surface.js`] draws what the
   program says, from a closed list, so a frame waits for nothing that the page does. [`apps/plot.tl`] plots a CSV file with it, and
   [`tests/surface.cjs`] tests it.
+  With WebGPU the app may give a shader as well, which [`shader.js`] draws in the same worker. It reaches the bytes of its app alone. The one
+  thing that nothing keeps it from is to hold the graphics card, which all windows share, for one frame; it is not drawn again after that.
+  [`apps/darkroom.tl`] changes the colors of a photo so, and [`tests/shader.cjs`] tests it.
 - [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
 - The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
@@ -108,6 +113,7 @@ token: those go by the browser. The config and the token lie with the node's key
 
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
+[`apps/darkroom.tl`]: apps/darkroom.tl
 [`apps/files.tl`]: apps/files.tl
 [`apps/plot.tl`]: apps/plot.tl
 [`apps/search.tl`]: apps/search.tl
@@ -129,6 +135,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
+[`shader.js`]: ../cmd/cosmic/static/desktop/shader.js
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
@@ -136,6 +143,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
+[`tests/shader.cjs`]: tests/shader.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
