@@ -48,7 +48,7 @@ local record symbol_index
   --- source symbol (`types`) and, exported, by module and symbol
   --- (`exported`), and a member or nested type by module and the source
   --- symbol it is declared under (`under`); and the module each module binds
-  --- each name to, by module and name (`bound`, [`symbol_index.add_bound`]).
+  --- each name to, by module and name (`bound`).
   --- `kept` holds, by module and source symbol, each `local` declaration
   --- its module never hands out.
   record Index
@@ -63,9 +63,8 @@ local record symbol_index
     under: {string: {Row}}
     bound: mut {string: string}
     kept: mut {string: boolean}
-    --- Adds the rows a name is looked up in just before it is, where the
-    --- caller did not add every row first.
-    source: Source?
+    --- Adds the rows a name is looked up in just before it is.
+    source: Source
     --- Why `source` could not read rows, once it could not: what the index
     --- finds is then no answer.
     mut trouble?: string
@@ -97,16 +96,9 @@ local record symbol_index
   end
 end
 
---- An index of no rows, or of those `source` adds as they are asked for.
-function symbol_index.new(source?: symbol_index.Source): symbol_index.Index
-  return { modules = {}, exact = {}, named = {}, members = {}, first = {}, values = {},
-    types = {}, exported = {}, under = {}, bound = {}, kept = {}, source = source }
-end
-
 --- Has `index` hold every row of `module`.
 local function need(index: symbol_index.Index, module: string)
-  local source = index.source
-  if source ~= nil then index.trouble = source.module(index, module) or index.trouble end
+  index.trouble = index.source.module(index, module) or index.trouble
 end
 
 --- Adds `row` to the list `map` keeps under `key`.
@@ -131,25 +123,9 @@ local function keep_first(map: mut {string: symbol_index.Row}, key: string, row:
   if held == nil or before(row, held) then map[key] = row end
 end
 
---- Adds `module` to `index`'s modules, whether or not a row of it is
---- added.
-function symbol_index.module(index: symbol_index.Index, module: string)
-  index.modules[module] = true
-end
-
---- Adds to `index` each name a module binds to another, the rows of
---- `bound` ([`internal.build.schema`]) of the database `db` holds under
---- `qualifier` (`""` or `"out."`), where it holds that table: one
---- written before it existed binds none. The first database read that
---- binds a name settles it, as [`cosmic.doc`] reads them.
-function symbol_index.add_bound(index: symbol_index.Index, db: Sqlite.Handle,
-                                qualifier: string): (true) | (nil, Failure)
-  return doc_symbols.add_bound(index.bound, db, qualifier)
-end
-
 --- Adds a row of `docs` to `index` (`symbol` `""` for the module's own
 --- row). The first row shown of a module is its `first`.
-function symbol_index.add(index: symbol_index.Index, row: symbol_index.Row)
+local function add(index: symbol_index.Index, row: symbol_index.Row)
   local module, symbol, source = row.module, row.symbol, row.source_symbol
   if row.kind == "record" or row.kind == "interface" or row.kind == "enum" or
       row.signature:match("^type .* = ") ~= nil then
@@ -353,12 +329,8 @@ end
 --- The rows `query` names as declared or by its last few names, or a
 --- module's own row, as [`cosmic.doc`]'s `named` finds them.
 local function named_rows(index: symbol_index.Index, query: string): mut {{symbol_index.Row}}
-  local source = index.source
-  if source == nil then
-    return { index.exact[query] or {}, index.named[query] or {}, index.named[(query:gsub(":", "."))] or {} }
-  end
   if index.modules[query] == true then need(index, query) end
-  index.trouble = source.named(index, query) or index.trouble
+  index.trouble = index.source.named(index, query) or index.trouble
   --- The rows of `list` in the order an index of every row holds them, not that in which their modules were asked for.
   local function in_order(list: {symbol_index.Row}?): {symbol_index.Row}
     local out: mut {symbol_index.Row} = {}
@@ -368,6 +340,7 @@ local function named_rows(index: symbol_index.Index, query: string): mut {{symbo
     table.sort(out, function(a: symbol_index.Row, b: symbol_index.Row): boolean
       if a.database ~= b.database then return a.database < b.database end
       if a.module ~= b.module then return a.module < b.module end
+      if a.exported ~= b.exported then return a.exported end
       return a.id < b.id
     end)
     return out
@@ -436,6 +409,7 @@ function symbol_index.over(databases: {symbol_index.Held}): symbol_index.Index?,
       end
     end
   end
+  -- A module's exported rows come first: the first row shown stands for a module with none of its own.
   -- Every row of a database is read, as [`cosmic.doc`] reads a type an alias stands for in any; only those shown, of
   -- the database that owns the module, resolve a name.
   local loaded: mut {string: boolean} = {}
@@ -448,7 +422,7 @@ function symbol_index.over(databases: {symbol_index.Held}): symbol_index.Index?,
           assert(shown[place]) .. " FROM " .. from.qualifier .. "docs d WHERE d.module = ?1 ORDER BY d.exported DESC, d.id", { { text = name } })
       if rows == nil then return tostring(trouble) end
       for _, row in ipairs(rows) do
-        symbol_index.add(into, { module = name, symbol = row:text(1), source_symbol = row:text(2),
+        add(into, { module = name, symbol = row:text(1), source_symbol = row:text(2),
           file = row:text(3), kind = row:text(4), signature = row:text(5), exported = row:integer(6) == 1,
           shown = row:as_text(8) == "1" and owners[name] == place, database = place, id = row:integer(7) })
       end
@@ -475,12 +449,14 @@ function symbol_index.over(databases: {symbol_index.Held}): symbol_index.Index?,
     end
     return nil
   end
-  local index = symbol_index.new({ module = module, named = named })
+  local index: symbol_index.Index = { modules = {}, exact = {}, named = {}, members = {}, first = {}, values = {}, types = {},
+    exported = {}, under = {}, bound = {}, kept = {}, source = { module = module, named = named } }
   for name in pairs(owners) do
-    symbol_index.module(index, name)
+    index.modules[name] = true
   end
   for _, from in ipairs(held) do
-    local bound, bound_trouble = symbol_index.add_bound(index, from.db, from.qualifier)
+    -- The first database that binds a name settles it, as [`cosmic.doc`] reads them.
+    local bound, bound_trouble = doc_symbols.add_bound(index.bound, from.db, from.qualifier)
     if not bound then return nil, tostring(bound_trouble) end
   end
   return index, ""

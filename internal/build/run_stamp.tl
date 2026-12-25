@@ -2,7 +2,7 @@
 --- build reads has moved runs the projection that build left, and derives, compiles and writes nothing.
 ---
 --- The writer leaves a projection as it is where the file's signature ([`internal.build.writer`]'s `signature_sql`) is the
---- one it would write. That signature is a function of rows of the working database and of the files its links name: the
+--- one it would write. That signature is a function of rows of the working database: the
 --- plan and inputs that derive and compile make of the staged files, the staged files, the zones, the web assets,
 --- the identities in `meta`, and the digest of what the tree's links are resolved from ([`link_index.digest`]).
 --- The key here is a digest of what those are made from, taken after the stage and before any derive:

@@ -537,6 +537,13 @@ local function test_the_digest_follows_the_files_and_not_their_text(tmp: string)
   assert(digest() ~= came, "a file renamed did not move it")
   assert(Fs.remove(root .. "/other.md"))
   assert(digest() == first, "the tree as it was gives another")
+  -- A file that nothing but its TODOs is read of counts where a link ends in its name.
+  assert(Fs.write(root .. "/day.csv", "a,b\n"))
+  assert(digest() == first, "a file of data that no link names moved it")
+  assert(Fs.write(root .. "/notes.md", source("See [the night](night.csv#a).")))
+  local linked = digest()
+  assert(Fs.write(root .. "/night.csv", "a,b\n"))
+  assert(digest() ~= linked, "a file of data that a link names did not move it")
   assert(work.close(handle))
 end
 

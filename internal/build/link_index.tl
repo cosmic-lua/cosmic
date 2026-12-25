@@ -179,10 +179,19 @@ local raw_links =
   "CASE f.kind WHEN 'markdown' THEN 'text' ELSE 'comment' END, l.text, l.target, l.own, '' " ..
   "FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind"
 
---- Every file the stage found: what the build consumes, what the tool is made of, and what is read for its links or its
---- TODOs alone.
+--- The last name of the path `column` holds.
+local function last_name(column: string): string
+  return "substr(" .. column .. ", length(rtrim(" .. column .. ", replace(" .. column .. ", '/', ''))) + 1)"
+end
+
+--- The files the stage found that a link may lead to: what the build consumes, what the tool is made of, and what is
+--- read for its links. Of the rest, which it reads for TODOs alone (`scanned`), only one whose last name a link ends in,
+--- its anchor aside: a log or a table of data that a program writes into the tree is none, and moves no digest.
 local staged_files <const> = "SELECT path FROM files UNION SELECT path FROM tool UNION SELECT path FROM linked " ..
-  "UNION SELECT path FROM scanned"
+  "UNION SELECT path FROM scanned WHERE " .. last_name("path") .. " IN (SELECT " .. last_name("target") .. " FROM (" ..
+  "SELECT substr(target, 1, instr(target || '#', '#') - 1) AS target FROM (" ..
+  "SELECT l.target FROM inputs i JOIN links l ON l.source_hash = i.source_hash UNION " ..
+  "SELECT l.target FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind)))"
 
 --- What the rows of `links` are a function of beside the projection's own rows, as one hash: the staged files' paths,
 --- and each link of a file that is no module. An edit that moves no link of such a file moves nothing here.
@@ -193,8 +202,9 @@ local digest_sql <const> = "SELECT lower(hex(sha256(" ..
     "linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind", "f.path, l.ordinal") ..
   " || char(10, 10) || ?1)))"
 
---- The root the resolver is given, whose paths it is asked for start with it. No link is resolved on the disk.
-local ROOT <const> = "/tree"
+--- The root the resolver is given, whose paths it is asked for start with it: a name no link can hold, so that none
+--- leads out of the root and into it again. No link is resolved on the disk.
+local ROOT <const> = "/\n"
 
 --- A context over the files `kinds` names, whose symbols are `symbols` and `member`'s.
 local function staged(kinds: link_index.Kinds,
@@ -204,7 +214,8 @@ local function staged(kinds: link_index.Kinds,
     root = ROOT,
     kind = function(path: string): string? return kinds[path:sub(#ROOT + 2)] end,
     read = function(_: string): string? return nil end,
-    -- The stage takes a link for what it leads to, and refuses one that leads above the root.
+    -- The stage holds a file under the path it found it by, through a symbolic link too. Where one leads is
+    -- `cosmic check`'s to judge.
     real = function(path: string): string? return path end,
     unbuilt = function(): string? return nil end,
     symbols = symbols_of,
