@@ -457,8 +457,8 @@ export class Kernel {
   names(line) {
     const all = this.others(), words = new Set(line.split(/[^\w.\-]+/)), script = /(^|[\r;&|({!]|(^|\s)(if|then|elif|else|do|while|until|time|command))\s*\.\s|(^|[\s;&|(])(sh|source|eval|exec|cosmic\s+(sh|run|test|build|repl|-e))\s|\.\//.test(line);
     // A name with such signs is run where the line gives it to a shell, or says it as a command.
-    const says = /(^|[;&|({!\r\n]|(^|\s)(do|then|else|elif|if|while|until|time|command))\s*(["']?\$|\.\s)/.exec(line)?.[4];
-    if (all.some(odd) && (says?.includes('$') || /(^|[\s;&|(])eval(?![\w-])/.test(line)
+    const says = /(^|[;&|({!)\r\n`]|(^|\s)(do|then|else|elif|if|while|until|time|command|env|nohup))[ \t]*(?:\w+=[^\s;&|]*[ \t]+)*(["']?\$|\.\s|`)/.exec(line)?.[4];
+    if (all.some(odd) && (/[$`]$/.test(says ?? '') || /(^|[\s;&|(])eval(?![\w-])/.test(line)
       || ((says || /(^|[\s;&|(\/])(sh|source|xargs)(?![\w./-])/.test(line)) && /[*?]|(^|[\s;&|(`])(ls|find|for|git|tar|unzip)(?![\w-])/.test(line)))) return true;
     return all.some(path => { const leaf = path.split('/').at(-1); return words.has(leaf) || (/[^\w.\-]/.test(leaf) && line.includes(leaf)); })
       || (script && all.length > 0 && /[*?[$`\\]/.test(line)) || (all.some(runs) && (script || /[*?[$`\\]|\.(sh|tl|lua)\b/.test(line)));

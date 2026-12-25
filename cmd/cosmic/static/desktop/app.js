@@ -1207,7 +1207,7 @@ const LIVES_MOST = 8, PAGE_NOES_MOST = 3;
 const print_of = async page => page.print ??= [...new Uint8Array(await crypto.subtle.digest('SHA-256', page.bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('');
 const kept_reads = async () => { let kept = {}; try { kept = JSON.parse((await tab.secret('reads')).value || '{}'); } catch {} const there = new Set((await tab.files()).map(file => file.path)); return Object.fromEntries(Object.entries(kept).filter(([path]) => there.has(path))); };
 let keeping_read = Promise.resolve();
-const keep_read = (path, print, origin) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); kept[path] = [...new Set([...(kept[path] ?? []).filter(one => one.startsWith(print)), `${print} ${origin}`])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
+const keep_read = (path, print, origin, signal) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); if (signal.aborted) return; kept[path] = [...new Set([...(kept[path] ?? []).filter(one => one.startsWith(print)), `${print} ${origin}`])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
 /** An app that is removed leaves no yes to one of its name. */
 const unkept_read = path => { if (/^apps\//.test(path)) keeping_read = keeping_read.then(async () => { const kept = JSON.parse((await tab.secret('reads')).value || '{}'); if (kept[path] && !await kernel.bytes(path)) { delete kept[path]; await tab.secret('reads', JSON.stringify(kept)); } }).catch(error => note(error.message)); };
 const of_models = origin => models(plain(new URL(origin).hostname));
@@ -1340,7 +1340,7 @@ function browse(url, from, {agent, title, html} = {}) {
   };
   /** Keeps the page told of `source`, a file or an address, by `tell`: now, and as it changes. */
   const lives = new Map(), reads = new Map();
-  let asked_read = Promise.resolve(), noes = 0;
+  let asked_read = Promise.resolve(), noes = 0, leaving_net = new AbortController();
   w.lives = async (id, source, every, tell) => {
     if (lives.size >= LIVES_MOST) throw new Error(`a page follows ${LIVES_MOST} sources at most`);
     const live = {look() {}}; lives.set(id, live);
@@ -1381,19 +1381,19 @@ function browse(url, from, {agent, title, html} = {}) {
     } catch (error) { if (!gone()) { w.quits(id); throw error; } }
   };
   /** The next network may be another's: what was let go for this one is not for that. */
-  w.forgets = () => { reads.clear(); for (const [id, {timer}] of [...lives]) if (timer) w.quits(id); };
+  w.forgets = () => { reads.clear(); leaving_net.abort(); leaving_net = new AbortController(); for (const [id, {timer}] of [...lives]) if (timer) w.quits(id); };
   w.quits = id => { clearInterval(lives.get(id)?.timer); lives.delete(id); };
   /** Asks whether the page may read the site `origin`, once while the window is open, and once for good for an app. */
   const readable = async origin => {
-    const shown = now, path = at(), print = await print_of(shown), key = `${path} ${print} ${origin}`, there = async () => at() === path && await print_of(now) === print;
+    const shown = now, path = at(), print = await print_of(shown), key = `${path} ${print} ${origin}`, {signal} = leaving_net, there = async () => at() === path && await print_of(now) === print && !signal.aborted;
     if (of_models(origin)) throw new Error('no page reaches the models');
     if (w.app && (await kept_reads())[path]?.includes(`${print} ${origin}`)) return;
     if (noes >= PAGE_NOES_MOST) throw new Error(`the person said no to this page ${PAGE_NOES_MOST} times, and is asked nothing more until it opens again`);
-    if (!reads.has(key)) reads.set(key, asked_read = asked_read.then(async () => w.node.isConnected && noes < PAGE_NOES_MOST && await there() ? asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node, signal: shown.over.signal}) : null).then(yes => { if (yes === false) noes++; return yes; }));
+    if (!reads.has(key)) reads.set(key, asked_read = asked_read.then(async () => w.node.isConnected && noes < PAGE_NOES_MOST && await there() ? asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node, signal: AbortSignal.any([shown.over.signal, signal])}) : null).then(yes => { if (yes === false) noes++; return yes; }));
     const yes = await reads.get(key);
     if (yes === null) reads.delete(key);
     if (!yes || !await there()) throw new Error(`the person did not let this page read ${origin}`);
-    if (w.app) await keep_read(path, print, origin);
+    if (w.app) await keep_read(path, print, origin, signal);
   };
   /** Takes the key `name` for the page, such as ctrl+j. */
   w.takes = async name => {
@@ -1435,20 +1435,22 @@ function browse(url, from, {agent, title, html} = {}) {
       if (/<c-/i.test(text)) { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; }
       if (mine !== turn) return;
     }
+    const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
+    const wired = site === null && !page.failed && /html/.test(page.type), other = !now || await print_of(page) !== await print_of(now);
+    // From here on nothing waits until the frame is another: the page before never acts as this one.
+    if (wired) await governed();
+    if (mine !== turn) return;
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
     now?.over.abort();
     // What the person let the page before do is not for this one.
-    if (!now || page.text !== now.text) { helper?.end(); helper = null; }
+    if (other) { helper?.end(); helper = null; }
     page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
-    const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
     // One of an agent's lies in a frame that takes its connections from it: see `hold` there.
-    const wired = w.tools = site === null && !page.failed && /html/.test(page.type);
-    if (wired) await governed();
-    if (mine !== turn) return;
+    w.tools = wired;
     if (wired) fresh.src = beside('frame.html?held'); else { fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html'); }
     // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
     const opened = new Map(), heard = new Set();
