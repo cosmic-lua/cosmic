@@ -375,13 +375,13 @@ async function move(from_key, key, lock) {
   await start(why ? from_key : key); await resume();
   if (why) throw why;
 }
-/** Removes the stores but `but`, each whole or not at all; with none named, all that any version of the page kept in files. */
+/** Removes the stores but `but`, each whole or not at all, and what another version of the page kept, where nothing holds it. */
 async function clear(but) {
   const root = await navigator.storage.getDirectory(), names = [];
-  for await (const [name] of root.entries()) if (!but || STORE.test(name) && name !== but) names.push(name);
+  for await (const [name] of root.entries()) if (name !== but) names.push(name);
   for (const name of names) for (let left = 50; ; left--) {
     try { await root.removeEntry(name, {recursive: true}); break; } catch (error) {
-      if (error.name === 'NotFoundError') break;
+      if (error.name === 'NotFoundError' || !STORE.test(name)) break;
       if (left === 0) throw new Error('The files are in use and were not erased: ' + ELSEWHERE);
       await new Promise(done => setTimeout(done, 100));
     }

@@ -58,4 +58,8 @@ await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg
 await t.p.waitForTimeout(1500);assert.equal(await t.p.evaluate(()=>self.pwned),undefined);assert(!asked.some(url=>/evil/.test(url)),asked.join(' '));await one();
 await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg')));await t.p.waitForTimeout(500);await one();
 await t.run('rm sky.svg');await t.p.waitForFunction(()=>!document.querySelector('img.heaven'),null,{timeout:4000});
+// What another version kept goes at the next start.
+const kept=()=>t.p.evaluate(async()=>{const all=[];for await(const name of (await navigator.storage.getDirectory()).keys())all.push(name);return all.join()});
+await t.p.evaluate(async()=>(await (await navigator.storage.getDirectory()).getDirectoryHandle('tab-fresh',{create:true})).getFileHandle('0',{create:true}));assert.match(await kept(),/tab-fresh/);
+await t.p.reload();await t.idle();assert.equal(await kept(),'tab-os');
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log('FAIL',e.message);process.exit(1)});
