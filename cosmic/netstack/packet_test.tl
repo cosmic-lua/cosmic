@@ -301,6 +301,18 @@ local function test_the_packet_queue_holds_only_what_waits()
     stack:input(request)
   end
   assert(#NetstackFixture.sent(stack) == 1000 and next(stack.out) == nil and #stack.spare == 1)
+  -- A queue that never empties holds what waits alone.
+  stack:send("\100\64\0\2", "head")
+  for _ = 1, 1000 do
+    stack:send("\100\64\0\2", "head")
+    assert(stack:pop() == "head")
+  end
+  local held = 0
+  for _ in pairs(stack.out) do
+    held = held + 1
+  end
+  assert(held == 1, tostring(held) .. " held")
+  assert(stack:pop() == "head" and next(stack.out) == nil)
   for _ = 1, 200 do
     stack:send("\100\64\0\2", "head")
   end

@@ -747,7 +747,8 @@ local class Stack
     self.stalled[#self.stalled + 1] = key
   end
 
-  --- Tells the stack that the way out ([`Options.output`]) has room again: each connection that held data for want of it sends what it
+  --- Tells the stack that the way out ([`Options.output`]) has room
+  --- again: each connection that held data for want of it sends what it
   --- can, the one that waited longest first, those that sent and still
   --- hold data then after those that did not.
   function writable(self)
