@@ -31,6 +31,12 @@ function Machine.outlive_readers()
   if not in_wasm then local _, _, _ = process.ignore_sigpipe() end
 end
 
+--- The longest wait for a word from a named pipe before the shell looks again whether its writers left; nil where that
+--- wakes the one that waits. On macOS it does not: only a read says so.
+function Machine.pipe_wait(): integer?
+  return if named ~= nil and named.sysname == "Darwin" then 50000000 else nil end
+end
+
 --- The process that started this one; 0 where there is none to name.
 function Machine.parent(): integer
   return if in_wasm then 0 else sys.getppid() end

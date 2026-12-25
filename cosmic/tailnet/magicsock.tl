@@ -67,6 +67,7 @@ local Cipher = require("cosmic.cipher")
 local Derp = require("cosmic.tailnet.derp")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Disco = require("cosmic.tailnet.disco")
+local type Exchange = require("cosmic.tailnet.exchange")
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
 local Keys = require("cosmic.key")
@@ -206,6 +207,10 @@ local record Options
   --- where 0), as Go's TS_DEBUG_USE_DERP_HTTP does: for a development
   --- server (`derper -dev`, headscale's embedded one) and tests.
   derp_http?: boolean
+  --- Reaches the DERP servers by WebSocket ([`Derp.Options.web_socket`])
+  --- and binds no UDP socket, so that DERP carries every datagram: for a
+  --- program in a browser.
+  web_socket?: Exchange.WebSocketDial
   --- The time, in nanoseconds of a monotonic clock, the disco timers
   --- run on: [`Clock.monotonic_ns`] by default. A test that moves its
   --- own calls [`Socket.tick`].
@@ -1356,6 +1361,7 @@ local class Socket
       if not node.stun_only then
         local client, why = Derp.connect(node, self.opts.node, {
           preferred = c.region == self.home, server_key = c.server_keys[node.name], http = self.opts.derp_http == true,
+          web_socket = self.opts.web_socket,
         })
         if client ~= nil then
           c.server_keys[node.name] = client.server_key
@@ -1861,6 +1867,7 @@ local class Socket
   --- nothing.
   function check_link(self, now: integer)
     self.next_link = now + LINK_CHECK_NS
+    if self.opts.web_socket ~= nil then return end
     if #self.udp == 0 then
       local _ = self:bind_again()
       if #self.udp > 0 then
@@ -1949,6 +1956,7 @@ local class Socket
     end
     local old_tasks = self.tasks
     self.tasks = {}
+    if self.opts.web_socket ~= nil then return nil end
     local port = self.port
     local udp, why = UdpPair.bind(port, self.opts.host)
     if udp == nil and port ~= 0 then udp, why = UdpPair.bind(0, self.opts.host) end
@@ -2109,9 +2117,14 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   if opts.node.alg ~= "x25519" or opts.disco.alg ~= "x25519" then
     error("magicsock: node and disco must be X25519 keys", 2)
   end
-  local udp, last = UdpPair.bind(opts.port or 0, opts.host)
-  if udp == nil then return nil, Failure.within(last, "magicsock: no UDP socket binds") end
-  local interfaces = opts.interfaces or Net.interfaces
+  local relayed = opts.web_socket ~= nil
+  local udp: {UdpPair.Udp} = {}
+  if not relayed then
+    local bound, last = UdpPair.bind(opts.port or 0, opts.host)
+    if bound == nil then return nil, Failure.within(last, "magicsock: no UDP socket binds") end
+    udp = bound
+  end
+  local interfaces = opts.interfaces or (if relayed then function(): {Net.Interface} return {} end else Net.interfaces end)
   local listed, _ = interfaces()
   local seed = opts.seed
   if seed == nil then seed = (string.unpack("<i8", assert(Rand.entropy(8)))) end
@@ -2121,7 +2134,7 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
     draw = Rand.new(seed), udp = udp, home = 0, derps = {}, peers = {}, by_disco = {}, by_addr = {}, shared = {},
     derp_route = {}, derp_heard = {}, derp_dropped = {}, queue_dropped = 0, history = {}, current = {}, next_stun = clock(), next_clean = clock() + DERP_CLEAN_NS, call_waiting = {},
     interfaces = interfaces, link = link_of(listed) or "", next_link = clock() + LINK_CHECK_NS, rebound = 0,
-    port = udp[1]!.port,
+    port = if relayed then 0 else udp[1]!.port end,
     running = false, closed = false, tasks = {}, asked = {}, derp_map = nil, endpoints_at = nil, round = nil, wake = nil,
   }
   return s

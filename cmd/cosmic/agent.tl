@@ -101,6 +101,7 @@
 local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
 local Ask = require("cmd.cosmic.agent_ask")
+local Auto = require("cmd.cosmic.agent_auto")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
@@ -108,6 +109,7 @@ local Named = require("cmd.cosmic.agent_named")
 local Attachment = require("cosmic.agent.attachment")
 local Image = require("cosmic.image")
 local Ip = require("internal.cosmic.ip")
+local Judge = require("cosmic.agent.judge")
 local Keys = require("cosmic.agent.keys")
 local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
@@ -116,6 +118,7 @@ local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
 local Verb = require("cmd.cosmic.help.agent")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
@@ -136,6 +139,7 @@ local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local TerminalText = require("internal.build.terminal_text")
 local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
@@ -357,12 +361,26 @@ local record Run
   mut mark_lock?: integer
   --- The questions a chat asks itself, where its session runs unheld ([`Ask`]).
   mut asker?: Ask.Asker
+  --- With `--auto`: what the judge answered since the last call.
+  mut notes?: function(): {Auto.Note}
+  --- With `--auto`, where the session runs unheld: the session, once it is there.
+  mut judged?: Agent.Session
 end
 
 --- Whether the run is a chat that asks about each host its commands are refused ([`Ask`]): one on a terminal, whose
 --- tools are held and not given the network whole.
 local function asks(r: Run, got: Flags.Parsed): boolean
   return r.chats and r.io.tty() and got.values["--sandbox"] ~= "off" and got.set["--network"] ~= true
+end
+
+--- Whether a judge says, in the person's place, if a command may connect to a host that no grant names ([`Auto`]).
+local function judges(got: Flags.Parsed): boolean
+  return got.set["--auto"] == true
+end
+
+--- Whether something answers for a host that a command is refused: the person, a judge, or both.
+local function answers(r: Run, got: Flags.Parsed): boolean
+  return asks(r, got) or judges(got)
 end
 
 --- The working directory.
@@ -502,11 +520,15 @@ local function config_of(r: Run, got: Flags.Parsed, here: string): Policy.Config
   if got.values["--sandbox"] == "off" and (#grants > 0 or #connect > 0 or got.set["--network"] == true) then
     return nil, "--network, --connect and --grant hold a sandbox, which --sandbox off has none of"
   end
+  if judges(got) and (got.values["--sandbox"] == "off" or got.set["--network"] == true) then
+    return nil, "--auto judges the hosts that the sandbox refuses, and " ..
+      (if got.set["--network"] == true then "--network" else "--sandbox off" end) .. " refuses none: leave one of them out"
+  end
   local executable, _ = Proc.executable()
   return { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
-    asks = asks(r, got), uncapped = got.all["--uncap"],
+    asks = answers(r, got), uncapped = got.all["--uncap"],
     cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark }, ""
 end
 
@@ -755,14 +777,73 @@ local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
   return Tools.with_run_text(text), ""
 end
 
---- What a chat's worker asks about a target that no grant names ([`Child.Options.ask_connect`]), nil where nothing is
---- asked: the starter of a held session, else the person.
-local function ask_connect_of(r: Run, got: Flags.Parsed): (function(host: string, port: integer): Child.Approval?)?
-  if not asks(r, got) then return nil end
-  if r.io.env("COSMIC_AGENT_HELD") == "1" then return Ask.through end
-  local asker = Ask.new(r.io.err)
+--- What the judge of a session on `on` asks with.
+local function judge_on(on: Backend): Judge.Options
+  return { provider = on.provider, model = assert(Judge.MODELS[on.provider.name]), sign = on.sign, base_url = on.base }
+end
+
+--- What a session's worker asks about a target that no grant names ([`Child.Options.ask_connect`]), nil where nothing is
+--- asked: the starter of a held session, else the judge or the person. `on` is where the session's conversation goes.
+local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function(host: string, port: integer): Child.Approval?)?
+  if not answers(r, got) then return nil end
+  if r.io.env("COSMIC_AGENT_HELD") == "1" then
+    if not judges(got) then return Ask.through end
+    -- Each connection is asked about, as the judge's yes ends with the calls that run.
+    return function(host: string, port: integer): Child.Approval?
+      return if Ask.through(host, port) ~= nil then "once" else nil end
+    end
+  end
+  local asker: Ask.Asker? = if asks(r, got) then Ask.new(r.io.err) else nil end
   r.asker = asker
+  if judges(got) then
+    local notes: mut {Auto.Note} = {}
+    r.notes = function(): {Auto.Note}
+      local out = notes
+      notes = {}
+      return out
+    end
+    local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
+      local s = r.judged
+      if s == nil then return nil, Failure.new("the session has not begun") end
+      return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+    end, function(note: Auto.Note) notes[#notes + 1] = note end, asker)
+    return function(host: string, port: integer): Child.Approval?
+      return judged:decide(host, port)
+    end
+  end
+  if asker == nil then return nil end
   return function(host: string, port: integer): Child.Approval? return asker:decide(host, port) end
+end
+
+--- How many of the judge's answers are shown after one tool call.
+local MOST_NOTES <const> = 10
+
+--- Has `s` show, after each tool call, what the judge answered meanwhile, and tell the model what was refused.
+local function notes_after(r: Run, s: Agent.Session)
+  local notes = r.notes
+  if notes == nil then return end
+  local before = s.after
+  s.after = function(call: Agent.Call, result: Tools.Result): Tools.Result?
+    local made = if before ~= nil then before(call, result) else nil end
+    if call.caller ~= "model" then return made end
+    local refused: mut {string} = {}
+    local all = notes()
+    for at, note in ipairs(all) do
+      if at > MOST_NOTES then
+        local more = "Auto mode answered for " .. tostring(#all - MOST_NOTES) .. " more hosts."
+        r.io.err("cosmic: agent: " .. more)
+        refused[#refused + 1] = more
+        break
+      end
+      local said = note.does .. ": " .. TerminalText.escape(note.why, { strict_utf8 = true })
+      r.io.err("cosmic: agent: auto mode " .. (if note.allowed then "let it " else "refused to " end) .. said)
+      if not note.allowed then refused[#refused + 1] = "Auto mode refused to " .. said end
+    end
+    if #refused == 0 then return made end
+    local last = made or result
+    return { ...last, text = last.text .. "\n\n" .. table.concat(refused, "\n") ..
+        "\nDo it another way within what the user asked for, or tell them what you need." }
+  end
 end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.
@@ -914,13 +995,22 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if held_to == nil then nil else { held_to } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new(nil, { timeout_ns = Child.FOREVER,
-      ask_connect = ask_connect_of(r, got) }) end,
+      ask_connect = ask_connect_of(r, got, chosen) }) end,
     mcp = AgentMcp.new(servers, here, held_to, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
   end
   sweep_after(r, got, s)
+  if judges(got) then
+    r.judged = s
+    if r.io.env("COSMIC_AGENT_HELD") == "1" then
+      local starter = Auto.held()
+      starter.say(assert(id))
+      r.notes = starter.notes
+    end
+    notes_after(r, s)
+  end
   local settled, settle_why = s:settle()
   if not settled then
     s:close()
@@ -1248,7 +1338,7 @@ local function pictures_in(r: Run, line: string): {Attachment.Item}
   return items
 end
 
-local function chatting(r: Run, got: Flags.Parsed): integer
+local function chat(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
     return bare.refused
@@ -1308,14 +1398,6 @@ local function chatting(r: Run, got: Flags.Parsed): integer
       end
     end
   end)
-end
-
---- The chat, in a run of its own where it asks: the relay of its commands is served there until their worker ends.
-local function chat(r: Run, got: Flags.Parsed): integer
-  if not asks(r, got) then return chatting(r, got) end
-  local code: integer = bare.undone
-  Poll.run(function() code = chatting(r, got) end)
-  return code
 end
 
 local function resume(r: Run, got: Flags.Parsed): integer
@@ -1796,6 +1878,21 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   return { policy = held_to, why = tostring(why), unheld = false }
 end
 
+--- The conversation of session `id`, which a session held by this process keeps, and what its judge asks with. `last` is
+--- what this gave before, which is given again while the session holds no more messages.
+local function talk_of(r: Run, got: Flags.Parsed, id?: integer, last?: Auto.Talk): (Auto.Talk) | (nil, Failure)
+  if id == nil then return nil, Failure.new("the session has not said which it is") end
+  local db, why = store(r)
+  if db == nil then return nil, why end
+  local _db <close> = Defer.new(function() local _, _ = db:close() end)
+  if last ~= nil and Sessions.count(db, id) == #last.messages then return last end
+  local loaded, load_why = Sessions.load(db, id)
+  if loaded == nil then return nil, load_why end
+  local on, stop = backend(r, got, loaded.model)
+  if on == nil then return nil, Failure.new(stop.why) end
+  return { messages = loaded.messages, judge = judge_on(on) }
+end
+
 --- Runs `argv`, a session's command line, again in a child held to the
 --- session's own policy: its exit code, or nil where the session runs
 --- here (held already, or on macOS, which has no nest). Its standard
@@ -1852,17 +1949,46 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local ended: Child.Result? = nil
   local trouble: Failure? = nil
   local command = { program, table.unpack(words) }
-  if asks(r, got) then
+  if answers(r, got) then
     -- Asked here and not in the session, which is held so that it cannot reach a host by itself.
-    local asker = Ask.new()
+    local asker: Ask.Asker? = if asks(r, got) then Ask.new() else nil end
+    local judged: Auto.Judged? = nil
+    local pipes: Auto.Pipes? = nil
+    if judges(got) then
+      local made, made_why = Auto.pipes()
+      if made == nil then
+        handed.release()
+        r.complain("the session's sandbox: " .. tostring(made_why))
+        return bare.undone
+      end
+      pipes = made
+      local last: Auto.Talk? = nil
+      judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
+        local talk, why = talk_of(r, got, made.session(), last)
+        last = talk
+        if talk == nil then return nil, why end
+        return talk
+      end, made.note, asker)
+    end
+    local fds: mut {integer: integer} = {}
+    for number, fd in pairs(handed.fds) do
+      fds[number] = fd
+    end
+    if pipes ~= nil then
+      for number, fd in pairs(pipes.fds) do
+        fds[number] = fd
+      end
+    end
     Poll.run(function()
-      ended, trouble = HeldRun.run(command, { ...start,
+      ended, trouble = HeldRun.run(command, { ...start, fds = fds,
         ask_connect = function(host: string, port: integer): Child.Approval?
-          return asker:decide(host, port)
+          if judged ~= nil then return judged:decide(host, port) end
+          return if asker ~= nil then asker:decide(host, port) else nil end
         end },
-        { open = function(): string? return asker:open() end,
-          answer = function(line: string): boolean return asker:answer(line) end })
+        if asker == nil then nil else { open = function(): string? return asker:open() end,
+          answer = function(line: string): boolean return asker:answer(line) end } end)
     end)
+    if pipes ~= nil then pipes.release() end
   else
     ended, trouble = HeldRun.run(command, start)
   end
@@ -2318,7 +2444,12 @@ local function run_read(read: verb_spec.Read, io?: verb.Io): integer
       local held_code = held(r, parsed, argv)
       if held_code ~= nil then return held_code end
     end
-    return assert(SUBCOMMANDS[sub])(r, parsed)
+    local go = assert(SUBCOMMANDS[sub])
+    if SESSIONS[sub] ~= true or not answers(r, parsed) then return go(r, parsed) end
+    -- In a run of its own, where the relay of the session's commands is served until their worker ends.
+    local ended: integer = bare.undone
+    Poll.run(function() ended = go(r, parsed) end)
+    return ended
   end)
   local mark, mark_file = r.mark, r.mark_file
   local ended_all = true
