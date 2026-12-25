@@ -9,7 +9,7 @@ tab keeps with a passkey, and gives `cosmic agent` an OpenRouter key.
 - `kernel.js` starts each command in a worker of its own (`program.js`) and is its
   way to the tailnet, to https sites and to the files.
 
-The sources are in this repository, commit 8c652b78387a21cfc23073771ccb4cdc76066ae4: `cmd/cosmic/static/desktop`,
+The sources are in this repository, commit e46a9d1a42d86c8565cb7d67019468737abd2372: `cmd/cosmic/static/desktop`,
 `cmd/cosmic/tabos` and `desktop/`. The folder `source/` here is of an older version.
 
 Everything but `index.html` lies in a folder named by what it holds (`source/publish.sh`),
