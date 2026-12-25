@@ -7,7 +7,7 @@ local Samples = require("cmd.cosmic.tabos.samples")
 local Sequel = require("cmd.cosmic.tabos.sequel")
 local Story = require("cmd.cosmic.tabos.story")
 
---- A story over new databases, and its files. `seen` is what an older version kept.
+--- A story over new databases, and its files. `seen` is what it was told of before.
 local function fresh(seen?: string): (Story.Story, Home.Files)
   local dir = assert(Fs.mkdtemp("story"))
   local keys, files = Home.open(dir)
@@ -336,15 +336,6 @@ local function test_a_name_waits_until_it_is_drawn()
   has(hint(story), "It has a name now.")
 end
 
-local function test_a_first_name_of_an_address_leads_to_the_new_one()
-  local story, files = fresh("here at-a-database")
-  assert(files:write("mine.txt", "mine\n", "text/plain"))
-  local got = assert(story:act({ about = "arrive", name = "a-database" }))
-  assert(got["name"] == "your-database")
-  assert(files:read("stars.csv") == nil, "a file that was taken away stays away")
-  assert(not tostring(got["motd"]):find("belongs nowhere", 1, true))
-end
-
 local function test_a_message_comes_once()
   local story = fresh()
   assert(story:act({ about = "arrive", name = "" }))
@@ -374,21 +365,6 @@ local function test_a_lock_that_starts_the_program_again_loses_no_step()
   assert(keys:write("secret.seen", "here offer-lock story"))
   has(after(Story.open(keys, files), "cosmic lock"), "cosmic docs")
   has(after(Story.open(keys, files), "cosmic docs Svg.circle"), "open guide home")
-end
-
-local function test_a_store_of_an_older_version_gets_no_files_and_no_stars()
-  local story, files = fresh("here lock edit sql open mute")
-  assert(files:write("sky.tl", "print(1)\n", "text/plain"))
-  local got = assert(story:act({ about = "arrive", name = "" }))
-  assert(#assert(files:list()) == 1)
-  assert(#assert(Json.array_of(got["lit"])) == 0, "what was told of is not done")
-  assert(assert(story:act({ about = "word", name = "open" }))["is"] == true)
-  assert(assert(story:act({ about = "word", name = "mute", on = false }))["is"] == false)
-  local drawn = after(story, "cosmic sky.tl")
-  assert(not drawn:find("Nobody else", 1, true) and drawn:find("edit sky.tl", 1, true) ~= nil, drawn)
-  -- Another address speaks of files, and brings those that are missing.
-  assert(story:act({ about = "arrive", name = "your-database" }))
-  assert(#assert(files:list()) == 4 and files:read("sky.tl") == "print(1)\n")
 end
 
 local function test_a_place_that_goes_with_the_tab_says_so()

@@ -1,6 +1,6 @@
 // Runs the tests of the desktop in Chromium: `node desktop/tests/run.mjs [NAME...]`, after programs.sh. It serves the page
 // at 8090 and the stand-in for GitHub at 8091, for its own time, and needs Playwright. With no name it runs all that need
-// nothing else. The others say what they need: exit and way a tailnet, wco a real window, names two folders of publish.sh, first times the start, claude a model.
+// nothing else. The others say what they need: exit and way a tailnet, wco a real window, first times the start, claude a model.
 import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
