@@ -1,6 +1,6 @@
 // Runs one cosmic program of the terminal, as a process of its own: an instance with its own memory and a copy of the
 // tab's files. It ends when this worker does. The page opens its streams and keeps what it changes.
-import {BlobBytes, Host, PartedBytes} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy} from './host.mjs';
 import {Surfaces} from './surface.js';
 
 const streams = new Map(), kept = new Map(), encoder = new TextEncoder();
@@ -8,8 +8,6 @@ const send = message => self.postMessage(message);
 let next = 0, agent = false, host, database, surfaces = null;
 
 function remote(url, stream, held = false, named = true) {
-  // What the shell starts reads the files as the shell left them.
-  if (/exec:/.test(url)) changes();
   const id = ++next;
   let unsent = 0;
   streams.set(id, stream);
@@ -100,6 +98,18 @@ function changes() {
   if (put.length || gone.length) send({put, gone});
 }
 
+/** The programs that the page runs for this one, each in a worker of its own (`away` in core/wasm/host.mjs). */
+const others = new Map();
+let begun = 0;
+/** Has the page run `asked`, which gets the files as they are now. */
+const away = asked => heard => {
+  changes();
+  const id = ++begun, tell = message => send({to: id, ...message});
+  others.set(id, heard);
+  send({start: id, ...asked});
+  return {input: input => tell({input}), end: () => tell({input: new Uint8Array()}), kill: () => { others.delete(id); tell({kill: true}); }};
+};
+
 self.onmessage = async ({data}) => {
   if (data.mark) return host.stdin.mark();
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
@@ -114,6 +124,12 @@ self.onmessage = async ({data}) => {
     return;
   }
   if (data.windows && host) return windows(data.windows);
+  if (data.from) {
+    const heard = others.get(data.from);
+    if (data.bytes) return heard?.said(data.fd, data.bytes);
+    others.delete(data.from);
+    return heard?.over(data.over, data.read);
+  }
   if (data.stream) {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();
@@ -122,16 +138,21 @@ self.onmessage = async ({data}) => {
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
-  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal} = data, schemes = {};
-  for (const name of ['unix', 'exec', 'in', 'out', 'err', 'interrupt', 'complete', 'drawn', 'prompt', 'window']) schemes[name] = remote;
+  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal, policies = []} = data, schemes = {};
+  for (const name of ['unix', 'interrupt', 'complete', 'drawn', 'prompt', 'window']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
   // A window draws here, with no way by the page.
   if (env.COSMIC_WINDOW) surfaces = new Surfaces(line => host.stdin.push(encoder.encode(line + '\n')), text => send({out: encoder.encode(text + '\n'), fd: 2}));
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
-  const at = {'/cosmic.db': database, ...given};
-  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => {
+  // The names of what the page itself does for a shell, where it finds programs.
+  const page = (env.COSMIC_SHELL_PAGE ?? '').split(' ').filter(name => name && name !== 'cosmic').map(name => '/bin/' + name);
+  const at = {'/cosmic.db': database, ...given, ...Object.fromEntries(page.map(path => [path, encoder.encode('#!page\n')]))};
+  // What a shell runs, and what an agent starts beside itself, may be ended as it computes. What any other program starts has
+  // the files that this one keeps to itself, as a build and its tests do, and runs here. So does a program that is a file.
+  const leaves = words[0] === 'sh' || (agent && words[1] !== 'worker');
+  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, policies: policies.map(text => new Policy(text)), away: asked => leaves && (asked.program === '/cosmic.db' || page.includes(asked.program)) ? away(asked) : null, out: (fd, bytes) => {
     if (surfaces && fd === 1 && !(bytes = surfaces.takes(bytes))) return;
     // A shell that asks for the next line is done with the files of the last.
     // So is an agent once its turn ends, after which its program may be let go.
@@ -141,6 +162,7 @@ self.onmessage = async ({data}) => {
     send({out: bytes.slice(), fd});
   }});
   host.parents(HERE); host.parents(HOME);
+  for (const path of page) host.nodes.get(path).mode = 0o755;
   if (given[BUILDS]) {
     host.nodes.get(BUILDS).mode = 0o600;
     for (let at = BUILDS.lastIndexOf('/'); at > HOME.length; at = BUILDS.lastIndexOf('/', at - 1)) host.nodes.get(BUILDS.slice(0, at)).mode = 0o700;
@@ -151,7 +173,7 @@ self.onmessage = async ({data}) => {
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.
-  const {stdin} = host, read = stdin.read;
+  const {stdin} = host, {read, back} = stdin;
   let took = 0;
   stdin.read = (into, done) => {
     const [first] = stdin.chunks, end = terminal && first ? first.indexOf(10) + 1 || first.length : 0;
@@ -160,6 +182,7 @@ self.onmessage = async ({data}) => {
     took += got;
     return got;
   };
+  stdin.back = bytes => { took -= bytes.length; back.call(stdin, bytes); };
   const timer = setInterval(changes, 1000);
   let status;
   try { status = await host.run(module); } catch (error) {
