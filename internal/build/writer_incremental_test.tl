@@ -758,7 +758,7 @@ local function test_a_c_only_edit_starts_from_the_projection(tmp: string)
   write_tree_code(handle, result, out, whole)
   same_bytes(out, whole, "an edit of the core a projection's bytes pass through")
 
-  -- An edit to a module and to that C at once takes some of the rows and makes the others.
+  -- An edit to a module and to that C at once writes what a whole write does.
   write_tree(root, changed(initial, "b2", function(spec: Spec): Spec return with_body(spec, 8) end), "")
   assert(work.stage(handle, { own = false }))
   tool("internal/build/writer.tl")
