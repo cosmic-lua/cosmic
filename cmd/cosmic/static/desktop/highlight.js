@@ -1,7 +1,7 @@
 // The colors of what is typed. The browser's own field takes the keys and shows the caret, and behind it lies the same
 // text in color. A key is shown at once, in the color of what it was typed in; then cosmic (cosmic/highlight.tl) reads the
 // text, and only the lines that it colors otherwise are written again.
-const PLAIN_FROM = 400_000, encoder = new TextEncoder();
+const PLAIN_FROM = 400_000, SHOWN_PLAIN_FROM = 100_000, encoder = new TextEncoder();
 /** A new node of the class `className`. */
 export const el = (name, className) => Object.assign(document.createElement(name), {className});
 
@@ -58,7 +58,20 @@ function typed(line, text) {
 
 /** Writes the parts of `line` in `node`. */
 export function write(node, line) {
-  node.replaceChildren(...line.map(([part, kind]) => kind ? Object.assign(el('span', 'h-' + kind), {textContent: part}) : part));
+  // One by one: a file has more parts than a call takes arguments.
+  const all = document.createDocumentFragment();
+  for (const [part, kind] of line) all.append(kind ? Object.assign(el('span', 'h-' + kind), {textContent: part}) : part);
+  node.replaceChildren(all);
+}
+
+/** Shows `text`, a file that nobody types in, in `node`, in the colors that `read` asks cosmic for. It is there at once, plain,
+ *  and stays so where it is long, or where a part of it was selected meanwhile. */
+export async function colored(node, text, read) {
+  node.textContent = text;
+  if (text.length > SHOWN_PLAIN_FROM) return;
+  const spans = await read(text);
+  const selected = getSelection();
+  if (spans && (selected.isCollapsed || !selected.containsNode(node, true))) write(node, lines(text, spans).flatMap((line, i) => i ? [['\n', ''], ...line] : line));
 }
 
 /** Keeps the colored text of `field`, a textarea or an input, in `back`. `read(text)` asks cosmic for the spans, null where
