@@ -5,7 +5,7 @@
 import {plainly} from './agent.js';
 import {told} from './look.js';
 
-const LINE_MOST = 4 << 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
+const LINE_MOST = 4 << 20, KEYS_MOST = 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
@@ -139,7 +139,7 @@ function fill(at, parts, tell, heard, room) {
 export function runs_app(w, kernel, {text, hand, opens, note}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
   let live = null, next = null, turn = 0, first, title = w.name;
-  const top = Object.assign(el('div'), {className: 'app'}), bar = Object.assign(el('div'), {className: 'trouble'});
+  const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
   const end = run => { if (!run) return; clearInterval(run.timer); run.over = true; run.program.end(); setTimeout(() => run.program.kill(), END_MS); };
@@ -155,7 +155,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') pressed.push(count); };
+    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') { pressed.push(count); its.pressed = Date.now(); } };
     Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
     const show = () => {
       drawing = null;
@@ -172,6 +172,9 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
+      // Whoever typed `open NAME` plays with the next key.
+      if (now.keys === true && !one.keys && !w.opener && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
+      one.keys = now.keys === true;
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
@@ -236,6 +239,13 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   if (w.app) w.kind = () => 'app';
   // One that is folded away on a phone has no text as it is seen.
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
+  /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */
+  w.takes_key = event => {
+    const {key, repeat, target} = event, on = target.closest?.('input, textarea, select, [contenteditable]') ?? null;
+    if (!live?.keys || on || key === 'Tab' || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || ((key === 'Enter' || key === ' ') && target.closest?.('button'))) return false;
+    if (live.owed < (repeat ? 1 : KEYS_MOST)) live.send({key});
+    return true;
+  };
   /** Tells it that `from` changed the file `path`. Many that change at once are told at once. */
   w.follows = (path, from) => {
     if (path !== w.file) for (const one of [live, next]) if (one && one.program !== from) { one.files.add(path); one.late ??= setTimeout(() => { one.late = null; if (!one.over) one.send({files: [...one.files]}); one.files.clear(); }, 50); }

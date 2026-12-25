@@ -231,20 +231,24 @@ local record Ui
     tick?: function()
     --- how many seconds lie between two calls of `tick`: 60 without it, 1 at least
     every?: integer
+    --- called with each key that is pressed while the window is in front and no field has the caret, before `draw`: "a",
+    --- "A", " ", "Enter" or "ArrowLeft", by the names of the browser's `KeyboardEvent.key`. One that is held comes again
+    --- and again. The browser has Tab, and what is pressed with Ctrl, Alt or Command
+    key?: function(key: string)
   end
 
   --- What an app has to say and to hear, a line at a time, for a test of one: [`Ui.run`] does this with its input and
   --- output.
   ---
   --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
-  --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, or
+  --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, `"key": "a"`, or
   --- `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
   --- "press", "change" or "enter", and `count` numbers what they did. On a surface it is "pointer", with a value such as
   --- "10.5 20 1 0": [`Ui.Pointer`]'s x, y, whether it is down, and wheel. `{}` has it draw.
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
   --- tree of parts with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it
-  --- heard, and `every` is there where the app has a `tick`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
+  --- heard, `every` is there where the app has a `tick`, and `keys` where it has a `key`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
   --- called with since the view before.
   ---
   --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200, "gpu": true, "held": false}` asks for what a surface shows, and the answer is no view:
@@ -269,6 +273,9 @@ local record Ui
 end
 
 Ui.IN_WINDOW = "COSMIC_WINDOW"
+
+--- Where the desktop answers a program ([`Ui.desk`]).
+local DESKTOP <const> = "/run/desktop.sock"
 
 --- The longest line that an app hears, which holds the text of one field.
 local LINE_MOST <const> = 8 << 20
@@ -446,6 +453,7 @@ local record View
   count: integer
   title: string
   every?: integer
+  keys?: boolean
   open?: {Opened}
   root: Drawn
 end
@@ -473,6 +481,7 @@ end
 local record Heard
   files?: {string}
   tick?: boolean
+  key?: string
   view?: integer
   node?: integer
   event?: string
@@ -568,6 +577,8 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     if view < seen then window.acts[view] = nil end
   end
   if heard.tick == true and tick ~= nil then tick() end
+  local pressed, key = heard.key, app.key
+  if pressed ~= nil and key ~= nil then key(pressed) end
   window.count = heard.count or window.count
   local view, node, event = heard.view, heard.node, heard.event
   if view ~= nil and node ~= nil and event ~= nil then
@@ -587,11 +598,33 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     count = window.count,
     title = String.as_utf8(app.title),
     every = if tick ~= nil then math.max(1, app.every or 60) else nil end,
+    keys = if key ~= nil then true else nil end,
     open = if #opened > 0 then opened else nil end,
     root = root,
   }
   opened = {}
   return Json.encode_any(now)
+end
+
+--- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
+--- `Ui.desk("look")` has the windows, and `Ui.desk("close", { windows = Json.array({ 3 }) })` closes one. `cosmic docs desktop-apps` lists
+--- them. "agent" and "tell", which cost money, work once after each press of the person's. Nil and a [`Failure`] where the
+--- desktop refused it, or there is none.
+function Ui.desk(what: string, args?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
+  local Clock = require("cosmic.clock")
+  local McpClient = require("cosmic.mcp.client")
+  local Net = require("cosmic.net")
+  local conn, unheard = Net.connect(Net.unix(DESKTOP), { timeout_ns = Clock.seconds(5) })
+  if conn == nil then return nil, Failure.within(unheard, "ui: the desktop") end
+  local desk = McpClient.stdio(conn, conn)
+  local got, why = desk:call(what, args or {})
+  local _, _ = desk:close()
+  if got == nil then return nil, why end
+  if got.isError == true then
+    local said = got.content[1]
+    return nil, Failure.new("ui: " .. (if said ~= nil then said.text else nil end or "the desktop refused it"))
+  end
+  return Json.object_of(got.structuredContent) or {}
 end
 
 --- Runs `app` until its window is closed: the last statement of its file. Raises where it is started elsewhere than on

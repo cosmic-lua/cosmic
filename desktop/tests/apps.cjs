@@ -65,6 +65,28 @@ end })
   ok('a write that is refused is told',await p.evaluate(()=>tab.desk.windows().find(w=>w.name==='Slow').problems.join().includes('.old/x.txt')),await p.evaluate(()=>tab.desk.windows().find(w=>w.name==='Slow').problems));
   await p.evaluate(()=>Promise.all([tab.desk.view('apps/bad.tl',{}),tab.desk.view('apps/bad.tl',{})]));await slow.locator('.close').click();
 
+  // Keys, and calls to the desktop itself, of which one that costs money needs a press.
+  await put('apps/keys.tl',`local Ui = require("cosmic.ui")
+local keys, typed = "", ""
+local function start(): string
+  local got, why = Ui.desk("agent", { say = "hello" })
+  return if got == nil then why.message else "started" end
+end
+local said = start()
+Ui.run({ title = "Keys", key = function(key: string) keys = keys .. key .. "," end, draw = function(): Ui.Node
+  return Ui.column({ Ui.text(keys), Ui.text(said, "soft"), Ui.field("Name", typed, { change = function(text: string) typed = text end }),
+    Ui.button("Start", function() said = start() .. " / " .. start() end),
+    Ui.button("Look", function() said = "size " .. tostring(Ui.desk("look")!["width"]) end) })
+end })
+`);await open('keys');const keys=app('Keys'),soft=want=>shows(keys,'.ui-text[data-tone=soft]',want),heard=want=>shows(keys,'.ui-text:not([data-tone])',want);
+  ok('an app starts no agent by itself',/where the person presses/.test(await soft(x=>x)),await keys.innerText().catch(()=>null));
+  for(const key of ['ArrowLeft','a',' '])await p.keyboard.press(key);ok('it hears keys at once, as it was opened from a terminal',await heard(x=>x.length>13)==='ArrowLeft,a, ,',await keys.innerText());
+  await keys.locator('.ui-field input').click();await p.keyboard.type('b');await p.keyboard.press('ArrowLeft');await wait(300);ok('a field has its own keys',await heard(()=>true)==='ArrowLeft,a, ,'&&await keys.locator('.ui-field input').inputValue()==='b',await keys.innerText());
+  await keys.locator('button',{hasText:'Start'}).click();ok('a press lets it start one agent, and no second',/^started \/ .*where the person presses/.test(await soft(x=>/ \/ /.test(x))),await keys.innerText());
+  await keys.locator('button',{hasText:'Look'}).click();ok('it asks the desktop itself',/^size \d+$/.test(await soft(x=>/^size/.test(x))),await keys.innerText());
+  await p.evaluate(()=>tab.open('terminal'));await p.locator('.term').first().locator('.live input').click();await p.keyboard.type('x');await wait(300);ok('a key elsewhere is not its',await heard(()=>true)==='ArrowLeft,a, ,',await keys.innerText());
+  await p.keyboard.press('Backspace');await keys.locator('.close').click();
+
   // What an app may not: hosts, and parts that are none.
   await put('.secret','hidden');
   await put('apps/spy.tl',`local Fs = require("cosmic.fs")
