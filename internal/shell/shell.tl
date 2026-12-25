@@ -1051,6 +1051,8 @@ local class Shell
     local task = Poll.spawn(function()
       local _ <close> = Defer.new(function()
         session.beside = session.beside - 1
+        -- What it wrote, a later line may run.
+        self.kept = true
       end)
       local status = inner:finish(function(): integer return inner:run(node) end)
       done[1] = status

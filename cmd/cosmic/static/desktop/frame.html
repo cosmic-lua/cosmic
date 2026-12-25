@@ -16,7 +16,11 @@
     inner.setAttribute('sandbox', 'allow-scripts allow-forms'); inner.referrerPolicy = 'no-referrer'; inner.srcdoc = text;
     addEventListener('DOMContentLoaded', () => { document.body.style.cssText = 'margin: 0; overflow: hidden'; inner.style.cssText = 'display: block; border: 0; width: 100vw; height: 100vh'; document.body.append(inner); });
     const ready = new Promise(done => { inner.onload = done; });
-    addEventListener('message', event => { if (event.source === parent && event.origin === origin) ready.then(() => inner.contentWindow.postMessage(event.data, '*', event.ports)); }, {once: true});
+    addEventListener('message', function first(event) {
+      if (event.source !== parent || event.origin !== origin) return;
+      removeEventListener('message', first);
+      ready.then(() => inner.contentWindow.postMessage(event.data, '*', event.ports));
+    });
     addEventListener('focus', () => inner.focus());
   }
   // The port itself is never called by a name that the page's scripts could change: who has it could ask for a page anew.
@@ -99,6 +103,11 @@
       const does = event.isTrusted && keys.get([...['ctrl', 'alt', 'shift', 'meta'].filter(one => event[one + 'Key']), event.code.replace(/^Key|^Digit/, '').toLowerCase()].join('+'));
       if (does) { event.preventDefault(); does(); }
     }, true);
+    // This frame's text has an address that is not its own, so the browser would go to that for a place in the page.
+    addEventListener('click', event => {
+      const to = event.target.closest?.('a[href^="#"], area[href^="#"]')?.getAttribute('href');
+      if (to && !event.defaultPrevented && !event.button) { event.preventDefault(); location.hash = to; }
+    });
     self.cosmic = {
       run: line => call({run: String(line)}).then(({output, status}) => ({output, status})),
       send: value => call({send: JSON.stringify(value) ?? 'null'}).then(() => {}),
@@ -255,6 +264,8 @@
    *  as those scripts may change all else. */
   function fenced() {
     const {apply} = Reflect, {defineProperty, getOwnPropertyDescriptor} = Object, {toLowerCase, lastIndexOf, slice} = String.prototype, HTML = 'http://www.w3.org/1999/xhtml';
+    // While the port is heard, `event` would lead to it.
+    defineProperty(self, 'event', {value: undefined});
     // Engines differ in which kind of a chain holds a property: Chromium has one between Range and AbstractRange.
     const got = (kind, name) => { let on = kind.prototype; while (!getOwnPropertyDescriptor(on, name)) on = Object.getPrototypeOf(on); const {get} = getOwnPropertyDescriptor(on, name); return of => apply(get, of, []); };
     const name_of = got(Element, 'localName'), space_of = got(Element, 'namespaceURI'), parent_of = got(Node, 'parentNode'), first = got(Node, 'firstChild'), next = got(Node, 'nextSibling'), type_of = got(Node, 'nodeType'), content = got(HTMLTemplateElement, 'content'), host = got(ShadowRoot, 'host');
@@ -307,6 +318,7 @@
     const {define} = CustomElementRegistry.prototype;
     does(CustomElementRegistry.prototype, 'define', function (name, kind, more) { const from = more?.extends, of = from === undefined ? from : `${from}`; if (of !== undefined && bad(of)) throw new DOMException('not in a page here', 'NotSupportedError'); return apply(define, this, of === undefined ? [name, kind] : [name, kind, {__proto__: null, extends: of}]); });
     // The outer page's policy lets this one go nowhere, but a browser may connect before it asks that.
+    // Chromium tells a frame such as this one of no such event: there `held` in sw.js alone stops it.
     self.navigation?.addEventListener('navigate', event => { if (!event.hashChange && !event.destination.sameDocument && event.cancelable) { event.preventDefault(); say({problem: 'a page here goes to no other address'}); } });
     const isDocument = value => { try { return type_of(value) === 9; } catch { return false; } }, answer = got(XMLHttpRequest, 'response');
     defineProperty(XMLHttpRequest.prototype, 'response', {configurable: true, enumerable: true, get() { const value = answer(this); return isDocument(value) ? sweep(value) : value; }});
