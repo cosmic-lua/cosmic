@@ -21,7 +21,7 @@ local command: Flags.Command = {
     ["--listen"] = { value = "host:port", default = "127.0.0.1:8088", about = "where to serve it, a numeric address" },
   },
   examples = {
-    { line = "", about = "a desktop at http://127.0.0.1:8088" },
+    { line = "", about = "a desktop at http://localhost:8088" },
   },
 }
 

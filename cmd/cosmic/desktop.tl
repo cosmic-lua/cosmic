@@ -32,6 +32,15 @@ local NODE <const> = "cmd.cosmic.tabos.main"
 --- What the core that a page runs is named by.
 local WASM <const> = "wasi-wasm32"
 
+--- The address of this machine that a page is at by name: a browser gives a passkey to a page with a name alone, and keeps
+--- the files of the two apart.
+local LOOPBACK <const> = "^127%.0%.0%.1(:?%d*)$"
+
+--- Where a person finds the page served at `shown`.
+local function named(shown: string): string
+  return (shown:gsub(LOOPBACK, "localhost%1"))
+end
+
 --- What is served at a path.
 local record File
   type: string
@@ -101,6 +110,10 @@ local function answering(core: string, say: function(line: string)): function(Se
     local path = request.path:sub(2)
     -- Each address of cmd/cosmic/tabos/story.tl is the same page, which reads its own address.
     if path == "" or path:find("^an?%-[%l-]+$") ~= nil or path:find("^your%-[%l-]+$") ~= nil then
+      local host = request.headers["host"] or ""
+      if named(host) ~= host then
+        return { status = 307, headers = { ["Location"] = "http://" .. named(host) .. "/" .. path, ["Cache-Control"] = "no-store" }, body = "" }
+      end
       path = "index.html"
     end
     local found, why = file(path)
@@ -126,7 +139,7 @@ local function serve(at: ProxyLine.At, core: string, say: function(line: string)
     limits = { body_bytes = 1 },
     handle = answering(core, say),
     on_ready = function(_: {Net.Address}, _: Net.Server)
-      say("the desktop is at http://" .. at.shown .. "/ (Ctrl-C stops it)")
+      say("the desktop is at http://" .. named(at.shown) .. "/ (Ctrl-C stops it)")
     end,
     on_error = function(trouble: string) say(trouble) end,
   }
