@@ -8,24 +8,35 @@
   # sandboxed. Main meets every other change there in the daily run alone
   # (ci.yml), after it landed. A train boards no pull request whose newest
   # check here did not pass (ci/train.tl's `waits`), and one with no such
-  # check as before: about one in ten has one. It takes about 25 minutes,
+  # check as before: about one in eight has one. It takes about 25 minutes,
   # and the macOS runners are few, so a path goes in the list where failures show it belongs.
+  # GitHub starts no run, and the train then waits for none, where the list is
+  # first met past the 300th file changed, or by a change of the base branch.
   # ci/README.md says more.
   "on": {
     pull_request: {
       types: ["opened", "synchronize", "reopened"],
       paths: [
         ".github/workflows/macos.yml",
+        "core/entry.c",
+        "core/environment.h",
+        "core/executable.c",
         "core/main.c",
+        "core/process.h",
         "core/sandbox*",
         "core/spawn*",
         "core/startup*",
         "cosmic/child/**",
+        "cosmic/child_*",
         "cosmic/sandbox/**",
+        "cosmic/sandbox_*",
+        "internal/cosmic/planted_link*",
+        "internal/cosmic/relay_main*",
+        "internal/cosmic/relay_start*",
+        "internal/shell/**",
         "cmd/cosmic/*seatbelt*",
         "cosmic/*seatbelt*",
         "internal/build/*seatbelt*",
-        "internal/shell/**",
       ],
     },
   },

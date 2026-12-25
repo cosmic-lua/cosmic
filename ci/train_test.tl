@@ -627,6 +627,8 @@ local function test_a_check_of_macos_must_have_passed()
     { failed .. "," .. one:format("completed", '"success"', 2), true },
     { passed .. "," .. one:format("completed", '"cancelled"', 2), false },
     { passed .. "," .. one:format("in_progress", "null", 2), false },
+    { passed .. "," .. one:format("completed", '"skipped"', 2), true },
+    { failed:gsub("github%-actions", "another-app"), true },
   }
   for i, case in ipairs(cases) do
     local w = world()

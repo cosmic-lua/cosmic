@@ -2151,6 +2151,31 @@ local function test_a_manual_test_run_is_each_leg()
   step_running(job.steps, "cosmic-ci platform named-suite")
 end
 
+--- macos.yml runs what ci.yml's macOS leg does up to its native suite, on the same runner under the same switches, and
+--- its check has the name a train asks for (ci/train.tl's `waits`), which no other job has. Its run wakes the train.
+local function test_the_macos_check_is_the_macos_leg()
+  local workflow = assert(decoded_workflows()[DIR .. "/macos.yml"])
+  local job, platform = job_of(workflow.jobs, "macos"), job_of(ci_workflow().jobs, "platform")
+  local leg = assert(platform_legs("full")["macos-aarch64"])
+  assert(job.name == "macos" and assert(Fs.read("ci/train.tl")):find('pull.head.sha, "macos", true)', 1, true) ~= nil,
+    "a train asks for another check than macos.yml's")
+  for path, other in pairs(decoded_workflows()) do
+    for id, each in pairs(other.jobs) do
+      assert(path == DIR .. "/macos.yml" or (id ~= "macos" and each.name ~= "macos"), path .. " has a job named macos")
+    end
+  end
+  assert(assert(Fs.read(DIR .. "/train.yml")):find('"macos"', 1, true) ~= nil, "macos.yml's end starts no train")
+  assert(job["runs-on"] == leg["runner"], "another runner")
+  assert(map_of(job.env)["TARGET"] == leg["target"] and map_of(job.env)["COSMIC_WORKER"] == leg["leg"], "another leg")
+  for _, switch in ipairs({ "COSMIC_CI_REQUIRE_SANDBOX", "COSMIC_CI_DECLARED_KEYS" }) do
+    assert(map_of(job.env)[switch] == evaluate(assert(map_of(platform.env)[switch]), leg, "schedule", "refs/heads/main"),
+      "another " .. switch)
+  end
+  for _, phase in ipairs({ "boot", "local-suite", "darwin-suite" }) do
+    step_running(job.steps, "cosmic-ci platform " .. phase)
+  end
+end
+
 local DOWNLOAD <const> = "actions/download-artifact@"
 local RETRY_IF <const> = "^steps%.([%w_-]+)%.outcome == 'failure'$"
 

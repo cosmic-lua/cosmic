@@ -70,7 +70,8 @@ other legs' regressions and the product suite run in the daily run and before
 a prerelease. a pull request that changes how a program
 starts, spawns a child or is sandboxed (the paths
 [`.github/workflows/macos.yml`] lists) also runs the native suite on macOS,
-about 25 minutes, and no train takes it until that passed. no train runs
+about 25 minutes, and no train takes it until that passed. where main itself
+fails there, wait for its fix, merge main and push. no train runs
 macOS, so another failure only macOS shows turns main's next prerelease red
 after the change lands; fix it, or revert the change, at once. what else
 macOS may handle otherwise (what the core is built from, vendored code and

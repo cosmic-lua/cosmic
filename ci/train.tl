@@ -2,7 +2,7 @@
 --- are ready, several at once, on one tested commit.
 ---
 --- One is ready when it is no draft, its branch is in this repository and
---- its checks passed, and who opened it may push here: to mark it ready is
+--- its checks passed (macos.yml's too, where it has one), and who opened it may push here: to mark it ready is
 --- to ask for it to land. A fork's never boards. Anyone may open one of a
 --- branch that is here already, so one that an App or a stranger opened
 --- waits for an approval of its very head by someone who may push. The trains'
@@ -17,7 +17,7 @@
 --- the checked suites. Its push runs ci.yml, and main
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
---- train.yml starts it again when any run of ci or find.yml ends, and on a
+--- train.yml starts it again when any run of ci, macos.yml or find.yml ends, and on a
 --- schedule. Nothing is kept between runs but the branches, those comments (no
 --- commit status: a job that may set one could report the `ci` that main
 --- requires) and main's own commits, so a run that stops anywhere is taken up by the next:
@@ -922,11 +922,6 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
     end
   end
   if gate ~= true then return "its checks have not passed", none end
-  -- macos.yml runs for the paths it lists alone, so most heads have no such check. GitHub calls a run past its time
-  -- cancelled.
-  if verdict(c, pull.head.sha, "macos", true) == false then
-    return "its macOS check has not passed", none
-  end
   if not may_push(c, pull.user) and not approved(c, pull) then
     return "who opened it may not push here, and nobody who may approved its head", none
   end
@@ -934,6 +929,11 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   if stands.state == "off" and c.push_token ~= "" then return "its head was put off", stands end
   if stands.state == "held" and c.broken[stands.more] == true and c.push_token ~= "" then
     return "main fails the same tests", stands
+  end
+  -- macos.yml runs for the paths it lists alone, so most heads have no such check. GitHub calls a run past its time
+  -- cancelled.
+  if verdict(c, pull.head.sha, "macos", true) == false then
+    return "its macOS check has not passed", stands
   end
   return nil, stands
 end

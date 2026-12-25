@@ -15,7 +15,7 @@ Test.policy{
   grants = {
     { path = "internal/build/", letters = "r" },
     { path = "cosmic/", letters = "r" },
-    { path = "internal/cosmic/resolver_test.tl", letters = "r" },
+    { path = "internal/cosmic/", letters = "r" },
     { path = "internal/shell/", letters = "r" },
     { path = "core/", letters = "r" },
     { path = "test/", letters = "r" },
