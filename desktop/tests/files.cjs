@@ -73,10 +73,5 @@ const fs=require('fs'),{start}=require('./agent.cjs');
     await w.locator('.close').click();await there();await wait(500);await put('apps/files.tl',was.replace('title = "Files"','title = "D"'));await wait(3500);ok('the person\'s own is not run before they open it',await ready()===0,await ready());
     await type('open files');ok('and is the one that opens',await until(()=>window(/^D$/).count(),x=>x===1)===1);
   }
-  if(!phone){
-    // It is not kept ready beside many files.
-    await window(/^D$/).locator('.close').click();await type('rm apps/files.tl');const ready=()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page?.file==='apps/files.tl').length);await wait(1000);await until(ready,x=>x===1);
-    for(const name of ['one.bin','two.bin'])await p.evaluate(name=>tab.kernel.write(name,new Uint8Array(18<<20)),name);ok('it ends where the files grow large',await until(ready,x=>!x)===0);
-  }
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

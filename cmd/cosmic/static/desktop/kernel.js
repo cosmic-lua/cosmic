@@ -17,7 +17,7 @@ const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-e
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
 const DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
-const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
+const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
 export const models = host => Object.values(MODELS).includes(host);
@@ -29,12 +29,8 @@ const joined = parts => {
   return all;
 };
 
-const VERSIONS = 5;
 /** Where the version of a file that the person had is kept, once an agent changes it. */
 export const before = path => '.old/' + path;
-/** Where an older one goes. */
-const version = (path, number) => `.old/.${number}/${path}`;
-
 /** Whether the directory `at` is in a clone of cosmic, one of the `files`. */
 function cosmics(at, files) {
   const names = new Set(files.map(([name]) => name));
@@ -47,7 +43,7 @@ function cosmics(at, files) {
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
-  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), homes: new Set(), saving: Promise.resolve(), wrote: new Set(), noted: null}); }
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -59,136 +55,73 @@ export class Kernel {
   /** Ends every connection: the tab's node is gone. */
   cut() { for (const take of this.conns.values()) take(null, 'the tab left the tailnet'); this.conns.clear(); this.early = []; this.dialing = 0; }
 
-  /** The tab's files, each read once for each time it was written. */
-  async home() {
-    await this.saving;
-    // What is written or removed while the files are read.
-    const late = new Map(); this.homes.add(late);
-    try {
-      const {files} = await this.cosmic('files'), now = new Map();
-      for (const {path, at, size, mode} of files) {
+  /** The tab's files, each with its path, a Blob and its mode. Each Blob is taken once for each time that it was written. */
+  home() {
+    return this.next(async () => {
+      const {files} = await this.cosmic('files');
+      this.files = new Map(await Promise.all(files.map(async ({path, at, size, mode}) => {
         const was = this.files.get(path);
-        const bytes = was?.at === at && was.bytes.length === size ? was.bytes : await this.bytes(path);
-        // One may go while the others are read.
-        if (bytes) now.set(path, {at, bytes, mode});
-      }
-      for (const [path, file] of late) if (file) now.set(path, file); else now.delete(path);
-      this.files = now;
-      return [...now].map(([path, {bytes, mode}]) => [path, bytes, mode]);
-    } finally { this.homes.delete(late); }
-  }
-  /** Does `work` once all that was written before is kept, and before what comes after. What agents wrote is noted with it, as
-   *  that is to be known after a reload too. */
-  next(work) {
-    const done = this.saving.then(async () => {
-      if (this.noted === null) {
-        this.noted = '[]';
-        try { for (const path of JSON.parse((await this.cosmic('secret', {name: 'wrote'})).value || '[]')) this.wrote.add(path); this.noted = this.marks(); } catch {}
-      }
-      try { return await work(); } finally { await this.note(); }
+        return [path, {at, mode, blob: was?.at === at && was.blob.size === size ? was.blob : (await this.cosmic('read', {path})).blob}];
+      })));
+      return [...this.files].map(([path, {blob, mode}]) => [path, blob, mode]);
     });
+  }
+  /** Does `work` once all that was written before is kept, and before what comes after. */
+  next(work) {
+    const done = this.saving.then(work);
     this.saving = done.catch(() => {}); return done;
   }
-  marks() { return JSON.stringify([...this.wrote]); }
-  async note() { const now = this.marks(); if (now !== this.noted) await this.cosmic('secret', {name: 'wrote', value: now}).then(() => { this.noted = now; }, () => {}); }
-  /** Writes a file, and gives it to every running program but `from`, which wrote it. */
-  write(path, bytes, from) { return this.next(() => this.put(path, bytes, from)); }
-  remove(path, from) { return this.next(() => this.drop(path, from)); }
-  async put(path, bytes, from, mode) {
-    this.free(path, from);
-    if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
-    await this.keep(path, from);
-    await this.cosmic('write', {path, body: to64(bytes), mode});
-    this.told(path, bytes, from, mode);
+  /** Writes `path`, for `from` or for the person. */
+  write(path, bytes, from) { return this.change([[path, new Blob([bytes])]], [], from); }
+  remove(path, from) { return this.change([], [path], from); }
+  /** Writes the files `put`, each a path, a Blob and maybe a mode, and removes those of `gone`, or fails with why one is refused. */
+  async change(put, gone, from) {
+    const saved = await this.next(() => this.keep(put, gone, from));
+    if (saved.lost.length) throw new Error(saved.lost[0].why);
+    return saved;
   }
-  async drop(path, from) {
-    this.free(path, from);
-    await this.keep(path, from);
-    await this.cosmic('remove', {path});
-    this.told(path, null, from);
+  /** The tab's own program keeps the files, and the versions from before an agent's change (cmd/cosmic/tabos/home.tl). */
+  async keep(put, gone, from) {
+    const give = {}, files = put.map(([path, blob, mode], i) => { const file = `/tmp/save.${i}`; give[file] = blob; return {path, file, mode}; });
+    const saved = await this.cosmic('save', {put: files, gone, agent: !!from?.inside, give});
+    await this.told(saved.changed, from, new Map([...put, ...gone.map(path => [path])].map(one => [one[0], one])), saved.at);
+    return saved;
   }
-  /** Fails where an agent would change what is kept of the files that it changed. */
-  free(path, from) { if (from?.inside && /^\.old(\/|$)/.test(path)) throw new Error('.old/ keeps what was there before: copy from it, and leave it as it is'); }
-  told(path, bytes, from, mode = this.files.get(path)?.mode) {
-    // Without `at`, `home` reads it again.
-    const file = bytes && {bytes, mode};
-    if (file) this.files.set(path, file); else this.files.delete(path);
-    for (const late of this.homes) late.set(path, file);
-    // All of one step is told in one: a program that hears of a part takes the rest for a change of its own.
-    if (this.going) return void this.going.set(path, [bytes, mode, from]);
-    for (const program of this.live) if (program !== from) program.tell([[path, bytes, mode]]);
-    this.changed?.(path, from);
-  }
-  /** Does `work`, then tells what changed meanwhile. */
-  async together(work) {
-    const going = this.going = new Map();
-    try { await work(); } finally {
-      this.going = null;
-      for (const program of this.live) { const its = [...going].filter(([, [, , by]]) => by !== program).map(([path, [bytes, mode]]) => [path, bytes, mode]); if (its.length) program.tell(its); }
-      for (const [path, [, , by]] of going) this.changed?.(path, by);
-    }
+  /** Gives the files `paths`, which changed, to every running program but `from`, which wrote those that `known` has. */
+  async told(paths, from, known = new Map(), at) {
+    const heard = [...this.live].some(program => program !== from || paths.some(path => !known.has(path)));
+    const changes = await Promise.all(paths.map(async path => {
+      const [, blob = null, mode] = known.get(path) ?? [];
+      if (known.has(path) || !heard) return [path, blob, mode];
+      // It is kept, whether or not it can be read now: a program then has what it had.
+      try { const file = await this.held(path); return [path, file?.blob ?? null, file?.mode ?? null]; } catch (error) { console.error(error); return [path]; }
+    }));
+    for (const [path, blob] of changes) if (known.has(path) && blob) this.files.set(path, {at, blob}); else this.files.delete(path);
+    for (const program of this.live) { const news = changes.filter(([path, blob]) => blob !== undefined && (program !== from || !known.has(path))); if (news.length) program.tell(news); }
+    for (const [path] of changes) this.changed?.(path, from);
   }
   /** The bytes of `path`, or null where there is no such file. */
-  async bytes(path) { return (await this.held(path))?.bytes ?? null; }
-  /** The bytes of `path` and its mode, or null. */
+  async bytes(path) { const file = await this.held(path); return file && new Uint8Array(await file.blob.arrayBuffer()); }
+  /** The Blob of `path`, its mode and its type, or null. */
   async held(path) {
-    try { const {body, mode = 0o644} = await this.cosmic('read', {path}); return {bytes: from64(body), mode}; } catch (error) {
+    try { return await this.cosmic('read', {path}); } catch (error) {
       if ((await this.cosmic('files')).files.some(file => file.path === path)) throw error;
       return null;
     }
   }
-  /** Keeps what is in `path` before `from`, of an agent, changes it, once until somebody else writes it: older versions move
-   *  on. What git and the programs keep for themselves has none. */
-  async keep(path, from) {
-    if (!from?.inside) return void this.wrote.delete(path);
-    if (this.wrote.has(path) || /^\.root\/|(^|\/)\.git\/|\/$/.test(path)) return;
-    const now = this.files.get(path), copy = async (path, {bytes, mode}) => { await this.cosmic('write', {path, body: to64(bytes), mode}); this.told(path, bytes, undefined, mode); };
-    if (now) {
-      for (let i = VERSIONS; i > 0; i--) { const held = this.files.get(i > 1 ? version(path, i - 1) : before(path)); if (held) await copy(version(path, i), held); }
-      await copy(before(path), now); this.wrote.delete(before(path));
-      from.theirs.add(path);
-    }
-    this.wrote.add(path);
-  }
   /** Writes `path` as a page that an agent drew: whether that changed what was there. */
-  async drawn(path, bytes) {
-    const from = {inside: true, theirs: new Set()};
-    await this.home(); await this.next(() => this.put(path, bytes, from));
-    return from.theirs.size > 0;
-  }
+  async drawn(path, bytes) { return (await this.write(path, bytes, {inside: true})).theirs.length > 0; }
   /** Gives `path` and the version from before each other's place: whether `path` is now what an agent wrote, or null where the
    *  agent had removed it, and it is back. */
-  undo(path) {
-    return this.next(async () => {
-      const old = before(path), was = await this.held(old), now = await this.held(path);
-      if (!was) throw new Error(`there is no version of ${path} from before`);
-      await this.cosmic('write', {path, body: to64(was.bytes), mode: was.mode});
-      if (now) {
-        try { await this.cosmic('write', {path: old, body: to64(now.bytes), mode: now.mode}); } catch (error) { await this.cosmic('write', {path, body: to64(now.bytes), mode: now.mode}); throw error; }
-        this.told(old, now.bytes, undefined, now.mode);
-      }
-      // Whose each is goes with it.
-      const agents = this.wrote.has(old), set = (path, on) => { if (on) this.wrote.add(path); else this.wrote.delete(path); };
-      set(old, !!now && this.wrote.has(path)); set(path, agents);
-      this.told(path, was.bytes, undefined, was.mode);
-      return now ? agents : null;
-    });
-  }
-  /** Keeps what `from` wrote and removed. */
+  undo(path) { return this.next(async () => { const {changed, agent = null} = await this.cosmic('undo', {path}); await this.told(changed); return agent; }); }
+  /** Keeps what the program `from` wrote and removed. */
   save(put, gone, say, from) {
     return this.next(async () => {
-      let whole = true;
-      // An empty directory of the old versions says that a program removed them: they stay.
-      if (from.inside) put = put.filter(([path]) => path !== '.old/');
-      // All is kept and noted first, so that a page that closes in the middle leaves no agent's text that passes for the person's.
-      if (from.inside) { for (const path of [...put.map(([path]) => path), ...gone]) if (!/^\.old(\/|$)/.test(path)) await this.keep(path, from).catch(() => {}); await this.note(); }
-      await this.together(async () => {
-        for (const [path, bytes, mode] of put) await this.put(path, bytes, from, mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
-        // A file moved to a name that is refused stays where it was.
-        for (const path of gone) from.lost.delete(path);
-        if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });
-      });
-      const theirs = [...from.theirs]; from.theirs.clear();
+      let saved;
+      try { saved = await this.keep(put, gone, from); } catch (error) { saved = {theirs: [], lost: [...put.map(([path]) => path), ...gone].map(path => ({path, why: error.message}))}; }
+      for (const path of [...put.map(([path]) => path), ...gone]) from.lost.delete(path);
+      for (const {path, why} of saved.lost) { from.lost.add(path); say(`${path} was not ${gone.includes(path) ? 'removed' : 'kept'}: ${why}\n`); }
+      const {theirs} = saved;
       if (theirs.length) { say(`what was there before stays in ${theirs.slice(0, 5).map(before).join(' ')}${theirs.length > 5 ? ` and ${theirs.length - 5} more` : ''}\n`); from.agent?.changed(theirs); }
     });
   }
@@ -220,7 +153,7 @@ export class Kernel {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false;
     const missed = [], git = typed && !agent && !inside && words[0] === 'git';
-    const program = {git, words, shell: !!serve, lost: new Set(), theirs: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
+    const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -277,7 +210,7 @@ export class Kernel {
         const config = (env.XDG_CONFIG_HOME || env.HOME + '/.config') + '/cosmic/mcp.json', name = config.startsWith(HERE) ? config.slice(HERE.length) : config.startsWith(HOME) ? '.root/' + config.slice(HOME.length) : '';
         const found = files.find(([path]) => path === name);
         let own = {};
-        if (found) try { own = JSON.parse(decoder.decode(found[1])); if (own?.constructor !== Object) throw new Error('it is no object'); } catch (error) { say(`${config} is left out: ${error.message}\n`); }
+        if (found) try { own = JSON.parse(await found[1].text()); if (own?.constructor !== Object) throw new Error('it is no object'); } catch (error) { say(`${config} is left out: ${error.message}\n`); }
         given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about(files.map(([path]) => path), words.some(word => /^(resume|--(continue|session|fork)(=.*)?)$/.test(word)))}}}));
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
       }
