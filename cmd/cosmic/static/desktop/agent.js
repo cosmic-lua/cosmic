@@ -104,7 +104,7 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
   'Host.show(d.picture({window})) shows you a drawing as the person sees it now: look at one where the layout matters, and mend what is cut off, crowded or hard to read. ' +
   'Tags stand for parts that all pages have in one look: <c-card title="Orders"><c-stat value="17" label="open"/><c-bar label="May" value="3" max="9"/></c-card>, and <c-note>…</c-note>. Write one of your own as the file components/NAME.html, a comment that says what it is and its slots, then markup with {{slot}} and {{body}}, and its style as components/NAME.css; each page with <c-NAME slot="…"> shows it. ' +
   'app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal; to change one, draw its title anew with app = true, and do not close it. A window has another number after the page is loaded again, so look() before you use an old one. ' +
-  'An app of lists, fields and buttons needs no page: the file apps/NAME.tl, Teal alone with require("cosmic.ui") (`cosmic docs cosmic.ui`), which d.open({what = "NAME"}) starts, with what is wrong in its problems, and which starts anew as the file changes. ' +
+  'An app of lists, fields and buttons needs no page: the file apps/NAME.tl (Fs.mkdirs("apps") first), Teal alone with require("cosmic.ui") (`cosmic docs cosmic.ui`), which d.open({what = "NAME"}) starts, with what is wrong in its problems, and which starts anew as the file changes. The window "files" is one too: d.app({name = "files"}): {file, text, built_in} gives its source, and the file that you write that to, changed, takes its place. `cosmic docs desktop-apps` is the guide, and `cosmic check FILE` checks one. ' +
   'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk("look", {}) makes any of these calls but wait, ask, script and picture; cosmic.on(kind, event => …) hears what wait gives; cosmic.key("ctrl+j", () => …) takes a key; and cosmic.send(value) is a "message" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the person). So a button, a form or a panel does things with no model. ' +
   'cosmic.live(source, (text, {error}) => …, {every = 60}) keeps a page true with no model: source is a file, whose text comes now and at each change, or an http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for which the person is asked once; an app keeps their yes. text is null where it failed. What comes was written by others: put it in the page with textContent, never as HTML. ' +
   'd.ask({text, choices? = {"Yes", "Later"}, fields? = {{name, kind?, options? = {"a", "b"}, value?}}}) asks the person in this chat with a button for each choice and a form for the fields, whose kind is "text", "long", "number", "date" or "yes" (a box to tick): use it for each question with a few answers, as a tap is less work than words. It does not wait: end your turn after it, and what they press comes as their next message. ' +
@@ -217,7 +217,7 @@ export class Agent {
   /** `by_hand`: the person clicked for it. */
   async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args, by_hand);
   }
@@ -233,6 +233,8 @@ export class Agent {
     this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
+  /** The source of an app. */
+  app({name}) { return this.desk.app(String(name)); }
   async machines() {
     this.desk.did(this, 'read the list of machines');
     return {machines: await this.desk.machines()};

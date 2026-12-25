@@ -36,6 +36,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   wall, and works in every browser. The program has an agent's rights, whoever wrote it: it sees no hidden file, and the person is asked for each
   host. So a module that it requires asks for nothing, whoever wrote that. It starts with no question where the person wrote the file, or an agent opened it as its own; else it is asked for each time. A lock or `cosmic download` starts it again.
   [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
+- [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
 - The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
@@ -104,6 +105,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
+[`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
