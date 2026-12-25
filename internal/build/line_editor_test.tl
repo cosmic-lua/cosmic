@@ -99,3 +99,51 @@ local function test_a_long_line_is_drawn_over_rows()
   shown = emoji:drawn(80)
   assert(shown:find("\r\27[7C", 1, true) ~= nil, ("%q"):format(shown))
 end
+
+--- Tab puts what may follow in place of the last word, as much as is sure, and shows the words where that is nothing.
+local function test_tab_goes_on_with_a_word()
+  local asked: mut {string} = {}
+  local words: {string} = {}
+  local function finish(left: string): integer, {string}
+    asked[#asked + 1] = left
+    return 3, words
+  end
+  local state = LineEditor.new("> ", plain, { lines = {}, ahead = "" }, finish)
+  local function tab(found: {string}): string
+    words = found
+    assert(state:take("\t") == "more")
+    return state.left .. "|" .. state.right
+  end
+  assert(state:take("ls a x\27[D\27[D") == "more" and state.left == "ls a")
+  assert(tab({}) == "ls a| x" and state:drawn(20) == "\r\27[J> ls a x\r\27[6C")
+  assert(tab({ "abé", "abè" }) == "ls ab| x", "a character is not cut")
+  assert(tab({ "abé", "abè" }) == "ls ab| x")
+  local shown = state:drawn(20)
+  assert(shown == "\r\27[J> ls ab x\r\27[9C\r\nabé  abè\r\n\r\27[J> ls ab x\r\27[7C", ("%q"):format(shown))
+  assert(state:drawn(20) == "\r\27[J> ls ab x\r\27[7C", "the words are shown once")
+  assert(tab({ "'a b' " }) == "ls 'a b' | x")
+  assert(asked[1] == "ls a" and #asked == 4)
+  assert(state:take("\27[200~\t") == "more" and #asked == 4 and state.left == "ls 'a b'   ", "a pasted one is text")
+end
+
+--- What a file's name holds does not reach the terminal, and a long list is cut.
+local function test_the_words_shown_are_safe_and_few()
+  local words: mut {string} = { "\27]0;x\7" }
+  for i = 1, 120 do
+    words[#words + 1] = ("%03d"):format(i)
+  end
+  local state = LineEditor.new("> ", plain, { lines = {}, ahead = "" }, function(_: string): integer, {string}
+    return 0, words
+  end)
+  assert(state:take("\t") == "more")
+  local shown = state:drawn(80)
+  assert(shown:find("\27]", 1, true) == nil and shown:find("\nand 21 more\r\n", 1, true) ~= nil, ("%q"):format(shown))
+end
+
+--- The colors of a prompt take no columns.
+local function test_a_colored_prompt_is_as_wide_as_its_text()
+  local state = LineEditor.new("\27]0;title\7\27[1;32m$\27[0m ", plain, { lines = {}, ahead = "" })
+  assert(state:take("ab") == "more")
+  local shown = state:drawn(80)
+  assert(shown:sub(-5) == "\r\27[4C", ("%q"):format(shown))
+end
