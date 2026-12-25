@@ -828,7 +828,11 @@ COSMIC_SYSCALL(copy_file_range, 3) {
 #else
   (void)from;
   (void)to;
+#if defined(__wasi__)
+  return cosmic_wasm_without(L);
+#else
   return cosmic_fail(L, ENOSYS);
+#endif
 #endif
 }
 
@@ -1113,6 +1117,12 @@ static int renamed_new (const char *from, const char *to) {
   if (COSMIC_FAULT("rename_new")) return EINVAL;
 #if defined(__APPLE__)
   return renamex_np(from, to, RENAME_EXCL) == 0 ? 0 : errno;
+#elif defined(__wasi__)
+  /* No other run of the page comes between the two calls. */
+  struct stat there;
+  if (lstat(to, &there) == 0) return EEXIST;
+  if (errno != ENOENT) return errno;
+  return rename(from, to) == 0 ? 0 : errno;
 #else
   return syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0 ? 0 : errno;
 #endif
@@ -1143,6 +1153,9 @@ COSMIC_SYSCALL(rename_new, 2) {
   if (COSMIC_FAULT("rename_new_no_link")) return cosmic_fail_effect(L, EOPNOTSUPP);
   int number = renamed_new(from, to);
   if (number == 0) return cosmic_ok(L);
+#if defined(__wasi__)
+  return cosmic_fail_effect(L, number);
+#endif
   /* EINVAL is Linux's answer for a file system without the move (NFS),
    * ENOTSUP macOS's, ENOSYS that of a kernel without the call. */
   if (number != EINVAL && number != ENOTSUP && number != ENOSYS)

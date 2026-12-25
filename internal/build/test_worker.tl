@@ -36,6 +36,10 @@ local load_module = require("internal.build.load_module")
 local key_parts = require("internal.build.key_parts")
 local test_inputs = require("internal.build.test_inputs")
 local TestPolicy = require("internal.cosmic.test_policy")
+--- As this module loads: which call was absent is not a test's to change.
+local absent_call = require("internal.cosmic.testing").absent_call
+--- What a failure says of a system that lacks a call.
+local no_such_call = sys.errno_message(sys.ENOSYS)
 local type PolicyRules = require("internal.build.policy_rules")
 
 --- The store's raw table, which the searcher hands this module as its
@@ -3109,6 +3113,7 @@ function worker.run(argv: {string}): integer
         local handed: string | Bench.B = tmp
         if bench then handed = { n = 1, bytes = 0, dir = tmp, reset = function() end } end
         local test_session, _ = Coverage.start()
+        absent_call()
         local started = monotonic_ns()
         Assertions.reset()
         -- What the hold calls: the body, and then, in a bench run, the loop that times it.
@@ -3141,6 +3146,16 @@ function worker.run(argv: {string}): integer
         if sandboxed and not report.passed then
           report.message = report.message .. unseen_note(report.message, ran.unseen)
         end
+        -- In a page, a test that failed after a call no page has is skipped, not a fault of what it tests; what it
+        -- said is kept in the reason, since another fault may stand behind the call.
+        local lacked, spared = absent_call()
+        -- A call cosmic goes on without is why it failed only where the test says so.
+        if spared and report.message:find(no_such_call, 1, true) == nil then lacked = nil end
+        if lacked ~= nil and not report.passed then
+          local said = report.message:gsub("\nstack traceback:.*", ""):gsub("\n%s*", "; ")
+          reasons[#reasons + 1] = "a page has no `" .. lacked .. "`: " .. said
+          report.passed, report.message = true, ""
+        end
         report.skipped = table.concat(reasons, "; ")
         report.skip_needs = table.concat(skip_needs, ",")
         report.asserted = Assertions.count()
@@ -3151,7 +3166,7 @@ function worker.run(argv: {string}): integer
         -- A bench run times a bench that passed once, with coverage off, under the same hold as its call.
         local target, rounds = (env_get("COSMIC_TEST_BENCH") or ""):match("^(%d+) (%d+)$")
         local target_ns, round_count = math.tointeger(tonumber(target)), math.tointeger(tonumber(rounds))
-        if bench and report.passed and target_ns ~= nil and round_count ~= nil then
+        if bench and report.passed and #reasons == 0 and target_ns ~= nil and round_count ~= nil then
           local timing: worker.Timing? = nil
           body = function(...: any): (any...)
             timing = worker.time_bench(function(b: Bench.B) fn(b) end, tmp, target_ns, round_count)

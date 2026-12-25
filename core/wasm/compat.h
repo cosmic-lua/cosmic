@@ -54,7 +54,7 @@ static inline long syscall (long number, ...) {
 static inline int cosmic_wasm_clock_gettime (int which, struct timespec *now) {
   if (which == 0) return clock_gettime(CLOCK_REALTIME, now);
   if (which == 1) return clock_gettime(CLOCK_MONOTONIC, now);
-  errno = EINVAL;
+  errno = which == 2 || which == 3 ? ENOSYS : EINVAL;
   return -1;
 }
 #undef CLOCK_REALTIME
@@ -72,10 +72,13 @@ static inline uid_t geteuid (void) { return 0; }
 static inline gid_t getgid (void) { return 0; }
 static inline gid_t getegid (void) { return 0; }
 
-#define chown(path, uid, gid) ((void)(path), (void)(uid), (void)(gid), cosmic_wasm_absent())
-#define lchown(path, uid, gid) ((void)(path), (void)(uid), (void)(gid), cosmic_wasm_absent())
-#define SYS_renameat2 0
-#define RENAME_NOREPLACE 1
+/* A file given to the one user there is has that owner already. */
+static inline int cosmic_wasm_chown (int found, uid_t user, gid_t group) {
+  if (found != 0) return found;
+  return (user == 0 || user == (uid_t)-1) && (group == 0 || group == (gid_t)-1) ? 0 : cosmic_wasm_absent();
+}
+#define chown(path, user, group) cosmic_wasm_chown(access(path, F_OK), user, group)
+#define lchown(path, user, group) cosmic_wasm_chown((lstat)(path, &(struct stat){0}), user, group)
 /* A TLS session over a socket (core/tls.c) makes these calls. With libc's own,
  * every host of the module would have to import WASI's socket calls. */
 #define send(fd, data, size, flags) ((void)(fd), (void)(data), (void)(size), (void)(flags), cosmic_wasm_absent())
@@ -89,6 +92,15 @@ struct cosmic_artifact;
 bool cosmic_wasm_adopt (const char *path, struct cosmic_artifact *artifact);
 pid_t cosmic_wasm_getpid (void);
 #define getpid cosmic_wasm_getpid
+/* Whether this program catches the signal (core/wasm/system.c). */
+bool cosmic_wasm_signal_wanted (int number);
+/* Whether it has a child it has not reaped (core/wasm/process.c). */
+bool cosmic_wasm_has_child (void);
+struct lua_State;
+/* The failure of a call that cosmic goes on without: a value's, and an
+ * effect's. */
+int cosmic_wasm_without (struct lua_State *L);
+int cosmic_wasm_without_effect (struct lua_State *L);
 int cosmic_wasm_lock (int fd, char kind, int file, long long start, long long length);
 
 /* A file's mode, which WASI has no word of: the host keeps it, as Linux does

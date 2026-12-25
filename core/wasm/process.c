@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <wasi/api.h>
 
 #include "check.h"
 #include "coverage.h"
@@ -25,6 +26,7 @@
 #include "lauxlib.h"
 #include "portable.h"
 #include "process.h"
+#include "sqlite.h"
 #include "syscalls.h"
 
 /* Opens the host's file `what` of processes; -1 and an errno. */
@@ -222,6 +224,7 @@ int cosmic_sys_spawn (lua_State *L) {
     lua_pop(L, 1);
     if (asked) return cosmic_fail(L, ENOSYS);
   }
+  cosmic_files_shared();
   struct program program = { .cwd = "", .argv = 2, .env = 3 };
   lua_getfield(L, 1, "argv");
   lua_getfield(L, 1, "environment");
@@ -305,6 +308,8 @@ int cosmic_sys_kill (lua_State *L) {
   lua_Integer pid = luaL_checkinteger(L, 1), number = luaL_checkinteger(L, 2);
   if (pid == 0 || pid < -INT_MAX || pid > INT_MAX) return luaL_argerror(L, 1, "pid is out of range");
   if (number < 0 || number > 64) return luaL_argerror(L, 2, "signal is out of range");
+  /* A signal this process waits for would not reach it, but end it. */
+  if (pid == getpid() && number != 0 && cosmic_wasm_signal_wanted((int)number)) return cosmic_fail_effect(L, ENOSYS);
   char what[64];
   snprintf(what, sizeof what, "kill:%lld:%lld", (long long)pid, (long long)number);
   if (tell(what) != 0) return cosmic_fail_effect(L, errno == ENOSYS ? ESRCH : errno);
@@ -325,7 +330,7 @@ int cosmic_sys_children (lua_State *L) {
 
 /* No process is held here, and none adopts another's. */
 int cosmic_sys_sandbox_inits (lua_State *L) { lua_newtable(L); return 1; }
-int cosmic_sys_subreaper (lua_State *L) { return cosmic_fail_effect(L, ENOSYS); }
+int cosmic_sys_subreaper (lua_State *L) { return cosmic_wasm_without_effect(L); }
 /* A write to a pipe nobody reads fails with EPIPE, and no signal comes. */
 int cosmic_sys_ignore_sigpipe (lua_State *L) { return cosmic_ok(L); }
 
@@ -403,8 +408,32 @@ int cosmic_sys_getppid (lua_State *L) {
 int cosmic_sys_dup (lua_State *L) {
   char what[32];
   snprintf(what, sizeof what, "dup:%d", cosmic_checkfd(L, 1));
+  cosmic_files_shared();
   int copy = ask(what, O_RDWR);
   if (copy < 0) return cosmic_fail(L, errno);
   lua_pushinteger(L, copy);
   return 1;
+}
+
+int cosmic_sys_dup2 (lua_State *L) {
+  int fd = cosmic_checkfd(L, 1), to = cosmic_checkfd(L, 2);
+  struct stat st;
+  if (to < 0) return cosmic_fail_effect(L, EBADF);
+  cosmic_files_shared();
+  if (fd == to) return fstat(fd, &st) == 0 ? cosmic_ok(L) : cosmic_fail_effect(L, errno);
+  /* A copy put on `to` closes it, which would end its lock at once. */
+  if (fstat(to, &st) == 0 && cosmic_unix_holds(&st)) return cosmic_fail_effect(L, EBUSY);
+  char what[32];
+  snprintf(what, sizeof what, "dup:%d", fd);
+  int copy = ask(what, O_RDWR);
+  if (copy < 0) return cosmic_fail_effect(L, errno);
+  __wasi_errno_t number = copy == to ? 0 : __wasi_fd_renumber(copy, to);
+  if (number == 0) return cosmic_ok(L);
+  close(copy);
+  return cosmic_fail_effect(L, number);
+}
+
+bool cosmic_wasm_has_child (void) {
+  char text[4096];
+  return answer(ask("children", O_RDONLY), text, sizeof text) > 0;
 }
