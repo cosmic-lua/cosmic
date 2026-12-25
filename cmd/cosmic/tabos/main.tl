@@ -200,6 +200,28 @@ local class Desk
     return { status = Json.integer_of(got["status"]) or 0, headers = {}, body = Json.string_of(got["body"]) or "" }
   end
 
+  --- The words of `sound`, which the page recorded in the form `kind`: by the first company that hears and has a key here.
+  function hear(self, sound: string, kind: string): (Ask) | (nil, Failure)
+    local Hear = require("cmd.cosmic.tabos.hear")
+    for _, one in ipairs(Hear.COMPANIES) do
+      local key = words((self.keys:read("secret." .. one.id)))
+      if key ~= "" then
+        local request, why = Hear.request(one.id, key, kind, sound)
+        if request == nil then return nil, why end
+        local headers: mut {string: Json.Value} = {}
+        for name, value in pairs(request.headers) do
+          headers[name] = value
+        end
+        local got, failed = self:question("web", { method = "POST", url = request.url, headers = headers, body = request.body, bytes = true })
+        if got == nil then return nil, failed end
+        local text, unheard = Hear.words(one.name, Json.integer_of(got["status"]) or 0, Json.string_of(got["body"]) or "")
+        if text == nil then return nil, unheard end
+        return { text = text }
+      end
+    end
+    return nil, Failure.new("Claude's models do not hear: sign in with OpenRouter, or add a key of OpenAI")
+  end
+
   --- The page where a person signs in to OpenRouter.
   function sign_in(self): (string) | (nil, Failure)
     -- Opened when one signs in: what it brings is not to hold up a start.
@@ -842,6 +864,12 @@ local class Desk
         out[#out + 1] = one
       end
       return { files = Json.array(out) }
+    elseif what == "hear" then
+      local sound, kind = ask["body"], ask["type"]
+      if not (sound is string) or not (kind is string) then
+        return nil, Failure.new("hear takes a sound and its type")
+      end
+      return self:hear(sound, kind)
     elseif what == "components" then
       -- Those that the pages of agents have, and with `html`, a page that is made whole.
       local Components = require("cmd.cosmic.tabos.components")

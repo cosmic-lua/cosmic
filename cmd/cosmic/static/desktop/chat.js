@@ -1,6 +1,7 @@
 // A talk with the agent, as messages: a face of `cosmic agent rpc`, whose sessions are those of `cosmic agent chat`. What the
 // agent does shows on the desktop; the talk has one quiet line for it, which opens to what was run.
 import {quoted} from './comment.js';
+import {Ear} from './hear.js';
 
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
@@ -22,7 +23,8 @@ export class Chat {
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
     this.text.dataset.path = 'chat.txt';
     this.quotes = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
-    this.form.append(this.text, this.halt, this.go); body.append(this.log, this.quoting, this.form);
+    this.ear = new Ear(this.text, page.hear, why => { this.note(why); this.down(); });
+    this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.halt, this.go); body.append(this.log, this.quoting, this.form);
     this.form.onsubmit = event => { event.preventDefault(); this.say(this.text.value); };
     this.text.oninput = () => this.fit();
     this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
@@ -218,7 +220,7 @@ export class Chat {
     this.drop(); if (empty) this.id = null; this.open();
   }
   fresh() { this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
-  shut() { this.closed = true; this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
+  shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
     if (event.type === 'message') return this.message(event.message, event.past);
