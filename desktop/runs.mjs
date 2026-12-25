@@ -3,7 +3,7 @@
 // what it runs by itself, so that a network that goes away later ends no shell.
 import {readFileSync} from 'fs';
 
-const SAMPLES = Object.fromEntries([...readFileSync(new URL('../cmd/cosmic/tabos/samples.tl', import.meta.url), 'utf8').matchAll(/^  \["([^"]+)"\] = \[==\[\n(.*?)\]==\]/gms)].map(([, name, text]) => [name, text]));
+const SAMPLES = Object.fromEntries(['samples', 'sequel'].flatMap(name => [...readFileSync(new URL(`../cmd/cosmic/tabos/${name}.tl`, import.meta.url), 'utf8').matchAll(/^  \["([^"]+)"\] = \[==\[\n(.*?)\]==\]/gms)]).map(([, name, text]) => [name, text]));
 
 /** What the page gives a command: kernel.js. */
 export const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', TAB_DATA: '/data', COSMIC_BUILD_CACHE: '0'};
@@ -20,5 +20,5 @@ export const runs = [
   ['time', 'add', 'now', '90d'], ['hash', 'stars.csv'], ['archive', 'create', 'sky.zip', 'stars.csv', 'sky.tl'],
   ['json', '$.a', 'none.json'], ['docs', 'Fs.read'], ['fix', 'sky.tl'], ['check', 'sky.tl'],
   ['docs', 'read a csv file'], ['agent', '--help'], ['fetch', '--help'], ['bom'],
-  ['git', '--help'],
+  ['git', '--help'], ['signal.tl'], ['postcard.tl'],
 ];

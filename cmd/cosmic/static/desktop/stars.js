@@ -3,7 +3,7 @@
 // nothing runs. The page's stars are drawn once, and again when the window changes size. Now and then one star brightens
 // and fades; between two there is nothing to do, and none does where less motion is asked for or the page is hidden.
 /** Where the stars of what was done stand, in hundredths of the sky: beside a terminal in the middle, where there is room. */
-const DONE = [[9, 22], [91, 13], [14, 71], [87, 66], [30, 7], [72, 93], [5, 47], [95, 40], [47, 95], [58, 5], [22, 90], [81, 28], [12, 9], [93, 88], [17, 42], [84, 82], [38, 91], [64, 97], [3, 84], [68, 4]];
+const DONE = [[9, 22], [91, 13], [14, 71], [87, 66], [30, 7], [72, 93], [5, 47], [95, 40], [47, 95], [58, 5], [22, 90], [81, 28], [12, 9], [93, 88], [17, 42], [84, 82], [38, 91], [64, 97], [3, 84], [68, 4], [97, 24], [41, 3], [2, 30], [76, 95], [27, 82], [89, 52], [55, 90], [18, 60], [79, 11]];
 /** How far a star goes around the middle on its way out, in radians. */
 const SWIRL = 1.1;
 /** How many times larger the picture is while one star of it is looked at. */

@@ -15,6 +15,7 @@ local Home = require("cmd.cosmic.tabos.home")
 local Json = require("cosmic.json")
 local Hash = require("cosmic.hash")
 local Samples = require("cmd.cosmic.tabos.samples")
+local Sequel = require("cmd.cosmic.tabos.sequel")
 
 local type Ask = {string: Json.Value}
 
@@ -39,12 +40,20 @@ local record Now
   mut told: boolean
   --- Whether the star of stars.csv that belongs nowhere has a ring in sky.tl: "true" or "false", or "" where that program knows of none.
   ring: string
+  --- signal.tl knows the letter that it lacked.
+  reads: boolean
+  --- What the star is called that the signal tells of, or "" where stars.csv has none there.
+  wren: string
+  --- The constellation that both stars are in, or "".
+  joined: string
   --- The visitor named the star and left a word, and the answer has a file to stand in.
   answer: boolean
 end
 
 local record Step
   name: string
+  --- It is no part of the story, and may need an account or another machine: its star is not counted.
+  door?: boolean
   --- `{star}` in it, in `line` and in `after` is the name that the visitor gave.
   words: string
   --- A line that does it as it stands, on a first visit and on a phone too.
@@ -61,7 +70,7 @@ local record Step
   failed?: boolean
   --- Said once it is done.
   after?: string
-  --- The windows go for a moment, so that the sky is seen: "sky", or "star" for the one with the visitor's name.
+  --- The windows go for a moment, so that the sky is seen: "sky", "star" for the one with the visitor's name, or "wren".
   shows?: string
 end
 
@@ -78,6 +87,8 @@ I saw a light in the south.
 I kept this place for some time. I drew the sky, and I left it with one star that had no name and one program that did not start, for want of a single letter. {mended}
 
 It is yours now. Change what you like. You will not break anything here that you cannot mend.
+
+Where I am, there is no paper after this. But I have a lamp. Look up now and then.
 
     -- the one before you
 ]==]
@@ -125,37 +136,87 @@ local STEPS <const>: {Step} = {
     did = function(now: Now): boolean
       return now.ring == "true" and now.star ~= "" and now.star ~= "?"
     end, after = "It suits {star}.", shows = "star" },
-  { name = "lock", words = "All of this is yours to keep. A passkey can lock it, so that only you open it again. That can wait: `hint` goes on.", line = "cosmic lock",
+  { name = "lock", door = true, words = "All of this is yours to keep. A passkey can lock it, so that only you open it again. That can wait: `hint` goes on.", line = "cosmic lock",
     by = { "^cosmic lock%s*$" }, when = function(now: Now): boolean return not now.locked end },
-  { name = "docs", words = "What else could you draw? How to do it is written down, as all is that cosmic can do.", line = "cosmic docs Svg", by = { "^cosmic docs" } },
-  { name = "guide", words = "All of this is one file, and it runs on your computer, too.", line = "guide home", by = { "^guide" } },
-  { name = "git", words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
+  { name = "signal", words = "Something near {star} blinks. Each light was written down, and how long it was dark after it.", line = "head signal.csv", by = { "signal%.csv", "^cosmic %S*signal%.tl" },
+    when = function(now: Now): boolean
+      return now.star ~= "" and now.star ~= "?" and now.has["reply.txt"] == true
+    end },
+  { name = "count", words = "Stars do not blink like that. How many kinds of light are there?", line = 'cosmic sql "SELECT light, count(*) AS times FROM signal GROUP BY light" signal.csv',
+    by = { "^cosmic sql.*signal%.csv", "^cosmic %S*signal%.tl" }, when = function(now: Now): boolean
+      return now.has["signal.csv"] == true
+    end,
+    after = "Short ones and long ones, and no others. That is no star. That is somebody with a lamp." },
+  { name = "read", words = "A program here can read lamps.", line = "cosmic signal.tl", by = { "^cosmic %S*signal%.tl" }, when = function(now: Now): boolean
+    return now.has["signal.tl"] == true
+  end },
+  { name = "letter", words = "One letter it does not know, and shows its lights as they are. Which letter is it? Add it to the table, as the others are, and press Run.", line = "edit signal.tl",
+    by = { "^cosmic %S*signal%.tl" }, when = function(now: Now): boolean
+      return now.has["signal.tl"] == true
+    end,
+    did = function(now: Now): boolean return now.reads end, after = "Wren. So that is who was here before you." },
+  { name = "place", words = "They told you where they are. Put them on the map.", line = "echo 'Wren,,10,-38,1.2' >> stars.csv && cosmic sky.tl", by = { DRAW },
+    when = function(now: Now): boolean return now.reads and now.has["sky.tl"] == true end, did = function(now: Now): boolean
+      return now.wren ~= ""
+    end,
+    after = "There they are. They were next to you all the time.", shows = "wren" },
+  { name = "answer", words = "They have waited long. {star} can be a lamp, too: write what you like.", line = 'cosmic signal.tl "Hello Wren"', by = { "^cosmic %S*signal%.tl%s+%S" },
+    when = function(now: Now): boolean return now.wren ~= "" and now.has["sky.svg"] == true end, after = "It blinks until the sky is drawn again.", shows = "star" },
+  { name = "join", words = "Two stars, and no constellation has them. Give them one: write its name between the first two commas, in both of their lines, and save.", line = "edit stars.csv", by = { DRAW },
+    when = function(now: Now): boolean
+      return now.wren ~= "" and now.star ~= "" and now.star ~= "?"
+    end, did = function(now: Now): boolean
+      return now.joined ~= ""
+    end,
+    after = "{joined}. It is in no book, and it is up there.", shows = "star" },
+  { name = "card", words = "Make a postcard of it.", line = "cosmic postcard.tl", by = { "^cosmic %S*postcard%.tl" }, when = function(now: Now): boolean
+    return now.joined ~= "" and now.has["sky.svg"] == true
+  end },
+  { name = "turn", words = "It has a back.", line = "open postcard.html", by = { "^open %S*postcard%.html" }, when = function(now: Now): boolean
+    return now.has["postcard.html"] == true
+  end,
+    after = "That was the last star of {of}. The sky is yours, and so is every program that drew it.\n\nThe machine goes on: `guide` shows more of it, `open chat` finds someone who writes programs, and `guide home` brings it to your computer." },
+  { name = "docs", door = true, words = "What else could you draw? How to do it is written down, as all is that cosmic can do.", line = "cosmic docs Svg", by = { "^cosmic docs" } },
+  { name = "guide", door = true, words = "All of this is one file, and it runs on your computer, too.", line = "guide home", by = { "^guide" } },
+  { name = "git", door = true, words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
     by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
-  { name = "agent", words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic key openrouter", by = { "^cosmic key %l", "^cosmic agent key %l" },
+  { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic key openrouter", by = { "^cosmic key %l", "^cosmic agent key %l" },
     when = function(now: Now): boolean return not now.model end, did = function(now: Now): boolean
       return now.model
     end,
     after = "They are listening: `open chat`. Ask them for a moon beside {star}." },
-  { name = "terminal", words = "One terminal is rarely enough.", line = "terminal", by = { "^terminal" } },
-  { name = "tailnet", words = "There are other machines out here. Some may be yours.", line = "cosmic tailscale up", by = { "^cosmic tailscale up" },
+  { name = "terminal", door = true, words = "One terminal is rarely enough.", line = "terminal", by = { "^terminal" } },
+  { name = "tailnet", door = true, words = "There are other machines out here. Some may be yours.", line = "cosmic tailscale up", by = { "^cosmic tailscale up" },
     when = function(now: Now): boolean return not now.up end, after = "There they are: `machines`" },
-  { name = "serve", words = "They can see your files, too, if you let them.", line = "cosmic tailscale serve on", by = { "^cosmic tailscale serve on" },
+  { name = "serve", door = true, words = "They can see your files, too, if you let them.", line = "cosmic tailscale serve on", by = { "^cosmic tailscale serve on" },
     when = function(now: Now): boolean return now.up end },
-  { name = "install", words = "This place can have a window of its own, and stay when the network goes.", line = "install", by = { "^install$" },
+  { name = "install", door = true, words = "This place can have a window of its own, and stay when the network goes.", line = "install", by = { "^install$" },
     when = function(now: Now): boolean return now.offered and not now.fresh end },
 }
 
 --- The status of a program that the checker refused.
 local REFUSED <const> = 4
 
---- The number of the step that ends the story, `lock`; those after it are doors.
-local STORY <const> = 12
+--- The number of the step called `name`.
+local function numbered(name: string): integer
+  for at, step in ipairs(STEPS) do
+    if step.name == name then return at end
+  end
+  error("no step is called " .. name)
+end
 
---- The number of the step `name`.
-local NAME <const> = 6
+--- The number of the step that ends the story; those after it are doors.
+local STORY <const> = numbered("turn")
+local LOCK <const>, NAME <const>, REPLIED <const>, JOIN <const> = numbered("lock"), numbered("name"), numbered("reply"), numbered("join")
 
---- The number of the step `reply`.
-local REPLIED <const> = 10
+--- How many stars the story has.
+local STARS <const> = (function(): integer
+  local count = 0
+  for _, step in ipairs(STEPS) do
+    if not (step.door == true) then count = count + 1 end
+  end
+  return count
+end)()
 
 --- What is said once after a line that is no step: its name, its pattern, and the words.
 local ASIDES <const>: {{string}} = {
@@ -167,12 +228,37 @@ local ASIDES <const>: {{string}} = {
 
 local QUERY <const> = 'cosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv'
 
+--- `name` with no control character and no backquote, which begins a link.
+local function plain(name: string): string
+  return (name:gsub("[%c`]", ""))
+end
+
 --- `words` with `star`, the name that the visitor gave, for each `{star}`. A name is any text of a file: it brings no
 --- control character into a terminal, and no link.
 local function called(words: string, star: string): string
-  local name = star:gsub("[%c`]", "")
+  local name = plain(star)
   if name == "" or name == "?" or #name > 40 then name = "your star" end
   return (words:gsub("{star}", { ["{star}"] = name }))
+end
+
+--- The first cell of `line`, a line of a CSV file.
+local function first_cell(line: string): string
+  if line:sub(1, 1) ~= '"' then return line:match("^[^,]*") or "" end
+  -- A quote in a cell is written twice.
+  local text = line:sub(2):gsub('""', "\0"):match('^[^"]*') or ""
+  return (text:gsub("%z", '"'))
+end
+
+--- The cell `at` of `line`, a line of a CSV file, without the blanks around it.
+local function cell(line: string, at: integer): string
+  for _ = 2, at do
+    -- A quote in a cell is written twice, and what ends the cell comes after them.
+    local plainly = line:gsub('""', "  ")
+    local comma = if line:sub(1, 1) == '"' then plainly:find('",', 2, true) else line:find(",", 1, true) end
+    if comma == nil then return "" end
+    line = line:sub(comma + (if line:sub(1, 1) == '"' then 2 else 1 end))
+  end
+  return first_cell(line):match("^%s*(.-)%s*$") or ""
 end
 
 --- `line` as a link that writes it at the prompt.
@@ -218,19 +304,12 @@ local FORMER <const>: {string: string} = { ["a-terminal"] = "your-terminal", ["a
 --- What /your-database says where no star is without a name.
 local TABLES <const> = 'Every file here is a table.\n\nType: \27]8;;type:\acosmic sql "SELECT name, magnitude FROM stars" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n'
 
---- The first cell of `line`, a line of a CSV file.
-local function first_cell(line: string): string
-  if line:sub(1, 1) ~= '"' then return line:match("^[^,]*") or "" end
-  -- A quote in a cell is written twice.
-  local cell = line:sub(2):gsub('""', "\0"):match('^[^"]*') or ""
-  return (cell:gsub("%z", '"'))
-end
-
 --- The samples as earlier versions brought them, by their hashes.
 local FORMER_SAMPLES <const>: {string: string} = {
   ["fded01f0093558c28964402302eba95de6d929b6515bd92ac822a181b4e63416"] = "stars.csv",
   ["aafb26bccfb2f095660006b1a49e50d1a0e45dd05f6c97f0a397b9a03b9e1af3"] = "lost.tl",
   ["0184291bfd659aed18504c1234dff5f7cc46e83ddc9d16bea6c2e0ac00971320"] = "notes.tl",
+  ["ab2f22195e11b760d440c4b7c8c9c03c92b1213351f048c865ba2bdff8b8e62c"] = "sky.tl",
   ["9b47d5619366148e3665b849b6bb4c0c182dc6bc6fc8175b3a6cd743d383acf7"] = "sky.tl",
   ["c2a9beaba735dc37492661b2502cb0849d8c894bf8678e8e8801aae63b4af4d4"] = "notes.tl",
 }
@@ -313,14 +392,18 @@ local class Story
     for _, file in ipairs(list) do
       has[file.path] = true
     end
-    local star, sky = "", self:text("sky.tl")
+    local star, wren, joined, sky = "", "", "", self:text("sky.tl")
+    local figure, other = "", ""
     for line in self:text("stars.csv"):gmatch("[^\r\n]+") do
       if line:find(",11.90,-49.50,", 1, true) ~= nil then
-        star = first_cell(line):match("^%s*(.-)%s*$") or ""
+        star, figure = cell(line, 1), cell(line, 2)
         if star == "" then star = "?" end
+      elseif line:find(",10,-38,", 1, true) ~= nil then
+        wren, other = cell(line, 1), cell(line, 2)
       end
     end
-    return { model = ask["model"] == true, up = ask["up"] == true, locked = ask["locked"] == true, offered = ask["offered"] == true, fresh = ask["fresh"] == true, has = has,
+    if figure == other then joined = figure end
+    return { wren = wren, joined = joined, reads = self:text("signal.tl"):find('[%s{,]H%s*=%s*"%.%.%.%."') ~= nil, model = ask["model"] == true, up = ask["up"] == true, locked = ask["locked"] == true, offered = ask["offered"] == true, fresh = ask["fresh"] == true, has = has,
       changed = has["sky.tl"] == true and sky ~= self.came, ring = sky:match("local RING <const>: boolean = (%l+)") or "", star = star, told = self.seen["told-notes"] == true,
       answer = self.seen["word"] == true and star ~= "" and star ~= "?" and (self.seen["answered"] == true or not (has["reply.txt"] == true)) }
   end
@@ -351,12 +434,20 @@ local class Story
       words, line = "You can ask the list of stars yourself.", QUERY
     elseif step.name == "name" and now.star ~= "?" then
       words, line = "It has a name now. Draw again.", "cosmic sky.tl"
+    elseif step.name == "join" and now.joined ~= "" then
+      words, line = "They are together now. Draw it.", "cosmic sky.tl"
     elseif step.name == "word" and now.star:find("^[%w \128-\255-]+$") == nil then
       line = 'cosmic notes.tl "It has a name now"'
     elseif step.name == "reply" and not (self.seen["answered"] == true and now.has["reply.txt"] == true) then
       local mended = if self.seen["finished"] == true then "You mended both." elseif not (now.has["lost.tl"] == true) then "The star has its name now." else "The star has its name now. The letter is still yours to find, in lost.tl." end
       local ok, _ = self:put("reply.txt", called((REPLY:gsub("{mended}", mended)), now.star))
       if ok ~= nil then self.seen["answered"] = true end
+    end
+    -- What the next steps speak of comes with them. A file of that name that is the visitor's own stays.
+    for path, body in pairs(Sequel) do
+      if ((step.name == "signal" and path:find("^signal") ~= nil) or (step.name == "card" and path == "postcard.tl")) and not (now.has[path] == true) then
+        local _, _ = self:put(path, body)
+      end
     end
     words, line = called(words, now.star), called(line, now.star)
     local below = step.below
@@ -382,7 +473,7 @@ local class Story
             self.seen["told-notes"], now.told = true, true
           end
           -- The first half goes on for whoever is in it. What comes later leads on where it was the one that was offered.
-          if at == self.offered or at <= NAME then
+          if (at == self.offered and at ~= STORY) or at <= NAME then
             follows = true
             self.offered = at
           end
@@ -393,7 +484,9 @@ local class Story
           if step.name == "name" and now.fresh and words ~= nil then
             words = words:gsub("your files stay in this browser", "your files stay in this tab, and go with it")
           end
-          if words ~= nil then said[#said + 1] = linked(called(words, now.star)) end
+          if words ~= nil then
+            said[#said + 1] = linked(called((words:gsub("{of}", tostring(STARS)):gsub("{joined}", { ["{joined}"] = plain(now.joined) })), now.star))
+          end
           if step.shows ~= nil then self.shows = step.shows end
           if follows and not (self.seen["counted"] == true) then
             self.seen["counted"] = true
@@ -402,7 +495,7 @@ local class Story
               first = first and (other.name == step.name or not (self.seen[other.name] == true))
             end
             if first then
-              said[#said + 1] = ("A star is lit in your sky, the first of %d. Each thing that you find lights one."):format(#STEPS)
+              said[#said + 1] = ("A star is lit in your sky, the first of %d. Each thing that you find lights one."):format(STARS)
             end
           end
         end
@@ -414,7 +507,7 @@ local class Story
         end
       end
       -- Who goes on without a passkey, or cannot make one, is not held up: `hint` speaks of it again.
-      if status ~= 0 and typed_part:find("^cosmic lock") ~= nil and self.offered == STORY then
+      if status ~= 0 and typed_part:find("^cosmic lock") ~= nil and self.offered == LOCK then
         follows = true
       end
       if status == REFUSED and typed_part:find(DRAW) ~= nil and now.changed and not (self.seen["refused"] == true) then
@@ -427,7 +520,7 @@ local class Story
     if at ~= 0 then
       said[#said + 1] = self:offer(at, now)
       -- Its words name `hint` as the way on.
-      self.hinted = at == STORY
+      self.hinted = at == LOCK
     end
     if #said == 0 then return "" end
     return "\n" .. (table.concat(said, "\n"):gsub("\n*$", "")) .. "\n\n"
@@ -453,12 +546,12 @@ local class Story
     local at = self:next(now, if self.hinted then before else before - 1 end, false)
     local dark = 0
     for _, step in ipairs(STEPS) do
-      if not (self.seen[step.name] == true) then dark = dark + 1 end
+      if not (self.seen[step.name] == true) and not (step.door == true) then dark = dark + 1 end
     end
     if at == 0 then return "Every star that can be lit is lit.\n" end
     local words = self:offer(at, now)
     self.hinted = true
-    return ("%s\nEach thing you find lights a star: %d of %d.\n"):format(words, #STEPS - dark, #STEPS)
+    return ("%s\nEach thing you find lights a star: %d of %d.\n"):format(words, STARS - dark, STARS)
   end
 
   --- What `wall` writes when the hands rest, at `time`, or "". A step of the story that is on the screen already is not
@@ -543,7 +636,7 @@ local class Story
     local ok, trouble = self:save()
     if ok == nil then bad = trouble end
     local motd = if scene.first == "sql" and (now == nil or now.star ~= "?") then TABLES else scene.motd end
-    return { name = name, title = scene.title, motd = motd, back = back, help = HELP, lit = self:lit(), of = #STEPS, why = if bad ~= nil then bad.message else "" end }
+    return { name = name, title = scene.title, motd = motd, back = back, help = HELP, lit = self:lit(), of = STARS, why = if bad ~= nil then bad.message else "" end }
   end
 
   --- Writes the samples that are not here.
@@ -599,6 +692,8 @@ local class Story
       elseif waits and now.star ~= "" and not self.saved then
         self.saved = true
         say = "\n" .. self:offer(NAME, now) .. "\n"
+      elseif self.offered == JOIN and not (self.seen["join"] == true) and not (self.seen["mute"] == true) and now.joined ~= "" then
+        say = "\n" .. self:offer(JOIN, now) .. "\n"
       end
     elseif about == "rest" then
       say = self:wall(now, if time is string then time else "" end)
@@ -611,7 +706,7 @@ local class Story
     if shows == "" then
       return { say = say, lit = self:lit(), wrote = wrote, named = now.star ~= "" and now.star ~= "?" }
     end
-    return { say = say, lit = self:lit(), wrote = wrote, shows = shows, star = if shows == "star" then self:where(now.star) else Json.array({}) end }
+    return { say = say, lit = self:lit(), wrote = wrote, shows = shows, star = if shows == "sky" then Json.array({}) else self:where(if shows == "star" then now.star else now.wren end) end }
   end
 end
 
