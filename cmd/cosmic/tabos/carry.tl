@@ -80,6 +80,9 @@ local PASSING <const> = "name LIKE 'secret.story.%' OR name IN ('secret.desk', '
 --- What of the secrets belongs to this machine: the sites that a page may read, the names of its tailnet, and which cosmic brought it.
 local MACHINE <const> = "name IN ('secret.hosts', 'secret.suffix', 'secret.carried')"
 
+--- Which files stay behind and count for nothing: what programs keep to be faster, and make again.
+local CACHE <const> = "substr(path, 1, 7) = '.cache/'"
+
 --- Gives the database `into` what of `keys.db` and `home.db` in the directory `from` comes along. The file that changed last comes last, so
 --- that two of these begin the same as far as the files did not change.
 local function copied(into: Sqlite.Handle, from: string): (true) | (nil, Failure)
@@ -87,7 +90,7 @@ local function copied(into: Sqlite.Handle, from: string): (true) | (nil, Failure
     local ok, why = into:run("ATTACH DATABASE ?1 AS " .. name, { from .. "/" .. name .. ".db" })
     if ok == nil then return nil, why end
   end
-  local rows, why = into:rows("SELECT length(body) FROM home.file")
+  local rows, why = into:rows("SELECT length(body) FROM home.file WHERE NOT " .. CACHE)
   if rows == nil then return nil, why end
   local size = 0
   for _, row in ipairs(rows) do
@@ -96,7 +99,7 @@ local function copied(into: Sqlite.Handle, from: string): (true) | (nil, Failure
   if size > FILES_MOST then
     return nil, Failure.new(string.format("the files here are %d MB, and %d MB of them can go along at most", size // 1000000, FILES_MOST // 1000000))
   end
-  return into:exec("BEGIN; CREATE TABLE file AS SELECT path, type, body, at, mode, agent FROM home.file ORDER BY at, path; " ..
+  return into:exec("BEGIN; CREATE TABLE file AS SELECT path, type, body, at, mode, agent FROM home.file WHERE NOT " .. CACHE .. " ORDER BY at, path; " ..
       "CREATE TABLE keep AS SELECT name, value FROM keys.keep WHERE " .. COMES .. " ORDER BY name; COMMIT")
 end
 
@@ -145,7 +148,7 @@ end
 function Carry.mark(keys: Home.Keys, files: Home.Files): (string) | (nil, Failure)
   local kept, why = keys.db:rows("SELECT name, value FROM keep WHERE (" .. COMES .. ") AND NOT (" .. PASSING .. ") AND NOT (" .. MACHINE .. ") ORDER BY name")
   if kept == nil then return nil, why end
-  local there, why2 = files.db:rows("SELECT path, at, length(body), coalesce(mode, -1), agent FROM file ORDER BY path")
+  local there, why2 = files.db:rows("SELECT path, at, length(body), coalesce(mode, -1), agent FROM file WHERE NOT " .. CACHE .. " ORDER BY path")
   if there == nil then return nil, why2 end
   local parts: mut {string} = {}
   for _, row in ipairs(kept) do
@@ -441,7 +444,7 @@ function Carry.replace(keys: Home.Keys, files: Home.Files, dir: string, path: st
     local made, why3 = db:exec("CREATE TEMP TABLE aside AS SELECT path, type, body, at, mode, agent FROM main.file WHERE 0")
     if made == nil then return nil, why3 end
     made, why3 = db:run("INSERT INTO aside SELECT ?1 || path, type, body, at, mode, agent FROM " .. lost .. ".file AS mine " ..
-        "WHERE path NOT LIKE '%/' " ..
+        "WHERE path NOT LIKE '%/' AND NOT " .. CACHE .. " " ..
         "AND NOT EXISTS (SELECT 1 FROM kept.stored WHERE agreed = 1 AND what = 'file' AND name = mine.path AND sum = mine.at || ' ' || length(mine.body)) " ..
         "AND NOT EXISTS (SELECT 1 FROM " .. wins .. ".file AS theirs WHERE theirs.path = mine.path AND theirs.body = mine.body)", { folder })
     if made == nil then return nil, why3 end
@@ -468,7 +471,7 @@ function Carry.replace(keys: Home.Keys, files: Home.Files, dir: string, path: st
     end
     paths = names
     if how.theirs then
-      made, why3 = db:exec("DELETE FROM main.file; INSERT INTO main.file (path, type, body, at, mode, agent) SELECT path, type, body, at, mode, agent FROM state.file")
+      made, why3 = db:exec("DELETE FROM main.file WHERE NOT " .. CACHE .. "; INSERT INTO main.file (path, type, body, at, mode, agent) SELECT path, type, body, at, mode, agent FROM state.file WHERE NOT " .. CACHE)
       if made == nil then return nil, why3 end
     end
     return db:exec("INSERT OR REPLACE INTO main.file (path, type, body, at, mode, agent) SELECT path, type, body, at, mode, agent FROM aside")

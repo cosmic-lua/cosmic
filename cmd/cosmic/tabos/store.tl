@@ -502,6 +502,9 @@ local function save(store: Store, always: boolean): (Saved) | (nil, Failure)
   local ok, why4 = store.keys:write("store.tried", "")
   if ok == nil then return nil, why4 end
   local path = store.work .. "/stored.db"
+  -- What it stands for is what goes: something may have changed while the server was asked.
+  mark, why = Carry.mark(store.keys, store.files)
+  if mark == nil then return nil, why end
   local _ <close> = removed(path)
   local size, why2 = Carry.gather(store.dir, path)
   if size == nil then return nil, why2 end
