@@ -109,7 +109,7 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
     end
     local command = if entry == "" then line:match("^%s*:(%a*)%s*$") else nil end
     -- The words that end other prompts end this one, where no entry gave them another meaning.
-    local word = if entry == "" then line:match("^%s*(%a+)%s*%(?%)?%s*$") else nil end
+    local word = if entry == "" then line:match("^%s*(%a+)%s*$") or line:match("^%s*(%a+)%s*%(%s*%)%s*$") else nil end
     if command == "quit" or command == "q" or ((word == "exit" or word == "quit") and not declared(session:names(), word)) then
       return 0
     end
