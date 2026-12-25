@@ -4,12 +4,12 @@
 
 local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
+local DnsAnswer = require("internal.cosmic.dns_answer")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
-local Rand = require("cosmic.rand")
 local Resolver = require("internal.cosmic.resolver")
 
 local record StackDns
@@ -38,61 +38,26 @@ local record Found
   exists: boolean
 end
 
---- A query for one type of record.
-local record Asked
-  type: integer
-  wire: string
-end
-
---- The query for the records of `name` of type `record_type`; nil and why where `name` is none, or no id is drawn.
-local function query(name: string, record_type: integer): (Asked) | (nil, Failure)
-  local drawn, undrawn = Rand.entropy(2)
-  if drawn == nil then return nil, undrawn end
-  local id: integer = string.unpack(">I2", drawn)
-  local wire, why = Dns.encode(Dns.query(name, record_type, id))
-  if wire == nil then return nil, why end
-  return { type = record_type, wire = wire }
-end
-
---- `data` as the answer to `asked` about `name`; nil where it is another's, or no message.
-local function answer_of(data: string, name: string, asked: Asked): Dns.Message?
-  -- The id first: a datagram may be long, and its sender anyone in the tunnel.
-  if data:sub(1, 2) ~= asked.wire:sub(1, 2) then return nil end
-  local message = Dns.decode(data)
-  if message == nil or not message.response or message.opcode ~= 0 then
-    return nil
-  end
-  local question = message.questions[1]
-  -- A server that will not answer may leave the question out.
-  if question == nil then
-    return if message.rcode ~= 0 and message.rcode ~= 3 then message else nil end
-  end
-  if #message.questions ~= 1 or question.type ~= asked.type or question.class ~= Dns.IN or
-      question.name:lower() ~= name:lower() then
-    return nil
-  end
-  return message
-end
-
 --- The answer of `server` to `asked` over TCP.
-local function over_tcp(stack: Netstack.Stack, server: string, name: string, asked: Asked,
-                        deadline: integer): (Dns.Message) | (nil, Failure)
+local function over_tcp(stack: Netstack.Stack, server: string, asked: DnsAnswer.Query, deadline: integer): (Dns.Message) | (nil, Failure)
   local dialed, why = stack:dial(server, DNS_PORT, { timeout_ns = Clock.left(deadline) })
   if dialed == nil then return nil, why end
   local conn <close> = dialed
-  local wrote, unwritten = conn:write(string.pack(">s2", asked.wire))
+  local wrote, unwritten = conn:write(asked:framed())
   if wrote == nil then return nil, unwritten end
-  local got = ""
-  while #got < 2 or #got < 2 + string.unpack(">I2", got) do
+  local got = DnsAnswer.framed()
+  while true do
     conn:set_timeout(Clock.left(deadline))
     local chunk, gone = conn:read()
     if chunk == nil then return nil, gone end
     if chunk == false then return nil, Failure.new("name server failed") end
-    got = got .. chunk
+    local whole = got:take(chunk)
+    if whole ~= nil then
+      local _, message = asked:judge(whole, true)
+      if message == nil then return nil, Failure.new("name server failed") end
+      return message
+    end
   end
-  local message = answer_of(got:sub(3, 2 + string.unpack(">I2", got)), name, asked)
-  if message == nil then return nil, Failure.new("name server failed") end
-  return message
 end
 
 --- What `server` says of `name`, asked for each of `types` at once until `deadline`. A type it gives no answer to is left
@@ -104,9 +69,9 @@ local function ask(stack: Netstack.Stack, server: string, name: string, types: {
   local bound <close> = socket
   local to = Net.udp(server, DNS_PORT)
   local from = Packet.address(server)
-  local waiting: mut {Asked} = {}
+  local waiting: mut {DnsAnswer.Query} = {}
   for _, record_type in ipairs(types) do
-    local asked, why = query(name, record_type)
+    local asked, why = DnsAnswer.query(name, record_type)
     if asked == nil then return nil, why end
     local sent, unsent = bound:send(asked.wire, to)
     if sent == nil then return nil, unsent end
@@ -117,19 +82,15 @@ local function ask(stack: Netstack.Stack, server: string, name: string, types: {
   local lost: Failure? = nil
   --- Whether the name has an IPv4 address.
   local reached = false
-  --- Keeps what `message` says to `asked`; the failure where the server gave one.
-  local function take(message: Dns.Message, asked: Asked): Failure?
-    if message.rcode ~= 0 and message.rcode ~= 3 then
-      return Failure.new("name server failed")
-    end
+  --- Keeps what `message`, an answer, says to `asked`.
+  local function take(message: Dns.Message, asked: DnsAnswer.Query)
     exists = exists or message.rcode == 0
     local addresses = Resolver.addresses_of(message, name, asked.type)
     by_type[asked.type] = addresses
     reached = reached or (asked.type == Dns.A and #addresses > 0)
-    return nil
   end
   --- The questions whose answers were cut, asked again over TCP once every other answer is read.
-  local cut: mut {Asked} = {}
+  local cut: mut {DnsAnswer.Query} = {}
   local limit = deadline
   while #waiting > 0 do
     -- A datagram that is queued is given however late it is.
@@ -146,13 +107,15 @@ local function ask(stack: Netstack.Stack, server: string, name: string, types: {
     local address = packet.address
     if address.port == DNS_PORT and Packet.address(address.host or "") == from then
       for i, asked in ipairs(waiting) do
-        local message = answer_of(packet.data, name, asked)
-        if message ~= nil then
+        local verdict, message = asked:judge(packet.data, false)
+        if verdict ~= "other" then
           table.remove(waiting, i)
-          if message.truncated then
+          if verdict == "cut" then
             cut[#cut + 1] = asked
+          elseif message ~= nil then
+            take(message, asked)
           else
-            lost = take(message, asked) or lost
+            lost = Failure.new("name server failed")
           end
           if reached or #cut > 0 then limit = math.min(limit, Clock.monotonic_ns() + HURRY_NS) end
           break
@@ -162,9 +125,9 @@ local function ask(stack: Netstack.Stack, server: string, name: string, types: {
   end
   for _, asked in ipairs(cut) do
     local most = if reached then math.min(deadline, Clock.monotonic_ns() + HURRY_NS) else deadline end
-    local whole, why = over_tcp(stack, server, name, asked, most)
+    local whole, why = over_tcp(stack, server, asked, most)
     if whole ~= nil then
-      lost = take(whole, asked) or lost
+      take(whole, asked)
     else
       if why.kind == "cancelled" then return nil, why end
       lost = why
