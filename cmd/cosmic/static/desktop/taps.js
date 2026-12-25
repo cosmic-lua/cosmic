@@ -7,8 +7,10 @@ import {bare} from './terminal.js';
 const LINES_MOST = 5, LONG = 60, LONGEST = 200, NEAR = 8, FIRST = ['ls', 'hint'];
 /** A word that may name a file or a site. Any other has a tap open the keyboard, which the browser lets no answer from elsewhere do. */
 const NAMES = /[\w)][./][\w(]|\/$|^~\/./, ENTERED = /^~\S* \$ (.*\S)\s*$/;
-/** Whether a button can show all of `line`: no key in it, no sign that is not seen, and no gap that has its end look like another line. */
-const shown = (line, most) => line.length <= most && bare(line) === line && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(line);
+/** Whether a button can show all of `line`: no sign in it that is not seen, and no gap that has its end look like another line. */
+const whole = (line, most) => line.length <= most && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(line);
+/** The same for one that was entered, which may hold a key. */
+const shown = (line, most) => whole(line, most) && bare(line) === line;
 
 /** The word of `event` in what a terminal printed: {word, line, range}, or null where no word is. */
 function word_at({clientX: x, clientY: y}) {
@@ -32,13 +34,10 @@ export function taps(desk, {front, offer}) {
   let offered = null, count = 0;
   const mark = range => { if (!self.CSS?.highlights) return; if (range) CSS.highlights.set('tapped', new Highlight(range)); else CSS.highlights.delete('tapped'); };
   const button = (text, onclick, more) => Object.assign(document.createElement('button'), {textContent: text, onclick, ...more});
-  /** Enters `line`; what is typed and not entered stays. */
-  const enters = (terminal, line, shell) => {
+  /** Enters `line`, or says it to the agent where it begins with a star. What is typed and not entered stays. */
+  const enters = (terminal, line) => {
     if (!terminal.idle || terminal.holds) return;
-    const {input} = terminal, draft = input.value;
-    // One that was entered before may have been words for the agent.
-    if (shell) { terminal.queue.push(line); terminal.next(); } else { input.value = line; terminal.send(); }
-    input.value = draft; terminal.hues.draw();
+    if (!line.startsWith('✦ ')) { terminal.queue.push(line); terminal.next(); } else if (terminal.open_to_words()) terminal.tells(line.slice(2));
   };
   const puts = ({input}, word) => {
     const {selectionStart: at, selectionEnd: end, value} = input;
@@ -51,8 +50,8 @@ export function taps(desk, {front, offer}) {
     if (offered?.terminal !== terminal) { offered = null; mark(); }
     const last = [...new Set([...terminal.entered].reverse())].filter(line => shown(line, LONG)).slice(0, LINES_MOST);
     row.replaceChildren(...(offered
-      ? [...offered.lines.map(line => button(line, () => enters(terminal, line, true))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : [])]
-      : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line, FIRST.includes(line))))));
+      ? [...offered.lines.map(line => button(line, () => enters(terminal, line))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : [])]
+      : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line)))));
     row.classList.toggle('waits', !terminal.idle); row.scrollLeft = 0;
     if (row.parentNode !== w.body) w.body.append(row);
   };
@@ -70,7 +69,7 @@ export function taps(desk, {front, offer}) {
     offer({word: met.word, line, at: terminal.prompt.textContent.replace(/\s*\S\s*$/, '')}).then(got => {
       if (mine !== count || !terminal.idle) return;
       if (typing) { if (got.word) puts(terminal, got.word); return; }
-      got.lines = got.lines.filter(one => shown(one, LONGEST));
+      got.lines = got.lines.filter(one => whole(one, LONGEST));
       offered = got.lines.length ? {...got, terminal} : null; mark(offered && met.range); draw();
     }).catch(() => {});
   }, true);

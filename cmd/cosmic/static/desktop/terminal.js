@@ -311,13 +311,14 @@ export class Terminal {
     this.tail = ''; this.prompt.textContent = ''; this.down();
     if (this.asking) { const {done} = this.asking; this.asking = null; this.field(); return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
-    // `past` also has what a program read.
-    if (line.trim() && this.idle && !this.goes_on) this.entered.push(line);
+    if (this.idle && !this.goes_on) this.enters(line);
     this.at = this.past.length;
     this.shown = true;
     if (this.idle) { this.idle = false; this.ran_line = line; }
     this.program?.input(encoder.encode(line + '\n'));
   }
+  /** Keeps `line`, which the person entered at the prompt of the shell, or with a star, said to the agent. `past` also has what a program read. */
+  enters(line) { line = line.trimEnd(); if (line && !line.endsWith('\\')) this.entered.push(line); }
   /** Whether a line typed now may be the agent's: at the prompt of the shell, and nowhere else. */
   open_to_words() { return !!this.talk?.on && this.idle && !this.goes_on && !this.asking && !this.quiet && !this.queue.length && !this.holds; }
   /** Finds out whose the line at the prompt is, and shows it before it is entered. */
@@ -366,7 +367,7 @@ export class Terminal {
         // What is said while it works stands in its part, above.
         if (!talk.works()) this.put(this.signed() + line + '\n', 'typed');
         if (line !== this.past.at(-1)) this.past.push(line);
-        this.entered.push(line);
+        this.enters('✦ ' + line);
         this.at = this.past.length; this.down();
         talk.takes(line, since).catch(error => talk.note(error.message));
       }
@@ -399,6 +400,8 @@ export class Terminal {
     }
     this.hues.draw(); this.next(); this.aim();
   }
+  /** Gives `words` to the agent, whatever the shell makes of them. What is typed and not entered stays. */
+  tells(words) { const {input} = this, draft = input.value; input.value = words; this.to = 'agent'; this.send(); input.value = draft; this.hues.draw(); this.aim(); }
   /** Enters the line that stands at the prompt; with `other`, for the one that it is not shown for. */
   send(other = false) {
     const {input} = this, line = input.value; input.value = ''; this.go.hidden = true;
