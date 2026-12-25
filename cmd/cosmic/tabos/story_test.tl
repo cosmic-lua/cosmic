@@ -45,7 +45,7 @@ local function test_the_story_goes_on_as_it_is_followed()
   has(after(story, "cosmic sky.tl"), "edit sky.tl")
   -- The same picture again is no change.
   assert(after(story, "cosmic sky.tl") == "")
-  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("dodgerblue", "orange")), "text/plain"))
+  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("dodgerblue", "orange"))))
   has(after(story, "cosmic sky.tl", 4), "The sky is as it was")
   has(after(story, "cosmic sky.tl"), "cosmic lost.tl")
   has(after(story, "cosmic lost.tl", 4), "It never began")
@@ -53,17 +53,17 @@ local function test_the_story_goes_on_as_it_is_followed()
   assert(again == "", again)
   has(after(story, 'cosmic sql "SELECT hours FROM stars WHERE constellation IS NULL" stars.csv'), "edit stars.csv")
   has(tostring(assert(story:act({ about = "saved" }))["say"]), "no name yet")
-  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nB & <b>\27,,")), "text/csv"))
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nB & <b>\27,,"))))
   has(tostring(assert(story:act({ about = "saved" }))["say"]), "cosmic sky.tl")
   assert(assert(story:act({ about = "saved" }))["say"] == "", "it is told once")
-  assert(files:write("sky.svg", '<svg viewBox="0 0 960 520"><text x="480" y="130">B &amp; &lt;b&gt;\27</text></svg>', "image/svg+xml"))
+  assert(files:write("sky.svg", '<svg viewBox="0 0 960 520"><text x="480" y="130">B &amp; &lt;b&gt;\27</text></svg>'))
   local got = assert(story:act({ about = "line", line = "cosmic sky.tl && ls", status = 0 }))
   local named = tostring(got["say"])
   assert(got["shows"] == "star" and Json.encode(got["star"]!) == "[0.5,0.25]")
   has(named, "There you are, B & <b>.")
   has(named, "This is cosmic,")
   has(named, "cosmic notes.tl")
-  assert(files:write("notes.db", "", "text/plain"))
+  assert(files:write("notes.db", ""))
   has(after(story, "cosmic notes.tl"), 'cosmic notes.tl "It has a name now"')
   has(after(story, 'cosmic notes.tl "It has a name now"'), "cosmic repl")
   assert(files:read("reply.txt") == nil)
@@ -72,7 +72,7 @@ local function test_the_story_goes_on_as_it_is_followed()
   assert(Json.encode(answered["wrote"]!) == '["reply.txt"]', "the page gives it to the programs that run")
   has(assert(files:read("reply.txt")), "\nB & <b>. That is a better name")
   has(after(story, "cat reply.txt"), "good with a ring")
-  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("RING <const>: boolean = false", "RING <const>: boolean = true")), "text/plain"))
+  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("RING <const>: boolean = false", "RING <const>: boolean = true"))))
   local ringed = assert(story:act({ about = "line", line = "cosmic sky.tl", status = 0 }))
   assert(ringed["shows"] == "star")
   has(tostring(ringed["say"]), "It suits B & <b>.")
@@ -84,7 +84,7 @@ end
 local function test_the_second_part_ends_at_the_last_star()
   local story, files = fresh("here story ls light edit check sql name notes word repl reply ring counted")
   local function write(path: string, body: string)
-    assert(files:write(path, body, "text/plain"))
+    assert(files:write(path, body))
   end
   write("sky.tl", Samples["sky.tl"]!)
   write("reply.txt", "")
@@ -137,9 +137,9 @@ end
 --- A story of someone who has read the letter, with the program that reads lamps and `stars`.
 local function sequel(seen: string, stars: string): (Story.Story, Home.Files)
   local story, files = fresh("here story ls light edit check sql name notes word repl reply ring counted " .. seen)
-  assert(files:write("sky.tl", Samples["sky.tl"]!, "text/plain"))
-  assert(files:write("sky.svg", '<svg viewBox="0 0 960 520"></svg>', "image/svg+xml"))
-  assert(files:write("stars.csv", stars, "text/csv"))
+  assert(files:write("sky.tl", Samples["sky.tl"]!))
+  assert(files:write("sky.svg", '<svg viewBox="0 0 960 520"></svg>'))
+  assert(files:write("stars.csv", stars))
   return story, files
 end
 
@@ -159,7 +159,7 @@ end
 local function test_the_missing_letter_may_be_written_in_any_way()
   for _, form in ipairs({ 'H = "....",', "H = '....',", '["H"] = "....",', "['H']='....'," }) do
     local story, files = sequel("signal count read", NAMED)
-    assert(files:write("signal.tl", (Sequel["signal.tl"]!:gsub('G = "%-%-%.",', "%0 " .. form)), "text/plain"))
+    assert(files:write("signal.tl", (Sequel["signal.tl"]!:gsub('G = "%-%-%.",', "%0 " .. form))))
     has(after(story, "cosmic signal.tl"), "So that is who was here before you.")
   end
 end
@@ -195,8 +195,8 @@ local function test_the_letter_quotes_the_note()
   local LATER <const> = 'You wrote: "A later one"'
   for note, said in pairs({ ['"key abc" && cosmic key github'] = "", ["Hi > out.txt"] = LATER, ["Hi\nexport TOKEN=abc"] = LATER, ['"for $USER"'] = LATER, ['"Who are you? {star} %1"'] = 'You wrote: "Who are you? {star} %1" That is a question for a lamp', ["Hello there"] = 'You wrote: "Hello there" I read it twice.' }) do
     local story, files = fresh("here story ls light edit check sql name notes told-notes")
-    assert(files:write("stars.csv", NAMED, "text/csv"))
-    assert(files:write("notes.db", "", "text/plain"))
+    assert(files:write("stars.csv", NAMED))
+    assert(files:write("notes.db", ""))
     hint(story)
     after(story, 'cosmic work/my-notes.tl "a password"')
     after(story, "cosmic notes.tl " .. note)
@@ -211,8 +211,8 @@ end
 
 local function test_a_first_note_is_quoted_too()
   local story, files = fresh("here story ls light edit check sql name")
-  assert(files:write("stars.csv", NAMED, "text/csv"))
-  assert(files:write("notes.db", "", "text/plain"))
+  assert(files:write("stars.csv", NAMED))
+  assert(files:write("notes.db", ""))
   hint(story)
   after(story, 'cosmic notes.tl "Hello you"')
   after(story, "cosmic repl")
@@ -223,7 +223,7 @@ local function test_files_come_again_when_all_are_gone()
   local story, files = sequel("", NAMED)
   local _ = hint(story)
   for _, file in ipairs(assert(files:list())) do
-    if file.path ~= ".night-13" then assert(files:remove(file.path)) end
+    if file.path ~= ".night-13" then assert(files:save({}, { file.path }, false)) end
   end
   assert(files:read(".night-13") ~= nil)
   local _ = story:arrive("")
@@ -244,7 +244,7 @@ end
 local function test_a_picture_of_the_visitor_is_left_alone()
   local story, files = sequel("", NAMED)
   local mine = '<svg viewBox="0 0 10 10"></svg>'
-  assert(files:write("sky.svg", mine, "image/svg+xml"))
+  assert(files:write("sky.svg", mine))
   has(hint(story), "blinks")
   assert(files:read("sky.svg") == mine)
 end
@@ -254,11 +254,11 @@ local function test_who_left_a_word_finds_an_answer_when_they_come_back()
   assert(assert(story:act({ about = "arrive", name = "" }))["back"] == "")
   after(story, "cosmic notes.tl Hello")
   assert(assert(story:act({ about = "arrive", name = "" }))["back"] == "", "no star has a name")
-  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", '\n"Smith, ""J"" ",,')), "text/csv"))
-  assert(files:write("reply.txt", "mine\n", "text/plain"))
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", '\n"Smith, ""J"" ",,'))))
+  assert(files:write("reply.txt", "mine\n"))
   assert(assert(story:act({ about = "arrive", name = "" }))["back"] == "", "their own file is no answer")
   assert(files:read("reply.txt") == "mine\n")
-  assert(files:remove("reply.txt"))
+  assert(files:save({}, { "reply.txt" }, false))
   has(tostring(assert(story:act({ about = "arrive", name = "" }))["back"]), "while you were away")
   has(assert(files:read("reply.txt")), 'Smith, "J". That is a better name')
   has(assert(files:read("reply.txt")), "still yours to find")
@@ -269,8 +269,8 @@ local function test_who_finds_the_notes_alone_is_asked_for_a_word_too()
   local story, files = fresh()
   assert(story:act({ about = "arrive", name = "" }))
   after(story, "cosmic notes.tl")
-  assert(files:write("notes.db", "", "text/plain"))
-  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
+  assert(files:write("notes.db", ""))
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,"))))
   local all = ""
   for _ = 1, 8 do
     all = all .. hint(story)
@@ -280,8 +280,8 @@ end
 
 local function test_a_sample_that_is_as_it_came_makes_way()
   local story, files = fresh("here story")
-  assert(files:write("notes.tl", "print(1)\n", "text/plain"))
-  assert(files:write("stars.csv", "mine\n", "text/csv"))
+  assert(files:write("notes.tl", "print(1)\n"))
+  assert(files:write("stars.csv", "mine\n"))
   assert(story:act({ about = "arrive", name = "" }))
   assert(files:read("notes.tl") == "print(1)\n" and files:read("stars.csv") == "mine\n")
 end
@@ -289,15 +289,15 @@ end
 local function test_a_ring_before_the_star_has_a_name_is_no_step()
   local story, files = fresh()
   assert(story:act({ about = "arrive", name = "" }))
-  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("RING <const>: boolean = false", "RING <const>: boolean = true")), "text/plain"))
+  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("RING <const>: boolean = false", "RING <const>: boolean = true"))))
   assert(not after(story, "cosmic sky.tl"):find("It suits", 1, true))
   assert(not (story.seen["ring"] == true))
 end
 
 local function test_a_sky_that_knows_of_no_ring_is_not_asked_for_one()
   local story, files = fresh("here story ls light edit check sql name notes word repl reply")
-  assert(files:write("sky.tl", "print(1)\n", "text/plain"))
-  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
+  assert(files:write("sky.tl", "print(1)\n"))
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,"))))
   has(hint(story), "head signal.csv")
 end
 
@@ -323,7 +323,7 @@ end
 
 local function test_a_sample_that_comes_late_is_no_change_of_the_visitor()
   local story, files = fresh("here ls")
-  assert(files:write("mine.txt", "mine\n", "text/plain"))
+  assert(files:write("mine.txt", "mine\n"))
   assert(story:act({ about = "arrive", name = "" }))
   assert(story:act({ about = "bring" }))
   has(after(story, "cosmic sky.tl"), "edit sky.tl")
@@ -336,7 +336,7 @@ local function test_a_name_waits_until_it_is_drawn()
   for _, line in ipairs({ "ls", "cosmic sky.tl", "cosmic lost.tl" }) do
     after(story, line)
   end
-  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,"))))
   story.seen["edit"], story.seen["check"], story.seen["sql"] = true, true, true
   has(hint(story), "It has a name now.")
 end

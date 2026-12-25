@@ -15,7 +15,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
 const module = await WebAssembly.compile(readFileSync(core));
@@ -567,6 +567,20 @@ async function programs() {
   }
 }
 
+/** What a Blob held is gone once it is cut to nothing, whether it was read before or not, and what is cut in part stays. */
+function blobs() {
+  // What a worker has to read a Blob at once, which Node has not.
+  globalThis.FileReaderSync = class { readAsArrayBuffer(blob) { return blob.whole.slice().buffer; } };
+  const whole = Buffer.from('SECRET'), into = Buffer.alloc(9);
+  for (const [read, size, then] of [[true, 0, '\0\0\0\0\0x'], [false, 0, '\0\0\0\0\0x'], [true, 2, 'SE\0\0\0x'], [false, 2, 'SE\0\0\0x']]) {
+    const bytes = new BlobBytes({size: whole.length, whole: new Uint8Array(whole)});
+    if (read) assert.equal(into.toString('latin1', 0, bytes.read(into, 0)), 'SECRET');
+    bytes.resize(size); bytes.write(Buffer.from('x'), 5);
+    assert.equal(into.toString('latin1', 0, bytes.read(into, 0)), then, `read ${read}, cut to ${size}`);
+  }
+  delete globalThis.FileReaderSync;
+}
+
 await agrees('plain', {spare: 8});
 await agrees('sealed', sealed);
 await refusals();
@@ -575,6 +589,7 @@ mounts();
 marks();
 hides();
 policies();
+blobs();
 await calls();
 await kept();
 if (program) {
