@@ -13,8 +13,10 @@ const PAGE = ['cosmic', 'desk', 'edit', 'files', 'guide', 'hint', 'install', 'lo
 
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
 /** A line that may leave something for a later one: a variable that is given what a command says, a function, what runs
- *  beside, a script or a file that is read into the shell, a file where the page sees none. */
-const LASTS = /\$\(|`|\(\s*\)|[^&>|]&(?![&>])|tmp|\/home\/tab|(^|[\r;&|({!]|(^|\s)(then|else|do|command))\s*\.\s|(^|[\s;&|(])(source|eval|exec|alias|trap|read|mapfile|readarray)(\s|$)/;
+ *  beside, a script or a file that is read into the shell. */
+const LASTS = /\$\(|`|\(\s*\)|[^&>|]&(?![&>])|(^|[\r;&|({!]|(^|\s)(then|else|do|command))\s*\.\s|(^|[\s;&|(])(source|eval|exec|alias|trap|read|mapfile|readarray)(\s|$)/;
+/** A line that may give a word a meaning, by which a later line does what it does not say. */
+const MEANS = /\(\s*\)|(^|[\r;&|({!]|(^|\s)(then|else|do|command))\s*\.\s|(^|[\s;&|(])(function|source|eval|alias)(\s|$)/;
 const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'terminal']);
 
 export class Shell {
@@ -47,11 +49,11 @@ export class Shell {
   }
   stop() { this.over = true; this.program?.kill(); }
   /** Takes note of a line that the shell is to run: whether it may run what an agent wrote, or reads it. That is over with
-   *  the line, but where it leaves something in this shell or in /tmp, which no other program sees, the shell stays so. */
+   *  the line, but where it leaves something in this shell, or in a file that no other program sees (`beyond` in kernel.js), the shell stays so. */
   line(text) {
     const {program} = this;
     if (!program || this.agent) return;
-    program.now = null; program.lasts = LASTS.test(text); program.away = /tmp/.test(text);
+    program.now = null; program.means ||= MEANS.test(text); program.lasts = program.means || LASTS.test(text);
     if (program.stays) return;
     program.mixed = this.kernel.names(text) && 'now'; program.read = null; program.stays = !!program.mixed && program.lasts;
   }

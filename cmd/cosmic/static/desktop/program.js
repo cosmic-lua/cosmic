@@ -4,10 +4,11 @@ import {Host, PartedBytes} from './host.mjs';
 
 const streams = new Map(), kept = new Map(), modes = new Map(), encoder = new TextEncoder();
 // The page is told of each file that is opened to be read before all that comes after it: one may be an agent's.
-const opened = new Set(), READS = 2n, hold = Host.prototype.hold;
+const opened = new Set(), READS = 2n, WRITES = 64n, hold = Host.prototype.hold;
 Host.prototype.hold = function (fd, open) {
   const name = open.kind === 'file' && open.path && BigInt(open.rights) & READS ? outside(open.path) : null;
   if (name) opened.add(name);
+  if (open.kind === 'file' && open.path && BigInt(open.rights) & WRITES && beyond(open.path)) away = true;
   return hold.call(this, fd, open);
 };
 const send = message => {
@@ -35,6 +36,10 @@ const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
 
+/** Whether `path` is a file of this program alone, which the page never sees, and which files it had there so far. */
+const beyond = path => outside(path) === null && !path.startsWith('/dev/') && path !== '/cosmic.db', held = new Map();
+let away = false;
+
 const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
 const NONE = new Uint8Array(), contents = node => node.bytes.bytes.subarray(0, node.bytes.size);
 const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -60,6 +65,7 @@ function changes() {
   for (const [path, node] of host.nodes) {
     // A directory is kept while it is empty, as a name that ends in a slash.
     const empty = node.kind === 'dir' && path.startsWith(HERE) && !parents.has(path);
+    if (node.kind === 'file' && held.get(path) !== node && beyond(path)) { held.set(path, node); away = true; }
     const name = empty ? outside(path) + '/' : node.kind === 'file' && node.bytes ? outside(path) : null;
     if (!name) continue;
     seen.add(name);
@@ -72,7 +78,8 @@ function changes() {
     if (!empty) modes.set(name, node.mode);
   }
   for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); modes.delete(name); gone.push(name); }
-  if (put.length || gone.length) send({put, gone});
+  if (put.length || gone.length || away) send({put, gone, away});
+  away = false;
 }
 
 self.onmessage = async ({data}) => {
@@ -100,6 +107,7 @@ self.onmessage = async ({data}) => {
   }});
   host.parents(HERE); host.parents(HOME);
   for (const [name, , mode] of files) if (name.endsWith('/')) host.parents(inside(name)); else { const node = host.nodes.get(inside(name)); node.mode = mode ?? node.mode; modes.set(name, node.mode); }
+  for (const [path, node] of host.nodes) held.set(path, node);
   host.stdin.opened();
   const timer = setInterval(changes, 1000);
   let status;

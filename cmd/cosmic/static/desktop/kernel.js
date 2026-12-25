@@ -69,7 +69,7 @@ export class Kernel {
       const was = this.files.get(path);
       const bytes = was?.at === at && was.bytes.length === size ? was.bytes : await this.bytes(path);
       // One may go while the others are read.
-      if (bytes) now.set(path, {at, bytes, mode});
+      if (bytes) now.set(path, {at, bytes, mode, sum: was?.bytes === bytes ? was.sum : undefined});
     }
     this.files = now;
     return [...now].map(([path, {bytes, mode}]) => [path, bytes, mode]);
@@ -100,6 +100,8 @@ export class Kernel {
     if (/(^|\/)\.git\/HEAD$/.test(path)) this.mark(path.slice(0, -5), null);
   }
   told(path, bytes, from, mode) {
+    // Without `at`, `home` reads it again.
+    if (bytes) this.files.set(path, {bytes, mode}); else this.files.delete(path);
     for (const program of this.live) if (program !== from) program.tell([[path, bytes, mode]]);
     this.changed?.(path);
   }
@@ -115,7 +117,8 @@ export class Kernel {
   /** Whether `path` is a copy of a file of the person's: it has its `bytes`, and was not an agent's before. */
   owned(path, bytes) {
     if (this.suspect(path)) return false;
-    for (const [name, file] of this.files) if (name !== path && !name.startsWith('.old/') && file.bytes.length === bytes.length && !this.marks.has(name) && file.bytes.every((byte, i) => byte === bytes[i])) return true;
+    const of = sum(bytes);
+    for (const [name, file] of this.files) if (name !== path && !name.startsWith('.old/') && file.bytes.length === bytes.length && !this.marks.has(name) && (file.sum ??= sum(file.bytes)) === of && file.bytes.every((byte, i) => byte === bytes[i])) return true;
     return false;
   }
   /** Whether what is in `path` may be an agent's. Of what git keeps for itself, its repository says it (`holds`). */
@@ -211,9 +214,12 @@ export class Kernel {
     }
     return likes;
   }
-  save(put, gone, say, from) {
+  save(put, gone, say, from, away) {
+    // What it wrote or moved to where no other program sees it is there still, and may come back.
+    const left = away && !from.inside && (from.now ?? gone.find(path => this.suspect(path)));
+    if (left && from.shell) { from.beyond = from.lasts = true; this.reads(from, left); }
     // As it is now: the shell's next line may be another's.
-    const mixed = !from.inside && this.mixes(from), git = from.words?.[0] === 'git', read = from.now;
+    const mixed = !from.inside && this.mixes(from), git = from.words?.[0] === 'git', read = from.now || from.beyond;
     return this.next(async () => {
       let whole = true;
       const likes = from.inside ? new Map() : await this.likes(put, from);
@@ -224,8 +230,6 @@ export class Kernel {
         // And what is new may be made of the agent's file that it read, as an archive is and what comes out of one.
         const leaf = path => path.split('/').at(-1), moved = gone.filter(path => this.suspect(path)), some = moved.some(runs), leaves = new Set(moved.map(leaf));
         if (!git) for (const [path, bytes] of put) if (!likes.has(path) && (some || leaves.has(leaf(path)) || this.suspect(path) || (read && (from.shell || !this.files.has(path)) && !this.owned(path, bytes)))) likes.set(path, false);
-        // A file that a line moved to /tmp is there still.
-        if (from.away && moved.length) { from.lasts = true; this.reads(from, moved[0]); }
         const marked = put.filter(([path]) => this.marks.has(path) && !likes.has(path));
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
@@ -331,7 +335,7 @@ export class Kernel {
         if (read) this.reads(program, read);
         return;
       }
-      if (data.put) return void this.save(data.put, data.gone, say, program);
+      if (data.put) return void this.save(data.put, data.gone, say, program, data.away);
       // A program whose file was refused did not do what it says it did.
       if ('exit' in data) return void this.saving.then(() => program.kill(data.exit || (program.lost.size ? 5 : 0)));
       if (data.write) return void writers.get(data.write)?.(data.bytes);
