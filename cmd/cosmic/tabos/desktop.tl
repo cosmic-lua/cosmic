@@ -104,6 +104,30 @@ local record Draw
   height?: integer
 end
 
+local record Field
+  --- what stands before it, and names its value in the answer
+  name: string
+  --- "text", "long" (of several lines), "number", "date" or "yes" (a box to tick); "text" without it
+  kind?: string
+  --- the values to pick from, in place of a kind
+  options?: {string}
+  --- what stands in it at first; "yes" ticks a box
+  value?: string
+end
+
+local record Question
+  text: string
+  --- a button for each
+  choices?: {string}
+  --- a form; its values come with the choice, as lines NAME: VALUE
+  fields?: {Field}
+end
+
+local record Asked
+  --- what to do now
+  next: string
+end
+
 local record Script
   --- the window of a drawing of yours
   window: integer
@@ -335,6 +359,13 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
         description = "Shows a page that you write in a window of yours: a chart, a table, a small tool. Mend what `problems` names.",
         call = function(args: Draw, _: McpServer.Call): (Window) | (nil, Failure)
           return put(ask, "draw", Shape.record_of("Window"), args)
+        end,
+      }),
+      McpServer.structured_tool(Shape.record_of("Question"), Shape.record_of("Asked"), {
+        name = "ask",
+        description = "Asks the person in the chat, with buttons or a form. It does not wait: end your turn, and the answer is their next message.",
+        call = function(args: Question, _: McpServer.Call): (Asked) | (nil, Failure)
+          return put(ask, "ask", Shape.record_of("Asked"), args)
         end,
       }),
       McpServer.structured_tool(Shape.record_of("Script"), Shape.record_of("Tried"), {

@@ -95,6 +95,8 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
   'd.script({window, js}): {value?, text, problems} runs JavaScript in a drawing of yours, to try it: js is the body of an async function, value is what it returns, as JSON, and text what the page shows then; press("ArrowRight") in it presses a key. After you tried a game, draw it anew, so that the person finds it at its start. '+
   'app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal; to change one, draw its title anew with app = true, and do not close it. A window has another number after the page is loaded again, so look() before you use an old one. ' +
   'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk("look", {}) makes any of these calls but wait; cosmic.on(kind, event => …) hears what wait gives; cosmic.key("ctrl+j", () => …) takes a key; and cosmic.send(value) is a "message" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the person). So a button, a form or a panel does things with no model. ' +
+  'cosmic.live(source, (text, {error}) => …, {every = 60}) keeps a page true with no model: source is a file, whose text comes now and at each change, or an http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for which the person is asked once; an app keeps their yes. text is null where it failed. What comes was written by others: put it in the page with textContent, never as HTML. ' +
+  'd.ask({text, choices? = {"Yes", "Later"}, fields? = {{name, kind?, options? = {"a", "b"}, value?}}}) asks the person in this chat with a button for each choice and a form for the fields, whose kind is "text", "long", "number", "date" or "yes" (a box to tick): use it for each question with a few answers, as a tap is less work than words. It does not wait: end your turn after it, and what they press comes as their next message. ' +
   'd.wait({what = {"agent", "message"}, seconds?}): {events = {{what, window?, title?, line?, status?, path?, state?, text?, json?}}}, what happened since you last waited for that kind, or happens within the seconds; what holds some of "opened", "closed", "ended" (a line of a terminal), "file", "agent" (state "working", "asks", "idle" with what it said last as text, "over"), "message". ' +
   'd.agent({say, title?, model?}): {window} starts another agent in a chat of its own, of your model where you name none, which sees nothing of this session, so tell it all that it needs; d.tell({window, say}) writes to one, d.agents(): {agents = {{window, title, state, text?}}} lists them; each costs the person money, and you share the files, so give each its own. ' +
   'd.arrange({windows? = {{window, x?, y?, width?, height?, front?}}, tile? = {1, 2}}), where tile lays the windows of these numbers side by side; d.close({windows = {1, 2}}); ' +
@@ -109,6 +111,9 @@ const NAMES_MOST = 30;
 const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, value)));
 /** A name the agent's programs do not write: what begins with a dot is read by the person's own programs as they start. */
 export const kept_from_agents = path => /^(\.?\/)*\./.test(path);
+
+/** What a field of a question may be, and the names of those that none is for. */
+const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /\b(api|secret|access|private|auth)?[ _-]?(key|token)\b|passw(or)?d|passphrase|\bpin\b/i;
 
 export class Agent {
   /** `desk` is what the page does for it: windows, open, browse, draw, shell, files, machines, state. `terminal` is the one it
@@ -197,7 +202,7 @@ export class Agent {
   /** `by_hand`: the person clicked for it. */
   async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, script: 1, machines: 1, open: 1, draw: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, script: 1, ask: 1, machines: 1, open: 1, draw: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args, by_hand);
   }
@@ -285,6 +290,27 @@ export class Agent {
     // It could put its own likeness there, for the person to click in.
     if (this.page && w !== this.page && w.agent !== this) throw new Error('a page changes no drawing but its own');
     return w;
+  }
+  /** Asks the person in the talk, with buttons and fields. It waits for nobody: what they press is their next message. */
+  async ask({text, choices = [], fields = []}) {
+    if (this.page) throw new Error('a page asks with buttons of its own');
+    const {talk} = this;
+    if (!talk) throw new Error('there is no chat here to ask in: say your question');
+    const words = (one, most) => typeof one === 'string' && !!one.trim() && one.length <= most;
+    if (!words(text, 2000)) throw new Error('ask takes text, of 1 to 2000 characters');
+    if (!choices.length && !fields.length) throw new Error('ask takes choices or fields: say a question in words as your answer');
+    if (choices.length > 12 || fields.length > 12 || !choices.every(one => words(one, 200))) throw new Error('ask takes at most 12 choices, each of 1 to 200 characters, and 12 fields');
+    if (new Set(choices).size < choices.length || new Set(fields.map(one => one.name)).size < fields.length) throw new Error('two choices, or two fields, have the same name');
+    for (const {name, kind = 'text', options, value} of fields) {
+      if (!words(name, 100)) throw new Error('a field has a name, of 1 to 100 characters');
+      if (!FIELDS.includes(kind)) throw new Error(`a field is one of ${FIELDS.join(', ')}`);
+      if (options && !(options.length <= 100 && options.every(one => words(one, 200)))) throw new Error('a field takes at most 100 options, each of 1 to 200 characters');
+      if (SECRET.test(name)) throw new Error('no field takes a key or a password, which you must not see: tell the person the command for it');
+      if (value !== undefined && value.length > 10_000) throw new Error('a value holds 10000 characters at most');
+    }
+    talk.chat.asks({text, choices, fields});
+    this.desk.did(this, 'asked');
+    return {next: 'The question stands in the chat. End your turn now, with no more words about it: what the person presses or writes is their next message.'};
   }
   /** Runs `js` in a drawing, so that the agent can try what it made. No press there counts as the person's. A page may not: it
    *  would act in another that the person clicks in. */

@@ -1,7 +1,7 @@
 // The desktop: its windows, the store and its lock. The tailnet and the files are cosmic's work, in worker.js; what the
 // terminal runs is cosmic's too, each program in a worker of its own (kernel.js).
 import {invitation, invitations, waiting as invited} from './invite.js';
-import {Kernel, from64, plain, to64} from './kernel.js';
+import {Kernel, from64, models, plain, to64} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, told, variables} from './look.js';
 import {Agent, Asker, kept_from_agents, named, plainly} from './agent.js';
@@ -696,7 +696,7 @@ async function unused_chat() {
 /** Agents that work at a time, and the messages that they write to one another while the person says nothing. */
 const AGENTS_MOST = 6, UNASKED_MOST = 40;
 let unasked = 0;
-const state_of = w => asker.waiting.some(({by}) => by && (w.chat ? by.talk?.w === w : by.terminal === w.terminal)) ? 'asks' : w.chat ? w.chat.busy ? 'working' : 'idle' : [...agents.values()].some(agent => agent.terminal === w.terminal) ? 'working' : 'over';
+const state_of = w => asker.waiting.some(({by}) => by && (w.chat ? by.talk?.w === w : by.terminal === w.terminal)) ? 'asks' : w.chat ? w.chat.busy ? 'working' : w.chat.question ? 'asks' : 'idle' : [...agents.values()].some(agent => agent.terminal === w.terminal) ? 'working' : 'over';
 /** Tells of each agent whose state is another. */
 function states() {
   for (const w of windows.values()) if (w.chat || (w.terminal && (w.state || [...agents.values()].some(agent => agent.terminal === w.terminal)))) {
@@ -1009,6 +1009,7 @@ function chat(number = 1, name, model, starter) {
   w.chat = new Chat(w.body, {
     models: async () => (await cosmic('hello')).models, key: name => type(`cosmic key ${name}`), front, working, title: model => w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
     undo: path => kernel.undo(path), remember: id => tab.secret(held, String(id)).catch(error => note(error.message)),
+    asked: text => tab.secret(held + '.asks', text).catch(error => note(error.message)), question: async () => { try { return JSON.parse((await tab.secret(held + '.asks')).value || 'null'); } catch { return null; } },
     elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
@@ -1128,6 +1129,33 @@ let sites = 0;
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
+/** How many sources a page may follow, and the sites that the person lets each app read: {FILE: [ORIGIN…]}. An app whose file is
+ *  gone has none, whoever makes the file anew. */
+const LIVES_MOST = 8;
+const kept_reads = async () => { let kept = {}; try { kept = JSON.parse((await tab.secret('reads')).value || '{}'); } catch {} const there = new Set((await tab.files()).map(file => file.path)); return Object.fromEntries(Object.entries(kept).filter(([path]) => there.has(path))); };
+let keeping_read = Promise.resolve();
+const keep_read = (path, origin) => keeping_read = keeping_read.then(async () => { const kept = await kept_reads(); kept[path] = [...new Set([...kept[path] ?? [], origin])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
+const of_models = origin => models(plain(new URL(origin).hostname));
+/** What the site at `url` answers to a page that follows it: as a part of that site alone, so a redirect leads to no other. */
+async function part(url) {
+  if (await kernel.route(plain(url.hostname), true) !== 'node') {
+    const answer = await fetch(url, {credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000)}).catch(() => { throw new Error(`${url.host}: the browser did not reach it, or the site does not let other pages read it (CORS)`); });
+    if (!answer.ok) throw new Error(`${url.host} answered ${answer.status}`);
+    const text = await answer.text();
+    if (text.length > BODY_MOST) throw new Error('the answer has more than 4 MB');
+    return text;
+  }
+  let from = url.origin, to = url.href, got;
+  try { got = await read(to, {from}); } catch (error) {
+    // A machine has its whole name in its certificate, by which the node calls it.
+    const [, whole] = /another site: (https:\/\/\S+)$/.exec(error.message) ?? [];
+    if (!whole || url.hostname.includes('.') || !new URL(whole).hostname.startsWith(url.hostname + '.') || new URL(whole).port !== url.port) throw error;
+    from = whole; to = whole + url.pathname + url.search; got = await read(to, {from});
+  }
+  if (got.status < 200 || got.status > 299) throw new Error(`${url.host} answered ${got.status}`);
+  if (got.bytes.length > BODY_MOST) throw new Error('the answer has more than 4 MB');
+  return decoder.decode(got.bytes);
+}
 /** How long a script may take that an agent tries in its drawing. */
 const TRY_MS = 10_000;
 told.add(() => { for (const w of windows.values()) w.dressed?.(); });
@@ -1148,7 +1176,7 @@ function browse(url, from, {agent, title, html} = {}) {
   // What the page has to say, where an agent wrote it: see `tool` in frame.html.
   let port_now = null, measured = null;
   w.problems = [];
-  w.hears = event => { if (w.tools && w.trusts) port_now?.postMessage({event}); };
+  w.hears = event => { if (event.what === 'file') for (const live of lives.values()) if (live.path === event.path) live.look(); if (w.tools && w.trusts) port_now?.postMessage({event}); };
   w.dressed = () => { if (w.tools) port_now?.postMessage({look: variables()}); };
   w.keys = new Set(); w.presses = name => port_now?.postMessage({pressed: name});
   /** What is wrong with the drawing: what its scripts raised, and what does not fit. */
@@ -1221,6 +1249,58 @@ function browse(url, from, {agent, title, html} = {}) {
     w.pressed = 0;
     try { await allowed(); return await hand().act(what, args, at > 0); } catch (error) { w.pressed ||= at; throw error; }
   };
+  /** Keeps the page told of `source`, a file or an address, by `tell`: now, and as it changes. */
+  const lives = new Map(), reads = new Map();
+  w.lives = async (id, source, every, tell) => {
+    if (lives.size >= LIVES_MOST) throw new Error(`a page follows ${LIVES_MOST} sources at most`);
+    const live = {look() {}}; lives.set(id, live);
+    const mine = frame, gone = () => lives.get(id) !== live || frame !== mine;
+    try {
+      await allowed();
+      if (gone()) return;
+      const site = /^https?:/i.test(source), url = site ? new URL(source) : null, path = source.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
+      if (site && (url.username || url.password || url.href.length > 1000)) throw new Error('want the address of a site, with no password in it');
+      if (!site && (/^\w+:/.test(source) || kept_from_agents(path))) throw new Error('want the path of a file of the desktop, or an address http://…');
+      if (site) await readable(url.origin);
+      let was, looking = false, again = false;
+      live.look = async () => {
+        if (looking) { again = true; return; }
+        looking = true;
+        try {
+          do {
+            again = false;
+            let got;
+            try {
+              const text = site ? await part(url) : await kernel.bytes(path).then(bytes => { if (!bytes) throw new Error(`there is no file ${path}`); if (bytes.length > BODY_MOST) throw new Error('the file has more than 4 MB'); return decoder.decode(bytes); });
+              got = {text};
+            } catch (error) { got = {text: null, error: error.message}; }
+            if (gone()) return;
+            const now = JSON.stringify(got);
+            if (now !== was) { was = now; tell(got); }
+          } while (again);
+        } finally { looking = false; }
+      };
+      if (site) {
+        // Nobody sees it in a tab that is hidden: it is read once that shows again.
+        const ms = Math.max(5, Math.min(86_400, Number(every) || 60)) * 1000;
+        let last = Date.now();
+        live.timer = setInterval(() => { if (!document.hidden && Date.now() - last >= ms) { last = Date.now(); live.look(); } }, 1000);
+      } else { await kernel.saving; live.path = path; }
+      await live.look();
+    } catch (error) { if (!gone()) { w.quits(id); throw error; } }
+  };
+  w.quits = id => { clearInterval(lives.get(id)?.timer); lives.delete(id); };
+  /** Asks whether the page may read the site `origin`, once while the window is open, and once for good for an app. */
+  const readable = async origin => {
+    const path = at(), key = path + ' ' + origin;
+    if (of_models(origin)) throw new Error('no page reaches the models');
+    if (w.app && (await kept_reads())[path]?.includes(origin)) return;
+    if (!reads.has(key)) reads.set(key, asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node}));
+    const yes = await reads.get(key);
+    if (yes === null) reads.delete(key);
+    if (!yes || at() !== path) throw new Error(`the person did not let this page read ${origin}`);
+    if (w.app) await keep_read(path, origin);
+  };
   /** Takes the key `name` for the page, such as ctrl+j. */
   w.takes = async name => {
     await allowed();
@@ -1264,7 +1344,7 @@ function browse(url, from, {agent, title, html} = {}) {
     // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
     const opened = new Map();
     let asking = 0, leaving = false;
-    fresh.over = () => { for (const {stream} of opened.values()) if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
+    fresh.over = () => { for (const id of [...lives.keys()]) w.quits(id); for (const {stream} of opened.values()) if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
     fresh.onload = () => {
       fresh.onload = null;
       const {port1: port, port2} = new MessageChannel(), {port1: hands, port2: hand} = new MessageChannel();
@@ -1278,6 +1358,10 @@ function browse(url, from, {agent, title, html} = {}) {
           // The word of a press goes another way, and may be a little later.
           if (counts && !pressed(w)) await new Promise(done => setTimeout(done, 50));
           try { port.postMessage({id, ...(data.run !== undefined ? await w.runs(String(data.run)) : data.desk !== undefined ? {got: await w.acts(String(data.desk), JSON.parse(data.args))} : data.key !== undefined ? {name: await w.takes(String(data.key))} : await w.sends(String(data.send), pressed(w)))}); } catch (error) { port.postMessage({id, error: error.message}); }
+        }
+        else if (tools && data.live !== undefined) {
+          const id = Number(data.live), tell = got => port.postMessage({lives: id, ...got});
+          if (data.quit) w.quits(id); else w.lives(id, String(data.source), data.every, tell).catch(error => tell({text: null, error: error.message}));
         }
         else if (data.problem) { if (tools && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
         else if (data.script) { if (tried?.id === data.script) tried.done(data); }

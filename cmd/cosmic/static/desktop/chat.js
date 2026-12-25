@@ -11,7 +11,7 @@ const blocks_of = (content, type) => Array.isArray(content) ? content.filter(blo
 
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program; `render(text)`, Markdown as nodes;
-   *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
+   *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `asked(text)`, which keeps a question, and `question()`, the one that is kept; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page, id) {
     Object.assign(this, {page, id, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
@@ -33,13 +33,51 @@ export class Chat {
     return node;
   }
   down() { this.log.scrollTop = this.log.scrollHeight; }
+  /** Shows a question of the agent's, {text, choices, fields}, whose answer is said as the person's. It is kept, as the page may
+   *  go before they answer, and goes with the next thing that they say. */
+  asks(question, kept = false) {
+    this.unasks();
+    const card = el('form', 'theirs asks'), values = [], since = performance.now(), buttons = el('p', 'choices');
+    card.append(el('p', '', question.text));
+    for (const {name, kind = 'text', options, value = ''} of question.fields) {
+      const row = el('label', kind === 'yes' && !options ? 'tick' : ''), field = el(options ? 'select' : kind === 'long' ? 'textarea' : 'input');
+      if (options) for (const one of options) field.append(el('option', '', one));
+      else if (kind === 'long') field.rows = 3;
+      else field.type = {number: 'number', date: 'date', yes: 'checkbox'}[kind] ?? 'text';
+      if (field.type === 'number') field.step = 'any';
+      if (field.type === 'checkbox') field.checked = /^(yes|true)$/.test(value); else if (value || !options) field.value = value;
+      row.append(el('span', '', name), field); card.append(row);
+      values.push(() => `${name}: ${field.type === 'checkbox' ? (field.checked ? 'yes' : 'no') : field.value.trim()}`);
+    }
+    for (const choice of question.choices.length ? question.choices : ['Send']) { const button = el('button', question.choices.length ? '' : 'main', choice); button.value = choice; buttons.append(button); }
+    card.append(buttons);
+    card.onsubmit = event => {
+      event.preventDefault();
+      // It may have come up under a finger that meant something else.
+      if (!event.isTrusted || performance.now() - since < 500 || card.sends) return;
+      const text = [...(question.choices.length ? [event.submitter?.value ?? question.choices[0]] : []), ...values.map(value => value())].join('\n');
+      card.sends = true;
+      this.say(text).catch(error => this.note(error.message)).finally(() => { card.sends = false; });
+    };
+    this.question = card; this.add(card); this.down();
+    if (!kept) this.page.asked(JSON.stringify({id: this.id, question}));
+    this.page.working();
+  }
+  /** The question is answered, or gone: its words stay. */
+  unasks() {
+    const {question} = this;
+    if (!question) return;
+    this.question = null; question.classList.remove('asks');
+    question.replaceWith(el('div', 'theirs', question.firstChild.textContent));
+    this.page.asked(''); this.page.working();
+  }
   note(text) { return this.add(el('p', 'aside', text)); }
 
   /** Shows what was said, or asks for what is missing. */
   async open() {
     if (this.closed) return;
     const mine = ++this.epoch;
-    this.log.replaceChildren();
+    this.log.replaceChildren(); this.question = null;
     const {length} = await this.page.models();
     if (mine !== this.epoch) return;
     if (!length) return this.keyless();
@@ -47,6 +85,8 @@ export class Chat {
     this.later = this.page.elsewhere();
     if (this.id !== 0 && !this.later) await this.started(true);
     this.doze();
+    const kept = mine === this.epoch && this.id && !this.question && !this.sent.length ? await this.page.question() : null;
+    if (kept?.id === this.id && mine === this.epoch && !this.question && !this.sent.length) this.asks(kept.question, true);
     if (mine === this.epoch && !this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
   }
   keyless() {
@@ -117,6 +157,7 @@ export class Chat {
     if (!length) { this.text.value ||= text; return this.keyless(); }
     if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page); }
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
+    this.unasks();
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
     if (!steers) this.work();
