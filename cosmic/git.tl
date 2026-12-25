@@ -176,6 +176,10 @@ local record Git
     from?: string
     --- The most commits to return. Default all.
     limit?: integer
+    --- Commits left out with all they reach, each anything `rev` reads, as
+    --- `git log HEAD ^main` leaves out what main has. A clock skew can leave
+    --- in a commit that one of them reaches.
+    without?: {string}
   end
 
   --- One ref [`Repo.push`] sets on the remote.
@@ -3885,6 +3889,26 @@ local class Repository is Git.Repo
     if start == nil then return nil, trouble end
     local peeled, ptrouble = self:peel(start)
     if peeled == nil then return nil, ptrouble end
+    local only: {string:boolean}? = nil
+    local without = if opts ~= nil then opts.without else nil end
+    if without ~= nil then
+      local haves: mut {string} = {}
+      for _, each in ipairs(without) do
+        local oid, rtrouble = self:rev(each)
+        if oid == nil then return nil, rtrouble end
+        local have, htrouble = self:peel(oid)
+        if have == nil then return nil, htrouble end
+        haves[#haves + 1] = have
+      end
+      local fresh, ntrouble = self:new_commits({ peeled }, haves)
+      if fresh == nil then return nil, ntrouble end
+      local kept: mut {string:boolean} = {}
+      for _, each in ipairs(fresh) do
+        kept[each.oid] = true
+      end
+      if kept[peeled] == nil then return {} end
+      only = kept
+    end
     local shallow = self:shallow_set()
     local seen: mut {string:boolean} = { [peeled] = true }
     local first, ftrouble = self:commit_info(peeled)
@@ -3896,7 +3920,7 @@ local class Repository is Git.Repo
       out[#out + 1] = c
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
-          if seen[parent] == nil then
+          if seen[parent] == nil and (only == nil or only[parent] ~= nil) then
             seen[parent] = true
             local pc, pctrouble = self:commit_info(parent)
             if pc == nil then return nil, pctrouble end
