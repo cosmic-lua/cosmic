@@ -259,7 +259,7 @@ export class Kernel {
     if (theirs.length) { say(`what the person had stays in ${theirs.slice(0, 5).map(before).join(' ')}${theirs.length > 5 ? ` and ${theirs.length - 5} more` : ''}\n`); from.agent?.changed(theirs); }
   }
 
-  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream of a program that started it.
+  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream to a program that started it, `{to, asked, give}`: what that asks waits in `asked` until this has opened its end.
    *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
@@ -317,18 +317,24 @@ export class Kernel {
       }
       else if (kind === 'run') {
         const [number, list] = [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
-        const child = {early: [], print: null};
-        child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.mixed, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
+        const child = {early: [], print: null}, link = {to, asked: [], give: bytes => { link.asked.push(bytes); }};
+        child.program = this.start(JSON.parse(list), {parent: link, agent, inside: program.guarded, guarded: program.guarded, mixed: program.mixed, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
         child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
         children.set(number, child);
-        on(bytes => child.program.input(bytes), () => child.program.kill());
+        // Its standard input has nothing: it opens the other end of this as `page:requests`.
+        child.program.end();
+        on(bytes => link.give(bytes), () => child.program.kill());
         to({opened: true});
       } else if (kind === 'out' && children.has(rest)) {
         const child = children.get(rest);
         child.print = to; to({opened: true});
         for (const bytes of child.early.splice(0)) to({bytes});
         on(() => {}, () => { child.print = () => {}; });
-      } else if (kind === 'page' && parent) { on(bytes => parent({bytes}), () => {}); to({opened: true}); }
+      } else if (kind === 'page' && parent) {
+        on(bytes => parent.to({bytes}), () => {}); to({opened: true});
+        for (const bytes of parent.asked.splice(0)) to({bytes});
+        parent.give = bytes => to({bytes});
+      }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready()]).then(async ([files, {env: held}]) => {

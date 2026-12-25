@@ -36,15 +36,23 @@ function leb(value) {
 /** Takes a program apart into the core and the database: what internal/build/wasm_program.tl puts together, which adds
  *  the database as the last data segment but one, its pages to the memory, and a segment over the core's record. */
 function apart() {
-  const size = bytes.readUInt32LE(bytes.length - 4);
+  const MEMORY = 5, DATA = 11, COUNT = 12;
+  // The data's section ends in what was added; the core's name may follow it.
+  let last = 8;
+  for (let at = 8, id; id !== DATA; at = last) {
+    id = bytes[at];
+    const {value, after} = number(bytes, at + 1);
+    last = after + value;
+  }
+  const size = bytes.readUInt32LE(last - 4);
   let database;
   // The segment over the record: a flag, `i32.const`, an address of 1 to 5 bytes, `end`, a length of 1 byte, and 8 more.
   for (let over = 13; over <= 17 && !database; over++) {
-    const at = bytes.length - over - size;
+    const at = last - over - size;
     if (at > 0 && bytes.toString('latin1', at, at + 16) === 'SQLite format 3\0') database = bytes.subarray(at, at + size);
   }
   if (!database) throw new Error(`${program} carries no database`);
-  const MEMORY = 5, DATA = 11, COUNT = 12, out = [bytes.subarray(0, 8)];
+  const out = [bytes.subarray(0, 8)];
   for (let at = 8; at < bytes.length;) {
     const id = bytes[at], {value, after} = number(bytes, at + 1);
     let body = bytes.subarray(after, after + value);

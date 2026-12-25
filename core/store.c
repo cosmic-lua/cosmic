@@ -388,15 +388,15 @@ static int raw_value (lua_State *L, const char *name) {
   }
   if (lua_getfield(L, -1, name) == LUA_TNIL) {
     lua_pop(L, 1);
-    lua_CFunction open = NULL;
-    for (size_t m = 0; m < RAW_VALUE_COUNT && open == NULL; m++) {
-      if (strcmp(name, raw_values[m].raw) == 0) open = raw_values[m].open;
+    lua_CFunction opener = NULL;
+    for (size_t m = 0; m < RAW_VALUE_COUNT && opener == NULL; m++) {
+      if (strcmp(name, raw_values[m].raw) == 0) opener = raw_values[m].open;
     }
-    if (open == NULL) {
+    if (opener == NULL) {
       lua_pop(L, 1);
       return 0;
     }
-    open(L);
+    opener(L);
     lua_pushvalue(L, -1);
     lua_setfield(L, -3, name);
   }
@@ -1359,6 +1359,13 @@ static int store_trusted_prefix (lua_State *L) {
       lua_touserdata(L, lua_upvalueindex(1));
   if (artifact == NULL || artifact->fd < 0)
     return cosmic_refused(L, "no retained portable artifact");
+#if defined(__wasi__)
+  /* The program is a database alone, which any core like this one runs. */
+  if (artifact->split) {
+    lua_pushliteral(L, "");
+    return cosmic_succeeded(L);
+  }
+#endif
   if (artifact->host)
     return cosmic_refused(L, "a host program or a core run against a database "
                              "carries only its own core, not the portable prefix "
