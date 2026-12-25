@@ -77,6 +77,9 @@ function Keys.fault(provider: string, key: string): string?
   return nil
 end
 
+--- How long a change waits for another process's: one that asks GitHub takes some seconds.
+local LOCK_MS <const> = 30000
+
 --- Keeps as `provider`'s in the file `path` what `change` makes of the one kept now, and forgets it where that is "", which
 --- stands for none. No other process changes the file meanwhile: a lock beside it is held.
 function Keys.change(path: string, provider: string, change: function(kept: string): (string) | (nil, Failure)):
@@ -86,8 +89,10 @@ function Keys.change(path: string, provider: string, change: function(kept: stri
   local fd, no_lock, lock_errno = sys.open(path .. ".lock", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
   if fd == nil then return nil, Failure.of_errno(lock_errno, no_lock, path .. ".lock") end
   local _lock <close> = Defer.new(function() local _, _ = sys.close(fd) end)
-  local locked, busy, busy_errno = sys.flock(fd, "exclusive", -1)
-  if not locked then return nil, Failure.of_errno(busy_errno, busy, path .. ".lock") end
+  local locked, busy, busy_errno = sys.flock(fd, "exclusive", LOCK_MS)
+  if not locked then
+    return nil, Failure.of_errno(busy_errno, "another process changes the keys: " .. tostring(busy), path .. ".lock")
+  end
   local keys, why = Keys.read(path)
   if keys == nil then return nil, why end
   local had = keys[provider] or ""

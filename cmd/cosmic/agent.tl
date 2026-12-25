@@ -2855,6 +2855,10 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 --- A token of the sign-in to GitHub that is kept in the file `path`: a new one where it ends soon, which is kept there first,
 --- as what makes the next is in it.
 local function github_token(path: string): (string) | (nil, Failure)
+  -- With no lock where nothing is to be written: the directory may be read-only.
+  local now, _ = Keys.read(path)
+  local lasting = GithubSignIn.lasting(if now ~= nil then now[Keys.GITHUB] or "" else "" end)
+  if lasting ~= nil then return lasting end
   local token = ""
   local kept, why = Keys.change(path, Keys.GITHUB, function(before: string): (string) | (nil, Failure)
     local got, refused = GithubSignIn.fresh(before, { timeout_ns = Clock.seconds(10) })

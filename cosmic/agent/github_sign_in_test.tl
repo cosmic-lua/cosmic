@@ -1,9 +1,11 @@
 --- cosmic.agent.github_sign_in against a fake transport that answers as GitHub does. No network.
 
 local ClockTesting = require("cosmic.clock.testing")
+local Failure = require("cosmic.failure")
 local GithubDevice = require("cosmic.github_device")
 local GithubFixture = require("internal.build.github_fixture")
 local GithubSignIn = require("cosmic.agent.github_sign_in")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 
 local type Sent = GithubFixture.Sent
@@ -41,6 +43,26 @@ local function test_ask_shows_the_code_and_waits_for_the_person()
   assert(assert(GithubSignIn.fresh(text, fake({}, {}))).token == "ghu_one")
 end
 
+local function test_ask_goes_on_where_a_request_is_lost()
+  local tries = 0
+  local answered = fake({ { status = 200, body = START }, { status = 200, body = TOKEN } }, {})
+  local function lossy(most: integer): GithubDevice.Options
+    return { timeout_ns = 1, request = function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+      tries = tries + 1
+      if tries > 1 and tries <= most then return nil, Failure.new("no route") end
+      return answered.request!(method, url, how)
+    end }
+  end
+  local _held <close> = ClockTesting.hold()
+  local function show(_: string, _: string) end
+  assert(GithubSignIn.ask(CLIENT, lossy(3), show))
+  assert(tries == 4)
+  tries = 0
+  answered = fake({ { status = 200, body = START } }, {})
+  local got, why = GithubSignIn.ask(CLIENT, lossy(100000), show)
+  assert(got == nil and tostring(why):find("expired", 1, true) ~= nil and tostring(why):find("no route", 1, true) ~= nil, tostring(why))
+end
+
 local function test_ask_ends_where_the_person_refuses()
   local opts = fake({ { status = 200, body = START }, { status = 200, body = '{"error":"access_denied"}' } }, {})
   local _held <close> = ClockTesting.hold()
@@ -51,7 +73,8 @@ end
 local function test_fresh_makes_a_new_token_where_the_old_ends_soon()
   local sent: mut {Sent} = {}
   local text = kept(100000)
-  local same = assert(GithubSignIn.fresh(text, fake({}, sent), 100000 - 3600))
+  local same = assert(GithubSignIn.fresh(text, fake({}, sent), 100000 - 7200))
+  assert(GithubSignIn.lasting(text, 100000 - 7200) == "ghu_one" and GithubSignIn.lasting(text, 100000 - 300) == nil)
   assert(same.token == "ghu_one" and same.kept == text and #sent == 0)
   local new = assert(GithubSignIn.fresh(text, fake({ { status = 200, body = (TOKEN:gsub("one", "two")) } }, sent), 100000 - 300))
   assert(new.token == "ghu_two" and new.kept ~= text and GithubSignIn.client(new.kept) == CLIENT)

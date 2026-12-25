@@ -60,9 +60,9 @@
 ---   and the sandboxed tools cannot. `--clear` forgets it. With no provider it says
 ---   which keys are set. `key github --app ID` signs in to GitHub, by the
 ---   code of a GitHub App whose client id is `ID`: enter the code it shows
----   on GitHub's page. The App is named the first time only. A run uses one
----   token to its end, and GitHub ends it after 8 hours, unless the App's
----   "Expire user authorization tokens" is off.
+---   on GitHub's page. The App is named the first time only. A run keeps
+---   the token that it begins with, which GitHub ends 1 to 8 hours later,
+---   unless the App's "Expire user authorization tokens" is off.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `show` prints a kept session as Markdown: the newest in this
 ---   directory, or `--session`'s. `--full` prints every line of it.

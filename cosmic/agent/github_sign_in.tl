@@ -32,8 +32,8 @@ end
 local refuse <const> = Failure.refuser("github")
 
 --- How long a token must last yet to be used for a run, in seconds. Not more, as to make a new one ends the old one, which
---- another run may hold.
-local LEFT <const> = 10 * 60
+--- another run may hold; nor less, as a run keeps the one that it began with.
+local LEFT <const> = 60 * 60
 
 --- `token` of the App `client`, as it is kept.
 local function kept_as(client: string, token: GithubDevice.Token): (string) | (nil, Failure)
@@ -60,6 +60,7 @@ function GithubSignIn.ask(client: string, opts: GithubDevice.Options, show: func
   show(code.user_code, code.verification_uri)
   local ends = Clock.monotonic_ns() + Clock.seconds(code.expires_in_seconds)
   local every = math.max(1, code.interval_seconds)
+  local lost: Failure? = nil
   while Clock.monotonic_ns() < ends do
     local slept, cancelled = Clock.sleep(Clock.seconds(every))
     if slept == nil then return nil, cancelled end
@@ -67,11 +68,12 @@ function GithubSignIn.ask(client: string, opts: GithubDevice.Options, show: func
     local reached = true
     local got, refused = GithubDevice.poll(client, code.device_code, { ...opts,
       request = function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
-        local reply, lost = (opts.request or Http.request)(method, url, how)
+        local reply, unsent = (opts.request or Http.request)(method, url, how)
         reached = reply ~= nil and reply.status < 500
-        if reply == nil then return nil, lost end
+        if reply == nil then return nil, unsent end
         return reply
       end })
+    lost = refused
     if got ~= nil then
       local token = got.token
       if token ~= nil then return kept_as(client, token) end
@@ -80,11 +82,18 @@ function GithubSignIn.ask(client: string, opts: GithubDevice.Options, show: func
       return nil, refused
     end
   end
-  return refuse("the code expired: start again")
+  return refuse("the code expired: start again" .. (if lost ~= nil then "; the last request failed: " .. tostring(lost) else "" end))
+end
+
+--- The token of `kept` where it serves a run that begins at `now` (Unix seconds; the time where nil), as it is.
+function GithubSignIn.lasting(kept: string, now?: integer): string?
+  local held, _ = Json.decode_object(kept)
+  local token = GithubDevice.decode(Json.string_of(held and held["token"]) or "")
+  return if token == nil or GithubDevice.stale(token, now, LEFT) then nil else token.token end
 end
 
 --- A token of `kept`, the text that [`GithubSignIn.ask`] gave, to use at `now` (Unix seconds; the time where nil): the one
---- it holds where that lasts 10 minutes yet, else a new one. A new one uses up what `kept` held to make it with, so ask for
+--- it holds where that lasts an hour yet, else a new one. A new one uses up what `kept` held to make it with, so ask for
 --- it while no other process can ([`Keys.change`]), and keep its `kept` before it is used.
 function GithubSignIn.fresh(kept: string, opts: GithubDevice.Options, now?: integer): (GithubSignIn.Fresh) | (nil, Failure)
   local held, _ = Json.decode_object(kept)
