@@ -46,6 +46,6 @@ await p.locator('.live input').first().focus();await p.keyboard.press('Control+c
 // An agent reads the person's terminal by it, with no key in what it reads.
 await run('echo sk-or-v1-0123456789abcdef0123456789abcdef');
 const said=await p.evaluate(async line=>{const agent=tab.kernel.hand();try{return await agent.act('shell',{line});}finally{agent.end();}},`cat /dev/windows/${main}/body`);
-const heard=await p.evaluate(async()=>{const agent=tab.kernel.hand();agent.typed=false;try{await tab.write('news.txt',new TextEncoder().encode('x'));return await agent.act('shell',{line:'grep -m1 news.txt /dev/events'});}finally{agent.end();}});assert.match(heard.output,/"what":"file","path":"news.txt"/);
+const heard=await p.evaluate(async()=>{const agent=tab.kernel.hand();agent.typed=false;try{await tab.kernel.write('news.txt',new TextEncoder().encode('x'));return await agent.act('shell',{line:'grep -m1 news.txt /dev/events'});}finally{agent.end();}});assert.match(heard.output,/"what":"file","path":"news.txt"/);
 assert.equal(said.status,0);assert.match(said.output,/hello from one/);assert(!/0123456789abcdef/.test(said.output),said.output);
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

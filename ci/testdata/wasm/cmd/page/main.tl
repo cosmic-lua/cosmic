@@ -308,7 +308,7 @@ local function offered(): integer
       assert(Poll.readable(fd, Clock.seconds(5)))
       come = true
       print("news " .. assert(sys.read(fd, 100)))
-      sys.close(fd)!
+      local _, _ = sys.close(fd)
     end)
     Poll.spawn(function()
       local turns = 0
