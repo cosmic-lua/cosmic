@@ -371,6 +371,17 @@ child's lock true
 unlinked false, a terminal false
 mode 100750 through held
 `]);
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['files']), [0, `written EBADF, cut EINVAL, synced EBADF
+a long name ENAMETOOLONG
+read 1000.7, written 2000.123456789
+moved onto a file EEXIST, anew allowed
+given to its owner allowed, to another ENOSYS
+through a copy
+zeros true
+made in the directory that moved true
+in one that is gone ENOENT
+run without its mode EACCES
+`]);
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
