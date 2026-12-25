@@ -9,6 +9,7 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Tls = require("cosmic.tls")
+local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
 
 --- Runs this program again as a child, with the word `word`.
@@ -185,6 +186,15 @@ local function main(words: {string}): integer
   local _, unpinned = Http.get("https://far.example/", { pin = "sha256//" .. ("A"):rep(43) .. "=", timeout_ns = Clock.seconds(5) })
   print("pin " .. tostring(unpinned))
   print("proxy " .. assert(Http.get("http://plain.example/x", { timeout_ns = Clock.seconds(5) })).body)
+  local set = Worker.new({ "page", "agent", "worker" })
+  for i = 1, 2 do
+    local answer = assert(Worker.run(set, "print(" .. tostring(i) .. ")", { cwd = "/", seconds = 5, modules = {} }))
+    print("worker " .. tostring(answer["ok"]) .. " " .. tostring(answer["output"]))
+  end
+  Worker.close(set)
+  print("ended " .. assert(sys.read(assert(sys.open("/dev/url/ended:", sys.O_RDWR | sys.O_NONBLOCK, 0)), 100)))
+  local _, held = Worker.run(set, "print(1)", { cwd = "/", policy = { grants = {} } })
+  print("held " .. tostring(held))
   local db <close> = assert(Sqlite.open("/data/visits.db", { writable = true }))
   assert(db:exec("CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY); INSERT INTO visits DEFAULT VALUES"))
   print("visits " .. tostring(assert(db:one("SELECT count(*) FROM visits")):as_text(1)))
