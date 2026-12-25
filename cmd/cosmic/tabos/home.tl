@@ -324,8 +324,8 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
     if ok2 == nil then return nil, why4 end
   end
   -- What a list needs, by itself: a row has some of it after the file's bytes, all of which are read on the way there.
-  ok2, why4 = files:exec("CREATE INDEX IF NOT EXISTS listed ON file (path, type, length(body), at, mode, agent)")
-  if ok2 == nil then return nil, why4 end
+  -- A store that has no room for it opens without, and the next start tries again.
+  local _, _ = files:exec("CREATE INDEX IF NOT EXISTS listed ON file (path, type, length(body), at, mode, agent)")
   local held: Keys = { db = keys }
   local kept: Files = { db = files }
   local settled, why5 = Home.settle(held, kept)
