@@ -100,8 +100,8 @@ function webSocket(url, stream) {
 
 /** One end of a pipe between two programs, closed with its last descriptor (`holders`): what is written to a pipe that none
  *  reads is refused, and what is read of one that none writes ends. A program that waits for room is told of none past
- *  `PIPE_MOST`, but a write is taken past it: most programs write with no wait, and their reader runs only while they
- *  wait. */
+ *  `PIPE_MOST`, but a write is taken past it, up to `UNREAD_MOST`: most programs write with no wait, and their reader runs
+ *  only while they wait. */
 class PipeEnd {
   constructor(shared, pipe, side) { Object.assign(this, {shared, pipe, side, kind: 'stream', open: true, failed: 0, holders: 0}); }
   get unread() { return this.pipe.unread; }
@@ -792,11 +792,12 @@ export class Host {
     return end;
   }
   over({code, signal}) {
-    try {
-      for (const fd of [...this.descriptors.keys()]) this.release(fd);
-    } finally {
-      this.shared.ended(this.shared.table.get(this.pid), code, signal);
+    let first;
+    for (const fd of [...this.descriptors.keys()]) {
+      try { this.release(fd); } catch (error) { first ??= error; }
     }
+    this.shared.ended(this.shared.table.get(this.pid), code, signal);
+    if (first) throw first;
   }
   async instance(module) {
     const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: this.calls()});
@@ -1230,6 +1231,7 @@ export class Host {
       path_rename: (fd, name, length, other, to, size) => {
         const from = this.named(fd, name, length), into = this.named(other, to, size), node = this.found(from), old = this.nodes.get(into);
         if (from === into) return;
+        if (node.kind !== 'dir' && this.text(to, size).endsWith('/')) refuse(E.NOTDIR);
         this.place(into);
         if (node.bytes instanceof PartedBytes || old?.bytes instanceof PartedBytes) refuse(E.ROFS);
         if (into.startsWith(from + '/') || this.mounts.some(mount => mount.path === from || mount.path === into)) refuse(E.INVAL);

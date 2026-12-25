@@ -217,7 +217,8 @@ That host has processes too. A program asks it for one by the files under
 instance of the core in the same worker, on another cosmic database, and it
 shares its parent's files, pipes and locks. Only one runs at a time: a
 child runs while the others wait, so nothing stops one that computes, and
-a wait in C, as SQLite's for a lock, lets no other run. A
+a wait in C, as SQLite's for a lock, lets no other run. A pipe
+takes 64 MB that nobody has read, then refuses more. A
 file has the mode it was given, as Linux keeps one for root, and nobody is
 held to it. A start with a sandbox, other credentials or a terminal is
 refused.
