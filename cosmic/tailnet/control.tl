@@ -135,6 +135,12 @@ local record Control
     --- a host that is not loopback needs it: a key read in the clear
     --- could be anyone's.
     control_key?: Key.Public
+    --- Opens a WebSocket that carries bytes, in place of a dial and an
+    --- HTTP upgrade: what a program in a browser has. It is called with
+    --- a `wss://` or `ws://` URL and the subprotocols to offer, and has
+    --- `timeout_ns` to open it. The key has then to be given, as
+    --- `control_key`, and `tls` has not: either raises.
+    web_socket?: Exchange.WebSocketDial
     --- The TLS client of an `https` URL; [`Tls.client()`] where nil.
     tls?: Tls.Client
     --- The capability version to send; [`Control.CAPABILITY_VERSION`] where nil.
@@ -451,6 +457,23 @@ end
 --- handshake's first message, the 101, and the handshake's end.
 local function upgrade(host: string, attempt: Attempt, control: Key.Public, opts: Control.Options,
                        version: integer): (Noise.Conn) | (nil, Failure)
+  local web_socket = opts.web_socket
+  if web_socket ~= nil then
+    -- As Go's controlhttp in a browser: the handshake goes in the query,
+    -- and the server's answer is the stream's first bytes.
+    local init = Noise.initiate(opts.machine, control, version)
+    local secure = attempt.scheme == "https"
+    local conn, why = Exchange.web_socket(web_socket, ("%s://%s/ts2021?X-Tailscale-Handshake=%s"):format(if secure then "wss" else "ws" end,
+      Exchange.authority(host, attempt.port, secure), Url.escape(Codec.base64(init.message))), { "tailscale-control-protocol" }, opts.timeout_ns or Clock.seconds(30))
+    if conn == nil then return nil, Failure.within(why, "tailnet.control: the WebSocket") end
+    conn:set_timeout(opts.timeout_ns or Clock.seconds(30))
+    local secured, why2 = Noise.finish(init, conn, conn)
+    if secured == nil then
+      local _, _ = conn:close()
+      return nil, why2
+    end
+    return secured
+  end
   local conn, why = dial(host, attempt, opts)
   if conn == nil then return nil, why end
   local init = Noise.initiate(opts.machine, control, version)
@@ -924,6 +947,12 @@ function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failur
   local t, why0 = target(opts.url, opts.cleartext_fallback)
   if t == nil then return nil, why0 end
   local host = t.host
+  if opts.web_socket ~= nil and opts.control_key == nil then
+    error("tailnet.control: opts.web_socket needs opts.control_key: the server's key is read by a request, which a WebSocket is not", 2)
+  end
+  if opts.web_socket ~= nil and opts.tls ~= nil then
+    error("tailnet.control: opts.tls is for a connection of its own: the TLS of opts.web_socket is its opener's", 2)
+  end
   local version = opts.version or Control.CAPABILITY_VERSION
   local control = opts.control_key
   if control == nil then
