@@ -349,6 +349,8 @@ give values in place of text, and raise where they fail:
   project's names are used, a name changed everywhere, and the functions
   that nothing uses.
 - [`Host.reply`]: the turn's whole answer, with values the program found.
+- [`Host.show`]: a picture that the model sees with the output, from a
+  file or from an MCP tool.
 - `Host.output(id)` and `Host.history(query)`: what the sessions
   database keeps (see "sessions" below).
 - [`Host.modules()`] lists the `cosmic.*` modules a program may require,
@@ -828,6 +830,7 @@ the host's root, so do this only on a machine you can lose.
 [`Host.modules()`]: ../../cosmic/agent/host.tl
 [`Host.rename`]: ../../cosmic/agent/host.tl
 [`Host.reply`]: ../../cosmic/agent/host.tl
+[`Host.show`]: ../../cosmic/agent/host.tl
 [`Host.source`]: ../../cosmic/agent/host.tl
 [`Host.test`]: ../../cosmic/agent/host.tl
 [`Host.unused`]: ../../cosmic/agent/host.tl
