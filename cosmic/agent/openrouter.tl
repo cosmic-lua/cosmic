@@ -60,7 +60,8 @@ local record OpenRouter
   --- known: under the 128k many models have.
   COMPACT_AT: integer
   --- What prompts `model` takes ([`Provider.context`]): as many tokens as the largest of its endpoints that `get` reads
-  --- says, and the least prompt that one of them has higher prices for; nil where that cannot be told.
+  --- says, the least prompt that one of them has higher prices for, and whether it takes no images; nil where that
+  --- cannot be told.
   context: function(model: string, get: function(path: string): string?): Provider.Context?
 end
 
@@ -102,7 +103,13 @@ function OpenRouter.context(model: string, get: function(path: string): string?)
     end
   end
   if most == nil then return nil end
-  return { tokens = most, price_step = step }
+  local built = Json.object_of(data and data["architecture"])
+  local reads = Json.array_of(built and built["input_modalities"])
+  local no_images = reads ~= nil and #reads > 0
+  for _, kind in ipairs(reads or {}) do
+    if kind == "image" then no_images = false end
+  end
+  return { tokens = most, price_step = step, no_images = no_images }
 end
 
 local ROOT <const> = "https://openrouter.ai/api/v1"

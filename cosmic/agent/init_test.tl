@@ -4,6 +4,7 @@
 
 local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
+local Attachment = require("cosmic.agent.attachment")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
 local Compaction = require("cosmic.agent.compaction")
@@ -120,6 +121,32 @@ local function test_an_answer_from_a_tool_ends_the_turn()
   assert(last == '{"content":[{"text":"12 files","type":"text"}],"role":"assistant"}', last)
   assert(s:prompt("more"))
   assert(#a.sent == 2)
+end
+
+--- The images of a tool's result go to the model after its text, and stay with the session.
+local function test_the_images_of_a_result_go_to_the_model()
+  local a, send = api({ { content = { say_call("t1", "look") }, stop_reason = "tool_use" }, text_reply("a dot") })
+  local s = Agent.new({ model = Agent.MODELS.haiku, sign = keyed("k"), base_url = "https://api.test", system = "sys",
+    cwd = scratch(), send = send })
+  local full, blind: string?, string? = "", ""
+  s.tools = { {
+    name = "say", snippet = "Say a text", guidelines = {}, description = "Answers its text.",
+    schema = { type = "object", properties = { text = { type = "string" } } },
+    run = function(_: Tools.Object, context: Tools.Context): Tools.Result
+      local unseen = assert(context.unseen)
+      local dot: Attachment.Item = { kind = "image", media_type = "image/png", data = "dot" }
+      full = unseen({ dot, { kind = "image", media_type = "image/png", data = string.rep("x", Attachment.SESSION_MAX) } })
+      s.no_images = true
+      blind = unseen({ dot })
+      return { text = "seen", is_error = false, images = { dot } }
+    end,
+  } }
+  assert(s:prompt("look"))
+  local result = assert(Json.encode(s.messages[3]!))
+  assert(result == '{"content":[{"content":[{"text":"seen","type":"text"},{"source":{"data":"ZG90","media_type":"image/png",' ..
+      '"type":"base64"},"type":"image"}],"is_error":false,"tool_use_id":"t1","type":"tool_result"}],"role":"user"}', result)
+  assert(#a.sent == 2 and full ~= nil and full!:find("a session keeps at most", 1, true) ~= nil, full)
+  assert(blind ~= nil and blind!:find("takes no images", 1, true) ~= nil, blind)
 end
 
 --- Each model has its own effort unless one is named: low for Haiku, medium for the rest.
