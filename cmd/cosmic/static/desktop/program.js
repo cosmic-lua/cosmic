@@ -8,7 +8,7 @@ const opened = new Set(), READS = 2n, WRITES = 64n, hold = Host.prototype.hold;
 Host.prototype.hold = function (fd, open) {
   const name = open.kind === 'file' && open.path && BigInt(open.rights) & READS ? outside(open.path) : null;
   if (name) opened.add(name);
-  if (open.kind === 'file' && open.path && BigInt(open.rights) & WRITES && beyond(open.path)) away = true;
+  if (open.kind === 'file' && open.path && BigInt(open.rights) & WRITES && beyond(open.path)) held.delete(open.path);
   return hold.call(this, fd, open);
 };
 const send = message => {
@@ -65,7 +65,8 @@ function changes() {
   for (const [path, node] of host.nodes) {
     // A directory is kept while it is empty, as a name that ends in a slash.
     const empty = node.kind === 'dir' && path.startsWith(HERE) && !parents.has(path);
-    if (node.kind === 'file' && held.get(path) !== node && beyond(path)) { held.set(path, node); away = true; }
+    // One that is open may get more after this.
+    if (node.kind === 'file' && held.get(path) !== node && beyond(path)) { away = true; if (!node.users) held.set(path, node); }
     const name = empty ? outside(path) + '/' : node.kind === 'file' && node.bytes ? outside(path) : null;
     if (!name) continue;
     seen.add(name);

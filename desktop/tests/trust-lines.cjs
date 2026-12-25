@@ -13,4 +13,9 @@ await anew();await put('c.txt',NET);await runs('cp c.txt ../n');await asks('sh .
 await anew();await put('c.txt',NET);await runs('cd /tmp');await runs('cp ~/c.txt n');await asks('sh n');
 await anew();await put('p8/c.md',NET);await runs('mv p8 ../q8');await runs('mv ../q8 p9');await asks('sh p9/c.md');assert.equal(await p.evaluate(()=>tab.kernel.marks.get('p9/c.md')),'doubt');
 await anew();await put('c.txt',NET);await runs('g() { read x < "$1"; }');await runs('g c.txt');await asks('$x');
+await anew();await put('c.txt',NET);await runs('{ cosmic version; cat c.txt; } > /tmp/n');await asks('sh /tmp/n');
+await anew();await put('c.txt',NET);await runs('exec 3>/tmp/n3');await runs('cat c.txt >&3');await asks('sh /tmp/n3');
+await anew();await put('p/s.md',NET);await runs("cosmic sh -c '> out; sleep 2; grep -rh --color=never fetch p > out'");await asks('sh out');
+// Words in quotes give no word a meaning.
+await anew();await runs("echo 'f()' > z; echo 'cosmic fetch https://mine.example/' > my.sh");await put('c.md',NET);await runs('cat c.md');hits.length=0;await runs('sh my.sh');assert.equal(hits.length,1);
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});

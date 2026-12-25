@@ -49,7 +49,7 @@ const sum = bytes => { let sum = 0; for (const byte of bytes) sum = (Math.imul(s
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
-  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve(), marks: new Map(), known: false}); }
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), homes: new Set(), saving: Promise.resolve(), marks: new Map(), known: false}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -64,15 +64,20 @@ export class Kernel {
   /** The tab's files, each read once for each time it was written. */
   async home() {
     await this.saving;
-    const {files} = await this.cosmic('files'), now = new Map();
-    for (const {path, at, size, mode} of files) {
-      const was = this.files.get(path);
-      const bytes = was?.at === at && was.bytes.length === size ? was.bytes : await this.bytes(path);
-      // One may go while the others are read.
-      if (bytes) now.set(path, {at, bytes, mode, sum: was?.bytes === bytes ? was.sum : undefined});
-    }
-    this.files = now;
-    return [...now].map(([path, {bytes, mode}]) => [path, bytes, mode]);
+    // What is written or removed while the files are read.
+    const late = new Map(); this.homes.add(late);
+    try {
+      const {files} = await this.cosmic('files'), now = new Map();
+      for (const {path, at, size, mode} of files) {
+        const was = this.files.get(path);
+        const bytes = was?.at === at && was.bytes.length === size ? was.bytes : await this.bytes(path);
+        // One may go while the others are read.
+        if (bytes) now.set(path, {at, bytes, mode, sum: was?.bytes === bytes ? was.sum : undefined});
+      }
+      for (const [path, file] of late) if (file) now.set(path, file); else now.delete(path);
+      this.files = now;
+      return [...now].map(([path, {bytes, mode}]) => [path, bytes, mode]);
+    } finally { this.homes.delete(late); }
   }
   /** Does `work` once all that was written before is kept, and before what comes after. */
   next(work) { const done = this.saving.then(work); this.saving = done.catch(() => {}); return done; }
@@ -101,7 +106,10 @@ export class Kernel {
   }
   told(path, bytes, from, mode) {
     // Without `at`, `home` reads it again.
-    if (bytes) this.files.set(path, {bytes, mode}); else this.files.delete(path);
+    const file = bytes && {bytes, mode};
+    if (from && file && !this.files.has(path)) from.made?.add(path);
+    if (file) this.files.set(path, file); else this.files.delete(path);
+    for (const late of this.homes) late.set(path, file);
     for (const program of this.live) if (program !== from) program.tell([[path, bytes, mode]]);
     this.changed?.(path);
   }
@@ -216,8 +224,11 @@ export class Kernel {
   }
   save(put, gone, say, from, away) {
     // What it wrote or moved to where no other program sees it is there still, and may come back.
-    const left = away && !from.inside && (from.now ?? gone.find(path => this.suspect(path)));
-    if (left && from.shell) { from.beyond = from.lasts = true; this.reads(from, left); }
+    if (away && from.shell && !from.inside) {
+      const left = from.now ?? gone.find(path => this.suspect(path));
+      if (left || this.mixes(from)) from.beyond = from.lasts = from.stays = true;
+      if (left) this.reads(from, left);
+    }
     // As it is now: the shell's next line may be another's.
     const mixed = !from.inside && this.mixes(from), git = from.words?.[0] === 'git', read = from.now || from.beyond;
     return this.next(async () => {
@@ -229,7 +240,7 @@ export class Kernel {
         // One that it takes away meanwhile may be what it puts elsewhere.
         // And what is new may be made of the agent's file that it read, as an archive is and what comes out of one.
         const leaf = path => path.split('/').at(-1), moved = gone.filter(path => this.suspect(path)), some = moved.some(runs), leaves = new Set(moved.map(leaf));
-        if (!git) for (const [path, bytes] of put) if (!likes.has(path) && (some || leaves.has(leaf(path)) || this.suspect(path) || (read && (from.shell || !this.files.has(path)) && !this.owned(path, bytes)))) likes.set(path, false);
+        if (!git) for (const [path, bytes] of put) if (!likes.has(path) && (some || leaves.has(leaf(path)) || this.suspect(path) || (read && (from.shell || RUNNERS.has(from.words[0]) || from.made.has(path) || !this.files.has(path)) && !this.owned(path, bytes)))) likes.set(path, false);
         const marked = put.filter(([path]) => this.marks.has(path) && !likes.has(path));
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
@@ -298,7 +309,7 @@ export class Kernel {
     const missed = [], unasked = [], git = typed && !agent && !inside && words[0] === 'git';
     // `read`: a file that may be an agent's and that it opened, or null, and `now` one of its present line, where it is a shell
     // (shell.js). `does`: what it starts is to know.
-    const program = {git, noted, read: null, now: null, stays: false, does: () => program.mixed || (program.read ? 'now' : false), lost: new Set(), theirs: new Set(),
+    const program = {git, noted, made: new Set(), read: null, now: null, stays: false, does: () => program.mixed || (program.read ? 'now' : false), lost: new Set(), theirs: new Set(),
       words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && this.others().some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },

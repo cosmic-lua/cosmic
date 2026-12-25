@@ -53,7 +53,7 @@ export class Shell {
   line(text) {
     const {program} = this;
     if (!program || this.agent) return;
-    program.now = null; program.means ||= MEANS.test(text); program.lasts = program.means || LASTS.test(text);
+    program.now = null; program.means ||= MEANS.test(text.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""')); program.lasts = program.means || LASTS.test(text);
     if (program.stays) return;
     program.mixed = this.kernel.names(text) && 'now'; program.read = null; program.stays = !!program.mixed && program.lasts;
   }
