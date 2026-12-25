@@ -763,7 +763,7 @@ export class Host {
   /** Runs `module` until it ends, and resolves to its exit status. What it started and left ends with it. */
   async run(module) {
     this.shared.module = module;
-    if (this.args[1] === '--database') this.program = this.args[2];
+    if (this.args[1] === '--database') this.program = this.resolve('/', this.args[2] ?? '');
     try {
       return (await this.live()).code;
     } finally {
@@ -828,7 +828,7 @@ export class Host {
     const at = this.resolve(here, cwd), program = this.resolve(at, path), node = this.found(program), head = new Uint8Array(16);
     if (this.found(at).kind !== 'dir') refuse(E.NOTDIR);
     // The program that runs may start itself, whatever mode the page gave its file.
-    if (node.kind !== 'file' || (program !== this.resolve(here, this.program ?? '') && !(node.mode & 0o111))) refuse(E.ACCES);
+    if (node.kind !== 'file' || (program !== this.program && !(node.mode & 0o111))) refuse(E.ACCES);
     node.bytes.read(head, 0);
     env.PWD = at;
     const made = {env, program, fds: fds.split(',').filter(Boolean).map(pair => pair.split('=').map(Number))};
