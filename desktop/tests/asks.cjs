@@ -37,7 +37,7 @@ const D='local d = require("mcp.desktop")\n';
   const page='<title>Live</title><p id=file></p><p id=site></p><p id=gone></p><p id=no></p><script>const show = node => (text, {error}) => node.textContent = text ?? \'! \' + error; self.stop = cosmic.live(\'notes.csv\', show(file)); cosmic.live(\'nothing.txt\', show(gone)); cosmic.live(\'.hidden\', show(no)); cosmic.live(\'https://data.example/a?b=1\', show(site), {every: 5})</script>';
   const html=JSON.stringify(page);
   await say('live',`assert(require("cosmic.fs").write("notes.csv", "one") and require("cosmic.fs").write(".hidden", "h"))\nd.draw({title="Live", app=true, html=${html}})`);
-  await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000});ok('a site is asked for',/Let the page “Live” read https:\/\/data.example \?/.test(await t.ask()),await t.ask());const before=reached.length;ok('and not read before',!reached.some(x=>/data.example/.test(x)));
+  await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000});ok('a site is asked for',/Let the page “Live” connect to data.example\?/.test(await t.ask()),await t.ask());const before=reached.length;ok('and not read before',!reached.some(x=>/data.example/.test(x)));
   await p.click('#ask .yes');await rest();let f=await inner('#site');
   ok('it shows the file',await shows(f,'#file',/^one$/),await f.locator('#file').textContent());ok('and the site',await shows(f,'#site',/^public https:\/\/data\.example\/a\?b=1$/),await f.locator('#site').textContent());
   ok('a file that is not there is told',await shows(f,'#gone',/^! there is no file/));ok('and one with a dot is shown',await shows(f,'#no',/^h$/));
@@ -46,28 +46,26 @@ const D='local d = require("mcp.desktop")\n';
   await p.evaluate(()=>tab.kernel.saving);await wait(6000);await p.reload();await p.waitForSelector('.apps iframe',{timeout:40000});f=await inner('#site');
   ok('an app keeps the yes',await shows(f,'#site',/^public/,15000)&&!await t.ask(),[await f.locator('#site').textContent(),await t.ask()]);
   await f.evaluate(()=>stop());await p.evaluate(()=>tab.kernel.write('notes.csv',new TextEncoder().encode('three')));await wait(800);ok('it can stop',await f.locator('#file').textContent()==='two');
-  // Another file of that name has no yes, and a drawing that is told no reads nothing.
+  // A drawing that is told no reads nothing.
   await say('other','d.draw({title="Other", html="<p id=o></p><script>cosmic.live(\'https://other.example/\', (text, {error}) => o.textContent = text ?? error)</script>"})');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:15000});await p.click('#ask .no');await rest();f=await inner('#o');
-  ok('a no is a no',await shows(f,'#o',/did not let this page read/)&&!reached.some(x=>/other.example/.test(x)),reached);
-  // What the person let one page read, the next one of its name does not, and a page that is told no three times asks no more.
-  await say('first','d.draw({title="Swap", app=true, html="<p id=s1></p><script>cosmic.live(\'https://swap.example/a\', (text, {error}) => s1.textContent = text ?? error)</script>"})');await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000});await p.click('#ask .yes');await rest();
-  await say('second','d.draw({title="Swap", app=true, html="<p id=s2></p><script>cosmic.live(\'https://swap.example/b\', (text, {error}) => s2.textContent = text ?? error)</script>"})');await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000}).catch(()=>{});
-  ok('a changed page asks anew',/read https:\/\/swap.example/.test(await t.ask()??'')&&!reached.some(x=>/swap.example\/b/.test(x)),[await t.ask(),reached]);
-  await rest();await say('third','d.draw({title="Swap", app=true, html="<p id=s3>none</p>"})');await rest();await wait(500);ok('and its question goes with it',!await t.ask()&&!reached.some(x=>/swap.example\/b/.test(x)),[await t.ask(),last(),await p.evaluate(()=>tab.desk.windows().map(w=>[w.id,w.name,w.html]))]);
-  // Nor does it reach the host that the page before it was let connect to.
-  for(const [name,to] of [['before','one'],['after','two']]){
-    await say(name,`d.draw({title="Host", app=true, html="<p id=${name}></p><script>cosmic.desk(\'shell\', {line: \'cosmic fetch https://host.example/${to}\'}).then(r => ${name}.textContent = JSON.stringify(r), e => ${name}.textContent = e.message)</script>"})`);
-    ok('a page asks for a host, '+name,!!await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000}).catch(()=>null)&&/host.example/.test(await t.ask()??''),await t.ask());
-    if(await t.ask())await p.click('#ask .yes');await rest();await wait(1500);}
-  await say('nag','d.draw({title="Nag", html="<p id=g></p><script>let n = 0; const go = () => { n++; if (n < 9) cosmic.live(`https://n${n}.example/`, (text, {error}) => { g.textContent = n + error; go(); }); }; go()</script>"})');
-  let noes=0;for(;noes<6;noes++){if(!await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:4000}).catch(()=>null))break;await p.click('#ask .no');}ok('three noes are enough',noes===3,noes);await rest();
+  ok('a no is a no',await shows(f,'#o',/did not let the page “Other” connect/)&&!reached.some(x=>/other.example/.test(x)),reached);
+  // A yes is for the host, whichever page or agent asks next, until the person takes it back.
+  const shows_b=async(name,to)=>{await say(name,`d.draw({title="Swap", html="<p id=${name}></p><script>cosmic.live(\'https://swap.example/${to}\', (text, {error}) => ${name}.textContent = text ?? error)</script>"})`);};
+  const asked=()=>p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000}).then(()=>t.ask(),()=>null);
+  await shows_b('first','a');ok('a new host is asked for',/connect to swap.example/.test(await asked()??''),await t.ask());await p.click('#ask .yes');await rest();
+  await shows_b('second','b');await rest();ok('and no page asks for it again',await shows(await inner('#second'),'#second',/^public/)&&!await t.ask(),[await t.ask(),reached]);
+  await say('agent','print(d.shell({line="cosmic fetch https://swap.example/c"}).output)');await rest();ok('nor does an agent',reached.some(x=>/swap.example\/c/.test(x))&&!await t.ask(),[await t.ask(),reached]);
+  await p.evaluate(()=>{for(const w of tab.desk.windows())if(w.agent&&w.terminal)w.node.querySelector('.close').click();tab.open('terminal')});await t.type('cosmic hosts');await t.idle();ok('the person sees the list',/data\.example\nswap\.example/.test(await t.text()),await t.text());await t.type('cosmic hosts forget');await t.idle();ok('and takes it back',/for each host again/.test(await t.text()));if(phone)await p.evaluate(()=>tab.open('chat'));
+  await shows_b('third','d');ok('then each is asked for anew',/connect to swap.example/.test(await asked()??'')&&!reached.some(x=>/swap.example\/d/.test(x)),[await t.ask(),reached]);
+  await say('fourth','d.draw({title="Swap", html="<p id=s3>none</p>"})');await p.evaluate(()=>{for(const w of tab.desk.windows())if(w.name==='Swap')w.node.querySelector('.close').click()});await rest();await wait(500);ok('and its question goes with its window',!await t.ask()&&!reached.some(x=>/swap.example\/d/.test(x)),[await t.ask(),reached]);
+  await say('nag','d.draw({title="Nag", html="<p id=g></p><script>let n = 0; const go = () => { n++; if (n < 12) cosmic.live(`https://n${n}.example/`, (text, {error}) => { g.textContent = n + error; go(); }); }; go()</script>"})');
+  let noes=0;for(;noes<10;noes++){if(!await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:4000}).catch(()=>null))break;await p.click('#ask .no');}ok('eight noes are enough',noes===8,noes);await rest();
   await say('key','d.ask({text="Which one?", fields={{name="Value"}}})');await rest();await p.evaluate(()=>tab.open('chat'));await wait(700);await p.locator('.asks input').fill('ghp_'+'a1B2'.repeat(9));await p.locator('.asks button').first().click();await wait(400);
   ok('a key is not sent',await p.locator('.asks .bad').count()===1&&!/ghp_/.test(await mine()),await mine());
-  // The yes goes with the app; and one that comes after the page let go of the site reads nothing.
+  // A yes that comes after the page let go of the site reads nothing.
   await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].forEach(x=>x.click()));await p.evaluate(()=>tab.open('terminal'));if(phone)await p.evaluate(()=>tab.open('chat'));
-  await say('anew','assert(require("cosmic.fs").remove("apps/live.html"))');await rest();await wait(500);const had=reached.filter(x=>/data.example/.test(x)).length;
-  await say('made',`d.draw({title="Live", app=true, html="<p id=site2></p><script>const stop = cosmic.live(\'https://data.example/new\', text => site2.textContent = text, {every: 5}); setTimeout(stop, 300)</script>"})`);await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000}).catch(()=>{});
-  ok('another app of its name asks anew',/read https:\/\/data.example/.test(await t.ask()??''),await t.ask());await p.click('#ask .yes');await rest();await wait(6500);
-  ok('what it let go of is not read',reached.filter(x=>/data.example/.test(x)).length===had,reached);
+  await say('made',`d.draw({title="Late", html="<p id=site2></p><script>const stop = cosmic.live(\'https://late.example/new\', text => site2.textContent = text, {every: 5}); setTimeout(stop, 300)</script>"})`);
+  ok('it asks',/connect to late.example/.test(await asked()??''),await t.ask());await p.click('#ask .yes');await rest();await wait(6500);
+  ok('what it let go of is not read',!reached.some(x=>/late.example/.test(x)),reached);
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.message);process.exit(1);});

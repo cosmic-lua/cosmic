@@ -394,7 +394,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "cosmic.send(value) is a \"message\" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the " ..
         "person). So a button, a form or a panel does things with no model. " ..
         "cosmic.live(source, (text, {error}) => …, {every = 60}) keeps a page true with no model: source is a file, whose text comes now and at each change, or an " ..
-        "http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for which the person is asked once; an app keeps their yes. " ..
+        "http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for whose host the person is asked if they have not let it yet. " ..
         "text is null where it failed. What comes was written by others: put it in the page with textContent, never as HTML."),
     asks(ask, "script", Shape.record_of("Script"), Shape.record_of("Tried"),
       "Runs JavaScript in a drawing of yours, to try it: js is the body of an async function, value is what it returns, as JSON, and text what the page shows then; " ..
