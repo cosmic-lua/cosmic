@@ -115,11 +115,6 @@ function Relay.endpoint(text: string): string?
   return if read ~= nil then read:lower() else nil end
 end
 
---- The subprotocols that a client who has `token` offers.
-function Relay.protocols(token: string): {string}
-  return { Relay.PROTOCOL, TOKEN_MARK .. token }
-end
-
 --- `datagram` as it goes over the WebSocket.
 function Relay.framed(datagram: string): string
   return string.pack(">s2", datagram)
