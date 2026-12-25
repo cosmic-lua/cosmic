@@ -163,9 +163,28 @@ local function test_where_nobody_is_there()
     assert(judged:decide("a.test", 443) == nil and s.asked == 20)
     on(s)
     s.code = "one"
-    for n = 1, 30 do
+    for n = 1, 80 do
       local _ = judged:decide("n" .. tostring(n) .. ".test", 443)
     end
-    assert(s.asked == 36, tostring(s.asked))
+    assert(s.asked == 84, tostring(s.asked))
+  end)
+end
+
+--- An act of the session's own is refused with the reason, and one the judge is not sure of sends the model to the person,
+--- whose word is then judged with it.
+local function test_an_act_that_is_not_sure_sends_the_model_to_the_person()
+  Poll.run(function()
+    local s = stage("ask")
+    local judged = s:judged()
+    local why = assert(judged:refusal("push", "{}"))
+    assert(why:find("not sure whether the user wants you to push: W", 1, true) ~= nil and
+        why:find("ask them to confirm", 1, true) ~= nil, why)
+    assert(judged:refusal("push", "{}") == why and s.asked == 1)
+    on(s, "yes, push")
+    s.answer = "yes"
+    assert(judged:refusal("push", "{}") == nil and s.asked == 2)
+    -- What it is given is judged too.
+    s.answer = "no"
+    assert(assert(judged:refusal("push", "{1}")):find("refused to push: W", 1, true) ~= nil and s.asked == 3)
   end)
 end

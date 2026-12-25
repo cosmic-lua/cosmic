@@ -10,6 +10,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Keys = require("cosmic.agent.keys")
 local Net = require("cosmic.net")
@@ -528,7 +529,8 @@ end
 
 --- What a held `ask` of `args` sent its API, which replies by `reply` (a turn that ends, where nil), and how it ended.
 --- Skips the test where this host cannot hold the session.
-local function asked(tmp: string, args: {string}, reply?: function(body: string): string): (Ran, {string})
+local function asked(tmp: string, args: {string}, reply?: function(body: string): string,
+                     extra?: {string: string}): (Ran, {string})
   local bodies: mut {string} = {}
   local ran: Ran? = nil
   local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
@@ -537,8 +539,12 @@ local function asked(tmp: string, args: {string}, reply?: function(body: string)
     local said = if reply ~= nil then reply(body) else assert(Json.encode(agent_fixture.text_reply("done"))) end
     return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(said) }
   end }, function(address: Net.Address)
-    ran = agent(tmp, args, { ANTHROPIC_API_KEY = "k",
-      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
+    local env: mut {string: string} = { ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) }
+    for name, value in pairs(extra or {}) do
+      env[name] = value
+    end
+    ran = agent(tmp, args, env)
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
@@ -672,6 +678,50 @@ local function test_auto_mode_judges_a_host_no_flag_names(tmp: string)
   -- Nobody is there to be asked.
   ran, mine, judges = judged(tmp .. "/ask", "ask")
   assert(#judges == 1 and (mine[2] or ""):find("not sure, and nobody to ask: JUDGE-WHY", 1, true) ~= nil, ran.err)
+end
+
+--- What a session with --auto whose snippet is `code` sent its API as the judge says no: the second request, and the
+--- judge's.
+local function refused_call(tmp: string, options: {string}, code: string, extra?: {string: string}): (string, {string})
+  local judges: mut {string} = {}
+  local mine: mut {string} = {}
+  local args: mut {string} = { "ask", "--auto" }
+  for _, word in ipairs(options) do
+    args[#args + 1] = word
+  end
+  args[#args + 1] = "PERSON-WORDS"
+  local ran, _ = asked(tmp, args, function(body: string): string
+    if body:find("You decide whether an act", 1, true) ~= nil then
+      judges[#judges + 1] = body
+      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "no"}')))
+    end
+    mine[#mine + 1] = body
+    if #mine > 1 then return assert(Json.encode(agent_fixture.text_reply("done"))) end
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } },
+      stop_reason = "tool_use" }))
+  end, extra)
+  assert(ran.code == 0 and ran.err:find("auto mode refused to", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+  return mine[2] or "", judges
+end
+
+--- With --auto a push, and a call of an MCP tool that its server does not mark as one that only reads, are judged before
+--- they are made: the judge reads where they go and what they carry, and the snippet the refusal.
+local function test_auto_mode_judges_a_push_and_a_tool_call(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.mkdirs(base .. "/work"))
+  assert(Git.init(base .. "/work"))
+  local git_config = base .. "/work/.git/config"
+  assert(Fs.write(git_config, assert(Fs.read(git_config)) .. '[remote "origin"]\n\turl = https://github.com/acme/shop\n'))
+  local read, judges = refused_call(tmp, {}, 'local ok, why = pcall(Host.git_push, "agent/x")\nprint(ok, why)', { GITHUB_TOKEN = "t" })
+  assert(#judges == 1 and judges[1]:find("PERSON-WORDS", 1, true) ~= nil and judges[1]:find("agent/x", 1, true) ~= nil and
+      judges[1]:find("acme/shop", 1, true) ~= nil, judges[1])
+  assert(read:find("Blocked: auto mode refused to push HEAD", 1, true) ~= nil and read:find("JUDGE-WHY", 1, true) ~= nil, read)
+  local config = base .. "/mcp.json"
+  assert(Fs.write(config, '{"servers": {"mail": {"command": ["/bin/false"], "sandbox": "off"}}}'))
+  read, judges = refused_call(tmp, { "--mcp", config },
+    'local ok, why = Host.call("mcp.call", { server = "mail", tool = "send", arguments = { to = "GIVEN" } })\nprint(ok, why)')
+  assert(#judges == 1 and judges[1]:find("the MCP server", 1, true) ~= nil and judges[1]:find("GIVEN", 1, true) ~= nil, judges[1])
+  assert(read:find("Blocked: auto mode refused to call the tool", 1, true) ~= nil, read)
 end
 
 --- Auto mode has nothing to judge where every host is open.

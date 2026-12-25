@@ -773,6 +773,13 @@ local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
   return Tools.with_run_text(text), ""
 end
 
+--- Shows the person what the judge answered, and gives it back as shown.
+local function told(r: Run, note: Auto.Note): string
+  local said = TerminalText.escape(note.does .. ": " .. note.why, { strict_utf8 = true })
+  r.io.err("cosmic: agent: auto mode " .. (if note.allowed then "let it " else "refused to " end) .. said)
+  return said
+end
+
 --- What the judge of a session on `on` asks with.
 local function judge_on(on: Backend): Judge.Options
   return { provider = on.provider, model = assert(Judge.MODELS[on.provider.name]), sign = on.sign, base_url = on.base }
@@ -811,6 +818,47 @@ local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function
   return function(host: string, port: integer): Child.Approval? return asker:decide(host, port) end
 end
 
+--- What a snippet's call of the agent would change outside its sandbox, for the judge; nil for one that changes nothing
+--- there.
+local function act_of(s: Agent.Session, call: Agent.Call): Judge.Act?
+  local input = call.input
+  local function named(field: string): string
+    return Json.quote(Json.string_of(input[field]) or "")
+  end
+  if call.name == "git.push" or call.name == "github.pr" then
+    local forge = s.github
+    local asked = if forge ~= nil then forge.origin else nil end
+    local where = "the origin on GitHub"
+    if asked ~= nil then
+      local origin, _ = asked()
+      if origin ~= nil then where = where .. ", " .. AgentGithub.key(origin) end
+    end
+    if call.name == "git.push" then
+      return { does = "push HEAD to the branch " .. named("branch") .. " of " .. where }
+    end
+    return { does = "open a pull request on " .. where, given = Json.encode(input) }
+  end
+  if call.name ~= "mcp.call" then return nil end
+  local server, tool = Json.string_of(input["server"]) or "", Json.string_of(input["tool"]) or ""
+  local set = s.mcp
+  if set ~= nil and AgentMcp.only_reads(set, server, tool) then return nil end
+  local arguments = input["arguments"]
+  return { does = "call the tool " .. named("tool") .. " of the MCP server " .. named("server"),
+    given = Json.encode(if arguments == nil then Json.null else arguments end) }
+end
+
+--- Has the judge say of each call by which a snippet changes something elsewhere whether it may be made.
+local function judge_calls(r: Run, s: Agent.Session, on: Backend)
+  local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
+    return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+  end, function(note: Auto.Note) told(r, note) end)
+  s.before = function(call: Agent.Call): string?
+    local act = if call.caller == "code" then act_of(s, call) else nil end
+    if act == nil then return nil end
+    return judged:refusal(act.does, act.given)
+  end
+end
+
 --- How many of the judge's answers are shown after one tool call.
 local MOST_NOTES <const> = 10
 
@@ -831,8 +879,7 @@ local function notes_after(r: Run, s: Agent.Session)
         refused[#refused + 1] = more
         break
       end
-      local said = note.does .. ": " .. TerminalText.escape(note.why, { strict_utf8 = true })
-      r.io.err("cosmic: agent: auto mode " .. (if note.allowed then "let it " else "refused to " end) .. said)
+      local said = told(r, note)
       if not note.allowed then refused[#refused + 1] = "Auto mode refused to " .. said end
     end
     if #refused == 0 then return made end
@@ -1006,6 +1053,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
       r.notes = starter.notes
     end
     notes_after(r, s)
+    judge_calls(r, s, chosen)
   end
   local settled, settle_why = s:settle()
   if not settled then

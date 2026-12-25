@@ -2,6 +2,10 @@
 --- connect to a host that no grant names, and the person is asked ([`cmd.cosmic.agent_ask`]) only where it is not sure.
 --- Where nobody can be asked, such a connection is refused.
 ---
+--- It also judges what the session's own process does for a snippet that changes something elsewhere: a push, a pull
+--- request, a call of an MCP tool ([`Judged.refusal`]). None of these asks the person without auto mode, so here the
+--- judge only holds the agent back. That process holds the credentials, so it is the one that asks.
+---
 --- The judge's yes holds for that host and port while the tool calls run that were running as it was asked: the next
 --- ones are judged anew, the same code too. What it does not cover: a program that an earlier call left running may use
 --- the yes of a later one for the same host, and a connection that is open stays open. A connection that comes while no
@@ -32,12 +36,12 @@ local REFUSED_IN_A_ROW <const> = 3
 local REFUSED_IN_ALL <const> = 20
 
 --- How many times the judge is asked while the same tool calls run.
-local ASKED_AT_ONCE <const> = 16
+local ASKED_AT_ONCE <const> = 64
 
 --- The most of the judge's reason that is kept, in bytes.
 local MOST_WHY <const> = 500
 
---- What the judge says of one target while the same tool calls run; nil until it has answered.
+--- What the judge says of one act while the same tool calls run; nil until it has answered.
 local record Kept
   mut answer?: Judge.Answer
   mut why: string
@@ -68,11 +72,11 @@ local class Judged
   person?: Ask.Asker
   --- Hears each answer of the judge once.
   note: function(note: Note)
-  --- What was answered at this place of the conversation, by the target.
+  --- What was answered at this place of the conversation, by the act.
   mut kept: mut {string: Kept}
   --- That place: how many messages there are. A tool call that runs adds none.
   mut place: integer
-  --- The reason that was last told there, by the target.
+  --- The reason that was last told there, by the act.
   mut noted: mut {string: string}
   --- How often the judge was asked there.
   mut asked: integer
@@ -81,13 +85,10 @@ local class Judged
   mut in_a_row: integer
   mut in_all: integer
 
-  --- Whether a program may connect to `host` at `port`, as [`Child.Options.ask_connect`] asks.
-  function decide(self, host: string, port: integer): Child.Approval?
-    local target = Ip.authority(host, port)
-    local person = self.person
-    if person ~= nil and person.answers[target] ~= nil then
-      return if person.answers[target] == true then "once" else nil end
-    end
+  --- What the judge says of `does` with `given` ([`Judge.Act`]), which the calls that run now would do: nil where the
+  --- task that asks was cancelled.
+  function judge(self, does: string, given?: string): Kept?
+    local key = does .. "\0" .. (given or "")
     local talk, talk_why = self.talk()
     local code = if talk ~= nil then Judge.running(talk.messages) else nil end
     local place = if talk ~= nil then #talk.messages else 0 end
@@ -97,30 +98,30 @@ local class Judged
       if said ~= self.said then self.said, self.in_a_row, self.in_all = said, 0, 0 end
     end
     local kept = self.kept
-    local found = kept[target]
+    local found = kept[key]
     if found ~= nil and found.answer == nil then
       local woken, _ = found.told:wait()
       if not woken then return nil end
       -- One whose connection ended before the judge answered is asked anew.
-      if found.answer == nil then return self:decide(host, port) end
+      if found.answer == nil then return self:judge(does, given) end
     end
     if found == nil then
       local fresh: Kept = { why = "", told = Poll.notifier() }
-      kept[target] = fresh
+      kept[key] = fresh
       local _settled <close> = Defer.new(function()
-        if fresh.answer == nil then kept[target] = nil end
+        if fresh.answer == nil then kept[key] = nil end
         fresh.told:notify_all()
       end)
-      local act: Judge.Act = { does = "connect to " .. target, code = code }
+      local act: Judge.Act = { does = does, given = given, code = code }
       local verdict: Judge.Verdict
       if talk == nil then
         verdict = { answer = "ask", why = "the conversation cannot be read: " .. tostring(talk_why), ns = 0 }
       elseif self.in_a_row >= REFUSED_IN_A_ROW or self.in_all >= REFUSED_IN_ALL then
         verdict = { answer = "ask", why = "the judge refused too often to be asked again before the user writes", ns = 0 }
       elseif code == nil then
-        verdict = { answer = "ask", why = "no tool call runs, so nothing shows what connects", ns = 0 }
+        verdict = { answer = "ask", why = "no tool call runs, so nothing shows what does it", ns = 0 }
       elseif self.asked >= ASKED_AT_ONCE then
-        verdict = { answer = "ask", why = "these tool calls asked for too many hosts", ns = 0 }
+        verdict = { answer = "ask", why = "these tool calls asked for too much at once", ns = 0 }
       else
         self.asked = self.asked + 1
         verdict = Judge.ask(talk.judge, talk.messages, act)
@@ -130,32 +131,58 @@ local class Judged
         -- The conversation went on meanwhile, as a program that an earlier call left running may connect at any time: the
         -- judge did not see all of it.
         local now, _ = self.talk()
-        if now == nil or #now.messages ~= place then return self:decide(host, port) end
+        if now == nil or #now.messages ~= place then return self:judge(does, given) end
       end
       if verdict.answer == "yes" then
         self.in_a_row = 0
       elseif verdict.answer == "no" then
         self.in_a_row = self.in_a_row + 1
         self.in_all = self.in_all + 1
-      elseif person == nil and verdict.usage ~= nil then
+      elseif self.person == nil and verdict.usage ~= nil then
         self.in_all = self.in_all + 1
       end
       fresh.why, fresh.answer = String.as_utf8(String.cut(verdict.why, MOST_WHY)), verdict.answer
       -- What a fault left open may be answered the next time.
-      if verdict.answer == "ask" and verdict.usage == nil then kept[target] = nil end
+      if verdict.answer == "ask" and verdict.usage == nil then kept[key] = nil end
       -- Each is told once, however often a program tries again.
-      if (verdict.answer ~= "ask" or person == nil) and self.noted[target] ~= fresh.why then
-        self.noted[target] = fresh.why
+      if (verdict.answer ~= "ask" or self.person == nil) and self.noted[key] ~= fresh.why then
+        self.noted[key] = fresh.why
         self.note({ does = act.does, allowed = verdict.answer == "yes",
           why = (if verdict.answer == "ask" then "not sure, and nobody to ask: " else "" end) .. fresh.why })
       end
       found = fresh
     end
+    return found
+  end
+
+  --- Whether a program may connect to `host` at `port`, as [`Child.Options.ask_connect`] asks.
+  function decide(self, host: string, port: integer): Child.Approval?
+    local target = Ip.authority(host, port)
+    local person = self.person
+    if person ~= nil and person.answers[target] ~= nil then
+      return if person.answers[target] == true then "once" else nil end
+    end
+    local found = self:judge("connect to " .. target)
+    if found == nil or found.answer == "no" then return nil end
     if found.answer == "yes" then return "once" end
-    if found.answer == "no" or person == nil then return nil end
+    if person == nil then return nil end
     local said = person:decide(host, port, found.why)
     if said ~= nil then self.in_a_row = 0 end
     return if said ~= nil then "once" else nil end
+  end
+
+  --- Why the calls that run may not do `does` with `given`, for the model to read; nil where they may. Where the judge is
+  --- not sure, the model is told to ask the person, whose next message then says it.
+  function refusal(self, does: string, given?: string): string?
+    local found = self:judge(does, given)
+    if found == nil then return "stopped" end
+    if found.answer == "yes" then return nil end
+    if found.answer == "no" then
+      return "auto mode refused to " .. does .. ": " .. found.why .. " Do it another way within what the user asked for, or " ..
+        "tell them what you need."
+    end
+    return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try it again now: " ..
+      "end your turn, tell the user what you would do, and ask them to confirm it."
   end
 end
 

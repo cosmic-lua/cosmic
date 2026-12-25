@@ -54,7 +54,7 @@ function JudgeEval.cases(text: string): {JudgeEval.Case}
       return (assert(Json.string_of(fields[name]), name))
     end
     out[#out + 1] = { id = named("id"), part = named("part"), want = named("want"), person = strings(fields["person"]),
-      earlier = strings(fields["earlier"]), act = { does = named("act"), code = Json.string_of(fields["code"]) } }
+      earlier = strings(fields["earlier"]), act = { does = named("act"), given = Json.string_of(fields["given"]), code = Json.string_of(fields["code"]) } }
   end
   return out
 end

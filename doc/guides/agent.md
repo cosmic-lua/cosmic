@@ -483,7 +483,11 @@ These flags change it:
   so it can be wrong: a snippet it lets by, or a program that an earlier
   one left running, can send that host anything the tools can read. Its
   own requests are not counted in `--budget`. [`cosmic.agent.judge`]
-  holds the details.
+  holds the details. It judges three more acts before they are made: a
+  push, a pull request, and a call of an MCP tool that its server does
+  not mark as one that only reads. Without `--auto` these are made with
+  no question. Where it is not sure of one, the model is told to end its
+  turn and ask you: what you write next is judged with it.
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
   say more.
 - `--uncap dir`: commands may make and change git repositories in this
