@@ -98,8 +98,8 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
     const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event !== 'change') pressed.push(count); };
     const show = () => {
       drawing = null;
-      // What the person did in the version before is done first.
-      if (one !== live && live?.owed > 0 && performance.now() - began < ANSWER_MS) { drawing = setTimeout(shows, FRAME_MS); return; }
+      // What the person did in the version before is done first, and this one is told of the files that it wrote.
+      if (one !== live && live && (live.owed > 0 || one.owed > 0 || one.late) && performance.now() - began < ANSWER_MS) { drawing = setTimeout(shows, FRAME_MS); return; }
       last = performance.now();
       const now = JSON.parse(newest), fresh = one !== live; newest = null;
       // One that shows what no window can has no turn.
@@ -188,7 +188,12 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
     if (path !== w.file) for (const one of [live, next]) if (one && one.program !== from) { one.files.add(path); one.late ??= setTimeout(() => { one.late = null; if (!one.over) one.send({files: [...one.files]}); one.files.clear(); }, 50); }
   };
   /** Resolves once it shows something, or has ended. */
-  w.check = async () => { const late = await Promise.race([first, new Promise(done => setTimeout(done, FIRST_MS, true))]); return late ? [...w.problems, 'it has not shown anything yet'] : w.problems; };
+  w.check = async () => {
+    const over = new Promise(done => setTimeout(done, FIRST_MS, true));
+    // Another start may take the place of the one that was waited for.
+    for (let seen; seen !== first;) { seen = first; if (await Promise.race([seen, over])) return [...w.problems, 'it has not shown anything yet']; }
+    return w.problems;
+  };
   Object.assign(w, {rest, draws: start, gone: rest});
   start();
 }
