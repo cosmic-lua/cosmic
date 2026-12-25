@@ -24,7 +24,7 @@ local STATUS <const>: TsNode.Status = { version = "cosmic.tailnet", backend_stat
   addresses = { "100.64.0.9" }, health = { "no home DERP region yet" }, tailnet = "example.com", magic_dns_suffix = "tail1.ts.net",
   magic_dns = true, cert_domains = {}, peers = { a_peer("n2", "nas", "100.64.0.2"), a_peer("n3", "pi", "100.64.0.3") }, users = { [7] = WILL } }
 
-local NODE <const>: LocalApi.Node = {
+local NODE <const>: LocalApi.TabNode = {
   status = function(): (TsNode.Status) | (nil, Failure) return STATUS end,
   whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
     if address ~= "100.64.0.2" then return false end
@@ -39,7 +39,7 @@ local NODE <const>: LocalApi.Node = {
 }
 
 --- What `asks` finds with a client of `node`.
-local function across(tmp: string, node: LocalApi.Node?, asks: function(client: Tailscale.Client))
+local function across(tmp: string, node: LocalApi.TabNode?, asks: function(client: Tailscale.Client))
   Poll.run(function()
     local listener = assert(Net.listen(Net.unix(tmp .. "/tailscaled.sock")))
     Poll.spawn(function()

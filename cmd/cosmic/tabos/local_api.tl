@@ -11,14 +11,14 @@ local type TsNode = require("cosmic.tailscale.node")
 local Url = require("cosmic.url")
 
 --- What is asked of a node: a [`Tailnet.Node`]'s own, or a test's.
-local record Node
+local record TabNode
   status: function(): (TsNode.Status) | (nil, Failure)
   whois: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
   ping: function(target: string, kind: Tailnet.PingKind): (Tailnet.Ping) | (nil, Failure)
 end
 
 local record LocalApi
-  type Node = Node
+  type TabNode = TabNode
 end
 
 --- What a ping may take.
@@ -78,7 +78,7 @@ local function json(value: Json.Value): string
 end
 
 --- The tab's own `node`, as [`LocalApi.answer`] asks it.
-function LocalApi.of(node: Tailnet.Node): Node
+function LocalApi.of(node: Tailnet.Node): TabNode
   return {
     status = function(): (TsNode.Status) | (nil, Failure) return node:status() end,
     whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
@@ -92,7 +92,7 @@ end
 
 --- The response to `request`, both as HTTP/1.1 writes them. With no `node`, `why` says why the tab has none.
 --- An `agent`'s program reads what the node knows, and reaches no machine.
-function LocalApi.answer(request: string, node: Node?, why: string, agent: boolean): string
+function LocalApi.answer(request: string, node: TabNode?, why: string, agent: boolean): string
   local read = Message.request_reader():feed(request)
   local asked = read.request
   if asked == nil then
