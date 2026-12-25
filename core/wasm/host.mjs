@@ -14,6 +14,8 @@
 // A program is held to a policy where its parent, or the page by `policies`, gives
 // one ([`Policy`]): it is refused what no grant of it gives.
 
+/** How long a program that the page runs elsewhere may go on once nobody reads what it prints. */
+const UNREAD_MS = 1000;
 const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
@@ -911,7 +913,7 @@ export class Host {
    *  `over(code, read)` its end, with how much it read. This feeds it what stands behind its descriptor 0, and gives back what it did not read. */
   async leave(far) {
     const {descriptors} = this, input = descriptors.get(0), fed = [], said = [], into = new Uint8Array(65536);
-    let end = null, whole = false;
+    let end = null, whole = false, unread;
     const wake = () => this.changed();
     const program = far({said: (fd, bytes) => { said.push([fd, bytes]); wake(); }, over: (code, read) => { end = {code, read}; wake(); }});
     const feed = () => {
@@ -921,11 +923,12 @@ export class Host {
         if (got > 0) { fed.push(into.slice(0, got)); program.input(fed.at(-1)); } else { whole = true; program.end(); }
       }
     };
-    /** Whether what the program printed was taken. One whose reader has gone ends, by SIGPIPE. */
+    /** Whether what the program printed was taken. One whose reader has gone has a moment to end by
+     *  itself, and so to say how much it read, and is then ended by SIGPIPE. */
     const print = ([fd, bytes]) => {
       const open = descriptors.get(fd);
       if (open.kind === 'device') { if (open.number) this.out(open.number, bytes); return true; }
-      if (open.kind === 'stream') { try { open.write(bytes); } catch (error) { if (error.errno === E.AGAIN) return false; if (error.errno !== E.PIPE) throw error; this.stop(13); } return true; }
+      if (open.kind === 'stream') { try { open.write(bytes); } catch (error) { if (error.errno === E.AGAIN) return false; if (error.errno !== E.PIPE) throw error; unread ??= setTimeout(() => this.stop(13), UNREAD_MS); } return true; }
       if (open.flags & 1) open.at = open.node.bytes.size;
       open.at += open.node.bytes.write(bytes, open.at); open.node.time = Date.now();
       return true;
@@ -946,7 +949,7 @@ export class Host {
       program.kill();
       this.over({code: -1, signal: 6});
       throw error;
-    }
+    } finally { clearTimeout(unread); }
     this.over(this.stopped ? {code: -1, signal: this.stopped.signal} : {code: end.code, signal: -1});
   }
   over({code, signal}) {

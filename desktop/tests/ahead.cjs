@@ -12,7 +12,7 @@ const assert = require('node:assert/strict'), L = require('./lib.cjs');
     assert.match(got, wanted, lines.join(' | '));
     console.log('ok   ' + lines.join(' | '));
   };
-  await does(['open files', 'echo A1'], 'A1\n~', /\n(~ \$ )?A1\n/);
+  await does(['open files', 'echo A1'], 'A1\n\n~', /\n(~ \$ )?A1\n/);
   // Where a line is drawn that is typed just as the prompt comes back, before or after it, is as it falls at any terminal.
   await does(['cosmic --version', 'echo B1', 'echo B2'], '\nB2\n', /\n(~ \$ )?B1\n[^]*\n(~ \$ )?B2\n/);
   await does(['sleep 1', 'echo C1'], '\nC1\n', /\$ echo C1\nC1\n/);
@@ -26,7 +26,9 @@ const assert = require('node:assert/strict'), L = require('./lib.cjs');
   await does(['./s.sh a'], '[a]', /\[a\]\n/); await t.run('chmod +x s.sh'); await does(['./s.sh b'], '[b]', /\[b\]\n/);
   // One that nobody reads any more ends, and one whose output cannot be kept.
   await does(["cosmic sh -c 'while :; do echo y; done' | head -1; echo F1"], '\nF1\n', /y\nF1\n/);
-  await does(['cosmic --version >> /cosmic.db', 'echo G1'], '\nG1\n', /G1\n/);
+  await does(['cosmic --version >> /cosmic.db; echo G1'], '\nG1\n', /\nG1\n/);
+  await does(['cosmic help | head -1', 'echo H1'], 'H1\n\n~', /\n(~ \$ )?H1\n/);
+  await does(['/bin/mesg'], 'is ', /\nis [yn]\n/);
   await does(['echo piped | cosmic --version', 'echo E1'], '\nE1\n', /\$ echo E1\nE1\n/);
   await does(["printf 'a\\nb\\n' | while read x; do cosmic --version; echo \"<$x>\"; done"], '<b>', /<a>\n[^]*<b>\n/);
   // But a key that is typed before its question is run by no one, wherever it goes.

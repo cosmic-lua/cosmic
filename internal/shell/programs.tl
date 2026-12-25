@@ -96,8 +96,10 @@ local function found(name: string, launch: Shells.Launch): string?
   end
   local file, _ = Fs.open_read(path)
   if file == nil then return nil end
-  local head = file:read(4)
+  local head = file:read(6)
   local _, _ = file:close()
+  -- What the page does itself (program.js of the desktop).
+  if in_wasm and head == "#!page" then return path end
   -- A file with no mark of a program is one of the shell's own commands. So is a script in a web page, which has no other
   -- program to read it.
   if head == nil or head == false or ((in_wasm or head:sub(1, 2) ~= "#!") and head:find("[^\t\n\r -~]") == nil) then
