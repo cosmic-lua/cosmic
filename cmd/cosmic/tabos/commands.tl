@@ -81,13 +81,13 @@ local KEY <const> = "cosmic key anthropic|openai|openrouter|github [--clear | --
 
 local STATUS <const> = [[cosmic status
 
-Says which version of the desktop runs and whether there is a newer one, whether a passkey locks this tab, and how its tailnet,
-its WireGuard tunnel and its store stand.
+Says which version of the desktop runs and whether there is a newer one, whether a passkey locks
+this tab, and how its tailnet, its WireGuard tunnel and its store stand.
 ]]
 local UPDATE <const> = [[cosmic update
 
-Loads the newest version of the desktop, where this is not it. Your windows and files come back, and a locked tab asks for its
-passkey. What runs in a terminal ends, and what you typed into a site is lost.
+Loads the newest version of the desktop, where this is not it. Your windows and files come back, and
+a locked tab asks for its passkey. What runs in a terminal ends, and what you typed into a site is lost.
 ]]
 
 --- The string `name` of `one`, "" for none.
