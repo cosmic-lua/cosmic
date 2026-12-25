@@ -13,6 +13,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   has too. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
   the question is kept, as the secret `chat.asks`, until they say something.
+- [`prompt.js`] has a terminal's prompt take plain words for the agent beside commands, once there is a key. The shell says whose
+  a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
+  prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
+  goes the end of what the terminal showed since the last one, with what looks like a key left out.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop: all that is on it, with no question. It must ask before it
   opens a site, reaches a host, changes the settings of a git repository that no agent made, or closes what would be lost. A
   file of the person's that it changes stays as it was in `.old/`, and the chat has an Undo. The secret `touched` says which
@@ -99,6 +103,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
+[`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`tests/apps.cjs`]: tests/apps.cjs
@@ -106,3 +111,4 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js
+[`whose.tl`]: ../internal/shell/whose.tl

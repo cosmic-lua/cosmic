@@ -28,8 +28,6 @@ local record Now
   --- The browser offers to install the page.
   offered: boolean
   has: {string: boolean}
-  --- The store goes when the browser's tab does.
-  fresh: boolean
   --- sky.tl is not as it came.
   changed: boolean
   --- What the star of stars.csv that belongs nowhere is called: "?" where it has no name, and "" where there is none.
@@ -207,7 +205,7 @@ local STEPS <const>: {Step} = {
   { name = "serve", door = true, words = "They can see your files, too, if you let them.", line = "cosmic tailscale serve on", by = { "^cosmic tailscale serve on" },
     when = function(now: Now): boolean return now.up end },
   { name = "install", door = true, words = "This place can have a window of its own, and stay when the network goes.", line = "install", by = { "^install$" },
-    when = function(now: Now): boolean return now.offered and not now.fresh end },
+    when = function(now: Now): boolean return now.offered end },
 }
 
 --- The status of a program that the checker refused.
@@ -318,9 +316,6 @@ local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small m
 -- The addresses that read as a sentence, such as use.cosmic.as/your-database: the same desktop and the same files, with
 -- other first words. cards.mjs reads them here, for the previews.
 local SCENES <const>: {string: Scene} = {
-  -- The plain address, with a store that begins anew in each tab of the browser (app.js).
-  ["your-fresh-start"] = { title = PLAIN.title, first = PLAIN.first,
-    motd = "A small machine, somewhere in the dark. In another tab, it has never met you.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" },
   ["your-terminal"] = { title = "cosmic as your terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" },
   ["your-database"] = { title = "cosmic as your database", first = "sql",
     motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n' },
@@ -328,6 +323,8 @@ local SCENES <const>: {string: Scene} = {
     motd = "There are other machines out here. Some may be yours.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
   ["your-wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
     motd = "A private network, and no program to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
+  ["your-prompt"] = { title = "cosmic as your prompt", first = "agent",
+    motd = "One prompt, for commands and for plain words.\n\nType a command, \27]8;;type:\als\27]8;;\a say. For words, it needs a key first: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
   ["your-agent"] = { title = "cosmic as your agent", first = "agent",
     motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
 }
@@ -428,7 +425,7 @@ local class Story
       end
     end
     if figure == other then joined = figure end
-    return { replied = self.seen["reply"] == true or self.seen["answered"] == true or (self.seen["word"] == true and has["reply.txt"] == true), wren = wren, joined = joined, reads = self.seen["letter"] == true or self:text("signal.tl"):find("%f[%w]H%f[%W][\"'%]]*%s*=%s*[\"']%.%.%.%.[\"']") ~= nil, model = ask["model"] == true, up = ask["up"] == true, locked = ask["locked"] == true, offered = ask["offered"] == true, fresh = ask["fresh"] == true, has = has,
+    return { replied = self.seen["reply"] == true or self.seen["answered"] == true or (self.seen["word"] == true and has["reply.txt"] == true), wren = wren, joined = joined, reads = self.seen["letter"] == true or self:text("signal.tl"):find("%f[%w]H%f[%W][\"'%]]*%s*=%s*[\"']%.%.%.%.[\"']") ~= nil, model = ask["model"] == true, up = ask["up"] == true, locked = ask["locked"] == true, offered = ask["offered"] == true, has = has,
       changed = has["sky.tl"] == true and sky ~= self.came, ring = sky:match("local RING <const>: boolean = (%l+)") or "", star = star, told = self.seen["told-notes"] == true,
       answer = self.seen["word"] == true and star ~= "" and star ~= "?" and (self.seen["answered"] == true or not (has["reply.txt"] == true)) }
   end
@@ -471,9 +468,7 @@ local class Story
     self.offered, self.hinted = at, false
     self.seen["said-" .. step.name] = true
     local words, line = step.words, step.line
-    if step.name == "lock" and now.fresh then
-      words = "A passkey can lock all of this, so that only you open it. This place goes when you close its tab, and the lock goes with it."
-    elseif step.name == "sql" and not (now.has["lost.tl"] == true) then
+    if step.name == "sql" and not (now.has["lost.tl"] == true) then
       words, line = "You can ask the list of stars yourself.", QUERY
     elseif step.name == "name" and now.star ~= "?" then
       words, line = "It has a name now. Draw again.", "cosmic sky.tl"
@@ -535,9 +530,6 @@ local class Story
           local words = step.after
           if step.name == "check" and status ~= 0 then
             words = "It never began: cosmic reads a whole program before any of it runs, and says how to mend it."
-          end
-          if step.name == "name" and now.fresh and words ~= nil then
-            words = words:gsub("your files stay in this browser", "your files stay in this tab, and go with it")
           end
           if words ~= nil then
             said[#said + 1] = linked(called((words:gsub("{last}", if self:dark() == 0 then ("That was the last star of %d."):format(STARS) else "That is where the story ends, and some stars are dark still: `hint` knows of them." end):gsub("{joined}", { ["{joined}"] = plain(now.joined) })), now.star))
