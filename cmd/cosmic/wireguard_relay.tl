@@ -11,6 +11,7 @@ local Net = require("cosmic.net")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Relay = require("cosmic.wireguard.relay")
 local Server = require("cosmic.http.server")
+local Url = require("cosmic.url")
 local bare = require("internal.build.bare")
 
 local record WireguardRelay
@@ -123,8 +124,13 @@ local function domain_of(parsed: Flags.Parsed, at: ProxyLine.At): string?, strin
   if not is_domain(given) then
     return nil, "--domain takes this machine's public name, such as relay.example.com"
   end
-  if directory ~= nil and directory:find("^https://[^/?#]") == nil then
-    return nil, "--directory takes an https URL"
+  if directory ~= nil then
+    local url, _ = Url.parse(directory)
+    if url == nil or url.scheme ~= "https" then return nil, "--directory takes an https URL" end
+    -- A kept certificate is served whoever signed it.
+    if state == nil then
+      return nil, "--directory needs --state, a directory of its own, so that a trial's certificate is not served later"
+    end
   end
   if not agreed then
     return nil, "--domain asks a certificate authority for a certificate: accept its terms of service with --agree-tos" ..
@@ -139,21 +145,19 @@ end
 
 --- What serves `domain` its certificate, as `parsed` says, or nil and why there is no directory to keep it in.
 local function public_of(parsed: Flags.Parsed, domain: string, at: ProxyLine.At): WireguardRelay.Public?, string
-  local directory = parsed.values["--directory"]
   local dir = parsed.values["--state"]
   if dir == nil then
     local base, why = Fs.data_dir("cosmic")
     if base == nil then
       return nil, "no default state directory (" .. tostring(why) .. "); give --state"
     end
-    -- A kept certificate is served whoever signed it, so that of a trial's authority is kept apart.
-    local authority = if directory ~= nil then "@" .. directory:match("^https://([^/?#]+)")! else "" end
-    dir = base .. "/wireguard-relay/" .. domain .. authority
+    dir = base .. "/wireguard-relay/" .. domain
   end
   return {
     domain = domain, check = Net.tcp(at.address.host!, CHECK),
     -- Let's Encrypt offers no post-quantum key exchange. What it is sent is public: the name, and signatures.
-    auto = Acme.auto({ names = { domain }, dir = dir, terms_agreed = true, directory = directory, classical = true }),
+    auto = Acme.auto({ names = { domain }, dir = dir, terms_agreed = true, directory = parsed.values["--directory"],
+      classical = true }),
   }, ""
 end
 

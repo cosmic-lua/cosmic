@@ -9,7 +9,8 @@
 ---
 --- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
 --- file it could not read or refuses, a tunnel or a port that did not
---- come up, or a certificate that the relay could not get or keep. Complaints go to standard error as `cosmic: wireguard: ...`.
+--- come up, or a certificate that the relay could not get or keep.
+--- Complaints go to standard error as `cosmic: wireguard: ...`.
 --- Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`. `cosmic wireguard relay`
 --- is [`cmd.cosmic.wireguard_relay`]'s, with the same exit codes.
 
