@@ -473,6 +473,17 @@ These flags change it:
   goes with it, so a proxy that signs with its own root is trusted.
 - `--connect host:port`: one more target. An address written out may
   be loopback or private (`--connect 127.0.0.1:8123`).
+- `--auto`: auto mode. A small model, the judge, says whether the tools
+  may connect to a host that no flag names. It reads what you wrote and
+  the code that asks, and nothing that a tool said. What you pipe into
+  `ask` counts as your words. Its yes holds for that host while the
+  calls of that reply run, and its no gives the model a reason. After 3
+  refusals in a row, or 20 in all, it is not asked again until you write. Where it is not
+  sure, `chat` asks you, and the other commands refuse. It is a model,
+  so it can be wrong: a snippet it lets by, or a program that an earlier
+  one left running, can send that host anything the tools can read. Its
+  own requests are not counted in `--budget`. [`cosmic.agent.judge`]
+  holds the details.
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
   say more.
 - `--uncap dir`: commands may make and change git repositories in this
@@ -777,6 +788,7 @@ the host's root, so do this only on a machine you can lose.
 
 [`.github/scripts/leg-container.sh`]: ../../.github/scripts/leg-container.sh
 [`.github/scripts/seccomp-profile.sh`]: ../../.github/scripts/seccomp-profile.sh
+[`cosmic.agent.judge`]: ../../cosmic/agent/judge.tl
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl

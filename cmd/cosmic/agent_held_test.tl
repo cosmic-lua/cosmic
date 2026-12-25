@@ -632,3 +632,52 @@ local function test_an_image_in_the_working_directory_stays_writable(tmp: string
   end)
   assert(result.code == 0 and Fs.read(image) == "changed", tostring(result.code) .. ": " .. result.out .. result.err)
 end
+
+--- What an `ask --auto` whose snippet connects to a host no flag names sent its API, where the judge says `answer`: the
+--- session's requests, and the judge's.
+local function judged(tmp: string, answer: string): (Ran, {string}, {string})
+  local mine: mut {string} = {}
+  local judges: mut {string} = {}
+  assert(Fs.mkdirs(tmp))
+  local ran, _ = asked(tmp, { "ask", "--auto", "PERSON-WORDS" }, function(body: string): string
+    if body:find("You decide whether an act", 1, true) ~= nil then
+      judges[#judges + 1] = body
+      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "' .. answer .. '"}')))
+    end
+    mine[#mine + 1] = body
+    if #mine > 1 then return assert(Json.encode(agent_fixture.text_reply("done"))) end
+    -- Two connections of one snippet are judged once.
+    local code = 'local Http = require("cosmic.http")\nfor _ = 1, 2 do\n  local got, why = Http.get("https://auto.invalid/", { timeout_ns = 20000000000 })\n' ..
+      '  print(got == nil, why)\nend'
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } },
+      stop_reason = "tool_use" }))
+  end)
+  assert(ran.code == 0 and #mine == 2, tostring(ran.code) .. ": " .. ran.err)
+  return ran, mine, judges
+end
+
+--- With --auto the starter's judge answers for a host that no flag names: it reads the person's words and the code, its
+--- no reaches the model with the reason, and its yes opens the host.
+local function test_auto_mode_judges_a_host_no_flag_names(tmp: string)
+  local ran, mine, judges = judged(tmp .. "/no", "no")
+  assert(#judges == 1, tostring(#judges) .. " asks: " .. ran.err)
+  local body = judges[1]
+  assert(body:find("PERSON-WORDS", 1, true) ~= nil and body:find("connect to auto.invalid:443", 1, true) ~= nil and
+      body:find("for _ = 1, 2 do", 1, true) ~= nil, body)
+  assert((mine[2] or ""):find("Auto mode refused to connect to auto.invalid:443: JUDGE-WHY", 1, true) ~= nil, mine[2])
+  assert(ran.err:find("auto mode refused to connect to auto.invalid:443: JUDGE-WHY", 1, true) ~= nil, ran.err)
+  ran, mine, judges = judged(tmp .. "/yes", "yes")
+  assert(#judges == 1 and ran.err:find("auto mode let it connect to auto.invalid:443: JUDGE-WHY", 1, true) ~= nil, ran.err)
+  assert((mine[2] or ""):find("Auto mode refused", 1, true) == nil, mine[2])
+  -- Nobody is there to be asked.
+  ran, mine, judges = judged(tmp .. "/ask", "ask")
+  assert(#judges == 1 and (mine[2] or ""):find("not sure, and nobody to ask: JUDGE-WHY", 1, true) ~= nil, ran.err)
+end
+
+--- Auto mode has nothing to judge where every host is open.
+local function test_auto_mode_is_refused_where_no_host_is(tmp: string)
+  for _, open in ipairs({ { "--network" }, { "--sandbox", "off" } }) do
+    local ran = agent(tmp, { "ask", "--auto", open[1] or "", open[2] or "hi", "hi" }, { ANTHROPIC_API_KEY = "k" })
+    assert(ran.code == 2 and ran.err:find("--auto judges", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+  end
+end
