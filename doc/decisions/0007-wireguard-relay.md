@@ -62,5 +62,8 @@ served over https opens only a `wss://` URL there.
   the loopback, a firewall or the server in front has to stop such a flood.
 - An endpoint given as a name goes where its name points as the client
   connects, so the owner trusts that name's DNS.
+- The relay writes the token to no log, but a server in front may: it comes in
+  a header that such a server does not know for a secret. The help shows how to
+  keep it out of Caddy's log.
 - A browser tells a page nothing about a refusal, so the relay's own log
   says why.
