@@ -16,7 +16,7 @@ const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', '
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => !!this.program?.mixed), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => this.program?.mixed), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
@@ -48,8 +48,8 @@ export class Shell {
   line(text) {
     const {program} = this;
     if (!program || this.agent || program.stays) return;
-    program.mixed = this.kernel.names(text);
-    program.stays = program.mixed && (/[;&|(){}\\]/.test(text) || /(^|\s)(\.|source|eval|exec|alias|trap|if|then|else|do|for|while|until|case)(\s|$)/.test(text));
+    program.mixed = this.kernel.names(text) && 'now';
+    program.stays = !!program.mixed && (/[;&|(){}\\]/.test(text) || /(^|\s)(\.|source|eval|exec|alias|trap|if|then|else|do|for|while|until|case)(\s|$)/.test(text));
   }
   /** Ctrl-C. A shell that does not answer it is ended by the next. */
   interrupt() {
@@ -70,9 +70,8 @@ export class Shell {
     if (kind === 'interrupt') { this.break = bytes => to({bytes}); to({opened: true}); on(() => {}, () => {}); return true; }
     // All that was printed before this has been drawn once it is answered.
     if (kind === 'drawn') { on(() => { setTimeout(() => to({bytes: encoder.encode('\n')})); }, () => {}); to({opened: true}); return true; }
-    // Where a prompt begins, with the status of the last line, that a line is waited for, and the line that is to run, which may
-    // have been typed long before. The shell alone opens this: the
-    // marks of a prompt in what is printed may be any program's.
+    // Where a prompt begins, with the status of the last line, that a line is waited for, and what is to run, which may have been
+    // typed long before. The shell alone opens this: the marks of a prompt in what is printed may be any program's.
     if (kind === 'prompt') {
       const lines = new TextDecoder();
       let text = '';

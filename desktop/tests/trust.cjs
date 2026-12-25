@@ -20,6 +20,14 @@ await p.evaluate(()=>{const d=new DataTransfer();d.setData('text/plain','echo hi
 await runs('git init q');await runs('cd q');await runs('git config user.name me');await runs('git config user.email me@example.com');await runs('echo one > one.txt');await runs('git add .');await runs('git commit -m one');await runs('git switch -c work');
 await put('q/tool.sh',NET+'true 2\n');await runs('git add .');await runs('git commit -m two');await runs('git switch main');assert.equal(await p.evaluate(()=>tab.kernel.bytes('q/tool.sh')),null);await runs('git switch work');await asks('sh tool.sh');
 await runs('git switch main');await runs('cd ..');await runs('mv q moved');await runs('cd moved');await runs('git switch work');await asks('sh tool.sh');await runs('cd ..');await runs('rm -r moved');
+// A command over several lines is looked at whole, and a script that removes itself is still an agent's.
+await put('a.sh',NET);await t.type('sh a.sh "one');await p.waitForTimeout(300);await asks('two"');await t.type('sh a.sh <<EOF');await p.waitForTimeout(300);await t.type('x');await p.waitForTimeout(300);await asks('EOF');
+await put('a.sh','rm a.sh\nsleep 1\n'+NET);await asks('sh a.sh');assert.equal(await p.evaluate(()=>tab.kernel.bytes('a.sh')),null);
+// A repository put over another in one line, and one of the person's own that an agent never touched.
+const repo=async name=>{for(const line of ['git init '+name,'cd '+name,'git config user.name me','git config user.email me@example.com','echo one > one.txt','git add .','git commit -m one','git switch -c work'])await runs(line);};
+await repo('r');await runs('cd ..');await repo('q');await put('q/tool.sh',NET+'true 3\n');for(const line of ['git add .','git commit -m two','git switch main','cd ..','rm -rf r && mv q r','cd r','git switch work'])await runs(line);await asks('sh tool.sh');await runs('cd ..');
+await runs('rm r/tool.sh');await repo('fresh');await runs("echo 'cosmic fetch https://mine.example/' > my.sh");for(const line of ['git add .','git commit -m two','git switch main','git switch work'])await runs(line);
+assert.deepEqual(await p.evaluate(()=>[...tab.kernel.marks.keys()].filter(path=>path.startsWith('fresh/'))),[]);await runs('cd ..');await runs('rm -rf r fresh');
 // A copy of the person's own text keeps its version from before, whoever wrote the same.
 await runs('echo same > notes.md');await put('theirs.md','same\n');await runs('cp notes.md keep.md');await put('keep.md','other\n');assert.equal(await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('.old/keep.md')??new Uint8Array())),'same\n');
 // The way of an agent's connection is asked for as an agent's.

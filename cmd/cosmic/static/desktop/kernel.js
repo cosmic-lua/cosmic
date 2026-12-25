@@ -49,7 +49,7 @@ const sum = bytes => { let sum = 0; for (const byte of bytes) sum = (Math.imul(s
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
-  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve(), marks: new Map(), known: false, repositories: new Set()}); }
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve(), marks: new Map(), known: false}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -72,7 +72,6 @@ export class Kernel {
       if (bytes) now.set(path, {at, bytes});
     }
     this.files = now;
-    this.repositories = new Set([...now.keys()].map(base_of).filter(base => base !== null));
     return [...now].map(([path, {bytes}]) => [path, bytes]);
   }
   /** Does `work` once all that was written before is kept, and before what comes after. */
@@ -96,7 +95,7 @@ export class Kernel {
     if (from?.inside) await this.keep(path, from);
     await this.cosmic('remove', {path});
     this.mark(path, null); this.told(path, null, from);
-    if (/(^|\/)\.git\/HEAD$/.test(path)) { this.mark(path.slice(0, -5), null); this.repositories.delete(base_of(path)); }
+    if (/(^|\/)\.git\/HEAD$/.test(path)) this.mark(path.slice(0, -5), null);
   }
   told(path, bytes, from) {
     for (const program of this.live) if (program !== from) program.tell([[path, bytes]]);
@@ -171,19 +170,22 @@ export class Kernel {
   }
   async marked() {
     try { for (const [path, who] of Object.entries(JSON.parse((await this.cosmic('secret', {name: 'touched'})).value || '{}'))) if (!this.marks.has(path)) this.marks.set(path, who); } catch {}
+    // Older marks do not say which repositories hold an agent's work.
+    for (const [path, who] of [...this.marks]) if (who === 'agent' && base_of(path) !== null) this.marks.set(base_of(path) + '.git', 'holds');
     this.known = true;
   }
   /** The files of `put`, of a program of the person's, that are in doubt: what holds the bytes of an agent's file is one, moved
    *  or copied, and so is what `git` takes out of a repository that holds an agent's work. Such a repository is marked, as
-   *  `r/.git`, and so is one that is made of it. */
+   *  `r/.git`, and so is one that another program than `git` puts there meanwhile, which may be the same one moved. */
   async likes(put, from) {
-    const likes = new Set(), others = this.others(), sized = new Map(), git = from.words?.[0] === 'git', bases = new Set();
-    for (const [path] of put) { const base = base_of(path); if (base !== null) bases.add(base); }
-    const holds = [...this.marks].filter(([, who]) => who === 'holds').map(([path]) => path.slice(0, -4));
-    // A clone of the network's is none of these.
-    const anew = holds.length > 0 && !(git && from.words.some(word => /^https?:/.test(word)));
-    for (const base of bases) if ((git && others.some(path => path.startsWith(base))) || (anew && !this.repositories.has(base))) { this.mark(base + '.git', 'holds'); holds.push(base); }
-    if (git && holds.length) for (const [path] of put) if (base_of(path) === null && holds.some(base => path.startsWith(base))) likes.add(path);
+    const likes = new Set(), others = this.others(), sized = new Map(), git = from.words?.[0] === 'git', bases = new Set(), all = new Set();
+    for (const [path] of put) { const base = base_of(path); if (base !== null && (git || /\.git\/(HEAD$|objects\/)/.test(path))) bases.add(base); }
+    for (const path of [...this.files.keys(), ...put.map(([path]) => path)]) { const base = base_of(path); if (base !== null) all.add(base); }
+    // A file is of the nearest repository above it.
+    const of = path => [...all].filter(base => path.startsWith(base)).sort((a, b) => b.length - a.length)[0], holds = base => this.marks.get(base + '.git') === 'holds';
+    const some = [...this.marks.values()].includes('holds');
+    for (const base of bases) if (git ? others.some(path => of(path) === base) : some) this.mark(base + '.git', 'holds');
+    if (git) for (const [path] of put) if (base_of(path) === null && holds(of(path))) likes.add(path);
     if (!others.length) return likes;
     for (const [path, bytes] of put) if (bytes.length) sized.set(bytes.length, [...(sized.get(bytes.length) ?? []), [path, bytes, sum(bytes)]]);
     const {files} = await this.cosmic('files'), there = new Map(files.map(file => [file.path, file]));
@@ -201,7 +203,6 @@ export class Kernel {
     return this.next(async () => {
       let whole = true;
       const likes = from.inside ? new Set() : await this.likes(put, from);
-      for (const [path] of put) { const base = base_of(path); if (base !== null) this.repositories.add(base); }
       if (from.inside) from.here = new Set((await this.cosmic('files')).files.map(({path}) => path));
       else if (!mixed) {
         const marked = put.filter(([path]) => this.marks.has(path) && !likes.has(path));
@@ -263,7 +264,7 @@ export class Kernel {
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
    *  `typed`: the shell of a terminal starts it, for the person.
-   *  `mixed`: it may do what an agent wrote, as what started it did.
+   *  `mixed`: it may do what an agent wrote, as what started it did; 'now', also once the agent's files are gone.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
   start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
@@ -285,6 +286,7 @@ export class Kernel {
         finish(status);
       },
     };
+    if (this.mixes(program)) program.mixed = 'now';
     this.live.add(program);
     const say = text => out(encoder.encode(text), 2);
     const writers = new Map();
@@ -368,13 +370,13 @@ export class Kernel {
   }
 
   /** Whether `program`, of the person's, may do what an agent wrote. */
-  mixes({mixed, guarded}) { return !!mixed && !guarded && this.others().length > 0; }
+  mixes({mixed, guarded}) { return !guarded && (mixed === 'now' || (!!mixed && this.others().length > 0)); }
   /** The files that a program may have from an agent. */
   others() { return [...this.marks].filter(([path, who]) => !/^(gone|mine|holds)$/.test(who) && !path.startsWith('.old/') && !/(^|\/)\.git\//.test(path)).map(([path]) => path); }
   /** Whether `line`, for a shell, may run a file of an agent's: it names one, or one that it does not name is a program and
    *  the line runs a script or says its words in another way. */
   names(line) {
-    const all = this.others(), words = new Set(line.split(/[^\w.\-]+/)), script = /(^|[\s;&|(])(sh|\.|source|eval|exec|cosmic\s+(sh|run|test|build|repl|-e))\s|\.\//.test(line);
+    const all = this.others(), words = new Set(line.split(/[^\w.\-]+/)), script = /(^|[\r;&|({!]|(^|\s)(if|then|elif|else|do|while|until|time|command))\s*\.\s|(^|[\s;&|(])(sh|source|eval|exec|cosmic\s+(sh|run|test|build|repl|-e))\s|\.\//.test(line);
     return all.some(path => { const leaf = path.split('/').at(-1); return words.has(leaf) || (/[^\w.\-]/.test(leaf) && line.includes(leaf)); })
       || (script && all.length > 0 && /[*?[$`\\]/.test(line)) || (all.some(runs) && (script || /[*?[$`\\]|\.(sh|tl|lua)\b/.test(line)));
   }
