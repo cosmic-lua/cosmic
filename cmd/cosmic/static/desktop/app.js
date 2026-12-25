@@ -1047,7 +1047,7 @@ async function view(path, agent) {
     // An agent may have written it: the address may tell the site what the agent read.
     const fails = error => w.title(error.message);
     if (/^https?:/.test(to)) asker.ask(`Go to ${to.slice(0, 1000)} ?`, `The page ${named(w)} has this link.`, {about: w.node}).then(yes => { if (yes) return browseOut(to); }).catch(fails);
-    else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent).catch(fails);
+    else if (!/^(\w+:|#)/.test(to)) visit(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent).catch(fails);
   });
   w.body.replaceChildren(page);
   return w;
@@ -1380,7 +1380,7 @@ async function shown_file(path) {
   if (w) return front(w);
   await kernel.saving;
   const wrote = (await cosmic('files')).files.find(file => file.path === path)?.agent;
-  await view(path, wrote ? talk()?.agent ?? undefined : undefined);
+  await visit(path, wrote ? talk()?.agent ?? undefined : undefined);
 }
 /** Shows a file that changed anew in the windows where it is. */
 async function changed(path) {
