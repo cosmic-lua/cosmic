@@ -68,7 +68,9 @@ function Page.unsupported(policy: Rules.Policy): string
   if setup.database ~= nil then
     return "setup.database is not held in a web page: start the database itself, as argv[1]"
   end
-  if setup.whole == true then return "setup.whole is not held in a web page: a stream handed to the program stays open to it" end
+  if setup.whole == true then
+    return "setup.whole is not held in a web page: a stream handed to the program stays open to it"
+  end
   for name in pairs(setup.set_env_digests or {}) do
     if (setup.set_env or {})[name] == nil then
       return "set_env_digests \"" .. name .. "\" holds a digest, not a value to set"
