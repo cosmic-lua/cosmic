@@ -290,7 +290,7 @@ const tls = (url, stream) => {
 /** The worker of an agent, as a page runs one: it answers each request on the stream it is asked by, and prints on another. */
 function worker() {
   const prints = new Map(), ends = [];
-  return {ends, run: (url, stream) => {
+  return {run: (url, stream) => {
     const [, id, words] = /^run:(\d+):(.*)$/.exec(url);
     stream.opened();
     return {write: bytes => {
