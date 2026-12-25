@@ -4,7 +4,7 @@ import {invitation, invitations, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Events} from './events.js';
 import {LOOK, PLAIN, base, covered, dress, told, variables} from './look.js';
-import {Agent, Asker, Hosts, named, plainly, reached} from './agent.js';
+import {Agent, Asker, Hosts, named, plainly, PRESS_MS, reached} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
@@ -941,7 +941,9 @@ addEventListener('keydown', event => {
   if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
   event.preventDefault(); if (!event.repeat) shut();
 });
-const PRESS_MS = 5000, PAYS = /^(agent|tell)$/;
+// An app that is in front has the keys that no field takes.
+addEventListener('keydown', event => { if (!event.defaultPrevented && (event.target === document.body || event.target.closest?.('.window.front')) && [...windows.values()].find(w => w.node.classList.contains('front'))?.takes_key?.(event)) event.preventDefault(); });
+const PAYS = /^(agent|tell)$/;
 /** Whether the person pressed something in the page of `w` just now, as frame.html tells. */
 const pressed = w => !w.trying?.() && Date.now() - w.pressed < PRESS_MS;
 // The keys that the pages of agents took.

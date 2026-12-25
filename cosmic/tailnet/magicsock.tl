@@ -1558,13 +1558,20 @@ local class Socket
     peer.last_send = now
     if peer.heartbeat_at == nil then peer.heartbeat_at = now + HEARTBEAT_NS end
     if udp == nil and region == 0 then
-      local route = self.derp_route[peer.public]
-      if route ~= nil and not route.closed then region = route.region end
+      region = self:heard_from(peer.public)
     end
     local sent = false
     if udp ~= nil then sent = self:send_udp(udp, datagram) end
     if region ~= 0 then sent = self:send_derp(region, peer.public, datagram) or sent end
     return sent
+  end
+
+  --- Internal: the DERP region the peer whose node key is `public` was
+  --- last heard from through, while its connection is up; 0 for none.
+  function heard_from(self, public: string): integer
+    local route = self.derp_route[public]
+    if route == nil or route.closed then return 0 end
+    return route.region
   end
 
   --- How many more datagrams to the peer whose node key is `public`
@@ -1578,8 +1585,7 @@ local class Socket
     if self.closed or peer == nil then return math.maxinteger end
     local region = self:derp_for_send(peer, self.clock())
     if peer.best == nil and region == 0 then
-      local route = self.derp_route[public]
-      if route ~= nil and not route.closed then region = route.region end
+      region = self:heard_from(public)
     end
     if region == 0 then return math.maxinteger end
     local c = self.derps[region]
@@ -1761,8 +1767,7 @@ local class Socket
     local now = self.clock()
     local region = peer.home_derp
     if region == 0 then
-      local route = self.derp_route[public]
-      if route ~= nil and not route.closed then region = route.region end
+      region = self:heard_from(public)
     end
     -- Only paths the netmap or a call-me-maybe named, or a pong answered:
     -- not those a ping alone made, which anyone may have replayed from
