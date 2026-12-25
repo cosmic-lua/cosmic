@@ -40,7 +40,9 @@
 ---   whose tests' workers are root. It gives its `cosmic test` this list itself.
 --- - tailnet-interop is tailnet-interop.yml's job, not a platform leg:
 ---   it starts headscale and Go peers on its container's loopback, sets
----   COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, and
+---   COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, gives it an
+---   interface of the kernel's WireGuard, with COSMIC_WIREGUARD_INTEROP
+---   for cosmic/wireguard/interop_test.tl, and
 ---   gives its held, unsandboxed `cosmic test` this list itself.
 --- - No leg promises `portable`: the portable suite, which alone is held to
 ---   run a portable artifact, adds it to its leg's list

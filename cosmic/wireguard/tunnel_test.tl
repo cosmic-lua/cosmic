@@ -1,5 +1,5 @@
 --- Two tunnels of [`cosmic.wireguard`], or more, that meet over UDP on the
---- loopback.
+--- loopback. [`cosmic.wireguard`]'s interop test meets another WireGuard.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
