@@ -144,7 +144,7 @@ export class Kernel {
     const there = name => !from.here || from.here.has(name) ? this.held(name) : null;
     const old = before(path), older = this.agents(old) ? null : await there(old);
     // What may be an agent's puts no last version away that is the person's.
-    const last = version(path, VERSIONS), most = older && this.suspect(path) && !this.suspect(last) && await there(last) ? VERSIONS - 1 : VERSIONS;
+    const last = version(path, VERSIONS), most = older && this.suspect(path) && !this.suspect(last) && await there(last) && (this.suspect(version(path, VERSIONS - 1)) || !await there(version(path, VERSIONS - 1))) ? VERSIONS - 1 : VERSIONS;
     if (older && !REFS.test(path)) for (let i = most, held = null; i > 0; i--) {
       held = i > 1 ? await there(version(path, i - 1)) : older;
       if (!held) continue;
@@ -332,6 +332,7 @@ export class Kernel {
       },
     };
     if (this.mixes(program)) program.mixed = 'now';
+    program.shows = words[0] === 'git' && this.shows(words.slice(1), own.PWD ?? '');
     this.live.add(program);
     const say = text => out(encoder.encode(text), 2);
     const writers = new Map();
@@ -345,7 +346,7 @@ export class Kernel {
     const heard = data => {
       if (over) return;
       // What an agent says, and what git shows of files, may be an agent's words: whoever started them has read those.
-      if (data.out && !inside) { if (program.guarded) noted?.('what an agent said'); else if (words[0] === 'git' && this.marks.size && words.some(word => SHOWS.has(word))) noted?.('what git showed'); }
+      if (data.out && !inside) { if (program.guarded) noted?.('what an agent said'); else if (program.shows) noted?.('what git showed'); }
       if (data.out) return void out(data.out, data.fd);
       if (data.opened) {
         const read = data.opened.find(path => this.suspect(path));
@@ -426,6 +427,16 @@ export class Kernel {
     to({opened: true});
   }
 
+  /** Whether git, with `words` and in the folder `at`, shows what may be an agent's: a file or a commit of that repository. */
+  shows(words, at) {
+    let i = 0;
+    while (words[i]?.startsWith('-')) i += /^-[Cc]$/.test(words[i]) ? 2 : 1;
+    if (!SHOWS.has(words[i])) return false;
+    let root = (at + '/').startsWith(HERE) ? (at + '/').slice(HERE.length) : '';
+    // Another folder may be named: then any repository's will do.
+    if (i > 0) root = ''; else while (root && ![...this.files.keys()].some(path => path.startsWith(root + '.git/'))) root = root.replace(/[^/]*\/$/, '');
+    return [...this.marks].some(([path, who]) => path.startsWith(root) && !path.startsWith('.old/') && (who === 'holds' || this.suspect(path)));
+  }
   /** Notes that `program`, or one that it started, read `path`, which may be an agent's. `git` runs nothing that it reads. */
   reads(program, path) {
     if (program.guarded || program.words[0] === 'git') return;
@@ -441,7 +452,7 @@ export class Kernel {
   names(line) {
     const all = this.others(), words = new Set(line.split(/[^\w.\-]+/)), script = /(^|[\r;&|({!]|(^|\s)(if|then|elif|else|do|while|until|time|command))\s*\.\s|(^|[\s;&|(])(sh|source|eval|exec|cosmic\s+(sh|run|test|build|repl|-e))\s|\.\//.test(line);
     // A name with such signs is run where the line gives it to a shell.
-    if (/(^|[\s;&|(\/])(sh|eval|source|xargs)(\s|$)|\s-c\s|`|\$\(/.test(line) && all.some(path => /[$`;&|\n\r]/.test(path))) return true;
+    if (/(^|[\s;&|(\/])(sh|eval|source|xargs)(\s|$)/.test(line) && /[*?]|(^|[\s;&|(`])(ls|find|for|git|tar|unzip)\s/.test(line) && all.some(path => /[$`;&|\n\r]/.test(path))) return true;
     return all.some(path => { const leaf = path.split('/').at(-1); return words.has(leaf) || (/[^\w.\-]/.test(leaf) && line.includes(leaf)); })
       || (script && all.length > 0 && /[*?[$`\\]/.test(line)) || (all.some(runs) && (script || /[*?[$`\\]|\.(sh|tl|lua)\b/.test(line)));
   }
