@@ -945,7 +945,9 @@ local function test_a_snippet_shows_images()
     assert(got.is_error and got.text:find(says, 1, true) ~= nil and got.text:find("run.tl:1: ", 1, true) ~= nil, got.text)
   end
   refused("for _ = 1, 5 do Host.show(Fs.read(\"dot.png\")!) end\n", "at most 4 images")
-  refused("Host.show(\"words\")\n", "not an image")
+  refused("Host.show(\"words\")\n", "host: show: ")
+  -- One that is cut short would have the API refuse the session from then on.
+  refused("Host.show(Fs.read(\"noise.png\")!:sub(1, 5000))\n", "host: show: ")
   refused("Host.show({ text = \"x\", content = {} })\n", "holds no image")
   refused("Host.show(Fs.read(\"dot.png\")!)\n", "takes no images", "the model x/y takes no images")
   worker_close(w)

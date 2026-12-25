@@ -149,6 +149,25 @@ local function test_the_images_of_a_result_go_to_the_model()
   assert(blind ~= nil and blind!:find("takes no images", 1, true) ~= nil, blind)
 end
 
+--- The API takes text alone in a result that failed: the images that it showed stand after it.
+local function test_the_images_of_a_failed_result_stand_beside_it()
+  local a, send = api({ { content = { say_call("t1", "look") }, stop_reason = "tool_use" }, text_reply("a dot") })
+  local s = Agent.new({ model = Agent.MODELS.haiku, sign = keyed("k"), base_url = "https://api.test", system = "sys",
+    cwd = scratch(), send = send })
+  s.tools = { {
+    name = "say", snippet = "Say a text", guidelines = {}, description = "Answers its text.",
+    schema = { type = "object", properties = { text = { type = "string" } } },
+    run = function(_: Tools.Object, _: Tools.Context): Tools.Result
+      return { text = "late", is_error = true, images = { { kind = "image", media_type = "image/png", data = "dot" } } }
+    end,
+  } }
+  assert(s:prompt("look"))
+  local result = assert(Json.encode(s.messages[3]!))
+  assert(result == '{"content":[{"content":"late","is_error":true,"tool_use_id":"t1","type":"tool_result"},' ..
+      '{"source":{"data":"ZG90","media_type":"image/png","type":"base64"},"type":"image"}],"role":"user"}', result)
+  assert(#a.sent == 2)
+end
+
 --- Each model has its own effort unless one is named: low for Haiku, medium for the rest.
 local function test_the_effort_is_the_models_own_unless_named()
   assert(Agent.effort(Agent.MODELS.haiku) == "low" and Agent.effort(Agent.MODELS.opus) == Agent.EFFORT)

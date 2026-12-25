@@ -634,7 +634,7 @@ local function explain(status: integer, text: string): string
       "reply asked for: add credit at https://openrouter.ai/credits or pick a cheaper --model. " .. told
   elseif (status == 404 or status == 400) and (told:lower():find("support image", 1, true) ~= nil or told:lower():find("image input", 1, true) ~= nil) then
     return "OpenRouter has no endpoint that takes images for this model (" .. at .. "): pick a model that does " ..
-      "(https://openrouter.ai/models?input_modalities=image), or send the prompt without --image. " .. told
+      "(https://openrouter.ai/models?input_modalities=image), or send the prompt without --image, in a new session where this one holds images. " .. told
   elseif (status == 404 or status == 400) and told:lower():find("no endpoints found", 1, true) ~= nil and told:lower():find("audio", 1, true) ~= nil then
     return "OpenRouter has no endpoint that takes audio for this model (" .. at .. "): pick a model that does " ..
       "(https://openrouter.ai/models?input_modalities=audio), or send the prompt without --audio. " .. told

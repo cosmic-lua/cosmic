@@ -1901,6 +1901,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     -- What a request used is worth keeping, but not worth the turn: the turn goes on without it.
     local _, _ = keep_request(s, request)
     local results: mut {Json.Value} = {}
+    local beside: mut {Json.Value} = {}
     local sent: mut {string} = {}
     local halted = false
     -- Why a result could not be kept, which ends the turn.
@@ -2020,10 +2021,19 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           local shown, record_why = record(s, call_id, called, given, result)
           if shown == nil then failed = record_why end
           tell(s, { kind = "result", name = called, result = result })
-          results[#results + 1] = { type = "tool_result", tool_use_id = call_id,
-            content = with_images(shown or result.text, result.images), is_error = result.is_error }
+          -- The API takes text alone in a result that failed: its images stand after the results.
+          results[#results + 1] = { type = "tool_result", tool_use_id = call_id, is_error = result.is_error,
+            content = with_images(shown or result.text, if result.is_error then nil else result.images end) }
+          if result.is_error then
+            for _, image in ipairs(result.images or {}) do
+              beside[#beside + 1] = Attachment.block(image)
+            end
+          end
         end
       end
+    end
+    for _, image in ipairs(beside) do
+      results[#results + 1] = image
     end
     if #results > 0 and not halted and failed == nil then
       for _, t in ipairs(steering(s)) do
