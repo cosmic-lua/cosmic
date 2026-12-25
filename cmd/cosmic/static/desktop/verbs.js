@@ -78,7 +78,7 @@ export class Verbs {
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // An agent's sandbox here is the instance its snippets run in.
     if (works && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
-    if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
+    if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n');
     this.terminal.named?.(['cosmic', ...words].join(' '));
     // The window of the chat has the same sessions, and one program at a time has a session.
     const goes_on = verb === 'agent' && (rest[0] === 'resume' || rest.some(word => /^--(continue|session)(=|$)/.test(word)));
@@ -87,7 +87,7 @@ export class Verbs {
     // One program at a time writes the sessions: where another does, a new one has its own.
     if ((goes_on || works) && tab.talking?.(given)) {
       if (goes_on || given !== usual || this.agent) throw new Error('an agent works on these sessions already, in a chat or in another terminal: stop it first');
-      sessions = tab.beside(); io.err(`Another agent works, so this session is kept apart: XDG_DATA_HOME=${sessions} cosmic agent resume\n`, 'soft');
+      sessions = tab.beside(); io.err(`Another agent works, so this session is kept apart: XDG_DATA_HOME=${sessions} cosmic agent resume\n`);
     }
     const own = works ? tab.agent(this.terminal) : null;
     if (own) Object.assign(own, {sessions, goes_on, chats: goes_on || rest[0] === 'chat'});

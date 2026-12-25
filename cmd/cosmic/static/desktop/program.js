@@ -106,7 +106,7 @@ self.onmessage = async ({data}) => {
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal} = data, schemes = {};
-  for (const name of ['tcp', 'tls', 'unix', 'exec', 'in', 'out', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
+  for (const name of ['unix', 'exec', 'in', 'out', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';

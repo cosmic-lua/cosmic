@@ -274,25 +274,10 @@ function Commands.run(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   return nil, Failure.new("no such command of the tab")
 end
 
---- One row of the window of machines.
-local record Row
-  name: string
-  about: string
-  --- Whether it is shown as one that is not there.
-  off: boolean
-  --- What its button for the exit node says, and the line it types; "" for none.
-  exit: string
-  line: string
-  --- What its `Open` opens, "" for none.
-  open: string
-end
-
---- The rows of the window of machines, from how the tailnet stands.
+--- The rows of the window of machines, from how the tailnet stands. `off` is one that is shown as not there, `exit` what its
+--- button for the exit node says and `line` what that types, and `open` what its `Open` opens; each is "" for none.
 function Commands.rows(me: {string: Json.Value}): {{string: Json.Value}}
   local out: mut {{string: Json.Value}} = {}
-  local function add(one: Row)
-    out[#out + 1] = { name = one.name, about = one.about, off = one.off, exit = one.exit, line = one.line, open = one.open }
-  end
   local ends = "cosmic tailscale up --exit-node="
   local carried = false
   for _, peer in ipairs(machines(me)) do
@@ -300,19 +285,19 @@ function Commands.rows(me: {string: Json.Value}): {{string: Json.Value}}
   end
   for _, one in ipairs(Json.array_of(me["services"]) or {}) do
     local service = Json.object_of(one) or {}
-    add({ name = of(service, "name"), about = "a site of the tailnet", off = false, exit = "", line = "", open = "https://" .. of(service, "dns") .. "/" })
+    out[#out + 1] = { name = of(service, "name"), about = "a site of the tailnet", off = false, exit = "", line = "", open = "https://" .. of(service, "dns") .. "/" }
   end
   if of(me, "exit") ~= "" and not carried then
-    add({ name = of(me, "exit"), about = "the exit node, which carries nothing: " .. of(me, "exit_why"), off = true, exit = "Stop as exit", line = ends, open = "" })
+    out[#out + 1] = { name = of(me, "exit"), about = "the exit node, which carries nothing: " .. of(me, "exit_why"), off = true, exit = "Stop as exit", line = ends, open = "" }
   end
   for _, peer in ipairs(machines(me)) do
     local online, exit = peer["online"] == true, of(peer, "exit")
     local offers = exit == "offered" and online
     local name = bare(of(peer, "dns"))
-    add({ name = short(peer), about = of(peer, "address") .. "  " .. of(peer, "os") .. "  " .. of(peer, "user"), off = not online,
+    out[#out + 1] = { name = short(peer), about = of(peer, "address") .. "  " .. of(peer, "os") .. "  " .. of(peer, "user"), off = not online,
       exit = if exit == "used" then "Stop as exit" elseif offers then "Use as exit" else "" end,
       line = if exit == "used" then ends elseif offers then ends .. Commands.word(of(peer, "dns"), of(peer, "address")) else "" end,
-      open = if not online then "" elseif name ~= "" then name else of(peer, "name") end })
+      open = if not online then "" elseif name ~= "" then name else of(peer, "name") end }
   end
   return out
 end
