@@ -86,7 +86,7 @@ harness_epoch.library = {
     "cosmic.web.assets reads so that a test is no built program",
   ["internal.cosmic.waits"] = "cosmic.sqlite asks it whether a call that meets a lock can park its " ..
     "task of Poll.run; it holds two fields cosmic.poll sets and no code",
-  ["internal.cosmic.wasm"] = "cosmic.fs and other library modules ask it whether this program runs in WebAssembly; it " ..
+  ["internal.cosmic.wasm"] = "internal.build.confine and library modules ask it whether this program runs in WebAssembly; it " ..
     "holds one field, read from uname",
   ["internal.cosmic.test_policy"] = "cosmic.test translates a policy into its `needs` through it",
   ["cosmic.proc"] = "names this program (`executable`), which a worker whose test does " ..
