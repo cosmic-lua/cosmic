@@ -281,7 +281,7 @@ export class Agent {
     let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
     if (!/^\w+:/.test(what)) {
       const files = await desk.files();
-      if (!files.includes(path)) path = `apps/${path}.tl`;
+      if (files.includes(`apps/${path}.tl`) && !files.includes(path)) path = `apps/${path}.tl`;
       if (!files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
       const w = await desk.view(path, this);
       if (w.rest && !had.has(w)) w.opener = this;
@@ -301,7 +301,7 @@ export class Agent {
   room() { if (this.desk.windows().filter(w => w.agent || w.starter || w.opener).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
   drawing(window) {
     const w = this.window(window);
-    if (!((w.agent || w.app) && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
+    if (!(w.agent && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
     // It could put its own likeness there, for the person to click in.
     if (this.page && w.agent !== this) throw new Error('an app changes no drawing but its own');
     return w;

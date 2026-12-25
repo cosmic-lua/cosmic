@@ -30,10 +30,6 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  const look=()=>{const e=document.querySelector('em.t');return e&&[document.querySelector('.c-card h3').textContent,document.querySelector('.c-stat b').textContent,e.textContent,getComputedStyle(e).color].join('|');};
  ok('the others are made whole',await within(look)==='Orders|17|new|rgb(1, 2, 3)',await within(look));
  ok('the file keeps the tags',await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('parts.html')).includes('<c-stat value=17')));
- // One of a file of the person's runs its commands too, with an agent's rights.
- await p.evaluate(()=>tab.kernel.write('components/theirs.html',new TextEncoder().encode('<script>cosmic.run("echo ran").then(r=>document.title=r.output.trim(),e=>document.title="no")</script>')));
- got=await run(D+'d.draw({title="Theirs", html="<c-theirs/>"})\nrequire("cosmic.clock").sleep(2000000000)!');
- ok('a component of the person\'s runs commands',!got.asked.length&&await within(()=>document.title==='ran'),got);
  // A link of a drawing to a public site is the browser's to open.
  await run(D+'d.draw({title="Out", html="<a id=out href=\\"https://example.com/out\\">out</a>"})');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.name==='Out')));
  for(const f of p.frames())if(f!==p.mainFrame()&&await f.locator('#out').count())await f.locator('#out').click();

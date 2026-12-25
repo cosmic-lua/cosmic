@@ -29,20 +29,19 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
   and the files' names, and the calls, which are written there once, as types with their descriptions.
 - All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in [`agent.js`]): an agent as
-  the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, a drawing as `cosmic.desk(call, args)`, and a program at the
-  socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
-  `cosmic.on` hear of it.
-- A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
-  the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it reach,
-  and the two above; what goes wrong in it is told to the agent, which tries it with
-  `script`. It has the look of the desktop, whose variables every page of a file can use, and so has a page that uses them or has no style. Any other page of a file can do the same. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
-  or the last two starts did not last, and is there again at the start after.
-- An app may be Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
+  the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
+  socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait`
+  hears of it.
+- A page that an agent draws shows what is in it, and reaches nothing else: no network, file or command, and none of the calls above. What goes
+  wrong in it is told to the agent, which tries it with `script`. It has the look of the desktop, whose variables every page of
+  a file can use, and so has a page that uses them or has no style.
+- An app is Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
   runs it and draws that, from a closed list of parts, so no markup, style, address or script of the app's comes to the page: its window needs no
   wall, and works in every browser. The program has an agent's rights, whoever wrote it: the person is asked for each host, and
-  what was in a file before it changed it stays in `.old/`. A lock or `cosmic download` starts it again.
+  what was in a file before it changed it stays in `.old/`. A lock or `cosmic download` starts it again. Apps open again with
+  the desktop, unless the address has `?plain` or the last two starts did not last, and are there again at the start after.
   [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
-- Such an app may draw on a canvas ([`Ui.surface`]). The page hands the canvas to the program's worker, where [`surface.js`] draws what the
+- An app may draw on a canvas ([`Ui.surface`]). The page hands the canvas to the program's worker, where [`surface.js`] draws what the
   program says, from a closed list, so a frame waits for nothing that the page does. [`apps/plot.tl`] plots a CSV file with it, and
   [`tests/surface.cjs`] tests it.
   With WebGPU the app may give a shader as well, which [`shader.js`] draws in the same worker. It reaches the bytes of its app alone. The one

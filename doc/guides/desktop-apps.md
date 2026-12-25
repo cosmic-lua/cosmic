@@ -172,9 +172,9 @@ or `desk arrange '{"tile": [1, 2]}'`.
   holds, and `app` gives the source of an app: `desk app name=files`.
 - `open`, `arrange` and `close` handle windows, and `shell` runs a line in a
   terminal.
-- `draw` shows a page of HTML that an agent wrote, in a frame that reaches no
-  network by itself. `script` and `picture` try such a page. An app in Teal is shorter,
-  and works in every browser.
+- `draw` shows a page of HTML that an agent wrote, such as a chart. Its scripts
+  reach no file, command or site, so what it shows is in it. `script` and
+  `picture` try such a page.
 - `style` changes the look: `desktop.css` is a file of yours, over the
   desktop's own style.
 - `wait` hears what happens. `agent`, `tell` and `agents` start and reach other

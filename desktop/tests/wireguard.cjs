@@ -32,10 +32,6 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.equal(await ways(['10.77.0.1',false],['nas.home.test',false],['nas.home.test',true],['elsewhere.example.com',false],['elsewhere.example.com',true]),'node,node,node,browser,browser');
  await p.evaluate(()=>{tab.browse('nas.home.test/three')});await until(()=>p.frames().some(f=>f.parentFrame()));await p.waitForTimeout(2500);
  assert.match(await p.frames().filter(f=>f.parentFrame()).at(-1).evaluate(()=>document.body.innerText),/far side, at \/three/);await p.screenshot({path:d+'/site.png'});
- // A page of an app that follows a site there: it asks once, and shows what the site answers.
- await p.evaluate(()=>{tab.kernel.drawn('apps/far.html',new TextEncoder().encode("<p id=far></p><script>cosmic.live('http://nas.home.test/live', (text, {error}) => far.textContent = text ?? error)</script>"));});await p.waitForTimeout(500);await t.type('open far');
- await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]');assert.match(await p.locator('#ask .text').innerText(),/connect to nas\.home\.test:80\?/);await p.click('#ask .yes');
- await until(async()=>/far side, at \/live/.test(await p.frames().at(-1).evaluate(()=>document.body.innerText).catch(()=>'')));await p.locator('.apps .close').click();await t.idle();
  // A yes for a site is none for where that site leads; what the person types goes there.
  const last=()=>p.frames().filter(f=>f.parentFrame()).at(-1)?.evaluate(()=>document.body.innerText).catch(()=>''),away=async()=>{await p.evaluate(()=>{tab.desk.browse('http://nas.home.test/away')});await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]');assert.match(await p.locator('#ask .text').innerText(),/connect to 10\.77\.0\.1:80\?/);assert(!far.said.includes('/moved'));};
  await away();await p.click('#ask .no');await until(async()=>/did not let the page/.test(await last()));await p.locator('.window.front .close').click();

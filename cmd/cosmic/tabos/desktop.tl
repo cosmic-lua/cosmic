@@ -81,7 +81,7 @@ local record Machines
 end
 
 local record Open
-  --- "terminal", "files", "machines", "guide" or "log"; or the path of a file; or the address of a site, http://name/path
+  --- "terminal", "files", "machines", "guide" or "log"; NAME of the app apps/NAME.tl; the path of a file; or the address of a site, http://name/path
   what: string
   --- where it goes, as `arrange` takes it; the page picks a place without them
   x?: integer
@@ -414,7 +414,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
       end,
     }),
     asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
-      "Opens a window, or brings the one there is to the front: what is \"terminal\", \"files\", \"machines\", \"guide\", \"log\", the path of a file " ..
+      "Opens a window, or brings the one there is to the front: what is \"terminal\", \"files\", \"machines\", \"guide\", \"log\", the name of an app, the path of a file " ..
         "or the address of a site. For a site the person is asked first. " .. APPS),
     asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
       "The source of an app, also of a window that is one of the desktop's own, such as \"files\". Write it changed to its file, and that takes its place."),

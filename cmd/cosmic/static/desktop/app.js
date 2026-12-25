@@ -1191,14 +1191,14 @@ async function opened(file) {
   // Another may have opened it meanwhile.
   if ([...windows.values()].some(w => w.file === file)) return opened(file);
   const leaf = file.slice('apps/'.length, -'.tl'.length), name = leaf[0].toUpperCase() + leaf.slice(1).replaceAll('-', ' ');
-  return teal(Object.assign(show('app ' + file, name, 460, 520), {file, name}));
+  const w = show('app ' + file, name, 460, 520); w.node.classList.add('apps');
+  return teal(Object.assign(w, {file, name, app: true}));
 }
 /** What an app may have looked for. */
 const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
-  w.app = true; w.node.classList.add('apps');
   runs_app(w, kernel, {note,
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
     opens: async (hand, {what, edit: typing, window, find}) => {
@@ -1268,7 +1268,7 @@ function log() {
 
 // --- pages of tailnet machines, each in a frame with an origin of its own ----------------------
 /** Reads `url`, of the tab's own files or of a site of the tailnet or the tunnel, as `init` says: method, headers, body, `from` (the
- *  site whose page asks, or `agent`, which is told by `leads` of another site that it is sent to) `page` (it is to be shown). An address as it was typed may lack the
+ *  site whose page asks, or `agent`, which is told by `leads` of another site that it is sent to), `page` (it is to be shown). An address as it was typed may lack the
  *  scheme, which cosmic finds. */
 async function read(url, {method, headers, body, from, page, at} = {}) {
   const bare = !/^(\w+:\/\/|tab:)/.test(url), to = new URL(bare ? 'http://' + url.trim() : url);
@@ -1365,10 +1365,6 @@ function browse(url, from, {agent, title, html} = {}) {
       return got;
     } finally { clearInterval(watch); if (tried?.id === id) tried = null; }
   };
-  const at = () => is_drawn && (!now || now.url === DRAWN) ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
-  let helper = null, noes = 0;
-  /** What acts for the page. */
-  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`, noes});
   w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
@@ -1403,8 +1399,6 @@ function browse(url, from, {agent, title, html} = {}) {
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
     now?.over.abort();
-    // What the person let the page before do is not for this one.
-    if (other) { helper?.end(); noes = helper?.noes ?? noes; helper = null; }
     page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
@@ -1497,7 +1491,7 @@ function browse(url, from, {agent, title, html} = {}) {
       };
       fresh.contentWindow.postMessage('open', '*', [port2]);
     };
-    w.body.querySelector('.still')?.remove(); frame?.over(); frame?.remove(); halt(); frame = fresh; port_now = null; w.body.append(fresh);
+    w.body.querySelector('.still')?.remove(); frame?.over(); frame?.remove(); frame = fresh; port_now = null; w.body.append(fresh);
   }
   back.onclick = () => { if (past.length > 1) { past.pop(); const {url: to, from} = past.at(-1); go(to, {from}, false); } };
   again.onclick = () => go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false);
@@ -1508,8 +1502,7 @@ function browse(url, from, {agent, title, html} = {}) {
     const end = /html/.test(now.type) && !/\.html?$/.test(leaf) ? '.html' : /^text\/plain/.test(now.type) && !/\.\w+$/.test(leaf) ? '.txt' : '';
     try { await tab.write(leaf + end, now.bytes); keep.textContent = 'Kept'; } catch (error) { w.title(error.message); }
   };
-  const halt = () => { for (const program of running) program.kill(); };
-  w.gone = () => { turn++; frame?.over(); halt(); helper?.end(); };
+  w.gone = () => { turn++; frame?.over(); };
   w.body.append(tools);
   if (is_drawn) w.draws(title, html); else go(url, {from});
   return w;
