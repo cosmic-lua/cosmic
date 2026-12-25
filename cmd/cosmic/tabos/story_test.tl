@@ -71,10 +71,9 @@ local function test_the_story_goes_on_as_it_is_followed()
   local ringed = assert(story:act({ about = "line", line = "cosmic sky.tl", status = 0 }))
   assert(ringed["shows"] == "star")
   has(tostring(ringed["say"]), "It suits B & <b>.")
-  has(tostring(ringed["say"]), "cosmic lock")
-  -- Who makes no passkey is not held up, and hears of it again.
-  has(after(story, "cosmic lock", 130), "head signal.csv")
-  assert(not (story.seen["lock"] == true))
+  has(tostring(ringed["say"]), "Something near B & <b> blinks.")
+  has(assert(files:read("sky.svg")), 'id="lamp"')
+  assert(#assert(Json.array_of(ringed["star"])) == 2)
 end
 
 local function test_the_second_part_ends_at_the_last_star()
@@ -88,7 +87,6 @@ local function test_the_second_part_ends_at_the_last_star()
   write("signal.csv", "mine\n")
   local named = Samples["stars.csv"]!:gsub("\n,,", '\n"A & ""B""",,')
   write("stars.csv", named)
-  has(hint(story), "cosmic lock")
   local said = hint(story)
   has(said, 'Something near A & "B" blinks.')
   has(said, "11 of 20")
@@ -104,23 +102,73 @@ local function test_the_second_part_ends_at_the_last_star()
   has(after(story, "cosmic signal.tl"), "echo 'Wren,,10,-38,1.2' >> stars.csv && cosmic sky.tl")
   write("stars.csv", named .. "Wren,,10,-38,1.2\n")
   local placed = assert(story:act({ about = "line", line = "echo 'Wren,,10,-38,1.2' >> stars.csv && cosmic sky.tl", status = 0 }))
-  assert(placed["shows"] == "wren" and Json.encode(placed["star"]!) == "[0.25,0.5]")
+  assert(placed["shows"] == "both" and Json.encode(placed["star"]!) == "[0.375,0.375]")
   has(tostring(placed["say"]), 'cosmic signal.tl "Hello Wren"')
-  has(after(story, 'cosmic signal.tl "Hello Wren"'), "edit stars.csv")
+  local sent = assert(story:act({ about = "line", line = 'cosmic signal.tl "Hello Wren"', status = 0 }))
+  assert(sent["shows"] == "both" and sent["lasts"] == 16000)
+  has(tostring(sent["say"]), "cosmic signal.tl answer.csv")
+  assert(files:read("answer.csv") == Sequel["answer.csv"]!)
+  has(after(story, "cosmic signal.tl answer.csv"), "edit stars.csv")
   assert(after(story, "cosmic sky.tl") == "", "no constellation has them")
-  assert(assert(story:act({ about = "saved" }))["say"] == "")
+  has(tostring(assert(story:act({ about = "saved" }))["say"]), "Not yet")
   write("stars.csv", (named:gsub('""",,', '""",The Lamp,')) .. "Wren,The Lamp,10,-38,1.2\n")
   has(tostring(assert(story:act({ about = "saved" }))["say"]), "They are together now")
   local joined = after(story, "cosmic sky.tl")
-  has(joined, "The Lamp. It is in no book")
+  has(joined, "The Lamp. It goes from one")
   has(joined, "cosmic postcard.tl")
   assert(files:read("postcard.tl") == Sequel["postcard.tl"]!)
-  write("postcard.html", "")
-  has(after(story, "cosmic postcard.tl"), "open postcard.html")
-  local last = after(story, "open postcard.html")
+  assert(assert(story:act({ about = "rest", time = "12:00" }))["say"] ~= "", "who is new here hears of hint")
+  assert(assert(story:act({ about = "rest", time = "12:01" }))["say"] == "", "nothing breaks into the story")
+  local last = after(story, "cosmic postcard.tl")
+  has(last, "open postcard.html")
   has(last, "the last star of 20")
   assert(not last:find("docs", 1, true), "nothing follows an end")
   has(hint(story), "20 of 20")
+  -- Who makes no passkey is not held up, and hears of it again.
+  has(after(story, "cosmic lock", 130), "cosmic docs")
+  assert(not (story.seen["lock"] == true))
+end
+
+--- A story of someone who has read the letter, with the program that reads lamps and `stars`.
+local function sequel(seen: string, stars: string): (Story.Story, Home.Files)
+  local story, files = fresh("here story ls light edit check sql name notes word repl reply ring counted " .. seen)
+  assert(files:write("sky.tl", Samples["sky.tl"]!, "text/plain"))
+  assert(files:write("sky.svg", '<svg viewBox="0 0 960 520"></svg>', "image/svg+xml"))
+  assert(files:write("stars.csv", stars, "text/csv"))
+  return story, files
+end
+
+local NAMED <const> = (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,"))
+
+local function test_a_table_with_no_last_newline_gets_one()
+  local story = sequel("signal count read letter", (NAMED:gsub("\n$", "")))
+  has(hint(story), "echo >> stars.csv && echo 'Wren,,10,-38,1.2' >> stars.csv && cosmic sky.tl")
+  assert(select(2, story:act({ about = "saved" })) == nil)
+end
+
+local function test_a_row_that_is_not_whole_is_nobody()
+  local story = sequel("signal count read letter", NAMED:gsub("\n$", "") .. "Wren,,10,-38,1.2\n")
+  has(hint(story), "Put them on the map")
+end
+
+local function test_the_missing_letter_may_be_written_in_any_way()
+  for _, form in ipairs({ 'H = "....",', "H = '....',", '["H"] = "....",', "['H']='....'," }) do
+    local story, files = sequel("signal count read", NAMED)
+    assert(files:write("signal.tl", (Sequel["signal.tl"]!:gsub('G = "%-%-%.",', "%0 " .. form)), "text/plain"))
+    has(after(story, "cosmic signal.tl"), "So that is who was here before you.")
+  end
+end
+
+local function test_a_file_that_was_taken_away_comes_with_its_step()
+  local story, files = sequel("signal count", NAMED)
+  has(hint(story), "cosmic signal.tl")
+  assert(files:read("signal.tl") ~= nil and files:read("signal.csv") ~= nil and files:read("postcard.tl") == nil)
+  assert(after(story, "cosmic signal.tl Hello") == "", "nobody is there to be sent a word")
+end
+
+local function test_who_stands_at_a_door_hears_of_the_story()
+  local story = sequel("offer-docs said-docs", NAMED)
+  has(hint(story), "head signal.csv")
 end
 
 local function test_who_left_a_word_finds_an_answer_when_they_come_back()
@@ -172,7 +220,7 @@ local function test_a_sky_that_knows_of_no_ring_is_not_asked_for_one()
   local story, files = fresh("here story ls light edit check sql name notes word repl reply")
   assert(files:write("sky.tl", "print(1)\n", "text/plain"))
   assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
-  has(hint(story), "cosmic lock")
+  has(hint(story), "head signal.csv")
 end
 
 local function test_who_does_other_things_is_left_alone()
@@ -230,7 +278,7 @@ local function test_a_message_comes_once()
   local first, second = assert(story:act({ about = "rest", time = "12:00" }))["say"], assert(story:act({ about = "rest", time = "12:01" }))["say"]
   has(tostring(first), "mesg n")
   assert(not tostring(first):find("look", 1, true), "what is on the screen is not said again")
-  has(tostring(second), "cosmic docs")
+  has(tostring(second), "cosmic lock")
   assert(not tostring(second):find("mesg n", 1, true))
   has(hint(story), "ls")
 end
@@ -273,6 +321,9 @@ end
 local function test_a_place_that_goes_with_the_tab_says_so()
   local story = fresh()
   has(tostring(assert(story:act({ about = "arrive", name = "your-fresh-start" }))["motd"]), "never met you")
-  story.offered = 12
-  has(tostring(assert(story:act({ about = "hint", fresh = true }))["say"]), "goes with the tab")
+  local said = ""
+  for _ = 1, 12 do
+    said = said .. tostring(assert(story:act({ about = "hint", fresh = true }))["say"])
+  end
+  has(said, "the lock goes with it")
 end

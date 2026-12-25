@@ -146,9 +146,9 @@ export function sky(canvas, loading) {
     },
     /** Takes the windows away for a moment, so that the picture is seen. `at`, where a star stands in it as parts of its width
      *  and height, brings that one near. Ends early for whoever presses a key or taps, and answers when the windows are back. */
-    async gaze(at) {
+    async gaze(at, longer = 0) {
       if (!shown || document.hidden) return;
-      const near = at?.length === 2, lasts = near ? 5600 : 2800, over = new AbortController(), {classList} = document.body;
+      const near = at?.length === 2, lasts = longer || (near ? 5600 : 2800), way = 2240 / lasts, over = new AbortController(), {classList} = document.body;
       clearTimeout(looks); classList.remove('looking'); classList.add('gazing');
       let moves = null;
       try {
@@ -158,7 +158,7 @@ export function sky(canvas, loading) {
           const {clientWidth: wide, clientHeight: tall} = shown, size = Math.max(wide / shown.naturalWidth, tall / shown.naturalHeight);
           // As `object-fit: cover` places it. The star goes to the middle, a little above it.
           const x = wide / 2 + (at[0] - 0.5) * shown.naturalWidth * size, y = tall / 2 + (at[1] - 0.5) * shown.naturalHeight * size, to = `translate(${wide / 2 - x * CLOSE}px, ${tall * 0.45 - y * CLOSE}px) scale(${CLOSE})`;
-          if (x > 0 && x < wide) moves = shown.animate([{transform: 'none', easing: 'cubic-bezier(.5, 0, .2, 1)'}, {transform: to, offset: 0.4}, {transform: to, offset: 0.8, easing: 'cubic-bezier(.5, 0, .3, 1)'}, {transform: 'none'}], {duration: lasts});
+          if (x > 0 && x < wide) moves = shown.animate([{transform: 'none', easing: 'cubic-bezier(.5, 0, .2, 1)'}, {transform: to, offset: way}, {transform: to, offset: 1 - way / 2, easing: 'cubic-bezier(.5, 0, .3, 1)'}, {transform: 'none'}], {duration: lasts});
         }
         await new Promise(done => {
           setTimeout(done, lasts - (near ? 700 : 0));

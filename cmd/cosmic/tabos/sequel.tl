@@ -122,12 +122,18 @@ light,dark
 local CsvFile = require("cosmic.csv.file")
 local Fs = require("cosmic.fs")
 
--- The lights of each letter, short and long. One letter is not here: I never needed it.
+-- The lights of each letter, short and long. One letter is missing: it came to me too late.
 local CODE <const>: {string: string} = {
-  A = ".-", B = "-...", C = "-.-.", D = "-..", E = ".", F = "..-.", G = "--.", I = "..", J = ".---", K = "-.-", L = ".-..", M = "--",
-  N = "-.", O = "---", P = ".--.", Q = "--.-", R = ".-.", S = "...", T = "-", U = "..-", V = "...-", W = ".--", X = "-..-", Y = "-.--", Z = "--..",
-  ["0"] = "-----", ["1"] = ".----", ["2"] = "..---", ["3"] = "...--", ["4"] = "....-",
-  ["5"] = ".....", ["6"] = "-....", ["7"] = "--...", ["8"] = "---..", ["9"] = "----.",
+  A = ".-", B = "-...", C = "-.-.", D = "-..",
+  E = ".", F = "..-.", G = "--.", I = "..",
+  J = ".---", K = "-.-", L = ".-..", M = "--",
+  N = "-.", O = "---", P = ".--.", Q = "--.-",
+  R = ".-.", S = "...", T = "-", U = "..-",
+  V = "...-", W = ".--", X = "-..-", Y = "-.--",
+  Z = "--..", ["0"] = "-----", ["1"] = ".----",
+  ["2"] = "..---", ["3"] = "...--", ["4"] = "....-",
+  ["5"] = ".....", ["6"] = "-....", ["7"] = "--...",
+  ["8"] = "---..", ["9"] = "----.",
 }
 
 --- The words in the lights of `path`. After a letter it is dark for 3, and after a word for 7.
@@ -151,41 +157,150 @@ local function read(path: string): string
   return words
 end
 
---- Has the star that was in no constellation send `words`, in the picture sky.svg.
-local function send(words: string)
-  local light, times: mut {string}, mut {integer} = {}, {}
-  local now = 4
+--- A light at `x`, `y` that sends `words` as often as `times`, from `begin` on, and the seconds that one time takes.
+local function lamp(x: number, y: number, words: string, begin: number, times: integer): (string, number)
+  local lights, at, now: mut {string}, mut {integer}, integer = { "0" }, { 0 }, 4
   for letter in words:upper():gmatch(".") do
     for mark in (CODE[letter] or ""):gmatch(".") do
-      light[#light + 1], times[#times + 1] = "1", now
+      lights[#lights + 1], at[#at + 1] = "1", now
       now = now + (if mark == "-" then 3 else 1 end)
-      light[#light + 1], times[#times + 1] = "0", now
+      lights[#lights + 1], at[#at + 1] = "0", now
       now = now + 1
     end
     now = now + (if letter == " " then 4 else 2 end)
   end
-  local at: mut {string} = {}
-  for i, time in ipairs(times) do
-    at[i] = ("%.5f"):format(time / now)
+  local parts: mut {string} = {}
+  for i, time in ipairs(at) do
+    parts[i] = ("%.5f"):format(time / now)
   end
-  local lamp = ('<g id="lamp" opacity="0"><radialGradient id="shine"><stop stop-color="white"/><stop offset="0.3" stop-color="gold" stop-opacity="0.7"/><stop offset="1" stop-color="gold" stop-opacity="0"/></radialGradient><circle cx="484" cy="474.7" r="26" fill="url(#shine)"/><animate attributeName="opacity" calcMode="discrete" dur="%.1fs" repeatCount="5" values="0;%s" keyTimes="0;%s"/></g></svg>'):format(
-    now * 0.12, table.concat(light, ";"), table.concat(at, ";"))
+  local takes = now * 0.18
+  local light = ('<circle cx="%.1f" cy="%.1f" r="26" fill="url(#shine)" opacity="0"><animate attributeName="opacity" calcMode="discrete" begin="%.1fs" dur="%.1fs" repeatCount="%d" values="%s" keyTimes="%s"/></circle>'):format(
+    x, y, begin, takes, times, table.concat(lights, ";"), table.concat(parts, ";"))
+  return light, takes
+end
+
+--- Has the star that was in no constellation send `words`, in the picture sky.svg, until that is drawn again.
+local function send(words: string)
+  local mine, takes = lamp(484, 474.7, words, 0, 1)
+  -- Something comes back, from 10 hours and -38 degrees.
+  local theirs = lamp(560, 436.1, "Hello", takes, 5)
+  local both = '<g id="lamp"><style>@media (prefers-reduced-motion: reduce) { #lamp { display: none } }</style>' ..
+    '<radialGradient id="shine"><stop stop-color="white"/><stop offset="0.3" stop-color="gold" stop-opacity="0.7"/><stop offset="1" stop-color="gold" stop-opacity="0"/></radialGradient>' ..
+    mine .. theirs .. "</g></svg>"
   local sky = assert(Fs.read("sky.svg"))
-  assert(Fs.write("sky.svg", (sky:gsub('<g id="lamp".-</g>', ""):gsub("</svg>%s*$", lamp))))
+  assert(Fs.write("sky.svg", (sky:gsub('<g id="lamp".-</g>', ""):gsub("</svg>%s*$", (both:gsub("%%", "%%%%"))))))
 end
 
 return function(words: {string}): integer
-  if #words == 0 then
-    print(read("signal.csv"))
-  else
-    send(table.concat(words, " "):sub(1, 60))
-    print("Sent.")
+  local first = words[1] or "signal.csv"
+  if first:find("%.csv$") ~= nil then
+    print(read(first))
+    return 0
   end
+  local text = table.concat(words, " "):sub(1, 40)
+  local sent = ""
+  for letter in text:upper():gmatch(".") do
+    if letter == " " or CODE[letter] ~= nil then sent = sent .. letter end
+  end
+  if sent:find("%w") == nil then
+    print("The lamp has no letters for that.")
+    return 1
+  end
+  send(sent)
+  print("Sent: " .. sent)
   return 0
 end
 ]==],
+  ["answer.csv"] = [==[
+light,dark
+1,1
+1,7
+1,1
+1,1
+1,3
+1,3
+1,7
+3,1
+1,1
+3,1
+3,3
+3,1
+3,1
+3,3
+1,1
+1,1
+3,7
+3,3
+3,1
+3,1
+3,3
+3,1
+3,1
+3,7
+1,1
+1,7
+3,1
+1,1
+3,3
+3,1
+1,3
+1,3
+1,1
+3,1
+3,7
+3,3
+1,1
+1,1
+1,1
+1,3
+1,1
+3,3
+3,7
+1,1
+1,1
+1,3
+3,1
+3,1
+3,3
+3,1
+3,3
+1,3
+3,1
+3,1
+3,3
+3,1
+1,3
+1,7
+1,1
+3,1
+3,3
+3,1
+3,1
+3,3
+1,1
+1,1
+3,3
+1,1
+3,1
+1,1
+1,3
+3,1
+1,1
+1,7
+3,1
+1,1
+3,1
+1,3
+3,1
+3,1
+3,3
+3,1
+3,3
+1,7
+]==],
   ["postcard.tl"] = [==[
 --- Makes a postcard, postcard.html, of the sky and of the stars that one constellation has.
+local Codec = require("cosmic.codec")
 local CsvFile = require("cosmic.csv.file")
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
@@ -199,12 +314,12 @@ local PAGE <const> = [[
 <style>
   body { margin: 0; padding: 1rem; background: #16161a; color: #2b2620; font: 1rem/1.6 Georgia, serif; }
   main { max-width: 34rem; margin: auto; padding: 1rem; background: #f3ead8; }
-  svg { display: block; width: 100%%; height: auto; background: #0a0a0f; }
+  img { display: block; width: 100%%; background: #0a0a0f; }
   h1 { margin: 1rem 0 0; font-size: 1.4rem; }
   summary { cursor: pointer; }
 </style>
 <main>
-%s
+<img alt="The sky" src="data:image/svg+xml;base64,%s">
 <h1>%s</h1>
 <p>%s</p>
 <details>
@@ -244,7 +359,7 @@ for line in BACK:gmatch("[^\n]+") do
 end
 paragraphs[#paragraphs + 1] = "<p><em>" .. safe(last) .. "</em></p>"
 local sky = assert(Fs.read("sky.svg"))
-assert(Fs.write("postcard.html", PAGE:format(safe(title), sky, safe(title), safe(table.concat(names, " and ")), table.concat(paragraphs, "\n"))))
+assert(Fs.write("postcard.html", PAGE:format(safe(title), Codec.base64(sky), safe(title), safe(table.concat(names, " and ")), table.concat(paragraphs, "\n"))))
 print("Wrote postcard.html.")
 ]==],
 }
