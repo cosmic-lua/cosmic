@@ -13,8 +13,6 @@ const ended=()=>new Promise(done=>{served.removeAllListeners('exit');served.on('
 let t=await fresh('from');await t.idle();
 await t.run('echo print\\(40 + 2\\) > sum.tl');await t.run('mkdir empty');
 await t.p.evaluate(async()=>{await tab.cosmic('secret',{name:'openrouter',value:'sk-or-v1-of-a-test'});await tab.kernel.write('theirs.tl',new TextEncoder().encode('print("agent")'),{inside:true});});
-// What an agent writes while the file is made has its mark in it, or is not in it.
-await t.p.evaluate(()=>{const {kernel}=tab;self.late=(async()=>{for(let i=0;!document.getElementById('carry');i++){await kernel.write(`late${i}.tl`,new TextEncoder().encode('print(2)'),{inside:true});await new Promise(done=>setTimeout(done,10));}})();});
 let key=await download(t);await t.ctx.close();
 assert(!fs.readFileSync(FILE).includes('sk-or-v1-of-a-test'));
 await serve();const URL=process.env.URL=`http://localhost:${PORT}/`;
@@ -28,9 +26,8 @@ assert.equal(await p.evaluate(()=>mode.textContent),'');
 await p.evaluate(()=>{const post=Worker.prototype.postMessage;Worker.prototype.postMessage=function(message,...more){if(message.do==='unpack'&&message.name)self.stopped=true;else post.call(this,message,...more);};});
 await p.fill('#gate input',key);await p.click('#act');await p.waitForFunction(()=>self.stopped);await p.reload();await p.waitForFunction(()=>/passkey/.test(act.textContent)&&!act.disabled);await p.click('#act');await p.waitForSelector('#gate input');
 await p.fill('#gate input',key.toUpperCase());await p.click('#act');await t.idle();
-const same=async()=>{assert.match(await t.run('cosmic sum.tl; ls'),/42[^]*empty/);assert.equal(await secret(t,'openrouter'),'sk-or-v1-of-a-test');assert.equal(await p.evaluate(()=>tab.kernel.marks.get('theirs.tl')),'agent');};
+const same=async()=>{assert.match(await t.run('cosmic sum.tl; ls'),/42[^]*empty/);assert.equal(await secret(t,'openrouter'),'sk-or-v1-of-a-test');assert.match(await t.run('cat theirs.tl'),/agent/);};
 await same();
-const late=await p.evaluate(async()=>{const all=(await tab.cosmic('files')).files.map(({path})=>path).filter(path=>/^late/.test(path));return [all.length,all.filter(path=>tab.kernel.marks.get(path)!=='agent')];});assert(late[0]>0);assert.deepEqual(late[1],[]);
 // No program there finds the sealed part, though the page has it.
 assert.equal((await fetch(URL+'state.sealed')).status,200);
 await t.p.evaluate(()=>tab.kernel.write('find.tl',new TextEncoder().encode(`local Store = require("cosmic.store") local n = 0 for _, db in ipairs(Store.databases()) do n = n + #(db:rows("SELECT 1 FROM payload WHERE path = 'desktop/state.sealed'") or {}) end print("sealed parts: " .. tostring(n))`)));

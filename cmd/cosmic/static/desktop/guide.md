@@ -203,7 +203,7 @@ Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a mod
 cosmic key openrouter
 ```
 
-The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. It asks you before it opens a site, reaches a host, or closes a window where something runs or is not saved:
+The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. It asks you before it opens a site or reaches a host. The rest of the desktop is free to it, but for a window with a text that you have not saved, and what was in a file before it changed it stays in `.old/`:
 
 ```sh
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."

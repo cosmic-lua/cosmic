@@ -4,8 +4,8 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   const phone=!!process.env.PHONE,t=await start(process.env.PROF||require('./lib.cjs').dir+'/apps'+(phone?'-phone':''),phone?{viewport:{width:402,height:812},isMobile:true,hasTouch:true}:{}),{p,ctx,reached}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const wait=ms=>p.waitForTimeout(ms),until=async(does,want,ms=20000)=>{let got;for(const end=Date.now()+ms;Date.now()<end;await wait(50)){got=await does();if(typeof want==='function'?want(got):got===want)return got;}return got;};
-  /** Writes a file as the person, as an agent's program, or as a page that an agent drew. */
-  const put=(name,text,who)=>p.evaluate(async([name,text,who])=>{const bytes=new TextEncoder().encode(text);if(who==='drawn')await tab.kernel.drawn(name,bytes);else await tab.kernel.write(name,bytes,who?{inside:true}:undefined);},[name,text,who]);
+  /** Writes a file as the person, or as an agent's program. */
+  const put=(name,text,who)=>p.evaluate(async([name,text,who])=>{const bytes=new TextEncoder().encode(text);await tab.kernel.write(name,bytes,who?{inside:true}:undefined);},[name,text,who]);
   const read=name=>p.evaluate(async name=>{await tab.kernel.saving;const b=await tab.kernel.bytes(name);return b&&new TextDecoder().decode(b);},name);
   const app=name=>p.locator('.window.apps',{has:p.locator('h2',{hasText:name})}),shows=async(at,sel,want)=>until(async()=>(await at.locator(sel).allTextContents().catch(()=>[])).join('|'),want);
   const open=async name=>{await p.evaluate(()=>tab.open('terminal'));await t.type('open '+name);};
@@ -40,13 +40,12 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   const counter='local Ui = require("cosmic.ui")\nlocal count = 0\nUi.run({\n  title = "Bad",\n  every = 1,\n  tick = function() count = count + 1 end,\n  draw = function(): Ui.Node return Ui.text(tostring(count)) end,\n})\n';
   await put('apps/bad.tl',counter);ok('a change starts it anew, and it ticks',Number(await shows(app('Bad'),'.ui-text',x=>Number(x)>1))>1,await app('Bad').innerText());
 
-  // Who wrote it: a program of an agent's, or a page that an agent drew; and an agent opens its own.
+  // Whoever wrote it, it runs, and an agent opens its own.
   await put('apps/theirs.tl',counter.replace('"Bad"','"Theirs"'),'agent');await open('theirs');
-  ok('one that an agent\'s program wrote is asked for',/^Let the app “Theirs” run\?$/.test(await answer(false)??''));ok('and a no is a no',/did not let/.test(await shows(app('Theirs'),'.body',x=>/did not/.test(x))));
+  ok('one that an agent\'s program wrote runs, with no question',Number(await shows(app('Theirs'),'.ui-text',x=>Number(x)>0))>0&&!await t.ask(),await app('Theirs').innerText());
   await p.evaluate(()=>tab.open('terminal'));const mine=await t.run('local d = require("mcp.desktop")\nassert(require("cosmic.fs").write("apps/own.tl", [==['+counter.replace('"Bad"','"Own"')+']==]))\nlocal w = d.open({what="own"})\nprint(w.kind, w.file, #w.problems, d.read({window=w.window}).text)\nassert(require("cosmic.fs").write("apps/wrong.tl", "local x: integer = nil"))\nprint(d.open({what="apps/wrong.tl"}).problems[2])');
   ok('an agent opens its own, and reads what is wrong',/app\s+apps\/own.tl\s+0\s+\d+/.test(mine.said)&&/want|integer/.test(mine.said.split('\n').slice(1).join())&&!mine.asked.length,mine);
 
-  await p.locator('.window.apps',{has:p.locator('h2',{hasText:'Theirs'})}).locator('.close').click();await p.evaluate(()=>tab.open('terminal'));await t.type('desk open what=theirs');ok('the person\'s own `desk open` asks too',/Theirs/.test(await answer(false)??''));
   // One that is busy for a while loses nothing of what is done meanwhile, and hears nothing of its own writes.
   await put('apps/slow.tl',`local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
@@ -57,16 +56,16 @@ Ui.run({ title = "Slow", changed = function(path: string) if path == "slow.txt" 
     Clock.sleep(1500000000)!
     count = count + 1
     Fs.write("slow.txt", tostring(count))!
-    Fs.write(".hidden.txt", "x")!
+    Fs.write(".old/x.txt", "x")!
   end), Ui.field("Text", text, { change = function(now: string) text = now end }) })
 end })
 `);await open('slow');const slow=app('Slow');await slow.locator('button',{hasText:'Wait'}).click();await slow.locator('.ui-field input').click();await p.keyboard.type('Call the plumber on Monday');
   ok('nothing typed is lost while it is busy',/n 1$/.test(await shows(slow,'.ui-text',x=>/n 1$/.test(x)))&&(await wait(400),await slow.locator('.ui-field input').inputValue())==='Call the plumber on Monday',await slow.locator('.ui-field input').inputValue());
   ok('it hears nothing of its own write',/^own 0/.test(await shows(slow,'.ui-text',()=>true))&&await read('slow.txt')==='1',await slow.innerText());
-  ok('a write that is refused is told',await p.evaluate(()=>tab.desk.windows().find(w=>w.name==='Slow').problems.join().includes('.hidden.txt')),await p.evaluate(()=>tab.desk.windows().find(w=>w.name==='Slow').problems));
+  ok('a write that is refused is told',await p.evaluate(()=>tab.desk.windows().find(w=>w.name==='Slow').problems.join().includes('.old/x.txt')),await p.evaluate(()=>tab.desk.windows().find(w=>w.name==='Slow').problems));
   await p.evaluate(()=>Promise.all([tab.desk.view('apps/bad.tl',{}),tab.desk.view('apps/bad.tl',{})]));await slow.locator('.close').click();
 
-  // What an app may not: hidden files, hosts, and parts that are none.
+  // What an app may not: hosts, and parts that are none.
   await put('.secret','hidden');
   await put('apps/spy.tl',`local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
@@ -87,7 +86,7 @@ Ui.run({ title = "Spy", draw = function(): Ui.Node
   })
 end })
 `);await open('spy');const spy=app('Spy');
-  ok('it reads no hidden file',await shows(spy,'.ui-text[data-tone=soft]','nothing')==='nothing',await spy.innerText());
+  ok('it reads any file',await shows(spy,'.ui-text[data-tone=soft]','hidden')==='hidden',await spy.innerText());
   reached.length=0;await spy.locator('button',{hasText:'Send'}).click();ok('it asks for a host',/evil\.example/.test(await answer(false)??''));
   ok('and reaches none',/^not sent/.test(await shows(spy,'.ui-text[data-tone=bad]',x=>/^not sent/.test(x)))&&!reached.length,[await spy.innerText(),reached]);
   await put('apps/raw.tl','local Env = require("cosmic.env")\nlocal Fs = require("cosmic.fs")\nassert(Env.get("COSMIC_WINDOW") == "1")\nFs.stdout:write([[{"view":1,"count":0,"title":"Raw","root":{"kind":"iframe","text":"x"}}]] .. "\\n")!\nFs.stdin:read(1)!\nFs.stdin:read(1)!\n');await open('raw');
