@@ -62,21 +62,28 @@ function plain(event) {
   target.setRangeText([...typed].map(one => PLAIN[one] ?? one).join(''), from, at, 'end');
 }
 
+const make = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
+/** What comes from below over the whole page, with `inside` at its end: a tap beside that closes it, and reaches nothing else. */
+export function sheet(id, inside) {
+  const node = make('div', {id, className: 'sheet', popover: 'auto', onclick: event => { if (event.target === node) node.hidePopover(); }}, inside);
+  return node;
+}
 /** A swipe goes at least this far, in pixels. */
 const SWIPE_LEAST = 50;
 /** The button of all windows and their list, and the swipe along the bar. `all()` is the windows in the order they were opened, `front(w)` shows one,
  *  `opens` has a function for each kind that the list offers. */
 function switches(desk, {all, front, opens}) {
-  const make = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
-  const list = make('div', {id: 'windows', popover: 'auto'}), button = make('button', {id: 'all', ariaLabel: 'All windows', popoverTargetElement: list});
-  const draw = () => list.replaceChildren(...all().map(w => {
+  const rows = make('div'), list = sheet('windows', rows), button = make('button', {id: 'all', ariaLabel: 'All windows', popoverTargetElement: list});
+  const draw = () => rows.replaceChildren(...all().map(w => {
     const {classList} = w.node, says = [classList.contains('agents') && 'Agent', classList.contains('apps') && 'App', {asks: 'asks you', working: 'at work'}[w.state]].filter(Boolean).join(', ');
-    const to = make('button', {className: 'to', onclick: () => { list.hidePopover(); front(w); }}, w.heading(), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
+    const to = make('button', {className: 'to', onclick: () => goes(w)}, make('span', {}, w.heading()), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
     // One that is not saved says so in its bar, and stays.
-    if (!w.main) row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { w.shut(); if (all().includes(w)) { list.hidePopover(); front(w); } else draw(); }}));
+    if (!w.main) row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { if (all().includes(w)) w.shut(); if (all().includes(w)) goes(w); else draw(); }}));
     return row;
   }), make('p', {className: 'new'}, ...Object.entries(opens).map(([name, open]) => make('button', {textContent: name, onclick: () => { list.hidePopover(); open(); }}))));
   list.addEventListener('beforetoggle', event => { if (event.newState === 'open') draw(); });
+  // One may have closed since the list was drawn.
+  const goes = w => { if (!all().includes(w)) return draw(); list.hidePopover(); front(w); };
   let from = null;
   const bar = event => PHONE.matches && event.target.closest('.window > header');
   desk.addEventListener('pointerdown', event => { from = bar(event) ? event.clientX : null; });

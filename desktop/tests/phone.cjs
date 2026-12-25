@@ -22,16 +22,31 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  const seen=()=>t.p.evaluate(()=>[...document.querySelectorAll('.window')].map(w=>{const {y,width,height}=w.getBoundingClientRect(),shown=[w,...w.children].some(node=>getComputedStyle(node).visibility==='visible');return [w.querySelector('h2').textContent,shown,y,width,height].join()}));
  assert.deepEqual(await seen(),['Terminal','Files','sky.tl','Terminal 2'].map(name=>`${name},${name==='Terminal 2'},0,402,812`));
  b=await box('.front > header');assert.deepEqual([b.y,b.height],[760,52]);
- assert.equal(await t.p.evaluate(()=>getComputedStyle(document.querySelector('#all'),'::before').content&&document.querySelectorAll('.window').length),4);
  await t.p.locator('#all').tap();await t.p.waitForTimeout(150);await shot(4);assert.deepEqual((await rows()).map(text=>text.trim()),['Terminal','Files','sky.tl','Terminal 2']);
  assert.equal(await list.locator('p').first().locator('.off').count(),0,'the first terminal stays');
  await list.getByRole('button',{name:'Files',exact:true}).first().tap();assert.equal(await front(),'Files');assert.equal(await list.isVisible(),false);
  await t.p.locator('.front h2').tap();await list.getByRole('button',{name:'Close Files'}).tap();assert.deepEqual((await rows()).map(text=>text.trim()),['Terminal','sky.tl','Terminal 2']);assert(await list.isVisible(),'it stays for the next');
- await t.p.touchscreen.tap(200,60);assert.equal(await list.isVisible(),false,'a tap beside it closes it');
+ // A tap beside it closes it, and does nothing to what is below.
+ await list.evaluate(node=>node.hidePopover());await t.p.evaluate(()=>{self.met=[];for(const what of ['pointerdown','mousedown','click'])document.querySelector('#desk').addEventListener(what,()=>met.push(what),true)});await t.p.locator('#all').tap();
+ await t.p.touchscreen.tap(200,60);assert.equal(await list.isVisible(),false);await t.p.waitForTimeout(400);assert.deepEqual(await t.p.evaluate(()=>met),[]);
+ // A window that closes while the list stands is not shown by its row.
+ await t.type('open files');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='Files');await t.p.locator('#all').tap();
+ await t.p.evaluate(()=>[...document.querySelectorAll('.window')].find(w=>w.querySelector('h2').textContent==='sky.tl').querySelector('.close').click());await list.getByRole('button',{name:'sky.tl',exact:true}).tap();
+ assert(await list.isVisible());assert.deepEqual((await rows()).map(text=>text.trim()),['Terminal','Terminal 2','Files']);assert.equal(await t.p.locator('.window.front').count(),1);
+ // Whose a window is stays in sight beside a long name, whatever desktop.css says; so does the button, and what is behind stays there.
+ const css=text=>t.p.evaluate(text=>tab.kernel.write('desktop.css',new TextEncoder().encode(text)),text);
+ await list.getByRole('button',{name:'Close Files'}).tap();await list.getByRole('button',{name:'Terminal 2',exact:true}).tap();
+ await t.p.evaluate(()=>{const w=document.querySelector('.window.front');w.classList.add('agents');w.querySelector('h2').textContent='A name that is as long as a name can be, and longer'});
+ await css(':root { --paper: rgb(1, 2, 3) } small, #all { display: none !important } .window * { visibility: visible !important } #all { left: 200px !important }');await t.p.waitForFunction(()=>getComputedStyle(document.documentElement).getPropertyValue('--paper')==='rgb(1, 2, 3)',null,{timeout:5000});
+ b=await t.p.locator('#all').boundingBox();assert.deepEqual([b.x,b.y,b.width],[0,760,62]);
+ await t.p.locator('#all').tap();const whose=await list.locator('small',{hasText:'Agent'}).boundingBox();assert(whose.x>200&&whose.x+whose.width<=402-52,JSON.stringify(whose));await shot('whose');
+ await list.getByRole('button',{name:'Terminal',exact:true}).tap();await t.p.waitForTimeout(100);assert.equal(await t.p.evaluate(()=>getComputedStyle([...document.querySelectorAll('.window.agents')].at(-1)).clipPath),'inset(100%)');
+ await t.p.evaluate(()=>tab.kernel.remove('desktop.css'));await t.p.evaluate(()=>{const w=document.querySelector('.window.agents');w.classList.remove('agents');w.querySelector('h2').textContent='Terminal 2'});await t.p.locator('#all').tap();await list.getByRole('button',{name:'Terminal 2',exact:true}).tap();await t.type('edit sky.tl');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='sky.tl');
  // A swipe along the bar goes to the next window, and round; one that is short does not.
  const swipe=far=>t.p.evaluate(far=>{const at=document.querySelector('.front h2'),tell=(type,clientX)=>at.dispatchEvent(new PointerEvent(type,{clientX,clientY:780,bubbles:true}));tell('pointerdown',200);tell('pointerup',200+far)},far);
+ const touch=await t.ctx.newCDPSession(t.p),finger=async far=>{const at=(type,...x)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:x.map(x=>({x,y:780}))});await at('touchStart',200);for(const part of [.3,.6,1])await at('touchMove',200+far*part);await t.p.waitForTimeout(100);await at('touchEnd');};
  await list.evaluate(node=>node.hidePopover());await t.p.locator('#all').tap();await list.getByRole('button',{name:'Terminal',exact:true}).tap();
- for(const [far,name] of [[-80,'sky.tl'],[-80,'Terminal 2'],[-80,'Terminal'],[80,'Terminal 2'],[20,'Terminal 2'],[-80,'Terminal']]){await swipe(far);assert.equal(await front(),name)}
+ for(const [far,name] of [[-80,'Terminal 2'],[-80,'sky.tl'],[-80,'Terminal'],[80,'sky.tl'],[20,'sky.tl'],[-80,'Terminal']]){await finger(far);await t.p.waitForTimeout(100);assert.equal(await front(),name)}
  assert.equal(await t.p.evaluate(()=>document.activeElement.closest('.window')),null,'a swipe opens no keyboard');
  // The row of keys, and what iOS makes of quotes.
  await t.p.locator('.first .term').tap();await t.p.evaluate(()=>keyboard(443,0));await t.p.waitForTimeout(150);
@@ -48,7 +63,7 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
  // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
- await swipe(80);
+ await swipe(-80);
  assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['INPUT','Terminal 2']);
  await t.type('edit lost.tl');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='lost.tl',null,{timeout:3000});assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY');
  await t.p.evaluate(()=>keyboard(0));await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await shot(6);

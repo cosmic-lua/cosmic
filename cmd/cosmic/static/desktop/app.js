@@ -869,6 +869,8 @@ function front(w) {
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
   // On a phone the others are out of sight, so what is typed goes to this one, or nowhere.
   if (!PHONE.matches || w.node.contains(document.activeElement)) return;
+  // Who writes in a sheet or a question goes on there.
+  if (document.activeElement?.closest('[popover]')) return;
   if (w.terminal && document.body.classList.contains('typing')) return w.terminal.input.focus();
   if (document.activeElement?.closest('.window')) document.activeElement.blur();
 }
@@ -1133,7 +1135,7 @@ async function goes_on(path) {
   if (path !== 'stars.csv' || !w) return;
   const {touched} = hands, {say, named} = await story('saved'); if (!say) return;
   w.terminal.say(say, 'hint');
-  // On a phone the terminal is folded away, and the way on with it.
+  // On a phone the terminal may be out of sight, and the way on with it.
   if (PHONE.matches && named && hands.touched === touched) front(w);
 }
 const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;

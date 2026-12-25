@@ -33,6 +33,8 @@ export class Hosts {
   forget() { this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
 }
 
+/** What lies over the windows of a phone: phone.js. */
+const SHEET = '.sheet:popover-open';
 /** The bar where the page asks for an agent: one question at a time. */
 export class Asker {
   constructor(node) {
@@ -61,13 +63,13 @@ export class Asker {
     });
   }
   /** Watches the question while it is there: once it moves, a finger may be on its way to something else, so it takes no
-   *  answer for a while, nor under the page's own modal dialog; and it leaves a talk where a part of it is no longer seen. */
+   *  answer for a while, nor under a sheet or the page's own modal dialog; and it leaves a talk where a part of it is no longer seen. */
   watch() {
     cancelAnimationFrame(this.watching);
     if (!this.waiting.length) return;
     const {node} = this;
     if (node.parentNode === document.body ? !node.matches(':popover-open') : !this.waiting[0].by?.talk?.takes(node, false)) this.over();
-    if (this.moved() || document.querySelector('dialog:modal')) this.settle();
+    if (this.moved() || document.querySelector('dialog:modal, ' + SHEET)) this.settle();
     this.watching = requestAnimationFrame(() => this.watch());
   }
   /** Whether its buttons are elsewhere than when this was last asked. */
@@ -77,11 +79,11 @@ export class Asker {
     return now !== was;
   }
   /** Puts the question where it is asked: into the talk with the agent that asks, as long as it is seen whole there, or over
-   *  the windows. */
+   *  the windows and a sheet. */
   place() {
     const {node} = this;
     node.popover = null;
-    if (!this.waiting[0]?.by?.talk?.takes(node, true)) this.over();
+    if (document.querySelector(SHEET) || !this.waiting[0]?.by?.talk?.takes(node, true)) this.over();
   }
   /** Puts it over all that the page has, by the browser's own top layer: no `z-index` reaches it there. The page's own
    *  modal dialog takes all clicks, so a question waits under it, and `watch` puts it over the page once that is closed. */
