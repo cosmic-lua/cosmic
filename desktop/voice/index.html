@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self' https:; base-uri 'none'">
+<title>Speak to this page</title>
+<style>
+  body { margin: 0 auto; max-width: 34em; padding: 24px 18px; font: 17px/1.5 system-ui, sans-serif; color-scheme: light dark; }
+  textarea { box-sizing: border-box; width: 100%; padding: 10px; font: inherit; }
+  button { min-width: 64px; min-height: 48px; margin: 12px 0; font: inherit; }
+  svg { width: 20px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; vertical-align: middle; }
+  #log { font-size: 14px; white-space: pre-wrap; }
+</style>
+<h1>Speak to this page</h1>
+<p>Press the microphone, speak English, and press again. The first time, this page then loads 79 MB. The words are made on this device, and what you say stays on it.</p>
+<textarea id="text" rows="5" aria-label="What was heard"></textarea>
+<div id="ear"></div>
+<div id="log" role="log"></div>
+<script type="module" src="trial.js"></script>
+</html>

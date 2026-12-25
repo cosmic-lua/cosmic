@@ -92,12 +92,22 @@ export class Chat {
   /** The question is answered, also one that is kept and not shown yet. */
   unasks() { this.leaves(); if (this.kept !== false) { this.kept = false; this.page.asked(''); } }
   note(text) { return this.add(el('p', 'aside', text)); }
+  /** Offers to do what `label` says, and gives whether the person wants it. */
+  offers(text, label) {
+    const note = this.note(text), row = this.add(el('p', 'links'));
+    this.down();
+    return new Promise(done => {
+      const over = yes => { note.remove(); row.remove(); this.refuse = null; done(yes); };
+      this.refuse = () => over(false);
+      for (const [says, yes] of [[label, true], ['Not now', false]]) { const button = el('button', yes ? 'main' : '', says); button.type = 'button'; button.onclick = () => over(yes); row.append(button); }
+    });
+  }
 
   /** Shows what was said, or asks for what is missing. */
   async open() {
     if (this.closed) return;
     const mine = ++this.epoch;
-    this.log.replaceChildren(); this.question = null;
+    this.log.replaceChildren(); this.question = null; this.refuse?.();
     const {length} = await this.page.models();
     if (mine !== this.epoch) return;
     if (!length) return this.keyless();

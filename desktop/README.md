@@ -34,7 +34,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - [`comment.js`] offers a button for words that the person selects in a talk, a file or a terminal while a chat is open: they
   stand above the message field with where they are from, and go with the next message.
 - [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
-  key that the tab holds, and the words come into the message field, to be read before they are sent.
+  key that the tab holds, and the words come into the message field, to be read before they are sent. With no such key
+  [`voice.js`] writes them down in the tab: it loads an engine and a model once the person says so, and keeps them. `voice/`
+  makes the engine, which lies at https://use.cosmic.as/voice/, apart from the versions of the page, and `voice/trial.sh DIR` lays
+  that folder out, with a page to try it alone.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
@@ -81,4 +84,5 @@ token: those go by the browser. The config and the token lie with the node's key
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`tests/exit.cjs`]: tests/exit.cjs
+[`voice.js`]: ../cmd/cosmic/static/desktop/voice.js
 [`tests/wireguard.cjs`]: tests/wireguard.cjs

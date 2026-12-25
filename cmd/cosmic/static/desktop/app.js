@@ -13,6 +13,7 @@ import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
 import {editor} from './highlight.js';
+import * as voice from './voice.js';
 import {IOS, PHONE, phone} from './phone.js';
 
 const $ = id => document.getElementById(id);
@@ -1066,8 +1067,17 @@ function chat(number = 1, name, model, starter) {
     },
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
+  // By a company whose key is here, or else in this tab, where the person lets it load what that takes.
+  const hear = async (sound, type, loaded) => {
+    const {text} = await cosmic('hear', {body: to64(sound), type});
+    if (text) return text;
+    if (!await voice.ready() && !await w.chat.offers(`No key of a company that writes down speech is here. This page can do it by itself, in English, and then what you say stays on this device. It loads ${voice.MB} MB for that, once.`, `Load ${voice.MB} MB`)) return null;
+    const words = await voice.hear(sound, loaded);
+    if (!words) throw new Error('No words were heard.');
+    return words;
+  };
   w.chat = new Chat(w.body, {
-    models: async () => (await cosmic('hello')).models, hear: async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text, key: name => type(`cosmic key ${name}`), front, working, title: model => w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
+    models: async () => (await cosmic('hello')).models, hear, key: name => type(`cosmic key ${name}`), front, working, title: model => w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
     undo: path => kernel.undo(path), remember: id => tab.secret(held, String(id)).catch(error => note(error.message)),
     asked: text => tab.secret(held + '.asks', text).catch(error => note(error.message)), question: async () => { try { return JSON.parse((await tab.secret(held + '.asks')).value || 'null'); } catch { return null; } },
     elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
