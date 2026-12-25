@@ -26,6 +26,11 @@ function contrast(...colors) {
   }
   return (Math.max(...lights) + 0.05) / (Math.min(...lights) + 0.05);
 }
+/** Whether a finger finds `node` at one of nine places in it. */
+function met(node) {
+  const {left, top, width, height} = node.getBoundingClientRect();
+  return [.1, .5, .9].some(x => [.1, .5, .9].some(y => node.contains(document.elementFromPoint(left + width * x, top + height * y))));
+}
 function seen(node) {
   const {left, top, right, bottom, width, height} = node.getBoundingClientRect();
   return node.checkVisibility({opacityProperty: true, visibilityProperty: true}) && width > 60 && height > 20 && right > 30 && bottom > 10 && left < innerWidth - 30 && top < innerHeight - 10;
@@ -34,12 +39,14 @@ function seen(node) {
 /** Lays the style `css` over the desktop. `nodes` are windows that must stay seen: a style that hides one is not taken.
  *  Returns whether it is taken, and what is wrong with it. */
 export function dress(css, nodes) {
-  const problems = [], were = nodes.filter(node => { sheet.disabled = true; return seen(node); });
+  const problems = [];
+  sheet.disabled = true;
+  const were = nodes.filter(seen), found = nodes.filter(met);
   sheet.replaceSync(css); off = PLAIN; sheet.disabled = PLAIN;
   if (css.replace(/\/\*[^]*?\*\//g, '').trim() && !sheet.cssRules.length) problems.push('no rule of it is CSS');
   if (/@import/.test(css)) problems.push('@import is left out: all of the style stands in this one file');
   if (/url\(\s*["']?(?!data:)/.test(css)) problems.push('url() loads nothing here but data: pictures');
-  if (were.some(node => !seen(node))) { off = true; problems.push('not taken, as it hides the main windows'); }
+  if (were.some(node => !seen(node)) || found.some(node => !met(node))) { off = true; problems.push('not taken, as it hides the main windows'); }
   else for (const node of were) {
     const {color} = getComputedStyle(node.lastElementChild), {backgroundColor} = getComputedStyle(node), far = contrast(color, backgroundColor);
     if (far < 4.5) { problems.push(`text is hard to read: ${color} on ${backgroundColor} is ${far.toFixed(1)}:1, and 4.5:1 is the least`); break; }

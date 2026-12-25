@@ -33,7 +33,7 @@ const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', '
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => !!this.program?.mixed), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
@@ -59,6 +59,8 @@ export class Shell {
     }
   }
   stop() { this.over = true; this.program?.kill(); }
+  /** Takes note of a line that goes to the prompt. What runs beside the next one keeps what it may do. */
+  line(text) { if (this.program && !this.agent && !this.beside) { this.program.mixed = this.kernel.names(text); this.beside = this.program.mixed && /&(?!&)/.test(text.replaceAll('&&', '')); } }
   /** Ctrl-C. A shell that does not answer it is ended by the next. */
   interrupt() {
     const now = Date.now();

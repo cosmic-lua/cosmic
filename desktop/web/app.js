@@ -590,7 +590,7 @@ const desk = {
   async draw(w, title, html, agent) {
     const names = new Set((await tab.files()).map(file => file.path)), leaf = title.toLowerCase().normalize('NFKD').replace(/[^a-z\d]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'drawing';
     let file = w?.file;
-    for (let i = 1; !file; i++) { const name = `${leaf}${i > 1 ? '-' + i : ''}.html`; if (!names.has(name)) file = name; }
+    for (let i = 1; !file; i++) { const name = `${leaf}${i > 1 ? '-' + i : ''}.html`; if (!names.has(name) && ![...windows.values()].some(w => w.file === name)) file = name; }
     if (w && !w.node.isConnected) throw new Error('that window is closed');
     if (w) { w.draws(title, html); front(w); } else w = browse('', undefined, {agent, title, html});
     w.file = file; w.html = html;
@@ -967,7 +967,7 @@ async function typed(text, init) {
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 /** What a page of an agent's may do at a time: commands, the time of one, the letters of a message. */
-const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16, HAND_MS = 5000;
+const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16, HAND_MS = 2000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
@@ -1003,7 +1003,7 @@ function browse(url, from, {agent, title, html} = {}) {
   };
   const at = () => is_drawn && now.url === DRAWN ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
   const may = new Map(), running = new Set();
-  let helper = null;
+  let helper = null, waits = 0;
   /** Asks for a page that no agent wrote, once while its window is open. */
   const allowed = async () => {
     await kernel.saving;
@@ -1036,12 +1036,14 @@ function browse(url, from, {agent, title, html} = {}) {
     // Written anew, as the page may have sent what is no JSON.
     json = JSON.stringify(JSON.parse(json));
     if (json.length > SENT_MOST) throw new Error('a message holds 64 KB at most');
-    const {ear} = [...agents.values()].find(({ear}) => ear) ?? {};
+    const {ear} = w.agent && [...agents.values()].find(({ear}) => ear) || {};
     if (ear || !by_hand) { w.sent.push(json); w.sent.splice(0, Math.max(0, w.sent.length - 100)); ear?.(); return; }
     if (!talk()) throw new Error('no chat is open: type `open chat`');
-    // One for each click, whose word holds five seconds in a browser.
-    if (Date.now() - (w.told ?? -HAND_MS) < HAND_MS) throw new Error('one message in five seconds');
-    w.told = Date.now(); talk().say(`${named(w)} says: ${json}`, true);
+    // A click counts for some seconds in a browser: what a page sends by itself in them is little, and no click is lost.
+    if (waits >= 3) throw new Error('too many messages at a time');
+    waits++;
+    const at = w.told = Math.max(Date.now(), (w.told ?? 0) + HAND_MS);
+    setTimeout(() => { waits--; if (w.node.isConnected) talk()?.say(`${named(w)} says: ${json}`, true); }, at - Date.now());
   };
   w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
   const go = (...how) => settled = goes(...how);

@@ -31,12 +31,16 @@ const joined = parts => {
 /** What of a repository an agent changes as it works in it: the rest, as where it pushes and what its hooks run, is asked for. */
 const WORKS = /\.git\/(objects|refs|logs)\/|\.git\/(index|HEAD|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD|MERGE_MSG|COMMIT_EDITMSG|packed-refs|shallow)(\.lock)?$/;
 /** What is lost where it is removed, and what says which commits are the person's. */
-const HELD = /\.git\/(objects|logs)\//, REFS = /\.git\/(refs\/|HEAD$|packed-refs$)/;
-/** The commands that run what a file holds, and the files that a shell runs only where a line names them. */
-const RUNNERS = new Set(['repl', 'run', 'sh', 'test', 'build', '-e']), DATA = /\.(tl|lua|html?|css|md|txt|json|csv|tsv|svg|png|jpe?g|gif|webp|pdf|db|sqlite)$/i;
+const HELD = /(^|\/)(objects\/(?!info\/)|logs\/)/, REFS = /\.git\/(refs\/|HEAD$|packed-refs$)/;
+/** The commands that run what a file holds, and what is no program. */
+const RUNNERS = new Set(['repl', 'run', 'sh', 'test', 'build', '-e']), DATA = /\.(html?|css|md|txt|json|csv|tsv|svg|png|jpe?g|gif|webp|pdf|db|sqlite)$/i;
+/** Whether what is in `path` may be a program. */
+const runs = path => !DATA.test(path) && !/(^|\/)\.git\//.test(path);
 const MARKS_MOST = 20_000, VERSIONS = 5;
 /** Where the version of a file that the person had is kept, once an agent changes it. */
 export const before = path => '.old/' + path;
+/** Where an older one goes. */
+const version = (path, number) => `.old/.${number}/${path}`;
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
@@ -71,8 +75,11 @@ export class Kernel {
   async put(path, bytes, from) {
     if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
     if (from?.inside) await this.keep(path, from);
-    // What the person changes is theirs again; what a program of theirs changed that may run an agent's code is in doubt.
-    if (from?.inside) this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent'); else this.mark(path, from && this.mixes(from) ? 'doubt' : null);
+    // What the person changes is theirs again, which is noted before it is so; what a program of theirs wrote that may run an
+    // agent's code is in doubt.
+    if (from?.inside) this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent');
+    else if (from && this.mixes(from)) this.mark(path, 'doubt');
+    else if (this.marks.has(path)) { this.mark(path, null); await this.store(); }
     await this.cosmic('write', {path, body: to64(bytes)});
     this.told(path, bytes, from);
   }
@@ -86,7 +93,12 @@ export class Kernel {
     this.changed?.(path);
   }
   /** The bytes of `path`, or null where there is no such file. */
-  async bytes(path) { return this.cosmic('read', {path}).then(({body}) => from64(body), () => null); }
+  async bytes(path) {
+    try { return from64((await this.cosmic('read', {path})).body); } catch (error) {
+      if ((await this.cosmic('files')).files.some(file => file.path === path)) throw error;
+      return null;
+    }
+  }
   /** Whether what is in `path` is an agent's, and nothing of the person's. */
   agents(path) { return /^(agent|drawn)$/.test(this.marks.get(path)); }
   /** Keeps what the person has in `path` before `from`, of an agent, changes it. An older version of theirs moves on. */
@@ -96,8 +108,8 @@ export class Kernel {
     if (!now) return;
     const old = before(path), older = this.agents(old) ? null : await this.bytes(old);
     if (older && !REFS.test(path)) for (let i = VERSIONS, held = null; i > 0; i--) {
-      held = i > 1 ? await this.bytes(`${old}.${i - 1}`) : older;
-      if (held) await this.cosmic('write', {path: `${old}.${i}`, body: to64(held)});
+      held = i > 1 ? await this.bytes(version(path, i - 1)) : older;
+      if (held) await this.cosmic('write', {path: version(path, i), body: to64(held)});
     }
     await this.cosmic('write', {path: old, body: to64(now)});
     this.mark(old, null); this.told(old, now);
@@ -114,32 +126,38 @@ export class Kernel {
     return this.next(async () => {
       const old = before(path), was = await this.bytes(old), now = await this.bytes(path), marks = [this.marks.get(old), this.marks.get(path)];
       if (!was) throw new Error(`there is no version of ${path} from before`);
+      // The agent had removed it.
+      if (marks[0] === 'gone') {
+        if (now) await this.cosmic('write', {path: old, body: to64(now)});
+        await this.cosmic('remove', {path}); this.mark(old, null); this.mark(path, null); this.told(path, null);
+        return true;
+      }
+      if (!now) this.mark(old, 'gone');
       await this.cosmic('write', {path, body: to64(was)}); this.mark(path, marks[0]);
       if (now) { await this.cosmic('write', {path: old, body: to64(now)}); this.mark(old, marks[1]); this.told(old, now); }
       this.told(path, was);
       return this.agents(path);
     });
   }
-  /** Notes who wrote `path`: an `agent`, one that has `drawn` it, a program in `doubt`, or the person, who has no mark. */
+  /** Notes who wrote `path`: an `agent`, one that has `drawn` it, a program in `doubt`, or the person, who has no mark. The
+   *  version from before of one that is `gone` says that an agent had removed it. */
   mark(path, who) {
-    if ((this.marks.get(path) ?? null) === (who ?? null)) return;
+    if ((this.marks.get(path) ?? null) === who || path.endsWith('/')) return;
     if (who) this.marks.set(path, who); else this.marks.delete(path);
-    // An answer about what may run holds until there is something else to run.
-    if (who) this.trusted?.clear();
-    this.remember();
+    // An answer about what may run holds until an agent writes something else to run.
+    if (this.agents(path) && runs(path)) this.trusted?.clear();
+    if (this.known) this.marking ??= setTimeout(() => { this.store().catch(() => {}); }, 200);
   }
   /** Keeps the marks for the next time the page is loaded. */
-  remember() {
-    if (!this.known) return;
-    clearTimeout(this.marking);
-    this.marking = setTimeout(() => {
-      const all = [...this.marks].filter(([path]) => !/\.git\/objects\//.test(path)), code = all.filter(([path]) => !DATA.test(path) || /\.(tl|lua)$/.test(path));
-      this.cosmic('secret', {name: 'touched', value: JSON.stringify(Object.fromEntries(all.length > MARKS_MOST ? code.slice(-MARKS_MOST) : all))}).catch(() => {});
-    }, 200);
+  store() {
+    clearTimeout(this.marking); this.marking = null;
+    if (!this.known) return Promise.resolve();
+    const all = [...this.marks].filter(([path]) => !/\.git\/objects\//.test(path));
+    return this.cosmic('secret', {name: 'touched', value: JSON.stringify(Object.fromEntries(all.length > MARKS_MOST ? all.filter(([path]) => runs(path)).slice(-MARKS_MOST) : all))});
   }
   async marked() {
     try { for (const [path, who] of Object.entries(JSON.parse((await this.cosmic('secret', {name: 'touched'})).value || '{}'))) if (!this.marks.has(path)) this.marks.set(path, who); } catch {}
-    this.known = true; if (this.marks.size) this.remember();
+    this.known = true;
   }
   save(put, gone, say, from) {
     return this.next(async () => {
@@ -147,10 +165,18 @@ export class Kernel {
       for (const [path, bytes] of put) await this.put(path, bytes, from).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       for (const path of gone) from.lost.delete(path);
-      if (whole) for (const path of gone) await this.drop(path, from).catch(() => {});
+      if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });
     });
   }
 
+  /** Whether to give `name`, of a repository, the content `bytes`, or none, takes away what the person has there: an object
+   *  never changes, and a log only grows. */
+  async takes(name, bytes, here) {
+    if (!HELD.test(name) || !here.has(name) || this.agents(name)) return false;
+    if (!bytes) return true;
+    const was = await this.bytes(name) ?? new Uint8Array(), grown = bytes.length >= was.length && was.every((byte, i) => byte === bytes[i]);
+    return /(^|\/)logs\//.test(name) ? !grown : !(grown && bytes.length === was.length);
+  }
   /** Keeps what a program of an agent changed: the files freely, as what the person had stays. A git repository that holds a
    *  file of the person's is one thing, `NAME/.git`: what says where it pushes and what runs in it is asked for, and
    *  what would take its commits away. */
@@ -166,10 +192,11 @@ export class Kernel {
     };
     for (const name of names) if (!not.has(name)) {
       const [, base] = /^(.*?\/)\.git(\/|$)/.exec(name) ?? [], of = (base, file) => file.startsWith(base) && !this.agents(file) && !/\.git\/objects\//.test(file);
-      if (base) { if ((!WORKS.test(name) || (gone.includes(name) && HELD.test(name) && here.has(name))) && [...here.keys()].some(file => of(base, file))) others.set(name, base + '.git'); continue; }
+      if (base) { if ((!WORKS.test(name) || await this.takes(name, put.find(([one]) => one === name)?.[1], here)) && [...here.keys()].some(file => of(base, file))) others.set(name, base + '.git'); continue; }
       // One with no files beside it is its own folder.
-      const [, bare] = /^(.*\/)(?:config|commondir|hooks\/.*|info\/.*|objects\/info\/alternates)$/.exec(name) ?? [];
-      if (bare && here.has(bare + 'HEAD') && !this.agents(bare + 'HEAD')) others.set(name, bare.slice(0, -1));
+      const [, bare] = /^(.*\/)(?:config|commondir|hooks\/.*|info\/.*|objects\/info\/alternates|objects\/.*|logs\/.*)$/.exec(name) ?? [];
+      if (bare && /\/(objects\/(?!info\/alternates)|logs\/)/.test('/' + name) && !await this.takes(name, put.find(([one]) => one === name)?.[1], here)) continue;
+      if (bare && [...here.keys()].some(file => file === bare + 'HEAD' || file.startsWith(bare + 'objects/')) && [...here.keys()].some(file => file.startsWith(bare) && !this.agents(file))) others.set(name, bare.slice(0, -1));
     }
     if (others.size) {
       const things = [...new Set(others.values())], kept = new Set(from.agent ? await from.agent.kept(things) : things), now = await list();
@@ -197,9 +224,9 @@ export class Kernel {
     let finish, live = false, over = false;
     const missed = [], git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, lost: new Set(), theirs: new Set(),
-      words, shell: !!serve, typed, mixed: mixed || RUNNERS.has(words[0]) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
+      words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && [...this.marks.keys()].some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
-      input: bytes => { if (serve && !agent) this.typed(bytes); program.give({input: bytes}); }, give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
+      input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
       mark: () => program.give({mark: true}),
       end: () => program.input(new Uint8Array()),
@@ -290,19 +317,22 @@ export class Kernel {
     to({opened: true});
   }
 
-  /** Whether `program`, of the person's, may do what an agent wrote. A shell runs a script within itself: what the script
-   *  starts looks as if the person had typed it. */
-  mixes({shell, typed, mixed}) { return mixed ? this.marks.size > 0 : !!(shell || typed) && (this.names || [...this.marks.keys()].some(path => !DATA.test(path) && !/(^|\/)\.git\//.test(path))); }
-  /** Takes a line that goes to a shell of the person's: whether it names a file of an agent's, of whatever kind. */
-  typed(bytes) { const line = decoder.decode(bytes); this.names = [...this.marks.keys()].some(path => line.includes(path.split('/').at(-1))); }
+  /** Whether `program`, of the person's, may do what an agent wrote. */
+  mixes({mixed, guarded}) { return !!mixed && !guarded && this.marks.size > 0; }
+  /** Whether `line`, for a shell, may run a file of an agent's: it names one, or one that it does not name is a program and
+   *  the line runs a script or says its words in another way. */
+  names(line) {
+    const all = [...this.marks.keys()].filter(path => !/(^|\/)\.git\//.test(path));
+    return all.some(path => line.includes(path.split('/').at(-1))) || (all.length > 0 && /[*?[$`\\]/.test(line)) || (all.some(runs) && /(^|[\s;&|(])(sh|\.|source|eval|cosmic\s+(sh|run|test|build|repl|-e))\s|\.\/|\.(sh|tl|lua)\b/.test(line));
+  }
   /** Fails where `program` may do what an agent wrote and the person does not say yes to `what`, for which they are asked
    *  once until an agent writes something else. */
   async wary(program, what, signal) {
     if (!this.mixes(program)) return;
     const said = this.trusted ??= new Map(), {shell, words} = program;
     if (!said.has(what)) {
-      const some = [...this.marks.keys()].filter(path => !/(^|\/)\.git\//.test(path)).sort((a, b) => DATA.test(a) - DATA.test(b)).slice(0, 3);
-      const asked = this.asks(`Let ${shell || !words ? 'the shell' : `“cosmic ${words.join(' ').slice(0, 200)}”`} ${what}?`, `It may run what an agent wrote or changed: ${some.join(', ')}.`, {signal});
+      const some = [...this.marks.keys()].filter(path => this.agents(path) && !/(^|\/)\.git\//.test(path)).sort((a, b) => runs(b) - runs(a)).slice(0, 3);
+      const asked = this.asks(`Let ${shell || !words ? 'the shell' : `“cosmic ${words.join(' ').slice(0, 200)}”`} ${what}?`, `It may run what an agent wrote or changed${some.length ? ': ' + some.join(', ') : ''}.`, {signal});
       said.set(what, asked);
       if (await asked !== true && said.get(what) === asked) said.delete(what);
       if (await asked !== true) throw new Error('not done: an agent changed what this may run, and you did not say yes');
