@@ -60,5 +60,21 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   // Of two changes at once the last one stays, and one program runs.
   for(const title of ['A','B','C'])await put('apps/files.tl',was.replace('title = "Files"',`title = "${title}"`));await until(()=>window(/^C$/).count(),x=>x===1);await wait(2500);
   ok('one program is left',await p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page).length)===1&&await window(/^C$/).count()===1);
+  // A folder that another program removed is not brought back by the window's, and one that it left empty stays.
+  // The last line does both in one program: a file becomes a folder, and a folder a file.
+  const SWAP=`cosmic -e 'local Fs = require("cosmic.fs") Fs.remove("swap")! Fs.mkdirs("swap")! Fs.remove_tree("turn")! Fs.write("turn", "z")!'`;
+  await p.evaluate(()=>tab.open('files'));await until(()=>window(/^C$/).count(),x=>x===1);for(const line of ['mkdir -p deep/er/est && echo a > deep/er/est/a.txt && echo b > deep/b.txt','rm -rf deep/er','mkdir -p left && echo c > left/c.txt','rm left/c.txt','rm -rf deep','mkdir -p many && for i in $(seq 300); do echo $i > many/$i.txt; done','cd many','rm *.txt','pwd','cd ..','echo x > swap && mkdir -p turn && echo y > turn/y.txt',SWAP]){await type(line);await t.idle();await wait(400);}
+  await put('after.txt','x');await wait(1500);const stays=await p.evaluate(async()=>{await tab.kernel.saving;return [...tab.kernel.files.keys()].filter(x=>/^((deep|left|many|swap|turn)\/|swap$|turn$)/.test(x)).sort();});ok('a folder that was removed stays away',stays.join()==='left/,many/,swap/,turn',stays);const listed=await window(/^C$/).locator('.body').innerText();ok('and the window has the file that took the name of a folder',/(^|\n)turn\s/.test(listed)&&!/swap/.test(listed),listed);
+  // One that nobody has opened runs already, knows the files as they are now.
+  if(!phone){
+    await window(/^C$/).locator('.close').click();await type('rm apps/files.tl');
+    const ready=()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page?.file==='apps/files.tl').length),there=async()=>{await wait(1000);return until(ready,x=>x===1);};
+    ok('it runs before it is opened',await there()===1&&await w.count()===0,await ready());ok('and nobody sees it',!await p.evaluate(()=>tab.desk.windows().some(w=>w.name==='Files')));
+    await put('later.txt','abc');await wait(500);
+    await wait(500);const [ms,seen]=await p.evaluate(()=>{const began=performance.now();tab.open('files');const w=tab.desk.windows().find(w=>w.name==='Files');return [performance.now()-began,w.body.innerText];});
+    ok('it shows at once, as the files are now',/later\.txt/.test(seen),seen);console.log(`one that runs already shows after ${ms.toFixed(0)} ms`);
+    await w.locator('.close').click();await there();await wait(500);await put('apps/files.tl',was.replace('title = "Files"','title = "D"'));await wait(3500);ok('the person\'s own is not run before they open it',await ready()===0,await ready());
+    await type('open files');ok('and is the one that opens',await until(()=>window(/^D$/).count(),x=>x===1)===1);
+  }
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

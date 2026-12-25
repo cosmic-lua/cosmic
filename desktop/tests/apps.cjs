@@ -96,7 +96,9 @@ end })
   await p.evaluate(()=>tab.open('terminal'));await t.type('cosmic lock');ok('it locks while apps run',/locked/.test(await until(()=>p.evaluate(()=>mode.textContent),x=>/locked/.test(x))),await t.text());
   ok('and they go on',/plumber/.test(await shows(app('Tasks'),'.ui-check',x=>/plumber/.test(x)))&&await until(()=>spy.locator('.ui-field').count(),1)===1,await app('Tasks').innerText());
   // The programs end with their windows.
-  const live=()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page).length);ok('those that run',await live()>=3,await live());
+  const live=()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page&&one.agent.page.file!=='apps/files.tl').length);ok('those that run',await live()>=3,await live());
   await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].forEach(x=>x.click()));ok('a closed one runs no more',await until(live,0)===0,await live());
+  // The window of files, which nobody has opened, ended for the lock, and runs again.
+  if(!phone)ok('one program is ready for the files',await until(()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page?.file==='apps/files.tl').length),1)===1);
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

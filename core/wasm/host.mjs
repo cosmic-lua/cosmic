@@ -1144,15 +1144,18 @@ export class Host {
     if (this.stopped) throw this.stopped;
   }
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
-   *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until they are taken. */
+   *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
+   *  handler is 0, of which the page tells by `shared.changed()`. */
   offer(path, url) {
     this.parents(path);
     this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666), {url}));
   }
   async answered(path, url, at) {
     const stream = Object.assign(this.openUrl(url), {url: path, offered: true});
-    await this.paused(() => stream.open || stream.ended);
-    if (stream.failed) refuse(E.NOENT);
+    try {
+      await this.paused(() => stream.open || stream.ended);
+      if (stream.failed) refuse(E.ACCES);
+    } catch (error) { stream.close(); throw error; }
     this.view.setUint32(at, this.descriptor(stream), true);
   }
 

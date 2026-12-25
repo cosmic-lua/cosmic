@@ -359,7 +359,11 @@ local function asks<A is Some, R is Some>(ask: Ask, name: string, takes: Shape.T
 end
 
 local record DesktopServer
+  --- The text of a window that shows `body`, in base 64, of the type `kind`.
+  said: function(kind: string, body: string): (string) | (nil, Failure)
 end
+
+DesktopServer.said = said
 
 --- The server of one agent, whose questions `ask` takes to the page.
 function DesktopServer.new(ask: Ask): McpServer.Instance

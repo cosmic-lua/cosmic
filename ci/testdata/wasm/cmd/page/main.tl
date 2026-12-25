@@ -291,10 +291,12 @@ local function offered(): integer
     local _, refused = file:write("no")
     print("refused " .. tostring(refused!.errno == sys.EINVAL))
     local _, gone = Fs.read("/offered/gone")
-    print("gone " .. tostring(gone!.errno == sys.ENOENT))
+    print("gone " .. tostring(gone!.errno == sys.EACCES))
   end)
   walk()
-  print((string.gsub("beneath C: @", "@", function(): string return assert(Fs.read("/offered/word")) end)))
+  print((string.gsub("beneath C: @", "@", function(): string
+    return assert(Fs.read("/offered/word"))
+  end)))
   return 0
 end
 

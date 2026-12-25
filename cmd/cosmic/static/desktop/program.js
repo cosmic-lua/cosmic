@@ -15,9 +15,9 @@ function remote(url, stream, held = false, named = true) {
   send({open: id, url, held, named});
   return {
     // Of an offered file, whose page says when it has done what was written.
-    unsent: () => unsent, done() { unsent = 0; host.changed(); },
+    unsent: () => unsent, done() { unsent--; stream.host.shared.changed(); },
     // Whoever is told that a file is written finds it.
-    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); if (stream.offered) unsent += bytes.length; send({write: id, bytes: bytes.slice()}); },
+    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); if (stream.offered) unsent++; send({write: id, bytes: bytes.slice()}); },
     close() { streams.delete(id); send({close: id}); },
   };
 }
@@ -69,6 +69,15 @@ function windows(ids) {
   for (const id of ids) for (const name of ['ctl', 'body']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
 }
 
+/** Removes the folders that are empty now that another program took `names` out of them, but for those in `stay`. */
+function empties(names, stay) {
+  const above = path => path.slice(0, path.lastIndexOf('/')), has = new Map();
+  for (const path of host.nodes.keys()) has.set(above(path), (has.get(above(path)) ?? 0) + 1);
+  for (const name of names) for (let at = name.endsWith('/') ? inside(name).slice(0, -1) : above(inside(name)); at.startsWith(HERE) && !has.get(at) && !kept.has(outside(at) + '/') && !stay.has(outside(at) + '/') && host.nodes.get(at)?.kind === 'dir'; at = above(at)) {
+    host.nodes.delete(at); has.set(above(at), has.get(above(at)) - 1);
+  }
+}
+
 /** Tells the page what the program changed since the last time. */
 function changes() {
   const put = [], gone = [], seen = new Set(), parents = new Set();
@@ -94,7 +103,14 @@ self.onmessage = async ({data}) => {
   if (data.mark) return host.stdin.mark();
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
   if (data.blob) return database.take(data.part, data.blob);
-  if (data.changes) { for (const change of data.changes) take(...change); return; }
+  if (data.changes) {
+    // What goes makes room for what comes, as a file may take the name of a folder.
+    const gone = data.changes.filter(([, blob]) => !blob), put = data.changes.filter(([, blob]) => blob);
+    for (const change of gone) take(...change);
+    if (gone.length) empties(gone.map(([name]) => name), new Set(put.map(([name]) => name)));
+    for (const change of put) take(...change);
+    return;
+  }
   if (data.windows && host) return windows(data.windows);
   if (data.stream) {
     const stream = streams.get(data.stream);

@@ -221,7 +221,7 @@ A page can also offer a file whose bytes it makes when a program asks
 (`Host.offer`). To open it opens a stream, and an open, a read or a write
 pauses the program inside that call until the page answers, in any coroutine
 and under C, by JSPI (`WebAssembly.Suspending`). The whole program stands
-still meanwhile, its tasks too, so the page answers soon. A browser without
+still meanwhile, its tasks too, and a shell hears no Ctrl-C, so a page must answer soon. A browser without
 JSPI has `Host.PAUSES` false, and its page offers no such file.
 
 That host has processes too. A program asks it for one by the files under

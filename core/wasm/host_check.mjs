@@ -580,8 +580,8 @@ async function offered() {
       if (url.endsWith('?r')) setTimeout(() => { stream.push(Buffer.from(word)); stream.end(); }, 5);
     }, 5);
     return {unsent: () => unsent, close() {}, write(bytes) {
-      unsent += bytes.length;
-      setTimeout(() => { if (`${Buffer.from(bytes)}` === 'no') return stream.fail('not that'); word += ` ${Buffer.from(bytes)}`; unsent = 0; host.changed(); }, 5);
+      unsent++;
+      setTimeout(() => { if (`${Buffer.from(bytes)}` === 'no') return stream.fail('not that'); word += ` ${Buffer.from(bytes)}`; unsent--; stream.host.shared.changed(); }, 5);
     }};
   };
   const host = new Host({args: ['page', 'offered'], schemes: {late}, out: (fd, bytes) => (fd === 1 ? said : told).push(bytes)});

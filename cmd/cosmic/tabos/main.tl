@@ -790,6 +790,14 @@ local class Desk
       local agent, line = ask["agent"], ask["line"]
       if not (agent is integer) then return nil, Failure.new("desktop takes an agent") end
       return self:desktop(agent, if line is string then line else nil end)
+    elseif what == "said" then
+      local kind, body = ask["type"], ask["body"]
+      if not (kind is string and body is string) then
+        return nil, Failure.new("said takes a type and a body")
+      end
+      local text, why = require("cmd.cosmic.tabos.desktop").said(kind, body)
+      if text == nil then return nil, why end
+      return { text = text }
     elseif what == "answer" then
       local number, value, why = ask["ask"], Json.object_of(ask["value"]), ask["why"]
       local question = if number is integer then self.asked[number] else nil end

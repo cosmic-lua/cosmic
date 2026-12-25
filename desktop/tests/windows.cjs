@@ -2,10 +2,12 @@
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{
 const d=L.dir+'/windows';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d),{p}=t;await t.idle();
 const ids=()=>p.evaluate(()=>tab.desk.windows().map(w=>w.id).sort((a,b)=>a-b)),run=async line=>{await p.locator('.live input').first().focus();const said=await t.run(line,20000);return said.slice(said.indexOf('\n')+1).replace(/\n\s*~ \$ \s*$/,'').trim();};
+// A hint of the desktop's may stand beside what is printed.
+const lists=async()=>/^\d+(\s+\d+)*$/m.exec(await run('ls /dev/windows'))[0].split(/\s+/).map(Number);
 const edits=async name=>{await run(`echo 'hello from ${name}' > ${name}`);await p.evaluate(name=>tab.edit(name),name);await p.waitForFunction(name=>document.querySelector(`textarea[data-path="${name}"]`)?.value,name);return (await ids()).at(-1);};
 const [main]=await ids(),one=await edits('one.txt'),two=await edits('two.txt');
 // The shell was there before the windows, and hears of them.
-assert.deepEqual((await run('ls /dev/windows')).split(/\s+/).map(Number),[main,one,two]);
+assert.deepEqual(await lists(),[main,one,two]);
 assert.equal(await run(`cat /dev/windows/${one}/body`),'hello from one.txt');
 assert.equal(await run('grep -l "from two" /dev/windows/[!1]/body'),`/dev/windows/${two}/body`);
 assert.equal(await run(`cat /dev/windows/${one}/body /dev/windows/${two}/body | wc -l`),'2');
@@ -17,9 +19,14 @@ assert.equal((await run(`echo front > /dev/windows/${one}/ctl; grep -l '"front":
 for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/whole pixels/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${one}/body`,/only read here/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
+await run(`echo 'local Fs, Proc, Child = require("cosmic.fs"), require("cosmic.proc"), require("cosmic.child") local word = ... if word == "in" then local f = Fs.open_write("/dev/windows/${two}/ctl")! f:write("place 60 70 400 300")! f:close()! print(Fs.read("/dev/windows/${two}/body")!) else local argv, env, fds = Proc.relaunch_command({ "in" }) local ran = Child.run(argv!, { env = env, fds = fds, timeout_ns = 9000000000 })! print(ran.code) end' > child.tl`);
+const childs=await run('cosmic run child.tl');assert.match(childs,/^hello from two[^]*\n0$/,childs);assert.equal((await row(two)).x,60);
+// Both ways at once is refused, and leaves the shell be; a page is read as its text.
+assert.match(await run(`cat <> /dev/windows/${two}/ctl || echo failed`),/not both[^]*failed$/);
+await run(`echo '<h1>Orders</h1><p>17 are <b>open</b></p>' > page.html`);await run('open page.html');const page=(await ids()).at(-1);assert.match(await run(`cat /dev/windows/${page}/body`),/# Orders\s+17 are \*\*open\*\*/);await run(`echo close > /dev/windows/${page}/ctl`);
 // A text of the person's that is not saved holds its window open.
 await p.locator('textarea[data-path="one.txt"]').fill('new words');assert.equal(await run(`cat /dev/windows/${one}/body`),'new words');assert.match(await run(`echo close > /dev/windows/${one}/ctl`),/not saved/);
-assert.equal(await run(`echo close > /dev/windows/${two}/ctl && echo closed`),'closed');assert.deepEqual(await ids(),[main,one]);assert.deepEqual((await run('ls /dev/windows')).split(/\s+/).map(Number),[main,one]);
+assert.equal(await run(`echo close > /dev/windows/${two}/ctl && echo closed`),'closed');assert.deepEqual(await ids(),[main,one]);assert.deepEqual(await lists(),[main,one]);
 // An agent reads the person's terminal by it, with no key in what it reads.
 await run('echo sk-or-v1-0123456789abcdef0123456789abcdef');
 const said=await p.evaluate(async line=>{const agent=tab.kernel.hand();try{return await agent.act('shell',{line});}finally{agent.end();}},`cat /dev/windows/${main}/body`);

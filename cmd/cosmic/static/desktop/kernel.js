@@ -154,7 +154,7 @@ export class Kernel {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false;
     const missed = [], git = typed && !agent && !inside && words[0] === 'git';
-    const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
+    const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -195,7 +195,7 @@ export class Kernel {
       else if ((kind === 'window' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; program.done.then(() => hand.end()); }
-        if (kind === 'window') windowed(rest, agent ?? program.hand, to, on); else this.desktop(agent ?? program.hand, to, on);
+        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on); else this.desktop(agent ?? program.hand, to, on);
       }
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
@@ -224,7 +224,7 @@ export class Kernel {
       await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, windows: this.windows});
       if (over) return this.command.stop(worker);
       live = true;
-      if (missed.length) worker.postMessage({changes: missed});
+      for (const changes of missed) worker.postMessage({changes});
       for (const message of waiting) worker.postMessage(message);
     }).catch(error => { say(`cosmic did not start: ${error.message}\n`); program.kill(134); });
     return program;
