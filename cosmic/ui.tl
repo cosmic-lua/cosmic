@@ -51,6 +51,10 @@ local class Pen
   width: number
   --- How high it is.
   height: number
+  --- Whether [`Pen:shade`] draws here. It is true until the desktop knows better.
+  gpu: boolean
+  --- The bytes that the desktop has of the last `shade`, or "".
+  mut held: string
   --- What was drawn, as the desktop takes it.
   marks: mut {{Json.Value}}
 
@@ -100,6 +104,19 @@ local class Pen
       error("ui: pixels takes a width and a height of 1 or more, and 4 bytes for each pixel", 2)
     end
     self:mark({ "pixels", x, y, width, height, Codec.base64(rgba) }, { x, y })
+  end
+
+  --- Fills the surface with what the graphics card makes of `shader`, text in WGSL with a function
+  --- `fn color(at: vec2f) -> vec4f`: the red, green, blue and how much it covers, from 0 to 1, of the place `at`, in pixels from
+  --- the top left corner. It may read `surface.size`, `values[i]`, the numbers of `values`, and `data[i]`, a `u32` of each four bytes of
+  --- `data`, which go to the card only where they are others than before. Where `gpu` is false it draws nothing: draw in another
+  --- way there. What is wrong in it is told as the errors of the app are, with its line.
+  function shade(self, shader: string, values?: {number}, data?: string)
+    local given = values or {}
+    local now = data or ""
+    local bytes = if now == "" then "" elseif now == self.held then "=" else Codec.base64(now) end
+    self.held = now
+    self:mark({ "shade", String.as_utf8(shader), Json.array(given), bytes }, given)
   end
 end
 
@@ -222,7 +239,7 @@ local record Ui
   --- heard, and `every` is there where the app has a `tick`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
   --- called with since the view before.
   ---
-  --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200}` asks for what a surface shows, and the answer is no view:
+  --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200, "gpu": true, "held": false}` asks for what a surface shows, and the answer is no view:
   --- `{"marks": [["clear", ""], …], "moves": false, "question": 3}`.
   record Window
     --- whose window it is
@@ -235,6 +252,8 @@ local record Ui
     acts: mut {integer: {function(string, string)}}
     --- the surfaces of the last view, by name
     mut surfaces: {string: Node}
+    --- the bytes that the desktop has for the shader of each surface
+    held: mut {string: string}
   end
 
   --- The variable by which the desktop tells a program that it has a window.
@@ -348,6 +367,16 @@ function Ui.picture(picture: Svg.Node, about: string): Ui.Node
   return { kind = "picture", text = about, value = Svg.render(picture) }
 end
 
+--- A knob to drag, from 0 to 1, which stands at `value`. `change` is called with where it stands then.
+function Ui.slider(label: string, value: number, change: function(value: number)): Ui.Node
+  return {
+    kind = "slider",
+    text = label,
+    part = value,
+    does = function(_: string, now: string) change(tonumber(now) or 0) end,
+  }
+end
+
 --- A canvas that `draw` draws on, `height` high and as wide as its place, which the pen says. It is known by `about`, which
 --- is read to a person who does not see it: no two in a window have the same. `draw` is called after each view and each change of
 --- its size, and with `moves` each time that the screen is painted, with the seconds since some moment. A window has at most 8 surfaces, each at most 2048 high. The program draws on it by itself, so it stays quick where the page is busy.
@@ -438,6 +467,8 @@ local record Heard
   count?: integer
   surface?: string
   question?: integer
+  gpu?: boolean
+  held?: boolean
   seconds?: number
   width?: number
   height?: number
@@ -486,7 +517,7 @@ end
 
 --- The window of `app`, for a test. [`Ui.hear`] tells it what happens.
 function Ui.window(app: Ui.App): Ui.Window
-  return { app = app, count = 0, view = 0, acts = {}, surfaces = {} }
+  return { app = app, count = 0, view = 0, acts = {}, surfaces = {}, held = {} }
 end
 
 --- Has the app of `window` do what `line` says, and returns the view that it draws then, one line of JSON. Nil and a [`Failure`]
@@ -500,10 +531,11 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   if surface ~= nil then
     -- One that the last view does not have is drawn no more.
     local marks: mut {{Json.Value}} = {}
-    local pen: Pen = { width = heard.width or 0, height = heard.height or 0, marks = marks }
+    local pen: Pen = { width = heard.width or 0, height = heard.height or 0, marks = marks, gpu = heard.gpu == true, held = if heard.held == true then window.held[surface] or "" else "" end }
     local node = window.surfaces[surface]
     local draw = if node ~= nil then node.draw else nil end
     if draw ~= nil then draw(pen, heard.seconds or 0) end
+    window.held[surface] = pen.held
     return Json.encode({ question = heard.question or 0, marks = Json.array(marks), moves = node ~= nil and node.moves == true })
   end
   local app = window.app

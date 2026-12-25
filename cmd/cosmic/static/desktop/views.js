@@ -47,6 +47,10 @@ const PARTS = {
     },
   },
   meter: {make: () => el('label', el('span'), el('progress')), set: (node, {text, part}) => { node.firstChild.textContent = words(text); node.lastChild.value = Number(part) || 0; }},
+  slider: {
+    make: tell => { const at = Object.assign(el('input'), {type: 'range', min: 0, max: 1, step: 'any'}); at.oninput = () => tell('change', at.value); return el('label', el('span'), at); },
+    set: (node, {text, part}, heard) => { node.firstChild.textContent = words(text); const at = node.lastChild; at.ariaLabel = words(text); if (heard) at.value = Number(part) || 0; },
+  },
   picture: {make: () => el('img'), set: (node, {text, value}) => { const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(words(value)); node.alt = words(text); if (node.src !== src) node.src = src; }},
   // The program draws on it by itself (surface.js), so another program gets another canvas.
   surface: {

@@ -1,5 +1,7 @@
 // What an app in Teal draws on (Ui.surface of cosmic/ui.tl), in the worker of its program: a line of the program's says what to draw, from a closed
 // list, and goes to the canvas here, never by the page. It names no address, so nothing is fetched for it.
+import {Shaders} from './shader.js';
+
 const LINE_MOST = 64 << 20, MARKS = '{"marks":', encoder = new TextEncoder();
 const number = value => Number(value) || 0;
 
@@ -12,25 +14,32 @@ const DRAWS = {
   line: (pen, one, points, color, wide) => { fills(pen, one, color); trace(pen, points); pen.strokeStyle = pen.fillStyle; pen.lineWidth = wide; pen.lineJoin = pen.lineCap = 'round'; pen.stroke(); },
   shape: (pen, one, points, color) => { fills(pen, one, color); trace(pen, points); pen.fill(); },
   text: (pen, one, x, y, text, color, size, align) => { fills(pen, one, color); pen.font = `${number(size)}px system-ui, sans-serif`; pen.textAlign = align; pen.fillText(text, x, y); },
+  shade: (pen, one, code, values, data) => {
+    // "=" stands for the bytes that it has.
+    if (data !== '=') { one.held?.destroy(); one.held = null; one.data = data ? bytes_of(data) : null; }
+    const from = one.shaders.draw(one, code, values);
+    if (from) pen.drawImage(from, 0, 0, one.wide, one.tall);
+  },
   pixels: (pen, one, x, y, wide, tall, bytes) => {
     const from = new OffscreenCanvas(wide, tall);
-    from.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(bytes), one => one.charCodeAt(0)), wide, tall), 0, 0);
+    from.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes_of(bytes).buffer), wide, tall), 0, 0);
     pen.imageSmoothingEnabled = false; pen.drawImage(from, x, y);
   },
 };
 /** A color that is none draws nothing. */
 function fills(pen, {colors}, color) { pen.fillStyle = '#0000'; pen.fillStyle = Object.hasOwn(colors, color) ? colors[color] : String(color); }
+const bytes_of = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), one => one.charCodeAt(0));
 function trace(pen, points) { pen.beginPath(); for (let i = 0; i + 1 < points.length; i += 2) pen.lineTo(points[i], points[i + 1]); }
 
 export class Surfaces {
   /** `push` gives the program a line, and `say` tells the person what went wrong. */
-  constructor(push, say) { Object.assign(this, {push, say, all: new Map(), said: new Set(), questions: 0, left: '', passes: false, text: new TextDecoder()}); }
+  constructor(push, say) { Object.assign(this, {push, say, all: new Map(), said: new Set(), questions: 0, left: '', passes: false, text: new TextDecoder()}); this.shaders = new Shaders(why => this.once(why), () => this.asks()); }
   /** Has the surface `id`, which the program calls `name`, be `wide` by `tall`, with `scale` pixels to one of the program's, on `canvas`, or on the
    *  one that it has; or, where it is `gone`, be no more. */
   take({surface: id, gone, canvas, ...how}) {
-    const one = this.all.get(id) ?? (canvas && {pen: canvas.getContext('2d')});
+    const one = this.all.get(id) ?? (canvas && {pen: canvas.getContext('2d'), shaders: this.shaders});
     if (!one) return;
-    if (gone) { one.pen.canvas.width = one.pen.canvas.height = 0; this.all.delete(id); return; }
+    if (gone) { one.held?.destroy(); one.pen.canvas.width = one.pen.canvas.height = 0; this.all.delete(id); return; }
     this.all.set(id, one);
     // What was asked is drawn at the size that it was asked for, and the next at this one, so a slow app is not asked again and again.
     if (one.question) one.next = how; else this.ask(Object.assign(one, how));
@@ -39,8 +48,11 @@ export class Surfaces {
   ask(one) {
     if (one.question) return;
     const question = one.question = ++this.questions;
-    requestAnimationFrame(ms => { if (one.question === question) this.push(JSON.stringify({surface: one.name, question, seconds: ms / 1000, width: one.wide, height: one.tall})); });
+    requestAnimationFrame(ms => { if (one.question === question) this.push(JSON.stringify({surface: one.name, question, seconds: ms / 1000, width: one.wide, height: one.tall, gpu: this.shaders.can, held: one.data !== undefined})); });
   }
+  asks() { for (const one of this.all.values()) this.ask(one); }
+  /** Says `why` once, as it may come with each frame. */
+  once(why) { why = why.slice(0, 1000); if (this.said.size < 20 && !this.said.has(why)) { this.said.add(why); this.say(why); } }
   /** Takes the lines that draw out of `bytes`, which the program printed, and returns the rest. */
   takes(bytes) {
     const lines = (this.left + this.text.decode(bytes, {stream: true})).split('\n'), last = lines.length - 1; this.left = '';
@@ -52,7 +64,7 @@ export class Surfaces {
       else if ((this.left = line).length > LINE_MOST) throw new Error('what the app draws at once has more than 64 MB');
     }
     // After each view what it knows may be another.
-    if (ended) for (const one of this.all.values()) this.ask(one);
+    if (ended) this.asks();
     return rest ? encoder.encode(rest) : null;
   }
   draw(line) {
@@ -62,10 +74,7 @@ export class Surfaces {
     // A canvas is empty after a change of its size, so that waits for what is drawn then.
     if (canvas.width !== across || canvas.height !== down) { canvas.width = across; canvas.height = down; }
     pen.setTransform(scale, 0, 0, scale, 0, 0);
-    for (const [what, ...how] of marks) try { DRAWS[what](pen, one, ...how); } catch (error) {
-      // Said once, as it may come with each frame.
-      const why = `it did not draw a ${what}: ${error.message}`.slice(0, 200); if (this.said.size < 20 && !this.said.has(why)) { this.said.add(why); this.say(why); }
-    }
+    for (const [what, ...how] of marks) try { DRAWS[what](pen, one, ...how); } catch (error) { this.once(`it did not draw a ${what}: ${error.message}`); }
     const {next} = one; Object.assign(one, next, {question: 0, next: null});
     if (moves || next) this.ask(one);
   }
