@@ -24,6 +24,7 @@ local record View
   view: integer
   count: integer
   title: string
+  keys?: boolean
   every?: integer
   root: Part
 end
@@ -63,6 +64,7 @@ local function heard(window: Ui.Window, line: string): View
     count = Json.integer_of(fields["count"])!,
     title = Json.string_of(fields["title"])!,
     every = Json.integer_of(fields["every"]),
+    keys = Json.boolean_of(fields["keys"]),
     root = part_of(fields["root"]),
   }
 end
@@ -165,6 +167,25 @@ local function test_files_and_time_come_before_the_view()
   assert(heard(window, '{"tick": true}').root.text == "a.md b.md tick")
   local often: Ui.App = { title = "Test", draw = app.draw, tick = app.tick, every = 0 }
   assert(heard(Ui.window(often), "{}").every == 1)
+end
+
+local function test_a_key_comes_before_the_view()
+  local seen = ""
+  local function draw(): Ui.Node return Ui.text(seen) end
+  local window = Ui.window({ title = "Test", draw = draw, key = function(key: string)
+    seen = seen .. key .. ";"
+  end })
+  assert(heard(window, "{}").keys == true)
+  assert(heard(window, '{"view": 1, "key": "ArrowLeft"}').root.text == "ArrowLeft;")
+  assert(heard(window, '{"view": 2, "key": " "}').root.text == "ArrowLeft; ;")
+  -- One that takes none is told of none.
+  local other = drawing(draw)
+  assert(heard(other, "{}").keys == nil and heard(other, '{"key": "a"}').root.text == "ArrowLeft; ;")
+end
+
+local function test_where_there_is_no_desktop_a_call_to_it_fails()
+  local got, why = Ui.desk("look")
+  assert(got == nil and why.message:find("the desktop", 1, true) ~= nil, tostring(why))
 end
 
 local function test_the_other_parts()
