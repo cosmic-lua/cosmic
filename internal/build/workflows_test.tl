@@ -3192,12 +3192,11 @@ local function test_only_the_train_holds_the_apps_key()
   assert(table.concat(held, ", ") == DIR .. "/cloudflare.yml deploy, " .. DIR .. "/train.yml train", "jobs that read a secret or mint an App token: " ..
       table.concat(held, ", "))
   local deploy = job_of(assert(decoded_workflows()[DIR .. "/cloudflare.yml"]).jobs, "deploy")
-  assert(not names_a_secret(assert(Json.encode_any(deploy.env or {}))), "cloudflare.yml's job hands a secret to every step")
-  for _, step in ipairs(deploy.steps) do
-    local text = assert(Json.encode_any(step))
-    local rest = if step.name == "put it at Cloudflare" then (text:gsub("%${{ secrets%.CLOUDFLARE_API_TOKEN }}", "")) else text end
-    assert(not names_a_secret(rest), "cloudflare.yml reads another secret, or in another step: " .. text)
-  end
+  local TOKEN <const> = "%${{ secrets%.CLOUDFLARE_API_TOKEN }}"
+  local rest, uses = assert(Json.encode_any(deploy)):gsub(TOKEN, "")
+  assert(uses == 1 and not names_a_secret(rest), "cloudflare.yml's deploy reads more than Cloudflare's token, once")
+  assert(assert(Json.encode_any((step_named(deploy.steps, "put it at Cloudflare")))):find(TOKEN) ~= nil,
+    "cloudflare.yml gives the token to another step than the one that needs it")
   local train = job_of(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs, "train")
   local steps = train.steps
   assert(not names_a_secret(assert(Json.encode_any(train.env or {}))), "train.yml's job hands a secret to every step")
