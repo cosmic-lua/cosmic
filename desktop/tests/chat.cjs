@@ -70,7 +70,7 @@ const D='local d = require("mcp.desktop")\n';
   await p.evaluate(()=>tab.kernel.write('desktop.css',new TextEncoder().encode(':root { --paper: rgb(1, 2, 3) }')));await p.waitForTimeout(500);ok('my own edit of the file shows',await color()==='rgb(1, 2, 3)',await color());
   // Undo.
   await p.evaluate(()=>tab.kernel.write('list.txt',new TextEncoder().encode('mine')));
-  const file=name=>p.evaluate(async name=>(await tab.kernel.home()).filter(([x])=>x===name).map(([,b])=>new TextDecoder().decode(b))[0],name);
+  const file=name=>p.evaluate(async name=>(await tab.kernel.home()).find(([x])=>x===name)?.[1].text(),name);
   await say('change it','assert(require("cosmic.fs").write("list.txt", "agent"))');await rest();
   ok('a file changes with no question, and Undo',await file('list.txt')==='agent'&&(await all('.links .undo')).at(-1)==='Undo list.txt',await talk());
   const undo=p.locator('.links .undo').last();await undo.click();await p.waitForTimeout(500);ok('undone',await file('list.txt')==='mine'&&await undo.textContent()==='Redo list.txt',await file('list.txt'));
@@ -119,7 +119,7 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   ok('no link of the model is one of the browser',!await p.locator('.talk a').count());
   await p.evaluate(()=>tab.kernel.write('clock.html',new TextEncoder().encode('<h1>mine</h1>')));await p.waitForTimeout(300);
   await say('redraw','for _, w in ipairs(d.look().windows) do if w.kind == "drawing" then print(d.draw({window=w.window, title="Clock", html="<h1>new</h1>"}).file) end end');await p.click('#ask .yes',{timeout:8000}).catch(()=>{});await rest();
-  ok('a drawing keeps the file that I changed',/^clock\.html/.test(last())&&await p.evaluate(async()=>(await tab.kernel.home()).filter(([n])=>n==='.old/clock.html').map(([,b])=>new TextDecoder().decode(b))[0])==='<h1>mine</h1>',last());
+  ok('a drawing keeps the file that I changed',/^clock\.html/.test(last())&&await p.evaluate(async()=>(await tab.kernel.home()).find(([n])=>n==='.old/clock.html')?.[1].text())==='<h1>mine</h1>',last());
   await t.type('cosmic agent chat --continue');await p.waitForTimeout(1500);
   await say('meanwhile');ok('waits for the terminal that has the talk',/goes on in a terminal/.test(await talk())&&!await busy(),await talk());
   await t.type('from the terminal');await p.waitForTimeout(2500);await t.type('/exit');await t.idle();await p.waitForTimeout(1500);

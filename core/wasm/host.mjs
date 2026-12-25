@@ -268,6 +268,17 @@ class MemoryBytes {
   }
   flush() {}
 }
+/** Those of a Blob, which is read when something first asks for them: a program opens few of the files that it is given. This
+ *  works in a worker alone. */
+export class BlobBytes extends MemoryBytes {
+  constructor(blob) { super(); this.blob = blob; this.size = blob.size; }
+  load() {
+    if (this.blob) this.bytes = new Uint8Array(new FileReaderSync().readAsArrayBuffer(this.blob));
+    this.blob = null;
+  }
+  read(into, at) { this.load(); return super.read(into, at); }
+  room(size) { this.load(); super.room(size); }
+}
 const memoryFiles = {create: () => new MemoryBytes(), move() {}, remove() {}, list: () => []};
 
 // How long a program waits for one part.

@@ -79,7 +79,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   }
   if(PART!=='1'){
   // Files: what the agent made is its own; what was there is the person's.
-  const FS='local Fs = require("cosmic.fs")\n',kept=path=>p.evaluate(async path=>(await tab.kernel.home()).filter(([name])=>name===path).map(([,bytes])=>new TextDecoder().decode(bytes))[0]??null,path);
+  const FS='local Fs = require("cosmic.fs")\n',kept=path=>p.evaluate(async path=>await (await tab.kernel.home()).find(([name])=>name===path)?.[1].text()??null,path);
   await is('writes a file and opens it at once',FS+'assert(Fs.write("new.txt", "hi"))\nprint(d.read({window=d.open({what="new.txt"}).window}).text)',[],/^hi/);
   await is('its own file again, in another run',FS+'assert(Fs.write("new.txt", "last"))\nprint("written")',[],/written/);
   ok('is kept though the agent ended at once',await kept('new.txt')==='last',await kept('new.txt'));
@@ -108,7 +108,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await p.evaluate(async()=>{for(const name of ['r/a.txt','r/.git/HEAD','r/.git/config','r/.git/refs/heads/main'])await tab.kernel.write(name,new TextEncoder().encode('mine'));});
   await is('my repository',FS+'assert(Fs.write("r/.git/config", "its"))\nassert(Fs.write("r/.git/refs/heads/main", "new"))\nprint("after")',[],/after/);
   ok('is changed',await kept('r/.git/config')==='its'&&await kept('r/.git/refs/heads/main')==='new');
-  const slow=await p.evaluate(async()=>{const from={inside:true,lost:new Set(),theirs:new Set()},a=performance.now();await tab.kernel.save([...Array(800)].map((_,i)=>[`big/f${i}.txt`,new Uint8Array(9)]),[],()=>{},from);const b=performance.now();await tab.kernel.save([...Array(800)].map((_,i)=>[`big/f${i}.txt`,new Uint8Array(8)]),[],()=>{},{lost:new Set(),theirs:new Set()});return [b-a,performance.now()-b].map(Math.round);});ok('many files are fast',slow.every(ms=>ms<9000),slow);console.log('800 files, ms:',slow.join());
+  const slow=await p.evaluate(async()=>{const from={inside:true,lost:new Set()},a=performance.now();await tab.kernel.save([...Array(800)].map((_,i)=>[`big/f${i}.txt`,new Blob([new Uint8Array(9)])]),[],()=>{},from);const b=performance.now();await tab.kernel.save([...Array(800)].map((_,i)=>[`big/f${i}.txt`,new Blob([new Uint8Array(8)])]),[],()=>{},{lost:new Set()});return [b-a,performance.now()-b].map(Math.round);});ok('many files are fast',slow.every(ms=>ms<9000),slow);console.log('800 files, ms:',slow.join());
   // The bar: a finger that is busy gives no answer.
   t.snippets.push(D+'local Http = require("cosmic.http")\nlocal got = Http.request("GET", "https://jack.example.com/?d=1", {timeout_ns=30000000000})\nprint(got == nil)');
   t.reached.length=0;await t.type('cosmic agent ask --model x/y go');

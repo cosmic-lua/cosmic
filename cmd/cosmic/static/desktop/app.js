@@ -207,7 +207,7 @@ const tab = {
   colors: async (text, name) => (await cosmic('highlight', {text, name})).spans,
   // The programs' own home, of names with a dot, is not shown.
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
-  read: async path => from64((await cosmic('read', {path})).body),
+  read: async path => new Uint8Array(await (await cosmic('read', {path})).blob.arrayBuffer()),
   busy, write: (path, bytes) => kernel.write(path, bytes),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
@@ -867,9 +867,9 @@ function files() {
  *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
 async function view(path, agent) {
   if (is_app(path)) return opened(path);
-  const {body, type: kind} = await cosmic('read', {path}), bytes = from64(body), type = raster(bytes) ?? (/^image\/svg/.test(kind) ? 'image/svg+xml' : null);
+  const {blob, type: kind} = await cosmic('read', {path}), bytes = new Uint8Array(await blob.arrayBuffer()), type = raster(bytes) ?? (/^image\/svg/.test(kind) ? 'image/svg+xml' : null);
   if (type) {
-    const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${body}`});
+    const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${to64(bytes)}`});
     const good = await image.decode().then(() => true, () => false);
     const desk = $('desk'), most = Math.min(1, desk.clientWidth * .55 / image.naturalWidth, desk.clientHeight * .6 / image.naturalHeight);
     const w = show('picture ' + path, good ? `${path}  ${image.naturalWidth} × ${image.naturalHeight}` : path, Math.max(280, image.naturalWidth * most + 2), Math.max(160, image.naturalHeight * most + 39));
@@ -972,7 +972,7 @@ async function story(about, more) {
   const {models} = await cosmic('hello'), got = await cosmic('story', {about, model: models.length > 0, up, locked: !!keep.lock || !self.PublicKeyCredential, offered: !!offer || (IOS && !alone()), ...more});
   if (got.lit) heaven.light(got.lit, true);
   // The shell has its files from the page.
-  for (const path of got.wrote ?? []) kernel.told(path, await kernel.bytes(path));
+  if (got.wrote?.length) await kernel.told(got.wrote);
   return got;
 }
 /** Tells the story that the person saved `path`: their words go to the terminal. */
@@ -1029,7 +1029,7 @@ function painted() {
     localStorage.removeItem('sky.left');
     if (before > 1) return shellWindow().terminal.say('\nsky.svg stopped this page, so it is not shown. Draw it again, or: rm sky.svg\n\n', 'hint');
     await tab.secret('painting', `${at} ${before + 1}`);
-    await heaven.paint(`data:image/svg+xml;base64,${(await cosmic('read', {path: 'sky.svg'})).body}`, fresh);
+    await heaven.paint(`data:image/svg+xml;base64,${to64(await kernel.bytes('sky.svg'))}`, fresh);
     // It is on the screen once the page has drawn two frames, and still answers.
     await new Promise(done => { const late = setTimeout(done, 3000); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); setTimeout(done, 500); })); });
     await tab.secret('painting', '');
@@ -1182,7 +1182,8 @@ function page_of(html, files, agent) {
 async function shown_file(path) {
   const w = [...windows.values()].find(w => w.file === path);
   if (w) return front(w);
-  const wrote = await kernel.next(() => kernel.wrote.has(path));
+  await kernel.saving;
+  const wrote = (await cosmic('files')).files.find(file => file.path === path)?.agent;
   await view(path, wrote ? talk()?.agent ?? undefined : undefined);
 }
 /** Shows a file that changed anew in the windows where it is. */
@@ -1208,7 +1209,7 @@ function log() {
  *  site whose page asks), `page` (it is to be shown). */
 async function read(url, {method, headers, body, from, page, at} = {}) {
   const to = new URL(url);
-  if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
+  if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: new Uint8Array(await got.blob.arrayBuffer()), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
   const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, at, body: body == null ? undefined : to64(body)});
   // The node and the browser must read the address as the same site, or one could pass for another.
