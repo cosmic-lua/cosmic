@@ -13,7 +13,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/random.h>
+#include <sys/stat.h>
 
 #include "check.h"
 #include "crypto.h"
@@ -81,6 +83,13 @@ int cosmic_sys_guard_child_signals (lua_State *L) { guards++; lua_pushinteger(L,
 int cosmic_sys_unguard_child_signals (lua_State *L) { guards -= guards > 0; lua_pushinteger(L, 0); return 1; }
 int cosmic_sys_child_signal_read (lua_State *L) { lua_pushinteger(L, 0); return 1; }
 
+/* A watch of a signal is the same: it opens, and counts none. */
+static int watches;
+int cosmic_sys_watch_signal_fd (lua_State *L) { lua_pushinteger(L, watches > 0 ? COSMIC_NEVER_READY : -1); return 1; }
+int cosmic_sys_watch_signal (lua_State *L) { watches++; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_unwatch_signal (lua_State *L) { watches -= watches > 0; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_watched_signal_count (lua_State *L) { lua_pushinteger(L, 0); return 1; }
+
 /* No file is the running program: it has no path to start it by again. */
 int cosmic_sys_executable (lua_State *L) { return cosmic_fail(L, ENOSYS); }
 int cosmic_sys_core_path (lua_State *L) { return cosmic_fail(L, ENOSYS); }
@@ -89,6 +98,10 @@ int cosmic_sys_getuid (lua_State *L) { lua_pushinteger(L, (lua_Integer)getuid())
 int cosmic_sys_geteuid (lua_State *L) { lua_pushinteger(L, (lua_Integer)geteuid()); return 1; }
 int cosmic_sys_getgid (lua_State *L) { lua_pushinteger(L, (lua_Integer)getgid()); return 1; }
 int cosmic_sys_getegid (lua_State *L) { lua_pushinteger(L, (lua_Integer)getegid()); return 1; }
+int cosmic_sys_profile_span_open (lua_State *L) { lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_profile_span_close (lua_State *L) { lua_pushboolean(L, 0); return 1; }
+int cosmic_sys_memory_available (lua_State *L) { return cosmic_fail(L, ENOSYS); }
+int cosmic_sys_flock_kind (lua_State *L) { (void)cosmic_checkfd(L, 1); lua_pushliteral(L, "apart"); return 1; }
 int cosmic_sys_cpu_count (lua_State *L) { lua_pushinteger(L, 1); return 1; }
 
 /* A raw module of a file left out: a table whose every field is a function
@@ -154,10 +167,38 @@ int cosmic_wasm_fcntl (int fd, int operation, ...) {
   return result;
 }
 
+/* flock(2) among the opens of this program, as no other has its files: a
+ * lock is of the descriptor it was taken through. One that is closed, or
+ * open on another file since, holds nothing. */
 int flock (int fd, int operation) {
-  (void)fd;
-  (void)operation;
-  return cosmic_wasm_absent();
+  static struct { bool taken, alone; int fd; dev_t device; ino_t inode; } locks[64];
+  struct stat asked, held;
+  if (fstat(fd, &asked) != 0) return -1;
+  size_t place = sizeof locks / sizeof *locks;
+  for (size_t i = 0; i < sizeof locks / sizeof *locks; i++) {
+    if (locks[i].taken && (fstat(locks[i].fd, &held) != 0 || held.st_ino != locks[i].inode || held.st_dev != locks[i].device))
+      locks[i].taken = false;
+    if (locks[i].taken && locks[i].fd == fd) locks[i].taken = false;
+    if (!locks[i].taken) place = i;
+  }
+  if (operation & LOCK_UN) return 0;
+  bool alone = (operation & LOCK_EX) != 0;
+  for (size_t i = 0; i < sizeof locks / sizeof *locks; i++) {
+    if (locks[i].taken && locks[i].inode == asked.st_ino && locks[i].device == asked.st_dev && (alone || locks[i].alone)) {
+      errno = EWOULDBLOCK;
+      return -1;
+    }
+  }
+  if (place == sizeof locks / sizeof *locks) {
+    errno = ENOLCK;
+    return -1;
+  }
+  locks[place].taken = true;
+  locks[place].alone = alone;
+  locks[place].fd = fd;
+  locks[place].device = asked.st_dev;
+  locks[place].inode = asked.st_ino;
+  return 0;
 }
 
 /* libc's temporary names, which wasi-libc leaves out: six random letters in

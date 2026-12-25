@@ -28,7 +28,7 @@ hello
 2
 3
 100000
-$ mkfifo p; head -1 p & yes > p; echo after; yes | /bin/cat | head -1; sh -c "kill \$\$"; echo $?
+$ mkfifo p; head -1 p & yes > p; echo after; yes | /bin/cat 2> /dev/null | head -1; sh -c "kill \$\$"; echo $?
 y
 after
 y

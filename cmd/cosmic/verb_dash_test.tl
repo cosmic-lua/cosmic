@@ -34,6 +34,7 @@ local no_dash <const>: {string:string} = {
   ["tailscale status --socket"] = "the daemon's Unix socket",
   ["tailscale whois --socket"] = "the daemon's Unix socket",
   ["wireguard proxy --password-file"] = "a secret, read with its mode checked, never from a pipe",
+  ["wireguard relay --token-file"] = "a secret, read with its mode checked, never from a pipe",
 }
 
 --- Each command whose usage names a file word with no `|-` beside it, as "<verb> [<subcommand>...]", with why.

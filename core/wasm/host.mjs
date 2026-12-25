@@ -11,7 +11,7 @@
 // WebSocket, with its subprotocols after a `#`, and `schemes` adds others.
 
 const E = {OK: 0, AGAIN: 6, BADF: 8, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, NOENT: 44,
-  NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, SPIPE: 70, XDEV: 75};
+  NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, ROFS: 69, SPIPE: 70, XDEV: 75};
 const KIND = {device: 2, dir: 3, file: 4, stream: 6};
 const POLL_IN = 1, POLL_OUT = 2;
 const UNREAD_MOST = 64 << 20, UNSENT_MOST = 1 << 20;
@@ -28,7 +28,7 @@ const refuse = errno => { throw new Refusal(errno); };
 /** A stream of bytes between the program and the page. Its handler, `{write(bytes), close(), unsent?()}`, has what the
  *  program writes; whoever feeds it calls `opened`, `push`, `end` and `fail`. */
 class Stream {
-  constructor(host) { Object.assign(this, {host, kind: 'stream', chunks: [], unread: 0, open: false, ended: false, failed: 0}); }
+  constructor(host) { Object.assign(this, {host, kind: 'stream', chunks: [], unread: 0, marks: 0, open: false, ended: false, failed: 0}); }
   opened() { this.open = true; this.host.changed(); }
   push(bytes) {
     if (this.ended || bytes.length === 0) return;
@@ -38,18 +38,25 @@ class Stream {
     this.host.changed();
   }
   end() { this.ended = true; this.host.changed(); }
+  /** Ends what is read once, as Ctrl-D does at a terminal; what comes after it is there to read. */
+  mark() { this.chunks.push(new Uint8Array()); this.marks++; this.host.changed(); }
   fail(message) {
     if (this.ended) return;
     this.failed = this.open ? E.CONNRESET : E.CONNREFUSED;
     this.host.out(2, encoder.encode(`${this.url ?? 'stream'}: ${message}\n`));
     this.end();
   }
-  readable() { return this.unread > 0 || this.ended; }
+  readable() { return this.unread > 0 || this.marks > 0 || this.ended; }
   writable() { return this.ended || (this.open && (this.handler?.unsent?.() ?? 0) < UNSENT_MOST); }
-  read(into) {
+  /** Reads into `into`, `done` bytes after what the same call has read: an end is told to the call that finds it first. */
+  read(into, done = 0) {
+    if (this.chunks[0]?.length === 0) {
+      if (done === 0) { this.chunks.shift(); this.marks--; }
+      return 0;
+    }
     if (this.unread === 0) return this.failed ? refuse(this.failed) : this.ended ? 0 : refuse(E.AGAIN);
     let at = 0;
-    while (at < into.length && this.chunks.length > 0) {
+    while (at < into.length && this.chunks[0]?.length > 0) {
       const first = this.chunks[0], part = first.subarray(0, into.length - at);
       into.set(part, at);
       at += part.length;
@@ -107,6 +114,74 @@ class MemoryBytes {
   flush() {}
 }
 const memoryFiles = {create: () => new MemoryBytes(), move() {}, remove() {}, list: () => []};
+
+// How long a program waits for one part.
+const PART_MOST_MS = 60000;
+/** The bytes of a file that comes in parts, which a program only reads: `index` says how they lie, and `parts` holds
+ *  those that have come, each a Blob. A read of one that has not come loads it while the program waits, so this works
+ *  in a worker alone. */
+export class PartedBytes {
+  /** `index` is what core/wasm/parts.mjs writes, with `url`, the folder of the parts; `say(text)` has why one is not
+   *  to be had. */
+  constructor({url, size, page, per, first}, parts = [], say = console.error) {
+    Object.assign(this, {url, size, page, per, parts: [...parts], say, places: partPlaces({size, page, first})});
+  }
+  /** Takes the part `number`, which has come. */
+  take(number, blob) { this.parts[number] ??= blob; }
+  part(number) {
+    const part = this.parts[number];
+    if (part instanceof Uint8Array) return part;
+    const url = `${this.url}/${number}.wasm`, length = Math.min(this.per, this.places.length - number * this.per) * this.page;
+    try {
+      return this.parts[number] = part ? new Uint8Array(new FileReaderSync().readAsArrayBuffer(part)) : this.load(url, length);
+    } catch (error) {
+      this.say(`a part of cosmic did not load (${url}): ${error.message}\n`);
+      // Not E.IO, which SQLite takes for a damaged file.
+      refuse(E.AGAIN);
+    }
+  }
+  /** The part at `url`, of `length` bytes. A second try goes past the browser's cache, which may hold what came broken. */
+  load(url, length, again = false) {
+    try {
+      const request = new XMLHttpRequest();
+      request.open('GET', url, false);
+      request.responseType = 'arraybuffer';
+      request.timeout = PART_MOST_MS;
+      if (again) request.setRequestHeader('Cache-Control', 'no-cache');
+      request.send();
+      if (request.status !== 200) throw new Error(`the answer is ${request.status}`);
+      if (request.response.byteLength !== length) throw new Error(`it has ${request.response.byteLength} bytes, not ${length}`);
+      return new Uint8Array(request.response);
+    } catch (error) {
+      if (error.name === 'TimeoutError') throw new Error(`it did not come in ${PART_MOST_MS / 1000} s`);
+      if (again) throw error;
+      return this.load(url, length, true);
+    }
+  }
+  read(into, at) {
+    const end = Math.min(at + into.length, this.size);
+    let done = 0;
+    while (at + done < end) {
+      const number = Math.floor((at + done) / this.page), within = (at + done) % this.page, place = this.places[number];
+      const from = (place % this.per) * this.page + within, length = Math.min(this.page - within, end - at - done);
+      into.set(this.part(Math.floor(place / this.per)).subarray(from, from + length), done);
+      done += length;
+    }
+    return done;
+  }
+  write() { refuse(E.ROFS); }
+  resize() { refuse(E.ROFS); }
+  flush() {}
+}
+/** Where each page of a file lies among its parts: the pages `first` names lead, in that order, and the others follow
+ *  in their own. */
+export function partPlaces({size, page, first}) {
+  const places = new Int32Array(Math.ceil(size / page)).fill(-1);
+  let next = 0;
+  for (const number of first) places[number] = next++;
+  for (let number = 0; number < places.length; number++) if (places[number] < 0) places[number] = next++;
+  return places;
+}
 
 // A file of the pool: two places for its header, written in turn so that one
 // of them is whole at every moment, then its bytes. Where the pool has a key,
@@ -530,7 +605,7 @@ export class PrivateFiles {
 }
 
 export class Host {
-  /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory, `out(fd, bytes)` for what the
+  /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory or in parts ([`PartedBytes`]), `out(fd, bytes)` for what the
    *  program prints, and `schemes` (name to `(url, stream) => handler`). */
   constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}} = {}) {
     Object.assign(this, {args, env, out, schemes: {ws: webSocket, wss: webSocket, ...schemes}, inodes: 1, mounts: []});
@@ -538,7 +613,7 @@ export class Host {
     for (const path of ['/', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
     for (const [path, bytes] of Object.entries(files)) {
       this.parents(path);
-      this.nodes.set(path, this.node('file', new MemoryBytes(bytes), memoryFiles));
+      this.nodes.set(path, this.node('file', bytes instanceof PartedBytes ? bytes : new MemoryBytes(bytes), memoryFiles));
     }
     /** What the program reads as its input: `stdin.push(bytes)`, then `stdin.end()`. */
     this.stdin = new Stream(this);
@@ -779,7 +854,7 @@ export class Host {
       fd_read: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, 0);
-        if (open.kind === 'stream') return u32(at, this.parts(list, count, part => open.read(part)));
+        if (open.kind === 'stream') return u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
         const {node} = this.file(fd), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
         open.at += total;
         u32(at, total);
@@ -853,12 +928,14 @@ export class Host {
       path_unlink_file: (fd, name, length) => {
         const path = this.path(fd, name, length), node = this.found(path);
         if (node.kind === 'dir') refuse(E.ISDIR);
+        if (node.bytes instanceof PartedBytes) refuse(E.ROFS);
         this.drop(path, node);
       },
       path_rename: (fd, name, length, other, to, size) => {
         const from = this.path(fd, name, length), into = this.path(other, to, size), node = this.found(from), old = this.nodes.get(into);
         if (from === into) return;
         this.place(into);
+        if (node.bytes instanceof PartedBytes || old?.bytes instanceof PartedBytes) refuse(E.ROFS);
         if (into.startsWith(from + '/') || this.mounts.some(mount => mount.path === from || mount.path === into)) refuse(E.INVAL);
         if (this.store(into).store !== this.store(from).store) refuse(E.XDEV);
         if (old && (old.kind === 'dir') !== (node.kind === 'dir')) refuse(old.kind === 'dir' ? E.ISDIR : E.NOTDIR);

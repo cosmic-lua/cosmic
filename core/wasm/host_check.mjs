@@ -7,11 +7,15 @@
 // It stops the storage in RUNS runs, 200 unless told, each from a seed of its
 // own, and prints the seed of what fails.
 // PROGRAM is ci/testdata/wasm/cmd/page built with `--arch wasi-wasm32`: it is
-// run too, twice over the same files.
+// run too, twice over the same files, and once from the parts that
+// core/wasm/parts.mjs lays it out in.
 
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {Host, PrivateFiles} from './host.mjs';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+import {Host, PartedBytes, PrivateFiles} from './host.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
 const module = await WebAssembly.compile(readFileSync(core));
@@ -239,6 +243,53 @@ function mounts() {
   assert.throws(() => host.mount('/', {list: () => []}), /directory of their own/);
 }
 
+/** What ends at a mark is read as an end once, and what comes after it is there. */
+function marks() {
+  const {stdin} = new Host(), into = new Uint8Array(8);
+  const said = () => Buffer.from(into.subarray(0, stdin.read(into))).toString();
+  stdin.opened();
+  stdin.push(Buffer.from('one'));
+  stdin.mark();
+  stdin.push(Buffer.from('two'));
+  assert.deepEqual([said(), said(), said(), stdin.readable()], ['one', '', 'two', false]);
+  // A read that fills its first buffer to the byte leaves the end for the next.
+  stdin.push(Buffer.from('12345678'));
+  stdin.mark();
+  assert.deepEqual([said(), stdin.read(into, 8), said(), stdin.readable()], ['12345678', 0, '', false]);
+}
+
+const echo = (_, stream) => {
+  stream.opened();
+  return {write: bytes => { setTimeout(() => stream.push(bytes), 5); }, close() {}};
+};
+const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`;
+
+/** A program laid out in parts runs on the bare core, in the directory PWD names. */
+async function parts() {
+  const folder = mkdtempSync(`${tmpdir()}/host-check-`);
+  try {
+    execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), program, folder]);
+    const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(readFileSync(`${folder}.core.wasm`));
+    const run = async (env, missing) => {
+      const said = [], blobs = [];
+      for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/${at}.wasm`));
+      const bytes = new PartedBytes({...index, url: 'none'}, blobs, text => said.push(Buffer.from(text)));
+      const host = new Host({args: ['page', '--database', '/bin/page'], env, files: {'/bin/page': bytes}, schemes: {echo}, out: (_, part) => said.push(part)});
+      host.parents('/data/');
+      const status = await host.run(bare);
+      return [status, Buffer.concat(said).toString()];
+    };
+    assert.deepEqual(await run({PWD: '/data'}), [7, output(1)]);
+    assert.deepEqual(await run({PWD: '/none'}), [7, output(1)]);
+    const [status, said] = await run({}, 0);
+    assert.equal(status, 2);
+    assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
+  } finally {
+    rmSync(folder, {recursive: true});
+    rmSync(`${folder}.core.wasm`, {force: true});
+  }
+}
+
 /** What is said of a stream that failed names its address, and not a WebSocket's subprotocols, where a token is. */
 function hides() {
   const said = [], host = new Host({schemes: {wss: (_, stream) => { stream.fail('refused'); return {}; }}, out: (_, bytes) => said.push(bytes)});
@@ -249,17 +300,13 @@ function hides() {
 /** A built program waits, reads a stream and keeps its files from one run to the next. */
 async function programs() {
   const compiled = await WebAssembly.compile(readFileSync(program));
-  const echo = (_, stream) => {
-    stream.opened();
-    return {write: bytes => { setTimeout(() => stream.push(bytes), 5); }, close() {}};
-  };
   for (const visit of [1, 2]) {
     const said = [], host = new Host({args: ['page'], schemes: {echo}, out: (_, bytes) => said.push(bytes)});
     const files = await PrivateFiles.open('program', sealed);
     host.mount('/data', files);
     const status = await host.run(compiled);
     files.close();
-    assert.equal(Buffer.concat(said).toString(), `turns 1000000 600000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`);
+    assert.equal(Buffer.concat(said).toString(), output(visit));
     assert.equal(status, 7);
   }
 }
@@ -269,8 +316,12 @@ await agrees('sealed', sealed);
 await refusals();
 await tampering();
 mounts();
+marks();
 hides();
-if (program) await programs();
+if (program) {
+  await programs();
+  await parts();
+}
 for (let seed = 1; seed <= Number(runs); seed++) {
   try { await stops(seed); } catch (error) {
     console.error(`stops: seed ${seed}`);

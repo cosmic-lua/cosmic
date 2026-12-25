@@ -55,6 +55,6 @@ local function test_the_tool_records_the_public_library()
     "cosmic.template.markup cosmic.template.parse cosmic.template.types cosmic.web.builtin " ..
     "cosmic.web.csrf_field cosmic.web.csrf_meta cosmic.web.dev_tag cosmic.web.error_page " ..
     "cosmic.web.errors cosmic.web.htmx_head cosmic.web.login cosmic.web.markup_data cosmic.web.negotiate " ..
-    "cosmic.web.request cosmic.web.router cosmic.wireguard.config"
+    "cosmic.web.request cosmic.web.router cosmic.wireguard.config cosmic.wireguard.relay cosmic.wireguard.relay_links"
   assert(row:text(5) == kept, "the modules the library keeps to itself: " .. row:text(5))
 end

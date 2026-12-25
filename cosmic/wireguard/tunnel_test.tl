@@ -1,5 +1,5 @@
 --- Two tunnels of [`cosmic.wireguard`], or more, that meet over UDP on the
---- loopback.
+--- loopback. [`cosmic.wireguard`]'s interop test meets another WireGuard.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -241,6 +241,7 @@ local function test_a_name_is_looked_up_at_the_configs_servers_alone()
     assert(refused(client) == "name not found")
     client:close()
     local deaf <close> = start(config_of(a, "10.0.0.2", reach))
+    assert(deaf:takes("10.0.0.1") and not deaf:takes("192.0.2.1") and not deaf:takes("localhost"))
     assert(refused(deaf) == "wireguard: localhost is a name, and the config has no DNS server to ask: add a DNS line")
     local astray <close> = start(config_of(a, "10.0.0.2", "DNS = 10.9.0.1\n" .. reach))
     assert(refused(astray) == "wireguard: the DNS server: wireguard: no peer's AllowedIPs holds 10.9.0.1", refused(astray))
