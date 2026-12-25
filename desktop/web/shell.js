@@ -59,8 +59,14 @@ export class Shell {
     }
   }
   stop() { this.over = true; this.program?.kill(); }
-  /** Takes note of a line that goes to the prompt. What runs beside the next one keeps what it may do. */
-  line(text) { if (this.program && !this.agent && !this.beside) { this.program.mixed = this.kernel.names(text); this.beside = this.program.mixed && /&(?!&)/.test(text.replaceAll('&&', '')); } }
+  /** Takes note of a line that goes to the prompt: whether it may run what an agent wrote. Only a plain one is over with
+   *  its end: after a part of a block, a function, a script read into this shell, or what runs beside, the shell stays so. */
+  line(text) {
+    const {program} = this;
+    if (!program || this.agent || program.stays) return;
+    program.mixed = this.kernel.names(text);
+    program.stays = program.mixed && (/[;&|(){}\\]/.test(text) || /(^|\s)(\.|source|eval|exec|alias|trap|if|then|else|do|for|while|until|case)(\s|$)/.test(text));
+  }
   /** Ctrl-C. A shell that does not answer it is ended by the next. */
   interrupt() {
     const now = Date.now();

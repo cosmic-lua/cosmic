@@ -103,7 +103,7 @@ export class Kernel {
   agents(path) { return /^(agent|drawn)$/.test(this.marks.get(path)); }
   /** Keeps what the person has in `path` before `from`, of an agent, changes it. An older version of theirs moves on. */
   async keep(path, from) {
-    if (this.agents(path) || path.endsWith('/') || (/(^|\/)\.git\//.test(path) && !REFS.test(path))) return;
+    if (this.agents(path) || (from.here && !from.here.has(path)) || path.endsWith('/') || (/(^|\/)\.git\//.test(path) && !REFS.test(path))) return;
     const now = await this.bytes(path);
     if (!now) return;
     const old = before(path), older = this.agents(old) ? null : await this.bytes(old);
@@ -146,14 +146,15 @@ export class Kernel {
     if (who) this.marks.set(path, who); else this.marks.delete(path);
     // An answer about what may run holds until an agent writes something else to run.
     if (this.agents(path) && runs(path)) this.trusted?.clear();
-    if (this.known) this.marking ??= setTimeout(() => { this.store().catch(() => {}); }, 200);
+    if (this.known) this.marking ??= setTimeout(() => this.store(), 200);
   }
   /** Keeps the marks for the next time the page is loaded. */
   store() {
     clearTimeout(this.marking); this.marking = null;
     if (!this.known) return Promise.resolve();
     const all = [...this.marks].filter(([path]) => !/\.git\/objects\//.test(path));
-    return this.cosmic('secret', {name: 'touched', value: JSON.stringify(Object.fromEntries(all.length > MARKS_MOST ? all.filter(([path]) => runs(path)).slice(-MARKS_MOST) : all))});
+    // Where there is no room for them, a file is kept all the same, and they are tried again with the next.
+    return this.cosmic('secret', {name: 'touched', value: JSON.stringify(Object.fromEntries(all.length > MARKS_MOST ? all.filter(([path]) => runs(path)).slice(-MARKS_MOST) : all))}).catch(() => {});
   }
   async marked() {
     try { for (const [path, who] of Object.entries(JSON.parse((await this.cosmic('secret', {name: 'touched'})).value || '{}'))) if (!this.marks.has(path)) this.marks.set(path, who); } catch {}
@@ -162,6 +163,12 @@ export class Kernel {
   save(put, gone, say, from) {
     return this.next(async () => {
       let whole = true;
+      if (from.inside) from.here = new Set((await this.cosmic('files')).files.map(({path}) => path));
+      else if (!this.mixes(from)) {
+        const marked = put.filter(([path]) => this.marks.has(path));
+        for (const [path] of marked) this.mark(path, null);
+        if (marked.length) await this.store();
+      }
       for (const [path, bytes] of put) await this.put(path, bytes, from).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       for (const path of gone) from.lost.delete(path);
@@ -196,7 +203,7 @@ export class Kernel {
       // One with no files beside it is its own folder.
       const [, bare] = /^(.*\/)(?:config|commondir|hooks\/.*|info\/.*|objects\/info\/alternates|objects\/.*|logs\/.*)$/.exec(name) ?? [];
       if (bare && /\/(objects\/(?!info\/alternates)|logs\/)/.test('/' + name) && !await this.takes(name, put.find(([one]) => one === name)?.[1], here)) continue;
-      if (bare && [...here.keys()].some(file => file === bare + 'HEAD' || file.startsWith(bare + 'objects/')) && [...here.keys()].some(file => file.startsWith(bare) && !this.agents(file))) others.set(name, bare.slice(0, -1));
+      if (bare && [...here.keys()].some(file => file.startsWith(bare) && /^(HEAD$|objects\/([0-9a-f]{2}\/[0-9a-f]{38}|pack\/pack-))/.test(file.slice(bare.length))) && [...here.keys()].some(file => file.startsWith(bare) && !this.agents(file))) others.set(name, bare.slice(0, -1));
     }
     if (others.size) {
       const things = [...new Set(others.values())], kept = new Set(from.agent ? await from.agent.kept(things) : things), now = await list();
@@ -224,7 +231,7 @@ export class Kernel {
     let finish, live = false, over = false;
     const missed = [], git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, lost: new Set(), theirs: new Set(),
-      words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && [...this.marks.keys()].some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
+      words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && this.others().some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -318,12 +325,15 @@ export class Kernel {
   }
 
   /** Whether `program`, of the person's, may do what an agent wrote. */
-  mixes({mixed, guarded}) { return !!mixed && !guarded && this.marks.size > 0; }
+  mixes({mixed, guarded}) { return !!mixed && !guarded && this.others().length > 0; }
+  /** The files that a program may have from an agent. */
+  others() { return [...this.marks].filter(([path, who]) => who !== 'gone' && !path.startsWith('.old/') && !/(^|\/)\.git\//.test(path)).map(([path]) => path); }
   /** Whether `line`, for a shell, may run a file of an agent's: it names one, or one that it does not name is a program and
    *  the line runs a script or says its words in another way. */
   names(line) {
-    const all = [...this.marks.keys()].filter(path => !/(^|\/)\.git\//.test(path));
-    return all.some(path => line.includes(path.split('/').at(-1))) || (all.length > 0 && /[*?[$`\\]/.test(line)) || (all.some(runs) && /(^|[\s;&|(])(sh|\.|source|eval|cosmic\s+(sh|run|test|build|repl|-e))\s|\.\/|\.(sh|tl|lua)\b/.test(line));
+    const all = this.others(), words = new Set(line.split(/[^\w.\-]+/)), script = /(^|[\s;&|(])(sh|\.|source|eval|exec|cosmic\s+(sh|run|test|build|repl|-e))\s|\.\//.test(line);
+    return all.some(path => { const leaf = path.split('/').at(-1); return words.has(leaf) || (/[^\w.\-]/.test(leaf) && line.includes(leaf)); })
+      || (script && all.length > 0 && /[*?[$`\\]/.test(line)) || (all.some(runs) && (script || /[*?[$`\\]|\.(sh|tl|lua)\b/.test(line)));
   }
   /** Fails where `program` may do what an agent wrote and the person does not say yes to `what`, for which they are asked
    *  once until an agent writes something else. */
@@ -331,7 +341,7 @@ export class Kernel {
     if (!this.mixes(program)) return;
     const said = this.trusted ??= new Map(), {shell, words} = program;
     if (!said.has(what)) {
-      const some = [...this.marks.keys()].filter(path => this.agents(path) && !/(^|\/)\.git\//.test(path)).sort((a, b) => runs(b) - runs(a)).slice(0, 3);
+      const some = this.others().filter(path => this.agents(path)).sort((a, b) => runs(b) - runs(a)).slice(0, 3);
       const asked = this.asks(`Let ${shell || !words ? 'the shell' : `“cosmic ${words.join(' ').slice(0, 200)}”`} ${what}?`, `It may run what an agent wrote or changed${some.length ? ': ' + some.join(', ') : ''}.`, {signal});
       said.set(what, asked);
       if (await asked !== true && said.get(what) === asked) said.delete(what);
