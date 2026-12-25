@@ -14,7 +14,7 @@ import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
 import {editor} from './highlight.js';
-import {question, runs} from './views.js';
+import {question, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 
 const $ = id => document.getElementById(id);
@@ -1159,7 +1159,7 @@ async function opened(file) {
 /** The app that is the program `file`: see views.js. */
 function teal(file, name, text) {
   const w = as_app(Object.assign(show('app ' + file, name, 460, 520), {file, name, html: text}));
-  runs(w, kernel, {note,
+  runs_app(w, kernel, {note,
     hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null}),
     // A program of the person's would have more rights than it has here, so it is asked for only where the file may be another's.
     may: async signal => { await changing; await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});

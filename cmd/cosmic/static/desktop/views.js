@@ -72,7 +72,7 @@ function fill(at, parts, tell, heard, room) {
 
 /** Has the window `w` be the app that is the file `w.file`, whose text is `w.html`. `may(signal)` resolves to whether it may run, and `hand()` gives
  *  what acts for it. `w.rest` tells the page that a program of the window's may be ended and started again. */
-export function runs(w, kernel, {may, hand, note}) {
+export function runs_app(w, kernel, {may, hand, note}) {
   let program = null, turn = 0, first, timer = null, late = null, title = w.name, asks = new AbortController();
   const say = (text, ...more) => w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more);
   /** Ends it once it has done what it heard, so that what it was to keep is kept; resolves once no program of this file runs, also one of
