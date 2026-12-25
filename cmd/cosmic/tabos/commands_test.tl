@@ -71,11 +71,12 @@ local function test_a_join_is_the_pages()
   assert(first.join!["name"] == "nas" and first.join!["exit"] == "" and first.join!["auth"] == nil)
   local _, known = run({ ["tab.control"] = "https://x" }, { "tailscale", "up" })
   assert(known ~= nil and known.seal == false, "a machine that is there already keeps no new secret")
-  assert(run({}, { "tailscale", "up", "--bogus" }) == "no such option: --bogus")
-  assert(run({}, { "tailscale", "up", "--hostname" }) == "--hostname needs a value")
   assert(run({}, { "tailscale", "up", "--help" }):find("^usage: cosmic tailscale up") ~= nil and run({}, { "tailscale", "status", "-h" }):find("^usage: ") ~= nil)
+  for _, words in ipairs({ { "x" }, { "--bogus" }, { "--hostname" }, { "-auth-key=tskey-1" }, { "--auth-key", "-tskey-1" } }) do
+    local said = run({}, { "tailscale", "up", table.unpack(words) })
+    assert(said:find("options alone", 1, true) ~= nil and said:find("tskey") == nil, said)
+  end
   assert(run({}, { "key", "--help" }):find("^usage: cosmic key") ~= nil)
-  assert(run({}, { "tailscale", "up", "x" }):find("options alone", 1, true) ~= nil)
   assert(run({}, { "tailscale", "up" }, "", standing("")) == "This tab is cosmic.tail1.ts.net, 100.64.0.9.\n")
   assert(run({}, { "tailscale", "up", "--exit-node", "gopeer" }, "", standing("gopeer")):find("now reached through gopeer, which", 1, true) ~= nil)
 end

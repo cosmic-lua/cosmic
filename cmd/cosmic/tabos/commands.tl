@@ -115,10 +115,10 @@ local function up(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   for option in pairs(UP) do
     spec[option] = true
   end
-  local got, bad = Flags.parse(asked.words, 3, spec)
-  if got == nil then return nil, bad end
-  if #got.words > 0 then
-    return nil, Failure.new("up takes options alone: --hostname, --login-server, --control-key, --auth-key, --exit-node")
+  local got, _ = Flags.parse(asked.words, 3, spec)
+  -- What is wrong is not said again: it may hold a key, as `-auth-key=KEY` does.
+  if got == nil or #got.words > 0 then
+    return nil, Failure.new("up takes options alone, each with a value: --hostname, --login-server, --control-key, --auth-key, --exit-node")
   end
   local exit = got.values["--exit-node"]
   if not asked.again then
@@ -265,10 +265,8 @@ end
 function Commands.run(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   local verb = asked.words[1]
   if verb == "tailscale" or verb == "key" then
-    for _, word in ipairs(asked.words) do
-      if word == "--help" or word == "-h" then
-        return { text = "usage: " .. (if verb == "key" then KEY else TAILSCALE end) .. "\n" }
-      end
+    if Flags.asks_help(asked.words, 2, {}) then
+      return { text = "usage: " .. (if verb == "key" then KEY else TAILSCALE end) .. "\n" }
     end
     if verb == "key" then return key(desk, asked) end
     return tailscale(desk, asked)
