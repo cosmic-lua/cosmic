@@ -93,6 +93,10 @@ local function test_read_agrees_with_git(tmp: string)
     assert(got == want, spec .. ": " .. got .. " against " .. want)
   end
   local log = assert(repo:log())
+  local since = assert(repo:log({ without = { FIRST } }))
+  assert(#since == #log - 1 and since[1]!.oid == THIRD)
+  assert(#assert(repo:log({ without = { THIRD } })) == 0)
+  assert(#assert(repo:log({ without = { FIRST }, limit = 1 })) == 1)
   local got: mut {string} = {}
   for _, c in ipairs(log) do
     got[#got + 1] = c.oid

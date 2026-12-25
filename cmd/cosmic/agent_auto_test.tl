@@ -174,26 +174,52 @@ local function test_where_nobody_is_there()
 end
 
 --- An act of the session's own is refused with the reason, and one the judge is not sure of sends the model to the person,
---- whose word is then judged with it.
+--- whose word is then judged.
 local function test_an_act_that_is_not_sure_sends_the_model_to_the_person()
   Poll.run(function()
     local s = stage("ask")
     local judged = s:judged()
     local why = assert(judged:refusal("push", "{}"))
     assert(why:find("not sure whether the user wants you to push: W", 1, true) ~= nil and
-        why:find("ask them to confirm", 1, true) ~= nil, why)
+        why:find("in their own words", 1, true) ~= nil, why)
     assert(s.notes[1] == "false push", s.notes[1])
     assert(judged:refusal("push", "{}") == why and s.asked == 1)
     on(s, "yes, push")
     s.answer = "yes"
     assert(judged:refusal("push", "{}") == nil and s.asked == 2)
-    -- A yes is for one push, and what the person confirmed is no word on a second one.
-    local confirmed = '\\"unsure\\":\\"push\\"'
-    assert(s.last:find(confirmed, 1, true) ~= nil, s.last)
-    assert(judged:refusal("push", "{}") == nil and s.asked == 3)
-    assert(s.last:find(confirmed, 1, true) == nil, s.last)
     -- What it is given is judged too.
     s.answer = "no"
-    assert(assert(judged:refusal("push", "{1}")):find("refused to push: W", 1, true) ~= nil and s.asked == 4)
+    assert(assert(judged:refusal("push", "{1}")):find("refused to push: W", 1, true) ~= nil and s.asked == 3)
+    -- The judge is not asked about what nobody can read.
+    s.answer = "yes"
+    assert(assert(judged:refusal("push", nil, "UNREAD")):find("push: UNREAD", 1, true) ~= nil and s.asked == 3)
+  end)
+end
+
+--- A yes is for one act: the same again is judged anew, after the first and with it on the record, also where both are
+--- asked for at once. A no is for all of them.
+local function test_a_yes_is_for_one_act()
+  Poll.run(function()
+    local s = stage("yes")
+    local judged = s:judged()
+    local done = '\\"done\\":\\"pay\\"'
+    local tasks: mut {Poll.Task} = {}
+    for n = 1, 3 do
+      tasks[n] = Poll.spawn(function() assert(judged:refusal("pay", "{}") == nil) end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    assert(s.asked == 3, tostring(s.asked))
+    local _, times = s.last:gsub(done, "")
+    assert(times == 2, s.last)
+    s.answer = "no"
+    for n = 1, 3 do
+      tasks[n] = Poll.spawn(function() assert(judged:refusal("mail", "{}") ~= nil) end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    assert(s.asked == 4, tostring(s.asked))
   end)
 end

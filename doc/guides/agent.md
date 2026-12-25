@@ -487,10 +487,12 @@ These flags change it:
   push, a pull request, and a call of an MCP tool, unless the server
   marks it as one that only reads (`readOnlyHint`) and reaches no open
   world (`openWorldHint` false). Without `--auto` these are made with
-  no question. Where it is not sure of one, the model is told to end its
-  turn and ask you: what you write next is judged with it. In a `chat`
-  at a terminal, `/auto` turns auto mode on or off (`/auto on`,
-  `/auto off`).
+  no question. Its yes is for one of them, made once. Of a push it reads
+  the commit messages and the names of the files, not what is in them.
+  Where it is not sure, the model is told to end its turn and ask you:
+  say what you allow in your own words, as a bare yes does not tell the
+  judge what you mean. In a `chat` at a terminal, `/auto` turns auto mode
+  on or off (`/auto on`, `/auto off`).
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
   say more.
 - `--uncap dir`: commands may make and change git repositories in this

@@ -833,6 +833,10 @@ local record Meant
   given?: string
   --- The commit that a push would send.
   head?: string
+  --- Why a judge cannot know what it does.
+  unread?: string
+  --- Why it would fail, so that nobody is asked.
+  refused?: string
 end
 
 --- What a snippet's call of the agent would change outside its sandbox, for the judge; nil for one that changes nothing
@@ -852,11 +856,13 @@ local function act_of(s: Agent.Session, call: Agent.Call): Meant?
       if origin ~= nil then where = where .. ", " .. AgentGithub.key(origin) end
     end
     if call.name == "git.push" then
-      local repo, _ = Git.open(s.cwd, { plain = true })
-      local found = if repo ~= nil then AgentGithub.carried(repo) else nil end
       local does = "push HEAD to the branch " .. named("branch") .. " of " .. where
-      if found == nil then return { does = does } end
-      return { does = does, given = found.given, head = found.head }
+      local repo, _ = Git.open(s.cwd, { plain = true })
+      -- What refuses the push itself says so better.
+      if forge == nil or repo == nil or Policy.foreign(repo) ~= nil then return nil end
+      local found, why = AgentGithub.carried(forge, repo, Json.string_of(input["branch"]) or "")
+      if found == nil then return { does = does, refused = tostring(why) } end
+      return { does = does, given = found.given, unread = found.unread, head = found.head }
     end
     return { does = "open a pull request on " .. where, given = Json.encode(input) }
   end
@@ -877,23 +883,19 @@ local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Back
   end, function(note: Auto.Note) told(r, note) end, nil, "not sure, so the agent is to ask you: ")
   s.before = function(call: Agent.Call): string?
     if call.caller ~= "code" then return nil end
+    local forge = s.github
     if not auto_on(r, got) then
-      local forge = s.github
       if forge ~= nil then forge.judged = nil end
       return nil
     end
+    -- A push goes through where it was judged, and only as it was.
+    if call.name == "git.push" and forge ~= nil then forge.judged = {} end
     local act = act_of(s, call)
     if act == nil then return nil end
-    local refused = judged:refusal(act.does, act.given)
-    local forge = s.github
-    if call.name == "git.push" and forge ~= nil then
-      -- A yes is for the commit that was judged, not for one that HEAD moved to while the judge thought.
-      local allowed: mut {string: string} = {}
-      local head = act.head
-      if refused == nil and head ~= nil then
-        allowed[Json.string_of(call.input["branch"]) or ""] = head
-      end
-      forge.judged = allowed
+    local refused = act.refused or judged:refusal(act.does, act.given, act.unread)
+    local head = act.head
+    if refused == nil and head ~= nil and forge ~= nil then
+      forge.judged = { [Json.string_of(call.input["branch"]) or ""] = head }
     end
     return refused
   end
