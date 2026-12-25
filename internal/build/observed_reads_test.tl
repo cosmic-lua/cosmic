@@ -302,19 +302,20 @@ local function test_a_process_tells_the_other_parts_it_read(tmp: string)
   end
 end
 
---- Starts this program on a script that seals a module with all it requires, and names what a module requires by type
---- alone.
+--- Starts this program on a script that seals a module with all it requires, names what a module requires by type alone,
+--- and seals a module that nothing else in it reads.
 local function test_starts_one_that_seals_a_closure(tmp: string)
   local started = Test.cosmic({ "-e", ([[
 local Store = require("cosmic.store")
 assert(Store.seal(Store.closure({ "cosmic.xml" }), %q, { data = false }))
 assert(#Store.closure({ "cosmic.csv" }, { types = true }) > 0)
-]]):format(tmp .. "/sealed.db") }, { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+assert(Store.seal({ "cosmic.web.htmx" }, %q, { data = false }))
+]]):format(tmp .. "/sealed.db", tmp .. "/alone.db") }, { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
   local result = assert(Child.run(started.argv, started.options))
   assert(result.code == 0, tostring(result.stdout))
 end
 
---- A walk of what modules require and a seal of them read each of those modules, by its name, and no other.
+--- A walk of what modules require and a seal of modules read each of those modules by its name, not every module.
 local function test_a_seal_of_a_closure_tells_its_modules(tmp: string)
   local loads = assert(report_of(tmp, "test_starts_one_that_seals_a_closure").child_loads)
   assert(loads.all == "", "a process read every module: " .. loads.all)
@@ -325,6 +326,7 @@ local function test_a_seal_of_a_closure_tells_its_modules(tmp: string)
   for _, name in ipairs(Store.closure({ "cosmic.xml" })) do
     assert(read[name] == true, name .. ", which it sealed, is not among what was read")
   end
+  assert(read["cosmic.web.htmx"] == true, "a module sealed alone is not among what was read")
   assert(read["cosmic.csv"] == true and read["list modules"] == true, "what it walked is not among what was read")
   assert(read["cosmic.web"] ~= true, "cosmic.web, which nothing read, is among what was read")
 end
