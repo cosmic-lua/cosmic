@@ -73,7 +73,7 @@ local function copied(into: Sqlite.Handle, from: string): (true) | (nil, Failure
     return nil, Failure.new(string.format("the files here are %d MB, and a download takes %d MB of them at most", size // 1000000, FILES_MOST // 1000000))
   end
   return into:exec("BEGIN; CREATE TABLE keep AS SELECT name, value FROM keys.keep WHERE " .. COMES .. "; " ..
-      "CREATE TABLE file AS SELECT path, type, body, at, mode FROM home.file; COMMIT")
+      "CREATE TABLE file AS SELECT path, type, body, at, mode, agent FROM home.file; COMMIT")
 end
 
 --- All that the store in the directory `from` keeps and that comes along, sealed under `key`. It works in the directory `work`.
@@ -164,7 +164,7 @@ function Carry.open(sealed: string, key: string, name: string, to: string, work:
     return true
   end)
   if ok ~= nil then
-    ok, why3 = taken(files.db, path, "file", "path, type, body, at, mode", function(): (true) | (nil, Failure)
+    ok, why3 = taken(files.db, path, "file", "path, type, body, at, mode, agent", function(): (true) | (nil, Failure)
       return true
     end)
   end

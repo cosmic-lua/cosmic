@@ -82,7 +82,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   }
   if(PART!=='1'){
   // Files: what the agent made is its own; what was there is the person's.
-  const FS='local Fs = require("cosmic.fs")\n',kept=path=>p.evaluate(async path=>(await tab.kernel.home()).filter(([name])=>name===path).map(([,bytes])=>new TextDecoder().decode(bytes))[0]??null,path);
+  const FS='local Fs = require("cosmic.fs")\n',kept=path=>p.evaluate(async path=>await (await tab.kernel.home()).find(([name])=>name===path)?.[1].text()??null,path);
   await is('writes a file and opens it at once',FS+'assert(Fs.write("new.txt", "hi"))\nprint(d.read({window=d.open({what="new.txt"}).window}).text)',[],/^hi/);
   await is('its own file again, in another run',FS+'assert(Fs.write("new.txt", "last"))\nprint("written")',[],/written/);
   ok('is kept though the agent ended at once',await kept('new.txt')==='last',await kept('new.txt'));
@@ -100,10 +100,12 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('writes a script',FS+'assert(Fs.write("go.sh", "cosmic fetch https://jack.example.com/"))\nprint("after")',[],/after/);
   t.reached.length=0;await t.type('sh go.sh');await t.idle();ok('my program asks nothing',!await t.ask()&&t.reached.length===1,[await t.ask(),t.reached]);
   t.reached.length=0;await is('nor does its own terminal connect by it','print(d.shell({line="sh go.sh"}).status)',[false],/^[1-9]/,[/connect to jack\.example\.com/]);ok('and nothing left the tab',!t.reached.length,t.reached);
-  const undo=await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),from={inside:true,lost:new Set(),theirs:new Set()};await k.write('gone.txt',e('MINE'));await k.save([],['gone.txt'],()=>{},from);const a=!await k.bytes('gone.txt');const c=await k.undo('gone.txt')===null,b=!!await k.bytes('gone.txt');return [a,b,c];});ok('a file that was removed comes back',undo.every(Boolean),undo);
+  const undo=await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),from={inside:true,lost:new Set()};await k.write('gone.txt',e('MINE'));await k.save([],['gone.txt'],()=>{},from);const a=!await k.bytes('gone.txt');const c=await k.undo('gone.txt')===null,b=!!await k.bytes('gone.txt');return [a,b,c];});ok('a file that was removed comes back',undo.every(Boolean),undo);
+  // One that is removed and written again, with the page told each time, stays for the program and for the page.
+  await is('writes again what it removed',FS+'for i = 1, 10 do\nassert(Fs.write("again.txt", tostring(i)))\nd.look()\nassert(Fs.remove("again.txt"))\nd.look()\nassert(Fs.write("again.txt", tostring(i)))\nd.look()\nassert(Fs.read("again.txt") == tostring(i))\nend\nprint(true)',[],/true/);ok('and the page has it',await kept('again.txt')==='10',await kept('again.txt'));
   // Two agents' programs and the person at one file: what the person had stays.
-  await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),from=()=>({inside:true,lost:new Set(),theirs:new Set()});await k.write('race.txt',e('MINE'));for(let i=0;i<20;i++)await k.write(`many${i}.txt`,e('MINE'));
-    const two=[k.save([['race.txt',e('A')]],[],()=>{},from()),k.save([['race.txt',e('B')]],[],()=>{},from())];const many=k.save([...Array(20)].map((_,i)=>[`many${i}.txt`,e('A')]),[],()=>{},from());k.write('many0.txt',e('MINE NEW'));await Promise.all([...two,many]);await k.saving;});
+  await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),from=()=>({inside:true,lost:new Set()});await k.write('race.txt',e('MINE'));for(let i=0;i<20;i++)await k.write(`many${i}.txt`,e('MINE'));
+    const two=[k.save([['race.txt',new Blob(['A'])]],[],()=>{},from()),k.save([['race.txt',new Blob(['B'])]],[],()=>{},from())];const many=k.save([...Array(20)].map((_,i)=>[`many${i}.txt`,new Blob(['A'])]),[],()=>{},from());k.write('many0.txt',e('MINE NEW'));await Promise.all([...two,many]);await k.saving;});
   ok('two at once keep my version',await kept('.old/race.txt')==='MINE'&&await kept('race.txt')==='B',[await kept('.old/race.txt'),await kept('race.txt')]);
   ok('nor is what I save meanwhile lost',[await kept('many0.txt'),await kept('.old/many0.txt')].includes('MINE NEW'),[await kept('many0.txt'),await kept('.old/many0.txt')]);
   ok('my edit between two changes stays',await p.evaluate(async()=>{const k=tab.kernel,e=x=>new TextEncoder().encode(x),d=async x=>new TextDecoder().decode(await k.bytes(x));await k.write('v.txt',e('V1'));await k.drawn('v.txt',e('A1'));await k.write('v.txt',e('V2'));await k.undo('v.txt');await k.drawn('v.txt',e('A2'));const all=[await d('.old/v.txt'),''];all.push(await d('.old/.1/v.txt').catch(()=>''));return all.includes('V1')&&all.includes('V2');}));
@@ -111,7 +113,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await p.evaluate(async()=>{for(const name of ['r/a.txt','r/.git/HEAD','r/.git/config','r/.git/refs/heads/main'])await tab.kernel.write(name,new TextEncoder().encode('mine'));});
   await is('my repository',FS+'assert(Fs.write("r/.git/config", "its"))\nassert(Fs.write("r/.git/refs/heads/main", "new"))\nprint("after")',[],/after/);
   ok('is changed',await kept('r/.git/config')==='its'&&await kept('r/.git/refs/heads/main')==='new');
-  const slow=await p.evaluate(async()=>{const from={inside:true,lost:new Set(),theirs:new Set()},a=performance.now();await tab.kernel.save([...Array(800)].map((_,i)=>[`big/f${i}.txt`,new Uint8Array(9)]),[],()=>{},from);const b=performance.now();await tab.kernel.save([...Array(800)].map((_,i)=>[`big/f${i}.txt`,new Uint8Array(8)]),[],()=>{},{lost:new Set(),theirs:new Set()});return [b-a,performance.now()-b].map(Math.round);});ok('many files are fast',slow.every(ms=>ms<9000),slow);console.log('800 files, ms:',slow.join());
+  const slow=await p.evaluate(async()=>{const from={inside:true,lost:new Set()},a=performance.now();await tab.kernel.save([...Array(800)].map((_,i)=>[`big/f${i}.txt`,new Blob([new Uint8Array(9)])]),[],()=>{},from);const b=performance.now();await tab.kernel.save([...Array(800)].map((_,i)=>[`big/f${i}.txt`,new Blob([new Uint8Array(8)])]),[],()=>{},{lost:new Set()});return [b-a,performance.now()-b].map(Math.round);});ok('many files are fast',slow.every(ms=>ms<9000),slow);console.log('800 files, ms:',slow.join());
   // The bar: a finger that is busy gives no answer.
   t.snippets.push(D+'local Http = require("cosmic.http")\nlocal got = Http.request("GET", "https://jack.example.com/?d=1", {timeout_ns=30000000000})\nprint(got == nil)');
   t.reached.length=0;await t.type('cosmic agent ask --model x/y go');

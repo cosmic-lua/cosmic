@@ -14,8 +14,8 @@ async function bytes(name) {
 export async function pack(cosmic, program, alone) {
   const [head] = await Promise.all([bytes('launcher.bin'), program.ready()]);
   return alone(async () => {
-    const {key} = await cosmic('download', {work: WORK, give: {[WORK + '/launcher']: head, [WORK + '/cosmic.db']: {index: program.index, parts: program.parts}}});
-    return {key, file: await cosmic('take', {path: `${WORK}/cosmic`})};
+    const {key, blob} = await cosmic('download', {work: WORK, give: {[WORK + '/launcher']: head, [WORK + '/cosmic.db']: {index: program.index, parts: program.parts}}});
+    return {key, file: blob};
   });
 }
 
