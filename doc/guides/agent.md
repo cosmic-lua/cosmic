@@ -484,8 +484,9 @@ These flags change it:
   one left running, can send that host anything the tools can read. Its
   own requests are not counted in `--budget`. [`cosmic.agent.judge`]
   holds the details. It judges three more acts before they are made: a
-  push, a pull request, and a call of an MCP tool that its server does
-  not mark as one that only reads. Without `--auto` these are made with
+  push, a pull request, and a call of an MCP tool, unless the server
+  marks it as one that only reads (`readOnlyHint`) and reaches no open
+  world (`openWorldHint` false). Without `--auto` these are made with
   no question. Where it is not sure of one, the model is told to end its
   turn and ask you: what you write next is judged with it.
 - `--grant path[:rwxc]`: one more path, read alone unless the letters

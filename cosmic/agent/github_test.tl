@@ -121,6 +121,32 @@ local function test_from_reads_one_credential()
   assert(forge.prefix == "bot/", "a set prefix")
 end
 
+--- What a push carries is told by the commits and files the origin's default branch lacks, and a push of another commit
+--- than the judged one is refused.
+local function test_a_judged_push_carries_what_was_judged(tmp: string)
+  local dir = tmp .. "/repo"
+  local repo = assert(Git.init(dir))
+  local who: Git.Person = { name = "A", email = "a@example.com", time = 0, tz = "+0000" }
+  local function commit(name: string): string
+    assert(Fs.write(dir .. "/" .. name, name))
+    assert(repo:add({ name }))
+    return assert(repo:commit({ message = "add " .. name .. "\n\nmore", author = who, committer = who }))
+  end
+  local base = commit("a.txt")
+  assert(Fs.mkdirs(dir .. "/.git/refs/remotes/origin"))
+  assert(Fs.write(dir .. "/.git/refs/remotes/origin/main", base .. "\n"))
+  assert(Fs.write(dir .. "/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
+  local head = commit("b.txt")
+  local carried = assert(AgentGithub.carried(repo))
+  assert(carried.head == head and carried.given == '{"commits":["add b.txt"],"files":["b.txt"]}', carried.given)
+  local config = dir .. "/.git/config"
+  assert(Fs.write(config, assert(Fs.read(config)) .. '[remote "origin"]\n\turl = ' .. ORIGIN .. "\n"))
+  local forge = forge_of({})
+  forge.judged = { ["agent/x"] = base }
+  local pushed, why = AgentGithub.push(forge, assert(Git.open(dir)), "agent/x")
+  refused(pushed, why, "HEAD moved to " .. head)
+end
+
 --- An App's installation token is made for the origin once, and used again within its time; a key that cannot be
 --- read, or is not RSA, is refused.
 local function test_an_app_token_is_made_once()

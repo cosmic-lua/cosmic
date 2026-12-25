@@ -38,6 +38,12 @@ local REFUSED_IN_ALL <const> = 20
 --- How many times the judge is asked while the same tool calls run.
 local ASKED_AT_ONCE <const> = 64
 
+--- How many acts that the judge was not sure of are remembered until the person wrote.
+local MOST_UNSURE <const> = 8
+
+--- How many bytes of what such an act was given are remembered.
+local MOST_UNSURE_GIVEN <const> = 2000
+
 --- The most of the judge's reason that is kept, in bytes.
 local MOST_WHY <const> = 500
 
@@ -70,6 +76,8 @@ local class Judged
   talk: function(): (Talk) | (nil, Failure)
   --- Asks the person; nil where nobody is there.
   person?: Ask.Asker
+  --- What a note begins with where the judge is not sure and `person` is nil.
+  unsure_said: string
   --- Hears each answer of the judge once.
   note: function(note: Note)
   --- What was answered at this place of the conversation, by the act.
@@ -84,10 +92,14 @@ local class Judged
   mut said: integer
   mut in_a_row: integer
   mut in_all: integer
+  --- The acts the judge was not sure of since the person last wrote, and those before that: the person may have answered
+  --- about them.
+  mut unsure: mut {Judge.Unsure}
+  mut answered: {Judge.Unsure}
 
   --- What the judge says of `does` with `given` ([`Judge.Act`]), which the calls that run now would do: nil where the
-  --- task that asks was cancelled.
-  function judge(self, does: string, given?: string): Kept?
+  --- task that asks was cancelled. Where `each`, a yes is for this one time alone, and the next is judged anew.
+  function judge(self, does: string, given?: string, each?: boolean): Kept?
     local key = does .. "\0" .. (given or "")
     local talk, talk_why = self.talk()
     local code = if talk ~= nil then Judge.running(talk.messages) else nil end
@@ -95,15 +107,21 @@ local class Judged
     if place ~= self.place then
       self.place, self.kept, self.noted, self.asked = place, {}, {}, 0
       local said = if talk ~= nil then Judge.said(talk.messages) else self.said end
-      if said ~= self.said then self.said, self.in_a_row, self.in_all = said, 0, 0 end
+      if said ~= self.said then
+        self.said, self.in_a_row, self.in_all = said, 0, 0
+        self.answered, self.unsure = self.unsure, {}
+      end
     end
     local kept = self.kept
     local found = kept[key]
+    if each == true and found ~= nil and (found.answer == nil or found.answer == "yes") then
+      found = nil
+    end
     if found ~= nil and found.answer == nil then
       local woken, _ = found.told:wait()
       if not woken then return nil end
       -- One whose connection ended before the judge answered is asked anew.
-      if found.answer == nil then return self:judge(does, given) end
+      if found.answer == nil then return self:judge(does, given, each) end
     end
     if found == nil then
       local fresh: Kept = { why = "", told = Poll.notifier() }
@@ -112,7 +130,7 @@ local class Judged
         if fresh.answer == nil then kept[key] = nil end
         fresh.told:notify_all()
       end)
-      local act: Judge.Act = { does = does, given = given, code = code }
+      local act: Judge.Act = { does = does, given = given, unsure = self.answered, code = code }
       local verdict: Judge.Verdict
       if talk == nil then
         verdict = { answer = "ask", why = "the conversation cannot be read: " .. tostring(talk_why), ns = 0 }
@@ -131,7 +149,7 @@ local class Judged
         -- The conversation went on meanwhile, as a program that an earlier call left running may connect at any time: the
         -- judge did not see all of it.
         local now, _ = self.talk()
-        if now == nil or #now.messages ~= place then return self:judge(does, given) end
+        if now == nil or #now.messages ~= place then return self:judge(does, given, each) end
       end
       if verdict.answer == "yes" then
         self.in_a_row = 0
@@ -148,7 +166,7 @@ local class Judged
       if (verdict.answer ~= "ask" or self.person == nil) and self.noted[key] ~= fresh.why then
         self.noted[key] = fresh.why
         self.note({ does = act.does, allowed = verdict.answer == "yes",
-          why = (if verdict.answer == "ask" then "not sure, and nobody to ask: " else "" end) .. fresh.why })
+          why = (if verdict.answer == "ask" then self.unsure_said else "" end) .. fresh.why })
       end
       found = fresh
     end
@@ -174,12 +192,26 @@ local class Judged
   --- Why the calls that run may not do `does` with `given`, for the model to read; nil where they may. Where the judge is
   --- not sure, the model is told to ask the person, whose next message then says it.
   function refusal(self, does: string, given?: string): string?
-    local found = self:judge(does, given)
+    local found = self:judge(does, given, true)
     if found == nil then return "stopped" end
-    if found.answer == "yes" then return nil end
+    local cut = if given ~= nil then String.as_utf8(String.cut(given, MOST_UNSURE_GIVEN)) else nil end
+    if found.answer == "yes" then
+      -- What the person confirmed was done, once: it says nothing of a second time.
+      local left: mut {Judge.Unsure} = {}
+      for _, each in ipairs(self.answered) do
+        if each.does ~= does or each.given ~= cut then left[#left + 1] = each end
+      end
+      self.answered = left
+      return nil
+    end
     if found.answer == "no" then
       return "auto mode refused to " .. does .. ": " .. found.why .. " Do it another way within what the user asked for, or " ..
         "tell them what you need."
+    end
+    local unsure = self.unsure
+    local last = unsure[#unsure]
+    if #unsure < MOST_UNSURE and (last == nil or last.does ~= does or last.given ~= cut) then
+      unsure[#unsure + 1] = { does = does, given = cut }
     end
     return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try it again now: " ..
       "end your turn, tell the user what you would do, and ask them to confirm it."
@@ -217,9 +249,11 @@ end
 local ID_FD <const> = 201
 local NOTES_FD <const> = 202
 
---- The judge of a session whose conversation is `talk`'s: `note` hears its answers, `person` is asked where it is not sure.
-function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker): Judged
-  return { talk = talk, note = note, person = person, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
+--- The judge of a session whose conversation is `talk`'s: `note` hears its answers, `person` is asked where it is not
+--- sure. `unsure_said` begins the note of such an answer where there is no `person`.
+function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker,
+                  unsure_said?: string): Judged
+  return { talk = talk, note = note, person = person, unsure_said = unsure_said or "not sure, and nobody to ask: ", unsure = {}, answered = {}, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
 end
 
 --- Makes the pipes for a session about to be started held.

@@ -71,7 +71,7 @@ local record AgentMcp
     description?: string
   end
 
-  --- The tools that a server said only read, as it was asked in one session.
+  --- The tools that a server said only read what is its own, as it was asked in one session.
   record Marked
     --- The session it was asked in: another one is asked anew.
     session: McpClient.Session
@@ -511,8 +511,9 @@ function AgentMcp.tools(set: AgentMcp.Set, name: string): ({Json.Value}) | (nil,
   return Json.decode_array(text, { null_value = Json.null })
 end
 
---- Whether the server `name` of `set` marks its tool `tool` as one that only reads (`readOnlyHint`): false where it does
---- not say, or cannot be asked. The server's word is taken, as the user's config names it.
+--- Whether the server `name` of `set` marks its tool `tool` as one that only reads (`readOnlyHint`), and from no open
+--- world (`openWorldHint` false): one that fetches a page sends its address, and what a snippet wrote into it. False
+--- where it does not say both, or cannot be asked. The server's word is taken, as the user's config names it.
 function AgentMcp.only_reads(set: AgentMcp.Set, name: string, tool: string): boolean
   local known = set.marked[name]
   if known == nil or known.session ~= set.sessions[name] then
@@ -524,7 +525,9 @@ function AgentMcp.only_reads(set: AgentMcp.Set, name: string, tool: string): boo
       local fields = Json.object_of(item) or {}
       local called = fields["name"]
       local hints = Json.object_of(fields["annotations"]) or {}
-      if called is string then reads[called] = hints["readOnlyHint"] == true end
+      if called is string then
+        reads[called] = hints["readOnlyHint"] == true and hints["openWorldHint"] == false
+      end
     end
     known = { session = session, reads = reads }
     set.marked[name] = known

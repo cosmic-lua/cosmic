@@ -123,6 +123,7 @@ local Grant = require("cosmic.relay.grant")
 local sys = require("cosmic.sys")
 local Hash = require("cosmic.hash")
 local Worker = require("cosmic.agent.worker")
+local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Number = require("cosmic.number")
 local String = require("cosmic.string")
@@ -818,12 +819,22 @@ local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function
   return function(host: string, port: integer): Child.Approval? return asker:decide(host, port) end
 end
 
+--- An act of a snippet that a judge is asked about.
+local record Meant
+  --- What it does, and with what ([`Judge.Act`]).
+  does: string
+  given?: string
+  --- The commit that a push would send.
+  head?: string
+end
+
 --- What a snippet's call of the agent would change outside its sandbox, for the judge; nil for one that changes nothing
 --- there.
-local function act_of(s: Agent.Session, call: Agent.Call): Judge.Act?
+local function act_of(s: Agent.Session, call: Agent.Call): Meant?
   local input = call.input
   local function named(field: string): string
-    return Json.quote(Json.string_of(input[field]) or "")
+    local name = Json.string_of(input[field]) or ""
+    return Json.quote(String.cut(name, 200)) .. (if #name > 200 then " (cut)" else "" end)
   end
   if call.name == "git.push" or call.name == "github.pr" then
     local forge = s.github
@@ -834,7 +845,11 @@ local function act_of(s: Agent.Session, call: Agent.Call): Judge.Act?
       if origin ~= nil then where = where .. ", " .. AgentGithub.key(origin) end
     end
     if call.name == "git.push" then
-      return { does = "push HEAD to the branch " .. named("branch") .. " of " .. where }
+      local repo, _ = Git.open(s.cwd, { plain = true })
+      local found = if repo ~= nil then AgentGithub.carried(repo) else nil end
+      local does = "push HEAD to the branch " .. named("branch") .. " of " .. where
+      if found == nil then return { does = does } end
+      return { does = does, given = found.given, head = found.head }
     end
     return { does = "open a pull request on " .. where, given = Json.encode(input) }
   end
@@ -851,11 +866,23 @@ end
 local function judge_calls(r: Run, s: Agent.Session, on: Backend)
   local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
     return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
-  end, function(note: Auto.Note) told(r, note) end)
+  end, function(note: Auto.Note) told(r, note) end, nil, "not sure, so the agent is to ask you: ")
   s.before = function(call: Agent.Call): string?
-    local act = if call.caller == "code" then act_of(s, call) else nil end
+    if call.caller ~= "code" then return nil end
+    local act = act_of(s, call)
     if act == nil then return nil end
-    return judged:refusal(act.does, act.given)
+    local refused = judged:refusal(act.does, act.given)
+    local forge = s.github
+    if call.name == "git.push" and forge ~= nil then
+      -- A yes is for the commit that was judged, not for one that HEAD moved to while the judge thought.
+      local allowed: mut {string: string} = {}
+      local head = act.head
+      if refused == nil and head ~= nil then
+        allowed[Json.string_of(call.input["branch"]) or ""] = head
+      end
+      forge.judged = allowed
+    end
+    return refused
   end
 end
 

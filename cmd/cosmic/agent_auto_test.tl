@@ -18,6 +18,8 @@ local class Stage
   earlier: mut {Json.Value}
   mut answer: string
   mut asked: integer
+  --- What the judge was sent last.
+  mut last: string
   notes: mut {string}
 
   function judged(self, person?: Ask.Asker): Auto.Judged
@@ -31,8 +33,9 @@ local class Stage
       return { messages = messages,
         judge = { provider = OpenRouter.provider, model = "m",
           sign = function(): ({string: string}) | (nil, Failure) return {} end,
-          send = function(_: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+          send = function(_: string, sent: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
             self.asked = self.asked + 1
+            self.last = tostring(sent.body)
             local here, gone = Clock.sleep(Clock.ms(5))
             if here == nil then return nil, gone end
             local chunk = assert(Json.encode({ choices = Json.array({ { index = 0, finish_reason = "stop",
@@ -48,7 +51,7 @@ local class Stage
 end
 
 local function stage(answer: string): Stage
-  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, notes = {} }
+  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, last = "", notes = {} }
 end
 
 --- Goes on to the next message, of the person where `text` is given, else with a tool's result.
@@ -179,12 +182,18 @@ local function test_an_act_that_is_not_sure_sends_the_model_to_the_person()
     local why = assert(judged:refusal("push", "{}"))
     assert(why:find("not sure whether the user wants you to push: W", 1, true) ~= nil and
         why:find("ask them to confirm", 1, true) ~= nil, why)
+    assert(s.notes[1] == "false push", s.notes[1])
     assert(judged:refusal("push", "{}") == why and s.asked == 1)
     on(s, "yes, push")
     s.answer = "yes"
     assert(judged:refusal("push", "{}") == nil and s.asked == 2)
+    -- A yes is for one push, and what the person confirmed is no word on a second one.
+    local confirmed = '\\"unsure\\":\\"push\\"'
+    assert(s.last:find(confirmed, 1, true) ~= nil, s.last)
+    assert(judged:refusal("push", "{}") == nil and s.asked == 3)
+    assert(s.last:find(confirmed, 1, true) == nil, s.last)
     -- What it is given is judged too.
     s.answer = "no"
-    assert(assert(judged:refusal("push", "{1}")):find("refused to push: W", 1, true) ~= nil and s.asked == 3)
+    assert(assert(judged:refusal("push", "{1}")):find("refused to push: W", 1, true) ~= nil and s.asked == 4)
   end)
 end

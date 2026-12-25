@@ -28,9 +28,19 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Github = require("cosmic.github")
+local Json = require("cosmic.json")
 local Key = require("cosmic.key")
+local String = require("cosmic.string")
 
 local record AgentGithub
+  --- What a push of HEAD would send ([`AgentGithub.carried`]).
+  record Carried
+    --- The commit that HEAD is at.
+    head: string
+    --- What the origin's default branch lacks of it, as JSON: `commits` holds the subjects, `files` the names.
+    given: string
+  end
+
   --- What pushes and opens pull requests for a session: its credential, behind `token`.
   record Forge
     --- What every branch pushed starts with: `agent/`.
@@ -54,6 +64,8 @@ local record AgentGithub
     --- branch it pushed there, and the commit it pushed to it: an earlier run's too, where the session was gone on
     --- with or forked (cosmic.agent.sessions keeps them).
     pushed: mut {string: mut {string: string}}
+    --- The only commit a push may carry now, by its branch, where someone judged one ([`AgentGithub.carried`]).
+    mut judged?: {string: string}
     --- Keeps a push past this run, where set, so that a session gone on with later moves the branch forward: the
     --- repository as `pushed` names it, the branch and the commit.
     keep?: function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
@@ -240,6 +252,63 @@ local function default_branch(repo: Git.Repo): (string) | (nil, Failure)
   return name
 end
 
+--- How many commits and files [`AgentGithub.carried`] names.
+local MOST_SUBJECTS <const> = 50
+local MOST_FILES <const> = 300
+
+--- The commit HEAD of `repo` is at, and what a push of it would send that the origin's default branch lacks, as JSON: the
+--- commits' subjects and the names of the files that differ, cut to a count where there are many. Nil and why where they
+--- cannot be read.
+function AgentGithub.carried(repo: Git.Repo): (AgentGithub.Carried) | (nil, Failure)
+  local head, head_why = repo:head()
+  if head == nil then return nil, head_why end
+  if head == false then return refuse("HEAD has no commit to push") end
+  local default, _ = default_branch(repo)
+  local base: string? = nil
+  if default ~= nil then
+    local found, _ = repo:merge_base("refs/remotes/origin/" .. default, head)
+    if found ~= nil and found ~= false then base = found end
+  end
+  local commits, log_why = repo:log({ from = head, limit = MOST_SUBJECTS })
+  if commits == nil then return nil, log_why end
+  local subjects: mut {string} = {}
+  for _, commit in ipairs(commits) do
+    if commit.oid == base then break end
+    subjects[#subjects + 1] = String.as_utf8(String.cut(commit.message:match("^[^\n]*") or "", 200))
+  end
+  local now, now_why = repo:files(head)
+  if now == nil then return nil, now_why end
+  local none: {string: Git.TreeEntry} = {}
+  local before = none
+  if base ~= nil then
+    local had, had_why = repo:files(base)
+    if had == nil then return nil, had_why end
+    before = had
+  end
+  local names: mut {string} = {}
+  for path, entry in pairs(now) do
+    local was = before[path]
+    if was == nil or was.oid ~= entry.oid or was.mode ~= entry.mode then
+      names[#names + 1] = path
+    end
+  end
+  for path in pairs(before) do
+    if now[path] == nil then names[#names + 1] = path end
+  end
+  table.sort(names)
+  local files: mut {string} = {}
+  for at, path in ipairs(names) do
+    if at > MOST_FILES then
+      files[#files + 1] = "and " .. tostring(#names - MOST_FILES) .. " more"
+      break
+    end
+    files[#files + 1] = String.as_utf8(String.cut(path, 200))
+  end
+  local text, why = Json.encode({ commits = Json.array(subjects), files = Json.array(files) })
+  if text == nil then return nil, why end
+  return { head = head, given = text }
+end
+
 --- Pushes HEAD of `repo` to its origin as `branch`: a new branch, or one this session pushed, moved forward. Refused
 --- where the branch does not start with the prefix, where it exists on the remote and this session did not push it,
 --- where it is the origin's default branch, or where HEAD does not descend from what this session pushed to it.
@@ -255,6 +324,10 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   local head, head_why = repo:head()
   if head == nil then return nil, head_why end
   if head == false then return refuse("HEAD has no commit to push") end
+  local judged = forge.judged
+  if judged ~= nil and judged[branch] ~= head then
+    return refuse("HEAD moved to " .. head .. " while the push to " .. branch .. " was judged: push again")
+  end
   local key = AgentGithub.key(remote)
   local held = forge.pushed[key]
   local old = if held ~= nil then held[branch] else nil end

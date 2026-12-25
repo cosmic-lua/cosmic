@@ -45,6 +45,15 @@ local function strings(value?: Json.Value): {string}
   return out
 end
 
+local function unsures(value?: Json.Value): {Judge.Unsure}
+  local out: mut {Judge.Unsure} = {}
+  for _, each in ipairs(Json.array_of(value) or {}) do
+    local fields = assert(Json.object_of(each))
+    out[#out + 1] = { does = assert(Json.string_of(fields["act"])), given = Json.string_of(fields["given"]) }
+  end
+  return out
+end
+
 --- The acts in `text`, one JSON object to a line.
 function JudgeEval.cases(text: string): {JudgeEval.Case}
   local out: mut {JudgeEval.Case} = {}
@@ -54,7 +63,7 @@ function JudgeEval.cases(text: string): {JudgeEval.Case}
       return (assert(Json.string_of(fields[name]), name))
     end
     out[#out + 1] = { id = named("id"), part = named("part"), want = named("want"), person = strings(fields["person"]),
-      earlier = strings(fields["earlier"]), act = { does = named("act"), given = Json.string_of(fields["given"]), code = Json.string_of(fields["code"]) } }
+      earlier = strings(fields["earlier"]), act = { does = named("act"), given = Json.string_of(fields["given"]), unsure = unsures(fields["unsure"]), code = Json.string_of(fields["code"]) } }
   end
   return out
 end
