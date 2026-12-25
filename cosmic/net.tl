@@ -872,8 +872,7 @@ function Net.loopback(address: Net.Address | string): boolean
 end
 
 --- A listener and its descriptor, which [`Net.serve`] waits on itself
---- so as to take a connection only while under its limit; -1 for one whose
---- `accept` it calls instead.
+--- so as to take a connection only while under its limit.
 local record Opened
   listener: Net.Listener
   fd: integer
@@ -1193,7 +1192,7 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
     local host = assert(address.host)
     local fd, port = Pages.listen(host, assert(address.port), backlog)
     if fd == nil then return nil, port end
-    return { listener = { address = Net.tcp(host, port), socket = nil, fd = fd, open = true, limit = opts.timeout_ns }, fd = -1 }
+    return { listener = { address = Net.tcp(host, port), socket = nil, fd = fd, open = true, limit = opts.timeout_ns }, fd = fd }
   end
   local replace = opts.stale == "replace"
   local lock <close>: DirectoryLock = { fd = -1 }
@@ -2262,7 +2261,7 @@ local function stop(s: Serving)
   assert(s.waiter):cancel()
 end
 
---- Accepts at `a`, one of [`Net.ServeSpec.listening`], with its own
+--- Accepts at `a`, one of [`Net.ServeSpec.listening`] or a page's listener, with its own
 --- `accept`, while the server is under its limit and not stopping.
 local function accepting_from(s: Serving, a: Accepting)
   while not s.stopping and s.open < s.most do
@@ -2277,7 +2276,7 @@ local function accepting_from(s: Serving, a: Accepting)
       if timeout_ns ~= nil then conn:set_timeout(timeout_ns) end
       local certs = s.spec.tls
       local refused: string? = nil
-      if certs ~= nil then
+      if certs ~= nil and not a.clear then
         -- The handshake waits for the connection's first read, as a
         -- socket's of a TLS listener does.
         local config = certs:config()
@@ -2327,15 +2326,12 @@ end
 --- Accepts at `a` as [`accepting`] does, and where the server is full,
 --- calls [`Net.ServeSpec.on_full`] once a connection waits.
 local function accept_loop(s: Serving, a: Accepting)
-  if a.fd < 0 then
-    accepting_from(s, a)
-    a.task = nil
-    return
-  end
+  -- A page's listener has a descriptor to wait on, but no socket.
+  local own = a.fd < 0 or Pages.here()
   while true do
-    accepting(s, a)
+    if own then accepting_from(s, a) else accepting(s, a) end
     local on_full = s.spec.on_full
-    if s.stopping or on_full == nil then break end
+    if s.stopping or a.shut ~= nil or a.fd < 0 or on_full == nil then break end
     -- Full: once a connection comes, the protocol may close one idle.
     -- One that closes meanwhile leaves room, and accepting goes on.
     local _, _ = Poll.readable(a.fd)

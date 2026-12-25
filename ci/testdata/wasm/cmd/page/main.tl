@@ -157,6 +157,8 @@ local function serve(): integer
   print("closed " .. tostring(gone ~= nil))
   assert(Server.serve({
     listeners = { Net.tcp("127.0.0.1", 49152) },
+    -- So each connection comes while the one before it is kept, idle.
+    limits = { connections = 1 },
     handle = function(req: Server.Request): Server.Reply
       if req.path == "/big" then return { status = 200, body = big } end
       return { status = 200, body = req.method .. " " .. req.path .. " from " .. tostring(req.peer!.host) }
