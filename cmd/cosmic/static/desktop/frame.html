@@ -7,6 +7,8 @@
 // Draws one page of a tailnet machine. Only a sandboxed frame may run it: there it has an origin
 // of its own, which is no one's, and reaches nothing but the port its window gave it.
 (() => {
+  // Strict, as a function that is not tells the page's scripts what called it, and on which port.
+  'use strict';
   if (self === top) return;
   if (self.origin !== 'null') return hold();
   /** This frame around the page: of the desktop's own origin, so that the service worker can give it rules for its connections (`held` in
@@ -285,10 +287,11 @@
   let hand;
   function hears() {
     let here = false;
+    const {get: repeats} = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, 'repeat'), {apply} = Reflect;
     // Only the page's own comes here, as one does not bubble.
     addEventListener('blur', () => { here = false; });
     addEventListener('pointerdown', event => { if (event.isTrusted) { here = true; hand(1); } }, true);
-    addEventListener('keydown', event => { if (event.isTrusted && !event.repeat && here) hand(1); }, true);
+    addEventListener('keydown', event => { if (event.isTrusted && here && !apply(repeats, event, [])) hand(1); }, true);
   }
 
   /** What a page of an agent's gets none of. A `link` opens connections that no policy stops, to a host whose name may hold what the page

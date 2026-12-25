@@ -54,9 +54,14 @@ const D='local d = require("mcp.desktop")\n';
   await say('second','d.draw({title="Swap", app=true, html="<p id=s2></p><script>cosmic.live(\'https://swap.example/b\', (text, {error}) => s2.textContent = text ?? error)</script>"})');await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000}).catch(()=>{});
   ok('a changed page asks anew',/read https:\/\/swap.example/.test(await t.ask()??'')&&!reached.some(x=>/swap.example\/b/.test(x)),[await t.ask(),reached]);
   await rest();await say('third','d.draw({title="Swap", app=true, html="<p id=s3>none</p>"})');await rest();await wait(500);ok('and its question goes with it',!await t.ask()&&!reached.some(x=>/swap.example\/b/.test(x)),[await t.ask(),last(),await p.evaluate(()=>tab.desk.windows().map(w=>[w.id,w.name,w.html]))]);
+  // Nor does it reach the host that the page before it was let connect to.
+  for(const [name,to] of [['before','one'],['after','two']]){
+    await say(name,`d.draw({title="Host", app=true, html="<p id=${name}></p><script>cosmic.desk(\'shell\', {line: \'cosmic fetch https://host.example/${to}\'}).then(r => ${name}.textContent = JSON.stringify(r), e => ${name}.textContent = e.message)</script>"})`);
+    ok('a page asks for a host, '+name,!!await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000}).catch(()=>null)&&/host.example/.test(await t.ask()??''),await t.ask());
+    if(await t.ask())await p.click('#ask .yes');await rest();await wait(1500);}
   await say('nag','d.draw({title="Nag", html="<p id=g></p><script>let n = 0; const go = () => { n++; if (n < 9) cosmic.live(`https://n${n}.example/`, (text, {error}) => { g.textContent = n + error; go(); }); }; go()</script>"})');
   let noes=0;for(;noes<6;noes++){if(!await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:4000}).catch(()=>null))break;await p.click('#ask .no');}ok('three noes are enough',noes===3,noes);await rest();
-  await say('key','d.ask({text="Which one?", fields={{name="Value"}}})');await rest();await wait(700);await p.locator('.asks input').fill('ghp_'+'a1B2'.repeat(9));await p.locator('.asks button').first().click();await wait(400);
+  await say('key','d.ask({text="Which one?", fields={{name="Value"}}})');await rest();await p.evaluate(()=>tab.open('chat'));await wait(700);await p.locator('.asks input').fill('ghp_'+'a1B2'.repeat(9));await p.locator('.asks button').first().click();await wait(400);
   ok('a key is not sent',await p.locator('.asks .bad').count()===1&&!/ghp_/.test(await mine()),await mine());
   // The yes goes with the app; and one that comes after the page let go of the site reads nothing.
   await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].forEach(x=>x.click()));await p.evaluate(()=>tab.open('terminal'));if(phone)await p.evaluate(()=>tab.open('chat'));

@@ -1318,16 +1318,16 @@ function browse(url, from, {agent, title, html} = {}) {
   w.runs = async line => {
     await allowed();
     if (running.size >= RUNS_MOST) throw new Error('too many commands of this page run already');
-    hand().talk = windows.get('chat')?.seen ?? null;
+    const mine = hand(); mine.talk = windows.get('chat')?.seen ?? null;
     let program;
     try {
       let output = ''; const of = new TextDecoder();
-      program = kernel.start(['sh', '-c', line], {agent: helper, inside: true, env: {HOME: '/home/tab', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
+      program = kernel.start(['sh', '-c', line], {agent: mine, inside: true, env: {HOME: '/home/tab', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
       running.add(program); program.end();
       const late = setTimeout(() => program.kill(124), RUN_MS), status = await program.done;
       clearTimeout(late); await kernel.saving;
       return {output, status};
-    } finally { running.delete(program); if (!running.size) helper.unwaits(); }
+    } finally { running.delete(program); if (!running.size) mine.unwaits(); }
   };
   /** Does `what` at the desktop for the page. What costs money needs a hand. */
   w.acts = async (what, args) => {
@@ -1437,7 +1437,10 @@ function browse(url, from, {agent, title, html} = {}) {
     }
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
-    now?.over.abort(); page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
+    now?.over.abort();
+    // What the person let the page before do is not for this one.
+    if (!now || page.text !== now.text) { helper?.end(); helper = null; }
+    page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
