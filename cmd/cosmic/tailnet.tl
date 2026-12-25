@@ -35,6 +35,7 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Rand = require("cosmic.rand")
@@ -332,12 +333,12 @@ end
 
 --- Serves a client of the proxy: one at the node's own socket, its
 --- user's alone, is asked for no password.
-function verb.answer(conn: Net.Conn, opts: Proxy.Options)
+function verb.answer(conn: Net.Conn, opts: NetProxy.Options)
   if shared.is_own(conn) then
     -- It is told why a dial fails, so the log is not.
-    Proxy.serve(conn, { dial = opts.dial, stats = opts.stats, timeouts = { idle_ns = shared.idle_ns } })
+    NetProxy.serve(conn, { dial = opts.dial, stats = opts.stats, timeouts = { idle_ns = shared.idle_ns } })
   else
-    Proxy.serve(conn, opts)
+    NetProxy.serve(conn, opts)
   end
 end
 
@@ -351,10 +352,10 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   local out = plan.exit_node ~= nil
   local password = plan.password
   local pac = function(): string
-    return if out then Proxy.pac_all(plan.shown) else Proxy.pac(plan.shown, Proxy.suffix(node)) end
+    return if out then Proxy.pac_all(plan.shown) else Proxy.pac(plan.shown, node:suffix()) end
   end
-  local dial = Proxy.tailnet(node, { suffix = function(): string return Proxy.suffix(node) end, exit = out })
-  local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
+  local dial = Proxy.dial(node, { exit = out })
+  local stats: NetProxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   -- A peer's name is its owner's to choose, and `curl` may show it to a terminal.
   local function shown(page: string): string
     return bare.escape(page, { strict_utf8 = true, keep_tab_newline = true })

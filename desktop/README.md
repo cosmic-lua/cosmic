@@ -9,8 +9,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
 - `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet: `cosmic desktop --node`, which the page starts.
   Its files lie in the browser's private storage, encrypted from the first visit. The key lies beside them, in
-  the file `key`, or, once `cosmic lock` has run, sealed by a passkey in the file `lock`. So a lock changes these two alone. The files
-  of a store from before this go to an encrypted one at the next load; where that fails, the log says why, and they stay as they are.
+  the file `key`, or, once `cosmic lock` has run, sealed by a passkey in the file `lock`. So a lock changes these two alone. A store
+  from before this that no passkey locks is not opened: the page offers to start over.
 - [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
   has too. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
@@ -94,7 +94,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `out/builds.db`, where it is there, is laid out too, in parts (`builds.db.a` and on), which `builds` in `kernel.js` joins: what was compiled of cosmic's own tree, with which `cosmic test` in a clone
   of cosmic takes about 40 s in the tab, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
   out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
-- [`store/`](store/README.md) is a server that keeps sealed desktops. The desktop does not use it yet.
+- `cosmic store` keeps the desktop, sealed, at the server of [`store/`](store/README.md), for the person's other devices. [`cmd/cosmic/tabos/store.tl`]
+  makes the keys, seals, sends and fetches; the page asks for the passkey, whose secret opens the key of the stored desktop, and carries the requests.
+  What comes along is what `cosmic download` takes. It saves once a minute at most, where files or keys changed, and when the page goes out of sight. At
+  its start a stored desktop asks for a newer save, and takes it where nothing changed here; otherwise the person says which one goes on, and
+  the files that the other one changed since the last common save go in a folder. [`tests/store.cjs`] tests it with the server itself, in Cloudflare's runtime.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
@@ -128,6 +132,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
 [`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
+[`cmd/cosmic/tabos/store.tl`]: ../cmd/cosmic/tabos/store.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
@@ -148,6 +153,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
 [`tests/shader.cjs`]: tests/shader.cjs
+[`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs

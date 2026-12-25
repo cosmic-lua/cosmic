@@ -62,11 +62,10 @@ function halt() {
   asked.clear(); kernel.cut();
 }
 
-// The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null. A store from before each had
-// a key has none, and `why` says why it still has not.
+// The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null.
 /** Whether this is the loopback, where a test drives the page. */
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
-const keep = {pool: null, lock: null, key: undefined, why: ''};
+const keep = {pool: null, lock: null, key: undefined};
 /** The stores there are, the one to use first: the newest whole one. */
 async function stores() {
   const root = await navigator.storage.getDirectory(), all = [];
@@ -82,11 +81,20 @@ async function stores() {
 }
 const lines = [];
 function note(text) { lines.push(`${new Date().toLocaleTimeString()}  ${text}`); if (lines.length > 500) lines.shift(); refresh('log'); }
+/** The bytes of `answer`, which are more than its sender may give where they are over 2 MiB. */
+async function limited(answer) {
+  const parts = []; let size = 0;
+  for (const reader = answer.body?.getReader(); reader;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    parts.push(value);
+    if ((size += value.length) > 2 << 20) { reader.cancel().catch(() => {}); throw new Error('the answer is too large'); }
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
 let looking = null;
 const on = {
   ready() { started(); },
-  /** The store could not be made: the one from before goes on. */
-  unmade({from, why}) { Object.assign(keep, {pool: from, key: undefined, why}); note('The files are not encrypted: ' + why); },
   login({url}) {
     link = url; who('waits for your approval');
     if (waiting) return waiting.login(url);
@@ -112,10 +120,12 @@ const on = {
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: error.message})).catch(() => {});
   },
   /** A request of the tab's own program, not of one that runs in it. */
-  web({ask, url, bytes, body, ...how}) {
-    fetch(url, {...how, body: bytes ? from64(body) : body || undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(30_000)}).then(async got => ({status: got.status, body: await got.text()}))
+  web({ask, url, bytes, raw, body, ...how}) {
+    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 60_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: `${new URL(url).hostname} did not answer: ${error.message}`})).catch(() => {});
   },
+  /** Another device saved this desktop while this one changed. */
+  store() { ask_elsewhere(); },
   conn(event) { kernel.conn(event); },
   piece({stream, body}) { const take = pieces.get(stream); if (body === undefined) pieces.delete(stream); take?.(body === undefined ? null : from64(body)); },
   // Many files that change at once are looked at once.
@@ -190,24 +200,43 @@ const tab = {
   },
   /** A command of the terminal that the tab's own program reads: what it says, and may ask first. */
   async command(more) {
-    const got = await cosmic('command', {...more, origin: location.origin});
+    const got = await cosmic('command', {...more, origin: location.origin, stamp: stamp()});
     if (got.other) await leaveSites();
     return got;
   },
   cancel: () => cosmic('wireguard cancel').catch(() => {}),
   locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
-  unsealed: () => !!self.PublicKeyCredential && !!keep.key && !tab.locked() && !open_said,
+  unsealed: () => !!self.PublicKeyCredential && !tab.locked() && !open_said,
   async leave_open() { open_said = true; await word('open', true); },
   unask() { Lock.over.abort(new Error('stopped')); Lock.over = new AbortController(); },
   async lock() {
     if (tab.locked()) throw new Error('this tab is locked with a passkey already');
-    if (!keep.key) throw new Error(`the files of this tab have no key yet: ${keep.why}. Load the page again, which tries it once more`);
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
-    const {signal} = Lock.over, lock = await Lock.make(signal);
+    const {signal} = Lock.over, {lock, secret} = await Lock.make(signal);
     signal.throwIfAborted();
+    // The new passkey opens the stored desktop too, where there is one.
+    await cosmic('store', {what: 'due'});
     await relock(lock);
+    await cosmic('store', {what: 'door', secret: to64(secret)}).catch(error => note(error.message));
+    return {id: from64(lock.id), secret};
   },
+  /** `cosmic store` with what was `given` for it so far. Another desktop comes with nothing at work beside it. */
+  async store(given) {
+    const ask = () => tab.command({...given, locked: tab.locked()});
+    if (given.words[1] !== 'open') return ask();
+    if (!given.typed) { busy(); return ask(); }
+    // What is typed as the other one comes would go with this one.
+    return change(async () => {
+      await typed_kept(); const at = document.activeElement; $('desk').inert = true;
+      try { const got = await ask(); if (got.reload) leaving = true; return got; } finally { if (!leaving) { $('desk').inert = false; at?.focus(); } }
+    });
+  },
+  /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
+  passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
+  /** Locks this tab with a passkey that was given. */
+  sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret)),
+  again: () => { leaving = true; location.reload(); },
   async unlock() {
     if (!tab.locked()) throw new Error('this tab has no lock');
     keep.key = await Lock.open();
@@ -288,14 +317,16 @@ const Lock = {
     const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
     return crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode('tab wrap 1')}, base, {name: 'AES-GCM', length: 256}, false, [use]);
   },
-  async secret(id, signal = this.over.signal) {
+  async secret(id, signal) { return (await this.ask(id, signal)).secret; },
+  /** What the passkey `id` gives, or with none, the one that the person chooses: that, and which one it was. */
+  async ask(id, signal = this.over.signal) {
     const got = await navigator.credentials.get({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
-      allowCredentials: [{type: 'public-key', id}], userVerification: 'required', extensions: {prf: {eval: {first: this.salt}}}}});
+      allowCredentials: id ? [{type: 'public-key', id}] : [], userVerification: 'required', extensions: {prf: {eval: {first: this.salt}}}}});
     const found = got.getClientExtensionResults().prf?.results?.first;
     if (!found) throw new Error('This passkey cannot make a key (no PRF). Another browser or passkey may.');
     const secret = FORM.bytes(found);
     if (secret?.length !== 32) throw new Error(`This passkey's answer has a form that this page does not know (${FORM.name(found)}).`);
-    return secret;
+    return {id: id ?? FORM.bytes(got.rawId) ?? FORM.bytes(got.id), secret};
   },
   async make(signal) {
     const made = await navigator.credentials.create({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -308,7 +339,8 @@ const Lock = {
       signal.throwIfAborted();
       if (!id) throw new Error(`The new passkey's name has a form that this page does not know (${FORM.name(made.rawId)}).`);
       // Asked the way an unlock will ask, not taken from the answer above: what is locked with it can then be opened.
-      return await this.seal(id, await this.secret(id, signal));
+      const secret = await this.secret(id, signal);
+      return {secret, lock: await this.seal(id, secret)};
     } catch (error) {
       // Nothing uses the passkey: its keeper may drop it.
       if (id) PublicKeyCredential.signalUnknownCredential?.({rpId: location.hostname, credentialId: to64(id).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')}).catch(() => {});
@@ -338,7 +370,7 @@ function hold() {
     return lock && new Promise(() => {});
   }));
 }
-/** Opens the store in use, and resolves once cosmic runs. `make` has it made first, of the files of the store `from`, if there is one. */
+/** Opens the store in use, and resolves once cosmic runs. `make` has it made first. */
 function start(make) {
   const mine = worker = new Worker(beside('worker.js'), {type: 'module'});
   mine.onmessage = ({data}) => {
@@ -351,7 +383,7 @@ function start(make) {
   mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
   return new Promise((done, fail) => {
     started = done; failed = fail;
-    COSMIC.start(mine, {pool: keep.pool, key: keep.key, make: make && {...make, ...keep}, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).then(() => {
+    COSMIC.start(mine, {pool: keep.pool, key: keep.key, make, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined, store: LOCAL ? localStorage['tab-os.test-store'] : undefined}).then(() => {
       if (mine !== worker) COSMIC.stop(mine);
     }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
@@ -418,11 +450,65 @@ function splash(title, text, act, does, more = false) {
   $('title').textContent = title; $('note').textContent = text;
   $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('over').hidden = !more;
 }
+/** Keeps what is typed in the editors before another desktop comes, or fails where one has too much for that. */
+async function typed_kept() {
+  for (const w of windows.values()) if (w.unsaved && w.body.querySelector('textarea').value.length > 1 << 20) throw new Error(`${named(w)} has text that is not saved: save it first`);
+  await keepShape();
+}
+/** The time here, as the end of a folder's name. */
+function stamp() {
+  const now = new Date(), two = number => String(number).padStart(2, '0');
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+}
+/** Tells the person what the store put aside, in the first terminal, or once there is one. */
+let untold = '';
+function put_aside(said) {
+  if (!said) return;
+  note(said.trim());
+  const w = [...windows.values()].find(w => w.main);
+  if (w) w.terminal.say(said, 'hint'); else untold += said;
+}
+let deciding = null;
+/** Has the person say which desktop goes on, this one or the one that another device saved. `begun` is whether this one is open already. */
+function elsewhere(news, begun = true) {
+  return deciding ??= (async () => {
+    const {choose} = await import('./carry.js');
+    await choose(news, async theirs => {
+      const reload = begun && theirs, settle = () => cosmic('store', {what: 'settle', theirs, reload, stamp: stamp()});
+      if (!reload) { const {aside, said} = await settle(); if (aside.length) await kernel.next(() => kernel.told(aside)); return put_aside(said); }
+      await change(async () => { await typed_kept(); await settle(); leaving = true; });
+      location.reload();
+    });
+  })().catch(error => note(error.message)).finally(() => { deciding = null; });
+}
+const looked = news => { put_aside(news.said); if (news.newer) return elsewhere(news); };
+/** Asks the store, and has the person say which one goes on where it has another. */
+const ask_elsewhere = () => cosmic('store', {what: 'look'}).then(looked).catch(error => note(error.message));
+/** Whether another device saved this desktop since, where it is stored: that one goes on if nothing changed here, and else the person says which. */
+async function followed() {
+  const look = cosmic('store', {what: 'look'}), news = await Promise.race([look, new Promise(done => setTimeout(done, 2500))]);
+  // No start waits longer for the network.
+  if (!news) return void look.then(looked).catch(error => note(error.message));
+  put_aside(news.said);
+  if (!news.newer) return;
+  if (news.changed) return elsewhere(news, false);
+  who('opening what another device saved');
+  // A slow network keeps nobody out: after a while what is here goes on, and the person is asked.
+  let late; const settling = cosmic('store', {what: 'settle', theirs: true, stamp: stamp()}); settling.catch(() => {});
+  const end = new Promise(done => { late = setTimeout(done, 10_000, true); });
+  try {
+    const got = await Promise.race([settling, end]);
+    if (got !== true) put_aside(got.said);
+    else if ((await cosmic('store', {what: 'stay'})).stopped) setTimeout(() => elsewhere(news), 0);
+    else put_aside((await settling).said);
+  } finally { clearTimeout(late); who(''); }
+}
 async function desktop(make) {
   // A fast start says nothing.
   const slow = setTimeout(() => who('loading'), 3000);
   try { await start(make); } finally { clearTimeout(slow); if ($('who').textContent === 'loading') who(''); }
   if (carried()) await arrive();
+  await followed().catch(error => note(error.message));
   $('gate').hidden = true; covered('gate', false);
   const all = rest();
   all.catch(() => {});
@@ -433,8 +519,12 @@ async function desktop(make) {
   await lingered; await back(); heaven.open(hurry); localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
+  if (untold) { [...windows.values()].find(w => w.main)?.terminal.say(untold, 'hint'); untold = ''; }
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
-  addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); else ready_soon(); });
+  addEventListener('visibilitychange', () => {
+    if (document.hidden) keepShape().then(() => cosmic('store', {what: 'save'})).catch(() => {});
+    else { ready_soon(); ask_elsewhere(); }
+  });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
   if (carried() && (await tab.secret('carried')).value !== carried()) {
@@ -1692,19 +1782,21 @@ const lingered = new Promise(done => {
 async function land() {
   // The site answers an address that it has no page for with this one.
   if (NAME === null) return splash('Nothing is here', 'No page has this address.', 'To the desktop', () => location.assign('/'));
-  // Loaded again, since the other tab may have moved the store to a newer version; but a link's key, which is held in
+  // Loaded again, since the other tab may have another version of the page, or another store; but a link's key, which is held in
   // this page alone, would be lost.
   if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
   early();
   const [first] = await stores(), store = first?.whole ? first : null;
   // What was left where a store was made, or erased, and that was cut off.
   await clear(store?.name);
-  if (!store?.lock && !store?.key) {
-    // There is none yet, or one from before a store had a key: its files go to one that has.
-    const key = crypto.getRandomValues(new Uint8Array(32));
-    Object.assign(keep, {pool: `${BASE}-${Math.max(Date.now(), 1 + (store?.made ?? 0))}`, key});
-    await desktop({from: store?.name});
-    return clear(keep.pool);
+  if (!store) {
+    Object.assign(keep, {pool: `${BASE}-${Date.now()}`, key: crypto.getRandomValues(new Uint8Array(32))});
+    return desktop(true);
+  }
+  // One from before a store had a key.
+  if (!store.lock && !store.key) {
+    await lingered;
+    return splash('A new version', 'The files in this tab are from an older version of the desktop, which this one does not open. Start over erases them, and gives you a new desktop.', '', null, true);
   }
   Object.assign(keep, {pool: store.name, lock: store.lock});
   if (tab.locked()) {

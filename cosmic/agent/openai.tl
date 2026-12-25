@@ -25,7 +25,6 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
-local Sse = require("cosmic.http.sse")
 
 local record OpenAI
   --- OpenAI's Responses API.
@@ -199,25 +198,13 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
   return out
 end
 
---- A count of tokens a reply gives, held to 0 to 2^53, so that counts add up to an integer.
-local function count(v?: Json.Value): integer
-  return math.max(0, math.min(Json.integer_of(v) or 0, 1 << 53))
-end
-
---- What an error object says, as the API wrote it.
-local function said(e?: Json.Value): string
-  local err = Json.object_of(e) or NO_INPUT
-  local message, code = err["message"], err["code"]
-  return (if code is string then code .. ": " else "" end) .. (if message is string then message else "an error" end)
-end
-
 --- What `usage`, a response's, counts, as the Messages API counts it.
 local function usage_of(usage: {string: Json.Value}): {string: Json.Value}
   local details = Json.object_of(usage["input_tokens_details"]) or NO_INPUT
-  local asked, cached = count(usage["input_tokens"]), count(details["cached_tokens"])
-  local written = count(details["cache_write_tokens"])
+  local asked, cached = Stream.count(usage["input_tokens"]), Stream.count(details["cached_tokens"])
+  local written = Stream.count(details["cache_write_tokens"])
   if cached + written > asked then written = 0 end
-  return { input_tokens = math.max(asked - cached - written, 0), output_tokens = count(usage["output_tokens"]),
+  return { input_tokens = math.max(asked - cached - written, 0), output_tokens = Stream.count(usage["output_tokens"]),
     cache_read_input_tokens = cached, cache_creation_input_tokens = written }
 end
 
@@ -243,14 +230,8 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local items: mut {integer: {string: Json.Value}} = {}
   local last = -1
   local ended: {string: Json.Value}? = nil
-  local started = false
 
-  local function act(data: string): (true) | (nil, Failure)
-    -- OpenRouter's Responses API, which this can be pointed at, ends as its chat completions do.
-    if data:match("^%s*%[DONE%]%s*$") then return true end
-    local event, bad = Json.decode_object(data, { null_value = Json.null })
-    if event == nil then return nil, Failure.within(bad, "a streamed event is not JSON") end
-    started = true
+  local whole, why = Stream.events(read, function(event: {string: Json.Value}): (boolean) | (nil, Failure)
     local kind, piece, at = event["type"], event["delta"], Json.integer_of(event["output_index"]) or 0
     if kind == "response.output_text.delta" or kind == "response.refusal.delta" then
       if delta ~= nil and piece is string and piece ~= "" then
@@ -264,24 +245,17 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     elseif kind == "response.completed" or kind == "response.incomplete" or kind == "response.failed" then
       ended = Json.object_of(event["response"]) or NO_INPUT
     elseif kind == "error" then
-      return nil, Failure.new("the stream failed: " .. said(if event["error"] == nil then event else event["error"] end))
+      return nil, Failure.new("the stream failed: " .. Stream.said(if event["error"] == nil then event else event["error"] end))
     end
-    return true
-  end
-
-  local ok, why = Sse.read(read, function(event: Sse.Received): (boolean) | (nil, Failure)
-    local fine, act_why = act(event.data)
-    if not fine then return nil, act_why end
-    return ended == nil
-  end, { partial = true, max_bytes = 64 * 1024 * 1024 })
-  if ok == nil then return nil, why end
-  if not started then return nil, Failure.new("the stream ended before its message began") end
+    return ended ~= nil
+  end)
+  if whole == nil then return nil, why end
   local response = ended
   if response == nil then return nil, Failure.new("the stream ended before its message did") end
   local used = Json.object_of(response["usage"])
   local usage: {string: Json.Value} = if used ~= nil then usage_of(used) else NO_INPUT end
   if response["status"] == "failed" then
-    local why_failed = "the stream failed: " .. said(response["error"])
+    local why_failed = "the stream failed: " .. Stream.said(response["error"])
     if used == nil then return nil, Failure.new(why_failed) end
     return { failed = why_failed, usage = usage }
   end
@@ -310,17 +284,10 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
         return nil, Failure.new("a tool call came with no name")
       end
       local call_id = if id is string and id ~= "" then id else "call_" .. tostring(at) end
-      local input: Json.Value = NO_INPUT
-      if raw is string and not raw:match("^%s*$") then
-        local decoded, input_bad = Json.decode_object(raw, { null_value = Json.null })
-        if decoded == nil then
-          bad[call_id] = "its arguments are not a JSON object (" .. tostring(input_bad) .. "): " .. raw:sub(1, 200)
-        else
-          input = decoded
-        end
-      end
+      local input, wrong = Stream.input(if raw is string then raw else "" end)
+      if input == nil then bad[call_id] = tostring(wrong) end
       calls = true
-      content[#content + 1] = { type = "tool_use", id = call_id, name = name, input = input }
+      content[#content + 1] = { type = "tool_use", id = call_id, name = name, input = input or NO_INPUT }
     end
     if #content > before then
       local place: mut {string: Json.Value} = { block = #content }
@@ -356,7 +323,7 @@ end
 local function explain(status: integer, text: string): string
   local decoded, _ = Json.decode_object(text)
   local err = decoded and decoded["error"]
-  local told = if err ~= nil then said(err) else text end
+  local told = if err ~= nil then Stream.said(err) else text end
   local at = "HTTP " .. tostring(status)
   if status == 401 then
     return "OpenAI refused the credential (" .. at .. "): check OPENAI_API_KEY. " .. told
@@ -388,13 +355,7 @@ OpenAI.provider = {
   summary = function(input: Provider.Input): {string: Json.Value}
     return body_of(input, Compaction.ASK)
   end,
-  headers = function(signed: {string: string}): {string: string}
-    local out: mut {string: string} = { ["content-type"] = "application/json" }
-    for name, value in pairs(signed) do
-      out[name] = value
-    end
-    return out
-  end,
+  headers = function(signed: {string: string}): {string: string} return Auth.headers(signed) end,
   body = function(input: Provider.Input): {string: Json.Value} return body_of(input) end,
   message = message,
   explain = explain,
