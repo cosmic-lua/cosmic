@@ -4,7 +4,7 @@
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
-local Ways = require("cmd.tabos.ways")
+local Ways = require("cmd.cosmic.tabos.ways")
 
 --- What the tab's program has for a command.
 local record Desk

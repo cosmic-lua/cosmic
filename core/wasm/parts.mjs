@@ -3,7 +3,7 @@
 //
 //   node core/wasm/parts.mjs PROGRAM FOLDER [RUNS]
 //
-// PROGRAM is what `cosmic build --arch wasi-wasm32` or `cosmic pack` writes. `FOLDER.core.wasm` gets the core it was
+// PROGRAM is what `cosmic build --arch wasi-wasm32` or `cosmic pack` writes, or CORE+DATABASE, two files. `FOLDER.core.wasm` gets the core it was
 // written on, and FOLDER `index.json` and the parts, `0.wasm` and on, which are named so because web hosts compress a
 // file of that type. RUNS is a module that exports `runs`, the words of each run of the program, and `files`, the texts in
 // the directory they run in: the pages they read lead, in the order they are read, and those of the first run, or of the
@@ -16,7 +16,7 @@ import {Host, partPlaces} from './host.mjs';
 const PAGE = 4096, PER = 64, RUN_MOST_MS = 5000;
 const [program, folder, given] = process.argv.slice(2);
 const {runs, files, starts = 1} = given ? await import(pathToFileURL(path.resolve(given))) : {runs: [[]], files: {}};
-const bytes = fs.readFileSync(program);
+const [bytes, apart_from] = program.split('+').map(name => fs.readFileSync(name));
 
 /** The unsigned LEB128 number at `at`, and where what follows it is. */
 function number(from, at) {
@@ -58,7 +58,7 @@ function apart() {
   }
   return {core: Buffer.concat(out), database};
 }
-const {core, database} = apart();
+const {core, database} = apart_from ? {core: bytes, database: apart_from} : apart();
 if (database.length % PAGE !== 0 || database.readUInt16BE(16) !== PAGE) throw new Error('its pages are not of 4096 bytes');
 
 /** The pages one run reads, in order, into `first`. A program that waits is ended after some seconds. */

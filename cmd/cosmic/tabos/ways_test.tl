@@ -1,6 +1,6 @@
---- Holds [`cmd.tabos.ways`]: what is private, and where each key goes.
+--- Holds [`cmd.cosmic.tabos.ways`]: what is private, and where each key goes.
 
-local Ways = require("cmd.tabos.ways")
+local Ways = require("cmd.cosmic.tabos.ways")
 
 local function test_what_is_never_asked_of_the_public()
   local ours = { "glance", "glance.my-net.example.com", "a.ts.net", "nas.local", "x.internal", "a.localhost", "0.0.0.0", "10.1.2.3", "127.0.0.1",

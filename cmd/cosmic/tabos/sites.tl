@@ -4,11 +4,11 @@
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Failure = require("cosmic.failure")
-local type Home = require("cmd.tabos.home")
+local type Home = require("cmd.cosmic.tabos.home")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Net = require("cosmic.net")
-local type Tunnels = require("cmd.tabos.tunnel")
+local type Tunnels = require("cmd.cosmic.tabos.tunnel")
 local Url = require("cosmic.url")
 
 local WAIT <const> = Clock.seconds(20)

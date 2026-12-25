@@ -1,5 +1,5 @@
 // What the word `cosmic` does in a terminal: a few verbs are the tab's own work, whose words its program reads and says
-// (cmd/tabos/commands.tl), the lock is the page's, and every other is cosmic itself, a program of its own.
+// (cmd/cosmic/tabos/commands.tl), the lock is the page's, and every other is cosmic itself, a program of its own.
 
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */

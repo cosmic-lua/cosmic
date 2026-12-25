@@ -9,7 +9,7 @@ export function to64(bytes) {
   for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return btoa(text);
 }
-/** The companies whose models `cosmic agent` asks (cmd/tabos/ways.tl): where they are, and the variable of a program that holds
+/** The companies whose models `cosmic agent` asks (cmd/cosmic/tabos/ways.tl): where they are, and the variable of a program that holds
  *  a word in place of the key. */
 const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.openai.com', OPENROUTER_API_KEY: 'openrouter.ai'};
 // What a browser sets itself, or takes for a reason to ask the other site first.
@@ -310,7 +310,7 @@ export class Kernel {
     return program;
   }
 
-  /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/tabos/ways.tl). */
+  /** Which way leads to `host`, a plain one: 'node' or 'browser'. The tab's own program knows (cmd/cosmic/tabos/ways.tl). */
   async route(host, agent = false, git = false) { return (await this.cosmic('way', {host, agent, git})).way; }
   /** The desktop, for `agent`: a message of MCP a line, each way. */
   desktop(agent, to, on) {

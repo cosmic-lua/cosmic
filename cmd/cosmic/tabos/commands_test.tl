@@ -1,6 +1,6 @@
---- Holds [`cmd.tabos.commands`]: what the terminal's own commands ask of the page, keep and say.
+--- Holds [`cmd.cosmic.tabos.commands`]: what the terminal's own commands ask of the page, keep and say.
 
-local Commands = require("cmd.tabos.commands")
+local Commands = require("cmd.cosmic.tabos.commands")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 

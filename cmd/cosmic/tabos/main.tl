@@ -7,25 +7,25 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Home = require("cmd.tabos.home")
+local Home = require("cmd.cosmic.tabos.home")
 local HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
 local type McpServer = require("cosmic.mcp.server")
 local type Net = require("cosmic.net")
-local Pipes = require("cmd.tabos.pipe")
+local Pipes = require("cmd.cosmic.tabos.pipe")
 local Poll = require("cosmic.poll")
-local Sites = require("cmd.tabos.sites")
+local Sites = require("cmd.cosmic.tabos.sites")
 local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
 local Stream = require("cosmic.stream")
 local type Key = require("cosmic.key")
 local Tls = require("cosmic.tls")
-local Tunnels = require("cmd.tabos.tunnel")
+local Tunnels = require("cmd.cosmic.tabos.tunnel")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Url = require("cosmic.url")
-local Ways = require("cmd.tabos.ways")
+local Ways = require("cmd.cosmic.tabos.ways")
 
 local type Ask = {string: Json.Value}
 
@@ -188,8 +188,8 @@ local class Desk
   --- Does the words of a command of the terminal that is the tab's own work, typed in the folder `cwd`.
   function command(self, ask: Ask): (Ask) | (nil, Failure)
     -- Opened when one is asked for, as the desktop's server is.
-    local Commands = require("cmd.tabos.commands")
-    local TunnelCommand = require("cmd.tabos.tunnel_command")
+    local Commands = require("cmd.cosmic.tabos.commands")
+    local TunnelCommand = require("cmd.cosmic.tabos.tunnel_command")
     local typed: mut {string} = {}
     for _, word in ipairs(Json.array_of(ask["words"]) or {}) do
       typed[#typed + 1] = Json.string_of(word) or ""
@@ -241,7 +241,7 @@ local class Desk
 
   --- The rows of the window of machines.
   function machines(self): Ask
-    local Commands = require("cmd.tabos.commands")
+    local Commands = require("cmd.cosmic.tabos.commands")
     local me, _ = self:status()
     if me ~= nil then
       local rows: mut {Json.Value} = {}
@@ -588,7 +588,7 @@ local class Desk
   --- Answers `line`, a message of the agent `agent` to the desktop's server; no line ends that server.
   function desktop(self, agent: integer, line?: string): Ask
     -- Opened when an agent asks: what it brings is not to hold up a start.
-    local DesktopServer = require("cmd.tabos.desktop")
+    local DesktopServer = require("cmd.cosmic.tabos.desktop")
     if line == nil then
       self.agents[agent] = nil
       return {}

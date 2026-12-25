@@ -1,7 +1,7 @@
 // What core/wasm/parts.mjs runs to learn which pages of cosmic's database come first: what a visitor meets, in that
 // order. The page waits for what the first two read, so those are to be small: a shell, and
 // what it runs by itself, so that a network that goes away later ends no shell.
-import {SAMPLES} from './web/samples.js';
+import {SAMPLES} from '../cmd/cosmic/static/desktop/samples.js';
 
 /** The files of the terminal's directory. */
 export const files = {...SAMPLES, 'hello.tl': 'print("hello")\n'};

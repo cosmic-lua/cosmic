@@ -1,4 +1,4 @@
-// The agent at the desktop: what it may see and do there. cosmic answers its messages (cmd/tabos/desktop.tl) and has this
+// The agent at the desktop: what it may see and do there. cosmic answers its messages (cmd/cosmic/tabos/desktop.tl) and has this
 // page do the work. It sees and arranges all that is on the desktop. The page keeps the rules for the rest, as it alone knows
 // what the person said: what leaves the tab, and what changes or ends a thing of theirs, waits for a yes, which no window
 // can cover or draw.
@@ -85,7 +85,7 @@ export class Asker {
   }
 }
 
-/** How a snippet calls the desktop's server (cmd/tabos/desktop.tl), so that a model need not ask first. */
+/** How a snippet calls the desktop's server (cmd/cosmic/tabos/desktop.tl), so that a model need not ask first. */
 const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {width, height, stacked, windows = {{id, kind, title, x, y, width, height, front, yours}}}, the front one first; ' +
   'd.read({window = id, from?}): {title, text, next?}, all that it holds, where a long text goes on at from = next; d.open({what, x?, y?, width?, height?}): the window, where what is "terminal", "files", "machines", "guide", "log", the path of a file or the address of a site; ' +
   'd.draw({title, html, window?, x?, y?, width?, height?}): the window, which shows a page that you write, with its scripts and styles in it, and its problems = {string}: script errors, and what does not fit; mend them. ' +

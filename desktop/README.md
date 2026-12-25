@@ -3,30 +3,30 @@
 The page at https://use.cosmic.as: a desktop in a browser tab whose terminal runs cosmic. This is its source while it
 is worked on, in a branch; `cosmic` itself is to serve it.
 
-- `web/` is the page. `programs.sh` makes its programs, which are not kept here: `core.wasm`, the core of both, and the
-  databases of `cosmic` and of `tabos` (`cmd/tabos`) in parts of 256 KB. The pages a start reads lie in the first parts,
+- cmd/cosmic/static/desktop is the page, which a cosmic carries. `programs.sh` makes its programs in `out/`, which are not kept here: `core.wasm`, the core of both, and the
+  databases of `cosmic` and of `tabos` (`cmd/cosmic/tabos`) in parts of 256 KB. The pages a start reads lie in the first parts,
   so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
-- `../cmd/tabos/` is the tab's own node, its store and the sites of the tailnet.
-- [`web/chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
+- `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet.
+- [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
   has too. A question of the page lies in it as long as it is seen whole there.
-- [`web/agent.js`] is what `cosmic agent` may see and do at the desktop: all that is on it, with no question. It must ask before it
+- [`agent.js`] is what `cosmic agent` may see and do at the desktop: all that is on it, with no question. It must ask before it
   opens a site, reaches a host, changes the settings of a git repository that no agent made, or closes what would be lost. A
   file of the person's that it changes stays as it was in `.old/`, and the chat has an Undo. The secret `touched` says which
   files agents wrote: a program of the person's that may run one asks before it connects.
-  [`cmd/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
+  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
   and the files' names.
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
   the agent, and `cosmic.changed`; what goes wrong in it is told to the agent. Any other page of a file asks once.
-- [`web/look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
+- [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
-- `cards.mjs` draws the previews that chat apps show for each address, from [`web/scenes.js`]; `publish.sh` runs it.
-- `serve.mjs` serves `web/` at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
-- [`web/sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
-  [`web/sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
+- `cards.mjs` draws the previews that chat apps show for each address, from [`scenes.js`]; `publish.sh` runs it.
+- `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
+- [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
+  [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
 - `tests/` drive the page with Playwright, beside a Headscale that `services.sh` starts.
 
-A link can bring the key to join a tailnet with ([`web/invite.js`]):
+A link can bring the key to join a tailnet with ([`invite.js`]):
 `https://use.cosmic.as/#auth-key=KEY`, and for a control server of your own `&login-server=https://headscale.example.com`,
 with `&control-key=mkey:…` where that server does not let a page read its key. The page names the server and asks first.
 What follows the `#` reaches no server, and the page takes it out of the address bar at once; the browser's history may
@@ -42,13 +42,13 @@ the hosts of agents' models, what an agent's programs fetch, which never reach t
 token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
 [`tests/wireguard.cjs`] tests it.
 
-[`cmd/tabos/desktop.tl`]: ../cmd/tabos/desktop.tl
+[`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
+[`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
+[`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
+[`look.js`]: ../cmd/cosmic/static/desktop/look.js
+[`scenes.js`]: ../cmd/cosmic/static/desktop/scenes.js
+[`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
+[`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
-[`web/agent.js`]: web/agent.js
-[`web/chat.js`]: web/chat.js
-[`web/invite.js`]: web/invite.js
-[`web/look.js`]: web/look.js
-[`web/scenes.js`]: web/scenes.js
-[`web/sw-off.js`]: web/sw-off.js
-[`web/sw.js`]: web/sw.js

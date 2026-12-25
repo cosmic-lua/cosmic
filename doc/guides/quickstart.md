@@ -312,6 +312,8 @@ its options.
 - `cosmic wireguard proxy home.conf` brings up a WireGuard tunnel from
   its config file, with no root, and serves the same proxy into it. A
   program uses [`Wireguard.start`].
+- `cosmic desktop` serves a desktop that runs cosmic in a browser tab, with
+  terminals, files and windows. Nothing runs on the machine that serves it.
 - `cosmic mcp tools -- server.tl` starts an MCP server and lists its
   tools, and `cosmic mcp call add '{"a":1}' -- server.tl` runs one.
   [`McpServer.Instance.main`] serves one from a program.

@@ -1,13 +1,13 @@
-// The previews of the addresses in chat apps: for each scene of web/scenes.js, and for the bare address, a picture of the
+// The previews of the addresses in chat apps: for each scene of scenes.js, and for the bare address, a picture of the
 // sky and a terminal with the scene's first line and command, and the tags that name it. `node cards.mjs DIR INDEX`
 // draws what DIR/cards lacks and writes DIR/NAME.html for each, and for its former name, from the page INDEX.
 //
 // Chat apps keep a picture by its address, so its name says what it shows. The page itself loads none. Playwright draws them.
 import {createHash} from 'crypto'; import fs from 'fs'; import {createRequire} from 'module'; import path from 'path';
-import {MOTD} from './web/hints.js';
-import {FORMER, SCENES} from './web/scenes.js';
+import {MOTD} from '../cmd/cosmic/static/desktop/hints.js';
+import {FORMER, SCENES} from '../cmd/cosmic/static/desktop/scenes.js';
 
-const SITE = 'https://use.cosmic.as/', WIDE = 1200, TALL = 630, web = new URL('web/', import.meta.url).pathname;
+const SITE = 'https://use.cosmic.as/', WIDE = 1200, TALL = 630, web = new URL('../cmd/cosmic/static/desktop/', import.meta.url).pathname;
 const [, , to, index] = process.argv, page = fs.readFileSync(index, 'utf8');
 const safe = text => text.replace(/[&<>"]/g, one => `&#${one.charCodeAt(0)};`);
 

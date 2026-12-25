@@ -1,13 +1,13 @@
---- Holds [`cmd.tabos.tunnel`] and its command: which hosts are the tunnel's, which are the tailnet's, and what goes nowhere
+--- Holds [`cmd.cosmic.tabos.tunnel`] and its command: which hosts are the tunnel's, which are the tailnet's, and what goes nowhere
 --- while it is not up. The page's own test is desktop/tests/wireguard.cjs.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
-local Home = require("cmd.tabos.home")
+local Home = require("cmd.cosmic.tabos.home")
 local Key = require("cosmic.key")
 local Poll = require("cosmic.poll")
-local TunnelCommand = require("cmd.tabos.tunnel_command")
-local Tunnels = require("cmd.tabos.tunnel")
+local TunnelCommand = require("cmd.cosmic.tabos.tunnel_command")
+local Tunnels = require("cmd.cosmic.tabos.tunnel")
 
 --- A config whose tunnel takes `allowed`.
 local function config(allowed: string, dns?: string): string

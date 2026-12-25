@@ -2,7 +2,7 @@
 
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
-local type Tunnels = require("cmd.tabos.tunnel")
+local type Tunnels = require("cmd.cosmic.tabos.tunnel")
 
 --- What the page gives.
 local record Asked

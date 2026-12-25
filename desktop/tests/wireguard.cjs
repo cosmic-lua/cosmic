@@ -9,7 +9,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  const far=start('run',__dirname+'/wireguard.tl',d);await until(()=>fs.existsSync(d+'/full.conf')&&fs.existsSync(d+'/home.conf'),60000);
  const relay=(...more)=>start('wireguard','relay','--token-file',d+'/token','--listen','127.0.0.1:1099','--origin',...more);
  let r=relay(origin,'127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);console.log(r.said);
- const URL_=`--relay=ws://127.0.0.1:1099/`,t=await L.open(d+'/browser'),{p}=t;await p.route('**/your-wireguard-client',r=>r.fulfill({path:tree+'/desktop/web/index.html',contentType:'text/html'}));await p.goto(base+'a-wireguard-client');await t.idle();assert.match(await t.text(),/no program to install/);
+ const URL_=`--relay=ws://127.0.0.1:1099/`,t=await L.open(d+'/browser'),{p}=t;await p.route('**/your-wireguard-client',r=>r.fulfill({path:tree+'/cmd/cosmic/static/desktop/index.html',contentType:'text/html'}));await p.goto(base+'a-wireguard-client');await t.idle();assert.match(await t.text(),/no program to install/);
  const put=name=>p.evaluate(([n,s])=>tab.kernel.write(n,new TextEncoder().encode(s)),[name,fs.readFileSync(`${d}/${name}`,'utf8')]);
  const count=()=>p.evaluate(()=>document.querySelector('.term').innerText.split("relay's token: ").length);
  // Types `line`, goes on without a passkey where that is asked, and waits for the question of the token.

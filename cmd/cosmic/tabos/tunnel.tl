@@ -5,7 +5,7 @@
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
-local type Home = require("cmd.tabos.home")
+local type Home = require("cmd.cosmic.tabos.home")
 local type Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
