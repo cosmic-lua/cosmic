@@ -884,7 +884,7 @@ async function search(text) {
   await w.check();
   const field = w.body.querySelector('.ui-field input');
   if (text && field) { field.value = text; field.dispatchEvent(new Event('input')); }
-  if ((!PHONE.matches || !text) && document.activeElement === document.body) field?.focus();
+  if ((!PHONE.matches || !text) && w.node.classList.contains('front') && document.activeElement === document.body) field?.focus();
 }
 function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
@@ -1190,14 +1190,14 @@ const FIND_MOST = 200;
 function teal(w) {
   const {file} = w;
   runs_app(w, kernel, {note,
-    text: async () => { await changing; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); w.own = !bytes; return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
+    text: async () => { await changing; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
     opens: async (hand, {what, edit: typing, window, find}) => {
       const at = window === undefined ? await opens(hand, String(what), typing === true) : [...windows.values()].find(w => w.id === window);
       if (!at && window !== undefined) throw new Error('that window is closed');
       if (window !== undefined) front(at);
-      if (at && find !== undefined) seeks.open(at, String(find).slice(0, FIND_MOST));
+      if (at && find !== undefined) seeks.open(at, [...String(find)].slice(0, FIND_MOST).join(''));
     },
-    hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null}),
+    hand: own => Object.assign(tab.hand(), {page: w, own: own === true, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null}),
     // A program of the person's would have more rights than it has here, so it is asked for only where the file may be another's.
     may: async signal => { await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
   return w;

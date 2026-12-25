@@ -98,19 +98,21 @@ export function finder(root, says, moved = () => {}) {
 
 /** The bar in which the person says what to find. `front()` gives the window in front, whose `finds(says)` looks in it in a way of
  *  its own, and may give null where nothing can be found; `finder` looks in all others. A page in a frame (`w.framed`) looks by itself,
- *  so its scripts can learn the words: it gets those alone that the person types, or enters, while it is there.
+ *  so its scripts can learn the words: it gets those alone that the person types while it is there. Words that an app gave, or that were
+ *  typed for the page before, are `held`: neither the page nor any key but Enter in the field has them looked for.
  *  `all(text)` looks everywhere: Shift with the same keys. */
 export function finding(front, all) {
   const el = (name, more) => Object.assign(document.createElement(name), more);
   const bar = el('search', {className: 'find'}), field = el('input', {type: 'text', placeholder: 'Find', ariaLabel: 'Find in this window', spellcheck: false, autocapitalize: 'off', autocomplete: 'off', enterKeyHint: 'search'});
   const count = el('span', {className: 'count'}), before = el('button', {textContent: '↑', ariaLabel: 'The one before'}), next = el('button', {textContent: '↓', ariaLabel: 'The next one'}), wide = el('button', {textContent: 'Everywhere', title: 'Search all windows and files'}), done = el('button', {textContent: '×', ariaLabel: 'Close'});
   field.setAttribute('autocorrect', 'off'); count.setAttribute('role', 'status'); bar.append(field, count, before, next, wide, done);
-  // `held`: the words in the field are not looked for before Enter.
   let at = null, looks = null, back = null, held = false;
   const look = () => { held = false; looks?.look(field.value); };
+  const hold = () => { held = !!field.value.trim(); before.disabled = next.disabled = true; count.textContent = held ? 'Enter finds it' : ''; };
   const says = ({count: many, now, more, other}) => {
     // The frame shows another page.
-    if (other) { held = true; count.textContent = ''; return; }
+    if (other) return hold();
+    if (held) return;
     count.textContent = !field.value.trim() ? '' : many ? `${now} of ${many}${more ? '+' : ''}` : 'None'; before.disabled = next.disabled = !many;
   };
   const close = () => {
@@ -131,15 +133,15 @@ export function finding(front, all) {
     if (text !== undefined) field.value = text;
     if (!PHONE.matches || text === undefined) { field.focus({preventScroll: true}); field.select(); }
     says({count: 0, now: 0});
-    if (looks && w.framed && text) { held = true; count.textContent = 'Enter finds it'; } else if (looks) { if (!held) look(); } else { count.textContent = 'This page cannot be searched'; }
+    if (looks && w.framed && text) hold(); else if (looks) { if (!held) look(); } else { count.textContent = 'This page cannot be searched'; }
   };
-  const go = step => { if (held) look(); else looks?.go(step); };
-  field.oninput = look;
+  const go = step => { if (held) field.focus({preventScroll: true}); else looks?.go(step); };
+  field.oninput = () => { if (held) hold(); else look(); };
   before.onclick = () => go(-1); next.onclick = () => go(1); done.onclick = close;
   const everywhere = () => { const text = at ? field.value.trim() : ''; close(); all(text); };
   wide.onclick = everywhere;
   bar.onkeydown = event => {
-    if (event.key === 'Enter' && event.target === field && !event.isComposing) { event.preventDefault(); go(event.shiftKey ? -1 : 1); }
+    if (event.key === 'Enter' && event.target === field && !event.isComposing) { event.preventDefault(); if (!held) go(event.shiftKey ? -1 : 1); else if (!event.repeat) look(); }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
   };
   addEventListener('keydown', event => {

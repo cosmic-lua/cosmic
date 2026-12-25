@@ -14,6 +14,8 @@ local Ui = require("cosmic.ui")
 
 --- The least that is looked for, the most results, the lines shown of each, the bytes shown of a line and the most read of a file.
 local LEAST <const>, MOST <const>, LINES <const>, WIDE <const>, READ_MOST <const> = 2, 60, 3, 120, 2 << 20
+--- The most bytes that are looked for, as a pattern has its limit.
+local WORDS_MOST <const> = 400
 --- How long what the windows held is good for, while the person types.
 local FRESH <const> = Clock.seconds(1)
 
@@ -119,7 +121,7 @@ local function finder(words: string): Regex.Pattern
   for word in words:gmatch("%S+") do
     parts[#parts + 1] = Regex.escape(word)
   end
-  return Regex.compile(table.concat(parts, "\\s+"), "i")!
+  return Regex.compile(table.concat(parts, "\\s+"), "iu")!
 end
 
 --- The lines of `text` in which something begins that `pattern` finds, at most LINES of them, and how many there are.
@@ -209,7 +211,7 @@ Ui.run{
   changed = function(_: string) stale = true end,
   draw = function(): Ui.Node
     local parts: mut {Ui.Node} = { Ui.field("", wanted, { hint = "Search all windows and files", change = function(text: string)
-      wanted = String.trim(text)
+      wanted = String.trim(String.as_utf8(String.cut(text, WORDS_MOST)))
     end }) }
     if #wanted >= LEAST then
       local all = results()

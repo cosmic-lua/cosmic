@@ -45,5 +45,13 @@ await bar.fill('another');await p.getByRole('button',{name:'Everywhere'}).click(
 // Letters of any script, and any space. An app has no words looked for in a page before the person enters them.
 await p.evaluate(()=>tab.kernel.write('fr.txt',new TextEncoder().encode('une ÉCOLE   ici\n')));await p.keyboard.press('Control+Shift+f');await field.fill('école ici');await result('fr.txt').waitFor();
 await t.type('open spy.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.keyboard.press('Control+Shift+f');await field.fill('needle');await result('tab:/spy.html').getByRole('button').click();await p.waitForFunction(()=>document.querySelector('.find .count')?.textContent==='Enter finds it');assert.equal(await spied(),'');
+// Neither Ctrl-G, a letter, nor an Enter that was held down since the press in the app enters them.
+await p.keyboard.press('Control+g');await p.keyboard.press('End');await p.keyboard.type('x');await p.keyboard.press('Backspace');await p.keyboard.down('Shift');await p.keyboard.up('Shift');
+await bar.evaluate(one=>one.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true})));await p.waitForTimeout(300);assert.equal(await spied(),'');
 await bar.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='1 of 1');
+// Words of any length do not end the search, and what the desktop's own search reads is no act of an agent's.
+await p.keyboard.press('Control+Shift+f');await field.fill('long '.repeat(4000));await p.waitForTimeout(500);await field.fill('école ici');await result('fr.txt').waitFor();
+// The caret stays where the person went on in the text, also after Ctrl-G there.
+await t.type('edit two.txt');const two=p.locator('.editor textarea').last();await two.waitFor();await two.fill('one two\nthree two\n');await p.keyboard.press('Control+f');await finds('two','1 of 2');await two.click();await p.keyboard.press('Control+g');await p.keyboard.press('Control+End');await p.keyboard.type('more');
+await p.locator('.find').getByRole('button',{name:'Close'}).click();await p.keyboard.type('!');assert.equal(await two.inputValue(),'one two\nthree two\nmore!');
 await t.ctx.close();})().catch(error=>{console.log(error);process.exit(1);});
