@@ -23,9 +23,8 @@ const TAILSCALE = 'https://controlplane.tailscale.com';
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
 /** What the page's address names, such as `your-database`: see cmd/cosmic/tabos/story.tl. */
 const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
-/** Whether this is the address that begins anew in each tab of the browser, with a store of its own: to see the first minutes again, or to
- *  show them, with nothing of the other store read or changed. */
-const FRESH = NAME === 'your-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
+/** The first store, and any later one: see `stores`. */
+const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
 /** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
 const governed = () => !navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url) ? null
   : Promise.race([navigator.serviceWorker.ready, new Promise(done => setTimeout(done, 4000))]);
@@ -285,7 +284,7 @@ const Lock = {
   },
   async make(signal) {
     const made = await navigator.credentials.create({signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
-      rp: {id: location.hostname, name: 'cosmic'}, user: {id: crypto.getRandomValues(new Uint8Array(16)), name: FRESH ? 'cosmic, a fresh start' : 'cosmic', displayName: FRESH ? 'cosmic, a fresh start' : 'cosmic'},
+      rp: {id: location.hostname, name: 'cosmic'}, user: {id: crypto.getRandomValues(new Uint8Array(16)), name: 'cosmic', displayName: 'cosmic'},
       pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -8}, {type: 'public-key', alg: -257}],
       authenticatorSelection: {residentKey: 'preferred', userVerification: 'required'}, extensions: {prf: {}}}});
     const id = FORM.bytes(made.rawId) ?? FORM.bytes(made.id);
@@ -376,10 +375,10 @@ async function move(from_key, key, lock) {
   await start(why ? from_key : key); await resume();
   if (why) throw why;
 }
-/** Removes the stores but `but`, each whole or not at all; those of `kind`. */
-async function clear(but, kind = STORE) {
+/** Removes the stores but `but`, each whole or not at all; with none named, all that any version of the page kept in files. */
+async function clear(but) {
   const root = await navigator.storage.getDirectory(), names = [];
-  for await (const [name] of root.entries()) if (kind.test(name) && name !== but) names.push(name);
+  for await (const [name] of root.entries()) if (!but || STORE.test(name) && name !== but) names.push(name);
   for (const name of names) for (let left = 50; ; left--) {
     try { await root.removeEntry(name, {recursive: true}); break; } catch (error) {
       if (error.name === 'NotFoundError') break;
@@ -392,7 +391,7 @@ let leaving = false;
 async function erase() {
   if (!await hold()) throw new Error(ELSEWHERE);
   halt();
-  await clear(); if (!FRESH) localStorage.clear(); leaving = true;
+  await clear(); localStorage.clear(); leaving = true;
   location.reload();
 }
 /** Goes on as the tab was left: on its tailnet, where it was on one. */
@@ -421,10 +420,8 @@ async function desktop(key) {
   scene = await cosmic('story', {about: 'arrive', name: NAME}); open_said = await word('open');
   document.title = scene.title; if (scene.why) note(scene.why); heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
-  // What a fresh start left goes, where none is open now.
-  if (!FRESH) navigator.locks.request('tab-fresh', {ifAvailable: true}, lock => lock && clear(null, /^tab-fresh(-\d+)?$/)).catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  await lingered; await back(); heaven.open(hurry); SEEN['galaxy.seen'] = 'yes';
+  await lingered; await back(); heaven.open(hurry); localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
@@ -956,7 +953,7 @@ function shellWindow(another = false, was, agent = null) {
 let scene, open_said = false;
 /** Asks for the next words: `about` a line that ran, a `hint`, or a `rest` of the hands. The stars that this lit shine. */
 async function story(about, more) {
-  const {models} = await cosmic('hello'), got = await cosmic('story', {about, model: models.length > 0, up, locked: !!keep.lock || !self.PublicKeyCredential, offered: !!offer || (IOS && !alone()), fresh: FRESH, ...more});
+  const {models} = await cosmic('hello'), got = await cosmic('story', {about, model: models.length > 0, up, locked: !!keep.lock || !self.PublicKeyCredential, offered: !!offer || (IOS && !alone()), ...more});
   if (got.lit) heaven.light(got.lit, true);
   // The shell has its files from the page.
   for (const path of got.wrote ?? []) kernel.told(path, await kernel.bytes(path));
@@ -1580,7 +1577,7 @@ function browse(url, from, {agent, title, html} = {}) {
 
 /** How long the galaxy turns before the desktop is there, in milliseconds: on a first visit, and for whoever has seen it. */
 const LINGER = 6600, LINGER_AGAIN = 900;
-const SEEN = FRESH ? sessionStorage : localStorage, seen_before = SEEN['galaxy.seen'] === 'yes';
+const seen_before = localStorage['galaxy.seen'] === 'yes';
 let hurry = seen_before;
 if (!seen_before) $('loading').classList.add('first');
 /** Over once the galaxy has turned for a while, however fast the page loads: at once for whoever presses a key or taps, and where nothing moves. */
@@ -1594,7 +1591,6 @@ async function land() {
   // this page alone, would be lost.
   if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
   early();
-  if (FRESH && !sessionStorage['tab-fresh']) { await clear(); sessionStorage['tab-fresh'] = 'yes'; }
   // What a change of the lock, or an erasing, left when it was cut off.
   const [store] = await stores();
   keep.pool = store?.whole ? store.name : BASE; keep.lock = JSON.parse(store?.whole && store.lock || 'null');

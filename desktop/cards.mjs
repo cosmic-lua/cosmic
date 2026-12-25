@@ -12,7 +12,7 @@ const safe = text => text.replace(/[&<>"]/g, one => `&#${one.charCodeAt(0)};`);
 /** What stands in the string of Teal that follows `name = ` in `text`. */
 const said = (text, name) => { const [, , held] = new RegExp(`${name} = (["'])((?:\\\\.|(?!\\1).)*)\\1`).exec(text); return held.replace(/\\(27|.)/g, (_, one) => ({n: '\n', 27: '\x1b', a: '\x07'})[one] ?? one); };
 const story = fs.readFileSync(new URL('../cmd/cosmic/tabos/story.tl', import.meta.url), 'utf8'), [, plain] = /^local PLAIN .*? = (\{.*\})$/m.exec(story);
-const SCENES = [...story.matchAll(/^  \["([a-z-]+)"\] = \{ title = ([^]*?) \},\n/gm)].map(([all, name]) => [name, {title: said(/title = PLAIN/.test(all) ? plain : all, 'title'), motd: said(all, 'motd')}]);
+const SCENES = [...story.matchAll(/^  \["([a-z-]+)"\] = \{ title = ([^]*?) \},\n/gm)].map(([all, name]) => [name, {title: said(all, 'title'), motd: said(all, 'motd')}]);
 /** What a card says: a scene's title, the first paragraph of its words and the line that it offers. */
 function card([name, {title, motd}]) {
   const [line] = motd.trim().split('\n\n'), [, types] = /\x1b\]8;;type:\x07(.*?)\x1b/.exec(motd);

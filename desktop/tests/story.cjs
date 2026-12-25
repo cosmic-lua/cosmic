@@ -58,9 +58,4 @@ await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg
 await t.p.waitForTimeout(1500);assert.equal(await t.p.evaluate(()=>self.pwned),undefined);assert(!asked.some(url=>/evil/.test(url)),asked.join(' '));await one();
 await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg')));await t.p.waitForTimeout(500);await one();
 await t.run('rm sky.svg');await t.p.waitForFunction(()=>!document.querySelector('img.heaven'),null,{timeout:4000});
-// A fresh start has files of its own, for as long as the browser's tab is there, and changes nothing of these.
-await t.run('echo mine > mine.txt');const other=await t.ctx.newPage();other.setDefaultTimeout(6000);const ls=async()=>{await other.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle);return other.evaluate(async()=>(await tab.cosmic('files')).files.map(file=>file.path).filter(path=>!path.startsWith('.')).sort().join(' '))};
-await other.goto(new URL('/your-fresh-start',t.p.url()).href);assert.equal(await ls(),'lost.tl notes.tl sky.tl stars.csv');await other.evaluate(()=>tab.kernel.write('x.txt',new Uint8Array(1)));await other.reload();assert(/x\.txt/.test(await ls()),'a reload keeps it');
-await other.close();const again=await t.ctx.newPage();await again.goto(new URL('/your-fresh-start',t.p.url()).href);await again.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle);assert(!await again.evaluate(async()=>(await tab.cosmic('files')).files.some(file=>file.path==='x.txt')),'another tab begins anew');
-assert(/mine/.test(await t.run('cat mine.txt; ls')));
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log('FAIL',e.message);process.exit(1)});
