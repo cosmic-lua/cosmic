@@ -14,6 +14,7 @@ import {COSMIC, Unloaded, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
+import {finder, finding} from './find.js';
 import {colored, editor} from './highlight.js';
 import {runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
@@ -791,7 +792,8 @@ function show(key, title, wide, tall, right = false) {
       if (event.target.closest('button')) return;
       if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true}); else if (!node.classList.contains('front')) front(w);
     };
-    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
+    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
+    node.querySelector('.seek').onclick = () => seeks.open(w);
     head.ondblclick = event => { if (!event.target.closest('button') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
       if (event.target.closest('button') || node.classList.contains('wide') || PHONE.matches) return;
@@ -805,6 +807,7 @@ function show(key, title, wide, tall, right = false) {
   w.title(title); if (!still.delete(key)) front(w);
   return w;
 }
+const seeks = finding(() => stack().find(w => w.node.classList.contains('front')));
 /** Marks `w` as opened by `agent`, where there is one. */
 function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('agents', !!agent); return w; }
 /** Marks `w` as `agent`'s, unless the person had it open. */
@@ -914,7 +917,9 @@ async function edit(path, draft, typing = false) {
   if (w.unsaved) return;
   // Where the person has none, one of the desktop's own is there to begin with.
   const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : own_name(path) ? encoder.encode(await own_text(path)) : new Uint8Array();
-  const {node, text, draw, reveal} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
+  // The bar of a search is for the editor that goes.
+  seeks.gone(w);
+  const {node, text, draw, reveal, finds} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
   // A press on Save where nothing changed does not make an agent's text the person's.
@@ -929,7 +934,7 @@ async function edit(path, draft, typing = false) {
   if (draft !== undefined) w.unsaved = true;
   // What another window or a program writes shows here, unless it would drop a change.
   w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
-  w.says = async () => ({text: text.value});
+  w.says = async () => ({text: text.value}); w.finds = finds;
   tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
   // The caret waits where a line of a table lacks its first word, or at the start.
   const lacks = /\.csv$/.test(path) ? text.value.indexOf('\n,') + 1 : 0;
@@ -1322,6 +1327,15 @@ function browse(url, from, {agent, title, html} = {}) {
   w.hears = event => { if (event.what === 'file') for (const live of lives.values()) if (live.path === event.path) live.look(); if (w.tools) port_now?.postMessage({event}); };
   w.dressed = () => { if (w.tools) port_now?.postMessage({look: variables()}); };
   w.keys = new Set(); w.presses = name => port_now?.postMessage({pressed: name});
+  // A frame looks in its page itself. Another page in it gets no words that the person typed for the one before.
+  let finds_in = null;
+  w.framed = true;
+  w.finds = says => {
+    if (w.tools && w.runs_it === false) return null;
+    const sent = find => port_now?.postMessage({find});
+    finds_in = says;
+    return {look: text => sent({text}), go: step => sent({step}), drop: () => { finds_in = null; sent({}); }};
+  };
   /** What is wrong with the drawing: what its scripts raised, and what does not fit. */
   w.check = async () => {
     await settled;
@@ -1519,7 +1533,10 @@ function browse(url, from, {agent, title, html} = {}) {
         if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
+        // A page that takes the keyboard by this has it already.
+        else if (data.finds) { if (document.activeElement === fresh && w.node.classList.contains('front')) seeks.open(w); }
+        else if (data.found) finds_in?.({count: Number(data.found.count) || 0, now: Number(data.found.now) || 0, more: data.found.more === true});
         else if (wired && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.
