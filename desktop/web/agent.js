@@ -94,7 +94,7 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
   'app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal. ' +
   'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk("look", {}) makes any of these calls but wait; cosmic.on(kind, event => …) hears what wait gives; cosmic.key("ctrl+j", () => …) takes a key; and cosmic.send(value) is a "message" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the person). So a button, a form or a panel does things with no model. ' +
   'd.wait({what = {kind}, seconds?}): {events = {{what, window?, title?, line?, status?, path?, state?, text?, json?}}}, what happened since you last waited for that kind, or happens within the seconds: "opened", "closed", "ended" (a line of a terminal), "file", "agent" (state "working", "asks", "idle" with what it said last as text, "over"), "message". ' +
-  'd.agent({say, title?}): {window} starts another agent in a chat of its own, which sees nothing of this session, so tell it all that it needs; d.tell({window, say}) writes to one, d.agents(): {agents = {{window, title, state, text?}}} lists them; each costs the person money, and you share the files, so give each its own. ' +
+  'd.agent({say, title?, model?}): {window} starts another agent in a chat of its own, of your model where you name none, which sees nothing of this session, so tell it all that it needs; d.tell({window, say}) writes to one, d.agents(): {agents = {{window, title, state, text?}}} lists them; each costs the person money, and you share the files, so give each its own. ' +
   'd.arrange({windows? = {{id, x?, y?, width?, height?, front?}}, tile? = {id}}), where tile lays windows side by side; d.close({windows = {id}}); ' +
   'd.style({css?}): {css, base?, problems} changes the look of the desktop itself: css is the whole of the file desktop.css, over the desktop\'s own style, and stays. Its :root variables are --sky --paper --bar --field --line --edge (surfaces) --ink --text --soft --faint --blue --link --bad --pick --star --glow --ember --sans --mono; .window, .window > header, .term, .talk, body are its parts; without css it returns both. '+
   'd.shell({line, seconds?}): {window, output, ended, status}, in a terminal of yours that the person sees; d.machines(): {machines = {{name, address, os, user, online}}}.';
@@ -284,9 +284,9 @@ export class Agent {
     return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, this.over.signal)).map(({n, ...one}) => one)};
   }
   /** Starts another agent, in a chat of its own, with the message `say`. */
-  async agent({say, title}) {
+  async agent({say, title, model}) {
     this.room();
-    const w = await this.desk.talk(this, title);
+    const w = await this.desk.talk(this, title, model);
     this.desk.did(this, `started the agent “${w.name}”`, w);
     this.set(w, {}); this.desk.say(this, w, say);
     return {window: w.id};

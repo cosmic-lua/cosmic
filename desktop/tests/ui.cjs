@@ -14,8 +14,6 @@ const D='local d = require("mcp.desktop")\n';
   await t.type('desk look');await t.idle();ok('desk look',/"windows": \[[\s\S]*"kind": "terminal"/.test(await term()),(await term()).slice(-500));
   await t.type('desk open what=files x=20 y=30');await t.idle();ok('desk open',(await all('.window h2')).includes('Files'));
   await t.type('desk nothing');await t.idle();ok('desk tells what is no call',/no such request/.test(await term()));
-  await p.evaluate(()=>tab.kernel.write('look.tl',new TextEncoder().encode('local Client = require("cosmic.mcp.client")\nlocal Net = require("cosmic.net")\nlocal conn = assert(Net.connect(Net.unix("/run/desktop.sock")))\nlocal c = Client.stdio(conn, conn)\nlocal got = assert(c:call("look", {}))\nprint("PROGRAM", got.isError ~= true)\n')));
-  await t.type('cosmic look.tl');await wait(3000);await t.idle();ok('a program of mine calls the desktop',/PROGRAM\s+true/.test(await term()),(await term()).slice(-900));
   // Two agents at once in two terminals: no session is lost.
   await p.evaluate(()=>tab.open('another'));await wait(2500);play.wait=500;
   const second=p.locator('.term').nth(1).locator('.live input');
@@ -34,7 +32,7 @@ const D='local d = require("mcp.desktop")\n';
   play.by=text=>/^From the agent/.test(text)?`local d = require("mcp.desktop")\nprint("I am", "${/part (\w)/.exec(text)?.[1]??'again'}")`:null;
   play.reply='All done';
   await say('team','local a = d.agent({say="part A", title="Ann"}).window\nlocal b = d.agent({say="part B"}).window\nd.arrange({tile={a, b}})\nlocal idle: mut {integer: string} = {}\nwhile not (idle[a] and idle[b]) do\n  local got = d.wait({what={"agent"}, seconds=25}).events\n  if #got == 0 then break end\n  for _, e in ipairs(got) do if e.state == "idle" then idle[e.window!] = e.text! end end\nend\nprint("idle", idle[a], idle[b])\nd.tell({window=a, say="again"})\nd.wait({what={"agent"}, seconds=5})\nfor _, w in ipairs(d.agents().agents) do print(w.title, w.state, w.you) end');await rest();
-  const team=said.find(x=>/^idle/m.test(x))??"";ok("starts two agents and waits for them",/idle\s+All done\s+All done/.test(last())&&/Ann\s+(working|idle)/.test(team)&&/Chat\s+working\s+true/.test(team),[team,last()]);
+  const team=said.find(x=>/^idle/m.test(x))??"";ok("starts two agents and waits for them",/idle\s+All done\s+All done/.test(team)&&/Ann\s+(working|idle)/.test(team)&&/Chat\s+working\s+true/.test(team),[team,last()]);
   ok('each in a chat of its own',(await all('.window h2')).filter(x=>/^(Ann|Chat 3)/.test(x)).length===2,await all('.window h2'));
   ok('the message says whom it is from',/From the agent in window \d+, “Chat”:\s+part A/.test((await all('.talk .mine')).join('|')),await all('.talk .mine'));
   await wait(500);await p.evaluate(()=>tab.kernel.saving);

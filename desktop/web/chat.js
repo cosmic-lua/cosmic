@@ -68,7 +68,7 @@ export class Chat {
     const {id} = this, of = decoder(), complaints = [], errors = decoder();
     let text = '', settle, there = false;
     const ready = new Promise(done => { settle = done; });
-    const {agent, program} = this.page.start(['--keep-warm', '0', ...(id ? ['--session', String(id)] : id === 0 ? [] : ['--continue'])], (bytes, fd) => {
+    const {agent, program} = this.page.start(['--keep-warm', '0', ...(id ? ['--session', String(id)] : id === 0 ? (this.model ? ['--model', this.model] : []) : ['--continue'])], (bytes, fd) => {
       if (this.program !== program) return;
       if (fd === 2) return void complaints.push(errors.decode(bytes, {stream: true}));
       text += of.decode(bytes, {stream: true});
@@ -196,9 +196,10 @@ export class Chat {
       if (typeof event.text !== 'string') return;
       this.live ??= this.add(el('div', 'theirs live'), this.turn?.line ?? null);
       this.live.textContent += event.text; this.end_in_sight();
-    } else if (event.type === 'request') { if (event.request?.model) this.page.title(event.request.model); }
+    } else if (event.type === 'request') { if (event.request?.model) { const {model} = event.request; this.model = /^claude-(opus|sonnet|haiku)/.exec(model)?.[1] ?? model; this.page.title(model); } }
     else if (event.type === 'end') {
       const {stopped} = this, late = !stopped && this.sent.some(one => one.steers);
+      if (!event.ok && !stopped) this.said = `It failed: ${event.error ?? 'it did not work'}`;
       this.rest(late);
       // What came too late for this turn is the next.
       if (late) this.work();

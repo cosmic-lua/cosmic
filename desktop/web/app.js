@@ -624,10 +624,10 @@ const desk = {
   },
   events,
   /** A chat for another agent. */
-  async talk(agent, title) {
+  async talk(agent, title, model) {
     if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model yet');
     if (talks().filter(w => w.chat.busy).length >= AGENTS_MOST) throw new Error(`${AGENTS_MOST} agents work already: wait for one`);
-    return chat(0, plainly(title ?? '').slice(0, 60) || undefined);
+    return chat(0, plainly(title ?? '').slice(0, 60) || undefined, model ?? agent.talk?.chat.model);
   },
   /** Gives the agent in `w` a message of `agent`'s. Without a word of the person's, agents write to one another so often. */
   say(agent, w, text) {
@@ -911,7 +911,7 @@ async function guide() {
   }
 }
 /** The talk with the agent: chat.js. */
-function chat(number = 1, name) {
+function chat(number = 1, name, model = talk()?.model) {
   // Each but the first has sessions of its own, as two programs cannot write the same.
   const fresh_one = number === 0;
   if (fresh_one) for (number = 2; windows.has('chat ' + number);) number++;
@@ -942,6 +942,7 @@ function chat(number = 1, name) {
       return {agent, program};
     },
   });
+  if (fresh_one) w.chat.model = model;
   const fresh = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { w.title(titled); w.chat.fresh(); }});
   w.node.querySelector('.close').before(fresh);
   w.gone = () => { document.body.append(asker.node); w.chat.shut(); };

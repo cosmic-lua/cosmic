@@ -182,6 +182,8 @@ local record Start
   say: string
   --- a name for it
   title?: string
+  --- its model, as `cosmic agent --model` takes one; without it, that of the agent that starts it
+  model?: string
 end
 
 local record Tell

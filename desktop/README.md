@@ -16,8 +16,17 @@ is worked on, in a branch; `cosmic` itself is to serve it.
   files agents wrote: a program of the person's that may run one asks before it connects.
   `cmd/tabos/desktop.tl` offers all this as an MCP server, whose description tells a new session where it runs, the windows
   and the files' names.
+- All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in `web/agent.js`): an agent as
+  the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, a drawing as `cosmic.desk(call, args)`, and a program at the
+  socket `/run/desktop.sock`. Each has an agent's rights there, and no more. `web/events.js` holds what happens: `wait` and
+  `cosmic.on` hear of it.
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
-  the agent, and `cosmic.changed`; what goes wrong in it is told to the agent. Any other page of a file asks once.
+  the agent, `cosmic.key(name, does)`, and the two above; what goes wrong in it is told to the agent. Any other page of a file asks
+  once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
+  or the last two starts did not last.
+- Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
+  cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
+  to one another before the person must say something, as each costs money.
 - `web/look.js` lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
 - `cards.mjs` draws the previews that chat apps show for each address, from `web/scenes.js`; `publish.sh` runs it.
