@@ -18,6 +18,10 @@ local record Desk
   serve: function(on: boolean): (true) | (nil, Failure)
   --- Whether a WireGuard tunnel carries every site.
   tunneled: function(): boolean
+  --- The page where a person signs in to OpenRouter for a key, and gets a code.
+  sign_in: function(): (string) | (nil, Failure)
+  --- The key that such a code, or a key, stands for.
+  signed_in: function(pasted: string): (string) | (nil, Failure)
 end
 
 --- What the page gives.
@@ -241,20 +245,32 @@ local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
     return { text = "Forgotten.\n" }
   end
   if not asked.again then
+    if company ~= nil and company.id == "openrouter" then
+      local page, why = desk.sign_in()
+      if page == nil then return nil, why end
+      return { text = "", seal = true, question = "Code, or a key (" .. company.begins .. "…): ", begins = company.begins, link = page,
+        before = "Sign in here, and copy the code that the page gives:\n\n  " }
+    end
     if company ~= nil then
       return { text = "", seal = true, question = company.name .. " key (" .. company.begins .. "…): ", begins = company.begins }
     end
     return { text = "", seal = true, question = "GitHub token (github_pat_…): ", begins = "g", link = "https://github.com/settings/personal-access-tokens/new",
       before = "Make a token for the repositories you choose, with \"Contents\" and \"Pull requests\", read and write:\n\n  " }
   end
+  local kept = asked.typed
+  if company ~= nil and company.id == "openrouter" then
+    local traded, why = desk.signed_in(asked.typed)
+    if traded == nil then return nil, why end
+    kept = traded
+  end
   if company ~= nil then
-    if not key_of(company, asked.typed) then
+    if not key_of(company, kept) then
       return nil, Failure.new("that is no " .. company.name .. " key; make one at " .. company.keys)
     end
   elseif asked.typed:find("-", 1, true) ~= nil or not (is_key(asked.typed, "github_pat_", 20, 250) or (asked.typed:find("^gh[pous]_") ~= nil and is_key(asked.typed, asked.typed:sub(1, 4), 20, 250))) then
     return nil, Failure.new("that is no GitHub token")
   end
-  local ok, why = desk.write("secret." .. id, asked.typed)
+  local ok, why = desk.write("secret." .. id, kept)
   if ok == nil then return nil, why end
   return { text = "Kept in this tab" .. (if asked.locked then ", encrypted under your passkey. " else "; `cosmic lock` encrypts it. " end) ..
       (if company ~= nil then

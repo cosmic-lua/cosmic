@@ -107,7 +107,8 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["cmd/cosmic/tabos/main.tl"] = { GITHUB_TOKEN = true },
   -- `cosmic agent` reads its GitHub credential from its own env at start, never in a suite's worker; the tests hand
   -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
-  ["cmd/cosmic/agent.tl"] = { GITHUB_APP_KEY_FILE = true },
+  ["cmd/cosmic/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
+  ["cosmic/agent/keys.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true },
   ["cmd/cosmic/agent_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["cmd/cosmic/agent_held_test.tl"] = { GITHUB_TOKEN = true },
   ["cosmic/agent/github.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },

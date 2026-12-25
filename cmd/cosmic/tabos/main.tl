@@ -10,6 +10,7 @@ local Failure = require("cosmic.failure")
 local Home = require("cmd.cosmic.tabos.home")
 local HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
+local type Oauth = require("cosmic.oauth")
 local type McpServer = require("cosmic.mcp.server")
 local type Net = require("cosmic.net")
 local Pipes = require("cmd.cosmic.tabos.pipe")
@@ -99,6 +100,8 @@ local class Desk
   --- The questions the page holds, by number.
   asked: mut {integer: Asked}
   mut questions: integer
+  --- What the page's challenge of a sign-in to OpenRouter was made from, until one signed in.
+  mut pkce?: Oauth.Pkce
   answers: Poll.Waiters
 
   function send(self, value: Ask)
@@ -187,6 +190,52 @@ local class Desk
     return if ways ~= nil then ways:lookup(host) or "" else "" end
   end
 
+  --- Has the browser send a request of the tab's own.
+  function browse(self, method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
+    local headers: mut {string: Json.Value} = {}
+    for name, value in pairs(how.headers or {}) do
+      if value is string then headers[name] = value end
+    end
+    local got, why = self:question("web", { method = method, url = url, headers = headers, body = if how.body is string then how.body else "" end })
+    if got == nil then return nil, why end
+    return { status = Json.integer_of(got["status"]) or 0, headers = {}, body = Json.string_of(got["body"]) or "" }
+  end
+
+  --- The words of `sound`, which the page recorded in the form `kind`: by the first company that hears and has a key here.
+  function hear(self, sound: string, kind: string): (Ask) | (nil, Failure)
+    local Hear = require("cmd.cosmic.tabos.hear")
+    for _, one in ipairs(Hear.COMPANIES) do
+      local key = words((self.keys:read("secret." .. one.id)))
+      if key ~= "" then
+        local request, why = Hear.request(one.id, key, kind, sound)
+        if request == nil then return nil, why end
+        local headers: mut {string: Json.Value} = {}
+        for name, value in pairs(request.headers) do
+          headers[name] = value
+        end
+        local got, failed = self:question("web", { method = "POST", url = request.url, headers = headers, body = request.body, bytes = true })
+        if got == nil then return nil, failed end
+        local text, unheard = Hear.words(one.name, Json.integer_of(got["status"]) or 0, Json.string_of(got["body"]) or "")
+        if text == nil then return nil, unheard end
+        return { text = text }
+      end
+    end
+    return nil, Failure.new("Claude's models do not hear: sign in with OpenRouter, or add a key of OpenAI")
+  end
+
+  --- The page where a person signs in to OpenRouter.
+  function sign_in(self): (string) | (nil, Failure)
+    -- Opened when one signs in: what it brings is not to hold up a start.
+    local Pkce, OpenRouterSignIn = require("cosmic.oauth").pkce, require("cosmic.agent.openrouter_sign_in")
+    -- A page that is open in another terminal, or a code that failed, goes on with the same: the last one is good for all.
+    local held = self.pkce
+    if held ~= nil then return OpenRouterSignIn.url(held.challenge, "cosmic in a tab") end
+    local pkce, why = Pkce()
+    if pkce == nil then return nil, why end
+    self.pkce = pkce
+    return OpenRouterSignIn.url(pkce.challenge, "cosmic in a tab")
+  end
+
   --- Does the words of a command of the terminal that is the tab's own work, typed in the folder `cwd`.
   function command(self, ask: Ask): (Ask) | (nil, Failure)
     -- Opened when one is asked for, as the desktop's server is.
@@ -219,7 +268,22 @@ local class Desk
       status = function(): (Ask) | (nil, Failure) return self:status() end,
       ping = function(host: string): (number) | (nil, Failure) return self:ping(host) end,
       serve = function(on: boolean): (true) | (nil, Failure) return self:serve_for(on) end,
-      tunneled = function(): boolean return self.tunnel:carries_all() end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true })
+      tunneled = function(): boolean return self.tunnel:carries_all() end,
+      sign_in = function(): (string) | (nil, Failure) return self:sign_in() end,
+      signed_in = function(pasted: string): (string) | (nil, Failure)
+        local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
+        local pkce = self.pkce
+        if pkce == nil and pasted:sub(1, 3) ~= "sk-" then
+          return nil, Failure.new("another terminal signed in meanwhile: ask for a new code with `cosmic key openrouter`")
+        end
+        local got, why = OpenRouterSignIn.key(pasted, if pkce ~= nil then pkce.verifier else "" end, { timeout_ns = Clock.seconds(30),
+          request = function(method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
+            return self:browse(method, url, how)
+          end })
+        if got == nil then return nil, why end
+        self.pkce = nil
+        return got
+      end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true })
     if got == nil then return nil, why end
     local out: mut {string: Json.Value} = { text = got.text, seal = got.seal == true, before = got.before or "", link = got.link or "",
       question = got.question or "", begins = got.begins or "", ends = got.ends or "" }
@@ -575,11 +639,17 @@ local class Desk
   --- Has the page do `what` for the agent `agent`: its answer. The page asks the person where it must, answers each
   --- question, and gives up those of an agent that ended.
   function ask_page(self, agent: integer, what: string, with: Ask): (Ask) | (nil, Failure)
+    return self:question("desk", { agent = agent, what = what, with = with })
+  end
+
+  --- Tells the page `event` with `more`, which it answers.
+  function question(self, event: string, more: mut {string: Json.Value}): (Ask) | (nil, Failure)
     self.questions = self.questions + 1
     local number = self.questions
     local question: Asked = {}
     self.asked[number] = question
-    self:event("desk", { ask = number, agent = agent, what = what, with = with })
+    more["ask"] = number
+    self:event(event, more)
     while question.value == nil and question.why == nil do
       local ok, why = self.answers:wait()
       if ok == nil then
@@ -805,6 +875,38 @@ local class Desk
         out[#out + 1] = one
       end
       return { files = Json.array(out) }
+    elseif what == "hear" then
+      local sound, kind = ask["body"], ask["type"]
+      if not (sound is string) or not (kind is string) then
+        return nil, Failure.new("hear takes a sound and its type")
+      end
+      return self:hear(sound, kind)
+    elseif what == "components" then
+      -- Those that the pages of agents have, and with `html`, a page that is made whole.
+      local Components = require("cmd.cosmic.tabos.components")
+      local list, why = self.files:list()
+      if list == nil then return nil, why end
+      local names: mut {string} = {}
+      for _, f in ipairs(list) do
+        local name = f.path:match("^components/(.+)$")
+        if name ~= nil then names[#names + 1] = name end
+      end
+      local function file(name: string): string?
+        local body, _ = self.files:read("components/" .. name)
+        return body
+      end
+      local html = ask["html"]
+      if not (html is string) then return { index = Components.index(names, file) } end
+      local whole = Components.whole(html, names, file)
+      local problems: mut {Json.Value} = {}
+      for i, problem in ipairs(whole.problems) do
+        problems[i] = problem
+      end
+      local used: mut {Json.Value} = {}
+      for i, name in ipairs(whole.used) do
+        used[i] = "components/" .. name
+      end
+      return { html = whole.html, problems = Json.array(problems), used = Json.array(used) }
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end
@@ -848,7 +950,7 @@ return function(_argv: {string}): integer
       return Pipes.taken_web_socket(url, protocols, Clock.seconds(15))
     end else nil end)
     local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
-      agents = {}, asked = {}, questions = 0, answers = Poll.waiters("tabos: outside its run") }
+      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run") }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then

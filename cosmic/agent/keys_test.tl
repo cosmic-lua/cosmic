@@ -1,7 +1,9 @@
 --- The keys `cosmic agent key` keeps: where, how, and when one is used.
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Keys = require("cosmic.agent.keys")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{}
 
@@ -56,4 +58,23 @@ local function test_a_key_of_another_provider_is_refused()
       ["sk-or-short"] = "openrouter", ["sk-ant-0123456789 0123"] = "anthropic" }) do
     assert(Keys.fault(provider, key) ~= nil, key)
   end
+end
+
+--- What changes a key sees the one there now, with the file locked for any other process.
+local function test_a_key_is_changed_under_a_lock(tmp: string)
+  local path = tmp .. "/agent-keys.json"
+  assert(Keys.keep(path, "openai", OPENAI))
+  assert(Keys.change(path, "openai", function(had: string): (string) | (nil, Failure)
+    assert(had == OPENAI)
+    local fd = assert(sys.open(path .. ".lock", sys.O_RDWR))
+    local free, _ = sys.flock(fd, "exclusive", 0)
+    local _, _ = sys.close(fd)
+    assert(not free, "another could change it")
+    return OPENAI .. "2"
+  end))
+  assert(assert(Keys.read(path))["openai"] == OPENAI .. "2")
+  local kept, why = Keys.change(path, "openai", function(_: string): (string) | (nil, Failure)
+    return nil, Failure.new("refused")
+  end)
+  assert(kept == nil and tostring(why) == "refused" and assert(Keys.read(path))["openai"] == OPENAI .. "2")
 end

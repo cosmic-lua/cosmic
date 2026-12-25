@@ -170,6 +170,7 @@ export class Terminal {
   }
   /** The shell is to prompt, after a line that ended with `status`, or for the rest of one in which `quote` is open. */
   rest(status, quote = '') {
+    this.shown = false;
     this.colors = []; this.drawing = null; this.named?.('');
     this.status = status; this.tap = null;
     for (const done of this.rests.splice(0)) done();
@@ -184,6 +185,11 @@ export class Terminal {
   }
   /** The shell waits for a line. */
   ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }
+  /** The shell runs `whole`, which stands at the prompt, also where it was typed while something else ran. */
+  runs(whole) {
+    if (!this.shown) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '', this.ran_line = whole;
+    this.idle = false; this.whole = whole;
+  }
   /** How wide a character is, in pixels. */
   wide() { const probe = el('span', ''); probe.textContent = '0'.repeat(50); this.out.append(probe); const wide = probe.getBoundingClientRect().width / 50; probe.remove(); return wide || 8; }
   link(url) {
@@ -262,6 +268,7 @@ export class Terminal {
     if (this.asking) { const {done} = this.asking; this.asking = null; this.field(); return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
     this.at = this.past.length;
+    this.shown = true;
     if (this.idle) { this.idle = false; this.ran_line = line; }
     this.program?.input(encoder.encode(line + '\n'));
   }
