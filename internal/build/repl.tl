@@ -7,7 +7,8 @@
 ---
 --- A local at the top of an entry must outlive it, so its `local` is taken from the Lua, which makes the name a global of
 --- the chunk; the chunk's globals are the session's cells ([`SCOPE`]), each a value under its name. A name declared again
---- gets a new cell: a function of an earlier entry goes on with the cell it was checked with, whose type is the old one.
+--- gets a new cell: a function of an earlier entry goes on with the cell it was checked with, whose type is the old one. An entry
+--- has one cell for each name, so one that would need two, for the old and the new, is refused ([`doubled`]).
 ---
 ---     local session = Repl.new()
 ---     print(session:enter("local x = 20").text)         -- ""
@@ -99,6 +100,65 @@ local FIELDS <const> = [[
 local value, keys, fields = ...
 for key, field in next, value do keys[#keys + 1], fields[#fields + 1] = key, field end
 ]]
+
+--- Why the entry `text`, which the checker took, cannot run, or "": it declares a name twice, uses one that it declares
+--- after, or closes one, which would be at the end of the entry. `held` are the names of the session so far.
+local function doubled(text: string, held: {string: any}): string
+  local chunk = Parser.parse(Lexer.lex(text, "=repl"), "=repl", "tl").chunk
+  local tokens = chunk.tokens
+  --- Whether `name` is used from token `first` to `last`, and with `inside` whether in a function there.
+  local function used(name: string, first: integer, last: integer, inside: boolean): boolean
+    local depth = 0
+    for i = first, last do
+      local word = Lexer.text(tokens, i)
+      if Lexer.kind(tokens, i) ~= "string" then
+        if word == "function" then depth = depth + 1 end
+        local before = if i > 1 then Lexer.text(tokens, i - 1) else "" end
+        if word == name and before ~= "." and before ~= ":" and (not inside or depth > 0) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+  local declared: mut {string: boolean} = {}
+  for _, stat in ipairs(chunk.body.stats) do
+    local names: mut {string} = {}
+    if stat.kind == "LocalFunction" then
+      names[1] = stat.name.name
+    elseif stat.kind == "Local" then
+      for _, binding in ipairs(stat.bindings) do
+        names[#names + 1] = binding.name
+      end
+      for i = stat.first, stat.last do
+        if Lexer.text(tokens, i) == "<" and Lexer.text(tokens, i + 1) == "close" and Lexer.text(tokens, i + 2) == ">" then
+          return "a name of the session is never closed: write `do local " .. (names[1] or "x") .. " <close> = ... end`, with what uses it inside"
+        end
+      end
+    end
+    for _, name in ipairs(names) do
+      if name == "_" then continue end
+      if declared[name] == true then
+        return "`" .. name .. "` is declared twice in one entry: write the second as an entry of its own"
+      end
+      if held[name] ~= nil and used(name, 1, stat.first - 1, false) then
+        return "`" .. name .. "` is used before this entry declares it again: write the declaration as an entry of its own"
+      end
+      -- What it begins with may read the old one; a function there would read the new.
+      if held[name] ~= nil and stat.kind == "Local" and used(name, stat.first, stat.last, true) then
+        return "a function in the new `" .. name .. "` uses the old one: give the new one another name"
+      end
+      declared[name] = true
+    end
+  end
+  return ""
+end
+
+--- `raised`, an error, as its text.
+local function said(raised: any): string
+  local ok, text = pcall(tostring, raised)
+  return if ok then text else "an error that raises when it is shown" end
+end
 
 --- The Lua of an entry with the `local` of its own top level taken out, and the names it declares there.
 local function opened(lua: string): string, {string: boolean}
@@ -297,6 +357,8 @@ local class Session
   --- The modules of the working directory the checker read, and those that ran.
   found: mut {string: Pipeline.Nearby}
   loaded: mut {string: any}
+  --- The names it has only from a module that an entry named and nothing required.
+  modules: mut {string: boolean}
 
   --- Checks and runs `entry`: an expression, whose values it shows, or statements.
   function enter(self, entry: string): Repl.Answer
@@ -314,6 +376,8 @@ local class Session
       end
       lead = ""
     end
+    local trouble = doubled(entry, self.cells)
+    if trouble ~= "" and lead == "" then return { outcome = "refused", text = trouble } end
     local made = self.checker:check(self.text .. lead .. entry .. "\n")
     local code = made.code
     if code == nil then
@@ -327,7 +391,18 @@ local class Session
     -- The modules the entry named and nothing requires: from now on the session requires them.
     local implied = before:match("^[^\n]*")
     if implied ~= nil and implied:find("%S") == nil then implied = "" end
-    local lua, declared = opened((implied or "") .. " " .. tail)
+    local required, modules = opened(implied or "")
+    local body, named = opened(tail)
+    local declared: mut {string: boolean} = {}
+    local lua = required .. " " .. body
+    for name in pairs(modules) do
+      self.modules[name] = true
+      declared[name] = true
+    end
+    for name in pairs(named) do
+      self.modules[name] = nil
+      declared[name] = true
+    end
     local nearby: mut {string: Chunk} = {}
     local globals = Globals.table()
     local cells: mut {string: any} = {}
@@ -344,9 +419,9 @@ local class Session
     local run = assert(load(RUN, "=repl_run", "t", globals))
     local ran: Ran = { ok = false, count = 0, values = {} }
     run(ran, chunk, function(raised: any): string
-      return tostring(raised)
+      return said(raised)
     end)
-    if not ran.ok then return { outcome = "raised", text = tostring(ran.values[1]) } end
+    if not ran.ok then return { outcome = "raised", text = said(ran.values[1]) } end
     self.cells = cells
     if lead == "" then
       self.text = self.text .. (implied or "") .. " " .. entry .. "\n"
@@ -355,14 +430,16 @@ local class Session
     end
     local _, lines = self.text:gsub("\n", "")
     self.lines = lines
-    return { outcome = "ran", text = Repl.shown(ran.values, ran.count) }
+    -- A class may raise as it says how it reads.
+    local ok, text = pcall(Repl.shown, ran.values, ran.count)
+    return if ok then { outcome = "ran", text = text } else { outcome = "raised", text = said(text) } end
   end
 
   --- The names the session declared, sorted.
   function names(self): {string}
     local names: mut {string} = {}
     for name in pairs(self.cells) do
-      names[#names + 1] = name
+      if self.modules[name] == nil then names[#names + 1] = name end
     end
     table.sort(names)
     return names
@@ -383,7 +460,8 @@ function Repl.new(): Session?, string
     end }
   local cells: {string: any} = {}
   local loaded: mut {string: any} = {}
-  local session: Session = { text = "\n", lines = 1, cells = cells, found = found, loaded = loaded,
+  local modules: mut {string: boolean} = {}
+  local session: Session = { modules = modules, text = "\n", lines = 1, cells = cells, found = found, loaded = loaded,
     checker = Pipeline.kept_alone("repl", options, nil, false, false) }
   return session, ""
 end

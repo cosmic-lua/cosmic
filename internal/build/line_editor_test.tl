@@ -37,6 +37,16 @@ local function test_keys_change_the_line()
   check("a\xc2\x9b31m\xe2\x80\xaeb", "a31mb|")
 end
 
+--- What is pasted is text: only its ends of line act, which say that they were pasted.
+local function test_a_paste_is_text()
+  local state = new()
+  assert(state:take("a\27[200~b\3\4\127\tc\n\nd\27[201~\n") == "line")
+  assert(state.left == "ab  c" and state.history.pasting == true, state.left)
+  state.left = ""
+  assert(state:take(state.rest) == "line" and state.left == "" and state.history.pasting == true)
+  assert(state:take(state.rest) == "line" and state.left == "d" and state.history.pasting == false, state.left)
+end
+
 local function test_lines_before_come_back()
   check("new\27[A", "two|", { "one", "two" })
   check("new\27[A\27[A\27[A", "one|", { "one", "two" })

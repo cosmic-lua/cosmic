@@ -3,6 +3,7 @@
 
 local type _ = require("cosmic.json")
 local type _ = require("cosmic.fs")
+local type _ = require("cosmic.defer")
 local Repl = require("internal.build.repl")
 local Stream = require("cosmic.stream")
 local verb = require("cmd.cosmic.repl")
@@ -98,6 +99,56 @@ local function test_an_entry_goes_on()
   local out, err = talked("local s = [[a\nb]]\ns\nfor i = 1, 2 do\n\n1\n", true)
   same(err, "")
   same(out, "> | > \"a\\nb\"\n> | > 1\n> ")
+end
+
+local function test_a_name_is_stored_in_before_it_is_read()
+  local out, err = talked("local s = 1\ns = 2\ns\n")
+  same(err, "")
+  same(out, "2\n")
+end
+
+--- Two values of two types never share a name's place.
+local function test_an_entry_that_would_need_two_places_for_a_name_is_refused()
+  local out, err = talked([[
+local x = 1 local function f(): integer return x end local x = "s"
+local x = 1
+local function f(): integer return x end local x = "s"
+x = 5 local x = "a"
+local x = { get = function(): integer return x end }
+local x = x + 1
+x
+local d <close> = Defer.new(function() end)
+do local d <close> = Defer.new(function() print("closed") end) end
+]])
+  same(out, "2\n")
+  matches(err, "declared twice in one entry.*used before this entry declares it again.*used before")
+  matches(err, "a function in the new `x` uses the old one")
+  matches(err, "never closed: write `do local d <close>")
+end
+
+local function test_a_value_that_raises_as_it_is_shown_leaves_the_session()
+  local out, err = talked([[
+local class Bad
+  function __tostring(self): string error("no words") end
+end
+local b: Bad = {}
+b
+error(b)
+1
+]])
+  same(out, "1\n")
+  matches(err, "no words\n.*raises when it is shown")
+end
+
+local function test_an_empty_line_of_a_pipe_is_a_part_of_its_entry()
+  local out, err = talked("local function f(): integer\n  local x = 1\n\n  return x\nend\nf()\nfor i = 1, 3 do\nprint(i)\n")
+  same(out, "1\n")
+  matches(err, "the input ends inside an entry")
+end
+
+local function test_a_module_is_no_name_of_the_session()
+  local out, _ = talked("Json.encode({ 1 })\nlocal n = 1\n:names\n")
+  same(out, "\"[1]\"\nn\n")
 end
 
 local function test_a_type_and_a_kept_checker()
