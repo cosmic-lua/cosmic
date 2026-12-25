@@ -71,7 +71,7 @@ Ways.COMPANIES = {
     under = true, headers = {} },
 }
 Ways.GITHUB = "github-token-kept-by-this-tab"
-local GITHUB_API <const> = "https://api.github.com"
+local GIT_HOST_API <const> = "https://api.github.com"
 
 --- The last names that are never the public's.
 local PRIVATE <const> = { "ts.net", "local", "internal", "localhost" }
@@ -158,14 +158,14 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
       end
     end
     if name == "authorization" and value == "Bearer " .. Ways.GITHUB then
-      if not asked.git or asked.origin ~= GITHUB_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path) then
+      if not asked.git or asked.origin ~= GIT_HOST_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path) then
         return nil, Failure.new("the GitHub token goes to the repositories of api.github.com alone, for `git`")
       end
       put = "Bearer " .. key("github")
       secret = true
     end
     -- GitHub takes the version of its API that it answers with anyway, and not every browser may name it.
-    if asked.origin == GITHUB_API and name == "x-github-api-version" then continue end
+    if asked.origin == GIT_HOST_API and name == "x-github-api-version" then continue end
     headers[#headers + 1] = { name, put }
   end
   -- Once each, whatever the program sent.

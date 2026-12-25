@@ -12,16 +12,22 @@ const HERE = '/home/tab';
 const PAGE = ['cosmic', 'desk', 'edit', 'files', 'guide', 'hint', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
 
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
+/** A line that may leave something for a later one: a variable that is given what a command says, a function, what runs
+ *  beside, a script or a file that is read into the shell. */
+const LASTS = /\$\(|`|\(\s*\)|[^&>|]&(?![&>])|(^|[\r;&|({!]|(^|\s)(then|else|do|command|builtin|time))\s*\.\s|(^|[\s;&|(])(source|eval|exec|alias|trap|read|mapfile|readarray)(\s|$)/;
+/** A line that may give a word a meaning, by which a later line does what it does not say. */
+const MEANS = /\(\s*\)|(^|[\r;&|({!]|(^|\s)(then|else|do|command|builtin|time))\s*\.\s|(^|[\s;&|(])(function|source|eval|alias)(\s|$)/;
 const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'terminal']);
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => this.program?.mixed), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => this.program?.does(), path => this.program && this.kernel.reads(this.program, path)), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
     while (!this.over) {
       const began = Date.now(), {terminal} = this, columns = Math.max(20, Math.floor(terminal.node.clientWidth / terminal.wide()) - 2);
+      this.opened = new Set(); this.jobs = false;
       this.runs.clear(); this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), agent: this.agent, inside: !!this.agent,
@@ -43,13 +49,16 @@ export class Shell {
     }
   }
   stop() { this.over = true; this.program?.kill(); }
-  /** Takes note of a line that the shell is to run: whether it may run what an agent wrote. Only a plain one is over with
-   *  its end: after a part of a block, a function, a script read into this shell, or what runs beside, the shell stays so. */
+  /** Takes note of a line that the shell is to run: whether it may run what an agent wrote, or reads it. That is over with
+   *  the line, but where it leaves something in this shell, or in a file that no other program sees (`beyond` in kernel.js), the shell stays so. */
   line(text) {
     const {program} = this;
-    if (!program || this.agent || program.stays) return;
-    program.mixed = this.kernel.names(text) && 'now';
-    program.stays = !!program.mixed && (/[;&|(){}\\]/.test(text) || /(^|\s)(\.|source|eval|exec|alias|trap|if|then|else|do|for|while|until|case)(\s|$)/.test(text));
+    if (!program || this.agent) return;
+    // A job of an earlier line, or of its script, may have read what an agent wrote, or read it later.
+    const on = this.jobs && program.read, mixed = this.jobs && program.mixed; this.jobs = false;
+    program.now = null; program.means ||= MEANS.test(text.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""')); program.lasts = program.means || LASTS.test(text);
+    if (program.stays) return;
+    program.mixed = mixed || (this.kernel.names(text) && 'now'); program.read = on || null; program.now = program.read; program.stays = !!program.mixed && program.lasts;
   }
   /** Ctrl-C. A shell that does not answer it is ended by the next. */
   interrupt() {
@@ -67,6 +76,8 @@ export class Shell {
 
   /** Answers a stream that the shell opens: whether it is one of these. */
   serve(kind, rest, to, on) {
+    // The shell opens these once, as it starts. A script that opens one later would speak for the shell.
+    if (/^(prompt|interrupt|complete)$/.test(kind)) { if (this.opened.has(kind)) return false; this.opened.add(kind); }
     if (kind === 'interrupt') { this.break = bytes => to({bytes}); to({opened: true}); on(() => {}, () => {}); return true; }
     // All that was printed before this has been drawn once it is answered.
     if (kind === 'drawn') { on(() => { setTimeout(() => to({bytes: encoder.encode('\n')})); }, () => {}); to({opened: true}); return true; }
@@ -80,7 +91,7 @@ export class Shell {
         text += lines.decode(bytes, {stream: true});
         for (let cut; (cut = text.indexOf('\n')) >= 0;) {
           const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
-          if (mark === 'A') this.terminal.rest(Number(rest)); else if (mark === 'B') this.terminal.ready(); else { this.terminal.idle = false; this.line(rest); }
+          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else if (mark === 'J') this.jobs = true; else { this.terminal.idle = false; this.terminal.whole = rest.replaceAll('\r', '\n').trim(); this.line(rest); }
         }
       }, () => {});
       return true;
@@ -161,7 +172,7 @@ export class Shell {
         const hand = this.agent ?? tab.hand();
         // A line of the person's is their word, unless it may be an agent's.
         if (!this.agent) {
-          hand.typed = !this.program?.mixed; hand.from = hand.typed ? null : 'a script in a terminal'; hand.seen = this.seen ??= hand.seen;
+          hand.typed = !this.program?.does(); hand.from = hand.typed ? null : 'a script in a terminal'; hand.seen = this.seen ??= hand.seen;
           hand.allow = () => this.kernel.wary(this.program, 'write to an agent, which costs money', hand.over.signal);
         }
         try { io.out(JSON.stringify(await this.verbs.held(hand.act(what, args)), null, 2) + '\n'); } finally { if (!this.agent) hand.end(); }

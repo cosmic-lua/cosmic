@@ -34,7 +34,7 @@ export class Terminal {
     this.out.setAttribute('role', 'log');
     this.node.onclick = event => {
       const line = event.target.closest('.types')?.textContent;
-      if (line === undefined || !this.idle || !getSelection().isCollapsed) return;
+      if (line === undefined || !this.writes() || this.asking || this.quiet || !getSelection().isCollapsed) return;
       // What is being typed stays.
       if (this.input.value && this.input.value !== this.offered) return;
       this.input.value = this.offered = line; this.hues.draw(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
@@ -50,6 +50,9 @@ export class Terminal {
       this.queue.push(...lines); this.next();
     };
   }
+
+  /** Whether a tapped line may stand at the prompt: that of the shell, also before its first one, or that of `cosmic repl`. */
+  writes() { return this.idle || !!this.program && (!this.began || /^\s*(cosmic )?repl\b/.test(this.ran_line ?? '')); }
 
   /** Shows `text` beside a small galaxy that turns, until what this answers is removed. */
   wait(text) {
@@ -165,16 +168,19 @@ export class Terminal {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
     this.past = past.map(String); this.at = this.past.length; this.down();
   }
-  /** The shell is to prompt, after a line that ended with `status`. */
-  rest(status) {
+  /** The shell is to prompt, after a line that ended with `status`, or for the rest of one in which `quote` is open. */
+  rest(status, quote = '') {
     this.colors = []; this.drawing = null; this.named?.('');
     this.status = status; this.tap = null;
     for (const done of this.rests.splice(0)) done();
     if (this.tail) this.show_text('\n', '');
-    const line = this.ran_line;
-    this.ran_line = null;
+    // What ran is what the shell says, which may be more than one line, or none of what was typed.
+    const line = this.ran_line, {whole} = this;
+    this.ran_line = this.whole = null;
     if (line != null) this.ended?.(line, status);
-    if (line != null) this.ran?.(line, status, this)?.catch?.(() => {});
+    if (whole != null) this.ran?.(whole, status, this)?.catch?.(() => {});
+    if (quote && this.ran && !this.warned) this.print(`\nA quote in that line is open, so the shell waits for its end. Type \x1b]8;;type:\x07${quote}\x1b]8;;\x07 and Enter to close it. Text with a ' in it goes between two ".\n\n`, 'hint');
+    this.warned = !!quote;
   }
   /** The shell waits for a line. */
   ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }
