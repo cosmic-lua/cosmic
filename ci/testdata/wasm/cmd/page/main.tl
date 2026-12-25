@@ -40,7 +40,7 @@ local function main(): integer
   assert(conn:write("by address"))
   local back, _ = conn:read(100)
   print("tcp " .. tostring(back))
-  print("https " .. assert(Http.request("POST", "https://far.example/x", { body = "sent", timeout_ns = Clock.seconds(5) })).body)
+  print("https " .. assert(Http.request("POST", "https://far.example/x", { body = "sent", classical = true, timeout_ns = Clock.seconds(5) })).body)
   local _, refused = Net.dial("nowhere.example", 7)
   print("refused " .. tostring(refused) .. " " .. tostring(refused!.errno == sys.ECONNREFUSED))
   local _, late = Net.dial("silent.example", 7, { timeout_ns = Clock.ms(20) })

@@ -615,7 +615,7 @@ end
 --- of the TLS or the address that the browser does not do. Anything else goes as elsewhere, by [`Net.dial`].
 local function by_browser(hop: Hop, opts: Fetch.Options): boolean
   return Pages.here() and hop.parts.scheme == "https" and opts.dial == nil and opts.via == nil and opts.script == nil and
-    opts.roots == nil and opts.ca == nil and opts.classical ~= true and not (hop.first and (opts.pin ~= nil or opts.identity ~= nil)) and
+    opts.roots == nil and opts.ca == nil and not (hop.first and (opts.pin ~= nil or opts.identity ~= nil)) and
     not public_alone(hop, opts)
 end
 

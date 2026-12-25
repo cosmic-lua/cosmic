@@ -279,10 +279,11 @@ local record Http
   --- In a program that runs in a web page, the browser makes an https
   --- request, by its own rules: it checks the certificate, follows
   --- redirects itself, and lets the page read only what the site lets
-  --- other origins read. One with `roots`, `ca`, `classical`, `pin` or
-  --- `identity` is made by [`Net.dial`] instead, which reaches what the page
-  --- can connect to, and one held by `public_only` fails. The proxies of
-  --- the environment are not used there.
+  --- other origins read. The key exchange is the browser's choice too, as
+  --- with `classical`. One with `roots`, `ca`, `pin` or `identity` is made
+  --- by [`Net.dial`] instead, which reaches what the page can connect to,
+  --- and one held by `public_only` fails. The proxies of the environment
+  --- are not used there.
   ---
   --- `via`, a unix address ([`Net.unix`]), sends the request over the
   --- socket file at its path instead of the network. The URL still gives
