@@ -11,8 +11,25 @@ const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MO
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
 export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
-/** The name of the window `w` as a question holds it: whoever wrote it cannot end its quotes. */
-export const named = w => { const name = plainly(w.name ?? w.heading()).replace(/["\u201c-\u201f]/g, "'"); return `“${name.length > 60 ? name.slice(0, 60) + '…' : name}”`; };
+/** The words of others as a question holds them: whoever wrote them cannot end the quotes. */
+export const quoted = (words, most) => { words = plainly(words).replace(/["\u201c-\u201f]/g, "'"); return `“${words.length > most ? words.slice(0, most) + '…' : words}”`; };
+/** The name of the window `w` as a question holds it. */
+export const named = w => quoted(w.name ?? w.heading(), 60);
+
+/** The host and the port of `url`, and whether TLS is used, as `Agent.reach` takes them. */
+export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]$/g, ''), Number(port) || (protocol === 'https:' ? 443 : 80), protocol === 'https:'];
+
+/** The hosts that the person lets agents, pages and apps reach, until this tab goes to another network: each by its `name`. There is one
+ *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. */
+export class Hosts {
+  constructor(secret) { Object.assign(this, {secret, all: null, over: new AbortController()}); }
+  list() { return this.all ??= this.secret('hosts').then(({value}) => new Set(JSON.parse(value || '[]')), error => { this.all = null; throw error; }); }
+  name(host, port, tls) { return `${tls ? '' : 'plain '}${place(host.toLowerCase().replace(/\.$/, ''), port)}`; }
+  async has(...at) { return (await this.list()).has(this.name(...at)); }
+  async add(name) { const all = await this.list(); all.add(name); await this.secret('hosts', JSON.stringify([...all])); }
+  /** Asks for each anew: also for what is asked now, and by who was let through before. */
+  forget() { this.over.abort(); this.over = new AbortController(); this.all = Promise.resolve(new Set()); return this.secret('hosts', ''); }
+}
 
 /** The bar where the page asks for an agent: one question at a time. */
 export class Asker {
@@ -32,10 +49,10 @@ export class Asker {
   pressed(event, yes) { if (this.ready && !this.moved() && event.isTrusted && event.detail < 2) this.answer(yes); else this.settle(); }
   /** Asks `text`, with `why` it is asked, about the window `about` where there is one: what the person said, or null where
    *  there is no answer. */
-  ask(text, why, {signal, about, by} = {}) {
+  ask(text, why, {signal, about, by, host} = {}) {
     if (signal?.aborted || this.waiting.length >= WAITING_MOST) return Promise.resolve(null);
     return new Promise(done => {
-      const one = {text, why, about, by, done};
+      const one = {text, why, about, by, host, done};
       signal?.addEventListener('abort', () => this.drop(one), {once: true});
       this.waiting.push(one);
       if (this.waiting.length === 1) this.show();
@@ -84,7 +101,12 @@ export class Asker {
     this.place(); this.settle(); this.watch();
     this.late = setTimeout(() => this.drop(one), WAIT);
   }
-  answer(yes) { const one = this.waiting.shift(); this.show(); one?.done(yes); }
+  answer(yes) {
+    const one = this.waiting.shift(), same = yes && one?.host ? this.waiting.filter(({host}) => host === one.host) : [];
+    this.waiting = this.waiting.filter(other => !same.includes(other));
+    this.show();
+    for (const other of [one, ...same]) other?.done(yes);
+  }
   /** Drops the questions about `node`, whose window is closed. */
   forget(node) { for (const one of this.waiting.filter(one => one.about === node)) this.drop(one); }
   drop(one) {
@@ -114,26 +136,27 @@ export class Agent {
   constructor(id, desk, asker, terminal = null, talk = null) {
     Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null});
   }
-  /** Resolves once the person says yes to `text`, which they are asked once for each `key` while the agent lives, and fails
-   *  with `refused` where they say no. */
-  async must(key, text, why, refused, more = {}) {
+  /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or page do so, or
+   *  says yes now to `text`. A no is for this agent alone, until the person writes again. */
+  async reach(host, port, tls, {signal, text, about} = {}) {
+    host = host.toLowerCase().replace(/\.$/, '');
+    if (models(host)) throw new Error('what an agent starts does not reach the models');
     if (this.over.signal.aborted) throw new Error('the agent has ended');
+    const {hosts} = this.desk, site = place(host, port), key = hosts.name(host, port, tls), who = this.from ?? 'the agent', refused = `the person did not let ${who} connect to ${site}`;
+    if (await hosts.has(host, port, tls)) return;
     if (!this.said.has(key)) {
       if (this.noes >= NOES_MOST) throw new Error(`${refused}: they said no ${NOES_MOST} times, and are asked nothing more until the next run`);
-      const asked = this.asker.ask(text, why, {...more, by: this, signal: AbortSignal.any([this.over.signal, more.signal ?? this.turn.signal])});
+      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by all agents and pages here, until \`cosmic hosts forget\`.`,
+        {about, by: this, host: key, signal: AbortSignal.any([this.over.signal, over.signal, signal ?? this.turn.signal])}).then(async yes => {
+        if (yes !== false) this.said.delete(key); else { this.said.set(key, false); this.noes++; }
+        if (yes && !over.signal.aborted) await hosts.add(key);
+        return yes;
+      });
       this.said.set(key, asked);
-      asked.then(yes => { if (yes === null) this.said.delete(key); else this.said.set(key, yes); if (yes === false) this.noes++; });
     }
     const yes = await this.said.get(key);
     if (yes === null) throw new Error('the person has not answered: say what you need, and ask again later');
     if (!yes) throw new Error(refused);
-  }
-  /** Resolves where a program of the agent may connect to `host`, at `port` alone, by TLS where `tls` is set. */
-  async reach(host, port, tls, signal) {
-    host = host.toLowerCase().replace(/\.$/, '');
-    if (models(host)) throw new Error('what an agent starts does not reach the models');
-    const site = place(host, port);
-    await this.must(`host ${site} ${tls}`, `Let the agent connect to ${site}?`, `It can send there what it has read. A machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'}`, `the person did not let the agent connect to ${site}`, {signal});
   }
   /** Tells the person which files of theirs it changed. */
   changed(names) { this.desk.did(this, `changed ${names.slice(0, 3).map(plainly).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`); this.talk?.changed(names); }
@@ -268,7 +291,7 @@ export class Agent {
     }
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
-    await this.must('open ' + url.href, `Let the agent open ${url.href} ?`, 'The site takes the request for yours, and the agent can read what it answers.', 'the person did not let you open it');
+    await this.reach(...reached(url), {text: `Let ${this.from ?? 'the agent'} open ${url.href} ?`});
     const w = desk.browse(url.href, this);
     desk.did(this, `opened ${url.href}`, w);
     return placed(w);
