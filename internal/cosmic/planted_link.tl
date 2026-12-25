@@ -5,6 +5,7 @@
 
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 
 local record planted_link
   --- A grant's real path, and whether it gives `w` or `c`.
@@ -28,8 +29,9 @@ end
 --- writes, and each above it root's too, written by root alone or sticky
 --- (as /nix/store is: no one else moves a directory of root's in one), so that what the link says next is the
 --- system's too. core/sandbox_rules.c's [`system_link`] judges the link and
---- its directory alone, by descriptors it holds.
+--- its directory alone, by descriptors it holds. In a web page every file is root's, so no link is known to be the system's.
 local function system_link(step: string, dir: string): boolean
+  if Wasm.here then return false end
   local link, _ = sys.lstat(step)
   if link == nil or link.uid ~= 0 then return false end
   local at = dir

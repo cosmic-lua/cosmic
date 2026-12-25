@@ -34,6 +34,8 @@ end
 
 --- The deepest that components hold others, and the most bytes that they make of a page.
 local DEPTH <const>, MOST <const> = 6, 8 * 1024 * 1024
+--- How many tags of components may be open at a time: what stands in one more is read as if it stood beside it.
+local OPEN_MOST <const> = 200
 
 --- The most components of a page, those within others too: each is made whole anew.
 local TAGS_MOST <const> = 5000
@@ -142,7 +144,7 @@ function Components.whole(html: string, files: {string}, file: function(name: st
   local told: mut {string: boolean} = {}
   local styles: mut {string} = {}
   local read: mut {string: Components.Component} = {}
-  local made, count = 0, 0
+  local made, count, open_tags = 0, 0, 0
   -- Those whose own markup is being made whole.
   local around: mut {string: boolean} = {}
   local used: mut {string} = {}
@@ -194,7 +196,11 @@ function Components.whole(html: string, files: {string}, file: function(name: st
         out[#out + 1] = text:sub(from, open - 1)
         local body = ""
         i = past
-        if not (alone == true) then body, i = walk(text, past, tag, depth) end
+        if not (alone == true) and open_tags < OPEN_MOST then
+          open_tags = open_tags + 1
+          body, i = walk(text, past, tag, depth)
+          open_tags = open_tags - 1
+        end
         from = i
         local name = tag:sub(3)
         local one = component(name)

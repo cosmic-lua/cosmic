@@ -60,7 +60,8 @@ end
 local function test_no_color_leaves_the_text_plain()
   local on = start({ TERM = "xterm", NO_COLOR = "1" })
   assert(sys.write(on.master, "{ n = 12 }\r"))
-  local _ = until_shown(on.master, "\r\n\27[?2004l{ n = 12 }\r\n")
+  -- With the prompt after it: a key that comes sooner is for what runs.
+  local _ = until_shown(on.master, "\r\n\27[?2004l{ n = 12 }\r\n\27[?2004h" .. (" "):rep(80) .. "\r\r\27[J> ")
   assert(sys.write(on.master, "\4"))
   assert(assert(on.child:wait()).code == 0)
   assert(sys.close(on.master))

@@ -76,6 +76,7 @@ local function test_what_is_wrong_is_told()
   local itself = whole("<c-loop>x</c-loop>")
   assert(itself.problems[1] == "c-loop is left out where it holds itself" and itself.html == "", itself.html)
   local many = whole(("<c-in>x</c-in>"):rep(6000))
+  assert(whole(("<c-card>"):rep(400000)).html ~= "", "tags that nothing closes end no program")
   assert(#many.problems == 1 and many.problems[1]!:find("5000", 1, true) ~= nil, many.problems[1])
 end
 

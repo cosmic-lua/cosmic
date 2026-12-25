@@ -104,8 +104,8 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
   'd.arrange({windows? = {{window, x?, y?, width?, height?, front?}}, tile? = {1, 2}}), where tile lays the windows of these numbers side by side; d.close({windows = {1, 2}}); ' +
   'd.style({css?}): {css, variables, base?, problems} changes the look of the desktop itself: css is the whole of the file desktop.css, over the desktop\'s own style, and stays; it is "" while nothing is changed, so write only the rules that you change. variables, a {string: string}, has the :root variables with their values now, as variables["--paper"]: --sky --paper --bar --field --line --edge (surfaces) --ink --text --soft --faint --blue --link --bad --pick --star --glow --ember --sans --mono; .window, .window > header, .term, .talk, body are its parts; without css nothing changes, and base is the desktop\'s own style, which is long. '+
   'd.shell({line, seconds?}): {window, output, ended, status}, in a terminal of yours that the person sees; d.machines(): {machines = {{name, address, os, user, online}}}.';
-// While STILL holds in app.js, and to go with it.
-const STANDS = ' For now a page runs no scripts: cosmic, d.script and d.picture work in none, whatever is said above. So draw what stands still, draw it anew to change it, and ask with d.ask.';
+// Where the browser does not hold the connections of a page: `holds` in app.js.
+const STANDS = ' In this browser a page runs no scripts unless the person lets it: cosmic, d.script and d.picture work in none, whatever is said above. So draw what stands still, draw it anew to change it, and ask with d.ask.';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
   'The person is asked, and may say no, before you open a site, reach any host, close a window where something runs or is not saved, or change the settings of a git repository of theirs. All that is on the desktop you read and arrange freely, also what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks them when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
@@ -117,7 +117,7 @@ const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, 
 export const kept_from_agents = path => /^(\.?\/)*\./.test(path);
 
 /** What a field of a question may be, and the names of those that none is for. */
-const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /(^|[^a-z]|api|secret|access)keys?\b(?! *(colou?r|word|point|date))|tokens?\b|passw|passphrase|passcode|credential|\bpin\b/i;
+const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /(^|[^a-z]|api|secret|access)keys?\b(?! *(colou?r|word|point|date))|tokens?\b|passw|passphrase|passcode|credential|secret|\b(pin|pat|otp|2fa)\b|one.?time|(recovery|backup|verification) codes?/i;
 
 export class Agent {
   /** `desk` is what the page does for it: windows, open, browse, draw, shell, files, machines, state. `terminal` is the one it
@@ -167,7 +167,7 @@ export class Agent {
   /** What the model is told of the desktop before it asks. `files` are the names of all. A session that `goes_on` is told what
    *  stays the same alone: another text there would have the provider read the whole session anew. */
   async about(files, goes_on) {
-    let always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${CALLS}${STANDS} ${RULES} `;
+    let always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${CALLS}${this.desk.holds() ? '' : STANDS} ${RULES} `;
     if (this.talk) always += `The person writes to you in the chat in window ${this.talk.window}, where one to three short sentences are read well. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
     if (goes_on) return always + 'look() tells what is there now.';
     try { return always + await this.scene(files); } catch (error) { this.desk.did(this, `was not told of the desktop: ${error.message}`); return always; }
@@ -270,7 +270,7 @@ export class Agent {
       desk.did(this, `opened ${what}`, w);
       return placed(w);
     }
-    let path = what.replace(/^(\.?\/)+/, '');
+    let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
     if (!/^\w+:/.test(what)) {
       const files = await desk.files();
       if (!files.includes(path) && files.includes(`apps/${path}.html`)) path = `apps/${path}.html`;

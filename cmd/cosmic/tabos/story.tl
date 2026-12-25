@@ -95,7 +95,7 @@ local REPLY <const> = [==[
 I saw a light in the south.
 
 {star}. That is a better name than the one that I had for it, which was a number.
-
+{word}
 I kept this place for some time. I drew the sky, and I left it with one star that had no name and one program that did not start, for want of a single letter. {mended}
 
 It is yours now. Change what you like. You will not break anything here that you cannot mend.
@@ -134,7 +134,7 @@ local STEPS <const>: {Step} = {
     when = function(now: Now): boolean
       return now.has["notes.tl"] == true and not (now.has["notes.db"] == true)
     end },
-  { name = "word", words = "You did all that they asked for, but one thing. Leave them a word, between quotes.", line = 'cosmic notes.tl "Its name is {star}"', by = { "^cosmic %S*notes%.tl%s+%S" },
+  { name = "word", words = "You did all that they asked for, but one thing. Leave them a word, between quotes.", line = 'cosmic notes.tl "Its name is {star}"', by = { "^cosmic notes%.tl%s+%S", "^cosmic %./notes%.tl%s+%S" },
     when = function(now: Now): boolean
       return now.told and now.has["notes.db"] == true and now.star ~= "" and now.star ~= "?"
     end,
@@ -151,7 +151,7 @@ local STEPS <const>: {Step} = {
     did = function(now: Now): boolean
       return now.ring == "true" and now.star ~= "" and now.star ~= "?"
     end, after = "It suits {star}.", shows = "star" },
-  { name = "signal", brings = "^signal", words = "Something near {star} blinks. Each light was written down, and how long it was dark after it.", line = "head signal.csv", by = { "signal%.csv", READ },
+  { name = "signal", brings = "^%.?[ns]ig", words = "Something near {star} blinks. Each light was written down, and how long it was dark after it.", line = "head signal.csv", by = { "signal%.csv", READ },
     when = function(now: Now): boolean
       return now.star ~= "" and now.star ~= "?" and now.replied
     end },
@@ -242,7 +242,25 @@ local ASIDES <const>: {{string}} = {
   { "tunneled", "^cosmic wireguard up", "You are inside. `cosmic wireguard status`" },
   { "sends", "^cosmic key github$", "Your git can send now: `git push`, or `git pr`" },
   { "finished", "^cosmic %S*lost%.tl", "You finished what they began." },
+  { "thirteen", "^cat %S*%.night%-13$", "That one was not in the notes." },
 }
+
+--- What answers someone who only tries a word that is no command.
+local TRIED <const>: {string: string} = {
+  hello = "Hello.", hi = "Hello.",
+  who = "I write in italics, and keep the lights on.", ["who are you"] = "I write in italics, and keep the lights on.",
+  look = "It is dark between the stars, and quiet.", ["look up"] = "It is dark between the stars, and quiet.",
+  xyzzy = "Nothing happens. It was worth a try.",
+  sudo = "There is nobody above you here.",
+}
+
+--- The note that `line` leaves with notes.tl, for a letter to quote, or "". Only a line that is nothing but one plain
+--- note counts: what the shell would change, or what runs beside it, is not what the visitor wrote.
+local function noted(line: string): string
+  local text = line:match("^%s*cosmic notes%.tl[ \t]+(.-)%s*$") or line:match("^%s*cosmic %./notes%.tl[ \t]+(.-)%s*$") or ""
+  local words = text:match('^"([^"\\$`%c]+)"$') or text:match("^'([^'%c]+)'$") or text:match("^[%w\128-\255][%w\128-\255 ,.:-]*$") or ""
+  return if #words > 200 or utf8.len(words) == nil then "" else words end
+end
 
 local QUERY <const> = 'cosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv'
 
@@ -431,6 +449,14 @@ local class Story
       answer = self.seen["word"] == true and star ~= "" and star ~= "?" and (self.seen["answered"] == true or not (has["reply.txt"] == true)) }
   end
 
+  --- What the letter says of the note that the visitor left, as lines of their own, or "".
+  function quoted(self): string
+    local note = self.keys:read("secret.story.word")
+    if not (note is string) or note == "" then return "" end
+    local asks = note:find("?", 1, true) ~= nil
+    return '\nYou wrote: "' .. note .. '" ' .. (if asks then "That is a question for a lamp, and not for paper." else "I read it twice." end) .. "\n"
+  end
+
   --- The number of the first step after `from` that is still to be done and can be, or 0. `unsaid`: that no message has
   --- told of either.
   function next(self, now: Now, from: integer, unsaid: boolean): integer
@@ -475,8 +501,11 @@ local class Story
       line = 'cosmic notes.tl "It has a name now"'
     elseif step.name == "reply" and not (self.seen["answered"] == true and now.has["reply.txt"] == true) then
       local mended = if self.seen["finished"] == true then "You mended both." elseif not (now.has["lost.tl"] == true) then "The star has its name now." else "The star has its name now. The letter is still yours to find, in lost.tl." end
-      local ok, _ = self:put("reply.txt", called((REPLY:gsub("{mended}", mended)), now.star))
-      if ok ~= nil then self.seen["answered"] = true end
+      local ok, _ = self:put("reply.txt", (REPLY:gsub("{%l+}", { ["{mended}"] = mended, ["{word}"] = self:quoted(), ["{star}"] = called("{star}", now.star) })))
+      if ok ~= nil then
+        self.seen["answered"] = true
+        local _, _ = self.keys:write("secret.story.word", "")
+      end
     end
     -- What the next steps speak of comes with them. A file of that name that is the visitor's own stays.
     for path, body in pairs(Sequel) do
@@ -497,6 +526,8 @@ local class Story
   function after(self, line: string, status: integer, now: Now): string
     local said: mut {string} = {}
     local follows = false
+    local tried = if status == 127 then TRIED[(line:lower():gsub("[%p%s]+$", ""):gsub("^%s+", ""))] or (if line:find("^%s*sudo%s") ~= nil then TRIED["sudo"] else nil end) else nil end
+    if tried ~= nil then said[1] = tried end
     for part in line:gmatch("[^;&|]+") do
       local typed_part = part:match("^%s*(.-)%s*$") or ""
       for at, step in ipairs(STEPS) do
@@ -555,6 +586,11 @@ local class Story
         self.seen["refused"] = true
         said[#said + 1] = "The sky is as it was: cosmic reads a whole program before any of it runs. Mend it, and run it again."
       end
+    end
+    local note = if status == 0 and self.seen["told-notes"] == true and not (self.seen["answered"] == true) then noted(line) else "" end
+    local kept = self.keys:read("secret.story.word")
+    if note ~= "" and (kept == false or kept == "") then
+      local _, _ = self.keys:write("secret.story.word", note)
     end
     if self.seen["mute"] == true then return "" end
     local at = if follows then self:next(now, self.offered, false) else 0 end
@@ -648,12 +684,17 @@ local class Story
     local scene = SCENES[name] or PLAIN
     local list, why = self.files:list()
     local bad: Failure? = if list == nil then why else nil end
+    -- `rm *` leaves a file whose name begins with a dot, and is meant as all of them.
+    local bare = list ~= nil
+    for _, file in ipairs(list or {}) do
+      if file.path ~= ".night-13" then bare = false end
+    end
     local at_name = "at-" .. name
     local named = SCENES[name] ~= nil and not (self.seen[at_name] == true)
     for former, now_called in pairs(FORMER) do
       if now_called == name and self.seen["at-" .. former] == true then named = false end
     end
-    if (list ~= nil and #list == 0) or named then
+    if bare or named then
       local ok, trouble = self:bring()
       if ok == nil then bad = trouble end
     end

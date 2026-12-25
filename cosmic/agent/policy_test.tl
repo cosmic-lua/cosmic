@@ -126,6 +126,12 @@ local function test_the_sandbox_holds_the_tools()
   assert(not allows(wild, "/etc/shadow", "r") and not allows(wild, real_user .. "/x", "r"))
   assert(allows(wild, real_work .. "/bin", "r") and not allows(wild, real_work .. "/other", "r"))
   assert(not allows(wild, real_user .. "/data/bin", "r"))
+  -- A kept file beside `bin` leaves out the prefix, and one in it the entry.
+  for name, gives in pairs({ ["key.pem"] = true, ["bin/key.pem"] = false }) do
+    local beside = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, path = prefix .. "/bin", user_home = user,
+      kept_out = { prefix .. "/" .. name } }))
+    assert(allows(beside, real_prefix .. "/bin/tool", "r") == gives and not allows(beside, real_prefix .. "/key.pem", "r"), name)
+  end
   local homeless = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, path = prefix .. "/bin" }))
   assert(allows(homeless, real_prefix .. "/bin", "r") and not allows(homeless, real_prefix .. "/lib", "r"))
   r = bash(prefix .. "/bin/tool", dir, pathed)
