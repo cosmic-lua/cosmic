@@ -390,7 +390,10 @@ int cosmic_call_main (lua_State *L) {
   return main_ended(L, status, 0);
 }
 
-bool cosmic_prepare_main (lua_State *L, int argc, char **argv) {
+/* The two are called out of line: a core linked with no optimization over
+ * the whole of it keeps a copy for core/wasm/entry.c that nothing native
+ * would enter, and every C function must be one some test enters. */
+__attribute__((noinline)) bool cosmic_prepare_main (lua_State *L, int argc, char **argv) {
   entry.argc = argc;
   entry.argv = argv;
   entry.status = 0;
@@ -399,11 +402,11 @@ bool cosmic_prepare_main (lua_State *L, int argc, char **argv) {
   return false;
 }
 
-int cosmic_main_status (void) { return entry.status; }
+__attribute__((noinline)) int cosmic_main_status (void) { return entry.status; }
 
 int cosmic_run_main (lua_State *L, int argc, char **argv) {
   if (cosmic_prepare_main(L, argc, argv)) cosmic_call_main(L);
-  return entry.status;
+  return cosmic_main_status();
 }
 
 int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
