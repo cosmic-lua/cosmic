@@ -88,17 +88,19 @@ local function found(name: string, launch: Shells.Launch): string?
   -- `cosmic` is this one, not another on the way.
   if name == "cosmic" then return nil end
   if Programs.served(name) then return "/bin/" .. name end
+  local path = if name:sub(1, 1) == "/" then name else launch.cwd .. "/" .. name end
   if name:find("/", 1, true) == nil then
     local at, _ = Proc.find(name, whole_path(launch.env["PATH"] or "", launch.cwd))
-    return at
+    if at == nil or not in_wasm then return at end
+    path = at
   end
-  local path = if name:sub(1, 1) == "/" then name else launch.cwd .. "/" .. name end
   local file, _ = Fs.open_read(path)
   if file == nil then return nil end
   local head = file:read(4)
   local _, _ = file:close()
-  -- A file with no mark of a program is one of the shell's own commands.
-  if head == nil or head == false or (head:sub(1, 2) ~= "#!" and head:find("[^\t\n\r -~]") == nil) then
+  -- A file with no mark of a program is one of the shell's own commands. So is a script in a web page, which has no other
+  -- program to read it.
+  if head == nil or head == false or ((in_wasm or head:sub(1, 2) ~= "#!") and head:find("[^\t\n\r -~]") == nil) then
     return nil
   end
   return path

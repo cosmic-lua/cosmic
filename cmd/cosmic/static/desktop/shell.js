@@ -99,6 +99,8 @@ export class Shell {
   /** Runs what the shell asks for: its status. */
   async exec({program, args: [, ...words], env, terminal: tty, policies}, run) {
     const name = program === COSMIC ? 'cosmic' : program.replace(/^\/bin\//, ''), cwd = env.PWD;
+    // The page holds nothing that it does to a policy.
+    if (policies.length) { run.said(2, encoder.encode(`${name}: the shell of a terminal starts nothing under a policy\n`)); return 126; }
     delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
     const say = fd => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) run.said(fd, bytes); };
     run.stop = () => this.verbs.stop?.();

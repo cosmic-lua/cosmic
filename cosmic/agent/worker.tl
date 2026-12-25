@@ -39,8 +39,7 @@
 --- that writes a program to its temporary directory can run it, which the sandbox's /tmp refuses. It is removed with
 --- the worker; one that an agent killed meanwhile left is removed when the next worker starts.
 ---
---- In a web page the worker is an instance of the program that the page starts, not a process. The page holds it, so a
---- policy is refused, and its environment and directory are the page's to give: `cwd`, `env` and `fds` are not read there.
+--- In a web page the page may run the worker elsewhere, with a copy of the files: `fds` are not handed on there.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

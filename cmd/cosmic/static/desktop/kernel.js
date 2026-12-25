@@ -176,9 +176,8 @@ export class Kernel {
       },
     };
     // What it starts by itself, as an agent does its worker: held as it is.
-    exec ??= ({program: file, args: [, ...list], env, policies}, run) => {
-      if (file !== COSMIC) { run.said(2, encoder.encode(`${file}: this tab runs no such program\n`)); return Promise.resolve(126); }
-      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env, policies, out: (bytes, fd) => run.said(fd, bytes)});
+    exec ??= ({args: [, ...list], env: {TERM_PROGRAM, ...env}, terminal: [types, shows], policies}, run) => {
+      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...env, ...(shows && draws ? {} : {TERM: 'dumb'})}, draws: shows ? draws : undefined, terminal: terminal && types, policies, out: (bytes, fd) => run.said(fd, bytes)});
       run.begun(child);
       return child.done;
     };

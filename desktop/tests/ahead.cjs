@@ -19,6 +19,14 @@ const assert = require('node:assert/strict'), L = require('./lib.cjs');
   await does(['cosmic repl', 'print(6*7)', 'exit()', 'echo D1'], '\nD1\n', /42\n[^]*\$ echo D1\nD1\n/);
   await t.run("printf 'cosmic --version\\nread x\\necho \"<$x>\"\\n' > r.sh");
   await does(['sh r.sh', 'hello'], '<hello>', /<hello>\n/);
+  // What a shell in a shell does not read is the outer one's.
+  await does([`cosmic sh -c 'cosmic sh -c "read x; echo in \\$x"; read y; echo out $y'`, 'one', 'two'], 'out two', /in one\n[^]*out two\n/);
+  // A file of commands runs with and without the line that names a program for it.
+  await t.run("printf '#!/bin/sh\\necho \"[$1]\"\\n' > s.sh");
+  await does(['./s.sh a'], '[a]', /\[a\]\n/); await t.run('chmod +x s.sh'); await does(['./s.sh b'], '[b]', /\[b\]\n/);
+  // One that nobody reads any more ends, and one whose output cannot be kept.
+  await does(["cosmic sh -c 'while :; do echo y; done' | head -1", 'echo F1'], '\nF1\n', /y\n[^]*F1\n/);
+  await does(['cosmic --version >> /cosmic.db', 'echo G1'], '\nG1\n', /G1\n/);
   await does(['echo piped | cosmic --version', 'echo E1'], '\nE1\n', /\$ echo E1\nE1\n/);
   await does(["printf 'a\\nb\\n' | while read x; do cosmic --version; echo \"<$x>\"; done"], '<b>', /<a>\n[^]*<b>\n/);
   // But a key that is typed before its question is run by no one, wherever it goes.

@@ -11,7 +11,7 @@
 // WebSocket, with its subprotocols after a `#`, and `schemes` adds others.
 // Programs listen at ports of the host's own loopback, which `connect` reaches too.
 //
-// A program is held to a policy where its parent, or the page by `policy`, gives
+// A program is held to a policy where its parent, or the page by `policies`, gives
 // one ([`Policy`]): it is refused what no grant of it gives.
 
 const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
@@ -915,31 +915,37 @@ export class Host {
     const wake = () => this.changed();
     const program = far({said: (fd, bytes) => { said.push([fd, bytes]); wake(); }, over: (code, read) => { end = {code, read}; wake(); }});
     const feed = () => {
-      while (!whole && (input.kind !== 'stream' || input.readable())) {
-        const got = input.kind === 'stream' ? input.read(into) : input.node?.bytes ? input.node.bytes.read(into, input.at) : 0;
+      while (!whole && (input.kind !== 'stream' || input.side === 'writer' || input.readable())) {
+        const got = input.side === 'writer' ? 0 : input.kind === 'stream' ? input.read(into) : input.node?.bytes ? input.node.bytes.read(into, input.at) : 0;
         if (input.node?.bytes) input.at += got;
         if (got > 0) { fed.push(into.slice(0, got)); program.input(fed.at(-1)); } else { whole = true; program.end(); }
       }
     };
-    /** Whether what the program printed was taken. What nobody reads any more goes nowhere. */
+    /** Whether what the program printed was taken. One whose reader has gone ends, by SIGPIPE. */
     const print = ([fd, bytes]) => {
       const open = descriptors.get(fd);
       if (open.kind === 'device') { if (open.number) this.out(open.number, bytes); return true; }
-      if (open.kind === 'stream') { try { open.write(bytes); } catch (error) { if (error.errno === E.AGAIN) return false; } return true; }
+      if (open.kind === 'stream') { try { open.write(bytes); } catch (error) { if (error.errno === E.AGAIN) return false; if (error.errno !== E.PIPE) throw error; this.stop(13); } return true; }
       if (open.flags & 1) open.at = open.node.bytes.size;
       open.at += open.node.bytes.write(bytes, open.at); open.node.time = Date.now();
       return true;
     };
-    while (!this.stopped) {
-      while (said.length && print(said[0])) said.shift();
-      if (end && !said.length) break;
-      if (!end) feed();
-      await new Promise(done => { this.wake = done; });
-    }
-    if (this.stopped) program.kill();
-    else if (end.read !== undefined) {
-      const left = joined(fed).subarray(end.read);
-      if (input.node?.bytes) input.at -= left.length; else if (input.kind === 'stream' && left.length) input.back(left);
+    try {
+      while (!this.stopped) {
+        while (said.length && print(said[0])) said.shift();
+        if (this.stopped || (end && !said.length)) break;
+        if (!end) feed();
+        await new Promise(done => { this.wake = done; });
+      }
+      if (this.stopped) program.kill();
+      else if (end.read !== undefined) {
+        const left = joined(fed).subarray(end.read);
+        if (input.node?.bytes) input.at -= left.length; else if (input.kind === 'stream' && left.length) input.back(left);
+      }
+    } catch (error) {
+      program.kill();
+      this.over({code: -1, signal: 6});
+      throw error;
     }
     this.over(this.stopped ? {code: -1, signal: this.stopped.signal} : {code: end.code, signal: -1});
   }

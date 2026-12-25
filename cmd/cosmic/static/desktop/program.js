@@ -116,9 +116,9 @@ self.onmessage = async ({data}) => {
   const page = (env.COSMIC_SHELL_PAGE ?? '').split(' ').filter(name => name && name !== 'cosmic').map(name => '/bin/' + name);
   const at = {'/cosmic.db': database, ...given, ...Object.fromEntries(page.map(path => [path, encoder.encode('#!page\n')]))};
   // What a shell runs, and what an agent starts beside itself, may be ended as it computes. What any other program starts has
-  // the files that this one keeps to itself, as a build and its tests do, and runs here.
+  // the files that this one keeps to itself, as a build and its tests do, and runs here. So does a program that is a file.
   const leaves = words[0] === 'sh' || (agent && words[1] !== 'worker');
-  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, policies: policies.map(text => new Policy(text)), away: leaves ? away : null, out: (fd, bytes) => {
+  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, policies: policies.map(text => new Policy(text)), away: asked => leaves && (asked.program === '/cosmic.db' || page.includes(asked.program)) ? away(asked) : null, out: (fd, bytes) => {
     // A shell that asks for the next line is done with the files of the last.
     // So is an agent once its turn ends, after which its program may be let go.
     // And a worker of an agent's, with each answer.
