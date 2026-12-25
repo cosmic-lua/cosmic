@@ -17,7 +17,7 @@ const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-e
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
  *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
 const DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
-const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000;
+const REQUEST_MOST = 32 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000, BUILDS_PART = 20 << 20;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
 export const models = host => Object.values(MODELS).includes(host);
@@ -129,8 +129,17 @@ export class Kernel {
   /** What was compiled of cosmic's own tree, or null where the page has none: without it `cosmic test` there takes minutes.
    *  Each program gets it as it was published. What one adds goes to no other, as it is code that the next would run. */
   builds() {
-    return this.compiled ??= fetch(new URL('builds.db', import.meta.url), {signal: AbortSignal.timeout(BUILDS_MOST_MS)}).then(got => got.ok ? got.blob() : null)
-      .catch(() => { this.compiled = null; return null; });
+    const whole = async () => {
+      const parts = [], signal = AbortSignal.timeout(BUILDS_MOST_MS);
+      // desktop/publish.sh cuts it: each part but the last is full. All of them, or nothing.
+      do {
+        const got = await fetch(new URL('builds.db.' + 'abcdefgh'[parts.length], import.meta.url), {signal});
+        if (!got.ok) return null;
+        parts.push(await got.blob());
+      } while (parts.at(-1).size === BUILDS_PART);
+      return new Blob(parts);
+    };
+    return this.compiled ??= whole().catch(() => { this.compiled = null; return null; });
   }
 
   /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints.

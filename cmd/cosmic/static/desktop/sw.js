@@ -51,7 +51,7 @@ async function page(event) {
   return old;
 }
 /** The frame around a page that an agent drew. The page takes its rules from it, so with this one the browser connects it to nothing, by an
- *  address of its own neither; the mark tells the frame that it has them. No meta element gives them, and the site's host sends no headers. */
+ *  address of its own neither; the mark tells the frame that it has them. No meta element gives them, and the site's host sends no such header. */
 async function held(url) {
   const answer = await caches.match(url) ?? await fetch(url);
   if (!answer.ok) return answer;
