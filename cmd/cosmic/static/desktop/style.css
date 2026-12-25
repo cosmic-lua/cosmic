@@ -98,6 +98,11 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
 .window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window.front h2 { color: var(--ink); }
+.window .seek { display: flex; padding: 6px 8px; color: var(--faint); } .window:is(:not(.front), :has(> .body > .picture)) .seek { visibility: hidden; }
+/* What is looked for in a window, below its body, so that it covers no match. Its marks are the browser's own, and lie over the colors of the text. */
+.find { flex: none; display: flex; align-items: center; gap: 2px; padding: 5px 16px 5px 8px; background: var(--bar); border-top: 1px solid var(--line); font-size: 14px; }
+.find input { flex: 1; min-width: 0; padding: 4px 9px; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; } .find .count { padding: 0 6px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; } .find button { padding: 4px 9px; } .find button:disabled { color: var(--edge); background: none; cursor: default; }
+::highlight(found) { background: #6b4a00; color: #fff; } ::highlight(found-now) { background: #ffde80; color: #111; }
 .window .close { padding: 3px 9px; font-size: 18px; line-height: 1.2; color: var(--soft); }
 .window .body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .window.wide { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; resize: none; }
@@ -215,7 +220,7 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
   /* A cursor that shows before the keyboard is open too. */
   .live input:placeholder-shown { background: linear-gradient(var(--blue), var(--blue)) 0 / .6em 100% no-repeat; }
   .typing #desk:has(.window.front :is(.term, .editor)) #keys { display: flex; } #desk:has(.window.front .editor) #keys button:not(.sign) { display: none; }
-  button { padding: 9px 10px; } .talk .asks button { min-height: 44px; } .talk .asks :is(input, select, textarea), .tools input, textarea, .say textarea, .colors { font-size: 16px; } .line .colors { font-size: inherit; }
+  button { padding: 9px 10px; } .talk .asks button { min-height: 44px; } .talk .asks :is(input, select, textarea), .find input, .tools input, textarea, .say textarea, .colors { font-size: 16px; } .line .colors { font-size: inherit; }
 }
 #carry { width: min(480px, calc(100% - 24px)); padding: 26px 28px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 10px; } #carry::backdrop { background: rgb(0 0 0 / .6); }
 #carry code { display: block; margin: 14px 0 18px; font: 600 17px/1.5 var(--mono); user-select: all; overflow-wrap: anywhere; } #carry p { color: var(--soft); }

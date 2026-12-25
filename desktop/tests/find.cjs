@@ -1,0 +1,25 @@
+// Find in the window in front: in a terminal, also what is out of sight and in more than one color; in an editor; in a drawn page and one of a file; and what the keys do.
+const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{const d=L.dir+'/find';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d),{p}=t;await t.idle();await p.waitForTimeout(1500);
+const bar=p.locator('.find input'),count=p.locator('.find .count');
+/** What is shown as found: the words, and whether they are in sight in `root`. */
+const shown=()=>p.evaluate(()=>{const [mark]=CSS.highlights.get('found-now')??[];if(!mark)return null;const range=document.createRange();range.setStart(mark.startContainer,mark.startOffset);range.setEnd(mark.endContainer,mark.endOffset);const at=range.getBoundingClientRect(),in_=mark.startContainer.parentElement.closest('.body').getBoundingClientRect();return [range.toString(),at.top>=in_.top&&at.bottom<=in_.bottom];});
+const finds=async(text,says,words)=>{await bar.fill(text);await p.waitForFunction(([node,says])=>document.querySelector(node)?.textContent===says,['.find .count',says],{timeout:5000}).catch(async()=>{throw new Error(`${text}: want ${says}, got ${await count.textContent()}`);});await p.waitForTimeout(150);if(words)assert.deepEqual(await shown(),[words,true],text);};
+// `tab.front()` takes the keys, so it is asked for once.
+await p.evaluate(()=>(self.T=tab.front()).print(Array.from({length:9000},(_,i)=>`\x1b[34mfile-${i}\x1b[0m some words of a line that is long\n`).join('')));
+await p.keyboard.press('Control+f');
+await finds('FILE-4123 some','1 of 1','file-4123 some');await finds('no such words','None');await finds('file-812','2 of 11','file-812');
+await p.keyboard.press('Enter');await p.waitForTimeout(150);assert.equal(await count.textContent(),'3 of 11');assert.deepEqual(await shown(),['file-812',true]);
+await p.keyboard.press('Shift+Enter');for(let i=0;i<2;i++)await p.keyboard.press('Control+Shift+g');await p.waitForTimeout(150);assert.equal(await count.textContent(),'11 of 11','it goes round');
+// What comes is found too, and moves nothing.
+const place=()=>p.evaluate(()=>{const [mark]=CSS.highlights.get('found-now'),range=document.createRange();range.setStart(mark.startContainer,0);return range.getBoundingClientRect().top;}),was=await place();await p.evaluate(()=>{const {down}=T;T.down=()=>{};T.print('file-8129 once more\n');T.down=down;});await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='11 of 12');assert(Math.abs(await place()-was)<2,'new text scrolls');
+await p.keyboard.press('Escape');assert.deepEqual(await p.evaluate(()=>[document.querySelectorAll('.find').length,CSS.highlights.size,document.activeElement===T.input]),[0,0,true]);
+// An editor: with colors and without, and what was found is chosen in its text.
+await p.evaluate(async()=>{const e=new TextEncoder();await tab.kernel.write('x.tl',e.encode('local é = 1\n'.repeat(300)+'\nlocal other = 2\n'));await tab.kernel.write('y.txt',e.encode('one two\nthree two\n'));await tab.kernel.write('z.html',e.encode('<h1>Hi there</h1><p>one\n two <b>three</b></p><p hidden>three</p><script>/* three */</script><div style="height:3000px"></div><p>three end'));});
+for(const [file,text,says] of [['x.tl','local other','1 of 1'],['y.txt','TWO','1 of 2']]){await t.type('edit '+file);const field=p.locator('.editor textarea').last();await field.waitFor();await p.waitForTimeout(600);await field.click();await p.keyboard.press('Control+f');await finds(text,says,text.toLowerCase());await p.keyboard.press('Escape');
+ assert.deepEqual(await field.evaluate(one=>[one===document.activeElement,one.value.slice(one.selectionStart,one.selectionEnd),one.classList.contains('colored')]),[true,text.toLowerCase(),file==='x.tl'],file);await p.locator('.window.front .close').click();}
+// A page in a frame, which has another origin, looks by itself.
+await t.type('open z.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.locator('.window:has(iframe) h2').click();await p.locator('.window.front .seek').click();
+await finds('three','1 of 2');await p.keyboard.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='2 of 2');await finds('one two three','1 of 1');await p.keyboard.press('Escape');
+const box=await p.locator('iframe').boundingBox();await p.mouse.click(box.x+200,box.y+120);await p.keyboard.press('Control+f');await bar.waitFor({timeout:3000});
+await p.locator('.window.front .close').click();assert.equal(await p.locator('.find').count(),0,'the bar goes with its window');
+await t.ctx.close();})().catch(error=>{console.log(error);process.exit(1);});

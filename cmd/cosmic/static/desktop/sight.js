@@ -22,5 +22,6 @@ export function ends(node) {
   // What the person opens grows below them, and moves nothing.
   node.addEventListener('click', event => { if (event.target.closest('summary')) there = false; }, true);
   const sizes = new ResizeObserver(() => { if (there) down(); });
+  sizes.observe(node);
   return {down, watch: one => sizes.observe(one)};
 }

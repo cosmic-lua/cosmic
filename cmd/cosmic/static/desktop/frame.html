@@ -243,7 +243,24 @@
   }
   let worn_still = null, stands = false;
 
-  async function draw({url, type, bytes, cookies, tools, look, stands}) {
+  /** The page's own code that looks for words (find.js), as it was before any script of the page's ran. */
+  let looks_in = null, looked = null;
+  function find({text, step}) {
+    if (step) return looked?.go(step);
+    if (!text) { looked?.drop(); looked = null; return; }
+    looked ??= looks_in(document.documentElement, found => say({found}));
+    looked.look(text);
+  }
+  /** Cmd-F, or Ctrl-F, as the desktop hears no key that is pressed in the page. */
+  function finds() {
+    const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform), sheet = new CSSStyleSheet();
+    addEventListener('keydown', event => { if (event.isTrusted && !event.defaultPrevented && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) { event.preventDefault(); say({finds: true}); } });
+    sheet.replaceSync('::highlight(found) { background: #ffde80; color: #111; } ::highlight(found-now) { background: #ff9632; color: #111; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }
+
+  async function draw({url, type, bytes, cookies, tools, look, stands, finder}) {
+    looks_in = new Function('return ' + finder)();
     if (stands) return still(new TextDecoder().decode(bytes), look);
     const text = () => new TextDecoder().decode(bytes);
     let page;
@@ -275,7 +292,7 @@
     document.open();
     if (tools) fenced();
     if (tools) hears();
-    alone();
+    alone(); finds();
     if (site) { move(url); listen(cookies ?? ''); }
     if (tools) tool();
     write.call(document, html);
@@ -579,6 +596,7 @@
         if (begun) return;
         begun = true; agents = data.draw.tools; stands = !!data.draw.stands; drawn = draw(data.draw).catch(error => say({problem: String(error)})); return; }
       if (data.measure) return void measure();
+      if (data.find) { drawn.then(() => { if (!stands) find(data.find); }); return; }
       // Not by what came of the drawing, which may have failed.
       if (data.script && stands) return say({script: data.script, error: 'the scripts of a page do not run in this browser'});
       if (data.script) { if (agents) drawn.then(() => data.picture ? picture(data.script) : script(data.script, data.js)); return; }
