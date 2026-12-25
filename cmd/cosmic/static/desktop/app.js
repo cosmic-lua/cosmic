@@ -1028,6 +1028,9 @@ async function view(path, agent) {
   }
   const text = /^text|json|javascript|xml/.test(kind) || !bytes.subarray(0, 4096).includes(0);
   if (/html/.test(kind) || !text) return browse('tab:/' + encodeURIComponent(path), undefined, {agent});
+  // A plain text that is open to be edited is there already.
+  const edited = /\.md$/i.test(path) ? null : windows.get('edit ' + path);
+  if (edited) { front(edited); return edited; }
   const w = shown(show('text ' + path, path, 640, 520), agent);
   w.says = async () => ({text: decoder.decode(bytes)});
   if (!/\.md$/i.test(path)) {

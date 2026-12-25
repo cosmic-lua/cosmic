@@ -200,9 +200,9 @@ export class Agent {
     return w;
   }
   row(w) {
-    const {node} = w;
+    const {node} = w, file = w.file ?? /^(?:edit|text|picture) (.*)$/s.exec(w.key)?.[1];
     return {window: w.id, kind: w.kind(), title: w.name ?? w.heading(), ...(w.label ? {label: w.label} : {}),
-      ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {}), problems: [...w.problems ?? []]};
+      ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(file ? {file} : {}), problems: [...w.problems ?? []]};
   }
 
   /** Its turn is over: nobody waits any more, nor asks for what it wanted to do. */

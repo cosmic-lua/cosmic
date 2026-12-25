@@ -12,7 +12,7 @@ assert.equal(await run(`cat /dev/windows/${one}/body`),'hello from one.txt');
 assert.equal(await run('grep -l "from two" /dev/windows/[!1]/body'),`/dev/windows/${two}/body`);
 assert.equal(await run(`cat /dev/windows/${one}/body /dev/windows/${two}/body | wc -l`),'2');
 const row=async id=>JSON.parse((await run(`cat /dev/windows/${id}/ctl | tr -d '\\n'`)).replace(/\n/g,''));
-assert.equal((await row(one)).title,'one.txt');
+{const {title,file}=await row(one);assert.deepEqual([title,file],['one.txt','one.txt']);}
 // What is written is done once the write is.
 await run(`echo place 40 50 500 300 > /dev/windows/${one}/ctl`);const {x,y,width,height}=await row(one);assert.deepEqual([x,y,width,height],[40,50,500,300]);
 // In percent of the desktop, by the shell's own window too, and by the scripts of the guide.
@@ -69,6 +69,8 @@ const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>a
 // What the person typed in it is theirs, so an agent that writes the file next leaves it in .old/.
 await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
 assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&!kept.waits&&kept.ended,JSON.stringify(kept));
+// Opened again, a text that is edited is the window that it has.
+const were=await ids();await p.evaluate(async()=>{const agent=tab.kernel.hand();try{await agent.act('open',{what:'one.txt'});}finally{agent.end();}});assert.deepEqual(await ids(),were);
 // The label of a window comes back with it.
 await p.evaluate(async window=>{const agent=tab.kernel.hand();try{await agent.act('label',{window,label:'build'});}finally{agent.end();}},main);await p.waitForTimeout(6500);await p.reload();await p.waitForFunction(()=>document.querySelector('.window.first h2')?.textContent==='Terminal (build)',null,{timeout:30000});
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});
