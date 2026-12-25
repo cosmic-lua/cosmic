@@ -60,11 +60,14 @@ export class Kernel {
     if (from?.inside) this.touched.add(path); else { this.made.delete(path); this.touched.delete(path); }
     await this.cosmic('write', {path, body: to64(bytes)});
     for (const program of this.live) if (program !== from) program.tell([[path, bytes]]);
+    this.changed?.(path);
   }
   async remove(path, from) {
     await this.cosmic('remove', {path});
     for (const program of this.live) if (program !== from) program.tell([[path, null]]);
   }
+  /** Keeps the file `path` as one that an agent made, whose agents may change it. */
+  async drawn(path, bytes) { await this.write(path, bytes, {inside: true}); this.made.add(path); }
   save(put, gone, say, from) {
     this.saving = this.saving.then(async () => {
       let whole = true;

@@ -11,6 +11,9 @@ const HERE = '/home/tab';
 /** The commands that the shell leaves to this page. */
 const PAGE = ['cosmic', 'edit', 'files', 'guide', 'hint', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
 
+/** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
+const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'terminal']);
+
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
   constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
@@ -117,7 +120,8 @@ export class Shell {
       case 'cosmic': return this.verbs.run(words, io);
       case 'repl': return this.verbs.run(['repl', ...words], io);
       case 'open': {
-        if (!words[0]) throw new Error('open URL|FILE');
+        if (!words[0]) throw new Error('open URL|FILE, or open chat|files|guide|log|machines|terminal');
+        if (WINDOWS.has(words[0])) return void tab.window({agent: 'chat', terminal: 'another'}[words[0]] ?? words[0]);
         const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd);
         return void await tab.open(path !== null && files.some(file => file.path === path) ? path : words[0]);
       }

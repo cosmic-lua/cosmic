@@ -88,7 +88,7 @@ local STEPS <const>: {Step} = {
     when = function(now: Now): boolean return not now.model end, did = function(now: Now): boolean
       return now.model
     end,
-    after = 'They are listening: `cosmic agent ask "give my sky a moon"`' },
+    after = "They are listening: `open chat`. Ask for a moon in your sky." },
   { name = "terminal", words = "One terminal is rarely enough.", line = "terminal", by = { "^terminal" } },
   { name = "tailnet", words = "There are other machines out here. Some may be yours.", line = "cosmic tailscale up", by = { "^cosmic tailscale up" },
     when = function(now: Now): boolean return not now.up end, after = "There they are: `machines`" },
@@ -170,7 +170,7 @@ cosmic help                     all that cosmic does
 cosmic repl                     try Teal, a line at a time
 cosmic docs "what you want"     find how
 git clone URL                   someone's code, to change       (cosmic key github)
-cosmic agent                    someone who writes programs   (cosmic key openrouter)
+open chat                       someone who writes programs   (cosmic key openrouter)
 cosmic tailscale up             your other machines
 cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
 cosmic lock                     a lock that only your passkey opens

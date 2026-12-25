@@ -1,0 +1,219 @@
+// A talk with the agent, as messages: a face of `cosmic agent rpc`, whose sessions are those of `cosmic agent chat`. What the
+// agent does shows on the desktop; the talk has one quiet line for it, which opens to what was run.
+const encoder = new TextEncoder(), decoder = () => new TextDecoder();
+const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
+/** How long a turn that was told to stop may take to end by itself. */
+const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6;
+
+/** The words of a message, as the model's API takes one. */
+const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
+const blocks_of = (content, type) => Array.isArray(content) ? content.filter(block => block?.type === type) : [];
+
+export class Chat {
+  /** `page` is what the page does for it: `start(words, out)`, the agent and its program; `render(text)`, Markdown as nodes;
+   *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `elsewhere()`, whether the
+   *  same session may run in a terminal. */
+  constructor(body, page, id) {
+    Object.assign(this, {page, id, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
+    this.log = el('div', 'talk'); this.log.role = 'log';
+    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', '', 'Stop');
+    Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
+    this.text.dataset.path = 'chat.txt';
+    this.form.append(this.text, this.halt, this.go); body.append(this.log, this.form);
+    this.form.onsubmit = event => { event.preventDefault(); this.say(this.text.value); };
+    this.text.oninput = () => this.fit();
+    this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
+    this.halt.onclick = () => this.stop();
+  }
+  fit() { this.text.style.height = 'auto'; this.text.style.height = this.text.scrollHeight + 'px'; }
+  /** Adds `node`, and keeps the end in sight for whoever reads there. */
+  add(node, before = null) {
+    const {log} = this, end = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    log.insertBefore(node, before); if (end) this.down();
+    return node;
+  }
+  down() { this.log.scrollTop = this.log.scrollHeight; }
+  note(text) { return this.add(el('p', 'aside', text)); }
+
+  /** Shows what was said, or asks for what is missing. */
+  async open() {
+    const mine = ++this.epoch;
+    this.log.replaceChildren();
+    const {length} = await this.page.models();
+    if (mine !== this.epoch) return;
+    if (!length) return this.keyless();
+    if (this.id !== 0) await this.started(true);
+    if (mine === this.epoch && !this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
+  }
+  keyless() {
+    this.log.replaceChildren();
+    this.note('The agent needs a key of one of these companies. A plan of Claude or ChatGPT is no key.');
+    const row = this.add(el('p', 'links'));
+    for (const [name, says] of [['anthropic', 'Anthropic'], ['openai', 'OpenAI'], ['openrouter', 'OpenRouter']]) { const button = el('button', '', says); button.onclick = () => this.page.key(name); row.append(button); }
+  }
+  /** Whether a program is there that takes messages: one is started where there is none. With `show`, what was said comes first. */
+  started(show = false) {
+    if (this.starting) return this.starting;
+    const mine = this.starting = (async () => {
+      const got = await this.begin(show);
+      // There may be no session to go on with: the next message begins one.
+      if (got !== 'none') return got;
+      this.id = 0;
+      return show ? false : await this.begin(false) === true;
+    })().then(got => { if (!got && this.starting === mine) this.starting = null; return got; });
+    return mine;
+  }
+  /** Starts the session `id`: the newest where it is null, and a new one where it is 0. */
+  begin(show) {
+    const {id} = this, of = decoder(), complaints = [], errors = decoder();
+    let text = '', settle, there = false;
+    const ready = new Promise(done => { settle = done; });
+    const {agent, program} = this.page.start(['--keep-warm', '0', ...(id ? ['--session', String(id)] : id === 0 ? [] : ['--continue'])], (bytes, fd) => {
+      if (this.program !== program) return;
+      if (fd === 2) return void complaints.push(errors.decode(bytes, {stream: true}));
+      text += of.decode(bytes, {stream: true});
+      for (let cut; (cut = text.indexOf('\n')) >= 0; text = text.slice(cut + 1)) {
+        let event;
+        try { event = JSON.parse(text.slice(0, cut)); } catch { continue; }
+        if (event.type === 'session') { there = true; this.id = event.id; this.page.remember(event.id); if (show) this.give({type: 'history'}); else settle(true); }
+        else if (event.type === 'history') settle(true);
+        else this.heard(event);
+      }
+    });
+    Object.assign(this, {agent, program});
+    program.done.then(status => {
+      agent.end();
+      if (this.program !== program) return settle(false);
+      this.program = this.agent = null;
+      if (!there && id !== 0 && status !== 130) return settle('none');
+      this.starting = null;
+      const why = complaints.join('').replace(/^cosmic: agent: (rpc: )?/gm, '').trim(), {busy} = this;
+      this.rest();
+      if (busy && status !== 130) this.bad(why || 'The agent ended.');
+      settle(false);
+    });
+    return ready;
+  }
+  /** Lets go of the program, and of what waits for it. */
+  drop() { this.epoch++; const {program} = this; this.program = this.agent = this.starting = null; program?.kill(130); }
+  give(command) { this.program?.input(encoder.encode(JSON.stringify(command) + '\n')); }
+
+  async say(text) {
+    if (!text.trim() || this.stopped) return;
+    if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
+    const mine = this.epoch;
+    if (this.text.value === text) { this.text.value = ''; this.fit(); }
+    const {length} = await this.page.models();
+    if (mine !== this.epoch) return;
+    if (!length) { this.text.value ||= text; return this.keyless(); }
+    if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
+    const steers = this.busy;
+    this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
+    if (!steers) this.work();
+    // The first ask may only have found that there is no session yet.
+    const there = await this.started() || (mine === this.epoch && await this.started());
+    if (mine !== this.epoch) return;
+    if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
+    this.agent.forgive();
+    this.give({type: steers && this.busy ? 'steer' : 'prompt', text});
+  }
+  /** The turn begins: its line says what goes on. */
+  work() {
+    this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
+    const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
+    line.append(says); this.turn = {line, says, did: [], windows: new Set(), ran: 0};
+    this.add(line); this.page.working();
+  }
+  /** What the agent did on the desktop, with the window `w` where it is about one. */
+  did(text, w) {
+    if (!this.turn) return;
+    const said = text[0].toUpperCase() + text.slice(1);
+    if (this.turn.did.at(-1) !== said) this.turn.did.push(said);
+    if (w) this.turn.windows.add(w);
+    this.turn.says.textContent = said;
+  }
+  rest(late = false) {
+    this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping);
+    this.live?.remove(); this.live = null; this.calls.clear();
+    const {turn} = this;
+    this.turn = null; this.page.working();
+    if (!turn) return;
+    const {line, says, did, windows} = turn, ran = turn.ran;
+    if (!did.length && !ran) line.remove(); else says.textContent = did.length ? did.slice(-3).join(' · ') + (did.length > 3 ? ` · ${did.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
+    // What was done stands above what the agent says of it.
+    const last = line.previousElementSibling;
+    if (line.isConnected && last?.classList.contains('theirs')) last.before(line);
+    const open = [...windows].filter(w => w.node.isConnected).slice(-LINKS_MOST);
+    if (open.length) {
+      const row = el('p', 'links');
+      for (const w of open) { const button = el('button', '', w.name ?? w.heading()); button.onclick = () => this.page.front(w); row.append(button); }
+      this.add(row);
+    }
+    if (!late) for (const {node} of this.sent.splice(0)) node.classList.add('unsaid');
+  }
+  bad(text) { this.add(el('p', 'aside bad', text)); }
+  /** Ends the turn: by itself, or with its program, whose session goes on with the next message. */
+  stop() {
+    if (!this.busy || this.stopped) return;
+    this.stopped = true; this.epoch++; this.turn.says.textContent = 'Stopping…';
+    const {program} = this, end = () => { if (this.busy && this.program === program) { this.drop(); this.rest(); this.note('Stopped.'); } };
+    this.give({type: 'abort'});
+    this.stopping = setTimeout(end, STOP_MS);
+  }
+  /** Lets go of the program, where no turn runs: another may take the session. */
+  leave() { if (!this.busy) this.drop(); }
+  /** Shows the session as a terminal left it: this one, or, where nothing was said here, the newest. */
+  follow(same) {
+    if (this.busy) return;
+    const empty = !this.log.querySelector('.mine, .theirs');
+    if (!same && !empty) return;
+    this.drop(); if (empty) this.id = null; this.open();
+  }
+  fresh() { this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
+  shut() { this.drop(); this.busy = false; clearTimeout(this.stopping); }
+
+  heard(event) {
+    if (event.type === 'message') return this.message(event.message, event.past);
+    if (event.type === 'delta') {
+      if (typeof event.text !== 'string') return;
+      this.live ??= this.add(el('div', 'theirs live'), this.turn?.line ?? null);
+      this.live.textContent += event.text; this.end_in_sight();
+    } else if (event.type === 'request') { if (event.request?.model) this.page.title(event.request.model); }
+    else if (event.type === 'end') {
+      const {stopped} = this, late = !stopped && this.sent.some(one => one.steers);
+      this.rest(late);
+      // What came too late for this turn is the next.
+      if (late) this.work();
+      if (!event.ok && !stopped) this.bad(event.error ?? 'It did not work.'); else if (stopped) this.note('Stopped.');
+    } else if (event.type === 'error') this.bad(event.error);
+  }
+  end_in_sight() { const {log} = this; if (log.scrollHeight - log.scrollTop - log.clientHeight < 120) this.down(); }
+  message({role, content}, past = false) {
+    // What was said before stands above what the person has written since.
+    const text = words_of(content), {turn} = this, at_end = past ? this.sent[0]?.node ?? null : null;
+    if (role === 'assistant') {
+      this.live?.remove(); this.live = null;
+      if (text.trim()) this.theirs(text, past ? at_end : turn?.line ?? null);
+      for (const {id, input} of blocks_of(content, 'tool_use')) {
+        if (!turn || past) continue;
+        const code = el('pre', '', typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2));
+        turn.line.append(code); turn.ran++; this.calls.set(id, code);
+        if (!turn.did.length) turn.says.textContent = 'Working…';
+      }
+      return;
+    }
+    for (const {tool_use_id: id, content: result, is_error: failed} of blocks_of(content, 'tool_result')) {
+      const out = words_of(result), node = el('pre', failed ? 'out bad' : 'out', out.length > OUTPUT_MOST ? out.slice(0, OUTPUT_MOST) + '\n…' : out);
+      this.calls.get(id)?.after(node); this.calls.delete(id);
+    }
+    if (!text.trim()) return;
+    if (past) return void this.add(el('div', 'mine', text), at_end);
+    const at = this.sent.findIndex(one => text.includes(one.text));
+    if (at >= 0) this.sent.splice(0, at + 1);
+  }
+  /** What the agent said, laid out by cosmic: its place is kept while that is done. */
+  theirs(text, before) {
+    const node = this.add(el('div', 'theirs page', text), before);
+    this.page.render(text, this.agent).then(nodes => { node.replaceChildren(...nodes); this.end_in_sight(); }, () => {});
+  }
+}
