@@ -408,7 +408,7 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
       asks(ask, "arrange", Shape.record_of("Arrange"), desktop,
         "Moves and sizes windows, all in one call. A field left out stays as it is."),
       asks(ask, "close", Shape.record_of("Close"), desktop,
-        "Closes windows. The person is asked first where a text of theirs is not saved, or something runs in a terminal of theirs."),
+        "Closes windows, and ends what runs in them. One that holds a text of the person's that is not saved stays."),
       asks(ask, "shell", Shape.record_of("Shell"), Shape.record_of("Ran"),
         "Runs a line in a terminal of yours, where the person sees it: `help` lists the commands, `cosmic help` " ..
           "those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
