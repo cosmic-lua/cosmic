@@ -27,6 +27,12 @@ let NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
 const FRESH = NAME === 'your-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
 /** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 const beside = name => new URL(name, import.meta.url).href;
+/** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
+const governed = () => !navigator.serviceWorker || navigator.serviceWorker.controller || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url) ? null
+  : new Promise(done => { navigator.serviceWorker.addEventListener('controllerchange', done, {once: true}); setTimeout(done, 4000); });
+/** Whether the browser itself connects the page in `frame` to nothing, whatever its scripts do. No content policy covers all: a link may
+ *  connect ahead, and so does Chromium where a page is about to go. Since 152 it has rules for that, which `held` in sw.js gives. */
+const walled = frame => /Chrom(?:e|ium)\/(\d+)/.exec(navigator.userAgent)?.[1] >= 152 && !!frame.contentDocument?.querySelector('meta[name=held]');
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 
 // --- cosmic, by requests and events -----------------------------------------------------------
@@ -1173,9 +1179,6 @@ const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16, HAND_MS = 2000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
-/** Whether pages of files, and those that agents draw, are shown without their scripts and run no commands. All of them, as a
- *  file may lose the mark that says an agent wrote it. */
-const STILL = true;
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
@@ -1237,8 +1240,7 @@ function browse(url, from, {agent, title, html} = {}) {
   const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`});
   /** Asks for a page that no agent wrote, once while its window is open. */
   const allowed = async () => {
-    // Until no script of a page can tell a host what it read, by the name of a host that it connects to.
-    if (STILL) throw new Error('pages run no commands here for now');
+    if (!w.runs_it) throw new Error('the scripts of this page do not run in this browser');
     await kernel.saving;
     const path = at();
     if (/^(drawn|mine)$/.test(kernel.marks.get(path))) { w.trusts = true; return; }
@@ -1313,7 +1315,11 @@ function browse(url, from, {agent, title, html} = {}) {
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
-    fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html');
+    // One of an agent's lies in a frame that takes its connections from it: see `hold` there.
+    const wired = w.tools = site === null && !page.failed && /html/.test(page.type);
+    if (wired) await governed();
+    if (mine !== turn) return;
+    if (wired) fresh.src = beside('frame.html?held'); else { fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html'); }
     // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
     const opened = new Map();
     let asking = 0, leaving = false;
@@ -1324,17 +1330,23 @@ function browse(url, from, {agent, title, html} = {}) {
       w.pressed = 0; hands.onmessage = () => { if (fresh === frame) w.pressed = Date.now(); };
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
-        const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
-        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true;  port.postMessage({draw: {url: page.url, tools, stands: STILL && tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
-        else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
+        // A yes is for this text alone: the window may show another page next.
+        if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
+        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (wired && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        else if (wired && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.
           if (counts && !pressed(w)) await new Promise(done => setTimeout(done, 50));
           try { port.postMessage({id, ...(data.run !== undefined ? await w.runs(String(data.run)) : data.desk !== undefined ? {got: await w.acts(String(data.desk), JSON.parse(data.args))} : data.key !== undefined ? {name: await w.takes(String(data.key))} : await w.sends(String(data.send), pressed(w)))}); } catch (error) { port.postMessage({id, error: error.message}); }
         }
-        else if (data.problem) { if (tools && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
+        else if (data.problem) { if (wired && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
         else if (data.script) { if (tried?.id === data.script) tried.done(data); }
-        else if (data.still) { if (w.problems.length < 20) w.problems.push('its scripts do not run: a page runs none here for now, so draw what stands still'); w.body.append(el('p', 'The scripts of this page are off for now.', {className: 'soft still'})); }
+        else if (data.still) {
+          if (w.problems.length < 20) w.problems.push('its scripts do not run: this browser cannot stop them from sending what they read to other hosts, so draw what stands still');
+          const anyway = el('button', 'Run them anyway'), note = el('p', 'This browser cannot stop the scripts of a page from sending what they read to other hosts, so they are off. Chrome can, from version 152; if this is Chrome, load the desktop again. ', {className: 'soft still'});
+          anyway.onclick = event => { if (event.isTrusted) { w.let_run = new TextDecoder().decode(page.bytes); again.onclick(); } };
+          note.append(anyway); w.body.append(note);
+        }
         else if (data.measured) measured?.(data.measured.map(Number));
         else if (data.title && w.kind() !== 'drawing') w.title(String(data.title).slice(0, 200));
         else if (data.go) {
