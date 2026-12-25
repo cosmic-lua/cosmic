@@ -379,9 +379,9 @@ let turning = Promise.resolve();
 const relock = lock => turning = turning.catch(() => {}).then(async () => {
   if (!lock === !keep.lock) throw new Error('another terminal changed the lock');
   const {left} = await cosmic('relock', {pool: keep.pool, ...(lock ? {name: 'lock', text: JSON.stringify(lock), other: 'key'} : {name: 'key', text: to64(keep.key), other: 'lock'})});
-  // The lock holds as soon as it is written, and until it is gone.
-  if (!lock && left) throw new Error('the lock is still there: ' + left);
+  // What was asked for holds as soon as its file is written.
   keep.lock = lock; shows_lock();
+  if (!lock && left) throw new Error(`the lock could not be erased (${left}): the next load of the page may still ask for your passkey`);
   if (left) throw new Error(`this tab is locked now, but the open key could not be erased (${left}): load the page again, which tries it once more`);
 });
 /** Removes the stores but `but`, each whole or not at all, and what another version of the page kept, where nothing holds it. */
@@ -1695,13 +1695,14 @@ async function land() {
   Object.assign(keep, {pool: store.name, lock: store.lock});
   if (tab.locked()) {
     // A change of the lock was cut off: the key still lies open beside it.
+    let wrong = '';
     if (store.key) await new Promise((done, fail) => {
       const one = new Worker(beside('worker.js'), {type: 'module'}), ends = error => { one.terminate(); if (error) fail(new Error(error)); else done(); };
       one.onmessage = ({data}) => ends(data.error ?? data.value.left); one.onerror = event => ends(event.message || 'the worker did not start');
       one.postMessage({do: 'relock', pool: keep.pool, other: 'key'});
-    }).catch(error => note('The open key could not be erased: ' + error.message));
+    }).catch(error => { wrong = `The key still lies open in this browser, as it could not be erased: ${error.message}`; });
     await lingered; who('locked');
-    return splash('This tab is locked', '', 'Unlock with your passkey', async () => {
+    return splash('This tab is locked', wrong, 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
       try { keep.key = await Lock.open(); await desktop(); } catch (error) {
         if (worker) return note(error.message);

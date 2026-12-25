@@ -106,7 +106,7 @@ async function main() {
   if (first) try { await make(first, module); } catch (error) {
     if (!first.from) throw error;
     // It takes the room that the other needs, and must never pass for whole.
-    await (await navigator.storage.getDirectory()).removeEntry(pool, {recursive: true}).catch(() => {});
+    await (await navigator.storage.getDirectory()).removeEntry(pool, {recursive: true}).catch(gone => { if (gone.name !== 'NotFoundError') throw gone; });
     say({event: 'unmade', from: first.from, why: String(error?.message ?? error)});
     pool = first.from; key = undefined;
   }

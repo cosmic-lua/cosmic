@@ -135,7 +135,7 @@ export class Verbs {
       if (!/^(y|yes)?$/i.test(said)) { if (begins && /^\S{12,}$/.test(said) && said.startsWith(begins)) early = said; continue; }
       if (!tab.unsealed()) break;
       say('Your browser asks twice: to make a passkey, then to use it.\n');
-      try { await this.held(tab.lock(), tab.unask); say('Sealed. Your passkey opens this tab the next time you load the page.\n\n'); } catch (error) { if (error.stopped) throw error; say(`It is not sealed: ${error.message}\n\n`); }
+      try { await this.held(tab.lock(), tab.unask); say('Sealed. Your passkey opens this tab the next time you load the page.\n\n'); } catch (error) { if (error.stopped) throw error; say(`${tab.locked() ? 'Look at this' : 'It is not sealed'}: ${error.message}\n\n`); }
     }
     if (early !== null) this.terminal.queue.unshift(early);
   }
