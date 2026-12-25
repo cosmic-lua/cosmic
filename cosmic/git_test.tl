@@ -18,7 +18,7 @@ local fixture = require("internal.build.child_lua_fixture")
 local Bench = require("cosmic.bench")
 local GitFixture = require("internal.build.git_fixture")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" }, { calls = "setid" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" } } }
 
 --- HEAD, HEAD~1 and HEAD~2 of the scratch repository, its tag `v1`
 --- (an annotated tag, so its own object) and HEAD~2's a.txt.
@@ -930,6 +930,12 @@ local function test_an_empty_dot_git_is_no_repository(tmp: string)
   assert(Fs.mkdirs(dir .. "/.git"))
   local repo, why = Git.open(dir, { plain = true })
   assert(repo == nil and tostring(why):find("not inside a git worktree", 1, true) ~= nil, tostring(why))
+  assert(why.errno == sys.ENOENT)
+  -- One whose files are gone is a repository that cannot be read.
+  assert(Fs.mkdirs(tmp .. "/linked"))
+  assert(Fs.write(tmp .. "/linked/.git", "gitdir: " .. tmp .. "/gone\n"))
+  local linked, gone = Git.open(tmp .. "/linked", { plain = true })
+  assert(linked == nil and gone.errno == 0, tostring(gone))
 end
 
 --- The refusals a hostile worktree or repository meets: a path through

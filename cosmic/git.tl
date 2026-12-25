@@ -10,7 +10,8 @@
 ---     local oid = assert(repo:commit({ message = "Say hello" }))
 ---
 --- What it refuses rather than gets wrong: SHA-256 repositories, the
---- reftable ref store, a split or sparse index, and any repository
+--- reftable ref store, a sparse index, a repository shared with a group
+--- (`core.sharedRepository`, in the user's config too), and any repository
 --- extension it does not know. Every object it reads is hashed and
 --- checked against the name it was asked for. [`Repo.push`] and
 --- [`Repo.fetch`] reach a remote over smart HTTP, or by a [`Git.Carrier`]
@@ -8298,7 +8299,10 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
         gitdir = found
         break
       end
-      if top == "" then return refuse("not inside a git worktree", start) end
+      -- Its errno tells it from a repository this module refuses.
+      if top == "" then
+        return nil, Failure.system(sys.ENOENT, start, "git: not inside a git worktree")
+      end
       top = top:match("^(.*)/[^/]*$") or ""
     end
   end
@@ -8344,7 +8348,13 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   end
   local repo_config: Config = {}
   local text, ctrouble = Fs.read(commondir .. "/config")
-  if text == nil then return nil, ctrouble end
+  if text == nil then
+    -- Not passed on as it is: ENOENT says that there is no repository.
+    if ctrouble.errno == sys.ENOENT then
+      return refuse("the repository has no config file", commondir)
+    end
+    return nil, ctrouble
+  end
   local parsed, ptrouble = parse_config(text, repo_config, source(commondir .. "/config"))
   if not parsed then return nil, ptrouble end
   if config_bool(repo_config, "extensions.worktreeconfig", false) then
@@ -8428,6 +8438,8 @@ end
 --- found so; a submodule's, as git writes it, names that one. It is not
 --- looked at where GIT_WORK_TREE names the worktree, nor in a linked
 --- worktree, except with `extensions.worktreeConfig`, as git does.
+--- Where neither `path` nor a directory above it has a repository, the
+--- failure's errno is `ENOENT`.
 ---
 --- The environment says what it does to git. GIT_DIR names the
 --- repository's own directory, and the worktree is then `path` (git:
