@@ -53,7 +53,9 @@
 ---   open the URL again and the page shows what happened.
 --- - `key [provider]` keeps the API key of `anthropic`, `openai` or
 ---   `openrouter`, for runs whose environment sets none. It asks for the
----   key and does not show it, or reads a line of standard input. The key
+---   key and does not show it, or reads a line of standard input. At a
+---   terminal `key openrouter` also names a page to sign in at, and takes
+---   the code that page gives in place of a key. The key
 ---   goes to `~/.config/cosmic/agent-keys.json`, which you alone can read
 ---   and the sandboxed tools cannot. `--clear` forgets it. With no provider it says
 ---   which keys are set.
