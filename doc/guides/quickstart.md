@@ -347,7 +347,7 @@ its options.
 [`Json.get`]: ../../cosmic/json.tl
 [`McpServer.Instance.main`]: ../../cosmic/mcp/server.tl
 [`Proc.exit`]: ../../cosmic/proc.tl
-[`Proxy.serve`]: ../../cosmic/tailnet/proxy.tl
+[`Proxy.serve`]: ../../cosmic/net/proxy.tl
 [`Qr.text`]: ../../cosmic/qr.tl
 [`Rand.uuid`]: ../../cosmic/rand.tl
 [`Tailscale.connect`]: ../../cosmic/tailscale.tl
