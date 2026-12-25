@@ -222,8 +222,21 @@ child runs while the others wait, so nothing stops one that computes, and
 a wait in C, as SQLite's for a lock, lets no other run. A pipe
 takes 64 MB that nobody has read, then refuses more. A
 file has the mode it was given, as Linux keeps one for root, and nobody is
-held to it but a start, which needs a mode that lets it. A start with a sandbox, other credentials or a terminal is
+held to it but a start, which needs a mode that lets it. A start with other credentials or a terminal is
 refused.
+
+A start with a policy is held to it by the host, since each file, stream,
+program and signal is a call of the host's ([`cosmic/sandbox/page.tl`], and
+`Policy` in host.mjs). What starts from a held program has its policies too, and
+a call needs the leave of each. The host holds `path` grants of `rwxc`,
+`at_most`, `connect`, and `fork` and `fattr` of `calls`; the start refuses a
+policy with anything it cannot hold, as `isolate`, `limits` and `credential`. A
+file is held by its real path, not by its inode as on Linux. A name in
+`connect` is held as the program gives it, and where it leads is the page's, so
+a held program reaches a host only by a scheme that the page marks `direct`:
+one that follows no redirect. All programs of a host run the same core, whose
+memory is their own: a policy bounds what a program reaches, not the time and
+the memory it takes.
 
 `cosmic test` runs there with the same worker. A test that needs what no
 page has, as a socket, a named pipe or a signal it catches, is skipped and
@@ -2345,6 +2358,7 @@ with the status `proposed`.
 [`cosmic.zip`]: ../cosmic/zip.tl
 [`cosmic/relay/address.tl`]: ../cosmic/relay/address.tl
 [`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
+[`cosmic/sandbox/page.tl`]: ../cosmic/sandbox/page.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
 [`Csv.decode`]: ../cosmic/csv.tl
 [`CsvFile.read`]: ../cosmic/csv/file.tl

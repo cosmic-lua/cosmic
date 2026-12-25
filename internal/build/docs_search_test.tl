@@ -47,7 +47,7 @@ local function test_the_tool_records_the_public_library()
     "cosmic.http.h1 cosmic.http.h2_connection cosmic.http.h2_rules cosmic.http.h2_server " ..
     "cosmic.http.meter cosmic.http.proxy cosmic.http.script cosmic.http.upload cosmic.http.wire " ..
     "cosmic.mcp.wire cosmic.netstack.rack cosmic.netstack.rate cosmic.netstack.tcp cosmic.relay.address " ..
-    "cosmic.relay.grant cosmic.sandbox.policy cosmic.sandbox.seatbelt " ..
+    "cosmic.relay.grant cosmic.sandbox.page cosmic.sandbox.policy cosmic.sandbox.seatbelt " ..
     "cosmic.sandbox.tailnet cosmic.sandbox.term_filter cosmic.sandbox.term_relay cosmic.tailnet.exchange cosmic.tailnet.exit " ..
     "cosmic.tailnet.ingress cosmic.tailnet.noise_state cosmic.tailnet.tsmp " ..
     "cosmic.tailnet.wireguard.allowedips cosmic.tailnet.wireguard.noise cosmic.tailnet.wireguard.replay " ..

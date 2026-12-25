@@ -44,7 +44,8 @@
 --- `limits.processes` need. `connect` needs a network relay, which a
 --- child's start runs ([`Child.start`]): in the child's own network on
 --- Linux, and on macOS on the host's loopback behind a token. On macOS a
---- Seatbelt profile holds a child and the running process alike.
+--- Seatbelt profile holds a child and the running process alike. In a web
+--- page the page's host holds a child, to fewer grants ([`Child.start`]).
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -1422,6 +1423,9 @@ end
 function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions): (true) | (nil, Failure)
   local merged, why = Sandbox.union(policy)
   if merged == nil then return nil, why end
+  if require("internal.cosmic.page_stream").here() then
+    return denied("a web page holds a child to a policy, not the running program: start one with Child.start")
+  end
   local trouble = not_in_process(merged)
   if trouble ~= "" then return denied(trouble) end
   local kept: mut {integer} = {}

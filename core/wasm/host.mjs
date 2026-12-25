@@ -10,9 +10,12 @@
 // A program opens `/dev/url/<url>` as a stream: `ws:` and `wss:` are a
 // WebSocket, with its subprotocols after a `#`, and `schemes` adds others.
 // Programs listen at ports of the host's own loopback, which `connect` reaches too.
+//
+// A program is held to a policy where its parent, or the page by `policy`, gives
+// one ([`Policy`]): it is refused what no grant of it gives.
 
 const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
-  NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
+  NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
 const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
 const KIND = {device: 2, dir: 3, file: 4, stream: 6, link: 7};
@@ -116,6 +119,8 @@ function webSocket(url, stream) {
   return {write: bytes => socket.send(bytes), close: () => socket.close(), unsent: () => socket.bufferedAmount};
 }
 
+webSocket.direct = true; // a WebSocket follows no redirect
+
 /** One end of a pipe between two programs, closed with its last descriptor (`holders`): what is written to a pipe that none
  *  reads is refused, and what is read of one that none writes ends. A program that waits for room is told of none past
  *  `PIPE_MOST`, but a write is taken past it, up to `UNREAD_MOST`: most programs write with no wait, and their reader runs
@@ -151,6 +156,56 @@ class PipeEnd {
     return bytes.length;
   }
   close() { this.pipe.closed[this.side] = true; this.shared.changed(); }
+}
+
+/** Whether the path `at` is `above` or beneath it. */
+const within = (at, above) => at === above || above === '/' || at.startsWith(above + '/');
+
+/** The host and the port of `url`, as the browser reads them, so that what is checked is what is reached; null where they
+ *  are not plain. `sent` is the URL as its handler is to have it. */
+function reached(scheme, url) {
+  const socket = scheme === 'ws' || scheme === 'wss', rest = url.slice(scheme.length + 1);
+  if (!socket && !/^([a-z\d.-]+|\[[\da-f:.]+\]):\d+$/i.test(rest)) return null;
+  let read;
+  // An `http:` URL leaves out its own port, 80, and so does a `ws:` one.
+  try { read = new URL(socket ? url : 'http://' + rest); } catch { return null; }
+  if (read.username || read.password) return null;
+  const host = read.hostname.replace(/\.$/, ''), port = Number(read.port) || (scheme === 'wss' ? 443 : 80);
+  return {host, port, sent: socket ? read.href : `${scheme}:${host}:${port}`};
+}
+
+/** What a program may do, with all that it starts, as `cosmic.sandbox` has it. `text` is JSON: `paths`, each `{path,
+ *  letters}` with letters of `rwxc`; `caps`, each the most that is left at a path and beneath it; `calls`, of `fork` and
+ *  `fattr`; and `connect`, each `host:port`, where either may be `*`. The page may add to `connect` as the program runs.
+ *  A program may read its own file, `program`, whatever `paths` gives. A file is held by its path once links are followed. As on Linux, what a program is handed open stays as open as it
+ *  was, and it may learn that a file is there, how long it is and where a link leads. */
+export class Policy {
+  constructor(text) {
+    const {paths = [], caps = [], calls = [], connect = [], ...rest} = JSON.parse(text);
+    const plain = ({path, letters}, of) => typeof path === 'string' && /^\/(?!\/)/.test(path) && new RegExp(`^[${of}]*$`).test(letters);
+    if (Object.keys(rest).length > 0 || !paths.every(one => plain(one, 'rwxc')) || !caps.every(one => plain(one, 'rx'))
+      || !calls.every(one => one === 'fork' || one === 'fattr') || !connect.every(one => typeof one === 'string')) throw new TypeError('no policy that a page holds: ' + text);
+    Object.assign(this, {paths, caps, calls, connect});
+  }
+  /** Whether it gives all of `letters` at `path`; `strictly`, by a grant of a directory above it. */
+  gives(path, letters, strictly = false) {
+    const given = this.paths.filter(one => within(path, one.path) && !(strictly && one.path === path));
+    const caps = this.caps.filter(one => within(path, one.path));
+    return [...letters].every(letter => given.some(one => one.letters.includes(letter)) && caps.every(one => one.letters.includes(letter)));
+  }
+  /** Whether what is at `path` may be made, removed or renamed: it holds no cap, and as a directory that is renamed, no grant. */
+  changes(path, renamed = false) {
+    return this.gives(path, 'c', true) && ![...this.caps, ...(renamed ? this.paths : [])].some(one => one.path !== path && within(one.path, path));
+  }
+  /** Whether it grants a connection to `host`, as the browser reads it, at `port`. `*` is every name and no address. */
+  reaches(host, port) {
+    const bare = /^\[|^[\d.]+$|(^|\.)localhost$/.test(host);
+    return this.connect.some(one => {
+      const at = one.lastIndexOf(':'), name = one.slice(0, at), to = one.slice(at + 1);
+      if (to !== '*' && Number(to) !== port) return false;
+      return name === '*' ? !bare : reached('tcp', `tcp:${name}:1`)?.host === host;
+    });
+  }
 }
 
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
@@ -700,9 +755,11 @@ export class PrivateFiles {
 
 export class Host {
   /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory or in parts ([`PartedBytes`]), `out(fd, bytes)` for what the
-   *  program prints, and `schemes` (name to `(url, stream) => handler`). */
-  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}} = {}) {
-    Object.assign(this, {args, env, out, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
+   *  program prints, `schemes` (name to `(url, stream, held) => handler`) and the [`Policy`] that holds the program, if
+   *  one does. A program that is held reaches a host only by a scheme whose function has `direct` set: it leads to the host and port
+   *  that `url` names and, with `held` true, to no other, as by a redirect. */
+  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policy = null} = {}) {
+    Object.assign(this, {args, env, out, policies: policy ? [policy] : [], schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
     this.shared.table.set(1, {pid: 1, group: 1, parent: 0, bound: false, host: this, status: null});
     for (const path of ['/', '/dev', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
     for (const name of ['null', 'zero']) this.nodes.set('/dev/' + name, Object.assign(this.node('device', null, memoryFiles, 0o666), {name}));
@@ -751,6 +808,16 @@ export class Host {
     if (kind !== 'u') node.locks.push({owner, alone: kind === 'w', start, end});
   }
 
+  /** Refuses with `errno` what a policy that holds this program does not allow. */
+  obey(allows, errno = E.ACCES) { if (!this.policies.every(allows)) refuse(errno); }
+  /** Refuses to make, remove or rename what is at `path`. */
+  changes(path, renamed) { this.obey(one => one.changes(path, renamed)); }
+  /** Refuses to change the mode or the times of `path`, or of a file open as `open`, which a program that is held opened itself. */
+  attributes(path, open) {
+    this.obey(one => one.calls.includes('fattr') && (!open || open.by === this), E.PERM);
+    this.obey(one => one.gives(path ?? open.path, 'w') || one.gives(path ?? open.path, 'c'));
+  }
+
   node(kind, bytes, store, mode = kind === 'dir' ? 0o755 : 0o644) { return {kind, mode, bytes, store, inode: this.shared.inodes++, time: Date.now(), accessed: BigInt(Date.now()) * 1000000n, users: 0}; }
   parents(path) {
     for (let at = path.indexOf('/', 1); at > 0; at = path.indexOf('/', at + 1)) {
@@ -780,6 +847,7 @@ export class Host {
   async run(module) {
     this.shared.module = module;
     if (this.args[1] === '--database') this.program = this.resolve('/', this.args[2] ?? '');
+    for (const one of this.policies) one.program = this.program;
     try {
       return (await this.live()).code;
     } finally {
@@ -843,6 +911,7 @@ export class Host {
     for (const one of rest.slice(count, -1)) env[one.slice(0, one.indexOf('='))] = one.slice(one.indexOf('=') + 1);
     const at = this.resolve(here, cwd), program = this.resolve(at, path), node = this.found(program), head = new Uint8Array(16);
     if (this.found(at).kind !== 'dir') refuse(E.NOTDIR);
+    this.obey(one => one.gives(program, 'rx'));
     // The program that runs may start itself, whatever mode the page gave its file.
     if (node.kind !== 'file' || (program !== this.program && !(node.mode & 0o111))) refuse(E.ACCES);
     node.bytes.read(head, 0);
@@ -882,10 +951,13 @@ export class Host {
     this.hold(3, {kind: 'dir', path: '/'});
     return module;
   }
-  /** Starts what `request` says as a child, and returns its number. */
-  spawn({module, program, args, env, fds}, grouped, bound) {
+  /** Starts what `request` says as a child, held to `policy` too where one is given, and returns its number. */
+  spawn({module, program, args, env, fds}, grouped, bound, policy) {
+    this.obey(one => one.calls.includes('fork'), E.PERM);
+    if (policy) policy.program = program;
     const pid = this.shared.next++, host = Object.create(Host.prototype), group = grouped ? pid : this.group;
-    Object.assign(host, {module, program, args, env, out: this.out, schemes: this.schemes, shared: this.shared, pid, group, descriptors: new Map()});
+    Object.assign(host, {module, program, args, env, out: this.out, schemes: this.schemes, shared: this.shared, pid, group, descriptors: new Map(),
+      policies: policy ? [...this.policies, policy] : this.policies});
     const given = new Map([[0, 0], [1, 1], [2, 2], ...fds]);
     for (const [fd, ours] of given) if (!this.descriptors.has(ours)) refuse(E.BADF);
     for (const [fd, ours] of given) host.hold(fd, this.descriptors.get(ours));
@@ -923,6 +995,7 @@ export class Host {
       case 'making': this.making = number(0); return says('');
       case 'chmod': {
         const open = this.descriptors.get(number(0)) ?? refuse(E.BADF), node = open.node ?? this.nodes.get(open.path);
+        if (node) this.attributes(undefined, open);
         // One opened for this alone is closed here: a chmod(2) lets go of no lock, as a close does.
         if (words[2] === 'close') this.release(number(0), true);
         if (!node) return says('');
@@ -940,6 +1013,11 @@ export class Host {
       }
       case 'children': return says(shared.of(this.pid, -1).map(one => one.pid).join(' '));
       case 'spawn': return takes(bytes => String(this.spawn(this.request(bytes), number(0) === 1, number(1) === 1)));
+      // As `spawn`, with the policy's text first: a name of its own, so that a host that holds nothing starts nothing.
+      case 'hold': return takes(bytes => {
+        const end = bytes.indexOf(0), policy = new Policy(decoder.decode(bytes.subarray(0, end)));
+        return String(this.spawn(this.request(bytes.subarray(end + 1)), number(0) === 1, number(1) === 1, policy));
+      });
       case 'exec': return takes(bytes => { throw new Become(this.request(bytes)); });
       case 'status': {
         const mine = shared.of(this.pid, number(0));
@@ -953,8 +1031,11 @@ export class Host {
         return Object.assign(says(''), {readable: () => one.status !== null, writable: () => false});
       }
       case 'kill': {
-        const pid = number(0), signal = number(1), all = [...shared.table.values()].filter(one => pid > 0 ? one.pid === pid : one.group === -pid);
-        if (all.length === 0) refuse(E.SRCH);
+        const pid = number(0), signal = number(1), named = [...shared.table.values()].filter(one => pid > 0 ? one.pid === pid : one.group === -pid);
+        if (named.length === 0) refuse(E.SRCH);
+        // One that is held signals what is held as it is: itself, and what it started.
+        const all = named.filter(({parent, host}) => this.policies.every(one => host ? host.policies.includes(one) : parent === this.pid));
+        if (all.length === 0) refuse(E.PERM);
         // Those a program ignores unless it asks for them: SIGCHLD, SIGCONT, SIGURG and SIGWINCH.
         if (signal !== 0 && ![17, 18, 23, 28].includes(signal)) for (const {host} of all) {
           if (host === this) throw Object.assign(new Exit(-1), {signal});
@@ -1095,7 +1176,13 @@ export class Host {
     return {write: bytes => near.push(bytes), close: () => near.end(), unsent: () => near.unread, taken};
   }
   openUrl(url) {
-    const stream = new Stream(this), scheme = url.slice(0, url.indexOf(':')), rest = url.slice(scheme.length + 1);
+    const stream = new Stream(this), scheme = url.slice(0, url.indexOf(':')), held = this.policies.length > 0;
+    if (held) {
+      const to = ['tcp', 'tls', 'ws', 'wss'].includes(scheme) ? reached(scheme, url) : null;
+      this.obey(one => to && one.reaches(to.host, to.port));
+      url = to.sent;
+    }
+    const rest = url.slice(scheme.length + 1);
     if (scheme === 'listen') return this.listen(rest);
     if (scheme === 'accept') return this.shared.ports.get(Number(rest))?.waiting.shift() ?? refuse(E.AGAIN);
     const [, host, port] = (scheme === 'tcp' && /^(.*):(\d+)$/.exec(rest)) || [];
@@ -1106,9 +1193,10 @@ export class Host {
       return stream;
     }
     const handler = Object.hasOwn(this.schemes, scheme) ? this.schemes[scheme] : refuse(E.NOENT);
+    if (held && !handler.direct) refuse(E.ACCES);
     // What it is named by where it fails: a WebSocket's subprotocols, after the `#`, may hold a token.
     stream.url = url.split('#', 1)[0];
-    try { stream.handler = handler(url, stream); } catch (error) { stream.fail(error.message); }
+    try { stream.handler = handler(url, stream, held); } catch (error) { stream.fail(error.message); }
     return stream;
   }
   descriptor(open) {
@@ -1205,8 +1293,8 @@ export class Host {
       },
       fd_filestat_get: (fd, at) => { const open = this.descriptors.get(fd) ?? refuse(E.BADF); this.stat(at, open.kind, open.node ?? this.nodes.get(open.path)); },
       fd_filestat_set_size: (fd, size) => { this.file(fd, SIZES, E.INVAL).node.bytes.resize(Number(size)); },
-      fd_filestat_set_times: (fd, access, modified, flags) => time(this.file(fd).node, access, modified, flags),
-      path_filestat_set_times: (fd, follow, at, length, access, modified, flags) => time(this.found(this.path(fd, at, length, follow & 1)), access, modified, flags),
+      fd_filestat_set_times: (fd, access, modified, flags) => { const open = this.file(fd); this.attributes(undefined, open); time(open.node, access, modified, flags); },
+      path_filestat_set_times: (fd, follow, at, length, access, modified, flags) => { const path = this.path(fd, at, length, follow & 1), node = this.found(path); this.attributes(path); time(node, access, modified, flags); },
       // wasi-libc asks from 3 on until one is not open: those a child is handed come before the root, and are none.
       fd_prestat_get: (fd, at) => { if (fd > this.root) refuse(E.BADF); u32(at, fd === this.root ? 0 : 1); u32(at + 4, 1); },
       fd_prestat_dir_name: (fd, at) => { this.bytes(at, 1)[0] = 47; },
@@ -1249,6 +1337,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind !== 'dir') refuse(E.NOTDIR);
         this.standing(open);
+        this.obey(one => one.gives(open.path, 'r'));
         // One list for one reading: a program may remove what it is told of.
         if (cookie === 0n || !open.list) open.list = this.children(open.path);
         let used = 0;
@@ -1275,31 +1364,40 @@ export class Host {
         let node = this.nodes.get(path);
         if (node && (how & 5) === 5) refuse(E.EXIST);
         if (!node && !(how & 1)) refuse(E.NOENT);
+        if (!node) this.changes(path);
+        // A directory opens for the names under it, and is read only where `fd_readdir` lets it.
+        if (node?.kind !== 'dir' && node?.kind !== 'device') {
+          const needs = (rights & READS ? 'r' : '') + (rights & (WRITES | ALLOCATES | SIZES) || how & 8 ? 'w' : '');
+          this.obey(one => one.gives(path, needs) || (needs === 'r' && one.program === path));
+        }
         if (node?.kind === 'link') refuse(E.LOOP);
         if ((how & 2) && node && node.kind !== 'dir') refuse(E.NOTDIR);
         node ??= this.make(path, 'file');
         this.making = undefined;
-        if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, flags}));
+        if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, by: this, flags}));
         if (node.kind === 'device') return u32(at, this.descriptor({kind: 'device', node, flags}));
         if (how & 8) node.bytes.resize(0);
-        u32(at, this.descriptor({kind: 'file', node, at: 0, flags, rights}));
+        u32(at, this.descriptor({kind: 'file', node, path, by: this, at: 0, flags, rights}));
       },
       path_filestat_get: (fd, follow, name, length, at) => { const node = this.found(this.path(fd, name, length, follow & 1)); this.stat(at, node.kind, node); },
       path_create_directory: (fd, name, length) => {
         const path = this.path(fd, name, length);
         if (this.nodes.has(path)) refuse(E.EXIST);
+        this.changes(path);
         this.make(path, 'dir');
       },
       path_remove_directory: (fd, name, length) => {
         const path = this.named(fd, name, length), node = this.found(path);
         if (node.kind !== 'dir') refuse(E.NOTDIR);
         if (path === '/' || this.mounts.some(mount => mount.path === path)) refuse(E.INVAL);
+        this.changes(path);
         if (this.children(path).length > 0) refuse(E.NOTEMPTY);
         this.drop(path, node);
       },
       path_unlink_file: (fd, name, length) => {
         const path = this.named(fd, name, length), node = this.found(path);
         if (node.kind === 'dir') refuse(E.ISDIR);
+        this.changes(path);
         if (node.bytes instanceof PartedBytes) refuse(E.ROFS);
         this.drop(path, node);
       },
@@ -1308,6 +1406,9 @@ export class Host {
         if (from === into) return;
         if (node.kind !== 'dir' && this.text(to, size).endsWith('/')) refuse(E.NOTDIR);
         this.place(into);
+        for (const path of [from, into]) this.changes(path, node.kind === 'dir');
+        // Nothing gains a right by its move, as Landlock has it.
+        this.obey(one => ['r', 'w', 'x', 'c'].every(letter => one.gives(from, letter) || !one.gives(into, letter)), E.XDEV);
         if (node.bytes instanceof PartedBytes || old?.bytes instanceof PartedBytes) refuse(E.ROFS);
         if (into.startsWith(from + '/') || this.mounts.some(mount => mount.path === from || mount.path === into)) refuse(E.INVAL);
         if (this.store(into).store !== this.store(from).store) refuse(E.XDEV);
@@ -1335,6 +1436,7 @@ export class Host {
         const path = this.path(fd, name, length), target = this.bytes(from, size).slice();
         if (this.nodes.has(path)) refuse(E.EXIST);
         if (size === 0) refuse(E.NOENT);
+        this.changes(path);
         this.making = undefined;
         const node = this.make(path, 'link');
         try { node.bytes.write(target, 0); } catch (error) { this.drop(path, node); throw error; }

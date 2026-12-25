@@ -17,6 +17,7 @@ local type Seatbelt = require("cosmic.sandbox.seatbelt")
 local sys = require("cosmic.sys")
 local type Tls = require("cosmic.tls")
 local type TsStatus = require("cosmic.tailscale.node")
+local type PageSandbox = require("cosmic.sandbox.page")
 local type RelayConfig = require("internal.cosmic.relay_config")
 local type raw_process = require("internal.cosmic.process")
 local holders = require("internal.cosmic.holders")
@@ -76,6 +77,8 @@ local record Held
   --- Whether `sandbox` holds the child by Seatbelt, as on macOS, and not
   --- by Landlock and seccomp.
   seatbelt?: boolean
+  --- In a web page, what its host is told to hold the child to ([`cosmic.sandbox.page`]); nil elsewhere.
+  page?: PageSandbox.Plan
   --- Under Seatbelt, the profile's parameter that names `tmp`'s directory,
   --- which [`make_tmp`] sets; nil without `tmp`.
   tmp_parameter?: string
@@ -100,6 +103,7 @@ local record Hold
   type MappedUser = MappedUser
   type Held = Held
   holds_by_seatbelt: function(): boolean
+  holds_by_page: function(): boolean
   RELAY_MAIN: string
   RELAY_CREDENTIAL_MAIN: string
 end
@@ -1131,6 +1135,9 @@ function Hold.reserved_by_relay(merged: Rules.Policy): string
     "grants (the proxy variables point the program at it), so the policy may not name it in env, set_env or credential"
 end
 
+--- Whether this program runs in a web page, whose host holds a child to a policy.
+function Hold.holds_by_page(): boolean return require("internal.cosmic.page_stream").here() end
+
 local function holds_by_seatbelt(): boolean return require("cosmic.sandbox").on_macos() end
 Hold.holds_by_seatbelt = holds_by_seatbelt
 
@@ -1271,6 +1278,19 @@ function Hold.remove_tmp(tmp: string, above?: integer): (true) | (nil, Failure)
   return true
 end
 
+--- The real path of the program a bare name runs, found on this process's
+--- PATH, so that what is granted is what runs. Nil and why where none is.
+function Hold.found_program(name: string): (string) | (nil, Failure)
+  local on_path, absent = Proc.find(name)
+  -- The candidate named in the message, not as the path, so the step a caller adds comes before it.
+  if on_path == nil then
+    return nil, Failure.within(Failure.of_errno(absent.errno, absent.message), absent.path or name)
+  end
+  local real, real_trouble, errno = sys.realpath(on_path)
+  if real == nil then return nil, Failure.within(Failure.of_errno(errno, real_trouble), on_path) end
+  return real
+end
+
 --- Makes the temporary directory a policy's `tmp` asks for, as an absolute
 --- path whatever TMPDIR is (the child may start in another directory),
 --- grants it `rwc` and names it in TMPDIR, unless the policy's own TMPDIR
@@ -1301,6 +1321,9 @@ function Hold.make_tmp(held: Held): string
   if held.seatbelt == true then
     -- The profile grants the directory through a parameter, left for this.
     assert(held.sandbox.seatbelt).parameters[assert(held.tmp_parameter)] = real -- checked: view_written
+  elseif held.page ~= nil then
+    local paths = held.page.paths
+    paths[#paths + 1] = { path = real, letters = "rwc" }
   else
     local grants = assert(held.sandbox.grants)
     grants[#grants + 1] = { path = real, access = "rwcn" } -- checked: view_written

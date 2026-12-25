@@ -7,6 +7,7 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local Sandbox = require("cosmic.sandbox")
 local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
 local Tls = require("cosmic.tls")
@@ -176,11 +177,107 @@ local function serve(): integer
   return 0
 end
 
+--- What a child held to a policy tries: each line says how one call ended.
+local function tries(): integer
+  local function said(what: string, errno?: integer) print("  " .. what .. " " .. named(errno)) end
+  local function opens(path: string, flags: integer): integer?
+    local fd, _, errno = sys.open(path, flags, 0x1a4)
+    if fd ~= nil then assert(sys.close(fd)) end
+    return errno
+  end
+  said("read", opens("in/file", sys.O_RDONLY))
+  said("write", opens("in/file", sys.O_WRONLY))
+  said("make", opens("in/new", sys.O_WRONLY | sys.O_CREAT))
+  said("read what is not granted", opens("/tmp/held-out/secret", sys.O_RDONLY))
+  said("read it by a link", opens("out/link", sys.O_RDONLY))
+  said("its own file", opens(assert(Proc.executable()), sys.O_RDONLY))
+  said("make in out", opens("out/new", sys.O_RDWR | sys.O_CREAT))
+  said("write under the cap", opens("out/kept/file", sys.O_WRONLY))
+  local _, _, moved = sys.rename("out/kept", "out/away")
+  said("move the cap", moved)
+  local _, _, gained = sys.rename("out/new", "in/new")
+  said("move out of out", gained)
+  local _, _, gone = sys.unlink("in/file")
+  said("remove", gone)
+  local _, listed = Fs.list("/tmp/held-out")
+  said("list what is not granted", listed!.errno)
+  local _, _, mode = sys.chmod("out/new", 0x180)
+  said("change a mode", mode)
+  local _, _, signal = sys.kill(sys.getppid(), 0)
+  said("signal its parent", signal)
+  assert(Fs.write(assert(sys.getenv("TMPDIR")) .. "/mine", "x"))
+  print("  variables " .. tostring(sys.getenv("GIVEN")) .. " " .. tostring(sys.getenv("HIDDEN")))
+  for _, to in ipairs({ "echo.example:7", "echo.example:8", "ECHO.example:7", "127.0.0.1:49152" }) do
+    local host, port = to:match("^(.*):(%d+)$")
+    local conn, why = Net.dial(host!, math.tointeger(tonumber(port))!, { timeout_ns = Clock.seconds(5) })
+    said("connect " .. to, if conn == nil then why.errno else nil end)
+    if conn ~= nil then assert(conn:close()) end
+  end
+  local _, listening = Net.listen(Net.tcp("127.0.0.1", 0))
+  said("listen", listening!.errno)
+  local ran, unrun = Child.run({ assert(Proc.executable()), "idle" }, { timeout_ns = Clock.seconds(5) })
+  said("start a child", if ran == nil then unrun.errno else nil end)
+  return 0
+end
+
+--- Starts children under policies, and asks for what a page cannot hold.
+local function policies(): integer
+  assert(Fs.mkdirs("/tmp/held-in/in"))
+  assert(Fs.mkdirs("/tmp/held-in/out/kept"))
+  assert(Fs.mkdirs("/tmp/held-out"))
+  assert(Fs.write("/tmp/held-in/in/file", "x"))
+  assert(Fs.write("/tmp/held-in/out/kept/file", "x"))
+  assert(Fs.write("/tmp/held-out/secret", "x"))
+  assert(sys.symlink("/tmp/held-out/secret", "/tmp/held-in/out/link"))
+  assert(sys.setenv("GIVEN", "given"))
+  assert(sys.setenv("HIDDEN", "hidden"))
+  local program = assert(Proc.executable())
+  local grants: {Sandbox.Grant} = {
+    { path = "in", letters = "r" }, { path = "out", letters = "rwc" }, { at_most = "out/kept", letters = "r" },
+    { connect = "echo.example:7" }, { env = "GIVEN" },
+  }
+  local function start(policy: Sandbox.Policy, word: string): string
+    local ran, why = Child.run({ program, word }, { policy = policy, cwd = "/tmp/held-in", timeout_ns = Clock.seconds(20) })
+    return if ran == nil then why.message else "exit " .. tostring(ran.code) end
+  end
+  print("held " .. start({ grants = grants, setup = { tmp = true } }, "tries"))
+  local more: mut {Sandbox.Grant} = { { calls = "fork" }, { calls = "fattr" }, { path = program, letters = "rx" } }
+  for _, grant in ipairs(grants) do
+    more[#more + 1] = grant
+  end
+  print("held with more " .. start({ grants = more, setup = { tmp = true } }, "nested"))
+  local refused: {Sandbox.Policy} = {
+    { isolate = { "file" } }, { limits = { open_files = 10 } }, { grants = { { calls = "jit" } } },
+    { grants = { { credential = "GIVEN", host = "echo.example" } } }, { grants = { { path = "nothing", letters = "r" } } },
+    { grants = { { path = "/tmp/held-in/out/link", letters = "r" }, { path = "out", letters = "rwc" } } },
+    { grants = { { path = program, letters = "rw" } } },
+  }
+  for _, policy in ipairs(refused) do
+    print(start(policy, "tries"))
+  end
+  local _, itself = Sandbox.restrict({ grants = grants })
+  print(tostring(itself))
+  return 0
+end
+
+--- What a child that may start others does: one of its own policy, which has what both give.
+local function nested(): integer
+  local _, _, mode = sys.chmod("out", 0x1ed)
+  print("  change a mode " .. named(mode))
+  local ran = assert(Child.run({ assert(Proc.executable()), "tries" }, { cwd = "/tmp/held-in", timeout_ns = Clock.seconds(20),
+    policy = { grants = { { path = "/", letters = "rwc" }, { path = assert(Proc.executable()), letters = "rx" }, { connect = "echo.example:*" }, { calls = "fork" }, { calls = "fattr" }, { env = "GIVEN" } }, setup = { tmp = true } } }))
+  return ran.code or 1
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "files" then return files() end
   if word == "serve" then return serve() end
   if word == "family" then return family() end
+  if word == "held" then return policies() end
+  if word == "idle" then return 0 end
+  if word == "tries" then return tries() end
+  if word == "nested" then return nested() end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.
   local turns = 0
