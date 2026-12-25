@@ -24,7 +24,7 @@
 --- [`Worker.Options.serve`] serves in the agent and the reply goes back on the worker's input, with the call's
 --- `call_id`: `{"call_id":1,"reply":...}` or `{"call_id":1,"failed":"..."}`. A snippet sets no global, which the checker
 --- refuses; what it keeps for the next it writes to a file. Its standard input is /dev/null. A request to a worker under
---- a policy also names what that policy holds read-only, `"held":["/work/.git"]`, so that a write refused there is told
+--- a policy also names what that policy holds read-only, `"held":["/work/bin"]`, so that a write refused there is told
 --- as held ([`cosmic.agent.policy`]'s `held_why`).
 ---
 --- Under a policy the worker is held as Host.bash's programs are, with these changes. Where it runs no commands
@@ -332,7 +332,7 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
       continue
     end
     if not grant is Sandbox.Path then
-      -- Every other kind stays as it is, so a cap still holds what is beneath a writable grant (.git).
+      -- Every other kind stays as it is, so a cap still holds what is beneath a writable grant (a checkout's launcher).
       grants[#grants + 1] = grant
       continue
     end
