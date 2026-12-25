@@ -38,6 +38,9 @@
 --- directory of its own there, `agent-tmp.XXXXXX/tmp`, open to its user alone (0700): a test or a build
 --- that writes a program to its temporary directory can run it, which the sandbox's /tmp refuses. It is removed with
 --- the worker; one that an agent killed meanwhile left is removed when the next worker starts.
+---
+--- In a web page the worker is an instance of the program that the page starts, not a process. The page holds it, so a
+--- policy is refused, and its environment and directory are the page's to give: `cwd`, `env` and `fds` are not read there.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -406,7 +409,7 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   if Pages.here() then
     -- The page alone can hold an instance, and its worker has nothing of this one's.
     if opts.policy ~= nil then
-      return nil, Failure.new("worker: a program in a page has no sandbox to hold it with")
+      return nil, Failure.new("worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without")
     end
     local words, words_why = Json.encode(Json.array({ table.unpack(argv, 2) }))
     if words == nil then return nil, words_why end

@@ -247,11 +247,6 @@ local function line_of(channel: Channel): string?
       channel.pending = channel.pending:sub(nl + 1)
       return line
     end
-    if Pages.here() then
-      -- A page's stream has nothing to give until the page has had its thread back.
-      local ready, _ = Poll.readable(channel.input)
-      if not ready then return nil end
-    end
     local chunk, _ = Fs.from_fd(channel.input):read(65536)
     if chunk == nil or chunk == false then return nil end
     channel.pending = channel.pending .. chunk
@@ -893,8 +888,8 @@ local function capture_on(output: integer, null: integer): Capture
   }
 end
 
---- A capture in a page, whose worker has an instance of its own: what a snippet prints goes to the agent as it is, and the
---- requests and the answers have streams of their own.
+--- A capture in a page, whose worker has an instance of its own: what a snippet prints goes to the agent as it is, for the
+--- requests and the answers go by a stream of their own.
 local function capture_in_page(): Capture
   return {
     run = function(_self: Capture, id: integer, f: function(): Answer): Answer
@@ -914,12 +909,13 @@ local record Ends
 end
 
 local function ends_in_page(): Ends?, string
-  local answers, why = Pages.open("page:answers")
-  if answers == nil then return nil, tostring(why) end
+  local asks, why = Pages.open("page:requests")
+  if asks == nil then return nil, tostring(why) end
   -- The page has not opened it yet, and an answer written before it has would be lost, and end the worker.
-  local ready, late = Poll.writable(answers.fd)
+  local ready, late = Poll.writable(asks.fd)
   if not ready then return nil, tostring(late) end
-  return { input = 0, out = answers.fd, capture = capture_in_page() }, ""
+  if asks:gone() then return nil, "no agent in this page started it" end
+  return { input = asks.fd, out = asks.fd, capture = capture_in_page() }, ""
 end
 
 --- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a

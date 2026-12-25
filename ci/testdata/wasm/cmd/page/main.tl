@@ -61,6 +61,7 @@ local function main(): integer
     print("worker " .. tostring(answer["ok"]) .. " " .. tostring(answer["output"]))
   end
   Worker.close(set)
+  print("ended " .. assert(sys.read(assert(sys.open("/dev/url/ended:", sys.O_RDWR | sys.O_NONBLOCK, 0)), 100)))
   local _, held = Worker.run(set, "print(1)", { cwd = "/", policy = { grants = {} } })
   print("held " .. tostring(held))
   local db <close> = assert(Sqlite.open("/data/visits.db", { writable = true }))

@@ -8,7 +8,8 @@
 ---   origins hold;
 --- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere.
 ---
---- And an agent has the page run its worker ([`Pages.run`]), by `run:<id>:<words>`, `out:<id>` and `page:answers`.
+--- And an agent has the page run its worker ([`Pages.run`]), by `run:<id>:<words>` and `out:<id>`; the worker
+--- opens the other end as `page:requests`.
 ---
 --- A host that is an IPv6 address is in brackets. The page makes a connection as it likes and may ask the person first, so it is
 --- the page that holds a host to an address, and no proxy of the environment is asked. A stream stays open until it is
@@ -172,9 +173,9 @@ end
 --- How many programs this one started.
 local started = 0
 
---- Has the page run this program again with `words`, a JSON array, as an instance of its own whose memory and files are apart: so
---- the page can end it as it computes, and tells what it does from what this program does. Gives the stream of its standard
---- input and of what it writes to `page:answers`, and the stream of what it prints; closing the first ends it and closes both.
+--- Has the page run this program again with `words`, a JSON array, as an instance of its own, with a
+--- copy of the files that the page keeps in step. So the page can end it as it computes, and tells what it does from what
+--- this program does. Its standard input has nothing. Gives the stream that it opens as `page:requests`, and the stream of what it prints; closing the first ends it and closes both.
 function Pages.run(words: string): (PageStream, PageStream) | (nil, Failure)
   started = started + 1
   local id = tostring(started)
