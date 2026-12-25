@@ -6,7 +6,7 @@
 // it is kept, so that none is ever half old.
 const KEEP = 'desk-', VERSION = /^\/([0-9a-f]{10})\//, WAIT = 4000;
 // Not your-fresh-start: a version kept from before that address would show the ordinary store there.
-const scenes = /^\/(?!your-fresh-start)((an?|your)-[a-z-]+|index)?(\.html)?$/;
+const scenes = /^\/(?!your-fresh-start)(your-[a-z-]+|index)?(\.html)?$/;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));

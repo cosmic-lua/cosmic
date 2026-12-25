@@ -22,7 +22,7 @@ const TAILSCALE = 'https://controlplane.tailscale.com';
 // Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
 /** What the page's address names, such as `your-database`: see cmd/cosmic/tabos/story.tl. */
-let NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
+const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
 /** Whether this is the address that begins anew in each tab of the browser, with a store of its own: to see the first minutes again, or to
  *  show them, with nothing of the other store read or changed. */
 const FRESH = NAME === 'your-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
@@ -63,8 +63,7 @@ async function stores() {
   const text = (at, name) => at.getFileHandle(name).then(file => file.getFile()).then(file => file.text(), () => null);
   for await (const [name, at] of root.entries()) {
     const [, made] = STORE.exec(name) ?? [];
-    if (at.kind === 'directory' && (made || name === BASE)) all.push({name, made: Number(made ?? 0), whole: !made || await text(at, 'whole') === 'yes', // The page's first version kept it elsewhere.
-      lock: await text(at, 'lock') ?? (!made && !FRESH && await text(at, 'pool') ? localStorage['tab-os.lock'] ?? null : null)});
+    if (at.kind === 'directory' && (made || name === BASE)) all.push({name, made: Number(made ?? 0), whole: !made || await text(at, 'whole') === 'yes', lock: await text(at, 'lock')});
   }
   return all.sort((a, b) => b.whole - a.whole || b.made - a.made);
 }
@@ -420,7 +419,7 @@ async function desktop(key) {
   const all = rest();
   all.catch(() => {});
   scene = await cosmic('story', {about: 'arrive', name: NAME}); open_said = await word('open');
-  document.title = scene.title; if (scene.name !== NAME) { NAME = scene.name; history.replaceState(null, '', NAME + location.search + location.hash); } if (scene.why) note(scene.why); heaven.light(scene.lit);
+  document.title = scene.title; if (scene.why) note(scene.why); heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
   // What a fresh start left goes, where none is open now.
   if (!FRESH) navigator.locks.request('tab-fresh', {ifAvailable: true}, lock => lock && clear(null, /^tab-fresh(-\d+)?$/)).catch(() => {});
