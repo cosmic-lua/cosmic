@@ -11,6 +11,8 @@ await t.run('ls');assert.match(await t.run('cosmic sql "SELECT count(*) FROM sta
 await t.ctx.close();t=await L.open(d);await t.idle();assert.equal(await version(),a+'/app.js');
 // A new version.
 const v2=L.dir+'/v2';fs.rmSync(v2,{recursive:true,force:true});for(const f of [page,'/desktop','/cmd/cosmic/tabos'])fs.cpSync(tree+f,v2+f,{recursive:true});fs.appendFileSync(v2+page+'/stars.js','// 2\n');const b=sh(`sh ${v2}/desktop/publish.sh ${site}`);await up();await t.p.reload();await t.idle();assert.equal(await version(),b+'/app.js');await settle(b);
+// An address that is no more is not the page that is kept.
+assert.equal((await t.p.goto('http://localhost:8092/your-nothing.html')).status(),404);await t.p.goto(process.env.URL);await t.idle();
 // The end of it.
 fs.copyFileSync(tree+page+'/sw-off.js',site+'/sw.js');await t.p.reload();await t.idle();await t.p.waitForFunction(async()=>!(await caches.keys()).length&&!(await navigator.serviceWorker.getRegistrations()).length,null,{polling:200});
 await t.p.reload();await t.idle();assert.match(await t.run('ls'),/sky\.tl/);await t.ctx.close();server.kill();fs.rmSync(v2,{recursive:true})})().catch(e=>{console.log(e);process.exit(1)})

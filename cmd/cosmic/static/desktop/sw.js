@@ -45,7 +45,8 @@ async function page(event) {
   const old = await kept(), stop = new AbortController(), timer = old && setTimeout(() => stop.abort(), WAIT);
   try {
     const fresh = await fetch(event.request.url, {cache: 'no-cache', signal: stop.signal});
-    if (fresh.ok || !old) return fresh;
+    // An address that is no more says so, though one kept page answers for all of them.
+    if (fresh.ok || !old || fresh.status === 404 && !/^\/(index\.html)?$/.test(new URL(event.request.url).pathname)) return fresh;
   } catch (error) { if (!old) throw error; } finally { clearTimeout(timer); }
   return old;
 }

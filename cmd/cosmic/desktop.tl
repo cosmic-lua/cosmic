@@ -158,7 +158,7 @@ local function answering(core: string, say: function(line: string)): function(Se
     end
     local path = request.path:sub(2)
     -- Each address of cmd/cosmic/tabos/story.tl is the same page, which reads its own address.
-    if path == "" or path:find("^an?%-[%l-]+$") ~= nil or path:find("^your%-[%l-]+$") ~= nil then
+    if path == "" or path:find("^your%-[%l-]+$") ~= nil then
       local host = request.headers["host"] or ""
       if named(host) ~= host then
         return { status = 307, headers = { ["Location"] = "http://" .. named(host) .. "/" .. path, ["Cache-Control"] = "no-store" }, body = "" }
