@@ -257,7 +257,7 @@ local TRIED <const>: {string: string} = {
 --- The note that `line` leaves with notes.tl, for a letter to quote, or "". Only a line that is nothing but one plain
 --- note counts: what the shell would change, or what runs beside it, is not what the visitor wrote.
 local function noted(line: string): string
-  local text = line:match("^%s*cosmic notes%.tl%s+(.-)%s*$") or line:match("^%s*cosmic %./notes%.tl%s+(.-)%s*$") or ""
+  local text = line:match("^%s*cosmic notes%.tl[ \t]+(.-)%s*$") or line:match("^%s*cosmic %./notes%.tl[ \t]+(.-)%s*$") or ""
   local words = text:match('^"([^"\\$`%c]+)"$') or text:match("^'([^'%c]+)'$") or text:match("^[%w\128-\255][%w\128-\255 ,.:-]*$") or ""
   return if #words > 200 or utf8.len(words) == nil then "" else words end
 end
@@ -527,11 +527,6 @@ local class Story
     local follows = false
     local tried = if status == 127 then TRIED[(line:lower():gsub("[%p%s]+$", ""):gsub("^%s+", ""))] or (if line:find("^%s*sudo%s") ~= nil then TRIED["sudo"] else nil end) else nil end
     if tried ~= nil then said[1] = tried end
-    local note = if status == 0 and self.seen["told-notes"] == true and not (self.seen["answered"] == true) then noted(line) else "" end
-    local kept = self.keys:read("secret.story.word")
-    if note ~= "" and (kept == false or kept == "") then
-      local _, _ = self.keys:write("secret.story.word", note)
-    end
     for part in line:gmatch("[^;&|]+") do
       local typed_part = part:match("^%s*(.-)%s*$") or ""
       for at, step in ipairs(STEPS) do
@@ -590,6 +585,11 @@ local class Story
         self.seen["refused"] = true
         said[#said + 1] = "The sky is as it was: cosmic reads a whole program before any of it runs. Mend it, and run it again."
       end
+    end
+    local note = if status == 0 and self.seen["told-notes"] == true and not (self.seen["answered"] == true) then noted(line) else "" end
+    local kept = self.keys:read("secret.story.word")
+    if note ~= "" and (kept == false or kept == "") then
+      local _, _ = self.keys:write("secret.story.word", note)
     end
     if self.seen["mute"] == true then return "" end
     local at = if follows then self:next(now, self.offered, false) else 0 end

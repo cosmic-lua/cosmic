@@ -27,7 +27,7 @@ assert(Math.abs(seen[0]-0.5)<0.03&&Math.abs(seen[1]-0.45)<0.03&&seen[2]==='0'&&s
 await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('There you are, Ada.'),null,{timeout:9000});await t.p.waitForFunction(()=>getComputedStyle(document.querySelector('.window')).opacity==='1');
 await said('cosmic notes.tl','leave me a word');
 // A quote left open says so, and nothing of it counts as done.
-const shows=words=>t.p.waitForFunction(words=>document.querySelector('.term').innerText.includes(words),words,{timeout:8000});
+const shows=words=>t.p.waitForFunction(words=>document.querySelector('.term').innerText.includes(words),words,{timeout:8000}).catch(async e=>{throw Error(words+' is not in '+(await t.p.evaluate(()=>document.querySelector('.term').innerText)).slice(-900));});
 const tap=async words=>{await t.p.locator('.types',{hasText:words}).last().click();assert((await t.p.evaluate(()=>tab.front().input.value)).startsWith(words));await t.p.keyboard.press('Enter');};
 for(const line of ['cat > here.txt <<EOF',"It's here",'EOF'])await t.type(line);await t.idle();assert(!/A quote in that line/.test(await t.p.evaluate(()=>document.querySelector('.term').innerText)));
 await t.type("cosmic notes.tl It's Ada");await shows('A quote in that line is open');await t.type('ls');await t.p.waitForTimeout(700);

@@ -204,6 +204,16 @@ local function test_the_letter_quotes_the_note()
   end
 end
 
+local function test_a_first_note_is_quoted_too()
+  local story, files = fresh("here story ls light edit check sql name")
+  assert(files:write("stars.csv", NAMED, "text/csv"))
+  assert(files:write("notes.db", "", "text/plain"))
+  hint(story)
+  after(story, 'cosmic notes.tl "Hello you"')
+  after(story, "cosmic repl")
+  has(assert(files:read("reply.txt")), 'You wrote: "Hello you"')
+end
+
 local function test_files_come_again_when_all_are_gone()
   local story, files = sequel("", NAMED)
   local _ = hint(story)
