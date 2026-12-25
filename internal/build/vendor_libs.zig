@@ -1,13 +1,5 @@
 //! The vendored libraries of a core, compiled for each target: their
 //! source lists, flags and targets, which build.zig links every core from.
-//!
-//! The prebuilt release libraries a full CI run publishes stand for this
-//! file's compiles, and their key (internal/build/vendor_libs.tl) hashes it
-//! and not build.zig: an edit there, to the core's own C or to a step, leaves
-//! them good. So what a release library is compiled from or with is decided
-//! here: this file imports nothing but internal/build/aws_lc.zig and reads no
-//! option, and [`releaseLibraries`] takes from build.zig the patched trees'
-//! manifest and a target's id alone.
 
 const std = @import("std");
 const aws_lc_files = @import("aws_lc.zig");
@@ -693,19 +685,6 @@ pub fn vendorLibraries(
     return libraries.items;
 }
 
-/// The archives of the release core's vendored libraries for the target of
-/// `targets` whose id is `id`, in the order of [`vendor_library_names`]: what a
-/// prerelease publishes. It takes `trees`, the manifest bin/zig wrote, and
-/// gives back files, since a flag, a source or a target that build.zig set on
-/// the steps would move no key.
-pub fn releaseLibraries(b: *std.Build, trees: []const u8, id: u32) []const std.Build.LazyPath {
-    for (targets) |target| {
-        if (target.id != id) continue;
-        return emitted(b, vendorLibraries(b, release_configuration, b.resolveTargetQuery(target.query), sourcesOf(b, trees)));
-    }
-    @panic("vendor_libs.zig: no target has the id asked for");
-}
-
 /// The archive of each library of `compiles`, in order.
 pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const std.Build.LazyPath {
     const out = b.allocator.alloc(std.Build.LazyPath, compiles.len) catch @panic("OOM");
@@ -714,9 +693,7 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 }
 
 /// The vendored libraries of one core, in the order [`vendorLibraries`] makes
-/// them and the core links them: the archives' names are `libcosmic-<name>.a`,
-/// in the build directory's `vendor-libs/<target>/` and in a bundle a
-/// prerelease publishes (internal/build/vendor_libs.tl).
+/// them and the core links them: the archives' names are `libcosmic-<name>.a`.
 pub const vendor_library_names = [_][]const u8{
     "sqlite", "sqlite-ext", "simdutf",    "lua",           "sha1dc",     "wuffs",
     "zstd",   "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",    "mimalloc",

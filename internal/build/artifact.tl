@@ -514,6 +514,8 @@ function artifact.program(prefix: string, database: string): string?, string
   if #database < #sqlite_header or database:sub(1, #sqlite_header) ~= sqlite_header then
     return nil, "portable program database has no SQLite header"
   end
+  -- A program of the core for wasm that runs from a file is its database alone (core/wasm/entry.c).
+  if prefix == "" then return database, "" end
   if #prefix < shell_length + manifest_length then
     return nil, "portable prefix is truncated"
   end
