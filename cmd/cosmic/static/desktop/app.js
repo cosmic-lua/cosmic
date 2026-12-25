@@ -544,7 +544,6 @@ function again(one) {
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
   return placedAs(windows.get(one.key), one);
 }
-/** Counts the starts that did not last. */
 /** Whether the tab is on no tailnet that a window of a site would wait for. */
 const free = async () => { const {control, down} = await cosmic('hello'); return !control || down; };
 /** Opens the windows that waited for a network, behind what is in use. */
@@ -867,7 +866,7 @@ async function edit(path, draft) {
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
   run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
   text.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); saved(); } });
-  text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
+  text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
   if (draft !== undefined) w.unsaved = true;
   // What another window or a program writes shows here, unless it would drop a change.
   w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
@@ -961,9 +960,9 @@ function aside(w) {
   const main = windows.get('terminal 1')?.node, left = w.node.offsetLeft - 16 - (main?.offsetWidth ?? 0);
   if (main && !PHONE.matches && left >= 16 && main.offsetLeft > left) main.style.left = left + 'px';
 }
-/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied: `console`, to finish and run here, and `text`, for a computer. */
 /** The names of the person's files. */
 const names = async () => new Set((await tab.files()).map(file => file.path));
+/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied: `console`, to finish and run here, and `text`, for a computer. */
 async function guide(part) {
   const w = show('guide', 'Guide', 420, 640, true);
   const to = () => { if (part) [...w.body.querySelectorAll('h2')].find(one => one.textContent.endsWith(part))?.scrollIntoView(); };

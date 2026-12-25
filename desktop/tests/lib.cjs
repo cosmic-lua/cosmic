@@ -1,6 +1,6 @@
 const {chromium}=require('playwright'); const {execSync}=require('child_process'),fs=require('fs'),os=require('os');
 /** Where the tests keep browsers' profiles and pictures. */
-exports.dir=process.env.WORK??os.tmpdir()+'/cosmic-desktop'; fs.mkdirSync(exports.dir,{recursive:true});
+exports.dir=process.env.COSMIC_DESKTOP_WORK??os.tmpdir()+'/cosmic-desktop'; fs.mkdirSync(exports.dir,{recursive:true});
 exports.key=()=>JSON.parse(execSync('curl -s "http://127.0.0.1:8080/key?v=151"')).publicKey;
 exports.open=async(prof,{offer,...opt}={})=>{
  const ctx=await chromium.launchPersistentContext(prof,{viewport:{width:1200,height:760},deviceScaleFactor:1,ignoreHTTPSErrors:true,...opt});

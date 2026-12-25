@@ -70,6 +70,17 @@ export class Shell {
     if (kind === 'interrupt') { this.break = bytes => to({bytes}); to({opened: true}); on(() => {}, () => {}); return true; }
     // All that was printed before this has been drawn once it is answered.
     if (kind === 'drawn') { on(() => { setTimeout(() => to({bytes: encoder.encode('\n')})); }, () => {}); to({opened: true}); return true; }
+    // Where a prompt begins, with the status of the last line, and that a line is waited for. The shell alone opens this: the
+    // marks of a prompt in what is printed may be any program's.
+    if (kind === 'prompt') {
+      let text = '';
+      to({opened: true});
+      on(bytes => {
+        text += decoder.decode(bytes);
+        for (let cut; (cut = text.indexOf('\n')) >= 0;) { const [mark, status] = text.slice(0, cut).split(' '); text = text.slice(cut + 1); if (mark === 'A') this.terminal.rest(Number(status)); else this.terminal.ready(); }
+      }, () => {});
+      return true;
+    }
     if (kind === 'complete') {
       let text = '';
       this.words = bytes => to({bytes}); to({opened: true});

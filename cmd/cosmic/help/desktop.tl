@@ -6,7 +6,7 @@
 --- the page: with another port the desktop starts empty, and the files are there again at the old one.
 ---
 --- It listens at 127.0.0.1:8088. Another machine reaches the page only over https, since a browser gives a page over plain
---- http no storage of its own: put a server with a certificate in front, or use `cosmic tailscale serve`.
+--- http no storage of its own: put a server with a certificate in front, or `tailscale serve` of Tailscale's own program.
 ---
 --- It exits 0 when a signal stops it, 5 where it cannot listen or this cosmic has no core for wasm (one that was booted for its own system alone),
 --- and 2 on a command line it refuses.
