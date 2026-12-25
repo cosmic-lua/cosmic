@@ -809,6 +809,8 @@ local class Desk
       local agent, line = ask["agent"], ask["line"]
       if not (agent is integer) then return nil, Failure.new("desktop takes an agent") end
       return self:desktop(agent, if line is string then line else nil end)
+    elseif what == "calls" then
+      return { text = require("cmd.cosmic.tabos.desktop").calls() }
     elseif what == "answer" then
       local number, value, why = ask["ask"], Json.object_of(ask["value"]), ask["why"]
       local question = if number is integer then self.asked[number] else nil end

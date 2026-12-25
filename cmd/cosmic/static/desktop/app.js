@@ -714,7 +714,7 @@ const desk = {
     const file = app_file(name, 'tl');
     return {file, text: await own_text(file), built_in: true};
   },
-  holds, components: async () => (await cosmic('components', {})).index,
+  holds, calls: async () => (await cosmic('calls')).text, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
