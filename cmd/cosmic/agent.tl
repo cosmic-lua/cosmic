@@ -537,8 +537,25 @@ local function goes_on(r: Run): string
   return if from == nil then "" else tostring(from.id) .. (if from.auto then " on" else " off" end) end
 end
 
+--- `path` by its real name, where only some of it is there: its nearest
+--- ancestor that is there by its real name, and the rest as written, so
+--- a link on the way (macOS's /var) names what it leads to.
+local function by_real_name(path: string): string
+  local rest = ""
+  local at = path
+  while true do
+    local real, _ = Fs.absolute(at)
+    if real ~= nil then return real .. rest end
+    local up = Fs.dirname(at)
+    if up == at then return path end
+    rest = "/" .. Fs.basename(at) .. rest
+    at = up
+  end
+end
+
 --- What the tools may not reach, which no PATH entry and no grant may give: cosmic's data and cache directories, and
---- the directories of the MCP config, the default and `named`, and the file of the kept keys.
+--- the directories of the MCP config, the default and `named`, the file of the kept keys, and those of the secrets that
+--- the environment names.
 local function kept_out(r: Run, named?: string): {string}
   local out: mut {string} = {}
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
@@ -559,6 +576,16 @@ local function kept_out(r: Run, named?: string): {string}
   local keys = Keys.path(r.io.env)
   local real_keys, _ = Fs.absolute(keys or "")
   if keys ~= nil and real_keys ~= nil then out[#out + 1] = real_keys end
+  -- The files of the secrets that the environment names, so that no grant that is asked for opens one. One in the
+  -- working directory is the tools' already.
+  local here = cwd(r)
+  for _, name in ipairs({ "GITHUB_APP_KEY_FILE", "ANTHROPIC_IDENTITY_TOKEN_FILE" }) do
+    local file = r.io.env(name) or ""
+    if file ~= "" then
+      local real = by_real_name(if file:sub(1, 1) == "/" then file else here .. "/" .. file end)
+      if not Fs.within(real, here) then out[#out + 1] = real end
+    end
+  end
   return out
 end
 
@@ -2492,22 +2519,6 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   return require("cmd.cosmic.agent_serve").main(command, port, r.complain, nil, bind)
 end
 
---- `path` by its real name, where only some of it is there: its nearest
---- ancestor that is there by its real name, and the rest as written, so
---- a link on the way (macOS's /var) names what it leads to.
-local function real_of(path: string): string
-  local rest = ""
-  local at = path
-  while true do
-    local real, _ = Fs.absolute(at)
-    if real ~= nil then return real .. rest end
-    local up = Fs.dirname(at)
-    if up == at then return path end
-    rest = "/" .. Fs.basename(at) .. rest
-    at = up
-  end
-end
-
 --- Holds the lock of the marks in `locks`, which a run has while it makes
 --- a mark or ends what marks left there find: one that another run is
 --- ending, or has made and not yet locked, is not passed over or ended.
@@ -2654,7 +2665,7 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): (Policy.Held | 
   -- One the working directory holds, which Policy.of refuses: nothing is made.
   local named, named_why = Fs.data_dir("cosmic", { environment = r.environment, make = false })
   if named == nil then return none("no data directory: " .. tostring(named_why)) end
-  if Fs.within(real_of(named), cwd(r)) then return false end
+  if Fs.within(by_real_name(named), cwd(r)) then return false end
   local data, data_why = Fs.data_dir("cosmic", { environment = r.environment })
   if data == nil then return none("no data directory: " .. tostring(data_why)) end
   local locks = data .. "/agent"
