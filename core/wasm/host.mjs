@@ -22,6 +22,8 @@ const KIND = {device: 2, dir: 3, file: 4, stream: 6, link: 7};
 const LINKS_MOST = 40;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
 const POLL_IN = 1, POLL_OUT = 2;
+// What WASI calls O_NONBLOCK; and the bit of a mode that says a named pipe (core/wasm/compat.h).
+const NONBLOCK = 4, PIPE = 0o10000;
 const UNREAD_MOST = 64 << 20, UNSENT_MOST = 1 << 20, PIPE_MOST = 1 << 16;
 const encoder = new TextEncoder(), decoder = new TextDecoder(), strict = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 
@@ -1145,13 +1147,14 @@ export class Host {
   }
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
    *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
-   *  handler is 0, of which the page tells by `shared.changed()`. */
-  offer(path, url) {
+   *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told
+   *  to be a named pipe: who opens it with O_NONBLOCK, as the shell does with those, waits in `Poll` while its tasks go on. */
+  offer(path, url, lingers = false) {
     this.parents(path);
-    this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666), {url}));
+    this.nodes.set(path, Object.assign(this.node('device', null, memoryFiles, 0o666 | (lingers ? PIPE : 0)), {url}));
   }
-  async answered(path, url, at) {
-    const stream = Object.assign(this.openUrl(url), {url: path, offered: true});
+  async answered(path, url, flags, at) {
+    const stream = Object.assign(this.openUrl(url), {url: path, offered: true, flags});
     try {
       await this.paused(() => stream.open || stream.ended);
       if (stream.failed) refuse(E.ACCES);
@@ -1341,7 +1344,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         this.bytes(at, 24).fill(0);
         this.view.setUint8(at, KIND[open.kind]);
-        this.view.setUint16(at + 2, open.kind === 'stream' ? 4 : open.flags ?? 0, true);
+        this.view.setUint16(at + 2, open.kind === 'stream' && !open.offered ? NONBLOCK : open.flags ?? 0, true);
         // No seek or tell of a device, which is how wasi-libc knows a terminal.
         u64(at + 8, open.kind === 'device' && open.number ? 0x1fffffdb : 0x1fffffff);
         u64(at + 16, 0x1fffffff);
@@ -1371,7 +1374,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, open.node?.name === 'zero' ? this.parts(list, count, part => part.fill(0).length) : 0);
         const read = () => u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
-        if (open.offered && !open.readable()) return this.paused(() => open.readable()).then(read);
+        if (open.offered && !(open.flags & NONBLOCK) && !open.readable()) return this.paused(() => open.readable()).then(read);
         if (open.kind === 'stream') return read();
         const {node} = this.file(fd, READS), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
         open.at += total;
@@ -1441,7 +1444,7 @@ export class Host {
         node ??= this.make(path, 'file');
         this.making = undefined;
         if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, by: this, flags}));
-        if (node.url) return this.answered(path, `${node.url}?${rights & READS ? 'r' : ''}${rights & WRITES ? 'w' : ''}`, at);
+        if (node.url) return this.answered(path, `${node.url}?${rights & READS ? 'r' : ''}${rights & WRITES ? 'w' : ''}`, flags, at);
         if (node.kind === 'device') return u32(at, this.descriptor({kind: 'device', node, flags}));
         if (how & 8) node.bytes.resize(0);
         u32(at, this.descriptor({kind: 'file', node, path, by: this, at: 0, flags, rights}));

@@ -1,5 +1,6 @@
 // The page's part of a program's system calls: it starts programs, joins their streams to the tailnet, to the browser's
 // own fetch or to one another, and keeps their files.
+import {quoted} from './agent.js';
 import {Runs} from './runs.js';
 import {windowed} from './windows.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -195,8 +196,8 @@ export class Kernel {
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if ((kind === 'window' || (kind === 'unix' && rest === DESKTOP)) && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
-        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; program.done.then(() => hand.end()); }
-        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say); else this.desktop(agent ?? program.hand, to, on);
+        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, ${quoted(`cosmic ${words.join(' ')}`, 100)}`; program.done.then(() => hand.end()); }
+        if (kind === 'window') windowed(rest, agent ?? program.hand, this.cosmic, to, on, say, agent?.seen); else this.desktop(agent ?? program.hand, to, on);
       }
       else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
       else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
@@ -262,7 +263,7 @@ export class Kernel {
     // Asked before the name is looked up, which may tell the name to others.
     if (program.guarded && !(kind === 'tls' && !inside && port === 443 && models(host))) {
       if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
-      await agent.reach(host, port, tls, gone.signal);
+      await agent.reach(host, port, tls, {signal: gone.signal});
     }
     const way = await this.route(host, program.guarded, program.git);
     if (close === null) return;

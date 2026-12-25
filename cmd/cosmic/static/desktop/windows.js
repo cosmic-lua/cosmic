@@ -5,7 +5,10 @@
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
 //
+// and /dev/events has a line of JSON for each thing that happens (events.js), as it comes. It has no end, so it is not among them.
+//
 // They have no more rights than the calls of the same names, which do the work.
+import {KINDS} from './events.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder(), LOADS_MOST_MS = 3000;
 const whole = word => { if (!/^-?\d+$/.test(word)) throw new Error('want place X Y WIDTH HEIGHT, in whole pixels'); return Number(word); };
 
@@ -50,9 +53,19 @@ function takes(hand, window, kind) {
   };
 }
 
+/** Tells what happens until the file is closed: an agent, of all since it last asked, and a program of the person's, from now on. */
+async function tells(events, seen = new Map(KINDS.map(kind => [kind, events.count])), to, on) {
+  const over = new AbortController();
+  on(() => {}, () => over.abort());
+  to({opened: true});
+  while (!over.signal.aborted) for (const {n, ...one} of await events.next(KINDS, seen, 3_600_000, over.signal)) to({bytes: encoder.encode(JSON.stringify(one) + '\n')});
+}
+
 /** Answers one opening of the file `rest`, as `3/ctl?r`, by `hand`. `cosmic` asks the tab's own program, and `say` prints what
- *  failed once the file is closed. */
-export function windowed(rest, hand, cosmic, to, on, say) {
+ *  failed once the file is closed. `seen`: what an agent has heard of already (Events.next). */
+export function windowed(rest, hand, cosmic, to, on, say, seen) {
+  if (rest === 'events?r') return tells(hand.desk.events, seen, to, on);
+  if (rest.startsWith('events')) return to({why: 'events are only read'});
   const [, id, name, how] = /^(\d+)\/(ctl|body)\?(r?w?)$/.exec(rest), window = Number(id), fail = error => to({why: error.message});
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
   if (how === 'r') {

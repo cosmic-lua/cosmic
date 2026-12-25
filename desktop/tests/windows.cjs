@@ -40,8 +40,12 @@ await run(`echo '<h1>Orders</h1><p>17 are <b>open</b></p>' > page.html`);await r
 // A text of the person's that is not saved holds its window open.
 await p.locator('textarea[data-path="one.txt"]').fill('new words');assert.equal(await run(`cat /dev/windows/${one}/body`),'new words');assert.match(await run(`echo close > /dev/windows/${one}/ctl`),/not saved/);
 assert.equal(await run(`echo close > /dev/windows/${two}/ctl && echo closed`),'closed');assert.deepEqual(await ids(),[main,one]);assert.deepEqual(await lists(),[main,one]);
+// What happens comes as lines, while the shell goes on: the rest of a pipe works, and Ctrl-C ends it.
+await t.type(`cat /dev/events | grep opened | tr a-z A-Z`);await p.waitForTimeout(300);await p.evaluate(()=>tab.edit('three.txt'));await p.waitForFunction(()=>/"WHAT":"OPENED".*THREE.TXT/.test(document.querySelector('.term').innerText));
+await p.locator('.live input').first().focus();await p.keyboard.press('Control+c');await t.idle(5000);assert.equal(await run('echo free'),'free');assert.match(await run('echo x > /dev/events || echo failed'),/failed$/);
 // An agent reads the person's terminal by it, with no key in what it reads.
 await run('echo sk-or-v1-0123456789abcdef0123456789abcdef');
 const said=await p.evaluate(async line=>{const agent=tab.kernel.hand();try{return await agent.act('shell',{line});}finally{agent.end();}},`cat /dev/windows/${main}/body`);
+const heard=await p.evaluate(async()=>{const agent=tab.kernel.hand();agent.typed=false;try{await tab.write('news.txt',new TextEncoder().encode('x'));return await agent.act('shell',{line:'grep -m1 news.txt /dev/events'});}finally{agent.end();}});assert.match(heard.output,/"what":"file","path":"news.txt"/);
 assert.equal(said.status,0);assert.match(said.output,/hello from one/);assert(!/0123456789abcdef/.test(said.output),said.output);
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});
