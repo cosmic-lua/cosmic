@@ -25,8 +25,10 @@ local Magicsock = require("cosmic.tailnet.magicsock")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
 local Store = require("cosmic.tailnet.store")
 local TailKey = require("cosmic.tailnet.key")
@@ -938,7 +940,7 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
         assert(wiki:up(WAIT))
         assert(alice:up(WAIT))
         Net.with_loopback(function(conn: Net.Conn)
-          Proxy.serve(conn, { dial = Proxy.tailnet(alice) })
+          NetProxy.serve(conn, { dial = Proxy.dial(alice) })
         end, function(port: integer)
           local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
           assert(conn:write("CONNECT wiki:80 HTTP/1.1\r\n\r\n"))
@@ -1749,9 +1751,7 @@ local function exit_node(world: World): Out
       end
     end,
   })
-  local function output(packet: string)
-    local _ = device:send(packet)
-  end
+  local output = NetstackFixture.whole(function(packet: string) local _ = device:send(packet) end)
   local made: Out = { device = device, near = assert(Netstack.new({ addresses = { "100.64.0.1", "fd7a:115c:a1e0::1" }, output = output })),
     far = assert(Netstack.new({ addresses = { PUBLIC }, output = output })), asked = {} }
   out = made

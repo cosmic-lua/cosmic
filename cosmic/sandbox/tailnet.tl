@@ -39,17 +39,8 @@ end
 --- literally, past every refusal the relay makes.
 local function tailnet_target(address: string, port: string): string?
   local bytes = Ip.address(address)
-  if bytes == nil then return nil end
-  if #bytes == 4 then
-    local a, b, c, d = bytes[1], bytes[2], bytes[3], bytes[4]
-    if a ~= 100 or b < 64 or b > 127 then return nil end
-    return table.concat({ tostring(a), tostring(b), tostring(c), tostring(d) }, ".") .. ":" .. port
-  end
-  local prefix <const>: {integer} = { 0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0 }
-  for i, byte in ipairs(prefix) do
-    if bytes[i] ~= byte then return nil end
-  end
-  return "[" .. Ip.ipv6_text(bytes) .. "]:" .. port
+  if bytes == nil or not Ip.tailscale(string.char(table.unpack(bytes))) then return nil end
+  return Ip.authority(Ip.text(bytes)) .. ":" .. port
 end
 
 --- Whether `peer` is one of the nodes `target` names.

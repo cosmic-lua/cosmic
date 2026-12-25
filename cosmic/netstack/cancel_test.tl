@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Poll = require("cosmic.poll")
 
 --- How many connections, datagrams or bytes are queued.
@@ -23,10 +24,14 @@ local function each(body: function(q: Queue))
   Poll.run(function()
     local stacks: mut {string: Netstack.Stack} = {}
     local a = assert(Netstack.new({
-      addresses = { "100.64.0.1" }, output = function(packet: string) stacks["b"]!:input(packet) end,
+      addresses = { "100.64.0.1" }, output = NetstackFixture.whole(function(packet: string)
+        stacks["b"]!:input(packet)
+      end),
     }))
     local b = assert(Netstack.new({
-      addresses = { "100.64.0.2" }, output = function(packet: string) a:input(packet) end,
+      addresses = { "100.64.0.2" }, output = NetstackFixture.whole(function(packet: string)
+        a:input(packet)
+      end),
     }))
     stacks["b"] = b
     local listener = assert(b:listen(80, { timeout_ns = Clock.seconds(5) }))
