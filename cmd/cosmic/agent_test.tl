@@ -549,6 +549,144 @@ local function test_key_keeps_a_key_and_says_which_are_set()
   assert(cli({ "key", "openai" }, {}, {}).code == Flags.UNDONE, "the input ended")
 end
 
+--- `model` lists the models there are a key for, and what it keeps answers fresh sessions alone.
+local function test_model_chooses_who_answers_fresh_sessions()
+  home = scratch()
+  assert(cli({ "model" }, {}, {}).code == Flags.UNDONE, "no key")
+  local r, a = cli({ "model" }, KEYED, {})
+  assert(r.code == 0 and r.out:find("* opus  claude-opus-5-6  anthropic\n  sonnet  ", 1, true) == 1, r.out .. r.err)
+  r, a = cli({ "ask", "x" }, KEYED, { text_reply("ok") })
+  assert(a.sent[1]!["model"] == "claude-opus-5-6")
+  r = cli({ "model", "haiku" }, KEYED, {})
+  assert(r.code == 0 and r.out:find("Fresh sessions ask claude-haiku-5-5", 1, true) == 1, r.out .. r.err)
+  assert(assert(Fs.read(home .. "/.config/cosmic/agent-model")) == "haiku\n")
+  r = cli({ "model", "--json" }, KEYED, {})
+  assert(r.out:find('{"fresh":true,"model":"claude-haiku-5-5","name":"haiku","provider":"anthropic"}', 1, true) ~= nil and
+      r.out:find('{"fresh":false,"model":"claude-opus-5-6"', 1, true) ~= nil, r.out)
+  -- A session goes on with its own model, and a fresh one asks the choice, but for what its line names.
+  r, a = cli({ "ask", "--continue", "x" }, KEYED, { text_reply("ok") })
+  assert(a.sent[1]!["model"] == "claude-opus-5-6", r.err)
+  r, a = cli({ "ask", "x" }, KEYED, { text_reply("ok") })
+  assert(a.sent[1]!["model"] == "claude-haiku-5-5", r.err)
+  r, a = cli({ "ask", "--model", "sonnet", "x" }, KEYED, { text_reply("ok") })
+  assert(a.sent[1]!["model"] == "claude-sonnet-5-6", r.err)
+  -- Its key is gone: that is said, and nobody else is asked. A provider that is named has its own.
+  r, a = cli({ "ask", "x" }, { OPENAI_API_KEY = "k" }, {})
+  assert(r.code == Flags.UNDONE and #a.sent == 0 and r.err:find("you chose haiku", 1, true) ~= nil, r.err)
+  local other = ""
+  answering = function(url: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+    other = url
+    return { status = 500, headers = {}, body = Stream.from_string("") }
+  end
+  r = cli({ "ask", "--provider", "openai", "x" }, { OPENAI_API_KEY = "k" }, {})
+  answering = nil
+  assert(other:find("api.openai.com", 1, true) ~= nil and r.err:find("gpt-6.2-sol answers", 1, true) ~= nil, r.err)
+  r = cli({ "model", "mythos" }, KEYED, {})
+  assert(r.code == Flags.REFUSED and assert(Fs.read(home .. "/.config/cosmic/agent-model")) == "haiku\n", r.err)
+  r = cli({ "model", "claude-haiku" }, KEYED, {})
+  assert(r.code == Flags.REFUSED and r.err:find("do you mean haiku?", 1, true) ~= nil, r.err)
+  r = cli({ "model", "gpt-9" }, KEYED, {})
+  assert(r.code == Flags.UNDONE and r.err:find("OPENAI_API_KEY", 1, true) ~= nil, r.err)
+  for _, bad in ipairs({ { "model", "a", "b" }, { "model", "--clear", "haiku" }, { "model", "--json", "haiku" } }) do
+    assert(cli(bad, KEYED, {}).code == Flags.REFUSED)
+  end
+  assert(cli({ "model", "--clear" }, KEYED, {}).code == 0)
+  assert(cli({ "model" }, KEYED, {}).out:find("* opus", 1, true) == 1)
+end
+
+--- A session that is started again, and one that changes its model, stay at the root of OpenAI's API that the line named.
+local function test_a_model_of_any_name_stays_at_its_root()
+  home = scratch()
+  local env: mut {string: string} = { OPENAI_API_KEY = "k", OPENROUTER_API_KEY = "k", OPENAI_BASE_URL = "https://proxy.test/v1" }
+  local asked: mut {string} = {}
+  answering = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+    local body = opts.body
+    if body is string then
+      local text = url .. " " .. tostring(assert(Json.decode_object(body))["model"])
+      asked[#asked + 1] = text
+    end
+    return { status = 500, headers = {}, body = Stream.from_string("") }
+  end
+  cli({ "chat", "--provider", "openai", "--model", "meta/llama" }, env, {}, { "one", "/model meta/other", "two" })
+  env["COSMIC_AGENT_HELD"], env["COSMIC_AGENT_GOES_ON"] = "1", "1 off"
+  cli({ "chat", "--provider", "openai", "--model", "meta/llama" }, env, {}, { "three" })
+  answering = nil
+  assert(#asked >= 3, table.concat(asked, "\n"))
+  for at, line in ipairs(asked) do
+    assert(line:find("^https://proxy.test/v1/") ~= nil and line:find(if at == 1 then "meta/llama" else "meta/other" end, 1, true) ~= nil,
+      table.concat(asked, "\n"))
+  end
+end
+
+--- A choice that only another root of OpenAI's API takes is named where it is refused, and one that COSMIC_AGENT_PROVIDER
+--- sets aside is said to be.
+local function test_a_choice_that_does_not_fit_is_said()
+  home = scratch()
+  local any = { OPENAI_API_KEY = "k", COSMIC_AGENT_PROVIDER = "openai" }
+  assert(cli({ "model", "llama3" }, any, {}).code == 0)
+  local r = cli({ "ask", "x" }, KEYED, {})
+  assert(r.code == Flags.REFUSED and r.err:find("you chose llama3", 1, true) ~= nil, r.err)
+  local a: Api
+  r, a = cli({ "ask", "--provider", "anthropic", "x" }, KEYED, { text_reply("ok") })
+  assert(r.code == 0 and a.sent[1]!["model"] == "claude-opus-5-6", r.err)
+  local both = { ANTHROPIC_API_KEY = "k", OPENAI_API_KEY = "k", COSMIC_AGENT_PROVIDER = "openai" }
+  assert(cli({ "model", "haiku" }, both, {}).out:find("COSMIC_AGENT_PROVIDER names another", 1, true) ~= nil)
+end
+
+--- A prompt over rpc has the model that it names answer from then on, and one whose model cannot be had goes to no other.
+local function test_a_prompt_over_rpc_names_its_model()
+  home = scratch()
+  local r, a = cli({ "rpc" }, KEYED, { text_reply("ok"), text_reply("ok") }, { '{"type":"prompt","text":"a","model":"mythos"}',
+    '{"type":"prompt","text":"b","model":"sol"}', '{"type":"steer","text":"c","model":"haiku"}', '{"type":"prompt","text":"d","model":1}',
+    '{"type":"prompt","text":"e","model":"haiku"}', '{"type":"prompt","text":"f"}' })
+  assert(#a.sent == 2 and a.sent[1]!["model"] == "claude-haiku-5-5" and a.sent[2]!["model"] == "claude-haiku-5-5", r.out)
+  for _, part in ipairs({ "--model takes opus", "no credential: set OPENAI_API_KEY", "no attachments and no model", "model is the name of a model",
+      '{"model":"claude-haiku-5-5","type":"model"}' }) do
+    assert(r.out:find(part, 1, true) ~= nil, part .. " is not in " .. r.out)
+  end
+  local _, ends = r.out:gsub('"ok":false', "")
+  assert(ends == 2, r.out)
+end
+
+--- OpenRouter's models are read from its list, with no key, and a name that is not there is refused.
+local function test_model_reads_the_list_of_openrouter()
+  home = scratch()
+  local env = { OPENROUTER_API_KEY = "k", OPENROUTER_BASE_URL = "https://router.test" }
+  local list = '{"data":[{"id":"moon/kimi-k3"},{"id":"moon/kimi-k3:batch"},{"id":"moon/free:free"},{"id":"a b/\\u001b[2J"}]}'
+  local status, asked = 200, ""
+  answering = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+    asked = url
+    assert(next(opts.headers or {}) == nil)
+    return { status = status, headers = {}, body = Stream.from_string(list) }
+  end
+  local r = cli({ "model" }, env, {})
+  assert(asked:find("https://router.test/models?", 1, true) == 1, asked)
+  assert(r.out == "* anthropic/claude-sonnet-5.6  openrouter\n  moon/kimi-k3  openrouter\n  moon/free:free  openrouter", r.out .. r.err)
+  r = cli({ "model", "kimi" }, env, {})
+  assert(r.code == Flags.REFUSED and r.err:find("do you mean moon/kimi-k3?", 1, true) ~= nil, r.err)
+  r = cli({ "model", "moon/kimi-k4" }, env, {})
+  assert(r.code == Flags.REFUSED and r.err:find("no model moon/kimi-k4", 1, true) ~= nil, r.err)
+  assert(cli({ "model", "moon/kimi-k3:nitro" }, env, {}).code == 0)
+  -- With no list, a name is taken as it is.
+  status = 500
+  r = cli({ "model", "moon/kimi-k4" }, env, {})
+  assert(r.code == 0 and r.err:find("HTTP 500", 1, true) ~= nil, r.err)
+  answering = nil
+end
+
+--- `/model` in a chat has another model answer from the next prompt on, which the session keeps.
+local function test_a_chat_changes_its_model()
+  home = scratch()
+  local r, a = cli({ "chat", "--model", "sonnet" }, KEYED, { text_reply("one"), text_reply("two") },
+    { "/model", "first", "/model haiku", "/model mythos", "second", "/exit" })
+  assert(r.code == 0 and #a.sent == 2, r.err)
+  assert(a.sent[1]!["model"] == "claude-sonnet-5-6" and a.sent[2]!["model"] == "claude-haiku-5-5", r.err)
+  assert(r.err:find("claude-sonnet-5-6 answers, by anthropic", 1, true) ~= nil and
+      r.err:find("goes on with claude-haiku-5-5", 1, true) ~= nil and r.err:find("/model: --model takes opus", 1, true) ~= nil, r.err)
+  r = cli({ "rpc", "--continue" }, KEYED, {})
+  assert(r.out:find('"model":"claude-haiku-5-5","type":"session"', 1, true) ~= nil, r.out)
+end
+
 --- What `key github` keeps is the token of a run whose environment names no credential of GitHub.
 local function test_a_kept_sign_in_to_github_is_a_runs_token()
   home = scratch()
@@ -603,7 +741,7 @@ local function test_the_model_or_the_keys_choose_the_provider()
   end
   local url, by, err = asked({ "ask", "x" }, { OPENAI_API_KEY = "o" })
   assert(url == "https://api.openai.com/v1/responses" and by == "Bearer o gpt-6.2-sol", url .. " " .. by .. err)
-  assert(err:find("gpt-6.2-sol answers, by openai (--model names another)", 1, true) ~= nil, err)
+  assert(err:find("gpt-6.2-sol answers, by openai (--model names another, and cosmic agent model chooses one)", 1, true) ~= nil, err)
   url, by, err = asked({ "ask", "x" }, both)
   assert(by == "k " .. Agent.MODELS.opus and err:find(Agent.MODELS.opus .. " answers, by anthropic", 1, true) ~= nil, by .. err)
   url, by = asked({ "ask", "x" }, { OPENROUTER_API_KEY = "r" })
