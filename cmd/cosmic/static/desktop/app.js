@@ -245,7 +245,7 @@ const events = new Events();
 events.heard = event => { for (const w of windows.values()) w.hears?.(event); };
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
-kernel.changed = (path, from) => { unkept_read(path); if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of windows.values()) w.follows?.(path, from); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { unkept_read(path); if (!path.startsWith('.')) { events.tell('file', {path}); for (const w of [...windows.values(), ...ahead.values()]) w.follows?.(path, from); if (own_name(path)) unready(); ready_soon(); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -357,9 +357,9 @@ async function change(work) {
   if (changing) throw new Error('another terminal changes the lock, or downloads');
   busy();
   let over; changing = new Promise(done => { over = done; });
-  const apps = [...windows.values()].filter(w => w.rest);
+  const apps = [...windows.values()].filter(w => w.rest); unready();
   // One whose window was closed may still write what it was to keep.
-  try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest && !one.shell).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); }
+  try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest && !one.shell).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); ready_soon(); }
 }
 /** Moves everything to a new store with another key, or with none, then erases the old one. */
 async function move(from_key, key, lock) {
@@ -431,7 +431,7 @@ async function desktop(key) {
   painted().catch(error => note(error.message));
   if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
-  addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
+  addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); else ready_soon(); });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
   if (carried() && (await tab.secret('carried')).value !== carried()) {
@@ -439,7 +439,7 @@ async function desktop(key) {
     await tab.secret('carried', carried()).catch(error => note(error.message));
   }
   // After the command line has loaded, so that nothing is loaded twice.
-  all.then(kept).catch(error => note(error.message));
+  all.then(() => { loaded = true; ready_soon(); return kept(); }).catch(error => note(error.message));
 }
 /** Whether a link's question waits for its answer, or for the tailnet. */
 let asking = false;
@@ -575,7 +575,7 @@ function anew(one) {
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
   if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
-  else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
+  else if (['machines', 'files', 'search', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
   return placedAs(windows.get(one.key), one);
 }
 /** Whether the tab is on no tailnet that a window of a site would wait for. */
@@ -766,6 +766,8 @@ const windows = new Map();
 /** The windows, the one on top first: of two at one height, the later one, as the browser draws it. */
 function stack() { return [...windows.values()].reverse().sort((a, b) => b.node.style.zIndex - a.node.style.zIndex); }
 let height = 1, placed = 0, window_count = 0;
+/** The windows that nobody has opened yet, whose programs run already, and how long after all of cosmic has loaded they start. */
+const ahead = new Map(), AHEAD_MS = 2000;
 function el(name, text, more = {}) { const node = document.createElement(name); if (text != null) node.textContent = text; return Object.assign(node, more); }
 function front(w) {
   w.node.style.zIndex = ++height;
@@ -779,13 +781,19 @@ function front(w) {
 const TERMINAL_LEAST = 540;
 /** The windows that are shown anew where they are, by their keys. */
 const still = new Set();
+/** The window `key`, which nobody sees yet. */
+function framed(key) {
+  const node = $('window').content.firstElementChild.cloneNode(true), head = node.firstElementChild;
+  const w = {key, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => head.firstElementChild.textContent,
+    says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { head.firstElementChild.textContent = text; }};
+  return w;
+}
 /** The window `key`, made where there is none, `right` at the right edge. */
 function show(key, title, wide, tall, right = false) {
   let w = windows.get(key);
   if (!w) {
-    const node = $('window').content.firstElementChild.cloneNode(true), head = node.firstElementChild;
-    w = {key, id: ++window_count, node, body: node.lastElementChild, kind: () => key.split(' ')[0].replace(/^edit$/, 'editor'), heading: () => head.firstElementChild.textContent,
-      says: async () => ({text: said(w.body)}), shut: () => head.lastElementChild.click(), title: text => { head.firstElementChild.textContent = text; }};
+    w = ahead.get(key) ?? framed(key); ahead.delete(key); w.id = ++window_count;
+    const {node} = w, head = node.firstElementChild;
     const desk = $('desk').getBoundingClientRect(), beside = windows.get('guide')?.node.offsetLeft ?? 0, step = placed++ % 7;
     // A new window leaves the guide to be read, where there is room beside it.
     const room = {width: beside > wide + 30 ? beside : desk.width, height: desk.height};
@@ -799,7 +807,7 @@ function show(key, title, wide, tall, right = false) {
       if (event.target.closest('button')) return;
       if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true}); else if (!node.classList.contains('front')) front(w);
     };
-    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
+    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } seeks.gone(w); w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); if (OWN[key]) ready_soon(300); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     node.querySelector('.seek').onclick = () => seeks.open(w);
     head.ondblclick = event => { if (!event.target.closest('button') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
@@ -814,7 +822,7 @@ function show(key, title, wide, tall, right = false) {
   w.title(title); if (!still.delete(key)) front(w);
   return w;
 }
-const seeks = finding(() => stack().find(w => w.node.classList.contains('front')));
+const seeks = finding(() => stack().find(w => w.node.classList.contains('front')), text => search(text));
 /** Marks `w` as opened by `agent`, where there is one. */
 function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('agents', !!agent); return w; }
 /** Marks `w` as `agent`'s, unless the person had it open. */
@@ -842,7 +850,7 @@ document.addEventListener('fullscreenchange', () => { if (document.fullscreenEle
 addEventListener('beforeunload', event => {
   if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines, files, log, guide, chat: () => chat(), agent: async () => { if (!talk()) return void chat(); const number = await unused_chat(); try { chat(number, undefined, talk()?.model); } finally { choosing.delete(number); } }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
+const apps = {machines, files, search: () => search(), log, guide, chat: () => chat(), agent: async () => { if (!talk()) return void chat(); const number = await unused_chat(); try { chat(number, undefined, talk()?.model); } finally { choosing.delete(number); } }, home: () => guide('Take it home'), terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { if (/^chat \d+$/.test(name)) return void chat(Math.max(1, Number(name.slice(5)))); apps[name]()?.catch?.(error => note(error.message)); }
 function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
 
@@ -872,14 +880,38 @@ function machines() {
 }
 /** The windows of the desktop's own that are apps (apps/ beside this file), each with its title and size. The person's file of the same name,
  *  apps/NAME.tl, takes its place. */
-const OWN = {files: ['Files', 420, 300]}, own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
+const OWN = {files: ['Files', 420, 300], search: ['Search', 480, 520]}, own_name = file => { const [, name] = /^apps\/(\w+)\.tl$/.exec(file) ?? []; return Object.hasOwn(OWN, name) ? name : null; };
 const own_text = file => fetch(new URL(file, import.meta.url)).then(got => { if (!got.ok) throw new Error(`${file} did not load: ${got.status}`); return got.text(); });
 function files() { return own('files'); }
+/** The search over all windows and files, for `text` where there is one: it is typed there. */
+async function search(text) {
+  const w = own('search');
+  // What is typed before it is there goes nowhere, and where the person went on, the keys stay.
+  document.activeElement?.blur();
+  await w.check();
+  const field = w.body.querySelector('.ui-field input');
+  if (text && field) { field.value = text; field.dispatchEvent(new Event('input')); }
+  if ((!PHONE.matches || !text) && w.node.classList.contains('front') && document.activeElement === document.body) field?.focus();
+}
 function own(name) {
   const there = windows.get(name), [title, wide, tall] = OWN[name];
   if (there) { front(there); return there; }
-  return teal(Object.assign(show(name, title, wide, tall), {file: `apps/${name}.tl`, name: title}));
+  const w = show(name, title, wide, tall);
+  if (w.rest) { if (w.problems.length) w.draws(); return w; }
+  return teal(Object.assign(w, {file: `apps/${name}.tl`, name: title}));
 }
+/** Runs the desktop's own apps before they are opened, once nothing else is to do, so that each shows at once. The person's file in the place of
+ *  one waits until they open it, as it may do anything. */
+async function readies() {
+  if (Object.keys(OWN).every(name => windows.has(name) || ahead.has(name))) return;
+  const there = await names();
+  if (!loaded || PHONE.matches || PLAIN || tries > 2 || changing || document.hidden) return;
+  for (const name of Object.keys(OWN)) if (!windows.has(name) && !ahead.has(name) && !there.has(`apps/${name}.tl`)) ahead.set(name, teal(Object.assign(framed(name), {file: `apps/${name}.tl`, name: OWN[name][0]})));
+}
+let readying, loaded = false;
+const ready_soon = (ms = AHEAD_MS) => { clearTimeout(readying); readying = setTimeout(() => readies().catch(error => note(error.message)), ms); };
+/** Ends those that nobody has opened. */
+const unready = () => { for (const w of ahead.values()) w.gone(); ahead.clear(); };
 /** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
  *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
 async function view(path, agent) {
@@ -1174,21 +1206,28 @@ async function opened(file) {
   if (file.endsWith('.tl')) return teal(as_app(Object.assign(show('app ' + file, name, 460, 520), {file, name})));
   return as_app(Object.assign(browse('', undefined, {title: /<title>([^<]{1,60})<\/title>/i.exec(html)?.[1].trim() || name, html}), {file, html}));
 }
+/** What an app may have looked for. */
+const FIND_MOST = 200;
 /** Has the window `w` be the app that is its file: see views.js. */
 function teal(w) {
   const {file} = w;
   runs_app(w, kernel, {note,
     text: async () => { await changing; await kernel.saving; const bytes = PLAIN && own_name(file) ? null : await kernel.bytes(file); return bytes ? {text: decoder.decode(bytes)} : own_name(file) ? {text: await own_text(file), own: true} : null; },
-    opens: (hand, {what, edit: typing}) => opens(hand, String(what), typing === true),
-    hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null})});
+    opens: async (hand, {what, edit: typing, window, find}) => {
+      const at = window === undefined ? await opens(hand, String(what), typing === true) : [...windows.values()].find(w => w.id === window);
+      if (!at && window !== undefined) throw new Error('that window is closed');
+      if (window !== undefined) front(at);
+      if (at && find !== undefined) seeks.open(at, [...String(find)].slice(0, FIND_MOST).join(''));
+    },
+    hand: own => Object.assign(tab.hand(), {page: w, own: own === true, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null})});
   return w;
 }
-/** Opens `what` for an app, as the person pressed something there: a file, a window, or a site, which `hand` asks for. */
+/** Opens `what` for an app, as the person pressed something there: a file, whose window this gives, a window, or a site, which `hand` asks for. */
 async function opens(hand, what, typing) {
   const path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
-  if (typing) return edit(path, undefined, true);
+  if (typing) { await edit(path, undefined, true); return windows.get('edit ' + path); }
   if (Object.hasOwn(apps, what)) return void open(what);
-  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path, 'html'), app_file(path, 'tl')].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return void await view(file); }
+  if (!/^https?:/.test(what)) { const there = await names(), file = [path, app_file(path, 'html'), app_file(path, 'tl')].find(one => there.has(one)); if (!file) throw new Error(`there is no file ${path}`); return view(file); }
   await hand.act('open', {what});
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */

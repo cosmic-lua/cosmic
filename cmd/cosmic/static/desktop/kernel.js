@@ -169,7 +169,7 @@ export class Kernel {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false;
     const missed = [], runs = new Map(), git = typed && !agent && !inside && words[0] === 'git';
-    const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
+    const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -247,7 +247,7 @@ export class Kernel {
       await this.command.start(worker, {args: ['cosmic', ...words], env, files, given, terminal, policies});
       if (over) return this.command.stop(worker);
       live = true;
-      if (missed.length) worker.postMessage({changes: missed});
+      for (const changes of missed) worker.postMessage({changes});
       for (const message of waiting) worker.postMessage(message);
     }).catch(error => { say(`cosmic did not start: ${error.message}\n`); program.kill(134); });
     return program;
