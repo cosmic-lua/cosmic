@@ -1,7 +1,5 @@
 --- The programs a shell starts. In a system's process they are its programs, found on `PATH`; `cosmic` is this program,
---- whatever `PATH` has. In a web page there are none but those the page runs, which it names in `COSMIC_SHELL_PAGE`.
----
---- The page starts them by [`Pages.run`]. What a program left of its input, where it ended by itself, the shell reads.
+--- whatever `PATH` has. A web page has some of its own, which it names in `COSMIC_SHELL_PAGE`.
 
 local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
@@ -10,7 +8,6 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
-local Json = require("cosmic.json")
 local Machine = require("internal.shell.machine")
 local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
@@ -59,17 +56,6 @@ local function pump(read: function(): (string | false) | (nil, Failure), output:
   end
 end
 
---- Copies what `open` holds to `write`, until its end or until the program takes no more.
-local function feed(open: Flow.Open?, write: function(string): (true) | (nil, Failure))
-  local input = if open ~= nil then open.input else nil end
-  while input ~= nil do
-    local text = input:read()
-    if text == false then return end
-    local ok = write(text)
-    if ok == nil then return end
-  end
-end
-
 --- Waits for `tasks`, or ends them and the command where it is stopped first.
 local function join(tasks: {Poll.Task})
   for _, one in ipairs(tasks) do
@@ -83,69 +69,9 @@ local function join(tasks: {Poll.Task})
   end
 end
 
-local function output_of(launch: Shells.Launch, fd: integer): Flow.Output?
-  local open = launch.streams[fd]
-  return if open ~= nil then open.output else nil end
-end
-
 --- Whether a page runs this shell, and has a program `name`.
 function Programs.served(name: string): boolean
   return in_page and String.contains(" " .. Machine.page_programs() .. " ", " " .. name .. " ")
-end
-
-local function start_in_page(launch: Shells.Launch): integer?
-  local name = launch.argv[1] or ""
-  if not Programs.served(name) then return nil end
-  local env: mut {string: Json.Value} = {}
-  for var, value in pairs(launch.env) do
-    env[var] = value
-  end
-  local ttys: mut {Json.Value} = {}
-  for fd = 0, 2 do
-    local open = launch.streams[fd]
-    ttys[#ttys + 1] = open ~= nil and open.fd == fd
-  end
-  local words = Json.encode({ argv = Json.array(launch.argv), cwd = launch.cwd, env = env, tty = Json.array(ttys) })!
-  local run <close> = Pages.run(words)!
-  local into, out, err = run.input, run.output, run.errors
-  -- What the program was given, of which it may read less.
-  local given: mut {string} = {}
-  local feeding = Flow.spawn(function()
-    feed(launch.streams[0], function(text: string): (true) | (nil, Failure)
-      given[#given + 1] = text
-      return Descriptor.write(into.fd, text)
-    end)
-    local _, _ = into:close()
-  end)
-  -- What is typed after a program is stopped is the shell's again.
-  local _ <close> = Defer.new(function() feeding:cancel() end)
-  join({
-    Flow.spawn(function()
-      pump(function(): (string | false) | (nil, Failure) return Descriptor.read(out.fd) end, output_of(launch, 1), function()
-        local _, _ = out:close()
-      end)
-    end),
-    Flow.spawn(function()
-      pump(function(): (string | false) | (nil, Failure) return Descriptor.read(err.fd) end, output_of(launch, 2), function()
-        local _, _ = err:close()
-      end)
-    end),
-  })
-  local status = ""
-  while true do
-    local text, why = Descriptor.read(run.status.fd)
-    if text == nil then Flow.give_up(why) end
-    if text == false then break end
-    status = status .. text
-  end
-  local code, read = status:match("^(%d+) ?(%d*)$")
-  local input = if launch.streams[0] ~= nil then launch.streams[0]!.input else nil end
-  if input ~= nil and read ~= nil and read ~= "" then
-    feeding:cancel()
-    local _, _ = feeding:join()
-    input:back(table.concat(given):sub(math.tointeger(tonumber(read))! + 1))
-  end
-  return math.tointeger(tonumber(code or "")) or 1
 end
 
 --- `path`, the value of `PATH`, with the directories that start from the shell's own told in full.
@@ -161,6 +87,7 @@ end
 local function found(name: string, launch: Shells.Launch): string?
   -- `cosmic` is this one, not another on the way.
   if name == "cosmic" then return nil end
+  if Programs.served(name) then return "/bin/" .. name end
   if name:find("/", 1, true) == nil then
     local at, _ = Proc.find(name, whole_path(launch.env["PATH"] or "", launch.cwd))
     return at
@@ -387,19 +314,12 @@ function Programs.launch(launch: Shells.Launch): integer?
     end
     asked = { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams, beside = launch.beside, limits = launch.limits }
   end
-  if in_page then return start_in_page(asked) end
-  if in_wasm then
-    Flow.quit(126, "a shell that a program started here starts no programs; type it at the prompt")
-  end
   return start(asked)
 end
 
 --- Where the program `name` is, or nil.
 function Programs.find(name: string, path: string, cwd: string): string?
-  if in_page then
-    if STANDS_IN[name] == true then return "cosmic " .. name end
-    return if Programs.served(name) then name else nil end
-  end
+  if Programs.served(name) then return name end
   if name == "cosmic" then
     local own, _ = Proc.executable()
     return own

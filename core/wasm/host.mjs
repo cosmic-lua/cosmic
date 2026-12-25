@@ -86,6 +86,8 @@ class Stream {
     this.handler.write(bytes);
     return bytes.length;
   }
+  /** Takes `bytes` back, which were read of it and not used. */
+  back(bytes) { this.chunks.unshift(bytes); this.unread += bytes.length; this.host.shared.changed(); }
   close() { this.ended = true; this.chunks = []; this.unread = 0; this.handler?.close(); }
 }
 
@@ -158,6 +160,7 @@ class PipeEnd {
     this.shared.changed();
     return bytes.length;
   }
+  back(bytes) { this.pipe.chunks.unshift(bytes); this.pipe.unread += bytes.length; this.shared.changed(); }
   close() { this.pipe.closed[this.side] = true; this.shared.changed(); }
 }
 
@@ -186,6 +189,7 @@ function reached(scheme, url) {
  *  was, and it may learn that a file is there, how long it is and where a link leads. */
 export class Policy {
   constructor(text) {
+    this.text = text;
     const {paths = [], caps = [], calls = [], connect = [], ...rest} = JSON.parse(text);
     const plain = ({path, letters}, of) => typeof path === 'string' && /^\/$|^(\/(?!\.\.?(\/|$))[^\/]+)+$/.test(path) && new RegExp(`^[${of}]*$`).test(letters);
     if (Object.keys(rest).length > 0 || !paths.every(one => plain(one, 'rwxc')) || !caps.every(one => plain(one, 'rx'))
@@ -780,9 +784,10 @@ export class Host {
    *  program prints, `schemes` (name to `(url, stream, held, named) => handler`) and the [`Policy`] that holds the program, if
    *  one does. A program that is held reaches a host only by a scheme whose function has `direct` set: it leads to the host and port
    *  that `url` names and, with `held` true, to no other, as by a redirect. Where `named` is false then, only a `*` grants the host, which gives no machine
-   *  of a private network: a function that reaches one refuses it. */
-  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policy = null} = {}) {
-    Object.assign(this, {args, env, out, policies: policy ? [policy] : [], schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
+   *  of a private network: a function that reaches one refuses it. `policies` are those of one that holds it. `away` may have the page run
+   *  what this program starts somewhere else, such as in a worker of its own ([`Host.leave`]). */
+  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], away = null} = {}) {
+    Object.assign(this, {args, env, out, away, policies, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
     this.shared.table.set(1, {pid: 1, group: 1, parent: 0, bound: false, host: this, status: null});
     for (const path of ['/', '/dev', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
     for (const name of ['null', 'zero']) this.nodes.set('/dev/' + name, Object.assign(this.node('device', null, memoryFiles, 0o666), {name}));
@@ -902,6 +907,42 @@ export class Host {
     this.over(end);
     return end;
   }
+  /** Has the page run this program by `far({said, over})`, which gives `{input, end, kill}`: `said(fd, bytes)` is what the program prints, and
+   *  `over(code, read)` its end, with how much it read. This feeds it what stands behind its descriptor 0, and gives back what it did not read. */
+  async leave(far) {
+    const {descriptors} = this, input = descriptors.get(0), fed = [], said = [], into = new Uint8Array(65536);
+    let end = null, whole = false;
+    const wake = () => this.changed();
+    const program = far({said: (fd, bytes) => { said.push([fd, bytes]); wake(); }, over: (code, read) => { end = {code, read}; wake(); }});
+    const feed = () => {
+      while (!whole && (input.kind !== 'stream' || input.readable())) {
+        const got = input.kind === 'stream' ? input.read(into) : input.node?.bytes ? input.node.bytes.read(into, input.at) : 0;
+        if (input.node?.bytes) input.at += got;
+        if (got > 0) { fed.push(into.slice(0, got)); program.input(fed.at(-1)); } else { whole = true; program.end(); }
+      }
+    };
+    /** Whether what the program printed was taken. What nobody reads any more goes nowhere. */
+    const print = ([fd, bytes]) => {
+      const open = descriptors.get(fd);
+      if (open.kind === 'device') { if (open.number) this.out(open.number, bytes); return true; }
+      if (open.kind === 'stream') { try { open.write(bytes); } catch (error) { if (error.errno === E.AGAIN) return false; } return true; }
+      if (open.flags & 1) open.at = open.node.bytes.size;
+      open.at += open.node.bytes.write(bytes, open.at); open.node.time = Date.now();
+      return true;
+    };
+    while (!this.stopped) {
+      while (said.length && print(said[0])) said.shift();
+      if (end && !said.length) break;
+      if (!end) feed();
+      await new Promise(done => { this.wake = done; });
+    }
+    if (this.stopped) program.kill();
+    else if (end.read !== undefined) {
+      const left = joined(fed).subarray(end.read);
+      if (input.node?.bytes) input.at -= left.length; else if (input.kind === 'stream' && left.length) input.back(left);
+    }
+    this.over(this.stopped ? {code: -1, signal: this.stopped.signal} : {code: end.code, signal: -1});
+  }
   over({code, signal}) {
     let first;
     for (const fd of [...this.descriptors.keys()]) {
@@ -943,6 +984,8 @@ export class Host {
     env.PWD = at;
     const made = {env, program, fds: fds.split(',').filter(Boolean).map(pair => pair.split('=').map(Number))};
     if (decoder.decode(head) === 'SQLite format 3\0' && this.program) return {...made, args: [words[0], '--database', program, ...words.slice(1)], module: this.shared.module};
+    // One that the page alone can run, elsewhere.
+    if (this.away) return {...made, args: words, module: null};
     refuse(E.NOEXEC);
   }
   /** The path that `path`, from the directory `from`, names once the links on the way are followed; one at its end is
@@ -969,6 +1012,7 @@ export class Host {
     return decoder.decode(bytes);
   }
   become({module, program, args, env}) {
+    if (!module) refuse(E.NOEXEC);
     Object.assign(this, {program, args, env});
     // As every descriptor of cosmic's is closed on exec: the standard streams stay.
     for (const fd of [...this.descriptors.keys()]) if (fd > 2) this.release(fd);
@@ -985,11 +1029,13 @@ export class Host {
       policies: policy ? [...this.policies, policy] : this.policies});
     const given = new Map([[0, 0], [1, 1], [2, 2], ...fds]);
     for (const [fd, ours] of given) if (!this.descriptors.has(ours)) refuse(E.BADF);
+    const far = this.away?.({program, args: module ? [args[0], ...args.slice(3)] : args, env, policies: host.policies.map(one => one.text), terminal: [0, 1, 2].map(fd => { const open = this.descriptors.get(given.get(fd)); return open === this.stdin || !!open.number; })});
+    if (!far && !module) refuse(E.NOEXEC);
     for (const [fd, ours] of given) host.hold(fd, this.descriptors.get(ours));
     host.root = Math.max(2, ...given.keys()) + 1;
     host.hold(host.root, {kind: 'dir', path: '/'});
     this.shared.table.set(pid, {pid, group, parent: this.pid, bound, host, status: null});
-    const life = host.live().catch(error => this.out(2, encoder.encode(`${args[0]}: ${error.stack ?? error}\n`)))
+    const life = (far ? host.leave(far) : host.live()).catch(error => this.out(2, encoder.encode(`${args[0]}: ${error.stack ?? error}\n`)))
       .finally(() => this.shared.lives.delete(life));
     this.shared.lives.add(life);
     return pid;

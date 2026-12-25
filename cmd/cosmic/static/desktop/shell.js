@@ -1,6 +1,6 @@
 // The page's side of a terminal's shell. The shell is `cosmic sh`, a program as any other: this starts it, tells it of
-// Ctrl-C, and runs the programs it asks for (`exec:`), some of which are windows of this page.
-import {Runs} from './runs.js';
+// Ctrl-C, and runs the programs it starts, some of which are windows of this page.
+import {COSMIC} from './kernel.js';
 import {Verbs} from './verbs.js';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -17,7 +17,7 @@ const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', '
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), runs: new Runs((asked, run) => this.exec(asked, run)), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
@@ -26,7 +26,7 @@ export class Shell {
       this.opened = new Set();
       this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
-        out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), agent: this.agent, inside: !!this.agent,
+        out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), exec: (asked, run) => this.exec(asked, run), agent: this.agent, inside: !!this.agent,
         env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(hint|install|mesg)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^hint.*\n/, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE},
       });
       terminal.attach(program);
@@ -34,7 +34,6 @@ export class Shell {
       let waits;
       Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => { clearTimeout(late); waits?.remove(); });
       const status = await program.done;
-      this.runs.stop();
       for (const answer of this.answers.values()) answer(null);
       this.answers.clear(); terminal.idle = false; terminal.attach(null);
       if (this.over) return;
@@ -94,15 +93,16 @@ export class Shell {
       }, () => {});
       return true;
     }
-    return this.runs.serve(kind, rest, to, on);
+    return false;
   }
 
   /** Runs what the shell asks for: its status. */
-  async exec({argv: [name, ...words], cwd, env, tty}, run) {
+  async exec({program, args: [, ...words], env, terminal: tty, policies}, run) {
+    const name = program === COSMIC ? 'cosmic' : program.replace(/^\/bin\//, ''), cwd = env.PWD;
     delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
-    const say = name => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) run.said(name, {bytes}); };
+    const say = fd => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) run.said(fd, bytes); };
     run.stop = () => this.verbs.stop?.();
-    const io = {out: say('out'), err: say(tty[1] && tty[2] ? 'out' : 'err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, asks: () => { run.asked = true; }, begun: program => run.begun(program)};
+    const io = {out: say(1), err: say(tty[1] && tty[2] ? 1 : 2), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, asks: () => { run.asked = true; }, begun: program => run.begun(program)};
     try { return await this.command(name, words, io, cwd) ?? 0; } catch (error) { io.err(`${name}: ${error.message}\n`); return 1; }
   }
   /** The name in this tab of the file `name`, as the shell in `cwd` sees it. */
