@@ -2,7 +2,7 @@
 --- are ready, several at once, on one tested commit.
 ---
 --- One is ready when it is no draft, its branch is in this repository and
---- its checks passed, and who opened it may push here: to mark it ready is
+--- its checks passed (macos.yml's too, where it has one), and who opened it may push here: to mark it ready is
 --- to ask for it to land. A fork's never boards. Anyone may open one of a
 --- branch that is here already, so one that an App or a stranger opened
 --- waits for an approval of its very head by someone who may push. The trains'
@@ -17,7 +17,7 @@
 --- the checked suites. Its push runs ci.yml, and main
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
---- train.yml starts it again when any run of ci or find.yml ends, and on a
+--- train.yml starts it again when any run of ci, macos.yml or find.yml ends, and on a
 --- schedule. Nothing is kept between runs but the branches, those comments (no
 --- commit status: a job that may set one could report the `ci` that main
 --- requires) and main's own commits, so a run that stops anywhere is taken up by the next:
@@ -479,12 +479,14 @@ end
 --- Whether the newest check named `name` from GitHub Actions on `sha`
 --- passed; nil where there is none. A closed and reopened pull request
 --- leaves a cancelled or skipped one of its earlier run, which says nothing.
-local function verdict(c: Train.Context, sha: string, name: string): boolean?
+--- With `cancelled`, a cancelled one counts, and did not pass.
+local function verdict(c: Train.Context, sha: string, name: string, cancelled?: boolean): boolean?
   local text = assert(GithubApi.get(c.client, path_of(c, "commits/" .. sha .. "/check-runs?check_name=" .. name ..
       "&filter=latest&per_page=100")))
   local newest: CheckItem? = nil
   for _, check in ipairs((assert(CHECKS:decode_into(text))).check_runs) do
-    if check.app.slug == "github-actions" and check.conclusion ~= "cancelled" and check.conclusion ~= "skipped" then
+    if check.app.slug == "github-actions" and check.conclusion ~= "skipped" and
+        (cancelled == true or check.conclusion ~= "cancelled") then
       if newest == nil or (check.started_at or "") > (newest.started_at or "") then
         newest = check
       end
@@ -927,6 +929,11 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   if stands.state == "off" and c.push_token ~= "" then return "its head was put off", stands end
   if stands.state == "held" and c.broken[stands.more] == true and c.push_token ~= "" then
     return "main fails the same tests", stands
+  end
+  -- macos.yml runs for the paths it lists alone, so most heads have no such check. GitHub calls a run past its time
+  -- cancelled.
+  if verdict(c, pull.head.sha, "macos", true) == false then
+    return "its macOS check has not passed", stands
   end
   return nil, stands
 end

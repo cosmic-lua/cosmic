@@ -1,7 +1,7 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
 # JSON5 read alike; a longer script lives under .github/scripts/.
 #
-# What each of ci.yml's leg jobs does after its suites, before its
+# What each of ci.yml's leg jobs, and macos.yml's, does after its suites, before its
 # saves: keep a failed run's diagnostics, remove a Linux leg's container, say again what
 # failed and move the tree back. A job uses it as one step with
 # `if: always()`, passing `job.status` as `status` and
