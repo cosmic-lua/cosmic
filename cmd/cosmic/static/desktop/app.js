@@ -206,7 +206,7 @@ const tab = {
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
   /** What acts at the desktop for a program or a page of the person's, as an agent may: whoever takes it ends it. */
   hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
-  install: () => install(), edit: path => edit(path), window: name => open(name),
+  install: () => install(), edit: path => edit(path, undefined, true), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
 };
 /** What the shell of `agent`'s terminal may ask of the tab: no more than the agent itself. */
@@ -404,8 +404,9 @@ async function desktop(key) {
   // What a fresh start left goes, where none is open now.
   if (!FRESH) navigator.locks.request('tab-fresh', {ifAvailable: true}, lock => lock && clear(null, /^tab-fresh(-\d+)?$/)).catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  await lingered; await back(); heaven.open(hurry);
+  await lingered; await back(); heaven.open(hurry); SEEN['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
+  if (scene.back) [...windows.values()].find(w => w.main)?.terminal.say(scene.back, 'hint');
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
@@ -540,7 +541,7 @@ function again(one) {
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
   if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].filter(other => other !== w).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
-  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
+  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft, false, true).catch(error => note(error.message)); }
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
   return placedAs(windows.get(one.key), one);
 }
@@ -726,6 +727,8 @@ function front(w) {
   if (w.terminal) { w.terminal.down(); if (document.body.classList.contains('typing')) return w.terminal.input.focus(); }
   if (document.activeElement?.closest('.window')) document.activeElement.blur();
 }
+/** A terminal that makes room is no narrower than this, in pixels: about 60 letters. */
+const TERMINAL_LEAST = 540;
 /** The windows that are shown anew where they are, by their keys. */
 const still = new Set();
 /** The window `key`, made where there is none, `right` at the right edge. */
@@ -817,7 +820,7 @@ function files() {
   w.draw = async () => {
     const files = await tab.files();
     table(w.body, files.map(f => [f.path, `${f.size.toLocaleString()} bytes`, false,
-      ...(/^text|json|javascript/.test(f.type) ? [['Edit', () => edit(f.path)]] : []),
+      ...(/^text|json|javascript/.test(f.type) ? [['Edit', () => edit(f.path, undefined, true)]] : []),
       ['View', () => view(f.path)]]), 'No files yet. The Guide has programs that make some, or type: echo Hello > hello.txt');
   };
   w.draw();
@@ -853,25 +856,33 @@ async function view(path, agent) {
 }
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'null'); else open_out(to); }
-async function edit(path, draft) {
-  // The first stands beside the terminal, so that both are seen.
-  const alone = PHONE.matches || ![...windows.keys()].some(key => key === 'guide' || key.startsWith('edit '));
-  const w = show('edit ' + path, path, 480, alone ? 560 : 340, alone); if (alone) aside(w);
+/** Opens `path` in an editor. `typing`: the person asked for it, and types in it next. `placed`: it goes where it was. */
+async function edit(path, draft, typing = false, placed = false) {
+  // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
+  const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
+  if (is_new && !placed && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
   if (w.unsaved) return;
   const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array();
-  const {node, text, draw} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
-  text.dataset.path = path;
+  const {node, text, draw, reveal} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
+  text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
-  const saved = save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } return true; } catch (error) { w.title(error.message); return false; } };
+  const saved = save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } told(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
   run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
-  text.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); saved(); } });
+  text.addEventListener('keydown', event => {
+    if (!event.metaKey && !event.ctrlKey) return;
+    if (event.key === 's') { event.preventDefault(); saved(); } else if (event.key === 'Enter' && run.isConnected) { event.preventDefault(); run.click(); }
+  });
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; w.sure = false; };
   if (draft !== undefined) w.unsaved = true;
   // What another window or a program writes shows here, unless it would drop a change.
   w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
   w.says = async () => ({text: text.value});
   tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
+  // The caret waits where a line of a table lacks its first word, or at the start.
+  const lacks = /\.csv$/.test(path) ? text.value.indexOf('\n,') + 1 : 0;
+  text.setSelectionRange(lacks, lacks);
+  if (typing && !PHONE.matches) text.focus();
 }
 let terminals = 0;
 /** The person's terminal in front, or a new one where there is none, or where `another` is asked for: `agent`'s own, with one. */
@@ -905,10 +916,31 @@ let scene, open_said = false;
 async function story(about, more) {
   const {models} = await cosmic('hello'), got = await cosmic('story', {about, model: models.length > 0, up, locked: !!keep.lock || !self.PublicKeyCredential, offered: !!offer || (IOS && !alone()), fresh: FRESH, ...more});
   if (got.lit) heaven.light(got.lit, true);
+  // The shell has its files from the page.
+  for (const path of got.wrote ?? []) kernel.told(path, await kernel.bytes(path));
   return got;
 }
+/** Tells the story that the person saved `path`: their words go to the terminal. */
+async function told(path) {
+  const w = [...windows.values()].filter(w => w.terminal?.idle && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
+  if (path !== 'stars.csv' || !w) return;
+  const {say} = await story('saved'); if (say) w.terminal.say(say, 'hint');
+}
 const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;
-async function ran(line, status, terminal) { const {say} = await story('line', {line, status}); if (say) terminal.say(say, 'hint'); }
+/** Says what follows from a line that a terminal ran. Where that changed the sky, the windows go for a moment first. */
+async function ran(line, status, terminal) {
+  const {touched} = hands, {say, shows, star} = await story('line', {line, status});
+  if (shows) {
+    await painted().catch(() => {});
+    // Not from someone who goes on typing, or who is asked something.
+    if (hands.touched === touched && !terminal.input.value && !asker.waiting.length && !waiting) {
+      // The keyboard of a phone lies over half of the sky.
+      if (PHONE.matches) document.activeElement?.blur();
+      await heaven.gaze(star);
+    }
+  }
+  if (say) terminal.say(say, 'hint');
+}
 /** The hands: when they last did something, when a message last came, and how many did. */
 const hands = {touched: Date.now(), said: Date.now(), count: 0,
   /** Whether it is time for a message: they have rested for 20 s, the first comes after half a minute, and each waits longer than the last. */
@@ -955,10 +987,11 @@ function type(line, home = false) {
 }
 /** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
 const rendered = async text => (await cosmic('markdown', {text})).html;
-/** The terminal makes room for `w`, at the right edge, where there is some. */
+/** The terminal makes room for `w`, at the right edge, where there is some: it goes to the left, and is narrower where it must be. */
 function aside(w) {
-  const main = windows.get('terminal 1')?.node, left = w.node.offsetLeft - 16 - (main?.offsetWidth ?? 0);
-  if (main && !PHONE.matches && left >= 16 && main.offsetLeft > left) main.style.left = left + 'px';
+  const main = windows.get('terminal 1')?.node, edge = w.node.offsetLeft - 16;
+  if (!main || PHONE.matches || main.offsetLeft + main.offsetWidth <= edge || edge - 16 < TERMINAL_LEAST) return;
+  main.style.width = Math.min(main.offsetWidth, edge - 16) + 'px'; main.style.left = edge - main.offsetWidth + 'px';
 }
 /** The names of the person's files. */
 const names = async () => new Set((await tab.files()).map(file => file.path));
@@ -976,7 +1009,7 @@ async function guide(part) {
     const button = el('button', null, {onclick: async () => {
       try {
         if (!runs) { await navigator.clipboard.writeText(line); button.firstChild.textContent = here ? 'Copied. Paste it here, with your own words in it' : 'Copied. Paste it in a terminal of your computer'; setTimeout(() => { button.firstChild.textContent = says; }, 4000); return; }
-        await cosmic('story', {about: 'bring'}); type(line); button.classList.add('done');
+        await story('bring'); type(line); button.classList.add('done');
       } catch (error) { note(error.message); }
     }});
     button.append(el('span', says), el('code', line));
@@ -1332,13 +1365,15 @@ function browse(url, from, {agent, title, html} = {}) {
   return w;
 }
 
-/** How long the galaxy turns before the desktop is there, in milliseconds. */
-const LINGER = 6600;
-let hurry = false;
+/** How long the galaxy turns before the desktop is there, in milliseconds: on a first visit, and for whoever has seen it. */
+const LINGER = 6600, LINGER_AGAIN = 900;
+const SEEN = FRESH ? sessionStorage : localStorage, seen_before = SEEN['galaxy.seen'] === 'yes';
+let hurry = seen_before;
+if (!seen_before) $('loading').classList.add('first');
 /** Over once the galaxy has turned for a while, however fast the page loads: at once for whoever presses a key or taps, and where nothing moves. */
 const lingered = new Promise(done => {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) return done();
-  setTimeout(done, LINGER - performance.now());
+  setTimeout(done, (seen_before ? LINGER_AGAIN : LINGER) - performance.now());
   for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { if (!heaven.opened()) hurry = true; done(); }, {once: true, capture: true});
 });
 async function land() {

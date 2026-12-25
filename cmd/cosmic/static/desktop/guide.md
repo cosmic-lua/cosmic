@@ -1,3 +1,5 @@
+cosmic is one file: a typed language, its checker, a database, a web server, and tools around them. It runs on your computer, and here in your browser, where your files stay. This is a way through it. Each button below types its line in the terminal and runs it.
+
 ## 1. The sky is a file
 
 The picture behind these windows is `sky.svg`, and a program of 50 lines draws it: it reads a CSV file into a database, and writes a drawing. Nothing was installed: SQLite, SVG and the rest are part of cosmic.
@@ -22,7 +24,7 @@ rm sky.svg
 
 ## 2. Mistakes show before anything runs
 
-This program has two. It would print a line before it reaches them, and you will not see that line: cosmic checks the whole program first, and says how to mend it.
+This program has one. It would print a line before it reaches it, and you will not see that line: cosmic checks the whole program first, and says how to mend it.
 
 Run it, and read the answer:
 

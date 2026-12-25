@@ -13,13 +13,21 @@ const run=()=>t.p.getByRole('button',{name:'Run'}).dispatchEvent('click');
 await text.fill(was.replace('local STARS','lcal STARS'));await run();await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('The sky is as it was'));
 assert.equal(await t.p.locator('img.heaven').last().getAttribute('src'),before);
 await text.fill(was.replace('dodgerblue','orange'));await run();await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Nobody else has that sky'));
-await said('cosmic lost.tl','It never began');await said('cosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv','It has no name');
+await said('cosmic lost.tl','One word in it is wrong');await said('cosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv','It has no name');
 assert(/degrees\s+11\.9\s+-49\.5\s+sql: 1 row/.test(await t.text()),'what is printed keeps its order');
-await t.type('edit stars.csv');await t.p.locator('textarea').nth(1).waitFor();await said("sed -i 's/^,,/Ada,,/' stars.csv",'$');
-await t.p.waitForFunction(()=>[...document.querySelectorAll('textarea')].at(-1).value.includes('\nAda,,'),null,{timeout:4000});
-await said('cosmic sky.tl','There you are');
+// The caret waits where the name goes, and what is saved leads on.
+await t.type('edit stars.csv');const table=t.p.locator('textarea').nth(1);await table.waitFor();await t.p.waitForFunction(()=>document.activeElement===document.querySelectorAll('textarea')[1]);
+await t.p.keyboard.type('Ada');assert(/\nAda,,11.90/.test(await table.inputValue()));await t.p.keyboard.press('Control+s');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('It has a name now'));
+// The windows go, the star comes near and to the middle, and they come back, all before the words.
+await t.type('cosmic sky.tl');await t.p.waitForSelector('.gazing');await t.p.waitForTimeout(3300);
+const seen=await t.p.evaluate(()=>{const m=new DOMMatrix(getComputedStyle([...document.querySelectorAll('.heaven')].at(-1)).transform),i=[...document.querySelectorAll('.heaven')].at(-1),k=Math.max(i.clientWidth/960,i.clientHeight/520),at=m.transformPoint({x:i.clientWidth/2+(484-480)*k,y:i.clientHeight/2+(474.7-260)*k});return[at.x/innerWidth,at.y/innerHeight,getComputedStyle(document.querySelector('.window')).opacity,document.querySelector('.term').innerText.includes('There you are')]});
+assert(Math.abs(seen[0]-0.5)<0.03&&Math.abs(seen[1]-0.45)<0.03&&seen[2]==='0'&&seen[3]===false,seen.join(' '));
+await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('There you are, Ada.'),null,{timeout:9000});await t.p.waitForFunction(()=>getComputedStyle(document.querySelector('.window')).opacity==='1');
+await said('cosmic notes.tl','leave me a word');await said('cosmic notes.tl Its name is Ada','5. Its name is Ada');
+await t.type('cosmic repl');await t.p.waitForTimeout(700);await t.type('exit()');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Someone has answered you'));
+await said('cat reply.txt','Ada. That is a better name');
 await t.type('cosmic lock');await t.p.waitForTimeout(500);const live=await t.p.evaluate(()=>tab.front().idle);if(!live)await t.p.keyboard.press('Control+c');
-await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('It talks back'),null,{timeout:6000});
+await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Would Ada look good with a ring'),null,{timeout:6000});
 // It is there after a reload, and nothing is said again.
 await t.p.reload();await t.idle();await t.p.waitForSelector('img.heaven');assert.equal(await lit(),1);
 // Nothing in the file runs or is asked for, and one that is damaged changes nothing.

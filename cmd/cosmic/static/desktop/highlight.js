@@ -135,5 +135,10 @@ export function editor(value, read) {
   const node = el('div', 'editor'), back = el('div', 'colors'), text = Object.assign(el('textarea', ''), {value, spellcheck: false});
   node.append(back, text);
   const colors = new Colors(text, back, read);
-  return {node, text, draw: () => colors.draw()};
+  /** Shows the line that the caret is in, also where a keyboard has just taken half of the room. */
+  const reveal = () => {
+    const line = text.value.slice(0, text.selectionStart).split('\n').length - 1, at = colors.nodes[line]?.offsetTop ?? text.scrollHeight * line / text.value.split('\n').length;
+    if (at < text.scrollTop || at > text.scrollTop + text.clientHeight - 60) text.scrollTop = Math.max(0, at - text.clientHeight / 3);
+  };
+  return {node, text, reveal, draw: () => colors.draw()};
 }
