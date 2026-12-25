@@ -262,7 +262,43 @@ const echo = (_, stream) => {
   stream.opened();
   return {write: bytes => { setTimeout(() => stream.push(bytes), 5); }, close() {}};
 };
-const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`;
+// A server that hangs up on what is no request, and says what it was sent.
+const plain = (url, stream) => {
+  stream.opened();
+  return {write: bytes => {
+    const first = Buffer.from(bytes).toString().split('\r\n'), proxied = first.some(line => /^proxy-/i.test(line));
+    if (/^GET /.test(first[0])) stream.push(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Length: ${first[0].length}\r\n\r\n${first[0]}`));
+    else stream.fail(bytes[0] === 22 ? 'a TLS hello' : 'in the clear');
+    assert(!proxied, 'a proxy of the environment is told its password');
+  }, close() {}};
+};
+const ways = {'192.0.2.1:7': echo, '192.0.2.2:443': plain, 'far.example:443': plain, 'plain.example:80': plain, 'silent.example:7': () => ({write() {}, close() {}})};
+const tcp = (url, stream) => {
+  const way = ways[url.slice(4)];
+  if (!way) throw new Error('no way there');
+  return way(url, stream);
+};
+// The page's TLS: a request comes in the clear.
+const tls = (url, stream) => {
+  let asked = '';
+  stream.opened();
+  return {write: bytes => {
+    asked += Buffer.from(bytes);
+    if (asked.endsWith('\r\n\r\nsent')) stream.push(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Length: ${url.length}\r\n\r\n${url}`));
+  }, close() {}};
+};
+/** The host of cmd/page, given `more` options, with all that program asks for. */
+function hosted(said, {env, ...more}) {
+  const host = new Host({schemes: {echo, tcp, tls}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
+    out: (fd, bytes) => fd === 1 && said.push(bytes), ...more});
+  setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
+  return host;
+}
+const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped late\ntcp by address\nhttps tls:far.example:443\n` +
+  'refused Connection refused true\nsilent timeout\n' +
+  'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
+  'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
+  `proxy GET /x HTTP/1.1\nvisits ${visit}\n`;
 
 /** A program laid out in parts runs on the bare core, in the directory PWD names. */
 async function parts() {
@@ -274,7 +310,7 @@ async function parts() {
       const said = [], blobs = [];
       for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/${at}.wasm`));
       const bytes = new PartedBytes({...index, url: 'none'}, blobs, text => said.push(Buffer.from(text)));
-      const host = new Host({args: ['page', '--database', '/bin/page'], env, files: {'/bin/page': bytes}, schemes: {echo}, out: (_, part) => said.push(part)});
+      const host = hosted(said, {args: ['page', '--database', '/bin/page'], env, files: {'/bin/page': bytes}});
       host.parents('/data/');
       const status = await host.run(bare);
       return [status, Buffer.concat(said).toString()];
@@ -301,7 +337,7 @@ function hides() {
 async function programs() {
   const compiled = await WebAssembly.compile(readFileSync(program));
   for (const visit of [1, 2]) {
-    const said = [], host = new Host({args: ['page'], schemes: {echo}, out: (_, bytes) => said.push(bytes)});
+    const said = [], host = hosted(said, {args: ['page']});
     const files = await PrivateFiles.open('program', sealed);
     host.mount('/data', files);
     const status = await host.run(compiled);

@@ -1,0 +1,166 @@
+--- The network of a program in a web page. A page has no sockets: its host (core/wasm/host.mjs) opens a stream where the
+--- program opens `/dev/url/<url>`, and the page says what each URL leads to. [`cosmic.net`] and [`cosmic.http`] ask for these
+--- kinds, so a program that dials or fetches runs there as it is:
+---
+--- - `tcp:<host>:<port>`, a connection to a machine the page can reach;
+--- - `tls:<host>:<port>`, one whose TLS is the page's, for [`cosmic.http`] alone: it takes HTTP/1.1 requests in the clear and
+---   has the browser make them, so the browser's own checks of the certificate, its redirects and its rules for other
+---   origins hold;
+--- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere.
+---
+--- A host that is an IPv6 address is in brackets. The page makes a connection as it likes and may ask the person first, so it is
+--- the page that holds a host to an address, and no proxy of the environment is asked. A stream stays open until it is
+--- closed or the program ends.
+
+local Clock = require("cosmic.clock")
+local Connection = require("internal.cosmic.connection")
+local Defer = require("cosmic.defer")
+local Failure = require("cosmic.failure")
+local Poll = require("cosmic.poll")
+local type Stream = require("cosmic.stream")
+local raw_socket = require("internal.cosmic.socket")
+local sys = require("cosmic.sys")
+
+--- How often [`PageStream.wait_gone`] looks.
+local LOOK_NS <const> = Clock.ms(100)
+
+--- One stream of the page's, which [`Connection.over`] carries.
+local class PageStream is Connection.Carrier
+  fd: integer
+  --- What it leads to.
+  url: string
+  mut open: boolean
+  mut limit?: integer
+  skip?: function(PageStream, n: integer): (true) | (nil, Failure)
+
+  function set_timeout(self, timeout_ns: integer?)
+    self.limit = timeout_ns
+  end
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    while self.open do
+      local data, why, errno = sys.read(self.fd, max_bytes or 65536)
+      if data == "" then return false end
+      if data ~= nil then return data end
+      if errno ~= sys.EAGAIN then return nil, Failure.of_errno(errno, self.url .. ": " .. why) end
+      local ok, late = Poll.readable(self.fd, self.limit)
+      if ok == nil then return nil, late end
+    end
+    return nil, Failure.new("the connection is closed")
+  end
+
+  function write(self, data: string): (true) | (nil, Failure)
+    local at = 1
+    while self.open do
+      if at > #data then return true end
+      local sent, why, errno = sys.write(self.fd, data, at)
+      if sent ~= nil then
+        at = at + sent
+      elseif errno ~= sys.EAGAIN then
+        return nil, Failure.of_errno(errno, self.url .. ": " .. why)
+      else
+        local ok, late = Poll.writable(self.fd, self.limit)
+        if ok == nil then return nil, late end
+      end
+    end
+    return nil, Failure.new("the connection is closed")
+  end
+
+  function close(self): (true) | (nil, Failure)
+    if not self.open then return true end
+    self.open = false
+    Poll.closing(self.fd)
+    local ok, why = sys.close(self.fd)
+    if not ok then return nil, Failure.new(self.url .. ": " .. why) end
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self:close()
+  end
+
+  function shutdown(self, _: Stream.Shutdown): (true) | (nil, Failure)
+    return nil, Failure.of_errno(sys.ENOSYS, self.url .. ": a page closes both directions or neither")
+  end
+
+  function peer(self): (raw_socket.Address) | (nil, Failure)
+    return nil, Failure.new(self.url .. " has no address here")
+  end
+
+  function address(self): (raw_socket.Address) | (nil, Failure)
+    return nil, Failure.new(self.url .. " has no address here")
+  end
+
+  function peer_user(self): (integer) | (nil, Failure)
+    return nil, Failure.new(self.url .. " has no user here")
+  end
+
+  --- What poll(2) says happened to it.
+  function state(self): integer
+    if not self.open then return sys.POLLHUP end
+    local happened, _ = sys.poll({ self.fd }, { sys.POLLIN | sys.POLLOUT }, 0)
+    return if happened ~= nil then happened[1] or 0 else 0 end
+  end
+
+  function gone(self): boolean
+    return (self:state() & (sys.POLLHUP | sys.POLLERR)) ~= 0
+  end
+
+  function wait_gone(self, timeout_ns?: integer): (true) | (nil, Failure)
+    local ends = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+    -- What is there to read would end a wait for the end, so this looks now and then.
+    while not self:gone() do
+      local left = if ends ~= nil then ends - Clock.monotonic_ns() else LOOK_NS end
+      if left <= 0 then return nil, Failure.timeout(self.url) end
+      local ok, why = Clock.sleep(math.min(left, LOOK_NS))
+      if ok == nil then return nil, why end
+    end
+    return true
+  end
+end
+
+local record Pages
+  type PageStream = PageStream
+end
+
+local running, _ = sys.uname()
+local here = running ~= nil and running.sysname == "wasi"
+
+--- Whether this program runs in a page.
+function Pages.here(): boolean
+  return here
+end
+
+--- The stream `url` leads to, which the page may not have opened yet.
+function Pages.open(url: string): (PageStream) | (nil, Failure)
+  local fd, why, errno = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)
+  if fd == nil then return nil, Failure.of_errno(errno, url .. ": " .. why) end
+  return { fd = fd, url = url, open = true, limit = nil, skip = nil }
+end
+
+--- A connection by the stream of `url`, once the page has made it, which it is given `within_ns` for, nil for no limit.
+--- `timeout_ns` is the connection's own, of each wait after.
+function Pages.connect(url: string, within_ns?: integer, timeout_ns?: integer): (Connection.Conn) | (nil, Failure)
+  local stream, why = Pages.open(url)
+  if stream == nil then return nil, why end
+  local waiting = true
+  -- Also where the task is killed as it waits.
+  local _ <close> = Defer.new(function()
+    if waiting then local _, _ = stream:close() end
+  end)
+  local made, late = Poll.writable(stream.fd, within_ns)
+  -- One with something to read was made, and lost after.
+  if made ~= nil and (stream:state() & (sys.POLLERR | sys.POLLIN)) == sys.POLLERR then
+    -- A read says which.
+    local _, refused = stream:read(1)
+    made, late = nil, refused or Failure.new(url .. ": refused")
+  end
+  if made == nil then
+    local why_not = late!
+    return nil, if why_not.kind == "timeout" then Failure.timeout(url) else why_not end
+  end
+  waiting = false
+  return Connection.over(stream, nil, timeout_ns)
+end
+
+return Pages

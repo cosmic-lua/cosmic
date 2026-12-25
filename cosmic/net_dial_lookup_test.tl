@@ -7,6 +7,7 @@ local Dns = require("cosmic.dns")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
+local Stream = require("cosmic.stream")
 local Testing = require("cosmic.clock.testing")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -133,6 +134,8 @@ end
 
 --- A handshake dropped at the only address found is the dial's failure,
 --- whether the other family has no address or never answers.
+--- The hello is read first: a close with bytes unread is a reset, which
+--- the dial may meet in place of the end.
 local function test_a_handshake_dropped_with_no_address_left_is_the_failure()
   local time <close> = Testing.hold()
   for _, six in ipairs({ { after_ns = Clock.ms(200), rcode = 0 }, SILENT }) do
@@ -140,7 +143,12 @@ local function test_a_handshake_dropped_with_no_address_left_is_the_failure()
       local listener, port = live()
       local dropping = Poll.spawn(function()
         local conn = listener:accept()
-        if conn ~= nil then assert(conn:close()) end
+        if conn ~= nil then
+          -- One TLS record: its header says how long the rest is.
+          local header = assert(Stream.read_exact(conn, 5))
+          assert(Stream.read_exact(conn, (string.unpack(">I2", header, 4))))
+          assert(conn:close())
+        end
       end)
       local client = assert(Tls.client({ verify = false }))
       local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, tls = client, connect_ns = Clock.seconds(3),
