@@ -23,6 +23,8 @@ const D='local d = require("mcp.desktop")\n';
   ok('no question for a drawing',!await t.ask());
   ok('it does not cover the talk',await p.evaluate(()=>{const [a,b]=['.talk','.window iframe'].map(x=>document.querySelector(x).closest('.window').getBoundingClientRect());return b.right<=a.left||b.left>=a.right;}));
   ok('the window is named',(await all('.links button')).join()==='Clock'&&(await all('.did summary')).at(-1)==='Drew “Clock”',await talk());
+  play.title='Count  the\nopen orders';await say('titled','print("x")');await rest();play.title=null;
+  ok('a step has the title that the agent gave it',(await all('.did > summary')).at(-1)==='Count the open orders'&&await p.evaluate(()=>{const r=[...document.querySelectorAll('.did .run')].at(-1);return r.querySelector('summary').textContent==='Count the open orders'&&r.querySelectorAll('pre').length===2;}),await talk());
   ok('words of the model are no markup',!await p.locator('.talk .theirs b').count());
   const frame=()=>p.frames().find(f=>/frame\.html/.test(f.url())),shows=async()=>{for(const f of p.frames())try{const x=await f.evaluate(()=>document.querySelector('h1')?.textContent);if(x)return x;}catch{}};
   await p.evaluate(()=>tab.kernel.write('clock.html',new TextEncoder().encode('<h1>13:00</h1>')));await p.waitForTimeout(1200);

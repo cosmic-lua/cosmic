@@ -3,7 +3,7 @@
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6;
+const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80;
 
 /** The words of a message, as the model's API takes one. */
 const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
@@ -133,7 +133,7 @@ export class Chat {
   work() {
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], windows: new Set(), files: new Set(), ran: 0};
+    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -167,8 +167,8 @@ export class Chat {
     const {turn} = this;
     this.turn = null; this.page.working();
     if (!turn) return;
-    const {line, says, did, windows, files} = turn, ran = turn.ran;
-    if (!did.length && !ran) line.remove(); else says.textContent = did.length ? did.slice(-3).join(' · ') + (did.length > 3 ? ` · ${did.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
+    const {line, says, did, titles, windows, files} = turn, ran = turn.ran, told = did.length ? did : titles;
+    if (!did.length && !ran) line.remove(); else says.textContent = told.length ? told.slice(-3).join(' · ') + (told.length > 3 ? ` · ${told.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
     // What was done stands above what the agent says of it.
     const last = line.previousElementSibling;
     if (line.isConnected && last?.classList.contains('theirs')) last.before(line);
@@ -231,8 +231,11 @@ export class Chat {
       for (const {id, input} of blocks_of(content, 'tool_use')) {
         if (!turn || past) continue;
         const code = el('pre', '', typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2));
-        turn.line.append(code); turn.ran++; this.calls.set(id, code);
-        if (!turn.did.length) turn.says.textContent = 'Working…';
+        const title = typeof input?.title === 'string' ? input.title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MOST) : '';
+        // Each run stands under what the agent says it is for.
+        if (title) { const run = el('details', 'run'); run.append(el('summary', '', title), code); turn.line.append(run); turn.titles.push(title); } else turn.line.append(code);
+        turn.ran++; this.calls.set(id, code);
+        if (title || !turn.did.length) turn.says.textContent = title ? title + '…' : 'Working…';
       }
       return;
     }
