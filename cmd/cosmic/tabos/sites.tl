@@ -90,7 +90,8 @@ local function whole(ways: Tunnels.Ways, url: string): (Url.Parts, string) | (ni
   if parts.scheme == "https" and suffix ~= "" and parts.host:find("[.:]") == nil and ways:lookup(parts.host) ~= nil then
     local rest = url:match("^%w+://[^/?#]*(.*)$") or ""
     local port = if parts.port ~= nil and parts.port ~= 443 then ":" .. tostring(parts.port) else "" end
-    local user = if parts.userinfo ~= nil then parts.userinfo! .. "@" else "" end
+    local given = parts.userinfo
+    local user = if given ~= nil then given .. "@" else "" end
     local full = "https://" .. user .. parts.host:lower() .. "." .. suffix .. port .. rest
     local again, bad2 = Url.parse(full)
     if again == nil then return nil, bad2 end
