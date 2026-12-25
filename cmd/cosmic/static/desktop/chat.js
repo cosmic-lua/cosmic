@@ -11,7 +11,7 @@ const blocks_of = (content, type) => Array.isArray(content) ? content.filter(blo
 
 export class Chat {
   /** `page` is what the page does for it: `start(words, out)`, the agent and its program; `render(text)`, Markdown as nodes;
-   *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `elsewhere()`, whether the
+   *  `models()`; `key(name)`, which asks for one; `front(w)`; `title(text)`; `remember(id)`; `dozes`, `held()`, whether a line of its agent still runs; `elsewhere()`, whether the
    *  same session may run in a terminal. */
   constructor(body, page, id) {
     Object.assign(this, {page, id, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
@@ -37,12 +37,16 @@ export class Chat {
 
   /** Shows what was said, or asks for what is missing. */
   async open() {
+    if (this.closed) return;
     const mine = ++this.epoch;
     this.log.replaceChildren();
     const {length} = await this.page.models();
     if (mine !== this.epoch) return;
     if (!length) return this.keyless();
-    if (this.id !== 0) await this.started(true);
+    // A program in a terminal writes the session: it is shown once that ends.
+    this.later = this.page.elsewhere();
+    if (this.id !== 0 && !this.later) await this.started(true);
+    this.doze();
     if (mine === this.epoch && !this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
   }
   keyless() {
@@ -68,7 +72,7 @@ export class Chat {
     const {id} = this, of = decoder(), complaints = [], errors = decoder();
     let text = '', settle, there = false;
     const ready = new Promise(done => { settle = done; });
-    const {agent, program} = this.page.start(['--keep-warm', '0', ...(id ? ['--session', String(id)] : id === 0 ? [] : ['--continue'])], (bytes, fd) => {
+    const {agent, program} = this.page.start(['--keep-warm', '0', ...(id ? ['--session', String(id)] : id === 0 ? (this.model ? ['--model', this.model] : []) : ['--continue'])], (bytes, fd) => {
       if (this.program !== program) return;
       if (fd === 2) return void complaints.push(errors.decode(bytes, {stream: true}));
       text += of.decode(bytes, {stream: true});
@@ -100,22 +104,27 @@ export class Chat {
 
   /** Sends `text`, of the person's, or of a page they clicked in, which takes back no No. */
   async say(text, page = false) {
+    if (this.closed) throw new Error('that chat is closed');
     if (!text.trim() || this.stopped) return;
     if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
-    const mine = this.epoch;
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
+    // One that comes back with the page learns its session first.
+    await this.opening;
+    if (this.closed) throw new Error('that chat is closed');
+    const mine = this.epoch; clearTimeout(this.dozing);
     const {length} = await this.page.models();
-    if (mine !== this.epoch) return;
+    if (mine !== this.epoch) { if (!page) this.text.value ||= text; return; }
     if (!length) { this.text.value ||= text; return this.keyless(); }
+    if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page); }
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
     if (!steers) this.work();
     // The first ask may only have found that there is no session yet.
-    const there = await this.started() || (mine === this.epoch && await this.started());
+    const there = await (async () => await this.started() || (mine === this.epoch && await this.started()))().catch(error => { this.starting = null; this.note(error.message); return false; });
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
-    if (!page) this.agent.forgive();
+    if (!page) { this.agent.forgive(); this.page.by_person(); }
     this.give({type: steers && this.busy ? 'steer' : 'prompt', text});
   }
   /** The turn begins: its line says what goes on. */
@@ -151,7 +160,7 @@ export class Chat {
     return row;
   }
   rest(late = false) {
-    this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping);
+    this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping); this.agent?.rests(); this.doze();
     this.live?.remove(); this.live = null; this.calls.clear();
     const {turn} = this;
     this.turn = null; this.page.working();
@@ -180,15 +189,18 @@ export class Chat {
   }
   /** Lets go of the program, where no turn runs: another may take the session. */
   leave() { if (!this.busy) this.drop(); }
+  /** Lets its program go once nothing is said for a while, where `page.dozes` says how long: the next message starts it. */
+  doze() { clearTimeout(this.dozing); if (this.page.dozes) this.dozing = setTimeout(() => this.page.held() ? this.doze() : this.leave(), this.page.dozes); }
   /** Shows the session as a terminal left it: this one, or, where nothing was said here, the newest. */
   follow(same) {
     if (this.busy) return;
+    if (this.later && this.id) return void this.open();
     const empty = !this.log.querySelector('.mine, .theirs');
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
   fresh() { this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
-  shut() { this.drop(); this.busy = false; clearTimeout(this.stopping); }
+  shut() { this.closed = true; this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
     if (event.type === 'message') return this.message(event.message, event.past);
@@ -196,9 +208,10 @@ export class Chat {
       if (typeof event.text !== 'string') return;
       this.live ??= this.add(el('div', 'theirs live'), this.turn?.line ?? null);
       this.live.textContent += event.text; this.end_in_sight();
-    } else if (event.type === 'request') { if (event.request?.model) this.page.title(event.request.model); }
+    } else if (event.type === 'request') { if (event.request?.model) { const {model} = event.request; this.model = /^claude-(opus|sonnet|haiku)/.exec(model)?.[1] ?? model; this.page.title(model); } }
     else if (event.type === 'end') {
       const {stopped} = this, late = !stopped && this.sent.some(one => one.steers);
+      if (!event.ok && !stopped) this.said = `It failed: ${event.error ?? 'it did not work'}`;
       this.rest(late);
       // What came too late for this turn is the next.
       if (late) this.work();
@@ -211,6 +224,7 @@ export class Chat {
     const text = words_of(content), {turn} = this, at_end = past ? this.sent[0]?.node ?? null : null;
     if (role === 'assistant') {
       this.live?.remove(); this.live = null;
+      if (text.trim() && !past) this.said = text;
       if (text.trim()) this.theirs(text, past ? at_end : turn?.line ?? null);
       for (const {id, input} of blocks_of(content, 'tool_use')) {
         if (!turn || past) continue;

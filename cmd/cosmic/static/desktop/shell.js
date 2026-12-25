@@ -9,7 +9,7 @@ const help = (text, columns) => text.split('\n').every(line => line.length <= co
   : text.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
 const HERE = '/home/tab';
 /** The commands that the shell leaves to this page. */
-const PAGE = ['cosmic', 'edit', 'files', 'guide', 'hint', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
+const PAGE = ['cosmic', 'desk', 'edit', 'files', 'guide', 'hint', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
 
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
 const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'terminal']);
@@ -129,10 +129,28 @@ export class Shell {
       case 'repl': return this.verbs.run(['repl', ...words], io);
       case 'open': {
         if (!words[0]) throw new Error('open URL|FILE, or open chat|files|guide|log|machines|terminal');
-        if (WINDOWS.has(words[0])) return void tab.window({agent: 'chat', terminal: 'another'}[words[0]] ?? words[0]);
+        if (words[0] === 'chat' && /^\d+$/.test(words[1] ?? '')) return void tab.window('chat ' + words[1]);
+        if (WINDOWS.has(words[0])) return void tab.window(words[0] === 'terminal' ? 'another' : words[0]);
         const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
         if (!file && !this.agent) await this.kernel.wary(this.program, `open ${words[0].slice(0, 500)}`);
         return void await tab.open(file ? path : words[0]);
+      }
+      case 'desk': {
+        // What an agent may do at the desktop, for scripts too: `desk look`, `desk open what=files`, `desk arrange '{"tile": [1, 2]}'`.
+        const [what = 'look', ...rest] = words, args = rest[0]?.startsWith('{') ? JSON.parse(rest.join(' ')) : Object.fromEntries(rest.map(word => {
+          const at = word.indexOf('='), value = word.slice(at + 1);
+          if (at < 1) throw new Error('desk CALL NAME=VALUE…, or desk CALL JSON; desk look shows the windows');
+          try { return [word.slice(0, at), JSON.parse(value)]; } catch { return [word.slice(0, at), value]; }
+        }));
+        if (typeof args.what === 'string' && what === 'wait') args.what = args.what.split(',');
+        const hand = this.agent ?? tab.hand();
+        // A line of the person's is their word, unless it may be an agent's.
+        if (!this.agent) {
+          hand.typed = !this.program?.mixed; hand.from = hand.typed ? null : 'a script in a terminal'; hand.seen = this.seen ??= hand.seen;
+          hand.allow = () => this.kernel.wary(this.program, 'write to an agent, which costs money', hand.over.signal);
+        }
+        try { io.out(JSON.stringify(await this.verbs.held(hand.act(what, args)), null, 2) + '\n'); } finally { if (!this.agent) hand.end(); }
+        return;
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
       case 'machines': case 'files': case 'log': tab.window(name); return;

@@ -91,6 +91,8 @@ end
 
 local record Draw
   title: string
+  --- true keeps it for good, as the file apps/TITLE.html, which opens again with the desktop
+  app?: boolean
   --- The page: HTML with its styles and scripts within it. It reaches no network and no file, so put the data in it.
   html: string
   --- a drawing of yours to draw anew; a new window without it
@@ -114,7 +116,9 @@ local record Place
 end
 
 local record Arrange
-  windows: {Place}
+  windows?: {Place}
+  --- windows to lay side by side, by their numbers
+  tile?: {integer}
 end
 
 local record Close
@@ -143,22 +147,69 @@ local record Look
   problems: {string}
 end
 
-local record Listen
+local record Wait
+  --- what to wait for: "opened", "closed" (windows), "ended" (a line of a terminal), "file", "agent", "message"
+  what: {string}
   --- how long to wait for the first, 1 to 100 seconds; 30 without it
   seconds?: integer
 end
 
-local record Message
-  --- the window whose page sent it
-  window: integer
-  title: string
-  --- the value that the page gave cosmic.send, as JSON
-  json: string
+local record Event
+  --- which of them it is
+  what: string
+  window?: integer
+  title?: string
+  --- of "ended": the line, and how it ended
+  line?: string
+  status?: integer
+  --- of "file": the one that changed or went
+  path?: string
+  --- of "agent": "working", "asks" (the person), "idle" or "over"
+  state?: string
+  --- of one that is idle: what it said last
+  text?: string
+  --- of "message": the value that the page gave cosmic.send
+  json?: string
 end
 
-local record Heard
-  --- the messages since the last call, the oldest first; none where none came in time
-  messages: {Message}
+local record Events
+  --- what happened since the last call for that kind, the oldest first; none where nothing did in time
+  events: {Event}
+end
+
+local record Start
+  --- the message that it begins with: it knows nothing of this session
+  say: string
+  --- a name for it
+  title?: string
+  --- its model, as `cosmic agent --model` takes one; without it, that of the agent that starts it
+  model?: string
+end
+
+local record Tell
+  --- the window of its chat
+  window: integer
+  say: string
+end
+
+local record Started
+  --- the window of its chat
+  window: integer
+end
+
+local record Worker
+  window: integer
+  title: string
+  --- "working", "asks" (the person) or "idle"
+  state: string
+  --- what it said last
+  text?: string
+  --- whether this is the one that asks
+  you?: boolean
+end
+
+local record Workers
+  agents: {Worker}
 end
 
 local record Ran
@@ -275,11 +326,32 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
           return put(ask, "style", Shape.record_of("Look"), args)
         end,
       }),
-      McpServer.structured_tool(Shape.record_of("Listen"), Shape.record_of("Heard"), {
-        name = "listen",
-        description = "What the pages that you drew sent with cosmic.send: waits until there is something.",
-        call = function(args: Listen, _: McpServer.Call): (Heard) | (nil, Failure)
-          return put(ask, "listen", Shape.record_of("Heard"), args)
+      McpServer.structured_tool(Shape.record_of("Wait"), Shape.record_of("Events"), {
+        name = "wait",
+        description = "What happened on the desktop since you last asked, or what happens within the seconds.",
+        call = function(args: Wait, _: McpServer.Call): (Events) | (nil, Failure)
+          return put(ask, "wait", Shape.record_of("Events"), args)
+        end,
+      }),
+      McpServer.structured_tool(Shape.record_of("Start"), Shape.record_of("Started"), {
+        name = "agent",
+        description = "Starts another agent in a chat of its own, where the person sees it. It costs them money, and shares the files with you.",
+        call = function(args: Start, _: McpServer.Call): (Started) | (nil, Failure)
+          return put(ask, "agent", Shape.record_of("Started"), args)
+        end,
+      }),
+      McpServer.structured_tool(Shape.record_of("Tell"), Shape.record_of("Started"), {
+        name = "tell",
+        description = "Writes to another agent. wait() for \"agent\" tells when it is idle, with what it said.",
+        call = function(args: Tell, _: McpServer.Call): (Started) | (nil, Failure)
+          return put(ask, "tell", Shape.record_of("Started"), args)
+        end,
+      }),
+      McpServer.structured_tool(nothing, Shape.record_of("Workers"), {
+        name = "agents",
+        description = "The agents that are here, and what each does.",
+        call = function(args: Nothing, _: McpServer.Call): (Workers) | (nil, Failure)
+          return put(ask, "agents", Shape.record_of("Workers"), args)
         end,
       }),
       McpServer.structured_tool(Shape.record_of("Arrange"), desktop, {

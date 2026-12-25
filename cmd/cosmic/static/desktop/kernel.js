@@ -79,7 +79,7 @@ export class Kernel {
     // agent's code is in doubt.
     if (from?.inside) this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent');
     else if (from && this.mixes(from)) this.mark(path, 'doubt');
-    else if (this.marks.has(path)) { this.mark(path, null); await this.store(); }
+    else if (this.marks.has(path) && !(this.marks.get(path) === 'mine' && !from)) { this.mark(path, null); await this.store(); }
     await this.cosmic('write', {path, body: to64(bytes)});
     this.told(path, bytes, from);
   }
@@ -106,9 +106,11 @@ export class Kernel {
     if (this.agents(path) || (from.here && !from.here.has(path)) || path.endsWith('/') || (/(^|\/)\.git\//.test(path) && !REFS.test(path))) return;
     const now = await this.bytes(path);
     if (!now) return;
-    const old = before(path), older = this.agents(old) ? null : await this.bytes(old);
+    // To look for a file that is not there lists all, which many files would feel.
+    const there = name => !from.here || from.here.has(name) ? this.bytes(name) : null;
+    const old = before(path), older = this.agents(old) ? null : await there(old);
     if (older && !REFS.test(path)) for (let i = VERSIONS, held = null; i > 0; i--) {
-      held = i > 1 ? await this.bytes(version(path, i - 1)) : older;
+      held = i > 1 ? await there(version(path, i - 1)) : older;
       if (held) await this.cosmic('write', {path: version(path, i), body: to64(held)});
     }
     await this.cosmic('write', {path: old, body: to64(now)});
@@ -139,7 +141,8 @@ export class Kernel {
       return this.agents(path);
     });
   }
-  /** Notes who wrote `path`: an `agent`, one that has `drawn` it, a program in `doubt`, or the person, who has no mark. The
+  /** Notes who wrote `path`: an `agent`, one that has `drawn` it, a program in `doubt`, or the person, who has no
+   *  mark, or `mine` where their page may do what an agent's does. The
    *  version from before of one that is `gone` says that an agent had removed it. */
   mark(path, who) {
     if ((this.marks.get(path) ?? null) === who || path.endsWith('/')) return;
@@ -269,7 +272,11 @@ export class Kernel {
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
       if (serve?.(kind, rest, to, on)) return;
       if (kind === 'tcp' || kind === 'tls') this.connect(kind, rest, program, to, on).catch(error => fail(error.message));
-      else if (kind === 'unix' && rest === DESKTOP && agent && !inside) this.desktop(agent, to, on);
+      else if (kind === 'unix' && rest === DESKTOP && (agent || !program.guarded)) {
+        // A program of the person's does there what an agent may.
+        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; hand.allow = () => this.wary(program, 'write to an agent, which costs money', hand.over.signal); program.done.then(() => hand.end()); }
+        this.desktop(agent ?? program.hand, to, on);
+      }
       else if (kind === 'run') {
         const [number, list] = [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
         const child = {early: [], print: null};
@@ -327,7 +334,7 @@ export class Kernel {
   /** Whether `program`, of the person's, may do what an agent wrote. */
   mixes({mixed, guarded}) { return !!mixed && !guarded && this.others().length > 0; }
   /** The files that a program may have from an agent. */
-  others() { return [...this.marks].filter(([path, who]) => who !== 'gone' && !path.startsWith('.old/') && !/(^|\/)\.git\//.test(path)).map(([path]) => path); }
+  others() { return [...this.marks].filter(([path, who]) => !/^(gone|mine)$/.test(who) && !path.startsWith('.old/') && !/(^|\/)\.git\//.test(path)).map(([path]) => path); }
   /** Whether `line`, for a shell, may run a file of an agent's: it names one, or one that it does not name is a program and
    *  the line runs a script or says its words in another way. */
   names(line) {
