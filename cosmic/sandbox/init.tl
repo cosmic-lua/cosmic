@@ -1423,7 +1423,7 @@ end
 function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions): (true) | (nil, Failure)
   local merged, why = Sandbox.union(policy)
   if merged == nil then return nil, why end
-  if require("internal.cosmic.web_page").here() then
+  if require("internal.cosmic.wasm").here then
     return denied("a web page holds a child to a policy, not the running program: start one with Child.start")
   end
   local trouble = not_in_process(merged)

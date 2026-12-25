@@ -19,6 +19,7 @@ internal/build/withheld.tl
 internal/cosmic/digests.tl
 internal/cosmic/library_names.tl
 internal/cosmic/waits.tl
+internal/cosmic/wasm.tl
 lang/ast.tl
 lang/boundaries.tl
 lang/boundary_checks.tl

@@ -1136,7 +1136,7 @@ function Hold.reserved_by_relay(merged: Rules.Policy): string
 end
 
 --- Whether this program runs in a web page, whose host holds a child to a policy.
-function Hold.holds_by_page(): boolean return require("internal.cosmic.web_page").here() end
+function Hold.holds_by_page(): boolean return require("internal.cosmic.wasm").here end
 
 local function holds_by_seatbelt(): boolean return require("cosmic.sandbox").on_macos() end
 Hold.holds_by_seatbelt = holds_by_seatbelt

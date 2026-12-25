@@ -58,6 +58,7 @@ local StandardText = require("internal.build.standard_text")
 local String = require("cosmic.string")
 local standalone = require("internal.build.standalone")
 local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record worker
@@ -940,7 +941,7 @@ end
 
 --- [`Ends`] where this worker runs.
 local function ends_of(): Ends?, string
-  if Pages.here() then return ends_in_page() end
+  if Wasm.here then return ends_in_page() end
   return ends_of_copies()
 end
 
