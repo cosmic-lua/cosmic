@@ -16,10 +16,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   a line is ([`whose.tl`]) before it is entered, and the sign of the prompt shows it. Only what a person enters at the shell's own
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
-- [`agent.js`] is what `cosmic agent` may see and do at the desktop: all that is on it, with no question. It must ask before it
-  opens a site, reaches a host, changes the settings of a git repository that no agent made, or closes what would be lost. A
-  file of the person's that it changes stays as it was in `.old/`, and the chat has an Undo. The secret `touched` says which
-  files agents wrote: a program of the person's that may run one asks before it connects.
+- [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary: the page asks before it opens
+  a site or reaches a host, once for each, and the models are the only hosts it has unasked. In the tab it is free: files, repositories,
+  windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
+  for themselves, and the chat has an Undo. What the person runs
+  in a terminal acts for the person, also where an agent wrote it, as in any other system.
   [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
   and the files' names.
 - All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in [`agent.js`]): an agent as
@@ -29,12 +30,12 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
   the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it read
   (kept for an app in the secret `reads`), and the two above; what goes wrong in it is told to the agent, which tries it with
-  `script`. It has the look of the desktop, whose variables every page of a file can use. Any other page of a file asks once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
+  `script`. It has the look of the desktop, whose variables every page of a file can use, and so has a page that uses them or has no style. Any other page of a file can do the same. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
   or the last two starts did not last, and is there again at the start after.
 - An app may be Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
   runs it and draws that, from a closed list of parts, so no markup, style, address or script of the app's comes to the page: its window needs no
-  wall, and works in every browser. The program has an agent's rights, whoever wrote it: it sees no hidden file, and the person is asked for each
-  host. So a module that it requires asks for nothing, whoever wrote that. It starts with no question where the person wrote the file, or an agent opened it as its own; else it is asked for each time. A lock or `cosmic download` starts it again.
+  wall, and works in every browser. The program has an agent's rights, whoever wrote it: the person is asked for each host, and
+  what was in a file before it changed it stays in `.old/`. A lock or `cosmic download` starts it again.
   [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
 - The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
@@ -58,14 +59,14 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
   to one another before the person must do something for them, as each costs money. So a page writes to an agent only where
   the person clicks in it, one `agent` or `tell` for each click, which [`frame.html`] tells and no script of a page can
-  feign; and a program that may run an agent's file asks first. A chat that is closed opens again with
+  feign. A chat that is closed opens again with
   `open chat N`, and its program ends a minute after its last turn, until the next.
 - [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
 - `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it.
 - [`carry.js`] is `cosmic download`, which the person alone may run: a cosmic for every system (`launcher.bin` holds its
   cores) with the desktop in it, as the file `desktop/state.sealed`. [`cmd/cosmic/tabos/carry.tl`] makes and opens it, and says
-  what comes along. Files, windows, the marks of what agents wrote and the keys of models and of GitHub do; the keys of the
+  what comes along. Files, windows and the keys of models and of GitHub do; the keys of the
   tailnet's node, the cookies of its sites and the leave to read a site do not. The page that such a file serves names it in
   `data-carries`, and asks for its key where the browser has no desktop at that address.
 - `out/builds.db`, where it is there, is laid out too, in parts (`builds.db.a` and on), which `builds` in `kernel.js` joins: what was compiled of cosmic's own tree, with which `cosmic test` in a clone

@@ -924,7 +924,7 @@ local class Desk
         local both = Json.array_of(pair) or {}
         headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
       end
-      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, git = ask["git"] == true },
+      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, git = ask["git"] == true, keyed = ask["keyed"] == true },
         function(name: string): string return self:kept("secret." .. name) end)
       if got == nil then return nil, why end
       local out: mut {Json.Value} = {}
@@ -976,11 +976,7 @@ local class Desk
       for i, problem in ipairs(whole.problems) do
         problems[i] = problem
       end
-      local used: mut {Json.Value} = {}
-      for i, name in ipairs(whole.used) do
-        used[i] = "components/" .. name
-      end
-      return { html = whole.html, problems = Json.array(problems), used = Json.array(used) }
+      return { html = whole.html, problems = Json.array(problems) }
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end
