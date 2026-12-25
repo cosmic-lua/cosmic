@@ -1,4 +1,4 @@
-// The guide's git section, button by button, against the stand-in for GitHub (see git.cjs), and the hints about git.
+// The guide's git section, button by button, against the stand-in for GitHub (see git.cjs).
 const L=require('./lib.cjs'),assert=require('assert');(async()=>{const d='/tmp/w/d/guide';require('fs').rmSync(d,{recursive:true,force:true});
 const t=await L.open(d,{viewport:{width:1440,height:860},permissions:['clipboard-read','clipboard-write']});
 for(const host of ['api.github.com','raw.githubusercontent.com'])await t.ctx.route(`https://${host}/**`,async route=>{const q=route.request(),h=q.headers(),cors={'access-control-allow-origin':'*','access-control-allow-headers':'*, authorization','access-control-allow-methods':'GET, POST, PATCH'};
@@ -17,5 +17,4 @@ await t.run('edit README.md');await t.p.waitForTimeout(500);console.log(await t.
 await t.run('echo more >> a.txt');assert((await click('Change a file, with')).includes('+more'));
 assert((await paste('Commit it, and open')).includes('/pull/'));
 await by('Keep a GitHub token').evaluate(x=>x.scrollIntoView({block:'center'}));
-const h=await t.p.evaluate(async()=>{const {Hints}=await import(document.querySelector('script[src*="app.js"]')?new URL('hints.js',document.querySelector('script[src*="app.js"]').src).href:'/hints.js');const x=new Hints(new Set(),['git']);const s=x.message({files:new Set(),locked:true});x.after('cosmic key github',{files:new Set()});return [s,x.seen.has('agent')];});console.log(h);assert(h[0].includes('git clone')&&!h[1]);
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});

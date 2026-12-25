@@ -9,6 +9,9 @@ const el = (name, className) => Object.assign(document.createElement(name), {cla
 const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
   .replace(/\b(tskey-|sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA)[\w-]{8,}/g, '$1…');
 
+/** The one that turns while the page loads (index.html), for a smaller wait. */
+const GALAXY = document.querySelector('.galaxy')?.cloneNode(true);
+
 /** `text` with … for all that may be a key, though some of it is none: for what leaves the tab unasked. */
 export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(-----END [^-]*-----|$)/g, '…'))
   .replace(/(\b(?:bearer|basic)\s+)[\w.~+/=-]+/gi, '$1…').replace(/(:\/\/)\S+@/g, '$1…@').replace(/(\s(?:-u|--user)(?:[= ]\s*)?)(?=\S*:)\S+/g, '$1…').replace(/(\b(?:mysql|mariadb)\w*\s(?:.*\s)?-p)\S+/g, '$1…')
@@ -26,8 +29,16 @@ export class Terminal {
     this.input = this.open = field('text'); this.secret = field('password');
     const line = el('span', 'line'), back = el('span', 'colors');
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);
-    this.live.append(this.prompt, line); this.node.append(this.out, this.live); body.append(this.node);
+    this.go = Object.assign(el('button', 'enter'), {type: 'button', textContent: '↵', ariaLabel: 'Enter this line', hidden: true, onclick: event => { event.stopPropagation(); this.send(); this.input.focus({preventScroll: true}); }});
+    this.live.append(this.prompt, line, this.go); this.live.addEventListener('input', () => { this.go.hidden = true; }); this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
+    this.node.onclick = event => {
+      const line = event.target.closest('.types')?.textContent;
+      if (line === undefined || !this.idle || !getSelection().isCollapsed) return;
+      // What is being typed stays.
+      if (this.input.value && this.input.value !== this.offered) return;
+      this.input.value = this.offered = line; this.hues.draw(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
+    };
     this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
     this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
     this.open.onpaste = this.secret.onpaste = event => {
@@ -40,6 +51,13 @@ export class Terminal {
     };
   }
 
+  /** Shows `text` beside a small galaxy that turns, until what this answers is removed. */
+  wait(text) {
+    const node = el('span', 'wait'), galaxy = GALAXY?.cloneNode(true);
+    if (galaxy) node.append(galaxy);
+    node.append(text); this.out.after(node); this.down();
+    return node;
+  }
   /** Shows `bytes`, or text, in the color `kind` says. */
   print(data, kind = '') {
     const decoder = this.decoders[kind] ??= new TextDecoder();
@@ -102,6 +120,12 @@ export class Terminal {
   }
   /** Puts `text` before the line being typed, in the colors its own escapes ask for. */
   put(text, kind) {
+    // A link to `type:` is a line that a click writes at the prompt, as it is read here. To enter it is up to who reads it.
+    const parts = text.split(/\x1b\]8;;type:\x07([^\x1b\n]*)\x1b\]8;;\x07/);
+    if (parts.length > 1) {
+      for (const [i, part] of parts.entries()) if (i % 2 && part.length < 300 && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(part)) this.add(Object.assign(el('span', 'types'), {textContent: part}), part.length); else if (part) this.put(part, kind);
+      return;
+    }
     for (const [i, part] of text.split(/\x1b\[([\d;]*)m/).entries()) {
       if (i % 2) { this.colored(part); continue; }
       if (!part) continue;
@@ -148,7 +172,7 @@ export class Terminal {
     if (this.tail) this.show_text('\n', '');
     const line = this.ran_line;
     this.ran_line = null;
-    if (line != null && status === 0) this.ran?.(line, this)?.catch?.(() => {});
+    if (line != null) this.ran?.(line, status, this)?.catch?.(() => {});
   }
   /** The shell waits for a line. */
   ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }
@@ -233,19 +257,23 @@ export class Terminal {
     if (this.idle) { this.idle = false; this.ran_line = line; this.shell.line?.(line); }
     this.program?.input(encoder.encode(line + '\n'));
   }
+  /** Enters the line that stands at the prompt. */
+  send() {
+    const {input} = this, line = input.value; input.value = ''; this.go.hidden = true;
+    this.typed = input === this.secret ? null : {line, parts: this.hues.parts(line)}; this.hues.draw();
+    this.queue.push(line); this.next();
+    if (this.queue.length) this.down();
+  }
   key(event) {
+    if (event.key !== 'Shift') this.go.hidden = true;
     const {input} = this, take = () => event.preventDefault();
     if (event.key === 'Enter' && !event.isComposing) {
-      take();
-      const line = input.value; input.value = '';
-      this.typed = input === this.secret ? null : {line, parts: this.hues.parts(line)};
-      this.queue.push(line); this.next();
-      if (this.queue.length) this.down();
+      take(); this.send();
     } else if (event.ctrlKey && event.key === 'c' && getSelection().isCollapsed && input.selectionStart === input.selectionEnd) {
       take();
       this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
       this.asking = null; this.quiet = false; this.field();
-      this.idle = false; this.ran_line = null; this.shell.interrupt();
+      this.idle = false; this.shell.interrupt();
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }

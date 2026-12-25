@@ -99,7 +99,7 @@ local function answering(core: string, say: function(line: string)): function(Se
       return { status = 405, headers = { ["Allow"] = "GET, HEAD" }, body = "" }
     end
     local path = request.path:sub(2)
-    -- Each address of scenes.js is the same page, which reads its own address.
+    -- Each address of cmd/cosmic/tabos/story.tl is the same page, which reads its own address.
     if path == "" or path:find("^an?%-[%l-]+$") ~= nil or path:find("^your%-[%l-]+$") ~= nil then
       path = "index.html"
     end

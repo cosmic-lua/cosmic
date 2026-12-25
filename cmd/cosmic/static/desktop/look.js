@@ -8,7 +8,12 @@ const asked = new Set();
 let off = PLAIN;
 document.adoptedStyleSheets = [sheet];
 
-const bare = () => { sheet.disabled = off || asked.size > 0; };
+/** Does `work`, after which every color is at once what it is to be: none is on its way. */
+function at_once(work) {
+  document.body.classList.add('measured');
+  try { return work(); } finally { document.body.offsetWidth; document.body.classList.remove('measured'); }
+}
+const bare = () => at_once(() => { sheet.disabled = off || asked.size > 0; });
 /** Has the style off while `who` asks. */
 export const covered = (who, is) => { asked[is ? 'add' : 'delete'](who); bare(); };
 /** The style that the desktop has of itself. */
@@ -40,6 +45,8 @@ function seen(node) {
  *  Returns whether it is taken, and what is wrong with it. */
 export function dress(css, nodes) {
   const problems = [];
+  // Windows that wait for the end of the galaxy count as seen, and no color is on its way.
+  document.body.classList.add('measured');
   sheet.disabled = true;
   const were = nodes.filter(seen), found = nodes.filter(met);
   sheet.replaceSync(css); off = PLAIN; sheet.disabled = PLAIN;
@@ -51,6 +58,7 @@ export function dress(css, nodes) {
     const {color} = getComputedStyle(node.lastElementChild), {backgroundColor} = getComputedStyle(node), far = contrast(color, backgroundColor);
     if (far < 4.5) { problems.push(`text is hard to read: ${color} on ${backgroundColor} is ${far.toFixed(1)}:1, and 4.5:1 is the least`); break; }
   }
+  document.body.classList.remove('measured');
   bare();
   const sky = getComputedStyle(document.body).backgroundColor;
   if (contrast(sky, '#000')) document.querySelector('meta[name=theme-color]').content = sky;

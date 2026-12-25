@@ -5,7 +5,8 @@
 // always gets through; what is kept answers only where the network does not. A version is served from here once all of
 // it is kept, so that none is ever half old.
 const KEEP = 'desk-', VERSION = /^\/([0-9a-f]{10})\//, WAIT = 4000;
-const scenes = /^\/((an?|your)-[a-z-]+|index)?(\.html)?$/;
+// Not your-fresh-start: a version kept from before that address would show the ordinary store there.
+const scenes = /^\/(?!your-fresh-start)((an?|your)-[a-z-]+|index)?(\.html)?$/;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));

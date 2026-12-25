@@ -19,6 +19,7 @@ local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
 local Stream = require("cosmic.stream")
+local Story = require("cmd.cosmic.tabos.story")
 local type Key = require("cosmic.key")
 local Tls = require("cosmic.tls")
 local Tunnels = require("cmd.cosmic.tabos.tunnel")
@@ -79,6 +80,7 @@ local class Desk
   browser: boolean
   keys: Home.Keys
   files: Home.Files
+  story: Story.Story
   mut sites: Sites.Sites
   --- The answers that are read as they come, by number.
   streams: mut {integer: HttpClient.Response}
@@ -676,6 +678,8 @@ local class Desk
         return {}
       end
       return { value = words((self.keys:read("secret." .. name))) }
+    elseif what == "story" then
+      return self.story:act(ask)
     elseif what == "remove" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("remove takes a path") end
@@ -831,7 +835,7 @@ return function(_argv: {string}): integer
     end, if browser then function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
       return Pipes.taken_web_socket(url, protocols, Clock.seconds(15))
     end else nil end)
-    local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
+    local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
       agents = {}, asked = {}, questions = 0, answers = Poll.waiters("tabos: outside its run") }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})

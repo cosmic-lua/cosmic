@@ -1,20 +1,24 @@
-// The previews of the addresses in chat apps: for each scene of scenes.js, and for the bare address, a picture of the
+// The previews of the addresses in chat apps: for each scene of cmd/cosmic/tabos/story.tl, and for the bare address, a picture of the
 // sky and a terminal with the scene's first line and command, and the tags that name it. `node cards.mjs DIR INDEX`
 // draws what DIR/cards lacks and writes DIR/NAME.html for each, and for its former name, from the page INDEX.
 //
 // Chat apps keep a picture by its address, so its name says what it shows. The page itself loads none. Playwright draws them.
 import {createHash} from 'crypto'; import fs from 'fs'; import {createRequire} from 'module'; import path from 'path';
-import {MOTD} from '../cmd/cosmic/static/desktop/hints.js';
-import {FORMER, SCENES} from '../cmd/cosmic/static/desktop/scenes.js';
 
 const SITE = 'https://use.cosmic.as/', WIDE = 1200, TALL = 630, web = new URL('../cmd/cosmic/static/desktop/', import.meta.url).pathname;
 const [, , to, index] = process.argv, page = fs.readFileSync(index, 'utf8');
 const safe = text => text.replace(/[&<>"]/g, one => `&#${one.charCodeAt(0)};`);
 
-/** What a card says: a scene's own `card`, or its title, the first paragraph of its words and the first line to type. */
-function card([name, {title = 'cosmic', motd = MOTD, card: own = {}}]) {
-  const [line] = motd.trim().split('\n\n'), [, types] = /^(?:Then )?type:? (.+?)\.?(?: \(.*\))?$/im.exec(motd) ?? [];
-  return {name, title, line, types: types ?? 'help', ...own};
+/** What stands in the string of Teal that follows `name = ` in `text`. */
+const said = (text, name) => { const [, , held] = new RegExp(`${name} = (["'])((?:\\\\.|(?!\\1).)*)\\1`).exec(text); return held.replace(/\\(27|.)/g, (_, one) => ({n: '\n', 27: '\x1b', a: '\x07'})[one] ?? one); };
+const story = fs.readFileSync(new URL('../cmd/cosmic/tabos/story.tl', import.meta.url), 'utf8'), [, plain] = /^local PLAIN .*? = (\{.*\})$/m.exec(story);
+const SCENES = [...story.matchAll(/^  \["([a-z-]+)"\] = \{ title = ([^]*?) \},\n/gm)].map(([all, name]) => [name, {title: said(/title = PLAIN/.test(all) ? plain : all, 'title'), motd: said(all, 'motd')}]);
+/** The first names of these addresses, which links still use. */
+const FORMER = Object.fromEntries([.../^local FORMER [^{]*\{[^}]*\} = \{([^}]*)\}/m.exec(story)[1].matchAll(/\["([a-z-]+)"\] = "([a-z-]+)"/g)].map(([, former, name]) => [former, name]));
+/** What a card says: a scene's title, the first paragraph of its words and the line that it offers. */
+function card([name, {title, motd}]) {
+  const [line] = motd.trim().split('\n\n'), [, types] = /\x1b\]8;;type:\x07(.*?)\x1b/.exec(motd);
+  return {name, title, line, types};
 }
 /** The picture as a page: its size is what a chat shows at a third or less, so the letters are large. */
 const picture = ({name, line, types}) => `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css"><style>
@@ -26,9 +30,9 @@ const picture = ({name, line, types}) => `<!doctype html><meta charset="utf-8"><
   p { margin: 0; text-wrap: balance; } p + p { font-size: ${types.length > 32 ? 34 : 46}px; overflow-wrap: anywhere; text-wrap: pretty; } u { display: inline-block; text-decoration: none; } b { font-weight: 400; color: #97c4ff; }
   i { display: inline-block; width: .6em; height: 1.1em; margin-left: .1em; vertical-align: -.18em; background: #97c4ff; }
 </style><canvas id="sky"></canvas><section><h1>${safe(new URL(name, SITE).href.replace('https://', '').replace(/\/$/, ''))}</h1><div><p>${safe(line)}</p><p><b>~ $</b> ${types.split(' ').map(word => `<u>${safe(word)}</u>`).join(' ')}<i></i></p></div></section>
-<script type="module">import {sky} from './stars.js'; sky(document.querySelector('canvas')); await Promise.all(['400 20px "Plex Mono"', '600 20px Plex'].map(one => document.fonts.load(one))); document.title = 'drawn';</script>`;
+<script type="module">import {sky} from './stars.js'; sky(document.querySelector('canvas')).open(); await Promise.all(['400 20px "Plex Mono"', '600 20px Plex'].map(one => document.fonts.load(one))); document.title = 'drawn';</script>`;
 
-const all = [['', {}], ...Object.entries(SCENES)].map(card), looks = ['style.css', 'stars.js'].map(name => fs.readFileSync(web + name));
+const all = [['', {title: said(plain, 'title'), motd: said(plain, 'motd')}], ...SCENES].map(card), looks = ['style.css', 'stars.js'].map(name => fs.readFileSync(web + name));
 fs.mkdirSync(path.join(to, 'cards'), {recursive: true});
 for (const one of all) {
   const hash = createHash('sha256').update(picture(one)); for (const look of looks) hash.update(look);

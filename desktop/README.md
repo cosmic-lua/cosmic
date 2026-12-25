@@ -20,7 +20,7 @@ is worked on, in a branch; `cosmic` itself is to serve it.
   the agent, and `cosmic.changed`; what goes wrong in it is told to the agent. Any other page of a file asks once.
 - [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
-- `cards.mjs` draws the previews that chat apps show for each address, from [`scenes.js`]; `publish.sh` runs it.
+- `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
@@ -47,7 +47,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
-[`scenes.js`]: ../cmd/cosmic/static/desktop/scenes.js
+[`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`tests/exit.cjs`]: tests/exit.cjs

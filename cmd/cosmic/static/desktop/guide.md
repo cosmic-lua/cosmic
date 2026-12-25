@@ -1,17 +1,23 @@
-## 1. From a file to a picture
+## 1. The sky is a file
 
-A CSV file, a database and a drawing, in 40 lines. Nothing was installed: SQLite, SVG and the rest are part of cosmic.
+The picture behind these windows is `sky.svg`, and a program of 50 lines draws it: it reads a CSV file into a database, and writes a drawing. Nothing was installed: SQLite, SVG and the rest are part of cosmic.
 
 Draw the sky:
 
 ```sh
-cosmic sky.tl && open sky.svg
+cosmic sky.tl
 ```
 
-Read the program. Change a color, save it, and draw again:
+Change a color near the top of the program, then press Run:
 
 ```sh
 edit sky.tl
+```
+
+Any picture that you or an agent write as `sky.svg` is your sky. Without the file, it is dark again:
+
+```sh
+rm sky.svg
 ```
 
 ## 2. Mistakes show before anything runs
@@ -21,13 +27,13 @@ This program has two. It would print a line before it reaches them, and you will
 Run it, and read the answer:
 
 ```sh
-cosmic oops.tl
+cosmic lost.tl
 ```
 
-Mend it, save it, and run it again:
+Mend it, and press Run:
 
 ```sh
-edit oops.tl
+edit lost.tl
 ```
 
 ## 3. Ask a file a question
@@ -114,7 +120,7 @@ Try things a line at a time. Begin with `Json.encode({ star = "Vega" })`:
 cosmic repl
 ```
 
-## 6. One file is all of it
+## 6. Take it home
 
 The language, the library, the tools and these pages are one file. It runs on Linux and macOS, and in this tab.
 

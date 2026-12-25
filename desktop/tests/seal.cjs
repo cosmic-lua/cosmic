@@ -26,5 +26,4 @@ t=await fresh('both','prf');await t.type('cosmic key openrouter');await t.says('
 t=await fresh('stop','prf');await t.p.evaluate(()=>{const {credentials}=navigator,real=credentials.create.bind(credentials);let first=true;credentials.create=how=>first?(first=false,new Promise((_,fail)=>how.signal.addEventListener('abort',()=>fail(how.signal.reason)))):real(how)});
 await t.type('cosmic tailscale up --login-server=http://127.0.0.1:1 --control-key=mkey:'+'0'.repeat(64));await t.says('Enter makes one');await t.p.keyboard.press('Enter');await t.says('asks twice');await t.p.keyboard.press('Control+c');await t.idle();assert.equal(await t.p.evaluate(async()=>(await tab.cosmic('hello')).control),'');assert.match(await t.run('echo still here'),/still here/);await t.run('cosmic lock');assert.match(await t.locked(),/locked/);await t.ctx.close();
 // The first words that come by themselves are of the door, within a minute.
-t=await fresh('hint');await t.p.evaluate(()=>{const real=Date.now.bind(Date);Date.now=()=>real()+35000});await t.says('close the door',12000);await t.ctx.close();
 console.log('good')})().catch(e=>{console.log('ERR',e.stack);process.exit(1)})
