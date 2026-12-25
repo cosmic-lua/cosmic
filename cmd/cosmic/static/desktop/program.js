@@ -37,7 +37,9 @@ function take(name, bytes, mode) {
   if (!bytes) { if (node) host.nodes.delete(path); kept.delete(name); return; }
   const {store} = host.store(path), fresh = store.create();
   fresh.write(bytes, 0);
-  host.parents(path); host.nodes.set(path, host.node('file', fresh, store, mode ?? node?.mode)); kept.set(name, bytes); modes.set(name, host.nodes.get(path).mode);
+  host.parents(path); host.nodes.set(path, host.node('file', fresh, store, mode ?? node?.mode)); kept.set(name, bytes);
+  // One that this program chose meanwhile is still to be told.
+  if (mode !== undefined || !modes.has(name)) modes.set(name, host.nodes.get(path).mode);
 }
 
 /** Tells the page what the program changed since the last time. */
@@ -55,10 +57,11 @@ function changes() {
     if (was && same(was, bytes) && (empty || modes.get(name) === node.mode)) continue;
     const now = bytes.slice();
     kept.set(name, now);
-    modes.set(name, node.mode);
-    put.push(empty ? [name, now] : [name, now, node.mode]);
+    // A mode is told where the program chose it: another may have chosen since.
+    put.push(empty || modes.get(name) === node.mode ? [name, now] : [name, now, node.mode]);
+    if (!empty) modes.set(name, node.mode);
   }
-  for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); gone.push(name); }
+  for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); modes.delete(name); gone.push(name); }
   if (put.length || gone.length) send({put, gone});
 }
 

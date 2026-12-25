@@ -808,9 +808,11 @@ local class Desk
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end
-      local body, kind = self.files:read(path)
+      local body, kind, mode = self.files:read(path)
       if body == nil then return nil, kind end
-      return { body = Codec.base64(body), type = kind }
+      local got: mut {string: Json.Value} = { body = Codec.base64(body), type = kind }
+      if mode ~= nil then got["mode"] = mode end
+      return got
     elseif what == "write" then
       local path, body = ask["path"], ask["body"]
       if not (path is string) or not (body is string) then

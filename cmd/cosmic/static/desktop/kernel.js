@@ -79,14 +79,14 @@ export class Kernel {
   /** Writes a file, and gives it to every running program but `from`, which wrote it. */
   write(path, bytes, from) { return this.next(() => this.put(path, bytes, from)); }
   remove(path, from) { return this.next(() => this.drop(path, from)); }
-  /** `doubt`: `from`, of the person's, may have run what an agent wrote, or `bytes` may be an agent's. */
+  /** `doubt`: 'same' where `path` was an agent's and `bytes` are, or whether `from`, of the person's, may have run what an agent wrote, or `bytes` may be an agent's. */
   async put(path, bytes, from, doubt = !!from && !from.inside && this.mixes(from), mode = undefined) {
     if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
     if (from?.inside) await this.keep(path, from);
     // What the person changes is theirs again, which is noted before it is so; what a program of theirs wrote that may run an
     // agent's code is in doubt.
     if (from?.inside) { this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent'); const base = base_of(path); if (base !== null) this.mark(base + '.git', 'holds'); }
-    else if (doubt) this.mark(path, 'doubt');
+    else if (doubt === 'same') { /* An agent's still, with another mode say. */ } else if (doubt) this.mark(path, 'doubt');
     else if (this.marks.has(path) && !(this.marks.get(path) === 'mine' && !from)) { this.mark(path, null); await this.store(); }
     await this.cosmic('write', {path, body: to64(bytes), mode});
     this.told(path, bytes, from, mode);
@@ -102,8 +102,10 @@ export class Kernel {
     this.changed?.(path);
   }
   /** The bytes of `path`, or null where there is no such file. */
-  async bytes(path) {
-    try { return from64((await this.cosmic('read', {path})).body); } catch (error) {
+  async bytes(path) { return (await this.held(path))?.bytes ?? null; }
+  /** The bytes of `path` and its mode, or null. */
+  async held(path) {
+    try { const {body, mode = 0o644} = await this.cosmic('read', {path}); return {bytes: from64(body), mode}; } catch (error) {
       if ((await this.cosmic('files')).files.some(file => file.path === path)) throw error;
       return null;
     }
@@ -113,17 +115,17 @@ export class Kernel {
   /** Keeps what the person has in `path` before `from`, of an agent, changes it. An older version of theirs moves on. */
   async keep(path, from) {
     if (this.agents(path) || (from.here && !from.here.has(path)) || path.endsWith('/') || (/(^|\/)\.git\//.test(path) && !REFS.test(path))) return;
-    const now = await this.bytes(path);
+    const now = await this.held(path);
     if (!now) return;
     // To look for a file that is not there lists all, which many files would feel.
-    const there = name => !from.here || from.here.has(name) ? this.bytes(name) : null;
+    const there = name => !from.here || from.here.has(name) ? this.held(name) : null;
     const old = before(path), older = this.agents(old) ? null : await there(old);
     if (older && !REFS.test(path)) for (let i = VERSIONS, held = null; i > 0; i--) {
       held = i > 1 ? await there(version(path, i - 1)) : older;
-      if (held) await this.cosmic('write', {path: version(path, i), body: to64(held)});
+      if (held) await this.cosmic('write', {path: version(path, i), body: to64(held.bytes), mode: held.mode});
     }
-    await this.cosmic('write', {path: old, body: to64(now)});
-    this.mark(old, null); this.told(old, now);
+    await this.cosmic('write', {path: old, body: to64(now.bytes), mode: now.mode});
+    this.mark(old, null); this.told(old, now.bytes, undefined, now.mode);
     if (!REFS.test(path)) from.theirs?.add(path);
   }
   /** Writes `path` as a page that an agent drew: whether that changed a file of the person's. */
@@ -135,18 +137,18 @@ export class Kernel {
   /** Gives `path` and the version from before each other's place: whether `path` is now what an agent wrote. */
   undo(path) {
     return this.next(async () => {
-      const old = before(path), was = await this.bytes(old), now = await this.bytes(path), marks = [this.marks.get(old), this.marks.get(path)];
+      const old = before(path), was = await this.held(old), now = await this.held(path), marks = [this.marks.get(old), this.marks.get(path)];
       if (!was) throw new Error(`there is no version of ${path} from before`);
       // The agent had removed it.
       if (marks[0] === 'gone') {
-        if (now) await this.cosmic('write', {path: old, body: to64(now)});
+        if (now) await this.cosmic('write', {path: old, body: to64(now.bytes), mode: now.mode});
         await this.cosmic('remove', {path}); this.mark(old, null); this.mark(path, null); this.told(path, null);
         return true;
       }
       if (!now) this.mark(old, 'gone');
-      await this.cosmic('write', {path, body: to64(was)}); this.mark(path, marks[0]);
-      if (now) { await this.cosmic('write', {path: old, body: to64(now)}); this.mark(old, marks[1]); this.told(old, now); }
-      this.told(path, was);
+      await this.cosmic('write', {path, body: to64(was.bytes), mode: was.mode}); this.mark(path, marks[0]);
+      if (now) { await this.cosmic('write', {path: old, body: to64(now.bytes), mode: now.mode}); this.mark(old, marks[1]); this.told(old, now.bytes, undefined, now.mode); }
+      this.told(path, was.bytes, undefined, was.mode);
       return this.agents(path);
     });
   }
@@ -174,18 +176,18 @@ export class Kernel {
     for (const [path, who] of [...this.marks]) if (who === 'agent' && base_of(path) !== null) this.marks.set(base_of(path) + '.git', 'holds');
     this.known = true;
   }
-  /** The files of `put`, of a program of the person's, that are in doubt: what holds the bytes of an agent's file is one, moved
+  /** The files of `put`, of a program of the person's, that are in doubt, each with whether it holds the bytes of an agent's file: what holds the bytes of an agent's file is one, moved
    *  or copied, and so is what `git` takes out of a repository that holds an agent's work. Such a repository is marked, as
    *  `r/.git`, and so is one that another program than `git` puts there meanwhile, which may be the same one moved. */
   async likes(put, from) {
-    const likes = new Set(), others = this.others(), sized = new Map(), git = from.words?.[0] === 'git', bases = new Set(), all = new Set();
+    const likes = new Map(), others = this.others(), sized = new Map(), git = from.words?.[0] === 'git', bases = new Set(), all = new Set();
     for (const [path] of put) { const base = base_of(path); if (base !== null && (git || /\.git\/(HEAD$|objects\/)/.test(path))) bases.add(base); }
     for (const path of [...this.files.keys(), ...put.map(([path]) => path)]) { const base = base_of(path); if (base !== null) all.add(base); }
     // A file is of the nearest repository above it.
     const of = path => [...all].filter(base => path.startsWith(base)).sort((a, b) => b.length - a.length)[0], holds = base => this.marks.get(base + '.git') === 'holds';
     const some = [...this.marks.values()].includes('holds');
     for (const base of bases) if (git ? others.some(path => of(path) === base) : some) this.mark(base + '.git', 'holds');
-    if (git) for (const [path] of put) if (base_of(path) === null && holds(of(path))) likes.add(path);
+    if (git) for (const [path] of put) if (base_of(path) === null && holds(of(path))) likes.set(path, false);
     if (!others.length) return likes;
     for (const [path, bytes] of put) if (bytes.length) sized.set(bytes.length, [...(sized.get(bytes.length) ?? []), [path, bytes, sum(bytes)]]);
     const {files} = await this.cosmic('files'), there = new Map(files.map(file => [file.path, file]));
@@ -193,7 +195,7 @@ export class Kernel {
       const file = there.get(path), same = sized.get(file?.size), was = this.files.get(path);
       if (!same) continue;
       const bytes = was?.at === file.at && was.bytes.length === file.size ? was.bytes : await this.bytes(path), of = bytes && sum(bytes);
-      if (bytes) for (const [name, body, its] of same) if (its === of && !likes.has(name) && body.every((byte, i) => byte === bytes[i])) likes.add(name);
+      if (bytes) for (const [name, body, its] of same) if (its === of && !likes.has(name) && body.every((byte, i) => byte === bytes[i])) likes.set(name, true);
     }
     return likes;
   }
@@ -202,14 +204,14 @@ export class Kernel {
     const mixed = !from.inside && this.mixes(from);
     return this.next(async () => {
       let whole = true;
-      const likes = from.inside ? new Set() : await this.likes(put, from);
+      const likes = from.inside ? new Map() : await this.likes(put, from);
       if (from.inside) from.here = new Set((await this.cosmic('files')).files.map(({path}) => path));
       else if (!mixed) {
         const marked = put.filter(([path]) => this.marks.has(path) && !likes.has(path));
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
       }
-      for (const [path, bytes, mode] of put) await this.put(path, bytes, from, mixed || likes.has(path), mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
+      for (const [path, bytes, mode] of put) await this.put(path, bytes, from, likes.get(path) && this.agents(path) ? 'same' : mixed || likes.has(path), mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       for (const path of gone) from.lost.delete(path);
       if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });
