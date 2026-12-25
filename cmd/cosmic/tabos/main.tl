@@ -732,8 +732,10 @@ local class Desk
     return { key = key }
   end
 
-  --- Whether nothing is kept here yet.
+  --- Whether nothing is kept here yet, once what did not come whole is gone.
   function empty(self): (boolean) | (nil, Failure)
+    local settled, why0 = Home.settle(self.keys, self.files)
+    if settled == nil then return nil, why0 end
     for _, one in ipairs({ { db = self.keys.db, name = "keep" }, { db = self.files.db, name = "file" } }) do
       local rows, why = one.db:rows("SELECT 1 FROM " .. one.name .. " LIMIT 1")
       if rows == nil then return nil, why end

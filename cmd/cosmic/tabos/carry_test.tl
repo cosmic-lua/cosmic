@@ -73,11 +73,15 @@ local function test_one_that_does_not_come_whole_leaves_nothing(tmp: string)
   local ok, why = Carry.open(sealed, key, "one", to, work)
   assert(ok == nil and tostring(why):find("no room", 1, true) ~= nil, tostring(why))
   assert(#assert(there.db:rows("SELECT name FROM keep")) == 0 and #assert(held:list()) == 0)
+  -- The keys come first: where they do not, no file is there without its mark.
+  assert(there.db:exec("CREATE TRIGGER full BEFORE INSERT ON keep BEGIN SELECT RAISE(ABORT, 'no room'); END"))
+  assert(held.db:exec("DROP TRIGGER full"))
+  assert(Carry.open(sealed, key, "one", to, work) == nil and #assert(held:list()) == 0)
+  assert(there.db:exec("DROP TRIGGER full"))
   -- A tab that ended between the two parts had the keys alone: the next start takes them away, and then all comes.
   assert(there:write_all({ [Home.OPENING] = "yes", ["secret.touched"] = "{}" }))
   assert(Home.open(to))
   assert(#assert(there.db:rows("SELECT name FROM keep")) == 0)
-  assert(held.db:exec("DROP TRIGGER full"))
   assert(Carry.open(sealed, key, "one", to, work))
   assert(there:read("secret.touched") == '{"a.tl":"agent"}' and #assert(held:list()) == 1)
   -- One that ended after them had all.
@@ -92,7 +96,8 @@ local function test_too_many_files_are_refused_with_their_size(tmp: string)
   for i = 1, 3 do
     assert(files.db:run("INSERT INTO file (path, type, body, at) VALUES (?1, 'text/plain', zeroblob(70000000), 0)", { "f" .. tostring(i) }))
   end
-  local sealed, why = Carry.sealed(from, work, assert(Carry.key()))
+  local key = assert(Carry.key())
+  local sealed, why = Carry.sealed(from, work, key)
   assert(sealed == nil and why!.message:find("210 MB, and a download takes 200 MB", 1, true) ~= nil, tostring(why))
 end
 

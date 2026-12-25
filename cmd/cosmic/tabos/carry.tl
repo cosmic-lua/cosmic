@@ -91,6 +91,10 @@ function Carry.sealed(from: string, work: string, key: string): (string) | (nil,
   end
   local whole, why = Fs.read(path)
   if whole == nil then return nil, why end
+  -- Many small files take more room than their bytes, and what is more than this could not be unpacked.
+  if #whole > MOST then
+    return nil, Failure.new(string.format("the files here take %d MB with their names, and a download takes %d MB at most", #whole // 1000000, MOST // 1000000))
+  end
   local packed, why2 = Compress.encode("zstd", whole)
   if packed == nil then return nil, why2 end
   local nonce, why3 = Rand.entropy(Cipher.extended_nonce_length)

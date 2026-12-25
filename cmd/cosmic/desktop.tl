@@ -50,12 +50,17 @@ local record File
   gzip?: string
 end
 
---- The file of the page at `path`, which this cosmic carries, or nil and why not.
-local function carried(path: string): (File) | (nil, Failure)
+--- The row of the file of the page at `path`, or none.
+local function rows_of(path: string): ({Sqlite.Row}) | (nil, Failure)
   local databases = Store.databases()
   -- The binary's own database is always the last of them.
-  local rows, why = Array.at(databases, #databases):rows(
+  return Array.at(databases, #databases):rows(
     "SELECT type, data, gzip FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = "desktop/" .. path } })
+end
+
+--- The file of the page at `path`, which this cosmic carries, or nil and why not.
+local function carried(path: string): (File) | (nil, Failure)
+  local rows, why = rows_of(path)
   if rows == nil then return nil, why end
   local row = rows[1]
   if row == nil then return nil, Failure.new(path .. ": the page has no such file") end
@@ -86,7 +91,9 @@ end
 local function own(): (string) | (nil, Failure)
   local whole, why = Store.own_database()
   if whole == nil then return nil, why end
-  if carried("state.sealed") == nil then return whole end
+  local state, unread = rows_of("state.sealed")
+  if state == nil then return nil, unread end
+  if #state == 0 then return whole end
   return made_by(function(path: string): (true) | (nil, Failure)
     local wrote, why2 = Fs.write(path, whole)
     if wrote == nil then return nil, why2 end

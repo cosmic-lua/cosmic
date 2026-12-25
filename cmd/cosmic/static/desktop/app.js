@@ -195,7 +195,7 @@ const tab = {
   /** Saves a cosmic with the desktop in it. */
   download: async () => {
     const {hand, pack} = await import('./carry.js');
-    // Nothing is written between the marks and what is taken, so no file of an agent's goes without its mark.
+    // Nothing is written between the marks and what is taken, so a file of an agent's goes with the mark that the page keeps of it.
     return hand(await pack(cosmic, COSMIC, work => change(async () => {
       await keepShape();
       return kernel.next(async () => { if (!await kernel.store()) throw new Error('there is no room to keep what agents wrote'); return work(); });
@@ -429,7 +429,7 @@ async function desktop(key) {
   invitations(() => invite().catch(error => note(error.message)));
   if (carried() && (await tab.secret('carried')).value !== carried()) {
     shellWindow().terminal.say('This cosmic carries another desktop than the one you see.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
-    await tab.secret('carried', carried());
+    await tab.secret('carried', carried()).catch(error => note(error.message));
   }
   // After the command line has loaded, so that nothing is loaded twice.
   all.then(kept).catch(error => note(error.message));
@@ -1586,6 +1586,8 @@ async function arrive() {
   splash('Your desktop is in this cosmic', 'Its key opens it in this browser, and you go on where you were.', 'Open', null);
   const {unpack} = await import('./carry.js');
   await unpack(cosmic, {name: carried(), act: $('act'), say: text => { $('note').textContent = text; }, seal: tab.unsealed() ? async () => { if (!tab.locked()) await tab.lock(); } : null});
+  // Nothing begins on what is left of one that did not come whole.
+  await cosmic('empty');
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }

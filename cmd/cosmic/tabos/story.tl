@@ -253,7 +253,7 @@ open agent                      one more of them, with a chat of its own
 cosmic tailscale up             your other machines
 cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
 cosmic lock                     a lock that only your passkey opens
-cosmic download                 all of this in one file, to go on elsewhere
+cosmic download                 all of this, in one file
 
 files  machines  log            more windows
 ]==]

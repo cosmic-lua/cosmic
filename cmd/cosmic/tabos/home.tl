@@ -146,7 +146,10 @@ function Home.settle(keys: Keys, files: Files): (true) | (nil, Failure)
   if opening == false then return true end
   local rows, why2 = files.db:rows("SELECT 1 FROM file LIMIT 1")
   if rows == nil then return nil, why2 end
-  return keys.db:exec(if #rows == 0 then "DELETE FROM keep" else "DELETE FROM keep WHERE name = '" .. Home.OPENING .. "'" end)
+  if #rows == 0 then return keys.db:exec("DELETE FROM keep") end
+  -- All is there, so a store that takes no change now opens all the same, and the next start tries again.
+  local _, _ = keys.db:run("DELETE FROM keep WHERE name = ?1", { Home.OPENING })
+  return true
 end
 
 --- Opens both databases in the directory `dir`.

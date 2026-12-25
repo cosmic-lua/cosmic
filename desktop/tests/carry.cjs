@@ -44,5 +44,5 @@ t=await fresh('third',{offer:true});await t.p.waitForSelector('#gate input');awa
 // Or it begins empty.
 t=await fresh('none',{offer:true});await t.p.click('#gate button:text("Begin with an empty one")');await t.idle();assert(!/later/.test(await t.run('ls')));assert.equal(await secret(t,'openrouter'),'');
 // It says once that another is in it.
-const hints=async()=>(await t.text()).split('carries another desktop').length-1;await t.p.waitForFunction(()=>/carries another desktop/.test(document.querySelector('.term').innerText));await t.p.reload();await t.idle();assert(await hints()<=1);await t.ctx.close();
+const hints=async()=>(await t.text()).split('carries another desktop').length-1;await t.p.waitForFunction(()=>/carries another desktop/.test(document.querySelector('.term').innerText));await t.p.waitForFunction(async()=>(await tab.cosmic('secret',{name:'carried'})).value===document.documentElement.dataset.carries);await t.p.reload();await t.idle();await t.p.waitForTimeout(1500);assert(await hints()<=1);await t.ctx.close();
 await ended();console.log('good')})().catch(e=>{console.log('ERR',e.stack);served?.kill();process.exit(1)});
