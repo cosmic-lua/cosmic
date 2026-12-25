@@ -134,14 +134,6 @@ local record Pages
   type PageStream = PageStream
 end
 
-local running, _ = sys.uname()
-local here = running ~= nil and running.sysname == "wasi"
-
---- Whether this program runs in a page.
-function Pages.here(): boolean
-  return here
-end
-
 --- The stream `url` leads to, which the page may not have opened yet.
 function Pages.open(url: string): (PageStream) | (nil, Failure)
   local fd, why, errno = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)

@@ -30,6 +30,7 @@ local Tls = require("cosmic.tls")
 local Upload = require("cosmic.http.upload")
 local Url = require("cosmic.url")
 local Waits = require("internal.cosmic.waits")
+local Wasm = require("internal.cosmic.wasm")
 local type wire = require("cosmic.http.wire")
 local Connection = require("internal.cosmic.connection")
 
@@ -265,7 +266,7 @@ end
 --- request's own, if earlier. A limit of 0 is none, as curl's. In a page
 --- there is none but `opts`', as the page may ask the person first.
 local function connect_deadline(opts: Fetch.Options, deadline: integer?): integer?
-  local limit = opts.connect_timeout_ns or (if Pages.here() then 0 else CONNECT_NS end)
+  local limit = opts.connect_timeout_ns or (if Wasm.here then 0 else CONNECT_NS end)
   local own = if limit > 0 then deadline_of(limit, Clock.monotonic_ns()) else nil end
   if own == nil or (deadline ~= nil and deadline < own) then return deadline end
   return own
@@ -541,7 +542,7 @@ end
 local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
   if opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil then return nil, "" end
   -- The page goes its own way.
-  if Pages.here() then return nil, "" end
+  if Wasm.here then return nil, "" end
   local host = hop.parts.host
   if Ip.partial(host) then
     return nil, ("http: the URL's host %q is no name, and no address in full, as 127.0.0.1"):format(host)
@@ -561,7 +562,7 @@ end
 local function networked(host: string, port: integer, client: Tls.Client?, deadline: integer?, public: boolean): (Net.Conn) | (nil, Failure)
   if port == 0 then return nil, Failure.new(host .. " port 0: there is no such port") end
   -- A name of this machine's leads nowhere else, whatever DNS says. A page has names of its own.
-  local addresses = if not Pages.here() and Url.loopback(host, { browser = true }) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
+  local addresses = if not Wasm.here and Url.loopback(host, { browser = true }) and Ip.address(host) == nil then { "127.0.0.1", "::1" } else nil end
   return Net.dial(host, port, { connect_ns = Clock.left(deadline), addresses = addresses, tls = client, public_only = public })
 end
 
@@ -614,7 +615,7 @@ end
 --- Whether the browser is to make the request of `hop`, with its own TLS: over https in a page, where `opts` asks nothing
 --- of the TLS or the address that the browser does not do. Anything else goes as elsewhere, by [`Net.dial`].
 local function by_browser(hop: Hop, opts: Fetch.Options): boolean
-  return Pages.here() and hop.parts.scheme == "https" and opts.dial == nil and opts.via == nil and opts.script == nil and
+  return Wasm.here and hop.parts.scheme == "https" and opts.dial == nil and opts.via == nil and opts.script == nil and
     opts.roots == nil and opts.ca == nil and not (hop.first and (opts.pin ~= nil or opts.identity ~= nil)) and
     not public_alone(hop, opts)
 end
@@ -1031,7 +1032,7 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES,
       low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS },
     -- A page's stream takes a write whole, and has no part of one to offer.
-    body_first = scripted or (Pages.here() and not Poll.in_task()),
+    body_first = scripted or (Wasm.here and not Poll.in_task()),
     give_back = function(conn: Net.Conn, parser: wire.Parser)
       if scripted then
         local _, _ = conn:close()
