@@ -1969,6 +1969,29 @@ local function read_index(path: string, gitdir: string): (Index) | (nil, Failure
   }
 end
 
+--- Marks in `dirs` each directory on the way to `path`, whose own are marked where one of them is.
+local function mark_dirs(dirs: mut {string:boolean}, path: string)
+  local dir = Fs.dirname(path)
+  while dir ~= "." and dirs[dir] == nil do
+    dirs[dir] = true
+    dir = Fs.dirname(dir)
+  end
+end
+
+--- The paths of `files` that are both a file and a directory, sorted.
+local function clashing(files: {string:Git.TreeEntry}): {string}
+  local dirs: mut {string:boolean} = {}
+  for path in pairs(files) do
+    mark_dirs(dirs, path)
+  end
+  local out: mut {string} = {}
+  for path in pairs(files) do
+    if dirs[path] == true then out[#out + 1] = path end
+  end
+  table.sort(out)
+  return out
+end
+
 --- `tree`, a cache tree's bytes, for an index whose entries at the paths
 --- `changed` changed: each directory on the way to one says its tree is
 --- not known, so git writes it again, and one that stood where a file now
@@ -1978,11 +2001,7 @@ end
 local function cache_tree_without(tree: string, changed: {string:boolean}): string?
   local stale: mut {string:boolean} = { [""] = true }
   for path in pairs(changed) do
-    local dir = Fs.dirname(path)
-    while dir ~= "." and stale[dir] == nil do
-      stale[dir] = true
-      dir = Fs.dirname(dir)
-    end
+    mark_dirs(stale, path)
   end
   local at = 1
   -- The node at `at`, whose directory is under `above`: its bytes, "" for one that goes.
@@ -3393,6 +3412,18 @@ local record Painted
   bits: {string:integer}
   --- Each of them that was read.
   commits: {string:Git.Commit}
+end
+
+--- Takes out the directory `top` where `made`, else what is in it.
+local function clear_out(top: string, made: boolean)
+  if made then
+    local _, _ = Fs.remove_tree(top)
+    return
+  end
+  local inside, _ = Fs.list(top)
+  for _, name in ipairs(inside or {}) do
+    local _, _ = Fs.remove_tree(top .. "/" .. name)
+  end
 end
 
 local class Repository is Git.Repo
@@ -4857,11 +4888,7 @@ local class Repository is Git.Repo
     -- The directories a put file is in.
     local put_dirs: mut {string:boolean} = {}
     for path in pairs(put) do
-      local dir = Fs.dirname(path)
-      while dir ~= "." and put_dirs[dir] == nil do
-        put_dirs[dir] = true
-        dir = Fs.dirname(dir)
-      end
+      mark_dirs(put_dirs, path)
     end
     -- Whether a directory is, or is in, a path now put as a file, by directory.
     local covered: mut {string:boolean} = { ["."] = false }
@@ -6901,11 +6928,8 @@ local class Repository is Git.Repo
   end
 
   function fast_forward(self, rev: string, given?: Git.Person): (string) | (nil, Failure)
-    local target, ttrouble = self:rev(rev)
+    local target, ttrouble = self:commit_at(rev)
     if target == nil then return nil, ttrouble end
-    local peeled, ptrouble = self:peel(target)
-    if peeled == nil then return nil, ptrouble end
-    target = peeled
     local commit, ctrouble = self:commit_info(target)
     if commit == nil then return nil, ctrouble end
     local ref, rtrouble = self:head_ref()
@@ -6967,6 +6991,16 @@ local class Repository is Git.Repo
     return false
   end
 
+  --- The worktree's status, refused where a tracked file has changes.
+  function unchanged(self): (Git.Status) | (nil, Failure)
+    local st, trouble = self:status()
+    if st == nil then return nil, trouble end
+    if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.filtered > 0 then
+      return refuse("the worktree has changes to tracked files; commit them or set them aside first")
+    end
+    return st
+  end
+
   --- Makes the index and the worktree the files of `new`, which stand
   --- for the tree of a commit HEAD is about to move to, from `old`, the
   --- files of HEAD's tree. Refused, with nothing written, when a tracked
@@ -6991,12 +7025,9 @@ local class Repository is Git.Repo
     -- commit it is about to hold, which status would read as deleted.
     local st: Git.Status = { staged = {}, unstaged = {}, unmerged = {}, untracked = {}, filtered = {} }
     if fresh ~= true then
-      local seen, strouble = self:status()
+      local seen, strouble = self:unchanged()
       if seen == nil then return nil, strouble end
       st = seen
-    end
-    if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.filtered > 0 then
-      return refuse("the worktree has changes to tracked files; commit them or set them aside first")
     end
     local writes: mut {string} = {}
     local removes: mut {string} = {}
@@ -7045,32 +7076,19 @@ local class Repository is Git.Repo
       going_folded[path:lower()] = true
       local key = if fold then path:lower() else path end
       going_keys[key] = true
-      local dir = Fs.dirname(key)
-      while dir ~= "." and dir ~= "" and dir ~= "/" do
-        going_dirs[dir] = true
-        dir = Fs.dirname(dir)
-      end
+      mark_dirs(going_dirs, key)
     end
     -- Those of them that keep a tracked file.
     local staying_dirs: mut {string:boolean} = {}
     for path in pairs(old) do
-      local stays = going[path] == nil
-      local dir = Fs.dirname(path)
-      while dir ~= "." and dir ~= "" and dir ~= "/" do
-        tracked_dirs[dir] = true
-        if stays then staying_dirs[dir] = true end
-        dir = Fs.dirname(dir)
-      end
+      mark_dirs(tracked_dirs, path)
+      if going[path] == nil then mark_dirs(staying_dirs, path) end
     end
     local untracked_dirs: mut {string:boolean} = {}
     for _, listed in ipairs(st.untracked) do
       local path = (listed:gsub("/+$", ""))
+      mark_dirs(untracked_dirs, path)
       untracked_dirs[path] = true
-      local dir = Fs.dirname(path)
-      while dir ~= "." and dir ~= "" and dir ~= "/" do
-        untracked_dirs[dir] = true
-        dir = Fs.dirname(dir)
-      end
     end
     -- What the system refuses to make is refused before any change: a
     -- name past 255 bytes, a link target that is empty, holds a NUL or
@@ -7098,14 +7116,9 @@ local class Repository is Git.Repo
     end
     -- A file and a directory may not stand at one path: a link written
     -- at `a` would stop `a/b` partway through.
-    for path in pairs(new) do
-      local prefix = ""
-      for part in path:gmatch("[^/]+") do
-        if prefix ~= "" and new[prefix] ~= nil then
-          return refuse(prefix .. " is both a file and a directory in the tree " .. verb .. " moves to")
-        end
-        prefix = if prefix == "" then part else prefix .. "/" .. part end
-      end
+    local clash = clashing(new)[1]
+    if clash ~= nil then
+      return refuse(clash .. " is both a file and a directory in the tree " .. verb .. " moves to")
     end
     -- Every refusal comes before the first change: each blob is read,
     -- and what `add` would refuse is refused here.
@@ -7412,11 +7425,7 @@ local class Repository is Git.Repo
     if fold then
       local new_dirs: mut {string:boolean} = {}
       for path in pairs(new) do
-        local dir = Fs.dirname(path)
-        while dir ~= "." and dir ~= "" and dir ~= "/" do
-          new_dirs[dir] = true
-          dir = Fs.dirname(dir)
-        end
+        mark_dirs(new_dirs, path)
       end
       local old_by_folded: mut {string:string} = {}
       for dir in pairs(tracked_dirs) do
@@ -7477,12 +7486,8 @@ local class Repository is Git.Repo
     end
     for _, p in ipairs(writes) do
       paths[#paths + 1] = p
+      mark_dirs(written, key_of(p))
       written[key_of(p)] = true
-      local dir = Fs.dirname(p)
-      while dir ~= "." and dir ~= "" and dir ~= "/" do
-        written[key_of(dir)] = true
-        dir = Fs.dirname(dir)
-      end
     end
     for _, p in ipairs(removes) do
       local covered = written[key_of(p)] == true
@@ -7844,7 +7849,6 @@ local class Repository is Git.Repo
         elseif b ~= nil and tm == b.mode then
           mode = om
         end
-        local blobs: mut {string} = {}
         local function text_of(e: Git.TreeEntry?): (string) | (nil, Failure)
           if e == nil then return "" end
           local blob, btrouble = self:read_kind(e.oid, "blob")
@@ -7857,15 +7861,10 @@ local class Repository is Git.Repo
         if ot == nil then return nil, ow end
         local tt, tw = text_of(t)
         if tt == nil then return nil, tw end
-        blobs = { bt, ot, tt }
-        local binary = false
-        for _, text in ipairs(blobs) do
-          if text:find("%z") ~= nil then binary = true end
-        end
-        if mode == nil or binary then
+        if mode == nil or bt:find("%z") ~= nil or ot:find("%z") ~= nil or tt:find("%z") ~= nil then
           clash = true
         else
-          local result = Merge.three(blobs[1]!, blobs[2]!, blobs[3]!)
+          local result = Merge.three(bt, ot, tt)
           if result.conflicts > 0 then
             clash = true
           else
@@ -7881,14 +7880,8 @@ local class Repository is Git.Repo
       if took ~= nil then merged[path] = took end
     end
     -- A file and a directory may not stand at one path.
-    for path in pairs(merged) do
-      local prefix = ""
-      for part in path:gmatch("[^/]+") do
-        if prefix ~= "" and merged[prefix] ~= nil then
-          conflicts[#conflicts + 1] = prefix
-        end
-        prefix = if prefix == "" then part else prefix .. "/" .. part end
-      end
+    for _, path in ipairs(clashing(merged)) do
+      conflicts[#conflicts + 1] = path
     end
     if #conflicts > 0 then
       table.sort(conflicts)
@@ -7897,134 +7890,110 @@ local class Repository is Git.Repo
     return merged
   end
 
-  function merge(self, rev: string, given?: Git.Person): (string, string) | (nil, Failure)
-    local target, ttrouble = self:rev(rev)
+  --- Brings the commit `rev` names into HEAD's branch: nothing to do where HEAD holds it, a fast-forward where it holds
+  --- HEAD, and else `apart`, called with the ref HEAD moves, HEAD's commit, `rev`'s, and their merge base, once no
+  --- tracked file has changes.
+  function bring_in(self, rev: string, given: Git.Person?,
+                    apart: function(ref: string, head: string, target: string, common: string): (string, string) | (nil, Failure)):
+      (string, string) | (nil, Failure)
+    local target, ttrouble = self:commit_at(rev)
     if target == nil then return nil, ttrouble end
-    local peeled, ptrouble = self:peel(target)
-    if peeled == nil then return nil, ptrouble end
-    target = peeled
     local ref, rtrouble = self:head_ref()
     if ref == nil then return nil, rtrouble end
     local head, htrouble = self:head()
     if head == nil then return nil, htrouble end
-    if head == false then
-      local oid, ftrouble = self:fast_forward(rev, given)
-      if oid == nil then return nil, ftrouble end
-      return oid, "fast-forward"
+    local common = head
+    if head ~= false then
+      local base, mtrouble = self:merge_base(head, target)
+      if base == nil then return nil, mtrouble end
+      if base == target then return head, "up to date" end
+      common = base
     end
-    local common, mtrouble = self:merge_base(head, target)
-    if common == nil then return nil, mtrouble end
-    if common == target then return head, "up to date" end
-    if common == head then
+    if head == false or common == head then
       local oid, ftrouble = self:fast_forward(rev, given)
       if oid == nil then return nil, ftrouble end
       return oid, "fast-forward"
     end
     if common == false then return refuse(rev .. " shares no history with HEAD") end
-    local st, strouble = self:status()
-    if st == nil then return nil, strouble end
-    if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.filtered > 0 then
-      return refuse("the worktree has changes to tracked files; commit them or set them aside first")
-    end
-    local base_files, bf = self:files(common)
-    if base_files == nil then return nil, bf end
-    local ours_files, ouf = self:files(head)
-    if ours_files == nil then return nil, ouf end
-    local theirs_files, tf = self:files(target)
-    if theirs_files == nil then return nil, tf end
-    local merged, mgtrouble = self:merge_files(base_files, ours_files, theirs_files, "merging " .. rev)
-    if merged == nil then return nil, mgtrouble end
-    local tree, wtrouble = self:tree_of_files(merged)
-    if tree == nil then return nil, wtrouble end
-    local who = self:actor(given)
-    local oid, ctrouble = self:commit_object(tree, { head, target }, who, who, "Merge " .. rev)
-    if oid == nil then return nil, ctrouble end
-    local held_ref: string = if ref ~= false then ref else "HEAD" end
-    local moved, utrouble = self:move_head(ours_files, merged, "merge", held_ref, head, oid,
-      "merge " .. rev .. ": Merge made by the three-way strategy", who)
-    if not moved then return nil, utrouble end
-    return oid, "merge"
+    local clean, cltrouble = self:unchanged()
+    if clean == nil then return nil, cltrouble end
+    return apart(if ref ~= false then ref else "HEAD" end, head, target, common)
   end
 
-  function rebase(self, onto: string, given?: Git.Person): (string, string) | (nil, Failure)
-    local target, ttrouble = self:rev(onto)
-    if target == nil then return nil, ttrouble end
-    local peeled, ptrouble = self:peel(target)
-    if peeled == nil then return nil, ptrouble end
-    target = peeled
-    local ref, rtrouble = self:head_ref()
-    if ref == nil then return nil, rtrouble end
-    local head, htrouble = self:head()
-    if head == nil then return nil, htrouble end
-    if head == false then
-      local oid, ftrouble = self:fast_forward(onto, given)
-      if oid == nil then return nil, ftrouble end
-      return oid, "fast-forward"
-    end
-    local common, mtrouble = self:merge_base(head, target)
-    if common == nil then return nil, mtrouble end
-    if common == target then return head, "up to date" end
-    if common == head then
-      local oid, ftrouble = self:fast_forward(onto, given)
-      if oid == nil then return nil, ftrouble end
-      return oid, "fast-forward"
-    end
-    if common == false then return refuse(onto .. " shares no history with HEAD") end
-    local st, strouble = self:status()
-    if st == nil then return nil, strouble end
-    if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.filtered > 0 then
-      return refuse("the worktree has changes to tracked files; commit them or set them aside first")
-    end
-    -- HEAD's commits since the common ancestor, newest first.
-    local replay: mut {Git.Commit} = {}
-    local at = head
-    while at ~= common do
-      local c, ctrouble = self:commit_info(at)
-      if c == nil then return nil, ctrouble end
-      if #c.parents ~= 1 then
-        return refuse("rebase replays a line of commits, and " .. at:sub(1, 7) .. " is a merge or a root")
-      end
-      replay[#replay + 1] = c
-      at = c.parents[1]!
-    end
-    local old_files, ouf = self:files(head)
-    if old_files == nil then return nil, ouf end
-    local tip = target
-    local tip_files, tf = self:files(target)
-    if tip_files == nil then return nil, tf end
-    local who = self:actor(given)
-    for i = #replay, 1, -1 do
-      local c = replay[i]!
-      -- Each commit is made when it is replayed, as git makes it.
-      who = self:actor(given)
-      local parent_files, pf = self:files(c.parents[1]!)
-      if parent_files == nil then return nil, pf end
-      local c_files, cf = self:files(c.oid)
-      if c_files == nil then return nil, cf end
-      local subject = c.message:match("^[^\n]*") or ""
-      local merged, mgtrouble = self:merge_files(parent_files, tip_files, c_files,
-        "replaying " .. c.oid:sub(1, 7) .. " " .. subject)
+  function merge(self, rev: string, given?: Git.Person): (string, string) | (nil, Failure)
+    return self:bring_in(rev, given, function(ref: string, head: string, target: string, common: string): (string, string) | (nil, Failure)
+      local base_files, bf = self:files(common)
+      if base_files == nil then return nil, bf end
+      local ours_files, ouf = self:files(head)
+      if ours_files == nil then return nil, ouf end
+      local theirs_files, tf = self:files(target)
+      if theirs_files == nil then return nil, tf end
+      local merged, mgtrouble = self:merge_files(base_files, ours_files, theirs_files, "merging " .. rev)
       if merged == nil then return nil, mgtrouble end
       local tree, wtrouble = self:tree_of_files(merged)
       if tree == nil then return nil, wtrouble end
-      local tip_commit, tcrouble = self:commit_info(tip)
-      if tip_commit == nil then return nil, tcrouble end
-      -- A commit whose change is already there is dropped, as git does;
-      -- one that was empty to begin with is kept, as git keeps it.
-      local parent_commit, pctrouble = self:commit_info(c.parents[1]!)
-      if parent_commit == nil then return nil, pctrouble end
-      if tree ~= tip_commit.tree or c.tree == parent_commit.tree then
-        local oid, ctrouble = self:commit_object(tree, { tip }, c.author, who, c.message)
-        if oid == nil then return nil, ctrouble end
-        tip = oid
-        tip_files = merged
+      local who = self:actor(given)
+      local oid, ctrouble = self:commit_object(tree, { head, target }, who, who, "Merge " .. rev)
+      if oid == nil then return nil, ctrouble end
+      local moved, utrouble = self:move_head(ours_files, merged, "merge", ref, head, oid,
+        "merge " .. rev .. ": Merge made by the three-way strategy", who)
+      if not moved then return nil, utrouble end
+      return oid, "merge"
+    end)
+  end
+
+  function rebase(self, onto: string, given?: Git.Person): (string, string) | (nil, Failure)
+    return self:bring_in(onto, given, function(ref: string, head: string, target: string, common: string): (string, string) | (nil, Failure)
+      -- HEAD's commits since the common ancestor, newest first.
+      local replay: mut {Git.Commit} = {}
+      local at = head
+      while at ~= common do
+        local c, ctrouble = self:commit_info(at)
+        if c == nil then return nil, ctrouble end
+        if #c.parents ~= 1 then
+          return refuse("rebase replays a line of commits, and " .. at:sub(1, 7) .. " is a merge or a root")
+        end
+        replay[#replay + 1] = c
+        at = c.parents[1]!
       end
-    end
-    local held_ref: string = if ref ~= false then ref else "HEAD" end
-    local moved, utrouble = self:move_head(old_files, tip_files, "rebase", held_ref, head, tip,
-      "rebase (finish): " .. held_ref .. " onto " .. target, who)
-    if not moved then return nil, utrouble end
-    return tip, "rebase"
+      local old_files, ouf = self:files(head)
+      if old_files == nil then return nil, ouf end
+      local tip = target
+      local tip_files, tf = self:files(target)
+      if tip_files == nil then return nil, tf end
+      local who = self:actor(given)
+      for i = #replay, 1, -1 do
+        local c = replay[i]!
+        -- Each commit is made when it is replayed, as git makes it.
+        who = self:actor(given)
+        local parent_files, pf = self:files(c.parents[1]!)
+        if parent_files == nil then return nil, pf end
+        local c_files, cf = self:files(c.oid)
+        if c_files == nil then return nil, cf end
+        local subject = c.message:match("^[^\n]*") or ""
+        local merged, mgtrouble = self:merge_files(parent_files, tip_files, c_files,
+          "replaying " .. c.oid:sub(1, 7) .. " " .. subject)
+        if merged == nil then return nil, mgtrouble end
+        local tree, wtrouble = self:tree_of_files(merged)
+        if tree == nil then return nil, wtrouble end
+        local tip_commit, tcrouble = self:commit_info(tip)
+        if tip_commit == nil then return nil, tcrouble end
+        -- A commit whose change is already there is dropped, as git does;
+        -- one that was empty to begin with is kept, as git keeps it.
+        local parent_commit, pctrouble = self:commit_info(c.parents[1]!)
+        if parent_commit == nil then return nil, pctrouble end
+        if tree ~= tip_commit.tree or c.tree == parent_commit.tree then
+          local oid, ctrouble = self:commit_object(tree, { tip }, c.author, who, c.message)
+          if oid == nil then return nil, ctrouble end
+          tip = oid
+          tip_files = merged
+        end
+      end
+      local moved, utrouble = self:move_head(old_files, tip_files, "rebase", ref, head, tip,
+        "rebase (finish): " .. ref .. " onto " .. target, who)
+      if not moved then return nil, utrouble end
+      return tip, "rebase"
+    end)
   end
 
   --- The common directory with no link and no `..` in it, and the main
@@ -8115,10 +8084,8 @@ local class Repository is Git.Repo
   end
 
   function worktree_add(self, path: string, rev: string): (Git.Repo) | (nil, Failure)
-    local named, rtrouble = self:rev(rev)
-    if named == nil then return nil, rtrouble end
-    local oid, ptrouble = self:peel(named)
-    if oid == nil then return nil, ptrouble end
+    local oid, rtrouble = self:commit_at(rev)
+    if oid == nil then return nil, rtrouble end
     local commit, ctrouble = self:commit_info(oid)
     if commit == nil then return nil, ctrouble end
     local files, ftrouble = self:files(oid)
@@ -8190,14 +8157,7 @@ local class Repository is Git.Repo
     -- given, which stays.
     local function undo(_: nil, trouble: Failure): (nil, Failure)
       local _, _ = Fs.remove_tree(admin)
-      if made_top then
-        local _, _ = Fs.remove_tree(top)
-      else
-        local inside, _ = Fs.list(top)
-        for _, entry in ipairs(inside or {}) do
-          local _, _ = Fs.remove_tree(top .. "/" .. entry)
-        end
-      end
+      clear_out(top, made_top)
       return nil, trouble
     end
     -- Locked while it is made, as git locks it, so a prune meanwhile
@@ -8618,14 +8578,7 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
   local empty, etrouble = Git.init(top, branch)
   if empty == nil then return nil, etrouble end
   local function undo(_: nil, why: Failure): (nil, Failure)
-    if there == nil then
-      local _, _ = Fs.remove_tree(top)
-    else
-      local inside, _ = Fs.list(top)
-      for _, name in ipairs(inside or {}) do
-        local _, _ = Fs.remove_tree(top .. "/" .. name)
-      end
-    end
+    clear_out(top, there == nil)
     return nil, why
   end
   local one = if branch ~= nil then "refs/heads/" .. branch else "HEAD" end
