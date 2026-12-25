@@ -246,9 +246,21 @@ async function programs() {
     stream.opened();
     return {write: bytes => { setTimeout(() => stream.push(bytes), 5); }, close() {}};
   };
+  // A server that hangs up on what is no request, and says what it was sent.
+  const plain = (url, stream) => {
+    stream.opened();
+    return {write: bytes => {
+      const first = Buffer.from(bytes).toString().split('\r\n'), proxied = first.some(line => /^proxy-/i.test(line));
+      if (/^GET /.test(first[0])) stream.push(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Length: ${first[0].length}\r\n\r\n${first[0]}`));
+      else stream.fail(bytes[0] === 22 ? 'a TLS hello' : 'in the clear');
+      assert(!proxied, 'a proxy of the environment is told its password');
+    }, close() {}};
+  };
+  const ways = {'192.0.2.1:7': echo, '192.0.2.2:443': plain, 'far.example:443': plain, 'plain.example:80': plain, 'silent.example:7': () => ({write() {}, close() {}})};
   const tcp = (url, stream) => {
-    if (url === 'tcp:192.0.2.1:7') return echo(url, stream);
-    throw new Error('no way there');
+    const way = ways[url.slice(4)];
+    if (!way) throw new Error('no way there');
+    return way(url, stream);
   };
   // The page's TLS: a request comes in the clear.
   const tls = (url, stream) => {
@@ -260,14 +272,18 @@ async function programs() {
     }, close() {}};
   };
   for (const visit of [1, 2]) {
-    const said = [], host = new Host({args: ['page'], schemes: {echo, tcp, tls}, out: (fd, bytes) => fd === 1 && said.push(bytes)});
+    const said = [], host = new Host({args: ['page'], schemes: {echo, tcp, tls}, env: {http_proxy: 'http://me:secret@proxy.example:3128'},
+      out: (fd, bytes) => fd === 1 && said.push(bytes)});
     setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
     const files = await PrivateFiles.open('program', sealed);
     host.mount('/data', files);
     const status = await host.run(compiled);
     files.close();
     assert.equal(Buffer.concat(said).toString(), `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped late\ntcp by address\nhttps tls:far.example:443\n` +
-      `dial tcp:nowhere.example:7: Connection refused\nvisits ${visit}\n`);
+      'refused Connection refused true\nsilent timeout\n' +
+      'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
+      'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
+      `proxy GET /x HTTP/1.1\nvisits ${visit}\n`);
     assert.equal(status, 7);
   }
 }

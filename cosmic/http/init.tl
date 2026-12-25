@@ -276,6 +276,14 @@ local record Http
   --- it ([`Http.FOREVER`] for no bound): one without it raises.
   --- `digests` is read only by [`Http.download`].
   ---
+  --- In a program that runs in a web page, the browser makes an https
+  --- request, by its own rules: it checks the certificate, follows
+  --- redirects itself, and lets the page read only what the site lets
+  --- other origins read. One with `roots`, `ca`, `classical`, `pin` or
+  --- `identity` is made by [`Net.dial`] instead, which reaches what the page
+  --- can connect to, and one held by `public_only` fails. The proxies of
+  --- the environment are not used there.
+  ---
   --- `via`, a unix address ([`Net.unix`]), sends the request over the
   --- socket file at its path instead of the network. The URL still gives
   --- the request line and the Host header, so `http://docker/containers/json`
@@ -460,7 +468,9 @@ local record Http
     --- Opens each of the request's connections in place of the
     --- network, from its host and port: see above.
     dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
-    --- How long connecting may take, in nanoseconds; 30 seconds by default.
+    --- How long connecting may take, in nanoseconds; 30 seconds by
+    --- default, and no limit of its own in a web page, which may ask the
+    --- person before it connects.
     connect_timeout_ns?: integer
     --- How long the whole request may take, in nanoseconds, above 0;
     --- [`Http.FOREVER`] for no limit. Every request states it, so that

@@ -262,9 +262,10 @@ local function deadline_of(ns: integer, now: integer): integer?
 end
 
 --- When connecting ends: at `opts`' limit, or `deadline`, the
---- request's own, if earlier. A limit of 0 is none, as curl's.
+--- request's own, if earlier. A limit of 0 is none, as curl's. In a page
+--- there is none but `opts`', as the page may ask the person first.
 local function connect_deadline(opts: Fetch.Options, deadline: integer?): integer?
-  local limit = opts.connect_timeout_ns or CONNECT_NS
+  local limit = opts.connect_timeout_ns or (if Pages.here() then 0 else CONNECT_NS end)
   local own = if limit > 0 then deadline_of(limit, Clock.monotonic_ns()) else nil end
   if own == nil or (deadline ~= nil and deadline < own) then return deadline end
   return own
@@ -539,6 +540,8 @@ end
 --- system's reading, and look like a name to every rule here.
 local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
   if opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil then return nil, "" end
+  -- The page goes its own way.
+  if Pages.here() then return nil, "" end
   local host = hop.parts.host
   if Ip.partial(host) then
     return nil, ("http: the URL's host %q is no name, and no address in full, as 127.0.0.1"):format(host)
@@ -608,6 +611,14 @@ local function proxied(call: Dialing, proxy: Proxy.Chosen, host: string, port: i
   end
 end
 
+--- Whether the browser is to make the request of `hop`, with its own TLS: over https in a page, where `opts` asks nothing
+--- of the TLS or the address that the browser does not do. Anything else goes as elsewhere, by [`Net.dial`].
+local function by_browser(hop: Hop, opts: Fetch.Options): boolean
+  return Pages.here() and hop.parts.scheme == "https" and opts.dial == nil and opts.via == nil and opts.script == nil and
+    opts.roots == nil and opts.ca == nil and opts.classical ~= true and not (hop.first and (opts.pin ~= nil or opts.identity ~= nil)) and
+    not public_alone(hop, opts)
+end
+
 --- A connection to `hop` over `opts.dial`, `opts.via`, `opts.script` or
 --- the network, through `proxy` there, and TLS for https, its handshake
 --- done and `protocol` offered by ALPN, by `deadline`.
@@ -615,8 +626,8 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
   local parts = hop.parts
   local host = parts.host
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
-  if Pages.here() and opts.dial == nil and opts.via == nil and opts.script == nil then
-    return Pages.connect(("%s:%s:%d"):format(if parts.scheme == "https" then "tls" else "tcp" end, host, port))
+  if by_browser(hop, opts) then
+    return Pages.connect("tls:" .. Ip.authority(host, port), Clock.left(deadline))
   end
   local client: Tls.Client? = nil
   if parts.scheme == "https" then
