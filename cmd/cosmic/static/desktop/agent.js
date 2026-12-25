@@ -270,8 +270,9 @@ export class Agent {
     const {desk} = this, had = new Set(desk.windows()), placed = w => { this.set(w, place, !had.has(w)); return this.row(w); };
     if (/^(terminal|files|machines|guide|log)$/.test(what)) {
       const w = what === 'terminal' ? desk.shell(this) : desk.open(what);
-      desk.did(this, `opened ${what}`, w);
-      return placed(w);
+      desk.did(this, `opened ${what}`, w); placed(w);
+      const problems = w.rest && await w.check();
+      return {...this.row(w), ...(problems ? {problems} : {})};
     }
     let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
     if (!/^\w+:/.test(what)) {
@@ -282,8 +283,8 @@ export class Agent {
       if (w.rest && !had.has(w)) w.opener = this;
       desk.did(this, `opened ${path}`, w); placed(w);
       // What is wrong with an app shows once it runs.
-      if (w.app) await w.check();
-      return this.row(w);
+      const problems = w.app && await w.check();
+      return {...this.row(w), ...(problems ? {problems} : {})};
     }
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
