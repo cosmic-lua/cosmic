@@ -42,13 +42,13 @@ export class Asker {
     });
   }
   /** Watches the question while it is there: once it moves, a finger may be on its way to something else, so it takes no
-   *  answer for a while; and it leaves a talk where a part of it is no longer seen. */
+   *  answer for a while, nor under the page's own modal dialog; and it leaves a talk where a part of it is no longer seen. */
   watch() {
     cancelAnimationFrame(this.watching);
     if (!this.waiting.length) return;
     const {node} = this;
-    if (node.parentNode !== document.body && !this.waiting[0].by?.talk?.takes(node, false)) document.body.append(node);
-    if (this.moved()) this.settle();
+    if (node.parentNode === document.body ? !node.matches(':popover-open') : !this.waiting[0].by?.talk?.takes(node, false)) this.over();
+    if (this.moved() || document.querySelector('dialog:modal')) this.settle();
     this.watching = requestAnimationFrame(() => this.watch());
   }
   /** Whether its buttons are elsewhere than when this was last asked. */
@@ -60,9 +60,17 @@ export class Asker {
   /** Puts the question where it is asked: into the talk with the agent that asks, as long as it is seen whole there, or over
    *  the windows. */
   place() {
-    const one = this.waiting[0], {node} = this, talk = one?.by?.talk;
-    if (talk?.takes(node, true)) return;
+    const {node} = this;
+    node.popover = null;
+    if (!this.waiting[0]?.by?.talk?.takes(node, true)) this.over();
+  }
+  /** Puts it over all that the page has, by the browser's own top layer: no `z-index` reaches it there. The page's own
+   *  modal dialog takes all clicks, so a question waits under it, and `watch` puts it over the page once that is closed. */
+  over() {
+    const {node} = this;
     if (node.parentNode !== document.body) document.body.append(node);
+    node.popover = null;
+    if (this.waiting.length && !document.querySelector('dialog:modal')) { node.popover = 'manual'; node.showPopover(); }
   }
   show() {
     const one = this.waiting[0];

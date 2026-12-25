@@ -961,7 +961,7 @@ function shellWindow(another = false, was, agent = null) {
     w.node.querySelector('.close').remove(); w.main = true; w.node.classList.add('first');
   }
   if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(scene.motd, 'hello');
-  w.gone = () => { if (w.chat) { document.body.append(asker.node); w.chat.shut(); } shell.stop(); };
+  w.gone = () => { if (w.chat) { asker.over(); w.chat.shut(); } shell.stop(); };
   if (!agent) worded(w, terminals);
   shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(scene.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
   // What the person types goes on where it went.
@@ -1144,7 +1144,7 @@ function chat(number = 1, name, model, starter) {
   if (model) w.chat.model = model;
   const fresh = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { w.title(titled); w.chat.fresh(); }});
   w.node.querySelector('.close').before(fresh);
-  w.gone = () => { document.body.append(asker.node); w.chat.shut(); if (number > 1 && w.chat.id) note(`“${titled}” is kept: open chat ${number}`); };
+  w.gone = () => { asker.over(); w.chat.shut(); if (number > 1 && w.chat.id) note(`“${titled}” is kept: open chat ${number}`); };
   // What an agent says to one that it starts comes right after this.
   const opens = () => { w.chat.open().catch(error => note(error.message)); };
   if (starter) { w.chat.id = 0; opens(); }
