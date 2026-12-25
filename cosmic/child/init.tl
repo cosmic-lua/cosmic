@@ -667,7 +667,13 @@ local record Options
   --- process Seatbelt already holds fails closed, as its profile is refused
   --- there, and nothing runs.
   ---
-  --- Where the platform has neither Landlock and seccomp nor Seatbelt the start
+  --- In a web page the page's host holds the child to
+  --- paths with letters of `rwxc`, caps, `connect`, `fork` and `fattr`, with no relay:
+  --- the page resolves a name that `connect` grants, and holds no address it
+  --- leads to. The start fails for a policy with anything else but `env`,
+  --- `set_env` and `tmp`.
+  ---
+  --- Where the platform has none of these the start
   --- fails. Nothing is printed about grants.
   policy?: Rules.Policy
   --- More policies the child is held to, as layers stacked on `policy`:
@@ -2990,19 +2996,6 @@ local function tailnet_merged(joined: Rules.Policy, opts: Options): (Resolved) |
   return { merged = merged, status = read }
 end
 
---- The real path of the program a bare name runs, found on this process's
---- PATH, so that what is granted is what runs. Nil and why where none is.
-local function found_program(name: string): (string) | (nil, Failure)
-  local on_path, absent = Proc.find(name)
-  -- The candidate named in the message, not as the path, so the step a caller adds comes before it.
-  if on_path == nil then
-    return nil, Failure.within(Failure.of_errno(absent.errno, absent.message), absent.path or name)
-  end
-  local real, real_trouble, errno = sys.realpath(on_path)
-  if real == nil then return nil, Failure.within(Failure.of_errno(errno, real_trouble), on_path) end
-  return real
-end
-
 --- The `rx` grants a host program's start adds: each of its start `files`
 --- (the program and the interpreters its start reads) that no grant of
 --- `giving` gives already and that `paths`, the policy's, let start
@@ -3246,7 +3239,7 @@ local function program_of(argv: {string}, relaunch: Proc.Relaunch?, file: boolea
   if relaunch ~= nil then
     path = assert(relaunch.argv[1], "a relaunch leads with its core")
   elseif not path:find("/", 1, true) then
-    local real, find_trouble = found_program(path)
+    local real, find_trouble = Hold.found_program(path)
     if real == nil then return nil, find_trouble end
     path = real
   elseif file then
@@ -3793,7 +3786,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   end
   local path = core or argv[1]
   if core == nil and not path:find("/", 1, true) then -- checked: nil_not_allowed
-    local real, trouble = found_program(path) -- checked: nil_not_allowed
+    local real, trouble = Hold.found_program(path) -- checked: nil_not_allowed
     if real == nil then return nil, trouble! end
     path = real
   end
@@ -3908,6 +3901,42 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     sandbox = sandbox, nests = false, seatbelt = true, argv = run_argv,
     fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end, credentials = secrets, tailnet_status = resolved.status,
     seatbelt_policy = policy, seatbelt_options = options }
+end
+
+--- A policy's start in a web page, whose host holds the child to it (core/wasm/host.mjs). Nil and why for
+--- what that host cannot hold. The program needs `rx`, or the start gives it to a file that the policy lets the child neither
+--- write nor replace; the child then reads that file and runs it no second time, as on Linux.
+local function held_by_page(argv: {string}, opts: Options, policy: Rules.Policy): (Held) | (nil, Failure)
+  local Page = require("cosmic.sandbox.page")
+  local merged, why = require("cosmic.sandbox").union(policy)
+  if merged == nil then return nil, why end
+  local lacks = Page.unsupported(merged)
+  if lacks ~= "" then return unplanned(lacks) end
+  if opts.routes ~= nil or opts.ask_connect ~= nil or opts.tailnet ~= nil or opts.tailscale ~= nil then
+    return unplanned("routes, ask_connect, tailnet and tailscale need the network relay, which cannot run in a web page")
+  end
+  local program = argv[1]!
+  if not program:find("/", 1, true) then
+    local found, absent = Hold.found_program(program)
+    if found == nil then return nil, absent end
+    program = found
+  end
+  local real, trouble, errno = sys.realpath(if opts.cwd ~= nil then named(program, opts.cwd) else program end)
+  if real == nil then
+    return nil, Failure.within(Failure.of_errno(errno, trouble), "sandbox: " .. program)
+  end
+  local paths = require("cosmic.sandbox").paths(merged)
+  local missing = ungranted({ real }, paths, opts.cwd)
+  if missing ~= "" and not startable(real, paths, opts.cwd) then return unplanned(missing) end
+  local plan, unread = Page.plan(merged, opts.cwd)
+  if plan == nil then return nil, unread end
+  for _, cap in ipairs(plan.caps) do
+    if beneath(real, cap.path) and not lettered(cap.letters, "x") then
+      return unplanned("the cap of " .. cap.path .. " leaves no x on the program " .. real)
+    end
+  end
+  return { path = real, env = given_env(merged), tmp = "", wants_tmp = setup_of(merged).tmp == true,
+    keeps_tmpdir = tmpdir_kept(merged, false), sandbox = {}, page = plan, nests = false }
 end
 
 --- How long a relay has to say it serves, from its start.
@@ -4474,7 +4503,8 @@ end
 --- `nest` may not take. Nil
 --- and why where it refuses.
 local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {integer:integer}?, string
-  if held ~= nil then
+  -- No call of a page puts input into a terminal.
+  if held ~= nil and held.page == nil then
     -- A terminal on any descriptor the child holds, not only stdio, lets it
     -- inject input (TIOCSTI) into the caller's session. The descriptors the
     -- runtime retains of its own (its artifact and core) are files, and
@@ -4536,7 +4566,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
                            serves_relay?: integer, relays?: boolean): (Handle) | (nil, Failure)
   -- Refuse an explicit terminal before inspecting any platform policy:
   -- it needs a relay even on a host that cannot apply that policy.
-  if policy ~= nil then
+  if policy ~= nil and not Hold.holds_by_page() then
     local streams: {integer: integer | string} = { [0] = opts.stdin, [1] = opts.stdout, [2] = opts.stderr } -- checked: nil_not_allowed*3
     for number, stream in pairs(streams) do
       if stream is integer and isatty(stream) then
@@ -4548,7 +4578,9 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
   if policy ~= nil then
     local made: Held?
     local why: Failure?
-    if holds_by_seatbelt() then
+    if Hold.holds_by_page() then
+      made, why = held_by_page(argv, opts, policy)
+    elseif holds_by_seatbelt() then
       made, why = held_by_seatbelt(argv, opts, policy, pty, serves_relay)
     else
       made, why = held_to(argv, opts, policy, relays == true)
@@ -4612,6 +4644,11 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       sandbox = { ...sandbox, unveil = { ...unveil, above = require("internal.cosmic.start_files").directory() } }
     end
     local why = if held.wants_tmp then make_tmp(held) else "" end
+    local plan = held.page
+    if plan ~= nil and why == "" then
+      local text, unsaid = require("cosmic.sandbox.page").text(plan)
+      if text == nil then why = unsaid.message else sandbox = { page = text } end
+    end
     local layer = held.layer
     if why == "" and layer ~= nil then held.env["COSMIC_SANDBOX_LAYER"] = layer_text(layer) end
     if why == "" and cgroup_limits ~= nil then
@@ -4851,6 +4888,9 @@ function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Fai
   local policy, layered_why = policy_of(opts)
   if policy == nil then return nil, Failure.within(layered_why, "child: layers") end
   if policy == false then return refuse("layers: a start with no policy is held by no layer") end
+  if Hold.holds_by_page() then
+    return refuse("layers: in a web page the page's host holds the child, not Landlock and seccomp")
+  end
   if holds_by_seatbelt() then
     return refuse("layers: on macOS a Seatbelt profile holds the child, not Landlock and seccomp")
   end
