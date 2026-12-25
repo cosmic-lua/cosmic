@@ -1,0 +1,297 @@
+// A terminal window: what was printed, then the line being typed. Programs print to it and read the line.
+import {from64} from './kernel.js';
+import {raster} from './drop.js';
+import {Colors} from './highlight.js';
+const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
+const el = (name, className) => Object.assign(document.createElement(name), {className});
+
+/** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
+const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
+  .replace(/\b(tskey-|sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA)[\w-]{8,}/g, '$1…');
+
+/** The one that turns while the page loads (index.html), for a smaller wait. */
+const GALAXY = document.querySelector('.galaxy')?.cloneNode(true);
+
+/** `text` with … for all that may be a key, though some of it is none: for what leaves the tab unasked. */
+export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(-----END [^-]*-----|$)/g, '…'))
+  .replace(/(\b(?:bearer|basic)\s+)[\w.~+/=-]+/gi, '$1…').replace(/(:\/\/)\S+@/g, '$1…@').replace(/(\s(?:-u|--user)(?:[= ]\s*)?)(?=\S*:)\S+/g, '$1…').replace(/(\b(?:mysql|mariadb)\w*\s(?:.*\s)?-p)\S+/g, '$1…')
+  .replace(/\b(glpat-|npm_|AIza|sk_live_|sk_test_|rk_live_|hf_|xai-|ya29\.|eyJ)[\w.-]{8,}/g, '$1…').replace(/\b(password|login|account)\s+(?!is\b|for\b|and\b|to\b)\S{6,}/gi, '$1 …')
+  .replace(/([\w-]*(?:key|token|secret|pass|passw(?:or)?d|passwd|pwd|passphrase|auth|credential|cookie|signature)[\w-]*["']?(?:\s*[:=]|\s(?:\\\s)?)\s*)("[^"]*"?|'[^']*'?|[^\s,;&|]+)/gi, (all, name) => /[:=]\s*$/.test(name) && !/^(OLD)?PWD=/.test(name) || /^-/.test(name) ? name + '…' : all)
+  .replace(/[\w+/=.-]{20,}/g, word => /\d/.test(word) && /[a-z]/i.test(word) && !word.split(/[/.-]/).every(part => /^([a-z]{0,20}|\d{1,4})$/i.test(part)) ? '…' : word);
+
+export class Terminal {
+  constructor(body, {close}) {
+    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: []});
+    this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
+    // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
+    // as a password field has the focus, and a field that turns back into text keeps that guard.
+    const field = type => { const one = Object.assign(el('input'), {type, ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' '}); one.setAttribute('autocorrect', 'off'); return one; };
+    this.input = this.open = field('text'); this.secret = field('password');
+    const line = el('span', 'line'), back = el('span', 'colors');
+    line.append(back, this.input); this.hues = new Colors(this.input, back, null);
+    this.go = Object.assign(el('button', 'enter'), {type: 'button', textContent: '↵', ariaLabel: 'Enter this line', hidden: true, onclick: event => { event.stopPropagation(); this.send(); this.input.focus({preventScroll: true}); }});
+    this.live.append(this.prompt, line, this.go); this.live.addEventListener('input', () => { this.go.hidden = true; }); this.node.append(this.out, this.live); body.append(this.node);
+    this.out.setAttribute('role', 'log');
+    this.node.onclick = event => {
+      const line = event.target.closest('.types')?.textContent;
+      if (line === undefined || !this.idle || !getSelection().isCollapsed) return;
+      // What is being typed stays.
+      if (this.input.value && this.input.value !== this.offered) return;
+      this.input.value = this.offered = line; this.hues.draw(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
+    };
+    this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
+    this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
+    this.open.onpaste = this.secret.onpaste = event => {
+      const text = event.clipboardData.getData('text');
+      if (!text.includes('\n')) return;
+      event.preventDefault();
+      const lines = (this.input.value.slice(0, this.input.selectionStart) + text).replace(/\r/g, '').split('\n');
+      this.input.value = lines.pop(); this.hues.draw();
+      this.queue.push(...lines); this.next();
+    };
+  }
+
+  /** Shows `text` beside a small galaxy that turns, until what this answers is removed. */
+  wait(text) {
+    const node = el('span', 'wait'), galaxy = GALAXY?.cloneNode(true);
+    if (galaxy) node.append(galaxy);
+    node.append(text); this.out.after(node); this.down();
+    return node;
+  }
+  /** Shows `bytes`, or text, in the color `kind` says. */
+  print(data, kind = '') {
+    const decoder = this.decoders[kind] ??= new TextDecoder();
+    const all = (this.held[kind] ?? '') + (typeof data === 'string' ? data : decoder.decode(data, {stream: true}));
+    // A picture's escape may come in parts: what has begun waits for its end.
+    const begun = /\x1b(_[^\x1b]*\x1b?|\]\d{0,3}(;[^\x07\n]{0,8})?)?$/.exec(all)?.index ?? all.length;
+    this.held[kind] = all.length - begun > 65536 ? '' : all.slice(begun);
+    for (const [i, part] of all.slice(0, begun).split(/\x1b_([^\x1b]*)\x1b\\/).entries()) if (i % 2) this.picture(part, kind); else this.plain(part, kind);
+    this.down();
+  }
+  plain(text, kind) {
+    // The marks of a prompt say nothing here, as any program may print them: `prompt:` of shell.js tells of one.
+    text = text.replace(/\x1b\]133;[^\x07\x1b]*\x07/g, '');
+    for (let mark; (mark = /\x1b\[H\x1b\[2J/.exec(text));) {
+      this.show_text(text.slice(0, mark.index), kind);
+      text = text.slice(mark.index + mark[0].length);
+      this.clear();
+    }
+    this.show_text(text, kind);
+  }
+  show_text(part, kind) {
+    const text = part.replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
+    if (!text) return;
+    this.tap?.(text.replace(/\x1b\[[\d;]*m/g, ''));
+    // A line with no end is the prompt of what comes next.
+    const cut = text.lastIndexOf('\n') + 1;
+    if (cut) { this.put(this.tail + text.slice(0, cut), kind); this.tail = text.slice(cut); } else this.tail += text;
+    this.prompt.textContent = this.tail.replace(/\x1b\[[\d;]*m/g, ''); this.prompt.className = kind;
+  }
+  /** Takes one escape of the kitty graphics protocol: a PNG in base64, in parts, to be shown `c` columns wide or `r` rows
+   *  high. That is what `cosmic image` prints; nothing else of the protocol is known here. */
+  picture(part, kind) {
+    // The protocol's own limit is 4096. A search with two ways to read a long part would take the square of its length.
+    if (part[0] !== 'G' || part.length > 65536) return;
+    const cut = part.indexOf(';'), list = part.slice(1, cut < 0 ? undefined : cut), data = cut < 0 ? '' : part.slice(cut + 1);
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return;
+    const keys = Object.fromEntries(list.split(',').map(one => one.split('=')));
+    if (keys.a === 'T') this.drawing = keys.f === '100' && (keys.t ?? 'd') === 'd' ? {keys, data: [], size: 0} : null;
+    const {drawing} = this;
+    if (!drawing) return;
+    drawing.data.push(data); drawing.size += data.length;
+    if (drawing.size > PICTURE_MOST) { this.drawing = null; return; }
+    if (keys.m === '1') return;
+    this.drawing = null;
+    const text = drawing.data.join('');
+    let head;
+    try { head = from64(text.slice(0, 32)); } catch { return; }
+    if (raster(head) !== 'image/png' || head.length < 24) return;
+    const view = new DataView(head.buffer, head.byteOffset), width = view.getUint32(16), height = view.getUint32(20), {c, r} = drawing.keys;
+    if (width * height > PIXELS_MOST) return;
+    const image = Object.assign(el('img'), {width, height, alt: 'a picture', src: 'data:image/png;base64,' + text});
+    if (/^\d{1,4}$/.test(c)) image.style.width = c + 'ch'; else if (/^\d{1,4}$/.test(r)) { image.style.height = r * 1.4 + 'em'; image.style.width = 'auto'; }
+    if (this.tail) this.put(this.tail, kind);
+    this.tail = ''; this.prompt.textContent = '';
+    this.add(image, 100 + text.length / 100 + width * height / 1000);
+  }
+  /** Adds `node` to what was printed, and drops the oldest where that is too much: `cost` is in characters, or what a picture weighs as them. */
+  add(node, cost) {
+    node.cost = cost; this.out.append(node);
+    for (this.size += cost; this.size > PRINTED_MOST && this.out.childNodes.length > 1;) { this.size -= this.out.firstChild.cost ?? 0; this.out.firstChild.remove(); }
+  }
+  /** Puts `text` before the line being typed, in the colors its own escapes ask for. */
+  put(text, kind) {
+    // A link to `type:` is a line that a click writes at the prompt, as it is read here. To enter it is up to who reads it.
+    const parts = text.split(/\x1b\]8;;type:\x07([^\x1b\n]*)\x1b\]8;;\x07/);
+    if (parts.length > 1) {
+      for (const [i, part] of parts.entries()) if (i % 2 && part.length < 300 && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(part)) this.add(Object.assign(el('span', 'types'), {textContent: part}), part.length); else if (part) this.put(part, kind);
+      return;
+    }
+    for (const [i, part] of text.split(/\x1b\[([\d;]*)m/).entries()) {
+      if (i % 2) { this.colored(part); continue; }
+      if (!part) continue;
+      const node = el('span', [kind, ...this.colors].join(' ') + (/[█▀▄]{4}/.test(part) ? ' dense' : ''));
+      node.textContent = part; this.add(node, part.length);
+    }
+  }
+  /** Prints what the tab has to say while a line is being typed. */
+  say(text, kind) { const tail = this.idle ? this.tail : ''; if (this.idle) this.tail = ''; this.print(text, kind); if (tail) this.print(tail); }
+  /** Takes the numbers of one escape: bold, dim, and the sixteen colors. */
+  colored(codes) {
+    const colors = new Set(this.colors), color = number => { for (const name of colors) if (/^c\d$/.test(name)) colors.delete(name); if (number != null) colors.add('c' + number); };
+    const all = codes.split(';').map(Number);
+    for (let i = 0; i < all.length; i++) {
+      const code = all[i];
+      if (code === 0) colors.clear(); else if (code === 1) colors.add('strong'); else if (code === 2) colors.add('dim');
+      else if (code === 22) { colors.delete('strong'); colors.delete('dim'); } else if (code === 39) color();
+      else if (code >= 30 && code <= 37) color(code - 30); else if (code >= 90 && code <= 97) color(code - 90);
+      else if (code === 38 || code === 48) i += all[i + 1] === 5 ? 2 : 4;
+    }
+    this.colors = [...colors];
+  }
+  /** What it shows, for `back`, but for a key that a line held: the last of the text with its colors, and of the lines typed. */
+  kept(most = 40_000) {
+    const all = [], text = [];
+    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const part = node.textContent.slice(-left); left -= part.length; all.push([node.className, part]); }
+    // A key and its name may be in two colors, so a line is masked as a whole, and one that holds a key loses its colors.
+    const put = (name, part) => { if (text.at(-1)?.[0] === name) text.at(-1)[1] += part; else if (part) text.push([name, part]); };
+    let line = [];
+    const end = () => { const whole = line.map(([, part]) => part).join(''), said = masked(whole); if (said !== whole) put(line[0][0], said); else for (const [name, part] of line) put(name, part); line = []; };
+    for (const [name, part] of all.reverse()) for (const piece of part.split(/(?<=\n)/)) { line.push([name, piece]); if (piece.endsWith('\n')) end(); }
+    end();
+    return {text, past: this.past.slice(-200).map(masked)};
+  }
+  back({text, past}) {
+    for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
+    this.past = past.map(String); this.at = this.past.length; this.down();
+  }
+  /** The shell is to prompt, after a line that ended with `status`. */
+  rest(status) {
+    this.colors = []; this.drawing = null; this.named?.('');
+    this.status = status; this.tap = null;
+    for (const done of this.rests.splice(0)) done();
+    if (this.tail) this.show_text('\n', '');
+    const line = this.ran_line;
+    this.ran_line = null;
+    if (line != null) this.ended?.(line, status);
+    if (line != null) this.ran?.(line, status, this)?.catch?.(() => {});
+  }
+  /** The shell waits for a line. */
+  ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }
+  /** How wide a character is, in pixels. */
+  wide() { const probe = el('span', ''); probe.textContent = '0'.repeat(50); this.out.append(probe); const wide = probe.getBoundingClientRect().width / 50; probe.remove(); return wide || 8; }
+  link(url) {
+    if (!/^https?:\/\//.test(url)) return;
+    this.put(this.tail, ''); this.tail = ''; this.prompt.textContent = '';
+    this.out.append(Object.assign(el('a'), {href: url, textContent: url, target: '_blank', rel: 'noopener noreferrer'}));
+    this.down();
+  }
+  /** Puts the names of `files` in the line being typed, written as a shell reads them. */
+  name(files) {
+    const {input} = this, at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
+    const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/^-/, './-').replace(/[^\w.\/@%+=:,\u0080-\uffff-]|\s/g, '\\$&')).join(' ') + ' ';
+    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus();
+  }
+  /** How many columns and rows show: a letter of the font is 0.6 of its size wide. */
+  cells() {
+    const {clientWidth, clientHeight} = this.node, size = parseFloat(getComputedStyle(this.node).fontSize);
+    return {columns: Math.max(1, Math.floor((clientWidth - 32) / (size * .6))), rows: Math.max(1, Math.floor((clientHeight - 29) / (size * 1.4)))};
+  }
+  /** What it shows, but for a line being typed. */
+  text() { return this.out.textContent + this.prompt.textContent; }
+  /** Enters `line`, for the program that runs or for the shell, and waits `ms` for the prompt: what was printed, and the status. */
+  async watched(line, ms, signal) {
+    this.watching = true;
+    try { return await this.watches(line, ms, signal); } finally { this.watching = false; }
+  }
+  async watches(line, ms, signal) {
+    let output = '', stop;
+    const over = new Promise(done => { const timer = setTimeout(done, ms); stop = () => { clearTimeout(timer); done(); }; signal?.addEventListener('abort', stop, {once: true}); });
+    const wait = (list, then) => Promise.race([new Promise(done => list.push(done)).then(() => then), over.then(() => false)]);
+    // A shell that is starting has not asked for its first line.
+    if (!this.began && !await wait(this.readies, true)) return {output, ended: false};
+    if (signal?.aborted) return {output, ended: false};
+    this.tap = text => { output = (output + text).slice(-1 << 16); };
+    const rest = wait(this.rests, true);
+    this.enter(line);
+    const ended = await rest;
+    if (!ended) this.tap = null;
+    // The next line waits for the prompt.
+    if (ended && !this.idle) await wait(this.readies, true);
+    stop();
+    return {output, ended, status: this.status};
+  }
+  down() { this.node.scrollTop = this.node.scrollHeight; }
+  clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; }
+
+  /** Reads one line, asked for by `question`; `hidden` shows none of it. */
+  ask(question, hidden = false) {
+    this.held = {};
+    this.print(question);
+    return new Promise(done => { this.asking = {done, hidden}; this.field(); this.input.focus(); this.next(); });
+  }
+  /** From here a key is about to be asked for: what is typed is hidden, and waits for a question. */
+  hush(quiet) { this.quiet = quiet; this.field(); this.next(); }
+  /** Puts the field in the page that belongs there now. The focus goes over first, so that a phone keeps its keyboard. */
+  field() {
+    const was = this.input, now = this.quiet || this.asking?.hidden ? this.secret : this.open;
+    if (was === now) return;
+    now.value = now === this.secret ? was.value : ''; was.value = '';
+    this.input = now; was.after(now);
+    if (document.activeElement === was) now.focus({preventScroll: true});
+    was.remove(); this.hues.draw();
+  }
+  /** Gives the lines typed to `program` until it is null. */
+  attach(program) { this.program = program; this.next(); }
+
+  next() { while (this.queue.length && (this.asking || (!this.quiet && (this.program || this.idle)))) this.enter(this.queue.shift()); }
+  enter(line) {
+    const hidden = this.asking?.hidden;
+    // A line that holds a key is one text, which `kept` can mask.
+    const parts = !hidden && this.typed?.line === line && masked(line) === line ? this.typed.parts : null;
+    this.typed = null;
+    if (parts) { this.put(this.tail, 'typed'); for (const [part, kind] of parts) this.add(Object.assign(el('span', kind ? 'h-' + kind : 'typed'), {textContent: part}), part.length); this.put('\n', ''); }
+    else this.put(`${this.tail}${hidden ? '' : line}\n`, 'typed');
+    this.tail = ''; this.prompt.textContent = ''; this.down();
+    if (this.asking) { const {done} = this.asking; this.asking = null; this.field(); return done(line); }
+    if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
+    this.at = this.past.length;
+    if (this.idle) { this.idle = false; this.ran_line = line; }
+    this.program?.input(encoder.encode(line + '\n'));
+  }
+  /** Enters the line that stands at the prompt. */
+  send() {
+    const {input} = this, line = input.value; input.value = ''; this.go.hidden = true;
+    this.typed = input === this.secret ? null : {line, parts: this.hues.parts(line)}; this.hues.draw();
+    this.queue.push(line); this.next();
+    if (this.queue.length) this.down();
+  }
+  key(event) {
+    if (event.key !== 'Shift') this.go.hidden = true;
+    const {input} = this, take = () => event.preventDefault();
+    if (event.key === 'Enter' && !event.isComposing) {
+      take(); this.send();
+    } else if (event.ctrlKey && event.key === 'c' && getSelection().isCollapsed && input.selectionStart === input.selectionEnd) {
+      take();
+      this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
+      this.asking = null; this.quiet = false; this.field();
+      this.idle = false; this.shell.interrupt();
+    } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
+    else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
+    else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
+    else if (event.key === 'ArrowUp') { take(); if (this.at > 0) this.show(--this.at); }
+    else if (event.key === 'ArrowDown') { take(); if (this.at < this.past.length) this.show(++this.at); }
+    else if (event.key === 'Tab' && this.idle && input.value) { take(); this.complete(); }
+  }
+  show(at) { this.input.value = this.past[at] ?? ''; this.input.setSelectionRange(this.input.value.length, this.input.value.length); }
+  /** Finishes the word before the end of the line: a command, or a file. */
+  async complete() {
+    const line = this.input.value, got = await this.shell.complete(line);
+    if (!got?.words.length || this.input.value !== line) return;
+    const {from, words: all} = got, word = line.slice(from);
+    let same = all[0];
+    for (const one of all) while (!one.startsWith(same)) same = same.slice(0, -1);
+    if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !/[/ ]$/.test(same) ? ' ' : '');
+    else if (all.length > 1) { this.put(`${this.tail}${line}\n${all.join('  ')}\n`, ''); this.down(); }
+  }
+}

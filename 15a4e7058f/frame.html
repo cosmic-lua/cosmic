@@ -1,0 +1,367 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src data: blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>a page of the tailnet</title>
+<script>
+// Draws one page of a tailnet machine. Only a sandboxed frame may run it: there it has an origin
+// of its own, which is no one's, and reaches nothing but the port its window gave it.
+(() => {
+  if (self.origin !== 'null' || self === top) return;
+  let port, count = 0, site = '', keep;
+  const asked = new Map(), streams = new Map();
+  const ask = (url, init = {}) => new Promise((done, fail) => {
+    asked.set(++count, [done, fail]);
+    port.postMessage({id: count, url: String(url), ...init});
+  });
+  const blob = got => URL.createObjectURL(new Blob([got.bytes], {type: got.type}));
+  const quiet = promise => promise.catch(() => null);
+
+  // The page is written into this frame, whose address has the site's path at the tab's own host. So what a script
+  // reads there, and what it resolves against that, is the site's once the host is.
+  const own = new URL(location.href).origin;
+  let base;
+  const real = to => {
+    const url = new URL(to, base ?? location.href);
+    return url.origin === own ? site + url.pathname + url.search + url.hash : url.href;
+  };
+  const move = url => { const {pathname, search, hash} = new URL(url); try { history.replaceState(null, '', pathname + search + hash); } catch {} };
+
+  async function css(text, from) {
+    const found = [...text.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)].filter(m => !/^(data:|blob:|#)/.test(m[2]));
+    const urls = new Map();
+    await Promise.all(found.map(async m => {
+      const got = await quiet(ask(new URL(m[2], from).href));
+      urls.set(m[0], got ? `url(${blob(got)})` : 'none');
+    }));
+    return text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, all => urls.get(all) ?? all);
+  }
+
+  // Puts what the elements of `root` name in them, as no policy here lets them load it. Each address is taken once.
+  const SOURCES = 'img[src], source[src], video[src], audio[src], script[src], input[type=image][src]';
+  const own_blob = /^(data:|blob:)/;
+  function load(root, scripts) {
+    const work = [], all = selector => [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)];
+    const replace = (selector, name) => {
+      for (const node of all(selector)) {
+        const from = node.getAttribute(name);
+        if (!from || own_blob.test(from) || (!scripts && node.localName === 'script')) continue;
+        for (const gone of ['srcset', 'integrity', 'crossorigin']) node.removeAttribute(gone);
+        work.push(quiet(ask(real(from))).then(got => (got || lost.push(from), got) ? node.setAttribute(name, blob(got)) : node.removeAttribute(name)));
+      }
+    };
+    replace(SOURCES, 'src'); replace('video[poster]', 'poster');
+    for (const link of all('link[rel~=stylesheet][href]')) {
+      const from = real(link.getAttribute('href'));
+      link.removeAttribute('href');
+      work.push(quiet(ask(from)).then(async got => {
+        const style = document.createElement('style');
+        if (link.media) style.media = link.media;
+        if (got) style.textContent = await css(new TextDecoder().decode(got.bytes), from);
+        link.replaceWith(style);
+      }));
+    }
+    for (const style of all('style')) if (/url\(/.test(style.textContent)) {
+      const text = style.textContent;
+      if (!/url\(\s*['"]?(?!data:|blob:|#|['"])/.test(text)) continue;
+      work.push(css(text, base).then(made => { if (made !== text) style.textContent = made; }));
+    }
+    return Promise.all(work);
+  }
+
+  /** What a page of the agent's has more than others: `cosmic`, by which it runs commands and sends messages; and what goes
+   *  wrong in it is told. */
+  const ons = [], keys = new Map();
+  let lost = [];
+  function tool() {
+    const wrong = text => port.postMessage({problem: String(text).slice(0, 500)});
+    for (const from of lost.splice(0)) wrong(`not loaded, as a page here reaches no network: ${from}`);
+    addEventListener('error', ({message, lineno, target}) => wrong(message ? `${message}${lineno ? ` (line ${lineno})` : ''}` : `a ${target.localName} did not load`), true);
+    addEventListener('unhandledrejection', ({reason}) => wrong(`not caught: ${reason?.message ?? reason}`));
+    addEventListener('securitypolicyviolation', ({blockedURI}) => wrong(`not loaded, as a page here reaches no network: ${blockedURI}`));
+    const {error} = console;
+    console.error = (...all) => { wrong(all.map(one => one?.message ?? String(one)).join(' ')); error.apply(console, all); };
+    const call = more => new Promise((done, fail) => { asked.set(++count, [done, fail]); port.postMessage({id: count, ...more}); });
+    // A key that is pressed in the page itself: the desktop hears none of those.
+    addEventListener('keydown', event => {
+      const does = event.isTrusted && keys.get([...['ctrl', 'alt', 'shift', 'meta'].filter(one => event[one + 'Key']), event.code.replace(/^Key|^Digit/, '').toLowerCase()].join('+'));
+      if (does) { event.preventDefault(); does(); }
+    }, true);
+    self.cosmic = {
+      run: line => call({run: String(line)}).then(({output, status}) => ({output, status})),
+      send: value => call({send: JSON.stringify(value) ?? 'null'}).then(() => {}),
+      desk: (what, args = {}) => call({desk: String(what), args: JSON.stringify(args)}).then(({got}) => got),
+      on: (kind, does) => { ons.push([String(kind), does]); },
+      key: (name, does) => call({key: String(name).toLowerCase()}).then(({name}) => { keys.set(name, does); }),
+    };
+  }
+  /** What of the page does not fit in its window. */
+  const measure = () => setTimeout(() => { const {scrollWidth, scrollHeight} = document.documentElement; port.postMessage({measured: [scrollWidth, scrollHeight, innerWidth, innerHeight]}); }, 100);
+
+  /** The variables of the desktop's look, for any style of the page's to win over, and for a page of an agent's: `var(--paper)` is there what it is on the desktop. */
+  const worn = variables => `@layer cosmic { :where(:root) { ${Object.entries(variables).map(([name, value]) => `${name}: ${value};`).join(' ')} } }`;
+  const DRESS = '@layer cosmic { :where(:root) { color-scheme: dark; background: var(--paper); color: var(--text); } :where(body) { font: 15px/1.45 var(--sans); } :where(h1, h2, h3, strong) { color: var(--ink); } :where(a) { color: var(--link); } :where(pre, code) { font-family: var(--mono); } :where(button, input, select, textarea) { font: inherit; } }';
+  /** Runs `js`, the body of an async function, for the agent that tries its page. */
+  async function script(id, js) {
+    const press = async (key, ms = 40) => {
+      const name = {' ': 'Space'}[key] ?? (/^[a-z]$/i.test(key) ? 'Key' + key.toUpperCase() : /^\d$/.test(key) ? 'Digit' + key : key);
+      const keyCode = {ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27, Tab: 9, Backspace: 8}[key] ?? key.toUpperCase().charCodeAt(0);
+      for (const type of ['keydown', 'keyup']) {
+        (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(type, {key, code: name, keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true}));
+        await new Promise(done => setTimeout(done, type === 'keydown' ? ms : 0));
+      }
+    };
+    try {
+      const value = await new (async () => {}).constructor('press', js)(press);
+      await new Promise(done => setTimeout(done, 50));
+      port.postMessage({script: id, value: JSON.stringify(value), text: document.body?.innerText ?? ''});
+    } catch (error) { port.postMessage({script: id, error: `${error?.name ?? 'Error'}: ${error?.message ?? error}`}); }
+  }
+
+  async function draw({url, type, bytes, cookies, tools, look}) {
+    const text = () => new TextDecoder().decode(bytes);
+    let page;
+    if (/^text\/html|xhtml/.test(type)) {
+      site = new URL(url).origin;
+      page = new DOMParser().parseFromString(text(), 'text/html');
+      base = new URL(page.querySelector('base[href]')?.getAttribute('href') ?? '', url).href;
+      for (const gone of page.querySelectorAll('base, meta[http-equiv], link[rel~=icon], link[rel~=preload], link[rel~=modulepreload], link[rel~=manifest], link[rel~=dns-prefetch i], link[rel~=preconnect i], link[rel~=prefetch i]')) gone.remove();
+      await load(page, true);
+      if (look) {
+        // First in the page, so that a style of its own wins.
+        const style = (rules, id) => { const node = page.createElement('style'); if (id) node.id = id; node.textContent = rules; return node; };
+        page.head.prepend(style(worn(look.variables), 'cosmic-look'), ...(look.dress ? [style(DRESS)] : []));
+      }
+    } else {
+      page = document.implementation.createHTMLDocument('');
+      if (/^image\//.test(type)) {
+        const image = page.createElement('img');
+        image.src = blob({bytes, type}); image.style.maxWidth = '100%';
+        page.body.style.cssText = 'margin: 0; background: #0a0a0a;'; page.body.append(image);
+      } else {
+        const pre = page.createElement('pre');
+        pre.style.whiteSpace = 'pre-wrap'; pre.textContent = text();
+        page.body.append(pre);
+      }
+    }
+    const html = ('<!doctype html>' + page.documentElement.outerHTML).replace(/shadowrootmode/gi, 'data-gone');
+    document.open();
+    if (tools) hears();
+    alone();
+    if (site) { move(url); listen(cookies ?? ''); }
+    if (tools) tool();
+    write.call(document, html);
+    document.close();
+    if (site) new MutationObserver(seen => { for (const {type, target, addedNodes} of seen) for (const node of type === 'attributes' ? [target] : addedNodes) if (node.nodeType === 1) load(node, false); })
+      .observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'poster']});
+    port.postMessage({title: document.title});
+  }
+
+  /** Tells of each press of the person's in this page. The page's scripts, which come later, reach neither `hand` nor what is
+   *  called here, and an event of their own is not trusted. A page may take the keyboard while the person types elsewhere, so a
+   *  key counts only once they clicked here. */
+  let hand;
+  function hears() {
+    let here = false;
+    // Only the page's own comes here, as one does not bubble.
+    addEventListener('blur', () => { here = false; });
+    addEventListener('pointerdown', event => { if (event.isTrusted) { here = true; hand(1); } }, true);
+    addEventListener('keydown', event => { if (event.isTrusted && !event.repeat && here) hand(1); }, true);
+  }
+
+  // A policy stops no WebRTC in most browsers, and a frame within this one would have it again, by `srcdoc`, which no
+  // policy stops either. So a frame is taken out as soon as it is put in, before it loads, also in a shadow tree, and
+  // what makes a shadow tree this cannot see is gone. The page's own scripts run beside this, so it hinders, and is no
+  // wall: what keeps the keys is the frame's origin, which is no one's.
+  const write = Document.prototype.write;
+  function alone() {
+    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete self[name];
+    const {querySelectorAll: inDocument} = Document.prototype, {querySelectorAll: inShadow} = DocumentFragment.prototype;
+    const FRAMES = 'iframe, frame, frameset, object, embed, fencedframe, portal';
+    const {apply} = Reflect, Observer = MutationObserver, {observe} = Observer.prototype, {remove} = Element.prototype, shadow = Element.prototype.attachShadow;
+    const watch = root => apply(observe, new Observer(() => { const found = apply(root === document ? inDocument : inShadow, root, [FRAMES]); for (let i = 0, one; (one = found[i]); i++) apply(remove, one, []); }), [root, {__proto__: null, childList: true, subtree: true}]);
+    watch(document);
+    Element.prototype.attachShadow = function (init) { const root = apply(shadow, this, [init]); watch(root); return root; };
+    for (const kind of [Element, ShadowRoot]) delete kind.prototype.setHTMLUnsafe;
+    delete Document.parseHTMLUnsafe;
+    for (const name of ['write', 'writeln']) Document.prototype[name] = function (...text) { (document.currentScript ?? document.body.lastChild)?.insertAdjacentHTML?.('afterend', text.join('')); };
+    Document.prototype.open = () => document;
+  }
+
+  /** What a page's scripts find in place of what this frame has not: the network, storage, cookies and a history. */
+  function listen(cookies) {
+    const go = (to, more) => port.postMessage({go: real(to), ...more});
+    addEventListener('click', event => {
+      const link = event.target.closest?.('a[href], area[href]');
+      if (!link || event.defaultPrevented || event.button) return;
+      const to = link.getAttribute('href');
+      if (to.startsWith('#') || /^(javascript|blob|data):/i.test(to)) return;
+      event.preventDefault();
+      go(to, {apart: event.metaKey || event.ctrlKey || /^_blank$/i.test(link.target)});
+    });
+    addEventListener('submit', event => {
+      const form = event.target, by = event.submitter;
+      if (event.defaultPrevented || (by?.getAttribute('formmethod') ?? form.getAttribute('method') ?? '').toLowerCase() === 'dialog') return;
+      event.preventDefault();
+      const to = new URL(real(by?.getAttribute('formaction') ?? form.getAttribute('action') ?? ''));
+      const fields = new FormData(form, by);
+      if ((by?.getAttribute('formmethod') ?? form.getAttribute('method') ?? '').toLowerCase() === 'post') {
+        const plain = new URLSearchParams();
+        for (const [name, value] of fields) plain.append(name, typeof value === 'string' ? value : value.name);
+        packed(form.enctype === 'multipart/form-data' ? fields : plain).then(({type, body}) => port.postMessage({go: to.href, method: 'POST', type, body}));
+      } else { to.search = new URLSearchParams([...fields].map(([name, value]) => [name, typeof value === 'string' ? value : value.name])); go(to.href); }
+    });
+    // A script that sets `location`, where the browser tells of it.
+    self.navigation?.addEventListener?.('navigate', event => {
+      if (event.hashChange || event.navigationType === 'push' && event.destination.sameDocument || event.navigationType === 'replace' && event.destination.sameDocument || !event.cancelable) return;
+      event.preventDefault(); port.postMessage({go: event.navigationType === 'reload' ? site + location.pathname + location.search : real(event.destination.url)});
+    });
+    for (const name of ['pushState', 'replaceState']) {
+      const does = History.prototype[name];
+      History.prototype[name] = function (state, title, to) {
+        does.call(this, state, title, to);
+        if (to != null) port.postMessage({at: site + location.pathname + location.search + location.hash});
+      };
+    }
+
+    /** `body` as bytes, with the type a browser gives it. */
+    async function packed(body) {
+      if (body == null) return {};
+      const answer = new Response(body);
+      return {type: answer.headers.get('content-type') ?? undefined, body: new Uint8Array(await answer.arrayBuffer())};
+    }
+    self.fetch = async (input, init = {}) => {
+      const from = input instanceof Request ? input : null, method = String(init.method ?? from?.method ?? 'GET').toUpperCase();
+      const headers = Object.fromEntries(new Headers(init.headers ?? from?.headers ?? {}));
+      const {type, body} = await packed(init.body ?? (from && !/^(GET|HEAD)$/.test(method) ? await from.arrayBuffer() : null));
+      const got = await ask(real(from?.url ?? input), {method, headers: {...(type ? {'content-type': type} : {}), ...headers}, body});
+      const answer = new Response(/^(204|205|304)$/.test(got.status) ? null : got.bytes, {status: got.status, headers: got.headers});
+      Object.defineProperty(answer, 'url', {value: got.url});
+      return answer;
+    };
+
+    self.XMLHttpRequest = class XMLHttpRequest extends EventTarget {
+      static UNSENT = 0; static OPENED = 1; static HEADERS_RECEIVED = 2; static LOADING = 3; static DONE = 4;
+      readyState = 0; status = 0; statusText = ''; responseText = ''; response = ''; responseType = ''; responseURL = ''; timeout = 0; withCredentials = false;
+      upload = new EventTarget(); #headers = new Headers(); #got; #turn = 0; #method; #url;
+      constructor() {
+        super();
+        for (const type of ['readystatechange', 'loadstart', 'progress', 'load', 'error', 'abort', 'timeout', 'loadend']) this.addEventListener(type, event => this['on' + type]?.(event));
+      }
+      open(method, url) { this.#method = String(method).toUpperCase(); this.#url = real(url); this.#headers = new Headers(); this.#turn++; this.#state(1); }
+      setRequestHeader(name, value) { this.#headers.append(name, value); }
+      overrideMimeType() {}
+      getResponseHeader(name) { return this.#got?.headers[name.toLowerCase()] ?? null; }
+      getAllResponseHeaders() { return Object.entries(this.#got?.headers ?? {}).map(([name, value]) => `${name}: ${value}\r\n`).join(''); }
+      abort() { this.#turn++; if (this.readyState > 1 && this.readyState < 4) { this.#state(4); this.#say('abort'); this.#say('loadend'); } }
+      #state(to) { this.readyState = to; this.dispatchEvent(new Event('readystatechange')); }
+      #say(type, size = 0) { this.dispatchEvent(new ProgressEvent(type, {loaded: size, total: size, lengthComputable: size > 0})); }
+      async send(sent) {
+        const turn = this.#turn;
+        this.#say('loadstart');
+        const late = this.timeout && setTimeout(() => { if (turn === this.#turn) { this.#turn++; this.#state(4); this.#say('timeout'); this.#say('loadend'); } }, this.timeout);
+        let got;
+        try {
+          const {type, body} = await packed(/^(GET|HEAD)$/.test(this.#method) ? null : sent instanceof Document ? new XMLSerializer().serializeToString(sent) : sent);
+          if (type && !this.#headers.has('content-type')) this.#headers.set('content-type', type);
+          got = await ask(this.#url, {method: this.#method, headers: Object.fromEntries(this.#headers), body});
+        } catch {}
+        clearTimeout(late);
+        if (turn !== this.#turn) return;
+        if (!got) { this.#state(4); this.#say('error'); this.#say('loadend'); return; }
+        // htmx sets `location` for these, which this frame cannot follow.
+        const away = got.headers['hx-redirect'] ?? (got.headers['hx-refresh'] === 'true' ? '' : null);
+        if (away !== null) { go(away); return; }
+        this.#got = got; this.status = got.status; this.responseURL = got.url;
+        this.#state(2);
+        const text = () => new TextDecoder().decode(got.bytes), kind = this.responseType;
+        if (kind === '' || kind === 'text') this.response = this.responseText = text();
+        else if (kind === 'json') { try { this.response = JSON.parse(text()); } catch { this.response = null; } }
+        else if (kind === 'document') this.response = new DOMParser().parseFromString(text(), 'text/html');
+        else this.response = kind === 'blob' ? new Blob([got.bytes], {type: got.type}) : new Uint8Array(got.bytes).buffer;
+        this.#state(3); this.#state(4); this.#say('load', got.bytes.length); this.#say('loadend', got.bytes.length);
+      }
+    };
+    for (const [name, value] of [['UNSENT', 0], ['OPENED', 1], ['HEADERS_RECEIVED', 2], ['LOADING', 3], ['DONE', 4]]) XMLHttpRequest.prototype[name] = value;
+
+    self.EventSource = class EventSource extends EventTarget {
+      static CONNECTING = 0; static OPEN = 1; static CLOSED = 2;
+      readyState = 0; withCredentials = false; #last = ''; #wait = 3000; #stream;
+      constructor(url) {
+        super(); this.url = real(url);
+        for (const type of ['open', 'message', 'error']) this.addEventListener(type, event => this['on' + type]?.(event));
+        this.#open();
+      }
+      close() { this.readyState = 2; if (this.#stream) { port.postMessage({stop: this.#stream}); streams.delete(this.#stream); } }
+      #open() {
+        if (this.readyState === 2) return;
+        this.readyState = 0;
+        const id = this.#stream = ++count, reader = new TextDecoder();
+        let left = '', data = [], type = '';
+        const again = () => { if (this.readyState === 2) return; this.readyState = 0; streams.delete(id); this.dispatchEvent(new Event('error')); setTimeout(() => this.#open(), this.#wait); };
+        streams.set(id, ({begun, bytes, end}) => {
+          if (this.readyState === 2) return;
+          if (begun) {
+            if (begun.status !== 200 || !/^text\/event-stream/.test(begun.type)) { this.close(); this.dispatchEvent(new Event('error')); return; }
+            this.readyState = 1; this.dispatchEvent(new Event('open')); return;
+          }
+          if (end) return again();
+          left += reader.decode(bytes, {stream: true});
+          const lines = left.split(/\r\n|\n|\r(?!$)/); left = lines.pop();
+          for (const line of lines) {
+            if (line === '') {
+              if (data.length) this.dispatchEvent(new MessageEvent(type || 'message', {data: data.join('\n'), lastEventId: this.#last, origin: site}));
+              data = []; type = ''; continue;
+            }
+            const [, name, value] = /^([^:]*):? ?(.*)$/s.exec(line);
+            if (name === 'data') data.push(value); else if (name === 'event') type = value; else if (name === 'id') this.#last = value; else if (name === 'retry' && /^\d+$/.test(value)) this.#wait = Number(value);
+          }
+        });
+        port.postMessage({stream: id, url: this.url, headers: {accept: 'text/event-stream', ...(this.#last ? {'last-event-id': this.#last} : {})}});
+      }
+    };
+
+    // Gone with the window: a frame with no origin keeps nothing.
+    for (const name of ['localStorage', 'sessionStorage']) {
+      const held = new Map(), does = {
+        getItem: key => held.get(String(key)) ?? null, setItem: (key, value) => { held.set(String(key), String(value)); }, removeItem: key => { held.delete(String(key)); },
+        clear: () => held.clear(), key: at => [...held.keys()][at] ?? null,
+      };
+      Object.defineProperty(self, name, {configurable: true, value: new Proxy(does, {
+        get: (_, key) => key === 'length' ? held.size : does[key] ?? held.get(key), set: (_, key, value) => { held.set(key, String(value)); return true; },
+        deleteProperty: (_, key) => { held.delete(key); return true; }, has: (_, key) => held.has(key) || key in does,
+        ownKeys: () => [...held.keys()], getOwnPropertyDescriptor: (_, key) => held.has(key) ? {value: held.get(key), enumerable: true, configurable: true, writable: true} : undefined,
+      })});
+    }
+    let jar, written = 0;
+    // An answer to what was asked for before the last cookie was written does not know it.
+    keep = (text, id = Infinity) => { if (id > written) jar = new Map(text.split('; ').filter(Boolean).map(one => [one.split('=', 1)[0], one])); };
+    keep(cookies);
+    Object.defineProperty(document, 'cookie', {configurable: true, get: () => [...jar.values()].join('; '), set: line => {
+      const [pair, ...rest] = String(line).split(';'), name = pair.split('=', 1)[0].trim();
+      if (/max-age=\s*(0|-)/i.test(rest.join(';')) || /=\s*$/.test(pair) && /expires/i.test(rest.join())) jar.delete(name); else jar.set(name, pair.trim());
+      written = count;
+      port.postMessage({cookie: String(line)});
+    }});
+  }
+
+  let agents = false, drawn = Promise.resolve();
+  addEventListener('message', event => {
+    if (port || event.source !== parent) return;
+    port = event.ports[0];
+    hand = event.ports[1].postMessage.bind(event.ports[1]);
+    port.onmessage = ({data}) => {
+      if (data.draw) { agents = data.draw.tools; drawn = draw(data.draw).catch(error => port.postMessage({failed: String(error)})); return; }
+      if (data.measure) return void measure();
+      if (data.script) { if (agents) drawn.then(() => script(data.script, data.js)); return; }
+      if (data.look) { drawn.then(() => { const node = document.getElementById('cosmic-look'); if (node) node.textContent = worn(data.look); }); return; }
+      if (data.event || data.pressed) { for (const does of data.pressed ? [keys.get(data.pressed)] : ons.filter(([kind]) => kind === data.event.what).map(([, does]) => does)) try { does?.(data.event); } catch (error) { console.error(error); } return; }
+      if (data.stream) return streams.get(data.stream)?.(data);
+      const [done, fail] = asked.get(data.id) ?? [];
+      asked.delete(data.id);
+      if (data.cookies !== undefined) keep?.(data.cookies, data.id);
+      if (data.error) fail?.(new TypeError(data.error)); else done?.(data);
+    };
+    port.postMessage({ready: true});
+  });
+})();
+</script>
