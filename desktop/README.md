@@ -51,7 +51,7 @@ peer (`--origin` names this page). The relay sees only what WireGuard encrypted.
 tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. The names and addresses of a tailnet that
 the tab is on go to it alone, and those of the config's `DNS` domains to the tunnel alone. A tunnel that takes most
 addresses is one for everything: while it is not up, nothing goes another way, until `cosmic wireguard down`. Not so are
-the hosts of agents' models, what an agent's programs fetch, which never reach the tunnel, and `git` with a GitHub
+the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and `git` with a GitHub
 token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
 [`tests/wireguard.cjs`] tests it.
 

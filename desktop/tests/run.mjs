@@ -5,12 +5,12 @@ import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
 const here = import.meta.dirname, tree = path.resolve(here, '../..'), cosmic = tree + '/bin/cosmic';
-const work = process.env.WORK ??= os.tmpdir() + '/cosmic-desktop', AT_ONCE = 4, MOST_MS = 280_000;
-const ALL = ['chat', 'ui', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'phone', 'pictures', 'keys', 'wireguard', 'names',
+const work = process.env.COSMIC_DESKTOP_WORK = fs.mkdtempSync(os.tmpdir() + '/cosmic-desktop-'), AT_ONCE = 4, MOST_MS = 280_000;
+const ALL = ['chat', 'ui', 'trust', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'phone', 'pictures', 'keys', 'wireguard', 'names',
   'passkey-forms', 'link', 'stall', 'highlight', 'look'];
 const names = process.argv.length > 2 ? process.argv.slice(2) : ALL;
 
-fs.rmSync(work, {recursive: true, force: true}); fs.mkdirSync(work + '/hub', {recursive: true});
+fs.mkdirSync(work + '/hub', {recursive: true});
 const git = (...words) => execFileSync('git', ['-C', work + '/hub', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...words], {stdio: 'ignore'});
 git('init', '-q', '-b', 'main');
 fs.writeFileSync(work + '/hub/README.md', '# repo\n'); fs.writeFileSync(work + '/hub/hi.tl', 'print("hi")\n'); fs.writeFileSync(work + '/hub/run.sh', '#!/bin/sh\necho run\n', {mode: 0o755});
@@ -20,7 +20,11 @@ fs.writeFileSync(work + '/hub/a.txt', 'a\n'); git('add', '-A'); git('commit', '-
 const kids = [spawn('node', [tree + '/desktop/serve.mjs'], {stdio: 'inherit'}), spawn(cosmic, [here + '/github.tl', work + '/hub'], {stdio: 'inherit'})];
 const over = () => { for (const kid of kids) kid.kill(); };
 process.on('exit', over); process.on('SIGINT', () => process.exit(130));
-await new Promise(done => setTimeout(done, 1500));
+// A cosmic older than its tree builds itself anew first.
+for (const port of [8090, 8091]) for (let left = 240; ; left--) {
+  try { await fetch(`http://127.0.0.1:${port}/`); break; } catch (error) { if (!left) throw error; }
+  await new Promise(done => setTimeout(done, 250));
+}
 
 let failed = 0;
 async function one(name) {
@@ -35,4 +39,5 @@ async function one(name) {
 const left = [...names];
 await Promise.all(Array.from({length: AT_ONCE}, async () => { while (left.length) await one(left.shift()); }));
 console.log(failed ? `${failed} of ${names.length} failed` : `${names.length} passed`);
+if (!failed) fs.rmSync(work, {recursive: true}); else console.log(`profiles and pictures are in ${work}`);
 process.exit(failed ? 1 : 0);

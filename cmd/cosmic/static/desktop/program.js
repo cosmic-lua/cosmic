@@ -74,7 +74,7 @@ self.onmessage = async ({data}) => {
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}} = data, schemes = {};
-  for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn']) schemes[name] = remote;
+  for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
   const at = {'/cosmic.db': database, ...given};
   for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
