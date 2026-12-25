@@ -161,7 +161,8 @@
 ---   `--network` does. A port of `*` opens every port of the host.
 ---   Behind an `https_proxy`, an address `no_proxy` does not name is
 ---   asked of the proxy, which reaches its own host's loopback.
---- - `--grant path[:rwxc]` adds a path.
+--- - `--grant path[:rwxc]` adds a path. In a `chat` at a terminal, or with
+---   `--auto`, a snippet can ask for one ([`Host.request_access`]).
 --- - Every repository below the working directory is read alone, and one a
 ---   command makes (`git clone`, `cargo new`) is renamed aside once the
 ---   command ends. `--uncap dir` leaves those in `dir` and below it to

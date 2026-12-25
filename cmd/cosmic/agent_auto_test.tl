@@ -242,3 +242,23 @@ local function test_a_later_run_knows_what_was_allowed()
     assert(assert(judged:refusal("mail", "")):find("disk full", 1, true) ~= nil)
   end)
 end
+
+--- Where the person is at the terminal, they are asked about an act that the judge is not sure of: a yes is for that one.
+local function test_the_person_confirms_an_act()
+  Poll.run(function()
+    local s = stage("ask")
+    local shown: mut {string} = {}
+    s.own = { done = {}, keep = function(_: string, _: string): (true) | (nil, Failure)
+      return true
+    end,
+      confirm = function(does: string, given: string, why: string): boolean?
+        shown[#shown + 1] = does .. " " .. given .. " " .. why
+        return #shown < 3
+      end }
+    local judged = s:judged()
+    assert(judged:refusal("push", "{}") == nil and judged:refusal("push", nil, "UNREAD") == nil)
+    assert(judged:refusal("pay", "40") == "the user did not allow you to pay")
+    assert(table.concat(shown, "|") == "push {} W|push  UNREAD|pay 40 W" and s.asked == 2, table.concat(shown, "|"))
+    assert(#s.notes == 0, s.notes[1])
+  end)
+end

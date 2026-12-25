@@ -147,6 +147,8 @@ local record Worker
     mut temp?: Worker.Temp
     --- How many of its connections wait for an answer of `base`'s `ask_connect`.
     mut asking: integer
+    --- How many such waits there were ([`Worker.asked`]).
+    mut asks: integer
     --- How many workers it started.
     mut started: integer
   end
@@ -177,7 +179,7 @@ function Worker.new(argv?: {string}, base?: Child.Options): Worker.Set
     local self, _ = Proc.executable()
     command = { self or "cosmic", "agent", "worker" }
   end
-  return { argv = command, base = base, read_only = {}, next = 1, asking = 0, started = 0 }
+  return { argv = command, base = base, read_only = {}, next = 1, asking = 0, asks = 0, started = 0 }
 end
 
 --- What the name of a worker's temporary directory begins with, before six random characters.
@@ -449,9 +451,8 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   local handle, why = Child.start(argv, { cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
     policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true,
     ask_connect = if ask == nil then nil else function(host: string, port: integer): Child.Approval?
-      set.asking = set.asking + 1
-      local answer = ask(host, port)
-      set.asking = set.asking - 1
+      local answer: Child.Approval? = nil
+      Worker.asked(set, function() answer = ask(host, port) end)
       return answer
     end end,
     env = if base ~= nil then base.env else nil end,
@@ -472,6 +473,15 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   set.read_only = if policy ~= nil then read_only_of(policy, opts.cwd) else {} end
   set.started = set.started + 1
   return lines
+end
+
+--- Calls `ask`, which waits for a person's answer: the snippet that runs in `set` meanwhile gets that time on top of
+--- its own, up to a limit for all of its questions.
+function Worker.asked(set: Worker.Set, ask: function())
+  set.asking = set.asking + 1
+  set.asks = set.asks + 1
+  ask()
+  set.asking = set.asking - 1
 end
 
 --- The reply to the call `message`: what `serve` returns, sent as `{"reply":...}` or `{"failed":"..."}`, with
@@ -710,8 +720,12 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
   local serve: Worker.Serve? = nil
   if given_serve ~= nil then
     serve = function(name: string, args: Json.Value, left: Worker.Budget): (Json.Value) | (nil, Failure)
+      local before = set.asks
       local value, serve_why = given_serve(name, args, left)
-      if deadline ~= nil and Clock.monotonic_ns() >= deadline + asked_ns then overran = true end
+      -- After a question the loop below, which counts its time, says whether it is late.
+      if set.asks == before and deadline ~= nil and Clock.monotonic_ns() >= deadline + asked_ns then
+        overran = true
+      end
       if value == nil then return nil, serve_why end
       return value
     end

@@ -63,6 +63,11 @@
 ---     Host.git_push("agent/trim")
 ---     print(Host.github_pr({ branch = "agent/trim", title = "Trim lines" }).url)
 ---
+--- A file outside the working directory is closed to a snippet. [`Host.request_access`] asks the user to open it, where
+--- `cosmic agent chat` or `--auto` runs held in its sandbox (Linux):
+---
+---     Host.request_access("/home/ada/data", "r")
+---
 --- A snippet reads files with the standard library, in its own process: [`Fs.read`], and [`Shell.find`], [`Shell.lines`]
 --- and [`Shell.grep`], each taken with `!` (`local text = Fs.read(path)!`), which raises where it fails. For the rest of
 --- what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), it requires the module of the same work:
@@ -835,6 +840,18 @@ function Host.github_pr(pull: Host.NewPull): Host.Pull
     error("host: github_pr: " .. (if why ~= nil then tostring(why) else "the agent answered no pull request" end), 2)
   end
   return { number = number, url = url }
+end
+
+--- Asks to have `path`, a file or directory outside the working directory, opened to the snippets: `letters` are of `r`
+--- (read), `w` (write), `x` (run) and `c` (create and remove). The user decides, or the judge of auto mode for them. It
+--- holds from the next tool call on, not in this snippet, and what this one left running ends. Raises where it stays
+--- closed.
+--- @entry an agent's snippet calls it by name
+function Host.request_access(path: string, letters: string)
+  local got, why = Host.call("access.request", { path = path, letters = letters })
+  if got ~= true then
+    error("host: request_access: " .. (if why ~= nil then tostring(why) else "the agent gave no answer" end), 2)
+  end
 end
 
 --- Runs the tests of `paths` (the test files, or the directories that hold them; the whole tree where none), as
