@@ -15,7 +15,7 @@ const send = message => {
   if (opened.size) { self.postMessage({opened: [...opened]}); opened.clear(); }
   self.postMessage(message);
 };
-let next = 0, host, database;
+let next = 0, agent = false, host, database;
 
 function remote(url, stream, held = false, named = true) {
   // What the shell starts reads the files as the shell left them.
@@ -25,7 +25,7 @@ function remote(url, stream, held = false, named = true) {
   send({open: id, url, held, named});
   return {
     // Whoever is told that a file is written finds it.
-    write(bytes) { if (/\b(page|unix|run):/.test(url) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); send({write: id, bytes: bytes.slice()}); },
+    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); send({write: id, bytes: bytes.slice()}); },
     close() { streams.delete(id); send({close: id}); },
   };
 }
@@ -96,16 +96,18 @@ self.onmessage = async ({data}) => {
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal} = data, schemes = {};
-  for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
+  for (const name of ['tcp', 'tls', 'unix', 'exec', 'in', 'out', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
+  agent = words[0] === 'agent';
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
   const at = {'/cosmic.db': database, ...given};
   for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
   host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => {
     // A shell that asks for the next line is done with the files of the last.
     // So is an agent once its turn ends, after which its program may be let go.
-    if (prompts(bytes) || (words[0] === 'agent' && words[1] === 'rpc' && /"type":\s*"end"/.test(new TextDecoder().decode(bytes)))) changes();
+    // And a worker of an agent's, with each answer.
+    if (prompts(bytes) || (agent && words[1] === 'worker' && fd === 1) || (agent && words[1] === 'rpc' && /"type":\s*"end"/.test(new TextDecoder().decode(bytes)))) changes();
     send({out: bytes.slice(), fd});
   }});
   host.parents(HERE); host.parents(HOME);

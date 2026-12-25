@@ -208,7 +208,7 @@ program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
 or `tls:<host>:<port>`, where they would dial: the page says where it leads,
 and the TLS is the page's. An agent's worker is an instance that the page
-starts, by `run:<id>:<words>` ([`Pages.run`]). [`Net.listen`] opens
+starts ([`Pages.run`]), as each program of a page's shell is. [`Net.listen`] opens
 `listen:<host>:<port>:<backlog>`, a port of a loopback that the programs of one
 host share: they reach it by `tcp:` and a loopback address, and the page by the
 host's `connect`, so a web server runs there unchanged. Its connections know no

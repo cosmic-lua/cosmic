@@ -1,6 +1,7 @@
 // The page's part of a program's system calls: it starts programs, joins their streams to the tailnet, to the browser's
 // own fetch or to one another, and keeps their files.
 import {kept_from_agents} from './agent.js';
+import {Runs} from './runs.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 export const from64 = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), c => c.charCodeAt(0));
 export function to64(bytes) {
@@ -303,7 +304,7 @@ export class Kernel {
     if (theirs.length) { say(`what the person had stays in ${theirs.slice(0, 5).map(before).join(' ')}${theirs.length > 5 ? ` and ${theirs.length - 5} more` : ''}\n`); from.agent?.changed(theirs); }
   }
 
-  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream of a program that started it.
+  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints.
    *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
@@ -312,10 +313,10 @@ export class Kernel {
    *  `noted(path)` is told of a file that may be an agent's and that it read, as what started it may get its words.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, noted, draws, terminal = false}) {
-    const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
+  start(words, {out, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, noted, draws, terminal = false}) {
+    const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false;
-    const missed = [], unasked = [], git = typed && !agent && !inside && words[0] === 'git';
+    const missed = [], git = typed && !agent && !inside && words[0] === 'git';
     // `read`: a file that may be an agent's and that it opened, or null, and `now` one of its present line, where it is a shell
     // (shell.js). `does`: what it starts is to know.
     const program = {git, noted, made: new Set(), read: null, now: null, stays: false, does: () => program.mixed || (program.read ? 'now' : false), lost: new Set(), theirs: new Set(),
@@ -324,18 +325,22 @@ export class Kernel {
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
       mark: () => program.give({mark: true}),
-      // What the agent asks of its worker, once that has opened its stream.
-      asks: null, asked: bytes => { if (program.asks) program.asks(bytes); else unasked.push(bytes); },
       end: () => program.input(new Uint8Array()),
       kill: (status = 130) => {
         if (over) return;
         over = true; this.live.delete(program);
         worker.terminate(); this.command.stop(worker);
         for (const close of closers.values()) close();
-        for (const {program: child} of children.values()) child.kill();
+        children.stop();
         finish(status);
       },
     };
+    // What it starts by itself, as an agent does its worker: held as it is.
+    const children = new Runs(({argv: [, ...list]}, run) => {
+      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, mixed: program.does(), noted: path => this.reads(program, path), env: own, out: (bytes, fd) => run.said(fd === 2 ? 'err' : 'out', {bytes})});
+      run.begun(child);
+      return child.done;
+    });
     if (this.mixes(program)) program.mixed = 'now';
     program.shows = words[0] === 'git' && this.shows(words.slice(1), own.PWD ?? '');
     this.live.add(program);
@@ -345,7 +350,7 @@ export class Kernel {
     // What an agent's program does after it changed a file waits until the file is kept, or refused.
     let turn = Promise.resolve();
     worker.onmessage = ({data}) => {
-      if (!inside || (data.out && !serve)) return void heard(data);
+      if (!inside) return void heard(data);
       turn = turn.then(() => data.put ? this.theirs(data.put, data.gone, say, program) : heard(data)).catch(error => say(error.message + '\n'));
     };
     const heard = data => {
@@ -366,31 +371,12 @@ export class Kernel {
       const id = data.open, to = message => { if (!over) worker.postMessage({stream: id, ...message}); };
       const fail = why => to({why}), url = String(data.url), [kind] = url.split(':', 1), rest = url.slice(kind.length + 1);
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
-      if (serve?.(kind, rest, to, on)) return;
+      if (serve?.(kind, rest, to, on) || children.serve(kind, rest, to, on)) return;
       if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if (kind === 'unix' && rest === DESKTOP && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; hand.allow = () => this.wary(program, 'write to an agent, which costs money', hand.over.signal); program.done.then(() => hand.end()); }
         this.desktop(agent ?? program.hand, to, on);
-      }
-      else if (kind === 'run') {
-        const [number, list] = [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
-        const child = {early: [], print: null};
-        child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.does(), noted: path => this.reads(program, path), env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
-        child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
-        child.program.end();
-        children.set(number, child);
-        on(bytes => child.program.asked(bytes), () => child.program.kill());
-        to({opened: true});
-      } else if (kind === 'out' && children.has(rest)) {
-        const child = children.get(rest);
-        child.print = to; to({opened: true});
-        for (const bytes of child.early.splice(0)) to({bytes});
-        on(() => {}, () => { child.print = () => {}; });
-      } else if (kind === 'page' && parent && !program.asks) {
-        on(bytes => parent({bytes}), () => {}); to({opened: true});
-        program.asks = bytes => to({bytes});
-        for (const bytes of unasked.splice(0)) to({bytes});
       }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };

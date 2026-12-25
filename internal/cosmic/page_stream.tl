@@ -11,8 +11,8 @@
 ---   page reaches it by `tcp:` and a loopback address, and the page itself by the host's `connect`;
 --- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere.
 ---
---- And an agent has the page run its worker ([`Pages.run`]), by `run:<id>:<words>` and `out:<id>`; the worker
---- opens the other end as `page:requests`.
+--- And a program has the page start another ([`Pages.run`]), as a shell does each command and an agent its worker:
+--- `exec:<id>:<json>` starts it and gives its status, and `in:<id>`, `out:<id>` and `err:<id>` are its streams.
 ---
 --- A host that is an IPv6 address is in brackets. The page makes a connection as it likes and may ask the person first, so it is
 --- the page that holds a host to an address, and no proxy of the environment is asked. A stream stays open until it is
@@ -38,8 +38,6 @@ local class PageStream is Connection.Carrier
   url: string
   mut open: boolean
   mut limit?: integer
-  --- One that closes with this one.
-  mut beside?: PageStream
   skip?: function(PageStream, n: integer): (true) | (nil, Failure)
 
   function set_timeout(self, timeout_ns: integer?)
@@ -78,8 +76,6 @@ local class PageStream is Connection.Carrier
   function close(self): (true) | (nil, Failure)
     if not self.open then return true end
     self.open = false
-    local beside = self.beside
-    if beside ~= nil then local _, _ = beside:close() end
     Poll.closing(self.fd)
     local ok, why = sys.close(self.fd)
     if not ok then return nil, Failure.new(self.url .. ": " .. why) end
@@ -130,15 +126,37 @@ local class PageStream is Connection.Carrier
   end
 end
 
+--- A program that the page runs for this one, as an instance of its own.
+local class Run
+  --- Its status once it has ended, and after a space how many bytes it read of its input, where it ended by itself.
+  --- Closing it ends the program.
+  status: PageStream
+  input: PageStream
+  output: PageStream
+  errors: PageStream
+
+  --- Ends the program, and closes its streams.
+  function close(self)
+    for _, one in ipairs({ self.status, self.input, self.output, self.errors }) do
+      local _, _ = one:close()
+    end
+  end
+
+  function __close(self)
+    self:close()
+  end
+end
+
 local record Pages
   type PageStream = PageStream
+  type Run = Run
 end
 
 --- The stream `url` leads to, which the page may not have opened yet.
 function Pages.open(url: string): (PageStream) | (nil, Failure)
   local fd, why, errno = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)
   if fd == nil then return nil, Failure.of_errno(errno, url .. ": " .. why) end
-  return { fd = fd, url = url, open = true, limit = nil, beside = nil, skip = nil }
+  return { fd = fd, url = url, open = true, limit = nil, skip = nil }
 end
 
 --- A connection by the stream of `url`, once the page has made it, which it is given `within_ns` for, nil for no limit.
@@ -191,21 +209,23 @@ end
 --- How many programs this one started.
 local started = 0
 
---- Has the page run this program again with `words`, a JSON array, as an instance of its own, with a
---- copy of the files that the page keeps in step. So the page can end it as it computes, and tells what it does from what
---- this program does. Its standard input has nothing. Gives the stream that it opens as `page:requests`, and the stream of what it prints; closing the first ends it and closes both.
-function Pages.run(words: string): (PageStream, PageStream) | (nil, Failure)
+--- Has the page start what `asked` names, a JSON object: `argv`, whose first word is the program's name, and where they are
+--- given `cwd`, `env` and `tty`, three booleans, whether each standard stream is the terminal's. It has a copy of the files
+--- that the page keeps in step. So the page can end it as it computes, and tells what it does from what this program does.
+function Pages.run(asked: string): (Run) | (nil, Failure)
   started = started + 1
-  local id = tostring(started)
-  local talk, talk_why = Pages.open("run:" .. id .. ":" .. words)
-  if talk == nil then return nil, talk_why end
-  local output, output_why = Pages.open("out:" .. id)
-  if output == nil then
-    local _, _ = talk:close()
-    return nil, output_why
+  local opened: mut {PageStream} = {}
+  for _, kind in ipairs({ "exec", "in", "out", "err" }) do
+    local stream, why = Pages.open(kind .. ":" .. tostring(started) .. (if kind == "exec" then ":" .. asked else "" end))
+    if stream == nil then
+      for _, one in ipairs(opened) do
+        local _, _ = one:close()
+      end
+      return nil, why
+    end
+    opened[#opened + 1] = stream
   end
-  talk.beside = output
-  return talk, output
+  return { status = opened[1]!, input = opened[2]!, output = opened[3]!, errors = opened[4]! }
 end
 
 return Pages

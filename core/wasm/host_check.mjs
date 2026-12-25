@@ -307,30 +307,29 @@ const tls = (url, stream) => {
     if (asked.endsWith('\r\n\r\nsent')) stream.push(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Length: ${url.length}\r\n\r\n${url}`));
   }, close() {}};
 };
-/** The worker of an agent, as a page runs one: it answers each request on the stream it is asked by, and prints on another. */
+/** The worker of an agent, as a page runs one: it answers each request it reads, and prints on another stream. */
 function worker() {
-  const prints = new Map(), ends = [];
-  return {run: (url, stream) => {
-    const [, id, words] = /^run:(\d+):(.*)$/.exec(url);
+  const runs = new Map(), ends = [];
+  const of = kind => (url, stream) => {
+    const [, id, asked] = /^\w+:(\d+)(?::(.*))?$/.exec(url), run = runs.get(id) ?? {};
+    runs.set(id, Object.assign(run, asked ? {argv: JSON.parse(asked).argv} : {}, {[kind]: stream}));
     stream.opened();
     return {write: bytes => {
-      const asked = JSON.parse(Buffer.from(bytes).toString()), mark = kind => `\0\0cosmic agent worker: ${kind} ${asked.id}\0\0`;
-      const parts = [() => prints.get(id).push(Buffer.from(`${mark('start')}${words} ${asked.code}${mark('end')}`)),
-        () => stream.push(Buffer.from(JSON.stringify({id: asked.id, ok: true}) + '\n'))];
+      const {id, code} = JSON.parse(Buffer.from(bytes).toString()), mark = kind => `\0\0cosmic agent worker: ${kind} ${id}\0\0`;
+      const parts = [() => run.err.push(Buffer.from(`${mark('start')}${JSON.stringify(run.argv)} ${code}${mark('end')}`)),
+        () => run.out.push(Buffer.from(JSON.stringify({id, ok: true}) + '\n'))];
       // Either may come first.
-      if (asked.id % 2) parts.reverse();
+      if (id % 2) parts.reverse();
       parts[0]();
       setTimeout(parts[1], 20);
-    }, close: () => { ends.push('run'); }};
-  }, out: (url, stream) => {
-    prints.set(url.slice(4), stream); stream.opened();
-    return {write() {}, close: () => { ends.push('out'); }};
-  }, ended: (_, stream) => { stream.opened(); stream.push(Buffer.from(ends.join(' '))); return {write() {}, close() {}}; }};
+    }, close: () => { ends.push(kind); }};
+  };
+  return {...Object.fromEntries(['exec', 'in', 'out', 'err'].map(kind => [kind, of(kind)])),
+    ended: (_, stream) => { stream.opened(); stream.push(Buffer.from(ends.join(' '))); return {write() {}, close() {}}; }};
 }
 /** The host of cmd/page, given `more` options, with all that program asks for. */
 function hosted(said, {env, ...more}) {
-  const {run, out, ended} = worker();
-  const host = new Host({schemes: {echo, tcp, tls, run, out, ended}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
+  const host = new Host({schemes: {echo, tcp, tls, ...worker()}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
     out: (fd, bytes) => fd === 1 && said.push(bytes), ...more});
   setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
   return host;
@@ -339,8 +338,8 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
   'refused Connection refused true\nsilent timeout\n' +
   'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
-  'proxy GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["agent","worker","--modules","none"] print(${i})\n`).join('') +
-  `ended out run\nheld worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without\nvisits ${visit}\n`;
+  'proxy GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["page","agent","worker","--modules","none"] print(${i})\n`).join('') +
+  `ended in exec out err\nheld worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without\nvisits ${visit}\n`;
 
 /** A program laid out in parts runs on the bare core, in the directory PWD names. */
 async function parts() {
@@ -495,7 +494,7 @@ function policies() {
   };
   assert.deepEqual([['*:443'], ['nas:443'], ['*:*', 'nas:*'], ['*:*', 'nas:80']].map(names), [false, true, true, false], 'whether a grant names the host');
   for (const url of ['tls:a.example:80', 'tls:b.a.example:443', 'tls:b.example:443', 'ws://a.example', 'tcp:a.example:443:443', 'tls:a.example:443/', 'tls:a.example:443@b.example:443',
-    'tls:b.example/@a.example:443', 'wss://me@a.example', 'unix:/a.example:443', 'run:1:a', 'listen:127.0.0.1:80:1', 'a.example:443', ''])
+    'tls:b.example/@a.example:443', 'wss://me@a.example', 'unix:/a.example:443', 'exec:1:a', 'listen:127.0.0.1:80:1', 'a.example:443', ''])
     assert.equal(reaches(['a.example:443'], url), 2, url);
   for (const url of ['tcp:127.0.0.1:80', 'tcp:0x7f000001:80', 'tcp:localhost:80', 'tcp:a.localhost:80', 'tcp:localhost.:80', 'tcp:localhost..:80', 'ws://localhost../', 'tcp:[::1]:80', 'tcp:2130706433:80', 'tcp:192.0.2.1:80', 'ws://[::1]/']) assert.equal(reaches(['*:*'], url), 2, url);
   assert.equal(reaches(['a.example:443'], 'tls:a.example:443', false), 2, 'a scheme that may lead elsewhere');

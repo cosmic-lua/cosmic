@@ -49,7 +49,6 @@ local McpModule = require("cosmic.agent.mcp_module")
 local Nearby = require("internal.build.chunk_requires")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
-local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
 local Sandbox = require("cosmic.sandbox")
@@ -58,7 +57,6 @@ local StandardText = require("internal.build.standard_text")
 local String = require("cosmic.string")
 local standalone = require("internal.build.standalone")
 local sys = require("cosmic.sys")
-local Wasm = require("internal.cosmic.wasm")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record worker
@@ -892,19 +890,6 @@ local function capture_on(output: integer, null: integer): Capture
   }
 end
 
---- A capture in a page, whose worker has an instance of its own: what a snippet prints goes to the agent as it is, for the
---- requests and the answers go by a stream of their own.
-local function capture_in_page(): Capture
-  return {
-    run = function(_self: Capture, id: integer, f: function(): Answer): Answer
-      local _, _ = Fs.stderr:write(Worker.mark("start", id))
-      local answer = f()
-      local _, _ = Fs.stderr:write(Worker.mark("end", id))
-      return answer
-    end,
-  }
-end
-
 --- What the worker reads its requests from and writes its answers to, and the capture of what a snippet prints.
 local record Ends
   input: integer
@@ -912,20 +897,10 @@ local record Ends
   capture: Capture
 end
 
-local function ends_in_page(): Ends?, string
-  local asks, why = Pages.open("page:requests")
-  if asks == nil then return nil, tostring(why) end
-  -- The page has not opened it yet, and an answer written before it has would be lost, and end the worker.
-  local ready, late = Poll.writable(asks.fd)
-  if not ready then return nil, tostring(late) end
-  if asks:gone() then return nil, "no agent in this page started it" end
-  return { input = asks.fd, out = asks.fd, capture = capture_in_page() }, ""
-end
-
 --- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
 --- snippet's output on a copy of standard error ([`Worker.mark`]); descriptors 0, 1 and 2 are /dev/null, but 1
 --- and 2 while a snippet runs.
-local function ends_of_copies(): Ends?, string
+local function ends_of(): Ends?, string
   local input, input_why = sys.dup(0)
   local out, out_why = sys.dup(1)
   local output, output_why = sys.dup(2)
@@ -937,12 +912,6 @@ local function ends_of_copies(): Ends?, string
   local _, _ = sys.dup2(null, 1)
   local _, _ = sys.dup2(null, 2)
   return { input = input, out = out, capture = capture_on(output, null) }, ""
-end
-
---- [`Ends`] where this worker runs.
-local function ends_of(): Ends?, string
-  if Wasm.here then return ends_in_page() end
-  return ends_of_copies()
 end
 
 function worker.main(given?: {string}): integer
