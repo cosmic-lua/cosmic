@@ -288,12 +288,13 @@
     # with the portable suite, the attestation and the product, whose bytes
     # the join compares. What only a whole leg runs (ci/README.md lists it)
     # is met after the change lands, and holds up the prerelease.
-    # No pull request, train or push runs macOS: its five runners would serve
-    # them all, and nothing would land while jobs waited for one. The daily
+    # No pull request, train or push runs macOS here: its five runners would
+    # serve them all, and nothing would land while jobs waited for one. A pull
+    # request that changes what macos.yml lists runs its suite there. The daily
     # scheduled run runs all four legs whole, as does a manual run of main
     # (prerelease-next starts one after a green push where none started in
-    # six hours) or one that asks for it (`macos`), so a failure only macOS
-    # shows is met there, after the change landed, and holds up the
+    # six hours) or one that asks for it (`macos`), so any other failure only
+    # macOS shows is met there, after the change landed, and holds up the
     # prerelease.
     platform: {
       needs: ["jobs", "carry"],
