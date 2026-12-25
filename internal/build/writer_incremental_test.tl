@@ -757,5 +757,18 @@ local function test_a_c_only_edit_starts_from_the_projection(tmp: string)
   assert(planted() == 0, "an edit of the core a projection's bytes pass through took its rows")
   write_tree_code(handle, result, out, whole)
   same_bytes(out, whole, "an edit of the core a projection's bytes pass through")
+
+  -- An edit to a module and to that C at once takes some of the rows and makes the others.
+  write_tree(root, changed(initial, "b2", function(spec: Spec): Spec return with_body(spec, 8) end), "")
+  assert(work.stage(handle, { own = false }))
+  tool("internal/build/writer.tl")
+  tool("core/tls.c")
+  tool("core/sqlite.c")
+  local named = meta_of(out, "projected_code")
+  move_core(handle, 5)
+  local edited = assert(importer.compile(handle, "writer-test"))
+  write_tree_code(handle, edited, out, whole)
+  same_bytes(out, whole, "a module edit beside a C-only edit")
+  assert(meta_of(out, "projected_code") == named, "the module's edit was no edit of that C alone")
   assert(work.close(handle))
 end
