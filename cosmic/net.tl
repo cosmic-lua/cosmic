@@ -1373,6 +1373,20 @@ function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Ne
   return listeners
 end
 
+--- A connection in its handshake, closed however that ends but by
+--- [`Securing.done`].
+local class Securing
+  mut conn?: Net.Conn
+
+  --- The handshake ended well: the connection is the caller's.
+  function done(self) self.conn = nil end
+
+  function __close(self)
+    local conn = self.conn
+    if conn ~= nil then local _, _ = conn:close() end
+  end
+end
+
 -- Net.connect, a frame below it.
 local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net.Conn) | (nil, Failure)
   local unusable = address_trouble(address)
@@ -1399,11 +1413,10 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
   local client = if opts ~= nil then opts.tls else nil end
   if client == nil then return conn end
   local name = (opts and opts.server_name) or address.host
+  local securing <close>: Securing = { conn = conn }
   local secured, why = conn:start_tls(client, name)
-  if not secured then
-    local _, _ = conn:close()
-    return nil, Failure.within(why, named(address))
-  end
+  if not secured then return nil, Failure.within(why, named(address)) end
+  securing:done()
   return conn
 end
 
@@ -1808,20 +1821,6 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   }
 end
 
---- A connection in its handshake, closed however that ends but by
---- [`Securing.done`].
-local class Securing
-  mut conn?: Net.Conn
-
-  --- The handshake ended well: the connection is the caller's.
-  function done(self) self.conn = nil end
-
-  function __close(self)
-    local conn = self.conn
-    if conn ~= nil then local _, _ = conn:close() end
-  end
-end
-
 --- Says why an address is no public one, "" for one that is: by the
 --- classes the sandbox's relay refuses, and this machine's addresses.
 local function public_alone(): (function(address: string): string) | (nil, Failure)
@@ -1924,16 +1923,20 @@ local function dialing_in_page(host: string, port: integer, opts: Net.DialOption
       break
     end
     lost = why
+    -- The page may ask the person about each, so none is asked for in vain.
+    if why.kind == "cancelled" or Clock.left(deadline) == 0 then break end
   end
   if conn == nil then return nil, lost! end
   local client = opts.tls
   if client == nil then return conn end
-  if opts.connect_ns ~= nil then conn:set_timeout(Clock.left(deadline)) end
-  local secured, why = conn:start_tls(client, opts.server_name or host)
-  if not secured then
-    local _, _ = conn:close()
-    return nil, Failure.within(why, Ip.authority(host, port))
+  local securing <close>: Securing = { conn = conn }
+  if opts.connect_ns ~= nil then
+    local left = Clock.left(deadline)
+    if left ~= nil and (timeout_ns == nil or left < timeout_ns) then conn:set_timeout(left) end
   end
+  local secured, why = conn:start_tls(client, opts.server_name or host)
+  if not secured then return nil, Failure.within(why, Ip.authority(host, port)) end
+  securing:done()
   conn:set_timeout(timeout_ns)
   return conn
 end

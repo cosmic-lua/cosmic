@@ -14,6 +14,7 @@
 
 local Clock = require("cosmic.clock")
 local Connection = require("internal.cosmic.connection")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
@@ -142,17 +143,23 @@ end
 function Pages.connect(url: string, within_ns?: integer, timeout_ns?: integer): (Connection.Conn) | (nil, Failure)
   local stream, why = Pages.open(url)
   if stream == nil then return nil, why end
+  local waiting = true
+  -- Also where the task is killed as it waits.
+  local _ <close> = Defer.new(function()
+    if waiting then local _, _ = stream:close() end
+  end)
   local made, late = Poll.writable(stream.fd, within_ns)
-  if made ~= nil and (stream:state() & sys.POLLERR) ~= 0 then
+  -- One with something to read was made, and lost after.
+  if made ~= nil and (stream:state() & (sys.POLLERR | sys.POLLIN)) == sys.POLLERR then
     -- A read says which.
     local _, refused = stream:read(1)
     made, late = nil, refused or Failure.new(url .. ": refused")
   end
   if made == nil then
-    local _, _ = stream:close()
     local why_not = late!
     return nil, if why_not.kind == "timeout" then Failure.timeout(url) else why_not end
   end
+  waiting = false
   return Connection.over(stream, nil, timeout_ns)
 end
 
