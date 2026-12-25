@@ -209,6 +209,13 @@ local function converse(shell: Shell, input: Flow.Input): integer
     local text, _ = Fs.read("/etc/motd")
     if text ~= nil then shell:writes(1):write(text) end
   end
+  -- What runs here may print any mark of a prompt, so a page is also told of each by a stream, which no program can write.
+  local told = if interactive then Programs.page("prompt:") else nil end
+  local function tell(mark: string)
+    if told == nil then return end
+    told.output:write(mark .. "\n")
+    told.output:flush()
+  end
   while true do
     local line: string | false = false
     local list: Syntax.List? = nil
@@ -216,13 +223,16 @@ local function converse(shell: Shell, input: Flow.Input): integer
     local stopped, quit = attended(shell, function()
       if interactive then
         shell:writes(1):flush()
+        shell:writes(2):flush()
         local text = prompt(shell, entry ~= "")
+        tell("A " .. tostring(shell.status))
         -- A page is told where a prompt begins and ends, in the marks that terminals know (OSC 133).
         if Machine.in_page() then
           text = "\27]133;A;" .. tostring(shell.status) .. "\7" .. text .. "\27]133;B\7"
         end
         shell:writes(2):write(text)
         shell:writes(2):flush()
+        tell("B")
       end
       -- What ended a command's input did not end the shell's.
       if interactive then input.ended = false end
