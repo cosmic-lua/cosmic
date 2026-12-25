@@ -209,8 +209,8 @@ The agent sees this desktop: it reads, opens, draws in and arranges windows. It 
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
 ```
 
-The windows are files too, so a script arranges them, and `$WINDOWID` is the number of the terminal it runs in. This gives
-each window a column of its own, and `place 50% 0 50% 100%` is the right half:
+The windows are files too, so a script arranges them, and `$WINDOWID` is the number of the terminal it runs in. On a
+wide screen this puts them side by side, each 280 pixels wide at least, and `place 50% 0 50% 100%` is the right half:
 
 ```sh
 set -- /dev/windows/*/ctl; i=0
@@ -220,11 +220,11 @@ for window; do echo place $((i * 100 / $#))% 0 $((100 / $#))% 100% > $window; i=
 This fills the desktop with this terminal, and keeps in `.place` where it was, so `cat .place > /dev/windows/$WINDOWID/ctl` puts it back:
 
 ```sh
-sed -E 's/.*"x":([0-9]+),"y":([0-9]+),"width":([0-9]+),"height":([0-9]+).*/place \1 \2 \3 \4/' /dev/windows/$WINDOWID/ctl > .place
+sed -E 's/.*"x":(-?[0-9]+),"y":([0-9]+),"width":([0-9]+),"height":([0-9]+).*/place \1 \2 \3 \4/' /dev/windows/$WINDOWID/ctl > .place
 echo place 0 0 100% 100% > /dev/windows/$WINDOWID/ctl
 ```
 
-`title NAME` gives a window a name of yours, by which `grep -l` finds it, and `cat /dev/events` tells what happens.
+`label build` puts a word of yours behind the title of a window, by which `grep -l '"label":"build"' /dev/windows/*/ctl` finds it, and `cat /dev/events` tells what happens.
 
 `open chat` is a window to talk with it, and `open agent` opens one more agent, with a chat of its own. An agent can also
 draw an app that stays. Ask one: "Make a side panel app that shows my agents."
