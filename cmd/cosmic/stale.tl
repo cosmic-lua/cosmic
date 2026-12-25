@@ -25,6 +25,13 @@ function stale.goes_on(argv: {string}): boolean
   return handoff.given() ~= nil or handoff.listener() ~= nil
 end
 
+--- In a page, hands `argv` to the tool of cosmic's own tree where `root` is one ([`page_tool.enter`]).
+local function in_page(argv: {string}, root: string): integer?
+  local names, _ = require("cosmic.sys").uname()
+  if names == nil or names.sysname ~= "wasi" then return nil end
+  return require("internal.build.page_tool").enter(root, argv)
+end
+
 --- [`reboot.stale_exit`] for a verb run in the working directory. It loads
 --- internal.build.reboot, and the modules it requires, only where the tool may be
 --- held to a tree: where the working directory cannot be resolved, is
@@ -40,6 +47,8 @@ function stale.exit(argv: {string}, reads: boolean): integer?
   local Fs = require("cosmic.fs")
   local here, _ = Fs.absolute(".")
   if here ~= nil then
+    local entered = in_page(argv, here)
+    if entered ~= nil then return entered end
     local tree = require("internal.build.tree")
     local standing, _ = tree.standing(here)
     if standing ~= nil and not standing.own and
@@ -57,6 +66,8 @@ end
 --- ([`fresh_tool.unsettled`]): any other tool, a release among them, holds itself to no
 --- checkout, and a fresh one has nothing to rebuild, and that check returns nil for both.
 function stale.checkout_exit(argv: {string}, root: string): integer?
+  local entered = in_page(argv, root)
+  if entered ~= nil then return entered end
   local fresh_tool = require("internal.build.fresh_tool")
   local home = fresh_tool.checkout()
   if home == nil then

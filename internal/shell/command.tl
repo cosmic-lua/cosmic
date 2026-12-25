@@ -73,14 +73,24 @@ end
 --- What opening a named pipe to write gives while nothing reads it, on Linux and macOS alike.
 local ENXIO <const> = 6
 
---- Opens a named pipe, whose other end another task of this process may open: so it waits as a task does.
-local function open_fifo(path: string, flags: integer): (Flow.Open) | (nil, Failure)
+--- How often a redirection opened each named pipe to write, by its device and inode.
+local writers: mut {string: integer} = {}
+
+local function pipe_of(there: sys.Stat): string
+  return tostring(there.dev) .. ":" .. tostring(there.ino)
+end
+
+--- Opens the named pipe `there`, whose other end another task of this process may open: so it waits as a task does.
+local function open_fifo(path: string, flags: integer, there: sys.Stat): (Flow.Open) | (nil, Failure)
+  local pipe = pipe_of(there)
+  local before = writers[pipe] or 0
   while true do
     local fd, why, errno = sys.open(path, flags | sys.O_NONBLOCK, 0)
     if fd ~= nil then
       local file = Fs.from_fd(fd)
       local function release() local _, _ = file:close() end
       if (flags & sys.O_WRONLY) ~= 0 then
+        writers[pipe] = (writers[pipe] or 0) + 1
         return Flow.writer(Flow.output(function(text: string): (true) | (nil, Failure)
           return Descriptor.write(fd, text)
         end), nil, release)
@@ -92,8 +102,9 @@ local function open_fifo(path: string, flags: integer): (Flow.Open) | (nil, Fail
         local data, _, refused = sys.read(fd, 65536)
         if data == nil and refused == sys.EAGAIN then break end
         if data ~= nil and data ~= "" then first = data end
-        if first ~= nil then break end
-        -- One that came and went leaves it readable for good.
+        -- One that came and went with no word leaves it readable for good, but not on macOS. There one that
+        -- a redirection of this shell opened is known by the count, and another is missed.
+        if first ~= nil or (writers[pipe] or 0) ~= before then break end
         local come, late = Poll.readable(fd, pause)
         if come ~= nil then break end
         if late.kind ~= "timeout" then
@@ -103,7 +114,7 @@ local function open_fifo(path: string, flags: integer): (Flow.Open) | (nil, Fail
         pause = math.min(pause * 2, 50000000)
       end
       local input = Flow.input(function(): (string | false) | (nil, Failure)
-        return Descriptor.read(fd)
+        return Descriptor.read(fd, Machine.pipe_wait())
       end)
       input:back(first or "")
       return Flow.reader(input, nil, release)
@@ -133,7 +144,7 @@ local function open_file(host: Host, name: string, path: string, op: string): (F
   end
   local there, _ = sys.stat(path)
   if there ~= nil and there.kind == "fifo" and op ~= "<>" then
-    return open_fifo(path, if op == "<" then sys.O_RDONLY else sys.O_WRONLY end)
+    return open_fifo(path, if op == "<" then sys.O_RDONLY else sys.O_WRONLY end, there)
   end
   local fd, _, errno = sys.open(path, flags, 0x1b6)
   if fd == nil then return nil, Failure.system(errno) end
@@ -141,6 +152,9 @@ local function open_file(host: Host, name: string, path: string, op: string): (F
   if found ~= nil and found.kind == "dir" then
     local _, _ = sys.close(fd)
     return nil, Failure.system(sys.EISDIR)
+  end
+  if found ~= nil and found.kind == "fifo" then
+    writers[pipe_of(found)] = (writers[pipe_of(found)] or 0) + 1
   end
   local file = Fs.from_fd(fd)
   local function release() local _, _ = file:close() end

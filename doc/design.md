@@ -183,8 +183,7 @@ C core. `zig cc` cross-compiles all three targets from a Linux lane.
 `build.zig` owns the C build graph: release and checked cores, the two
 links that embed the coverage map, fixture programs, installation and
 the boot bridge. [`internal/build/vendor_libs.zig`]
-holds the vendored libraries' source lists, flags and targets, apart,
-since a prebuilt bundle's key hashes it and not `build.zig`.
+holds the vendored libraries' source lists, flags and targets.
 
 A fourth core is for WebAssembly: wasm32-wasi with wasm exceptions. Every
 portable program carries it, compressed, beside the other three, but no
@@ -209,6 +208,9 @@ program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
 or `tls:<host>:<port>`, where they would dial: the page says where it leads,
 and the TLS is the page's. `PrivateFiles` keeps files in the browser's private storage.
+A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
+lays its database out in parts, the pages a start reads first, and
+`PartedBytes` loads each part when SQLite reads a page of it.
 
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes
@@ -2276,6 +2278,7 @@ with the status `proposed`.
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
+[`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs

@@ -1,0 +1,171 @@
+--- The judge of auto mode beside the person ([`cmd.cosmic.agent_auto`]).
+
+local Agent = require("cosmic.agent")
+local Ask = require("cmd.cosmic.agent_ask")
+local Auto = require("cmd.cosmic.agent_auto")
+local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
+local Http = require("cosmic.http")
+local Json = require("cosmic.json")
+local OpenRouter = require("cosmic.agent.openrouter")
+local Poll = require("cosmic.poll")
+local Stream = require("cosmic.stream")
+
+--- A session whose snippet is `code` and whose judge says `answer`, both to be changed, and what it was asked and told.
+local class Stage
+  mut code: string
+  --- What the conversation holds beside the call that runs.
+  earlier: mut {Json.Value}
+  mut answer: string
+  mut asked: integer
+  notes: mut {string}
+
+  function judged(self, person?: Ask.Asker): Auto.Judged
+    return Auto.new(function(): (Auto.Talk) | (nil, Failure)
+      local messages: mut {Json.Value} = {}
+      for at, each in ipairs(self.earlier) do
+        messages[at] = each
+      end
+      messages[#messages + 1] = { role = "assistant", content = Json.array({
+        if self.code == "" then { type = "text", text = "done" } else { type = "tool_use", id = "a", name = "run", input = { code = self.code } } end }) }
+      return { messages = messages,
+        judge = { provider = OpenRouter.provider, model = "m",
+          sign = function(): ({string: string}) | (nil, Failure) return {} end,
+          send = function(_: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+            self.asked = self.asked + 1
+            local here, gone = Clock.sleep(Clock.ms(5))
+            if here == nil then return nil, gone end
+            local chunk = assert(Json.encode({ choices = Json.array({ { index = 0, finish_reason = "stop",
+              delta = { content = '{"why": "W", "answer": "' .. self.answer .. '"}' } } }),
+              usage = { prompt_tokens = 1, completion_tokens = 1 } }))
+            return { status = 200, headers = {}, body = Stream.from_string("data: " .. chunk .. "\n\ndata: [DONE]\n\n") }
+          end } }
+    end, function(note: Auto.Note)
+      local said = tostring(note.allowed) .. " " .. note.does
+      self.notes[#self.notes + 1] = said
+    end, person)
+  end
+end
+
+local function stage(answer: string): Stage
+  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, notes = {} }
+end
+
+--- Goes on to the next message, of the person where `text` is given, else with a tool's result.
+local function on(s: Stage, text?: string)
+  local result: Json.Value = Json.array({ { type = "tool_result", tool_use_id = "a", content = "ok" } })
+  local message: Json.Value = { role = "user", content = if text ~= nil then text else result end }
+  s.earlier[#s.earlier + 1] = message
+end
+
+--- A yes is for the target while the same call runs: many connections of it are judged once, and a later call anew, the
+--- same code too, as the person may have written since.
+local function test_a_yes_holds_for_one_call()
+  local s = stage("yes")
+  local judged = s:judged()
+  Poll.run(function()
+    local tasks: mut {Poll.Task} = {}
+    for n = 1, 5 do
+      tasks[n] = Poll.spawn(function() assert(judged:decide("a.test", 443) == "once") end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    assert(s.asked == 1 and #s.notes == 1, tostring(s.asked))
+    assert(judged:decide("a.test", 80) == "once" and s.asked == 2)
+    on(s, "stop")
+    s.answer = "no"
+    assert(judged:decide("a.test", 443) == nil and s.asked == 3)
+  end)
+end
+
+--- A connection that ends while the judge thinks leaves the next one its own answer.
+local function test_a_connection_that_ends_leaves_the_question_to_the_next()
+  local s = stage("yes")
+  local judged = s:judged()
+  Poll.run(function()
+    local gone = Poll.spawn(function() local _ = judged:decide("a.test", 443) end)
+    local stays = Poll.spawn(function() assert(judged:decide("a.test", 443) == "once") end)
+    assert(Clock.sleep(Clock.ms(1)))
+    gone:cancel()
+    assert(gone:join())
+    assert(stays:join())
+    assert(s.asked == 2 and #s.notes == 1, table.concat(s.notes, "\n"))
+  end)
+end
+
+--- What the judge says while the person writes is no answer: it is asked anew, with what they wrote.
+local function test_an_answer_that_comes_late_is_asked_anew()
+  local s = stage("yes")
+  local judged = s:judged()
+  Poll.run(function()
+    local late = Poll.spawn(function() assert(judged:decide("a.test", 443) == nil) end)
+    assert(Clock.sleep(Clock.ms(1)))
+    on(s, "stop")
+    s.answer = "no"
+    assert(late:join())
+    assert(s.asked == 2 and #s.notes == 1, table.concat(s.notes, "\n"))
+  end)
+end
+
+--- The person is asked where the judge is not sure, and once it refused three times in a row; the person's answer holds
+--- for other code too.
+local function test_the_person_is_asked_where_the_judge_is_not_sure()
+  local s = stage("ask")
+  local person = Ask.new()
+  local judged = s:judged(person)
+  local function answered(host: string, line: string): string?
+    local got: string? = nil
+    local task = Poll.spawn(function() got = judged:decide(host, 443) end)
+    local ends = Clock.monotonic_ns() + Clock.seconds(20)
+    while person:open() == nil do
+      assert(Clock.monotonic_ns() < ends, "the person was not asked")
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(Clock.sleep(Clock.seconds(1)))
+    assert(person:answer(line))
+    assert(task:join())
+    return got
+  end
+  Poll.run(function()
+    assert(answered("a.test", "y") == "once")
+    on(s)
+    assert(judged:decide("a.test", 443) == "once" and s.asked == 1)
+    s.answer = "no"
+    for n = 1, 3 do
+      assert(judged:decide("n" .. tostring(n) .. ".test", 443) == nil)
+    end
+    assert(s.asked == 4 and person:open() == nil)
+    assert(answered("b.test", "n") == nil and s.asked == 4)
+    -- What the person writes begins the count anew.
+    on(s, "go on")
+    assert(judged:decide("c.test", 443) == nil and s.asked == 5 and person:open() == nil)
+  end)
+end
+
+--- Where nobody can be asked, a judge that is not sure refuses, which counts as a refusal. The judge is not asked where no
+--- call runs, nor about ever more hosts of one call.
+local function test_where_nobody_is_there()
+  Poll.run(function()
+    local s = stage("ask")
+    local judged = s:judged()
+    for n = 1, 25 do
+      on(s)
+      assert(judged:decide("n" .. tostring(n) .. ".test", 443) == nil)
+    end
+    assert(s.asked == 20 and #s.notes == 25, tostring(s.asked))
+    for _ = 1, 5 do
+      assert(judged:decide("n25.test", 443) == nil)
+    end
+    assert(#s.notes == 25, tostring(#s.notes))
+    on(s, "go on")
+    s.code, s.answer = "", "yes"
+    assert(judged:decide("a.test", 443) == nil and s.asked == 20)
+    on(s)
+    s.code = "one"
+    for n = 1, 30 do
+      local _ = judged:decide("n" .. tostring(n) .. ".test", 443)
+    end
+    assert(s.asked == 36, tostring(s.asked))
+  end)
+end

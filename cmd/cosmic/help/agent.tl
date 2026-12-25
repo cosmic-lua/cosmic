@@ -215,6 +215,8 @@ local sandbox: Flags.Option = { value = "mode", about = "what the tools may chan
 local network: Flags.Option = { about = "let snippets (cosmic.fetch, cosmic.http) and their programs reach the network" }
 local connect: Flags.Option = { value = "host:port", about = "let the tools reach this target too: an address " ..
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
+local auto: Flags.Option = { about = "auto mode: a small model judges each other host the tools want, against what you asked " ..
+    "for; chat asks you where it is not sure, the rest refuse" }
 local grant: Flags.Option = { value = "path[:rwxc]",
   about = "let the tools reach this path too, read alone unless letters say more" }
 local uncap: Flags.Option = { value = "dir",
@@ -238,7 +240,7 @@ local function session_spec(): mut {string: Flags.Option}
   return {
     ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork,
-    ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
+    ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--auto"] = auto, ["--grant"] = grant, ["--mcp"] = mcp,
     ["--uncap"] = uncap,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
   }

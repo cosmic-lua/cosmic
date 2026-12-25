@@ -21,7 +21,6 @@
 -- by accepting assets identical to the staged ones. Nothing here marks a
 -- release as the latest (ci/release_promote.tl does), and nothing prunes old
 -- ones.
-local Archive = require("cosmic.archive")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -34,7 +33,6 @@ local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
 local StepEnv = require("ci.step_env")
-local Stream = require("cosmic.stream")
 
 local record Prerelease
   --- The platform legs, in the byte order of their products'
@@ -83,12 +81,6 @@ local record Prerelease
     --- The UTC day of the commit's committer date, `YYYYMMDD`, which
     --- names the tag; `publish` reads it from the API when nil.
     mut date?: string
-    --- The tag in place of `<date>-<commit>`: `vendor_libs` sets it.
-    mut tag?: string
-    --- Whether the tag may name a commit other than `commit`: a vendor
-    --- libraries' tag names its key, which many commits share, and holds
-    --- the commit that first made it.
-    mut any_commit?: boolean
     --- Waits `ns` between reads of a tag just made ([`Clock.sleep`]
     --- where nil): a test passes one that returns at once.
     mut wait?: function(ns: integer)
@@ -106,12 +98,6 @@ local record Prerelease
   record HostLine
     name: string
     digest: string
-  end
-  --- The key a full run's vendor-libs.pin names, and the assets of its
-  --- release: the pin, then each bundle it names.
-  record VendorAssets
-    key: string
-    names: {string}
   end
   --- The ids of the drafts a page of the releases list holds, and
   --- whether the list's drafts end there.
@@ -535,8 +521,6 @@ end
 --- date, so a rerun of the same commit gives the same tag, then the
 --- commit. There is no semver and no alias that moves.
 local function tag_of(p: Prerelease.Publish): string
-  local tag = p.tag
-  if tag ~= nil then return tag end
   local date = p.date
   assert(date ~= nil, "the tag's date is not read yet")
   return date .. "-" .. p.commit
@@ -715,7 +699,7 @@ end
 local function verify_tag(p: Prerelease.Publish)
   local tag = tag_of(p)
   local sha = Prerelease.tagged(p.client, p.repository, tag, p.wait)
-  assert(sha == p.commit or p.any_commit == true, tag .. " names another commit")
+  assert(sha == p.commit, tag .. " names another commit")
 end
 
 --- The repository as the API sends it for a GET.
@@ -778,7 +762,7 @@ local function ensure_tag(p: Prerelease.Publish): boolean
     assert(made ~= nil, why)
     -- Another run made it meanwhile, or the probe above read a tag that
     -- is there as a 404 for a moment: verify_tag below holds it to the
-    -- commit (to some commit, for a vendor bundle's tag).
+    -- commit.
     local raced = made.status == 422 and
       made.body:find("Reference already exists", 1, true) ~= nil
     if (made.status < 200 or made.status > 299) and not raced then
@@ -932,8 +916,8 @@ end
 --- The dated releases published on the first page of the releases list
 --- (which lists the newest first), newest first by day and then by the
 --- time each was published. Only a tag
---- `<YYYYMMDD>-<commit>` names a release `publish` made (not
---- vendor-libs-*).
+--- `<YYYYMMDD>-<commit>` names a release `publish` made: an old
+--- vendor-libs-* names none.
 local function published_newest_first(c: GithubApi.Client, repo: string): {Dated}
   local releases = assert(Shape.decode_into(assert(GithubApi.get(c, repo .. "/releases?per_page=100")), RELEASES))
   local dated: mut {Dated} = {}
@@ -1117,200 +1101,6 @@ function Prerelease.publish(p: Prerelease.Publish): string
   return "prerelease published and verified: " .. tag .. Prerelease.passed_over(newest.gone)
 end
 
---- The pin of the vendor library bundles a full run packed
---- (internal/build/vendor_libs.tl's `pack`).
-local vendor_pin <const> = "vendor-libs.pin"
-
---- The commit a full run packed its vendor library bundles at
---- (ci/orchestration.tl's phase_vendor_libs): kept beside them, and never
---- published.
-local vendor_source <const> = "vendor-libs.source"
-
---- What `dir`, the bundles a full run's x86_64 Linux leg packed, holds:
---- its vendor-libs.pin's key, and the pin and each bundle it names. Raises
---- where vendor-libs.source names a commit other than `commit` (an
---- artifact of another run, whose key need not be this commit's), where
---- the pin is not `pack`'s for this repository's release of that key,
---- where a bundle's bytes are not the sha256 the pin names, or where `dir`
---- holds anything else. Nothing here is executed: the bundles are data,
---- which a boot holds to the sha256 its own pin names.
-function Prerelease.vendor_assets(dir: string, repository: string, commit: string): Prerelease.VendorAssets
-  local source = read(dir .. "/" .. vendor_source)
-  assert(source == "commit " .. commit .. "\n", vendor_source .. " names " ..
-      (source:match("^commit (%x+)\n$") or "no commit") .. ", not " .. commit ..
-      ": the bundles were packed at another commit, whose key need not be this one's")
-  local text = read(dir .. "/" .. vendor_pin)
-  local key: string? = nil
-  local names: mut {string} = { vendor_pin }
-  for line in text:gmatch("[^\n]+") do
-    if key == nil then
-      key = line:match("^key ([0-9a-f]+)$")
-      assert(key ~= nil and #key == 64, vendor_pin .. " does not start with `key <sha256>`")
-    else
-      local platform, url, sha256 = line:match("^([%w_%-]+) (%S+) ([0-9a-f]+)$")
-      assert(platform ~= nil and url ~= nil and sha256 ~= nil and #sha256 == 64,
-        vendor_pin .. ": a line is not `<target> <url> <sha256>`: " .. line)
-      local name = "vendor-libs-" .. platform .. ".tar.zst"
-      local want = "https://github.com/" .. repository .. "/releases/download/vendor-libs-" .. key .. "/" .. name
-      assert(url == want, vendor_pin .. " names " .. url .. ", not " .. want)
-      assert(Hash.hex_sha256(read(dir .. "/" .. name)) == sha256, name .. " is not the bytes " .. vendor_pin .. " names")
-      for _, seen in ipairs(names) do
-        assert(seen ~= name, vendor_pin .. " names " .. platform .. " twice")
-      end
-      names[#names + 1] = name
-    end
-  end
-  assert(key ~= nil and #names > 1, vendor_pin .. " names no bundle")
-  local listed = assert(Fs.list(dir))
-  assert(#listed == #names + 1, dir .. " holds " .. String.counted(#listed, "file") .. ", not " ..
-      vendor_source .. " and the " .. String.counted(#names, "file") .. " " .. vendor_pin .. " names")
-  table.sort(names)
-  return { key = key, names = names }
-end
-
---- The files in the archive at `path`, each by the sha256 of its bytes.
-local function digests_in(path: string): {string:string}
-  local reader = assert(Archive.open(path))
-  local digests: mut {string:string} = {}
-  while true do
-    local entry, trouble = reader:next()
-    assert(entry ~= nil, path .. ": " .. tostring(trouble))
-    if entry == false then break end
-    digests[entry.path] = Hash.hex_sha256(assert(Stream.read_all((assert(entry:open())))))
-  end
-  assert(reader:close())
-  return digests
-end
-
---- The first library, by name, that the bundles at `ours` and `published`
---- do not both hold with the same bytes, or nil. The archives' own bytes
---- may differ: the key does not hold the code that packs them.
-local function library_differing(ours: string, published: string): string?
-  local ours_held, published_held = digests_in(ours), digests_in(published)
-  local differing: mut {string} = {}
-  for name, digest in pairs(ours_held) do
-    if published_held[name] ~= digest then differing[#differing + 1] = name end
-  end
-  for name in pairs(published_held) do
-    if ours_held[name] == nil then differing[#differing + 1] = name end
-  end
-  table.sort(differing)
-  return differing[1]
-end
-
---- Publishes the vendor library bundles in `dir` as the release
---- `vendor-libs-<key>` of the key their pin names, or verifies the one
---- there: one release per key, made by the first full run that packs it,
---- which bin/vendor-libs.pin is moved to (internal/build/vendor_libs.tl's `pin`).
---- It is a prerelease, so it is never the repository's latest release,
---- and its tag is no `<YYYYMMDD>-<commit>`, so the prereleases' readers
---- (cmd/cosmic/release.tl) pass over it. A release of the key
---- already published is left as it is: where this run's pin differs, the
---- libraries in the bundles are compared, and one that differs raises: an
---- input the key lacks has changed it, and boots link the stale one.
---- A draft left by an interrupted run of the key is resumed by
---- accepting the assets it holds that are identical to these.
-function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): string
-  local assets = Prerelease.vendor_assets(dir, p.repository, p.commit)
-  local tag = "vendor-libs-" .. assets.key
-  p.tag = tag
-  p.any_commit = true
-  local wanted = table.concat(assets.names, " ")
-  -- Two full runs of one key (a daily and a manual run of other commits)
-  -- may each make a draft; GitHub publishes one release of a tag, so the
-  -- published one is taken, else the first draft, and another draft is
-  -- left as it is.
-  local ids = release_ids(p)
-  local chosen: integer? = ids[1]
-  for _, id in ipairs(ids) do
-    if not flag(view(p, id).draft, "draft") then chosen = id end
-  end
-  local release: integer
-  if chosen ~= nil then
-    release = chosen
-    local state = view(p, release)
-    assert(flag(state.prerelease, "prerelease"), tag .. " is no prerelease")
-    if not flag(state.draft, "draft") then
-      local names, asset_ids = assets_of(state)
-      assert(table.concat(names, " ") == wanted, tag .. " holds " .. table.concat(names, ", ") ..
-          ", not " .. table.concat(assets.names, ", "))
-      local destination = fresh(p, "vendor-published")
-      download(p, assert(asset_ids[vendor_pin]), vendor_pin, destination)
-      if read(destination .. "/" .. vendor_pin) ~= read(dir .. "/" .. vendor_pin) then
-        for _, name in ipairs(assets.names) do
-          if name ~= vendor_pin then
-            download(p, assert(asset_ids[name]), name, destination)
-            local differs = library_differing(dir .. "/" .. name, destination .. "/" .. name)
-            assert(differs == nil, ("%s is published already, and %s in %s is not what this run compiled for the " ..
-              "same key: the compile reads an input the key does not hold (internal/build/vendor_libs.tl), or does " ..
-              "not write the same bytes each time"):format(tag, tostring(differs), name))
-          end
-        end
-      end
-      return "vendor libraries already published and verified: " .. tag
-    end
-    -- A draft is resumed by any run of its key: the tag names the key,
-    -- and the commit is whichever first made it.
-    verify_tag(p)
-  else
-    if not ensure_tag(p) then
-      return "::warning::vendor libraries skipped: " .. tag .. ": GitHub refused the tag, " ..
-        "the default branch's workflows having moved past it"
-    end
-    local made: Prerelease.NewRelease = { tag_name = tag, name = tag,
-      body = "The release vendor libraries of every target, for the vendor inputs of key " .. assets.key ..
-        ", compiled at " .. p.commit .. ": bin/vendor-libs.pin names them (internal/build/vendor_libs.tl).\n",
-      draft = true, prerelease = true }
-    local created_text, trouble = GithubApi.object(p.client, "POST",
-      "repos/" .. p.repository .. "/releases", made)
-    assert(created_text ~= nil, trouble)
-    local created, created_trouble = RELEASE_ID:decode_into(created_text)
-    assert(created ~= nil, "the created release: " .. tostring(created_trouble))
-    local created_id = created.id
-    assert(created_id is integer, "the created release has no id")
-    release = created_id
-    verify_tag(p)
-  end
-  local state = resumed(p, release)
-  local existing: mut {string:boolean} = {}
-  local names, asset_ids = assets_of(state)
-  for _, name in ipairs(names) do
-    local known = false
-    for _, asset in ipairs(assets.names) do
-      known = known or asset == name
-    end
-    assert(known, tag .. " holds an unexpected asset: " .. name)
-    existing[name] = true
-    local destination = fresh(p, "vendor-existing-" .. name)
-    download(p, assert(asset_ids[name]), name, destination)
-    same_bytes(dir .. "/" .. name, destination .. "/" .. name)
-  end
-  for _, name in ipairs(assets.names) do
-    if existing[name] ~= true then
-      local uploaded, trouble = GithubApi.upload(p.client, p.repository, release, name, read(dir .. "/" .. name),
-        if name == vendor_pin then "text/plain" else "application/octet-stream" end)
-      assert(uploaded, tag .. ": " .. trouble)
-    end
-  end
-  local function verified(what: string)
-    local held, held_ids = assets_of(view(p, release))
-    assert(table.concat(held, " ") == wanted, tag .. " holds " .. table.concat(held, ", "))
-    local destination = fresh(p, "vendor-" .. what)
-    for _, name in ipairs(assets.names) do
-      download(p, assert(held_ids[name]), name, destination)
-      same_bytes(dir .. "/" .. name, destination .. "/" .. name)
-    end
-  end
-  verified("completed")
-  local edited, trouble = GithubApi.object(p.client, "PATCH",
-    "repos/" .. p.repository .. "/releases/" .. tostring(release), { draft = false, prerelease = true })
-  assert(edited ~= nil, trouble)
-  verify_tag(p)
-  verified("published")
-  assert(not flag(view(p, release).draft, "draft"), tag .. " is still a draft")
-  return "vendor libraries published and verified: " .. tag
-end
-
 function Prerelease.stage_command(argv: {string}): integer
   return StepEnv.run_command("prerelease-stage", argv, function(): string
     Prerelease.stage(Prerelease.stage_context(Env.all()))
@@ -1318,20 +1108,9 @@ function Prerelease.stage_command(argv: {string}): integer
   end)
 end
 
---- prerelease-vendor-libs: publishes the bundles in VENDOR_LIBS, as
---- [`Prerelease.publish_vendor_libs`] does, with the context `publish`
---- reads.
-function Prerelease.vendor_libs_command(argv: {string}, context?: Prerelease.Publish, dir?: string): integer
-  return StepEnv.run_command("prerelease-vendor-libs", argv, function(): string
-    local env = Env.all()
-    return Prerelease.publish_vendor_libs(context or Prerelease.publish_context(env), dir or required(env, "VENDOR_LIBS"))
-  end)
-end
-
 --- `driver.tl prerelease-publish`. Where the release was published or
 --- verified, not skipped, it writes `published=true` to $GITHUB_OUTPUT,
---- which the steps after it (the SHA256SUMS attest signs, the vendor
---- library bundles) wait on.
+--- which the step after it (the SHA256SUMS attest signs) waits on.
 function Prerelease.publish_command(argv: {string}, context?: Prerelease.Publish): integer
   return StepEnv.run_command("prerelease-publish", argv, function(): string
     local line = Prerelease.publish(context or Prerelease.publish_context(Env.all()))

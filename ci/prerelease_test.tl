@@ -1,4 +1,3 @@
-local Archive = require("cosmic.archive")
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -580,13 +579,7 @@ local function serve_upload(r: Repo, method: string, url: string, opts: Http.Req
     ["cosmic-linux-aarch64"] = "application/octet-stream", ["cosmic-linux-x86_64"] = "application/octet-stream",
     ["cosmic-macos-arm64"] = "application/octet-stream" }
   local content_type = (opts.headers or {})["Content-Type"]
-  local wanted_type = expected[name]
-  if name == "vendor-libs.pin" then
-    wanted_type = "text/plain"
-  elseif name:match("^vendor%-libs%-[%w_%-]+%.tar%.zst$") then
-    wanted_type = "application/octet-stream"
-  end
-  assert(content_type == wanted_type, name .. " is uploaded as " .. tostring(content_type))
+  assert(content_type == expected[name], name .. " is uploaded as " .. tostring(content_type))
   if content_type ~= nil then r.uploaded[name] = content_type end
   table.insert(rel.assets, { name = name, id = r.assets, data = body })
   return reply(201, '{"id":' .. tostring(r.assets) .. ',"name":' .. json(name) .. ',"state":"uploaded"}')
@@ -1386,192 +1379,6 @@ local function test_behind_passes_over_no_failure()
   refused("502", function() answering(404, 502) end)
 end
 
-local vendor_key <const> = string.rep("a", 64)
-local vendor_tag <const> = "vendor-libs-" .. vendor_key
-
---- A directory as ci.yml's "pack the vendor library bundles" leaves it:
---- two bundles, the pin naming them and the commit they were packed at.
-local function vendor_dir(dir: string, key?: string): string
-  local k = key or vendor_key
-  assert(Fs.mkdirs(dir))
-  local lines: mut {string} = { "key " .. k }
-  for _, target in ipairs({ "aarch64-macos", "x86_64-linux" }) do
-    local name = "vendor-libs-" .. target .. ".tar.zst"
-    local data = "bundle of " .. target
-    write(dir .. "/" .. name, data)
-    lines[#lines + 1] = target .. " https://github.com/" .. repository .. "/releases/download/vendor-libs-" ..
-      k .. "/" .. name .. " " .. Hash.hex_sha256(data)
-  end
-  write(dir .. "/vendor-libs.pin", table.concat(lines, "\n") .. "\n")
-  write(dir .. "/vendor-libs.source", "commit " .. commit .. "\n")
-  return dir
-end
-
-local function test_vendor_assets_hold_the_bundles_to_their_pin(tmp: string)
-  local dir = vendor_dir(tmp .. "/good")
-  local assets = Prerelease.vendor_assets(dir, repository, commit)
-  assert(assets.key == vendor_key)
-  assert(table.concat(assets.names, " ") ==
-      "vendor-libs-aarch64-macos.tar.zst vendor-libs-x86_64-linux.tar.zst vendor-libs.pin", table.concat(assets.names, " "))
-  local changed = vendor_dir(tmp .. "/changed")
-  write(changed .. "/vendor-libs-x86_64-linux.tar.zst", "other bytes")
-  refused("is not the bytes", function() Prerelease.vendor_assets(changed, repository, commit) end)
-  local extra = vendor_dir(tmp .. "/extra")
-  write(extra .. "/notes.md", "notes")
-  refused("holds 5 files", function() Prerelease.vendor_assets(extra, repository, commit) end)
-  refused("names https://github.com/owner/repo/", function()
-    Prerelease.vendor_assets(vendor_dir(tmp .. "/other-repo"), "other/repo", commit)
-  end)
-  local headless = vendor_dir(tmp .. "/headless")
-  write(headless .. "/vendor-libs.pin", "x86_64-linux u " .. string.rep("0", 64) .. "\n")
-  refused("does not start with", function()
-    Prerelease.vendor_assets(headless, repository, commit)
-  end)
-  -- Bundles another commit packed (a stale artifact of another run) are
-  -- refused: their key need not be this commit's.
-  local stale = vendor_dir(tmp .. "/stale")
-  write(stale .. "/vendor-libs.source", "commit " .. string.rep("d", 40) .. "\n")
-  refused("vendor-libs.source names " .. string.rep("d", 40) .. ", not " .. commit, function()
-    Prerelease.vendor_assets(stale, repository, commit)
-  end)
-  local unsourced = vendor_dir(tmp .. "/unsourced")
-  assert(Fs.remove(unsourced .. "/vendor-libs.source"))
-  refused("vendor-libs.source", function()
-    Prerelease.vendor_assets(unsourced, repository, commit)
-  end)
-end
-
-local function test_publish_vendor_libs_makes_the_release_of_the_key(tmp: string)
-  local r = repo(tmp)
-  local dir = vendor_dir(tmp .. "/vendor")
-  local p = publisher(r)
-  assert(Prerelease.publish_vendor_libs(p, dir) == "vendor libraries published and verified: " .. vendor_tag)
-  assert(r.tags[vendor_tag] == commit)
-  local rel = assert(r.releases[1])
-  assert(rel.tag == vendor_tag and not rel.draft and rel.prerelease and #rel.assets == 3, logged(r))
-  for _, asset in ipairs(rel.assets) do
-    assert(asset.data == read(dir .. "/" .. asset.name), asset.name)
-  end
-  assert(r.uploaded["vendor-libs.pin"] == "text/plain")
-  -- A second full run of the same key, on a runner of its own, finds it
-  -- and changes nothing.
-  r.temp = tmp .. "/runner-second"
-  assert(Fs.mkdirs(r.temp))
-  local before = #r.log
-  assert(Prerelease.publish_vendor_libs(publisher(r), dir) ==
-      "vendor libraries already published and verified: " .. vendor_tag)
-  assert(#r.releases == 1)
-  for i = before + 1, #r.log do
-    local line = assert(r.log[i])
-    assert(not line:match("^POST") and not line:match("^UPLOAD") and not line:match("^PATCH"), line)
-  end
-end
-
---- Bundles of a published key are held to it by the libraries in them:
---- archives written otherwise pass, and a library of other bytes, or one
---- more or fewer, is refused.
-local function test_publish_vendor_libs_refuses_other_libraries_of_a_published_key(tmp: string)
-  local r = repo(tmp)
-  --- A [`vendor_dir`] whose x86_64 bundle is an archive of `files`, in order.
-  local function packed(name: string, files: {{string}}): string
-    local dir = vendor_dir(tmp .. "/" .. name)
-    local bundle = dir .. "/vendor-libs-x86_64-linux.tar.zst"
-    assert(Fs.remove(bundle))
-    local writer = assert(Archive.create(bundle, { deterministic = true }))
-    for _, file in ipairs(files) do
-      assert(writer:add_file(file[1]!, file[2]!))
-    end
-    assert(writer:close())
-    write(dir .. "/vendor-libs.pin", (read(dir .. "/vendor-libs.pin"):gsub(Hash.hex_sha256("bundle of x86_64-linux"),
-      Hash.hex_sha256(read(bundle)))))
-    -- The other target's bundle is an archive too.
-    local mac = dir .. "/vendor-libs-aarch64-macos.tar.zst"
-    assert(Fs.remove(mac))
-    local other = assert(Archive.create(mac, { deterministic = true }))
-    assert(other:add_file("libcosmic-lua.a", "mac lua"))
-    assert(other:close())
-    write(dir .. "/vendor-libs.pin", (read(dir .. "/vendor-libs.pin"):gsub(Hash.hex_sha256("bundle of aarch64-macos"),
-      Hash.hex_sha256(read(mac)))))
-    return dir
-  end
-  local runs = 0
-  local function publishes(dir: string): string
-    runs = runs + 1
-    r.temp = tmp .. "/runner-" .. tostring(runs)
-    assert(Fs.mkdirs(r.temp))
-    return Prerelease.publish_vendor_libs(publisher(r), dir)
-  end
-  local lua, sqlite = { "libcosmic-lua.a", "lua" }, { "libcosmic-sqlite.a", "sqlite" }
-  publishes(packed("first", { lua, sqlite }))
-  local before = read(r.temp .. "/../first/vendor-libs.pin")
-  local reordered = packed("reordered", { sqlite, lua })
-  assert(read(reordered .. "/vendor-libs.pin") ~= before, "the archives are the same bytes")
-  assert(publishes(reordered) == "vendor libraries already published and verified: " .. vendor_tag)
-  for name, files in pairs({ changed = { lua, { "libcosmic-sqlite.a", "rebuilt" } }, fewer = { lua },
-      more = { { "libcosmic-aaa.a", "new" }, lua, sqlite } }) do
-    refused(if name == "more" then "libcosmic-aaa.a" else "libcosmic-sqlite.a" end ..
-        " in vendor-libs-x86_64-linux.tar.zst is not what this run compiled",
-      function() publishes(packed(name, files)) end)
-  end
-  assert(#r.releases == 1 and #assert(r.releases[1]).assets == 3, logged(r))
-end
-
-local function test_publish_vendor_libs_resumes_a_draft(tmp: string)
-  local r = repo(tmp)
-  local dir = vendor_dir(tmp .. "/vendor")
-  -- The draft and its tag are an earlier commit's, of the same key.
-  r.tags[vendor_tag] = string.rep("e", 40)
-  r.assets = r.assets + 1
-  local rel: Release = { id = 1, tag = vendor_tag, draft = true, prerelease = true, title = vendor_tag, notes = "",
-    assets = { { name = "vendor-libs.pin", id = r.assets, data = read(dir .. "/vendor-libs.pin") } } }
-  r.releases[1] = rel
-  assert(Prerelease.publish_vendor_libs(publisher(r), dir) == "vendor libraries published and verified: " .. vendor_tag)
-  assert(count(r, "UPLOAD ") == 2 and count(r, "POST") == 0, logged(r))
-  assert(not rel.draft and #rel.assets == 3)
-  -- A draft holding other bytes is refused, not overwritten.
-  local r2 = repo(tmp .. "/second")
-  r2.tags[vendor_tag] = commit
-  r2.releases[1] = { id = 1, tag = vendor_tag, draft = true, prerelease = true, title = vendor_tag, notes = "",
-    assets = { { name = "vendor-libs-x86_64-linux.tar.zst", id = 500, data = "other" } } }
-  refused("differs from", function() Prerelease.publish_vendor_libs(publisher(r2), dir) end)
-  assert(count(r2, "UPLOAD ") == 0 and count(r2, "PATCH ") == 0, logged(r2))
-end
-
-local function test_publish_vendor_libs_deletes_a_half_uploaded_asset(tmp: string)
-  local r = repo(tmp)
-  local dir = vendor_dir(tmp .. "/vendor")
-  r.tags[vendor_tag] = commit
-  r.releases[1] = { id = 1, tag = vendor_tag, draft = true, prerelease = true, title = vendor_tag, notes = "",
-    assets = { { name = "vendor-libs-x86_64-linux.tar.zst", id = 500, data = "cut off", state = "starter" } } }
-  assert(Prerelease.publish_vendor_libs(publisher(r), dir) == "vendor libraries published and verified: " .. vendor_tag,
-    logged(r))
-  assert(count(r, "DELETE repos/owner/repo/releases/assets/500") == 1, logged(r))
-  assert(count(r, "UPLOAD ") == 3, logged(r))
-  assert(#assert(r.releases[1]).assets == 3)
-end
-
---- Two runs of a key each made a draft and one was published: the
---- published release is verified, and the other draft is left alone.
-local function test_publish_vendor_libs_takes_the_published_of_two_releases(tmp: string)
-  local r = repo(tmp)
-  local dir = vendor_dir(tmp .. "/vendor")
-  r.tags[vendor_tag] = string.rep("e", 40)
-  r.releases[1] = { id = 1, tag = vendor_tag, draft = true, prerelease = true, title = vendor_tag, notes = "",
-    assets = {} }
-  local published: Release = { id = 2, tag = vendor_tag, draft = false, prerelease = true, title = vendor_tag,
-    notes = "", assets = {} }
-  for i, name in ipairs({ "vendor-libs-aarch64-macos.tar.zst", "vendor-libs-x86_64-linux.tar.zst",
-      "vendor-libs.pin" }) do
-    local data = read(dir .. "/" .. name)
-    published.assets[#published.assets + 1] = { name = name, id = 600 + i, data = data }
-  end
-  r.releases[#r.releases + 1] = published
-  assert(Prerelease.publish_vendor_libs(publisher(r), dir) ==
-      "vendor libraries already published and verified: " .. vendor_tag, logged(r))
-  assert(count(r, "UPLOAD ") == 0 and count(r, "POST") == 0 and count(r, "PATCH ") == 0, logged(r))
-  assert(assert(r.releases[1]).draft)
-end
-
 --- A tag GitHub has just made may read as missing for a moment: the
 --- publish reads it again, waiting longer each time, and goes on; one
 --- that stays missing fails it, and nothing is released.
@@ -1583,11 +1390,6 @@ local function test_publish_reads_a_tag_just_made_until_it_is_there(tmp: string)
   end
   assert(publish(r) == "prerelease published and verified: " .. tag)
   assert(#waits == 2 and waits[1] == 2000000000 and waits[2] == 4000000000, tostring(#waits))
-  -- The same for the vendor libraries' tag.
-  local v = repo(tmp .. "/vendor-repo")
-  v.fail["lag"] = "1"
-  assert(Prerelease.publish_vendor_libs(publisher(v), vendor_dir(tmp .. "/vendor")) ==
-      "vendor libraries published and verified: " .. vendor_tag)
   local stuck = repo(tmp .. "/stuck")
   stuck.fail["lag"] = "5"
   while #waits > 0 do
