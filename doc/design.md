@@ -208,7 +208,11 @@ program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
 or `tls:<host>:<port>`, where they would dial: the page says where it leads,
 and the TLS is the page's. An agent's worker is an instance that the page
-starts, by `run:<id>:<words>` ([`Pages.run`]). `PrivateFiles` keeps files in the browser's private storage.
+starts, by `run:<id>:<words>` ([`Pages.run`]). [`Net.listen`] opens
+`listen:<host>:<port>:<backlog>`, a port of a loopback that the programs of one
+host share: they reach it by `tcp:` and a loopback address, and the page by the
+host's `connect`, so a web server runs there unchanged. Its connections know no
+peer's port or user, and close both directions or neither. `PrivateFiles` keeps files in the browser's private storage.
 A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
 lays its database out in parts, the pages a start reads first, and
 `PartedBytes` loads each part when SQLite reads a page of it.
@@ -2374,6 +2378,7 @@ with the status `proposed`.
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
+[`Net.listen`]: ../cosmic/net.tl
 [`Pages.run`]: ../internal/cosmic/page_stream.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
