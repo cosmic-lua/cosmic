@@ -238,6 +238,26 @@ async function tampering() {
   pool.close();
 }
 
+/** What a child is refused, and links and modes that outlive the page. */
+async function kept() {
+  const host = new Host(), files = await PrivateFiles.open('kept', sealed);
+  host.mount('/data', files);
+  host.making = 0o600;
+  host.make('/data/file', 'file');
+  host.make('/data/link', 'link').bytes.write(Buffer.from('file'), 0);
+  files.chmod(host.found('/data/file').bytes, 0o640);
+  assert.equal(host.resolve('/data', 'link'), '/data/file');
+  assert.equal(host.resolve('/data', 'link', false), '/data/link');
+  host.make('/data/loop', 'link').bytes.write(Buffer.from('/data/loop'), 0);
+  assert.throws(() => host.resolve('/', 'data/loop'));
+  files.close();
+  const again = new Host(), opened = await PrivateFiles.open('kept', sealed);
+  again.mount('/data', opened);
+  assert.equal(again.found('/data/file').mode, 0o640);
+  assert.equal(again.resolve('/data', 'link'), '/data/file');
+  opened.close();
+}
+
 function mounts() {
   const host = new Host();
   assert.throws(() => host.mount('/', {list: () => []}), /directory of their own/);
@@ -287,9 +307,30 @@ const tls = (url, stream) => {
     if (asked.endsWith('\r\n\r\nsent')) stream.push(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Length: ${url.length}\r\n\r\n${url}`));
   }, close() {}};
 };
+/** The worker of an agent, as a page runs one: it answers each request on the stream it is asked by, and prints on another. */
+function worker() {
+  const prints = new Map(), ends = [];
+  return {run: (url, stream) => {
+    const [, id, words] = /^run:(\d+):(.*)$/.exec(url);
+    stream.opened();
+    return {write: bytes => {
+      const asked = JSON.parse(Buffer.from(bytes).toString()), mark = kind => `\0\0cosmic agent worker: ${kind} ${asked.id}\0\0`;
+      const parts = [() => prints.get(id).push(Buffer.from(`${mark('start')}${words} ${asked.code}${mark('end')}`)),
+        () => stream.push(Buffer.from(JSON.stringify({id: asked.id, ok: true}) + '\n'))];
+      // Either may come first.
+      if (asked.id % 2) parts.reverse();
+      parts[0]();
+      setTimeout(parts[1], 20);
+    }, close: () => { ends.push('run'); }};
+  }, out: (url, stream) => {
+    prints.set(url.slice(4), stream); stream.opened();
+    return {write() {}, close: () => { ends.push('out'); }};
+  }, ended: (_, stream) => { stream.opened(); stream.push(Buffer.from(ends.join(' '))); return {write() {}, close() {}}; }};
+}
 /** The host of cmd/page, given `more` options, with all that program asks for. */
 function hosted(said, {env, ...more}) {
-  const host = new Host({schemes: {echo, tcp, tls}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
+  const {run, out, ended} = worker();
+  const host = new Host({schemes: {echo, tcp, tls, run, out, ended}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
     out: (fd, bytes) => fd === 1 && said.push(bytes), ...more});
   setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
   return host;
@@ -298,7 +339,8 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
   'refused Connection refused true\nsilent timeout\n' +
   'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
-  `proxy GET /x HTTP/1.1\nvisits ${visit}\n`;
+  'proxy GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["agent","worker","--modules","none"] print(${i})\n`).join('') +
+  `ended out run\nheld worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without\nvisits ${visit}\n`;
 
 /** A program laid out in parts runs on the bare core, in the directory PWD names. */
 async function parts() {
@@ -306,17 +348,40 @@ async function parts() {
   try {
     execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), program, folder]);
     const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(readFileSync(`${folder}.core.wasm`));
-    const run = async (env, missing) => {
+    const run = async (env, missing, words = []) => {
       const said = [], blobs = [];
       for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/${at}.wasm`));
       const bytes = new PartedBytes({...index, url: 'none'}, blobs, text => said.push(Buffer.from(text)));
-      const host = hosted(said, {args: ['page', '--database', '/bin/page'], env, files: {'/bin/page': bytes}});
+      const host = hosted(said, {args: ['page', '--database', '/bin/page', ...words], env, files: {'/bin/page': bytes}});
       host.parents('/data/');
+      host.stdin.opened();
+      setTimeout(() => host.stdin.end(), 300);
       const status = await host.run(bare);
       return [status, Buffer.concat(said).toString()];
     };
     assert.deepEqual(await run({PWD: '/data'}), [7, output(1)]);
     assert.deepEqual(await run({PWD: '/none'}), [7, output(1)]);
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['family']), [0, `exit 3, child read 300000 in /data
+by a child
+child read 4 in /data
+exit 3, a long output 300000 0
+stopped true
+child's lock false
+child's lock true
+unlinked false, a terminal false
+mode 100750 through held
+`]);
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['files']), [0, `written EBADF, cut EINVAL, synced EBADF
+a long name ENAMETOOLONG
+read 1000.7, written 2000.123456789
+moved onto a file EEXIST, anew allowed
+given to its owner allowed, to another ENOSYS
+through a copy
+zeros true
+made in the directory that moved true
+in one that is gone ENOENT
+run without its mode EACCES
+`]);
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
@@ -354,6 +419,7 @@ await tampering();
 mounts();
 marks();
 hides();
+await kept();
 if (program) {
   await programs();
   await parts();

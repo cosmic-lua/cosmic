@@ -101,13 +101,7 @@ static void push_field (lua_State *L, const char *name, lua_Integer value) {
 void cosmic_push_stat (lua_State *L, const struct stat *st) {
   lua_createtable(L, 0, 14);
   push_field(L, "size", (lua_Integer)st->st_size);
-#if defined(__wasm__)
-  /* WASI tells no permissions, and a file with none would read as one that
-   * nobody may open: what is there may be read and written. */
-  push_field(L, "mode", (lua_Integer)(st->st_mode | (S_ISDIR(st->st_mode) ? 0755 : 0644)));
-#else
   push_field(L, "mode", (lua_Integer)st->st_mode);
-#endif
   push_field(L, "mtime", (lua_Integer)COSMIC_MTIME_SECONDS(*st));
   push_field(L, "mtime_ns", (lua_Integer)COSMIC_MTIME_NANOSECONDS(*st));
   push_field(L, "atime", (lua_Integer)COSMIC_ATIME_SECONDS(*st));
@@ -834,7 +828,11 @@ COSMIC_SYSCALL(copy_file_range, 3) {
 #else
   (void)from;
   (void)to;
+#if defined(__wasi__)
+  return cosmic_wasm_without(L);
+#else
   return cosmic_fail(L, ENOSYS);
+#endif
 #endif
 }
 
@@ -1119,6 +1117,12 @@ static int renamed_new (const char *from, const char *to) {
   if (COSMIC_FAULT("rename_new")) return EINVAL;
 #if defined(__APPLE__)
   return renamex_np(from, to, RENAME_EXCL) == 0 ? 0 : errno;
+#elif defined(__wasi__)
+  /* No other run of the page comes between the two calls. */
+  struct stat there;
+  if (lstat(to, &there) == 0) return EEXIST;
+  if (errno != ENOENT) return errno;
+  return rename(from, to) == 0 ? 0 : errno;
 #else
   return syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0 ? 0 : errno;
 #endif
@@ -1149,6 +1153,9 @@ COSMIC_SYSCALL(rename_new, 2) {
   if (COSMIC_FAULT("rename_new_no_link")) return cosmic_fail_effect(L, EOPNOTSUPP);
   int number = renamed_new(from, to);
   if (number == 0) return cosmic_ok(L);
+#if defined(__wasi__)
+  return cosmic_fail_effect(L, number);
+#endif
   /* EINVAL is Linux's answer for a file system without the move (NFS),
    * ENOTSUP macOS's, ENOSYS that of a kernel without the call. */
   if (number != EINVAL && number != ENOTSUP && number != ENOSYS)
@@ -2020,6 +2027,15 @@ COSMIC_SYSCALL(flock, 3) {
   /* Asked without waiting, and again after each sleep, so the wait
    * can end at a deadline or a caught signal, which a blocking
    * flock could not. */
+#if defined(__wasi__)
+  /* In a page the holder runs only while this program gives the thread
+   * back, which a sleep here does not: no wait brings the lock. */
+  if (timeout < 0) {
+    if (flock(fd, operation | LOCK_NB) == 0) return cosmic_ok(L);
+    return cosmic_fail_effect(L, errno == EWOULDBLOCK ? EDEADLK : errno);
+  }
+  timeout = 0;
+#endif
   int64_t deadline = cosmic_deadline_ms(timeout);
   int64_t pause = 1;
   for (;;) {

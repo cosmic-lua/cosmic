@@ -65,14 +65,14 @@ export class Kernel {
   async home() {
     await this.saving;
     const {files} = await this.cosmic('files'), now = new Map();
-    for (const {path, at, size} of files) {
+    for (const {path, at, size, mode} of files) {
       const was = this.files.get(path);
       const bytes = was?.at === at && was.bytes.length === size ? was.bytes : await this.bytes(path);
       // One may go while the others are read.
-      if (bytes) now.set(path, {at, bytes});
+      if (bytes) now.set(path, {at, bytes, mode});
     }
     this.files = now;
-    return [...now].map(([path, {bytes}]) => [path, bytes]);
+    return [...now].map(([path, {bytes, mode}]) => [path, bytes, mode]);
   }
   /** Does `work` once all that was written before is kept, and before what comes after. */
   next(work) { const done = this.saving.then(work); this.saving = done.catch(() => {}); return done; }
@@ -80,7 +80,7 @@ export class Kernel {
   write(path, bytes, from) { return this.next(() => this.put(path, bytes, from)); }
   remove(path, from) { return this.next(() => this.drop(path, from)); }
   /** `doubt`: `from`, of the person's, may have run what an agent wrote, or `bytes` may be an agent's. */
-  async put(path, bytes, from, doubt = !!from && !from.inside && this.mixes(from)) {
+  async put(path, bytes, from, doubt = !!from && !from.inside && this.mixes(from), mode = undefined) {
     if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
     if (from?.inside) await this.keep(path, from);
     // What the person changes is theirs again, which is noted before it is so; what a program of theirs wrote that may run an
@@ -88,8 +88,8 @@ export class Kernel {
     if (from?.inside) { this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent'); const base = base_of(path); if (base !== null) this.mark(base + '.git', 'holds'); }
     else if (doubt) this.mark(path, 'doubt');
     else if (this.marks.has(path) && !(this.marks.get(path) === 'mine' && !from)) { this.mark(path, null); await this.store(); }
-    await this.cosmic('write', {path, body: to64(bytes)});
-    this.told(path, bytes, from);
+    await this.cosmic('write', {path, body: to64(bytes), mode});
+    this.told(path, bytes, from, mode);
   }
   async drop(path, from) {
     if (from?.inside) await this.keep(path, from);
@@ -97,8 +97,8 @@ export class Kernel {
     this.mark(path, null); this.told(path, null, from);
     if (/(^|\/)\.git\/HEAD$/.test(path)) this.mark(path.slice(0, -5), null);
   }
-  told(path, bytes, from) {
-    for (const program of this.live) if (program !== from) program.tell([[path, bytes]]);
+  told(path, bytes, from, mode) {
+    for (const program of this.live) if (program !== from) program.tell([[path, bytes, mode]]);
     this.changed?.(path);
   }
   /** The bytes of `path`, or null where there is no such file. */
@@ -209,7 +209,7 @@ export class Kernel {
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
       }
-      for (const [path, bytes] of put) await this.put(path, bytes, from, mixed || likes.has(path)).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
+      for (const [path, bytes, mode] of put) await this.put(path, bytes, from, mixed || likes.has(path), mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       for (const path of gone) from.lost.delete(path);
       if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });
@@ -269,13 +269,15 @@ export class Kernel {
   start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
-    const missed = [], git = typed && !agent && !inside && words[0] === 'git';
+    const missed = [], unasked = [], git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, lost: new Set(), theirs: new Set(),
       words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && this.others().some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
       mark: () => program.give({mark: true}),
+      // What the agent asks of its worker, once that has opened its stream.
+      asks: null, asked: bytes => { if (program.asks) program.asks(bytes); else unasked.push(bytes); },
       end: () => program.input(new Uint8Array()),
       kill: (status = 130) => {
         if (over) return;
@@ -320,15 +322,20 @@ export class Kernel {
         const child = {early: [], print: null};
         child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.mixed, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
         child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
+        child.program.end();
         children.set(number, child);
-        on(bytes => child.program.input(bytes), () => child.program.kill());
+        on(bytes => child.program.asked(bytes), () => child.program.kill());
         to({opened: true});
       } else if (kind === 'out' && children.has(rest)) {
         const child = children.get(rest);
         child.print = to; to({opened: true});
         for (const bytes of child.early.splice(0)) to({bytes});
         on(() => {}, () => { child.print = () => {}; });
-      } else if (kind === 'page' && parent) { on(bytes => parent({bytes}), () => {}); to({opened: true}); }
+      } else if (kind === 'page' && parent && !program.asks) {
+        on(bytes => parent({bytes}), () => {}); to({opened: true});
+        program.asks = bytes => to({bytes});
+        for (const bytes of unasked.splice(0)) to({bytes});
+      }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready()]).then(async ([files, {env: held}]) => {

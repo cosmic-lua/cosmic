@@ -10,6 +10,7 @@
 // export `files` too, the texts in the directory the program runs in (its `env`'s PWD, or /work), `env`, and `schemes`, the
 // names of those the page has, each a stream here that says nothing. Without RUNS the program runs once with no words,
 // until it waits.
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -36,15 +37,23 @@ function leb(value) {
 /** Takes a program apart into the core and the database: what internal/build/wasm_program.tl puts together, which adds
  *  the database as the last data segment but one, its pages to the memory, and a segment over the core's record. */
 function apart() {
-  const size = bytes.readUInt32LE(bytes.length - 4);
+  const MEMORY = 5, DATA = 11, COUNT = 12;
+  // The data's section ends in what was added; the core's name may follow it.
+  let last = 8;
+  for (let at = 8, id; id !== DATA; at = last) {
+    id = bytes[at];
+    const {value, after} = number(bytes, at + 1);
+    last = after + value;
+  }
+  const size = bytes.readUInt32LE(last - 4);
   let database;
   // The segment over the record: a flag, `i32.const`, an address of 1 to 5 bytes, `end`, a length of 1 byte, and 8 more.
   for (let over = 13; over <= 17 && !database; over++) {
-    const at = bytes.length - over - size;
+    const at = last - over - size;
     if (at > 0 && bytes.toString('latin1', at, at + 16) === 'SQLite format 3\0') database = bytes.subarray(at, at + size);
   }
   if (!database) throw new Error(`${program} carries no database`);
-  const MEMORY = 5, DATA = 11, COUNT = 12, out = [bytes.subarray(0, 8)];
+  const out = [bytes.subarray(0, 8)];
   for (let at = 8; at < bytes.length;) {
     const id = bytes[at], {value, after} = number(bytes, at + 1);
     let body = bytes.subarray(after, after + value);
@@ -94,7 +103,8 @@ for (const [at, words] of runs.entries()) {
   console.log(`${words.join(' ')}: ${first.size - before} pages more`);
   if (at < starts) start = Math.ceil(first.size / PER);
 }
-const index = {size: database.length, page: PAGE, per: PER, start, first: [...first]};
+const index = {size: database.length, page: PAGE, per: PER, start, first: [...first],
+  sha256: createHash('sha256').update(database).digest('hex')};
 
 const places = partPlaces(index), laid = Buffer.alloc(database.length);
 places.forEach((place, page) => database.copy(laid, place * PAGE, page * PAGE, (page + 1) * PAGE));

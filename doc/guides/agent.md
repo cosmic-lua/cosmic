@@ -483,9 +483,33 @@ These flags change it:
   so it can be wrong: a snippet it lets by, or a program that an earlier
   one left running, can send that host anything the tools can read. Its
   own requests are not counted in `--budget`. [`cosmic.agent.judge`]
-  holds the details.
+  holds the details. It judges three more acts before they are made: a
+  push, a pull request, and a call of an MCP tool, unless the server
+  marks it as one that only reads (`readOnlyHint`) and reaches no open
+  world (`openWorldHint` false). Without `--auto` these are made with
+  no question. Its yes is for one of them, made once. Of a push it reads
+  the commit messages and the names of the files, not what is in them.
+  A push that adds more than 50 commits, or whose clone records no default
+  branch of origin (`git remote set-head origin -a` does), it cannot
+  judge. Where it is not sure, a `chat` at a terminal asks you about that
+  act. Elsewhere the model is told to end its turn and ask you: say what
+  you allow in your own words, as a bare yes does not tell the judge what
+  you mean. In a `chat` at a terminal, `/auto` turns auto mode on or off
+  (`/auto on`, `/auto off`).
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
-  say more.
+  say more. A snippet can also ask for a path as the session runs, with
+  `Host.request_access(path, "r")`: a `chat` at a terminal asks you, and
+  `--auto` asks the judge. A directory opens with all that is in it,
+  hidden files too. The judge decides alone only on a path in your home
+  with no hidden name in the path itself, and on writing only where no
+  git repository is and no program of your `PATH`, nor what a link there leads to; the rest it leaves to
+  you. After a yes the session starts again with the path open, and goes
+  on with the same turn: programs that a snippet left running end, MCP
+  servers start anew, and so does a `--budget`. One run opens at most 16
+  paths. After a no the same request is not heard again until you
+  write, and after three none is.
+  The path is closed when the run ends. The session has to be held in a
+  sandbox of its own, so not on macOS yet, nor under `rpc`.
 - `--uncap dir`: commands may make and change git repositories in this
   directory below the working one. Elsewhere there, a repository is read
   alone, and one a command makes (`git clone`, `cargo new`) is renamed

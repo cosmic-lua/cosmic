@@ -224,7 +224,7 @@ export class Chat {
     const text = words_of(content), {turn} = this, at_end = past ? this.sent[0]?.node ?? null : null;
     if (role === 'assistant') {
       this.live?.remove(); this.live = null;
-      if (text.trim() && !past) this.said = text;
+      if (text.trim()) this.said = text;
       if (text.trim()) this.theirs(text, past ? at_end : turn?.line ?? null);
       for (const {id, input} of blocks_of(content, 'tool_use')) {
         if (!turn || past) continue;

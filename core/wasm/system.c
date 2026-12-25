@@ -1,8 +1,7 @@
 /* What stands in the wasm core for the files it leaves out: core/syscalls.c,
  * core/spawn.c, core/socket.c, core/profile.c and the sandbox. WASI has no
  * processes, users, terminals or signals, and its first preview no sockets.
- * A call that is absent is in its table all the same, and raises by its own
- * name. */
+ * A call that is absent is in its table all the same, and fails with ENOSYS. */
 
 #include "compat.h"
 
@@ -10,6 +9,7 @@
 #include <poll.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,13 +34,17 @@
 
 _Atomic pid_t cosmic_own_pid;
 
-static int absent (lua_State *L) {
-  return luaL_error(L, "%s: a wasm program has no such system call", lua_tostring(L, lua_upvalueindex(1)));
-}
+/* A call that can fail says that the system has none. */
+static int absent (lua_State *L) { return cosmic_fail(L, ENOSYS); }
 
-static void push_absent (lua_State *L, const char *name) {
-  lua_pushstring(L, name);
-  lua_pushcclosure(L, absent, 1);
+/* As [`absent`], for a call that cosmic goes on without: a test that fails is
+ * said to have failed for it only where it says so itself. */
+int cosmic_wasm_without (lua_State *L) {
+  cosmic_absent(L, true);
+  lua_pushnil(L);
+  lua_pushstring(L, cosmic_errno_describe(ENOSYS, NULL));
+  lua_pushinteger(L, ENOSYS);
+  return 3;
 }
 
 /* The calls and constants of core/syscalls.h and core/process.h: a call no
@@ -52,7 +56,7 @@ static void push_absent (lua_State *L, const char *name) {
   {                                                                   \
     extern int cosmic_sys_##name (lua_State *) __attribute__((weak)); \
     if (cosmic_sys_##name != NULL) lua_pushcfunction(L, cosmic_sys_##name); \
-    else push_absent(L, #name);                                       \
+    else lua_pushcfunction(L, absent);                                \
     lua_setfield(L, -2, #name);                                       \
   }
 
@@ -69,8 +73,18 @@ int cosmic_open_syscalls (lua_State *L) {
   return 1;
 }
 
+/* Linux's bound on a socket file's name, where WASI has no address of one. */
+#undef SOCKET_NAME_MAX
+#define SOCKET_NAME_MAX 107
+
+int cosmic_open_socket (lua_State *L) {
+  lua_newtable(L);
+#include "socket.h"
+  return 1;
+}
+
 /* poll(2) watches a run's descriptors, and no signal ends a wait. */
-int cosmic_sys_epoll_create (lua_State *L) { return cosmic_fail(L, ENOSYS); }
+int cosmic_sys_epoll_create (lua_State *L) { return cosmic_wasm_without(L); }
 int cosmic_sys_epoll_closed (lua_State *L) { lua_newtable(L); return 1; }
 int cosmic_sys_epoll_end (lua_State *L) { lua_pushboolean(L, 0); return 1; }
 int cosmic_sys_child_signal_caught (lua_State *L) { lua_pushboolean(L, 0); return 1; }
@@ -78,21 +92,35 @@ int cosmic_sys_child_signal_caught (lua_State *L) { lua_pushboolean(L, 0); retur
 /* A guard over signals that never come: it opens, sees none and closes. A
  * wait on it names a descriptor that is never ready, which no file has. */
 static int guards;
+static int watches[65];
+static bool watched (void) {
+  for (int number = 1; number <= 64; number++) if (watches[number] > 0) return true;
+  return false;
+}
+bool cosmic_wasm_signal_wanted (int number) {
+  bool guarded = number == SIGHUP || number == SIGINT || number == SIGTERM;
+  return number > 0 && number <= 64 && ((guarded && guards > 0) || watches[number] > 0);
+}
 int cosmic_sys_child_signal_fd (lua_State *L) { lua_pushinteger(L, guards > 0 ? COSMIC_NEVER_READY : -1); return 1; }
 int cosmic_sys_guard_child_signals (lua_State *L) { guards++; lua_pushinteger(L, 0); return 1; }
 int cosmic_sys_unguard_child_signals (lua_State *L) { guards -= guards > 0; lua_pushinteger(L, 0); return 1; }
 int cosmic_sys_child_signal_read (lua_State *L) { lua_pushinteger(L, 0); return 1; }
 
 /* A watch of a signal is the same: it opens, and counts none. */
-static int watches;
-int cosmic_sys_watch_signal_fd (lua_State *L) { lua_pushinteger(L, watches > 0 ? COSMIC_NEVER_READY : -1); return 1; }
-int cosmic_sys_watch_signal (lua_State *L) { watches++; lua_pushinteger(L, 0); return 1; }
-int cosmic_sys_unwatch_signal (lua_State *L) { watches -= watches > 0; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_watch_signal_fd (lua_State *L) { lua_pushinteger(L, watched() ? COSMIC_NEVER_READY : -1); return 1; }
+static int watch_by (lua_State *L, int change) {
+  lua_Integer number = luaL_checkinteger(L, 1);
+  if (number < 1 || number > 64 || watches[number] + change < 0) return cosmic_fail(L, EINVAL);
+  watches[number] += change;
+  lua_pushinteger(L, 0);
+  return 1;
+}
+int cosmic_sys_watch_signal (lua_State *L) { return watch_by(L, 1); }
+int cosmic_sys_unwatch_signal (lua_State *L) { return watch_by(L, -1); }
 int cosmic_sys_watched_signal_count (lua_State *L) { lua_pushinteger(L, 0); return 1; }
 
-/* No file is the running program: it has no path to start it by again. */
-int cosmic_sys_executable (lua_State *L) { return cosmic_fail(L, ENOSYS); }
-int cosmic_sys_core_path (lua_State *L) { return cosmic_fail(L, ENOSYS); }
+/* The core is no file: the program alone is (core/wasm/process.c). */
+int cosmic_sys_core_path (lua_State *L) { return cosmic_wasm_without(L); }
 
 int cosmic_sys_getuid (lua_State *L) { lua_pushinteger(L, (lua_Integer)getuid()); return 1; }
 int cosmic_sys_geteuid (lua_State *L) { lua_pushinteger(L, (lua_Integer)geteuid()); return 1; }
@@ -100,33 +128,36 @@ int cosmic_sys_getgid (lua_State *L) { lua_pushinteger(L, (lua_Integer)getgid())
 int cosmic_sys_getegid (lua_State *L) { lua_pushinteger(L, (lua_Integer)getegid()); return 1; }
 int cosmic_sys_profile_span_open (lua_State *L) { lua_pushinteger(L, 0); return 1; }
 int cosmic_sys_profile_span_close (lua_State *L) { lua_pushboolean(L, 0); return 1; }
-int cosmic_sys_memory_available (lua_State *L) { return cosmic_fail(L, ENOSYS); }
+int cosmic_sys_memory_available (lua_State *L) { return cosmic_wasm_without(L); }
+int cosmic_sys_getrlimit (lua_State *L) { return cosmic_wasm_without(L); }
+int cosmic_sys_getgroups (lua_State *L) { return cosmic_wasm_without(L); }
+int cosmic_sys_landlock_abi (lua_State *L) { return cosmic_wasm_without(L); }
+int cosmic_sys_winsize (lua_State *L) { (void)cosmic_checkfd(L, 1); return cosmic_wasm_without(L); }
 int cosmic_sys_flock_kind (lua_State *L) { (void)cosmic_checkfd(L, 1); lua_pushliteral(L, "apart"); return 1; }
+int cosmic_wasm_without_effect (lua_State *L) {
+  int answers = cosmic_wasm_without(L);
+  lua_pushboolean(L, 0);
+  lua_replace(L, -1 - answers);
+  return answers;
+}
+int cosmic_sys_sandbox_platform (lua_State *L) { return cosmic_wasm_without_effect(L); }
+mode_t cosmic_wasm_umask = 022;
+int cosmic_sys_umask (lua_State *L) {
+  mode_t next = (mode_t)(cosmic_checkint(L, 1) & 0777);
+  lua_pushinteger(L, cosmic_wasm_umask);
+  cosmic_wasm_umask = next;
+  return 1;
+}
+/* The core is built for the features each host has. */
+int cosmic_sys_cpu_features (lua_State *L) { lua_newtable(L); return 1; }
 int cosmic_sys_cpu_count (lua_State *L) { lua_pushinteger(L, 1); return 1; }
-
-/* A raw module of a file left out: a table whose every field is a function
- * that raises. */
-static int absent_field (lua_State *L) {
-  push_absent(L, luaL_tolstring(L, 2, NULL));
-  return 1;
-}
-
-static int open_absent (lua_State *L) {
-  lua_newtable(L);
-  lua_createtable(L, 0, 1);
-  lua_pushcfunction(L, absent_field);
-  lua_setfield(L, -2, "__index");
-  lua_setmetatable(L, -2);
-  return 1;
-}
-
-int cosmic_open_socket (lua_State *L) { return open_absent(L); }
 
 /* The stand-ins below do what each does where a process has no such thing:
  * no signal is ever caught, no profile is ever taken. */
 bool cosmic_signal_caught (void) { return false; }
 void cosmic_fd_closed (int fd) { (void)fd; }
-bool cosmic_artifact_core_matches (struct cosmic_artifact *artifact) { (void)artifact; return false; }
+/* The host names the core it runs (core/wasm/process.c), or names none. */
+bool cosmic_artifact_core_matches (struct cosmic_artifact *artifact) { return artifact->core_checked == 1; }
 
 int cosmic_profile_signal (void) { return 0; }
 void cosmic_profile_sample (lua_State *L) { (void)L; }
@@ -141,7 +172,6 @@ void cosmic_profile_report (void) {}
 void cosmic_add_test_thread (lua_State *L) { (void)L; }
 void cosmic_add_namespace_calls (lua_State *L) { (void)L; }
 void cosmic_add_start_memory (lua_State *L) { (void)L; }
-void cosmic_add_held_waits (lua_State *L) { (void)L; }
 
 pid_t waitpid (pid_t pid, int *status, int options) {
   (void)pid;
@@ -151,54 +181,30 @@ pid_t waitpid (pid_t pid, int *status, int options) {
   return -1;
 }
 
-/* SQLite's fcntl. No other process has the files this one was given, and
- * SQLite keeps the locks of its own connections apart itself, so every
- * lock on a file is granted. The numbers are the ones SQLite makes up where
- * WASI's headers have none. */
+/* SQLite's fcntl. A child process has the same files, so the host keeps the
+ * locks. The numbers are the ones SQLite makes up where WASI's headers have
+ * none. */
 enum { SQLITE_GETLK = 12, SQLITE_SETLK = 13, SQLITE_SETLKW = 14 };
 int cosmic_wasm_fcntl (int fd, int operation, ...);
 int cosmic_wasm_fcntl (int fd, int operation, ...) {
   va_list rest;
   va_start(rest, operation);
   int result = 0;
-  if (operation == SQLITE_GETLK) va_arg(rest, struct flock *)->l_type = F_UNLCK;
-  else if (operation != SQLITE_SETLK && operation != SQLITE_SETLKW) result = fcntl(fd, operation, va_arg(rest, int));
+  if (operation == SQLITE_GETLK || operation == SQLITE_SETLK || operation == SQLITE_SETLKW) {
+    struct flock *lock = va_arg(rest, struct flock *);
+    char kind = operation == SQLITE_GETLK ? 'q' : lock->l_type == F_UNLCK ? 'u' : lock->l_type == F_RDLCK ? 'r' : 'w';
+    result = cosmic_wasm_lock(fd, kind, 0, lock->l_start, lock->l_len);
+    if (kind == 'q' && (result == 0 || errno == EAGAIN)) {
+      if (result == 0) lock->l_type = F_UNLCK;
+      result = 0;
+    }
+  } else result = fcntl(fd, operation, va_arg(rest, int));
   va_end(rest);
   return result;
 }
 
-/* flock(2) among the opens of this program, as no other has its files: a
- * lock is of the descriptor it was taken through. One that is closed, or
- * open on another file since, holds nothing. */
 int flock (int fd, int operation) {
-  static struct { bool taken, alone; int fd; dev_t device; ino_t inode; } locks[64];
-  struct stat asked, held;
-  if (fstat(fd, &asked) != 0) return -1;
-  size_t place = sizeof locks / sizeof *locks;
-  for (size_t i = 0; i < sizeof locks / sizeof *locks; i++) {
-    if (locks[i].taken && (fstat(locks[i].fd, &held) != 0 || held.st_ino != locks[i].inode || held.st_dev != locks[i].device))
-      locks[i].taken = false;
-    if (locks[i].taken && locks[i].fd == fd) locks[i].taken = false;
-    if (!locks[i].taken) place = i;
-  }
-  if (operation & LOCK_UN) return 0;
-  bool alone = (operation & LOCK_EX) != 0;
-  for (size_t i = 0; i < sizeof locks / sizeof *locks; i++) {
-    if (locks[i].taken && locks[i].inode == asked.st_ino && locks[i].device == asked.st_dev && (alone || locks[i].alone)) {
-      errno = EWOULDBLOCK;
-      return -1;
-    }
-  }
-  if (place == sizeof locks / sizeof *locks) {
-    errno = ENOLCK;
-    return -1;
-  }
-  locks[place].taken = true;
-  locks[place].alone = alone;
-  locks[place].fd = fd;
-  locks[place].device = asked.st_dev;
-  locks[place].inode = asked.st_ino;
-  return 0;
+  return cosmic_wasm_lock(fd, operation & LOCK_UN ? 'u' : operation & LOCK_EX ? 'w' : 'r', 1, 0, 0);
 }
 
 /* libc's temporary names, which wasi-libc leaves out: six random letters in

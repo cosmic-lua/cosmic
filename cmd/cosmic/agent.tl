@@ -102,6 +102,7 @@ local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
 local Ask = require("cmd.cosmic.agent_ask")
 local Auto = require("cmd.cosmic.agent_auto")
+local AgentGrant = require("cmd.cosmic.agent_grant")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
@@ -127,6 +128,7 @@ local Grant = require("cosmic.relay.grant")
 local sys = require("cosmic.sys")
 local Hash = require("cosmic.hash")
 local Worker = require("cosmic.agent.worker")
+local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Number = require("cosmic.number")
 local String = require("cosmic.string")
@@ -342,6 +344,40 @@ local function build(): string
   return if digest ~= nil then digest:sub(1, 12) else "" end
 end
 
+--- The requests of a session for paths, over all the starts of one run.
+local record Openings
+  --- What asks the person; nil where nobody is at the terminal.
+  asker?: Ask.Asker
+  --- The judge, with what it refused so far.
+  mut judged?: Auto.Judged
+  --- The first command line, and the grants of what was opened since.
+  first: {string}
+  mut opened: mut {string}
+  --- Why each was refused since the person last wrote, by the grant, and how many requests that were.
+  mut refused: mut {string: string}
+  mut refusals: integer
+  --- How many messages the person had written then.
+  mut said: integer
+end
+
+--- What a held session that was granted a path goes on with, started again.
+local record Again
+  --- The command line: the one before, with one more `--grant` for each path.
+  argv: {string}
+  --- The new grants, for where the session does not start with them: none where it goes on without.
+  granted: {string}
+  --- The session.
+  id: integer
+  --- Whether auto mode is on.
+  auto: boolean
+  openings: Openings
+  --- Whether the session came as far as to say its id.
+  mut started: boolean
+end
+
+--- The status a held session ends with to be started again, where it was granted a path: its starter alone sees it.
+local AGAIN <const> = 86
+
 --- One run of the verb: its io, and what it read of the environment.
 local record Run
   io: verb.Io
@@ -350,6 +386,15 @@ local record Run
   environment: {string: string}
   --- Whether it is the `chat` subcommand.
   chats: boolean
+  --- Whether its session can be started again with one more path open to it ([`cmd.cosmic.agent_grant`]): one that reads
+  --- no more of a pipe, which the next start would not get.
+  opens: boolean
+  --- What the starter goes on with, where it starts the session again.
+  from?: Again
+  --- What it is to go on with, once its session was granted a path.
+  mut again?: Again
+  --- The session to go on with, in a session that was started again.
+  mut again_id?: integer
   --- On macOS: what finds the processes the run's commands and sandboxed
   --- MCP servers started, named in each policy ([`Sandbox.mark`]), so the
   --- run's end ends them, before it lets a .git it holds go.
@@ -361,9 +406,15 @@ local record Run
   mut mark_lock?: integer
   --- The questions a chat asks itself, where its session runs unheld ([`Ask`]).
   mut asker?: Ask.Asker
-  --- With `--auto`: what the judge answered since the last call.
+  --- Whether auto mode is on, once `/auto` said it; nil where `--auto` alone says it.
+  mut auto?: boolean
+  --- Tells the starter of a held session that auto mode is on or off.
+  mut tell_auto?: function(on: boolean)
+  --- In a held session: what it says to its starter by, and hears.
+  mut starter?: Auto.Held
+  --- What the judge answered since the last call.
   mut notes?: function(): {Auto.Note}
-  --- With `--auto`, where the session runs unheld: the session, once it is there.
+  --- Where the session runs unheld: the session, once it is there.
   mut judged?: Agent.Session
 end
 
@@ -378,9 +429,20 @@ local function judges(got: Flags.Parsed): boolean
   return got.set["--auto"] == true
 end
 
+--- Whether auto mode is on now: `/auto` turns it on and off in a chat.
+local function auto_on(r: Run, got: Flags.Parsed): boolean
+  local said = r.auto
+  return if said ~= nil then said else judges(got) end
+end
+
 --- Whether something answers for a host that a command is refused: the person, a judge, or both.
 local function answers(r: Run, got: Flags.Parsed): boolean
   return asks(r, got) or judges(got)
+end
+
+--- Whether a snippet may ask to have a path opened: somebody answers, and the session can start again.
+local function opens(r: Run, got: Flags.Parsed): boolean
+  return r.opens and answers(r, got) and got.values["--sandbox"] ~= "off"
 end
 
 --- The working directory.
@@ -462,6 +524,15 @@ end
 
 --- The variable that names the providers whose key was kept, and not set by the user: a session held is told it.
 local KEPT <const> = "COSMIC_AGENT_KEPT"
+
+--- The variable that tells a held session that it was started again: its id, and whether auto mode is on.
+local GOES_ON <const> = "COSMIC_AGENT_GOES_ON"
+
+--- What the starter sets it to: empty for a session it starts first.
+local function goes_on(r: Run): string
+  local from = r.from
+  return if from == nil then "" else tostring(from.id) .. (if from.auto then " on" else " off" end) end
+end
 
 --- What the tools may not reach, which no PATH entry and no grant may give: cosmic's data and cache directories, and
 --- the directories of the MCP config, the default and `named`, and the file of the kept keys.
@@ -777,6 +848,13 @@ local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
   return Tools.with_run_text(text), ""
 end
 
+--- Shows the person what the judge answered, and gives it back as shown.
+local function told(r: Run, note: Auto.Note): string
+  local said = TerminalText.escape(note.does .. ": " .. note.why, { strict_utf8 = true })
+  r.io.err("cosmic: agent: auto mode " .. (if note.allowed then "let it " else "refused to " end) .. said)
+  return said
+end
+
 --- What the judge of a session on `on` asks with.
 local function judge_on(on: Backend): Judge.Options
   return { provider = on.provider, model = assert(Judge.MODELS[on.provider.name]), sign = on.sign, base_url = on.base }
@@ -787,32 +865,121 @@ end
 local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function(host: string, port: integer): Child.Approval?)?
   if not answers(r, got) then return nil end
   if r.io.env("COSMIC_AGENT_HELD") == "1" then
-    if not judges(got) then return Ask.through end
-    -- Each connection is asked about, as the judge's yes ends with the calls that run.
     return function(host: string, port: integer): Child.Approval?
-      return if Ask.through(host, port) ~= nil then "once" else nil end
+      local said = Ask.through(host, port)
+      -- The judge's yes ends with the calls that run, so each connection is asked about.
+      return if said ~= nil and auto_on(r, got) then "once" else said end
     end
   end
   local asker: Ask.Asker? = if asks(r, got) then Ask.new(r.io.err) else nil end
   r.asker = asker
-  if judges(got) then
-    local notes: mut {Auto.Note} = {}
-    r.notes = function(): {Auto.Note}
-      local out = notes
-      notes = {}
-      return out
-    end
-    local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
-      local s = r.judged
-      if s == nil then return nil, Failure.new("the session has not begun") end
-      return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
-    end, function(note: Auto.Note) notes[#notes + 1] = note end, asker)
-    return function(host: string, port: integer): Child.Approval?
-      return judged:decide(host, port)
-    end
+  local notes: mut {Auto.Note} = {}
+  r.notes = function(): {Auto.Note}
+    local out = notes
+    notes = {}
+    return out
   end
-  if asker == nil then return nil end
-  return function(host: string, port: integer): Child.Approval? return asker:decide(host, port) end
+  local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
+    local s = r.judged
+    if s == nil then return nil, Failure.new("the session has not begun") end
+    return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+  end, function(note: Auto.Note) notes[#notes + 1] = note end, asker)
+  return function(host: string, port: integer): Child.Approval?
+    if auto_on(r, got) then return judged:decide(host, port) end
+    return if asker ~= nil then asker:decide(host, port) else nil end
+  end
+end
+
+--- An act of a snippet that a judge is asked about.
+local record Meant
+  --- What it does, and with what ([`Judge.Act`]).
+  does: string
+  given?: string
+  --- The commit that a push would send.
+  head?: string
+  --- Why a judge cannot know what it does.
+  unread?: string
+  --- Why it would fail, so that nobody is asked.
+  refused?: string
+end
+
+--- What a snippet's call of the agent would change outside its sandbox, for the judge; nil for one that changes nothing
+--- there.
+local function act_of(s: Agent.Session, call: Agent.Call): Meant?
+  local input = call.input
+  local function named(field: string): string
+    local name = Json.string_of(input[field]) or ""
+    return Json.quote(String.cut(name, 200)) .. (if #name > 200 then " (cut)" else "" end)
+  end
+  if call.name == "git.push" or call.name == "github.pr" then
+    local forge = s.github
+    local asked = if forge ~= nil then forge.origin else nil end
+    local where = "the origin on GitHub"
+    if asked ~= nil then
+      local origin, _ = asked()
+      if origin ~= nil then where = where .. ", " .. AgentGithub.key(origin) end
+    end
+    if call.name == "git.push" then
+      local does = "push HEAD to the branch " .. named("branch") .. " of " .. where
+      local repo, _ = Git.open(s.cwd, { plain = true })
+      -- What refuses the push itself says so better.
+      if forge == nil or repo == nil or Policy.foreign(repo) ~= nil then return nil end
+      local found, why = AgentGithub.carried(forge, repo, Json.string_of(input["branch"]) or "")
+      if found == nil then return { does = does, refused = tostring(why) } end
+      return { does = does, given = found.given, unread = found.unread, head = found.head }
+    end
+    return { does = "open a pull request on " .. where, given = Json.encode(input) }
+  end
+  if call.name ~= "mcp.call" then return nil end
+  local server, tool = Json.string_of(input["server"]) or "", Json.string_of(input["tool"]) or ""
+  local set = s.mcp
+  if set ~= nil and AgentMcp.only_reads(set, server, tool) then return nil end
+  local arguments = input["arguments"]
+  return { does = "call the tool " .. named("tool") .. " of the MCP server " .. named("server"),
+    given = Json.encode(if arguments == nil then Json.null else arguments end) }
+end
+
+--- Calls `ask`, which waits for the person: the snippet that runs meanwhile loses no time by it.
+local function person_waited(s: Agent.Session, ask: function())
+  local worker = s.worker
+  if worker ~= nil then Worker.asked(worker, ask) else ask() end
+end
+
+--- How many bytes of what an act is given a question shows.
+local MOST_SHOWN <const> = 1500
+
+--- What asks the person whether the agent may do `does` with `given`, for a question: as much of it as is read.
+local function act_shown(does: string, given: string): string
+  local shown = String.cut(given, MOST_SHOWN)
+  return "the agent wants to " .. TerminalText.escape(does, { strict_utf8 = true }) .. (if given == "" then "" else " with " ..
+      TerminalText.escape(shown, { strict_utf8 = true }) .. (if #shown < #given then " (and " .. String.counted(#given - #shown, "byte") ..
+          " more)" else "" end) end)
+end
+
+--- Has the judge say, while auto mode is on, of each call by which a snippet changes something elsewhere whether it may
+--- be made.
+local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Backend, own: Auto.Own)
+  local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
+    return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+  end, function(note: Auto.Note) told(r, note) end, nil, own)
+  s.before = function(call: Agent.Call): string?
+    if call.caller ~= "code" then return nil end
+    local forge = s.github
+    if not auto_on(r, got) then
+      if forge ~= nil then forge.judged = nil end
+      return nil
+    end
+    -- A push goes through where it was judged, and only as it was.
+    if call.name == "git.push" and forge ~= nil then forge.judged = {} end
+    local act = act_of(s, call)
+    if act == nil then return nil end
+    local refused = act.refused or judged:refusal(act.does, act.given, act.unread)
+    local head = act.head
+    if refused == nil and head ~= nil and forge ~= nil then
+      forge.judged = { [Json.string_of(call.input["branch"]) or ""] = head }
+    end
+    return refused
+  end
 end
 
 --- How many of the judge's answers are shown after one tool call.
@@ -835,8 +1002,7 @@ local function notes_after(r: Run, s: Agent.Session)
         refused[#refused + 1] = more
         break
       end
-      local said = note.does .. ": " .. TerminalText.escape(note.why, { strict_utf8 = true })
-      r.io.err("cosmic: agent: auto mode " .. (if note.allowed then "let it " else "refused to " end) .. said)
+      local said = told(r, note)
       if not note.allowed then refused[#refused + 1] = "Auto mode refused to " .. said end
     end
     if #refused == 0 then return made end
@@ -863,10 +1029,12 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if forge == nil then return nil, { why = tostring(forge_why), code = bare.undone } end
   local github = if forge ~= false then forge else nil end
   local here = cwd(r)
-  local fork = got.set["--fork"] == true
-  local id: integer? = nil
+  local fork = got.set["--fork"] == true and r.again_id == nil
+  local id = r.again_id
   local given = got.values["--session"]
-  if given ~= nil then
+  if id ~= nil then
+    -- Started again: the session it was, whatever the line names.
+  elseif given ~= nil then
     local n, _ = Number.integer(given)
     if n == nil then return nil, { why = "--session takes a session's id", code = bare.refused } end
     id = n
@@ -971,12 +1139,12 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if forked ~= nil then
       r.io.err("cosmic: agent: session " .. tostring(started) .. ", forked from session " .. tostring(forked))
     end
-  elseif #held > 0 then
+  elseif #held > 0 and r.again_id == nil then
     local unfinished = if not ended then ", and first finishes the turn it left unfinished" else "" end
     r.io.err("cosmic: agent: going on with session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
         ", " .. model .. unfinished .. ")")
   end
-  if #held == 0 and got.values["--model"] == nil and (chosen.provider.name ~= "anthropic" or #signed_in(r) > 1) then
+  if #held == 0 and r.again_id == nil and got.values["--model"] == nil and (chosen.provider.name ~= "anthropic" or #signed_in(r) > 1) then
     r.io.err("cosmic: agent: " .. chosen.model .. " answers, by " .. chosen.provider.name .. " (--model names another)")
   end
   local forge_of_session: AgentGithub.Forge? = nil
@@ -992,7 +1160,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
     provider = chosen.provider, cwd = here, tools = tools,
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, skipped),
-      { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
+      { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
+        requests = r.io.env("COSMIC_AGENT_HELD") == "1" and opens(r, got) }),
     sandbox = if held_to == nil then nil else { held_to } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new(nil, { timeout_ns = Child.FOREVER,
       ask_connect = ask_connect_of(r, got, chosen) }) end,
@@ -1002,14 +1171,47 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
   end
   sweep_after(r, got, s)
-  if judges(got) then
+  if answers(r, got) then
     r.judged = s
     if r.io.env("COSMIC_AGENT_HELD") == "1" then
       local starter = Auto.held()
       starter.say(assert(id))
       r.notes = starter.notes
+      r.tell_auto, r.starter = starter.auto, starter
+      if opens(r, got) then
+        s.request, s.pausing = function(path: string, letters: string): string?
+          local closed: string? = nil
+          person_waited(s, function() closed = starter.request(path, letters) end)
+          return closed
+        end, starter.opened
+      end
     end
     notes_after(r, s)
+    local confirm: (function(does: string, with: string, why: string): boolean?)? = nil
+    if asks(r, got) and opens(r, got) then
+      local starter = r.starter
+      local asker = r.asker
+      confirm = function(does: string, with: string, why: string): boolean?
+        local question, reason = act_shown(does, with), "auto mode is not sure: " .. why
+        local said: boolean? = nil
+        person_waited(s, function()
+          if starter ~= nil then
+            said = starter.confirm(question, reason)
+          elseif asker ~= nil then
+            said = asker:once(question, "Allow it this once?", reason)
+          end
+        end)
+        return said
+      end
+    end
+    local allowed, allowed_why = Sessions.allowed(db, assert(id))
+    if allowed == nil then
+      s:close()
+      return refused(tostring(allowed_why), bare.undone)
+    end
+    judge_calls(r, got, s, chosen, { done = allowed, keep = function(does: string, with: string): (true) | (nil, Failure)
+      return Sessions.keep_allowed(db, assert(id), does, with)
+    end, confirm = confirm })
   end
   local settled, settle_why = s:settle()
   if not settled then
@@ -1218,6 +1420,28 @@ local function load_inputs<T is Some>(r: Run, got: Flags.Parsed, flag: string, w
 end
 
 local function ask(r: Run, got: Flags.Parsed): integer
+  local json = got.set["--json"] == true
+  local events = if json then Show.json(liner(r.io)) else Show.text(liner(r.io), r.io.err, laid_out) end
+  local function last(s: Agent.Session, go: Go): integer
+    local ok, trouble = turn(r, s, events, go)
+    if s.paused then return AGAIN end
+    if json then emit_end(r, trouble) end
+    if not ok then
+      -- A spent turn is over: resume finds nothing to finish, and a new prompt goes on.
+      local next_step = if s.spent then
+        "; go on with `cosmic agent ask --session " .. tostring(s.id or 0) .. " 'go on'` and a larger --budget" else
+        "" end
+      r.complain("ask: " .. tostring(trouble) .. next_step)
+      return if s.spent or s.stopped then bare.failed else bare.undone end
+    end
+    return bare.ok
+  end
+  -- The prompt is in the session.
+  if r.again_id ~= nil then
+    return with_session(r, "ask", got, function(s: Agent.Session): integer
+      return last(s, resuming)
+    end)
+  end
   -- A word `-` stands for all of standard input, read once.
   local wants = #got.words == 0
   for _, word in ipairs(got.words) do
@@ -1275,30 +1499,21 @@ local function ask(r: Run, got: Flags.Parsed): integer
       attachments[#attachments + 1] = item
     end
   end
-  local json = got.set["--json"] == true
-  local events = if json then Show.json(liner(r.io)) else Show.text(liner(r.io), r.io.err, laid_out) end
   return with_session(r, "ask", got, function(s: Agent.Session): integer
     if json then emit(r, { type = "session", id = s.id or 0 }) end
-    -- A turn the last run left unfinished is finished first.
+    -- A turn the last run left unfinished is finished first, and not left for a start that would not know the prompt.
     if s:unfinished() then
+      local pausing = s.pausing
+      s.pausing = nil
       local ok, trouble = turn(r, s, events, resuming)
+      s.pausing = pausing
       if json then emit_end(r, trouble) end
       if not ok then
         r.complain("ask: the unfinished turn: " .. tostring(trouble))
         if s.stopped then return bare.failed end
       end
     end
-    local ok, trouble = turn(r, s, events, prompting(text, attachments))
-    if json then emit_end(r, trouble) end
-    if not ok then
-      -- A spent turn is over: resume finds nothing to finish, and a new prompt goes on.
-      local next_step = if s.spent then
-        "; go on with `cosmic agent ask --session " .. tostring(s.id or 0) .. " 'go on'` and a larger --budget" else
-        "" end
-      r.complain("ask: " .. tostring(trouble) .. next_step)
-      return if s.spent or s.stopped then bare.failed else bare.undone end
-    end
-    return bare.ok
+    return last(s, prompting(text, attachments))
   end, false, attachments)
 end
 
@@ -1338,6 +1553,31 @@ local function pictures_in(r: Run, line: string): {Attachment.Item}
   return items
 end
 
+--- Does `line` where it is `/auto`, `/auto on` or `/auto off`: whether it was. `/auto` with other words is told so, and
+--- never sent to the model.
+local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
+  local rest = line:match("^/auto$") or line:match("^/auto%s+(.*)$")
+  if rest == nil then return false end
+  local word = if rest == "/auto" then "" else String.trim(rest) end
+  if not answers(r, got) then
+    r.io.err("cosmic: agent: auto mode judges the hosts that the sandbox refuses, and this chat has none to judge")
+    return true
+  end
+  if word ~= "on" and word ~= "off" and word ~= "" then
+    r.io.err("cosmic: agent: /auto takes on or off, or nothing to switch it")
+    return true
+  end
+  local on = if word == "on" then true elseif word == "off" then false else not auto_on(r, got) end
+  r.auto = on
+  local tell = r.tell_auto
+  if tell ~= nil then tell(on) end
+  local unasked = "pushes, pull requests and MCP calls are made with no question"
+  r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model judges each new host and path, push, pull request and MCP call"
+    elseif asks(r, got) then "off: you are asked about each new host and path, and " .. unasked
+    else "off: each new host stays closed, and " .. unasked end))
+  return true
+end
+
 local function chat(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
@@ -1360,6 +1600,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
         if line == nil then return false end
         local asker = r.asker
         if asker == nil or not asker:answer(line) then
+          if switches_auto(r, got, line) then continue end
           if line == "/exit" then
             later[#later + 1] = line
           elseif line:sub(1, 7) == "/later " then
@@ -1375,9 +1616,27 @@ local function chat(r: Run, got: Flags.Parsed): integer
         end
       end
     end
+    -- Whether a path was opened, which the next start of the session has.
+    local function opened(): boolean
+      local pausing = s.pausing
+      return pausing ~= nil and pausing()
+    end
+    -- Leaves the turn for the next start of the session, which was granted a path.
+    local function leave(): integer
+      local _ = poll()
+      for _, lines in ipairs({ steers, later }) do
+        for _, line in ipairs(lines) do
+          if line == "/exit" then return bare.ok end
+          r.io.err("cosmic: agent: not sent, type it again: " .. line)
+        end
+      end
+      return AGAIN
+    end
     if s:unfinished() then
       local ok, trouble = turn(r, s, events, resuming, poll, steers)
+      if s.paused then return leave() end
       if not ok then r.complain("chat: the unfinished turn: " .. tostring(trouble)) end
+      if opened() then return leave() end
     end
     while true do
       local line: string? = table.remove(steers, 1) or table.remove(later, 1)
@@ -1388,13 +1647,16 @@ local function chat(r: Run, got: Flags.Parsed): integer
         if asker ~= nil and line ~= nil and asker:answer(line) then continue end
       end
       if line == nil or line == "/exit" then return bare.ok end
+      if switches_auto(r, got, line) then continue end
       if not line:match("^%s*$") then
         local pictures = pictures_in(r, line)
         local ok, trouble = turn(r, s, events, prompting(line, pictures), poll, steers)
+        if s.paused then return leave() end
         if not ok then
           r.complain("chat: " .. tostring(trouble) .. (if #pictures == 0 or tostring(trouble):find("HTTP 40[04]") == nil then "" else
             "; where the model takes no pictures, start another chat: this one sends it again with every prompt" end))
         end
+        if opened() then return leave() end
       end
     end
   end)
@@ -1411,6 +1673,7 @@ local function resume(r: Run, got: Flags.Parsed): integer
       return bare.ok
     end
     local ok, trouble = turn(r, s, Show.text(liner(r.io), r.io.err, laid_out), resuming)
+    if s.paused then return AGAIN end
     if not ok then
       r.complain("resume: " .. tostring(trouble))
       return if s.spent or s.stopped then bare.failed else bare.undone end
@@ -1864,7 +2127,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     reads[#reads + 1] = context.path
   end
   -- The secrets go by a descriptor (Auth.hand), not by the environment.
-  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true }
+  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true, [GOES_ON] = true }
   for _, name in ipairs(Auth.SECRETS) do
     kept[name] = true
   end
@@ -1874,7 +2137,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   end
   table.sort(env)
   local held_to, why = Policy.session(tools, { work = here, keeps = keeps, reads = reads, connect = connect, env = env,
-    set_env = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "" }, servers = held_servers })
+    set_env = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD), [KEPT] = r.io.env(KEPT) or "",
+      [GOES_ON] = goes_on(r) }, servers = held_servers })
   return { policy = held_to, why = tostring(why), unheld = false }
 end
 
@@ -1893,6 +2157,135 @@ local function talk_of(r: Run, got: Flags.Parsed, id?: integer, last?: Auto.Talk
   return { messages = loaded.messages, judge = judge_on(on) }
 end
 
+--- How many paths one run opens, each by a new start of its session, and how many requests may be refused before no
+--- more is heard until the person writes.
+local MOST_GRANTED <const> = 16
+local MOST_REFUSED <const> = 3
+
+--- The command line that starts a session with what `openings` opened, but for what is gone since, which `tell` hears.
+local function opened_line(openings: Openings, tell: function(line: string)): {string}
+  local first = openings.first
+  local out: mut {string} = { first[1] or "agent", first[2] or "ask" }
+  local kept: mut {string} = {}
+  for _, grant in ipairs(openings.opened) do
+    local path = grant:match("^(.*):[rwxc]+$") or grant
+    local real, _ = Fs.absolute(path)
+    -- A link in its place would be refused, and the session with it.
+    if real == path then
+      out[#out + 1] = "--grant=" .. grant
+      kept[#kept + 1] = grant
+    else
+      tell("cosmic: agent: the session goes on without " .. grant .. ", which is gone")
+    end
+  end
+  for at = 3, #first do
+    out[#out + 1] = first[at]
+  end
+  openings.opened = kept
+  return out
+end
+
+--- What the grants of `config`, with which a session runs, let it do at `path` already, as letters; nil where none does.
+local function covered(config: Policy.Config, path: string): string?
+  local nearest, held = "", ""
+  for _, each in ipairs(config.grants) do
+    local real, _ = Fs.absolute(each.path)
+    if real ~= nil and Fs.within(path, real) then
+      if #real > #nearest then nearest, held = real, "" end
+      if real == nearest then held = held .. each.letters end
+    end
+  end
+  return if nearest == "" then nil else held end
+end
+
+--- The command line `got` with `more` grants.
+local function with_grants(got: Flags.Parsed, more: {string}): Flags.Parsed
+  local grants: mut {string} = {}
+  for _, list in ipairs({ got.all["--grant"] or {}, more }) do
+    for _, each in ipairs(list) do
+      grants[#grants + 1] = each
+    end
+  end
+  local all: mut {string: mut {string}} = {}
+  for name, values in pairs(got.all) do
+    all[name] = values
+  end
+  all["--grant"] = grants
+  return { ...got, all = all }
+end
+
+--- Decides on `request` of a session that runs held in `here`, by the judge where there is one, and by the person: why the
+--- path stays closed; nil where it is opened, and whether it was already. One that is new is put in `granted`.
+local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.Request, granted: mut {string},
+                        openings: Openings, judged?: Auto.Judged): string?, boolean
+  local asker = openings.asker
+  if request.question ~= "" then
+    if asker == nil then return "nobody is there to ask", false end
+    return if asker:once(request.question, "Allow it this once?", request.why) == true then nil else "the user did not allow it" end, false
+  end
+  local now, now_why = config_of(r, got, here)
+  if now == nil then return now_why, false end
+  -- With what this start of the session was granted, and does not have yet.
+  local soon, soon_why = config_of(r, with_grants(got, granted), here)
+  if soon == nil then return soon_why, false end
+  local real, _ = Fs.absolute(request.path)
+  local open = if real ~= nil then covered(soon, real) else nil end
+  local function gives(held?: string): boolean
+    return held ~= nil and request.letters ~= "" and request.letters:find("[^" .. held .. "]") == nil
+  end
+  if gives(open) then return nil, real ~= nil and gives(covered(now, real)) end
+  -- A grant below another takes its place there, so it gives what that one gave too.
+  local wanted, why = AgentGrant.wanted(request.path, request.letters .. (open or ""), here, r.io.env("HOME"), r.io.env("PATH"))
+  if wanted == nil then return tostring(why), false end
+  local grant = wanted.path .. ":" .. wanted.letters
+  local refused_before = openings.refused[grant]
+  if refused_before ~= nil then
+    return refused_before .. " Do not ask again before the user writes", false
+  end
+  if openings.refusals >= MOST_REFUSED then
+    return "too many requests were refused: ask for no path before the user writes", false
+  end
+  if #openings.opened + #granted >= MOST_GRANTED then
+    return "this run opened " .. tostring(MOST_GRANTED) .. " paths, and opens no more", false
+  end
+  -- What a start with it would refuse is refused before anyone is asked.
+  local more: mut {string} = {}
+  for _, each in ipairs(granted) do
+    more[#more + 1] = each
+  end
+  more[#more + 1] = grant
+  local config, config_why = config_of(r, with_grants(got, more), here)
+  if config == nil then return config_why, false end
+  local held_to, held_why = tools_policy(here, config)
+  if held_to == nil then return tostring(held_why), false end
+  local function yes(): string?, boolean
+    granted[#granted + 1] = grant
+    return nil, false
+  end
+  local function no(said: string): string?, boolean
+    openings.refused[grant] = said
+    openings.refusals = openings.refusals + 1
+    return said, false
+  end
+  local function person(left?: string): string?, boolean
+    if asker == nil then
+      return no("nobody is there to ask: tell the user, who can start the session with --grant " .. grant .. ".")
+    end
+    local said = asker:once("the agent wants to " .. wanted.does,
+      "Open it until this chat ends? What the agent left running then ends.", left)
+    if said == nil then return "stopped", false end
+    if said then return yes() end
+    return no("the user did not allow it.")
+  end
+  if open ~= nil then return person("so far it is open for less") end
+  if judged == nil or wanted.left ~= nil then return person(wanted.left) end
+  local found = judged:judge("have the sandbox of the agent opened to " .. wanted.does)
+  if found == nil then return "stopped", false end
+  if found.answer == "ask" then return person("auto mode is not sure: " .. found.why) end
+  if found.answer == "no" then return no("auto mode refused: " .. found.why) end
+  return yes()
+end
+
 --- Runs `argv`, a session's command line, again in a child held to the
 --- session's own policy: its exit code, or nil where the session runs
 --- here (held already, or on macOS, which has no nest). Its standard
@@ -1904,6 +2297,7 @@ end
 --- tools' policy or the MCP config fails to be read, as the run would read
 --- it anew and go on unheld if it then could.
 local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
+  local from = r.from
   if r.io.env("COSMIC_AGENT_HELD") == "1" or Sandbox.on_macos() then return nil end
   local here = cwd(r)
   local name = argv[2] or "agent"
@@ -1951,44 +2345,93 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local command = { program, table.unpack(words) }
   if answers(r, got) then
     -- Asked here and not in the session, which is held so that it cannot reach a host by itself.
-    local asker: Ask.Asker? = if asks(r, got) then Ask.new() else nil end
-    local judged: Auto.Judged? = nil
-    local pipes: Auto.Pipes? = nil
-    if judges(got) then
-      local made, made_why = Auto.pipes()
-      if made == nil then
-        handed.release()
-        r.complain("the session's sandbox: " .. tostring(made_why))
-        return bare.undone
-      end
-      pipes = made
-      local last: Auto.Talk? = nil
-      judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
-        local talk, why = talk_of(r, got, made.session(), last)
-        last = talk
-        if talk == nil then return nil, why end
-        return talk
-      end, made.note, asker)
+    local openings: Openings = if from ~= nil then from.openings else
+      { asker = if asks(r, got) then Ask.new() else nil end, judged = nil, first = argv, opened = {}, refused = {}, refusals = 0, said = 0 } end
+    local asker = openings.asker
+    local pipes, pipes_why = Auto.pipes(if from ~= nil then from.auto else judges(got) end)
+    if pipes == nil then
+      handed.release()
+      r.complain("the session's sandbox: " .. tostring(pipes_why))
+      return bare.undone
     end
+    local last: Auto.Talk? = nil
+    local function talk_now(): (Auto.Talk) | (nil, Failure)
+      local talk, why = talk_of(r, got, pipes.said().id, last)
+      last = talk
+      if talk == nil then return nil, why end
+      return talk
+    end
+    local judged = openings.judged or Auto.new(talk_now, pipes.note, asker)
+    judged:moves(talk_now, pipes.note)
+    openings.judged = judged
     local fds: mut {integer: integer} = {}
     for number, fd in pairs(handed.fds) do
       fds[number] = fd
     end
-    if pipes ~= nil then
-      for number, fd in pairs(pipes.fds) do
-        fds[number] = fd
-      end
+    for number, fd in pairs(pipes.fds) do
+      fds[number] = fd
     end
+    local granted: mut {string} = {}
     Poll.run(function()
+      -- Each waits in a task of its own, so that one that the session gave up takes its question back.
+      local waits: mut {integer: Poll.Task} = {}
+      -- The paths are decided on one after the other.
+      local one = Poll.lock("requests for paths wait in tasks")
+      local function serve_request(request: Auto.Request)
+        local path = request.question == ""
+        if path and not one:acquire() then return end
+        local _ <close> = Defer.new(function()
+          if path then one:release() end
+        end)
+        local talk, _ = talk_now()
+        local wrote = if talk ~= nil then Judge.said(talk.messages) else openings.said end
+        if wrote ~= openings.said then
+          openings.said, openings.refused, openings.refusals = wrote, {}, 0
+        end
+        local refused, already = granting(r, got, here, request, granted, openings, if pipes.said().auto then judged else nil end)
+        pipes.answer(request.n, refused, already)
+      end
+      local requests = if opens(r, got) then Poll.spawn(function()
+        while pipes.wait() do
+          local said = pipes.said()
+          while #said.requests > 0 do
+            local request = table.remove(said.requests, 1)!
+            waits[request.n] = Poll.spawn(function() serve_request(request) end)
+          end
+          while #said.cancelled > 0 do
+            local task = waits[table.remove(said.cancelled, 1)!]
+            if task ~= nil then task:cancel() end
+          end
+        end
+      end) else nil end
       ended, trouble = HeldRun.run(command, { ...start, fds = fds,
         ask_connect = function(host: string, port: integer): Child.Approval?
-          if judged ~= nil then return judged:decide(host, port) end
+          if pipes.said().auto then return judged:decide(host, port) end
           return if asker ~= nil then asker:decide(host, port) else nil end
         end },
         if asker == nil then nil else { open = function(): string? return asker:open() end,
           answer = function(line: string): boolean return asker:answer(line) end } end)
+      if requests ~= nil then
+        requests:cancel()
+        local _, _ = requests:join()
+        for _, task in pairs(waits) do
+          task:cancel()
+        end
+      end
     end)
-    if pipes ~= nil then pipes.release() end
+    local said = pipes.said()
+    if from ~= nil then from.started = said.id ~= nil end
+    pipes.release()
+    local id = said.id
+    local done = ended
+    if done ~= nil and done.code == AGAIN and #granted > 0 and id ~= nil then
+      handed.release()
+      for _, grant in ipairs(granted) do
+        openings.opened[#openings.opened + 1] = grant
+      end
+      r.again = { argv = opened_line(openings, r.io.err), granted = granted, id = id, auto = said.auto, openings = openings, started = false }
+      return bare.ok
+    end
   else
     ended, trouble = HeldRun.run(command, start)
   end
@@ -2380,7 +2823,7 @@ local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
 end
 
 --- Runs the subcommand Flags.dispatch read (`read`), as [`verb.run`] says.
-local function run_read(read: verb_spec.Read, io?: verb.Io): integer
+local function run_read(read: verb_spec.Read, io?: verb.Io, from?: Again, nexts?: mut {Again}): integer
   local given = io or standard
   local complain = bare.complainer("agent", given.err)
   -- The process's own run takes the secrets another agent handed it, and
@@ -2412,7 +2855,13 @@ local function run_read(read: verb_spec.Read, io?: verb.Io): integer
     local value = to.env(name)
     if value ~= nil then environment[name] = value end
   end
-  local r: Run = { io = to, complain = complain, environment = environment, chats = sub == "chat" }
+  local r: Run = { io = to, complain = complain, environment = environment, chats = sub == "chat", from = from,
+    opens = sub == "ask" or sub == "resume" or (sub == "chat" and to.tty()) }
+  local going = if to.env("COSMIC_AGENT_HELD") == "1" then to.env(GOES_ON) else nil end
+  if going ~= nil and going ~= "" then
+    r.again_id = math.tointeger(tonumber(going:match("^%d+") or ""))
+    r.auto = going:find(" on", 1, true) ~= nil
+  end
   if sub == "serve" then return serve(r, parsed, argv) end
   -- Before anything is read, whether or not a sandbox holds this run: an earlier one's commands may have left a link.
   -- A session held already was judged as it started, and may not see there whose a link is.
@@ -2423,7 +2872,7 @@ local function run_read(read: verb_spec.Read, io?: verb.Io): integer
     return bare.refused
   end
   -- A session held already was told as it started, and `policy` lists them.
-  if SESSIONS[sub] == true and to.env("COSMIC_AGENT_HELD") ~= "1" then
+  if SESSIONS[sub] == true and to.env("COSMIC_AGENT_HELD") ~= "1" and from == nil then
     for _, line in ipairs(left_out(r, parsed)) do
       complain(line)
     end
@@ -2493,8 +2942,40 @@ local function run_read(read: verb_spec.Read, io?: verb.Io): integer
       complain(line)
     end
   end
+  local again = r.again
+  if again ~= nil and nexts ~= nil then nexts[1] = again end
   if ran and code is integer then return code end
   error(code, 0)
+end
+
+--- [`run_read`], and again for as long as its session is to be started again with one more path open.
+local function run_all(read: verb_spec.Read, io?: verb.Io): integer
+  local nexts: mut {Again} = {}
+  local code = run_read(read, io, nil, nexts)
+  while true do
+    local from = table.remove(nexts, 1)
+    if from == nil then return code end
+    code = verb_spec.run("agent", Verb, from.argv, function(next_read: verb_spec.Read): integer
+      return run_read(next_read, io, from, nexts)
+    end, function(_: string) end, (io or standard).err)
+    if #from.granted > 0 and not from.started and (code == bare.undone or code == bare.refused) then
+      local without = table.concat(from.granted, ", ");
+      (io or standard).err("cosmic: agent: the session does not start with " .. without .. ": it goes on without")
+      local kept: mut {string} = {}
+      for _, grant in ipairs(from.openings.opened) do
+        local new = false
+        for _, each in ipairs(from.granted) do
+          if each == grant then new = true end
+        end
+        if not new then kept[#kept + 1] = grant end
+      end
+      from.openings.opened = kept
+      for _, grant in ipairs(from.granted) do
+        from.openings.refused[grant] = "the sandbox did not start with it, or with what was opened beside it."
+      end
+      nexts[1] = { ...from, argv = opened_line(from.openings, (io or standard).err), granted = {}, started = false }
+    end
+  end
 end
 
 --- `cosmic agent <subcommand> ...`: runs it and returns the exit code:
@@ -2505,7 +2986,7 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("agent", Verb, argv, function(read: verb_spec.Read): integer
-    return run_read(read, io)
+    return run_all(read, io)
   end, function(text: string) local _, _ = to.out(text) end, to.err)
 end
 
@@ -2514,8 +2995,8 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
-  parsed = function(read: verb_spec.Read): integer return run_read(read) end,
+  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_grant_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
+  parsed = function(read: verb_spec.Read): integer return run_all(read) end,
   bare = true,
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what it prints could not be written.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",

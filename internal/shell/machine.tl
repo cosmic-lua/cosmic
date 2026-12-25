@@ -11,7 +11,7 @@ local named, _ = sys.uname()
 local in_wasm <const> = named ~= nil and named.sysname == "wasi"
 local served <const> = if in_wasm then Env.get("COSMIC_SHELL_PAGE") or "" else "" end
 
---- Whether the shell runs as WebAssembly, where files have no modes, links or owners.
+--- Whether the shell runs as WebAssembly, where a file has no owner, and its directory no links that last.
 function Machine.in_wasm(): boolean
   return in_wasm
 end

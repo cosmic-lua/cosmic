@@ -103,6 +103,9 @@ local record Tools
     --- What pushes the working directory's branches to its origin on GitHub and opens pull requests of them
     --- (cosmic.agent.github), for git.push and github.pr; nil for no GitHub credential.
     github?: AgentGithub.Forge
+    --- Asks whoever decides to open `path` (absolute) to the tools, with `letters` of `rwxc`, and waits for the answer:
+    --- why it is not opened, nil where it is, from the next tool call on. Nil where the sandbox stays as it is.
+    request?: function(path: string, letters: string): string?
     --- Whether the user stopped the turn: a tool that waits asks it, and
     --- ends its wait when it says so.
     stopped?: function(): boolean
@@ -120,7 +123,7 @@ local record Tools
     --- What a snippet's call of the agent is asked first (the agent's
     --- `before`, as a call by code): nil lets it run, a string is why
     --- not, raised in the snippet; a raise blocks it too. `name` is the
-    --- call's: history, git.add, git.commit, git.push, github.pr, mcp.servers, mcp.tools or mcp.call, or the name of a tool code may call ([`Tools.for_code`])
+    --- call's: history, git.add, git.commit, git.push, github.pr, mcp.servers, mcp.tools, mcp.call or access.request, or the name of a tool code may call ([`Tools.for_code`])
     --- that the snippet called by [`Host.use`], a name the snippet chose
     --- only among those. `input` is
     --- the arguments it sent, `{}` where they are no object, unchecked:
@@ -487,6 +490,20 @@ local function served_github(context: Tools.Context, name: string, given: {strin
   return { number = pull.number, url = pull.url }
 end
 
+--- What a request to open a path to the sandbox answers: true, or nil and why it stays closed.
+local function served_request(context: Tools.Context, given: {string: Json.Value}): (Json.Value) | (nil, Failure)
+  local request = context.request
+  if request == nil then
+    return nil, Failure.new("nobody can open the sandbox of this session: tell the user, who can start it with --grant <path>:<rwxc>")
+  end
+  local path, letters = given["path"], given["letters"]
+  if not (path is string) or path == "" then return nil, Failure.new("the call names no path") end
+  if not (letters is string) then return nil, Failure.new("the call has no letters of rwxc") end
+  local refused = request(if path:sub(1, 1) == "/" then path else context.cwd .. "/" .. path end, letters)
+  if refused ~= nil then return nil, Failure.new(refused) end
+  return true
+end
+
 --- What serves the calls a snippet of `context` makes of the agent, as they come, with no guard: history (a
 --- read-only query of sessions.db), git's add, commit and push, GitHub's pull requests, and the MCP servers.
 local function served_unguarded(context: Tools.Context): Worker.Serve
@@ -508,9 +525,10 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       return served_git(context, name, given, budget)
     end
     if name == "git.push" or name == "github.pr" then return served_github(context, name, given) end
+    if name == "access.request" then return served_request(context, given) end
     if name ~= "mcp.servers" and name ~= "mcp.tools" and name ~= "mcp.call" then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
-          ": it serves history, cosmic, git.add, git.commit, git.push, github.pr, " ..
+          ": it serves history, cosmic, git.add, git.commit, git.push, github.pr, access.request, " ..
           "mcp.servers, mcp.tools, mcp.call and use")
     end
     local set = context.mcp
@@ -555,7 +573,7 @@ end
 local SERVED <const>: {string: boolean} = {
   ["history"] = true, ["cosmic"] = true,
   ["git.add"] = true, ["git.commit"] = true, ["git.push"] = true, ["github.pr"] = true,
-  ["mcp.servers"] = true, ["mcp.tools"] = true, ["mcp.call"] = true,
+  ["mcp.servers"] = true, ["mcp.tools"] = true, ["mcp.call"] = true, ["access.request"] = true,
 }
 
 --- What `context`'s amend makes of the host call `name` with `given`, whose result is `result`: the value the

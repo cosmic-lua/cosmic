@@ -5,7 +5,7 @@ exports.key=()=>JSON.parse(execSync('curl -s "http://127.0.0.1:8080/key?v=151"')
 exports.open=async(prof,{offer,...opt}={})=>{
  const ctx=await chromium.launchPersistentContext(prof,{viewport:{width:1200,height:760},deviceScaleFactor:1,ignoreHTTPSErrors:true,...opt});
  // The galaxy is left early, as by a key.
- if(!process.env.LINGER)await ctx.addInitScript(()=>{const skip=setInterval(()=>{if(document.querySelector('.term')||document.querySelector('#gate:not([hidden])'))clearInterval(skip);else dispatchEvent(new Event('keydown'));},30);});
+ if(!process.env.LINGER)await ctx.addInitScript(()=>{if(self!==top)return;const skip=setInterval(()=>{if(document.querySelector('.term')||document.querySelector('#gate:not([hidden])'))clearInterval(skip);else dispatchEvent(new Event('keydown'));},30);});
  const p=ctx.pages()[0]??await ctx.newPage(); p.on('console',m=>console.log('console',m.text().slice(0,300))); p.on('pageerror',e=>console.log('pageerror',e.message));
  p.on('dialog',d=>d.accept());await p.goto(process.env.URL??'http://localhost:8090/');
  if(!offer){await p.waitForFunction(()=>document.querySelector('.term')||!gate.hidden,null,{timeout:60000}).catch(()=>{});await p.evaluate(()=>self.tab?.leave_open?.()).catch(()=>{});}

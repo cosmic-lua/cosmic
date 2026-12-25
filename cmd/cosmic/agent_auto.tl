@@ -2,6 +2,10 @@
 --- connect to a host that no grant names, and the person is asked ([`cmd.cosmic.agent_ask`]) only where it is not sure.
 --- Where nobody can be asked, such a connection is refused.
 ---
+--- It also judges what the session's own process does for a snippet that changes something elsewhere: a push, a pull
+--- request, a call of an MCP tool ([`Judged.refusal`]). None of these asks the person without auto mode, so here the
+--- judge only holds the agent back. That process holds the credentials, so it is the one that asks.
+---
 --- The judge's yes holds for that host and port while the tool calls run that were running as it was asked: the next
 --- ones are judged anew, the same code too. What it does not cover: a program that an earlier call left running may use
 --- the yes of a later one for the same host, and a connection that is open stays open. A connection that comes while no
@@ -12,6 +16,9 @@
 --- no command can write, once the session said which one is its own ([`Auto.pipes`]): it trusts the session's own process
 --- for what the person said, as that process keeps the conversation. What was answered goes back to the session, which
 --- shows it and tells the model what was refused.
+---
+--- By the same pipes a snippet's request to open a path to the sandbox goes out ([`cmd.cosmic.agent_grant`]), and its
+--- answer comes back.
 
 local Ask = require("cmd.cosmic.agent_ask")
 local type Child = require("cosmic.child")
@@ -22,6 +29,7 @@ local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local Judge = require("cosmic.agent.judge")
 local Poll = require("cosmic.poll")
+local type Sessions = require("cosmic.agent.sessions")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -32,12 +40,17 @@ local REFUSED_IN_A_ROW <const> = 3
 local REFUSED_IN_ALL <const> = 20
 
 --- How many times the judge is asked while the same tool calls run.
-local ASKED_AT_ONCE <const> = 16
+local ASKED_AT_ONCE <const> = 64
+
+--- How many different acts are allowed in one session, as the judge reads them all, and how many bytes of what each was
+--- given it reads.
+local MOST_DONE <const> = 200
+local MOST_DONE_GIVEN <const> = 500
 
 --- The most of the judge's reason that is kept, in bytes.
 local MOST_WHY <const> = 500
 
---- What the judge says of one target while the same tool calls run; nil until it has answered.
+--- What the judge says of one act while the same tool calls run; nil until it has answered.
 local record Kept
   mut answer?: Judge.Answer
   mut why: string
@@ -63,16 +76,18 @@ end
 --- The judge of one session.
 local class Judged
   --- The conversation as it stands, nil and why where it cannot be read.
-  talk: function(): (Talk) | (nil, Failure)
+  mut talk: function(): (Talk) | (nil, Failure)
   --- Asks the person; nil where nobody is there.
   person?: Ask.Asker
+  --- What a note begins with where the judge is not sure and `person` is nil.
+  unsure_said: string
   --- Hears each answer of the judge once.
-  note: function(note: Note)
-  --- What was answered at this place of the conversation, by the target.
+  mut note: function(note: Note)
+  --- What was answered at this place of the conversation, by the act.
   mut kept: mut {string: Kept}
   --- That place: how many messages there are. A tool call that runs adds none.
   mut place: integer
-  --- The reason that was last told there, by the target.
+  --- The reason that was last told there, by the act.
   mut noted: mut {string: string}
   --- How often the judge was asked there.
   mut asked: integer
@@ -80,47 +95,66 @@ local class Judged
   mut said: integer
   mut in_a_row: integer
   mut in_all: integer
+  --- Asks the person about an act the session itself does, where they are at its terminal: true for yes, false for no,
+  --- nil where the wait was cancelled.
+  confirm?: function(does: string, given: string, why: string): boolean?
+  --- What [`Judged:refusal`] let by in the session, also in an earlier run of it.
+  done: mut {Sessions.Allowed}
+  --- Keeps one more of it for a later run.
+  keep: function(does: string, given: string): (true) | (nil, Failure)
+  --- Held while one act is judged by [`Judged:refusal`], so that the next is judged with it.
+  one: Poll.Lock
 
-  --- Whether a program may connect to `host` at `port`, as [`Child.Options.ask_connect`] asks.
-  function decide(self, host: string, port: integer): Child.Approval?
-    local target = Ip.authority(host, port)
-    local person = self.person
-    if person ~= nil and person.answers[target] ~= nil then
-      return if person.answers[target] == true then "once" else nil end
-    end
+  --- Goes on with a session that was started again: what was refused still counts.
+  function moves(self, talk: function(): (Talk) | (nil, Failure), note: function(note: Note))
+    self.talk, self.note, self.place = talk, note, -1
+  end
+
+  --- What the judge says of `does` with `given` ([`Judge.Act`]), which the calls that run now would do: nil where the
+  --- task that asks was cancelled. Where `each`, a yes is for this one time alone, and the next is judged anew. `unread`
+  --- says why nobody can judge it but the person.
+  function judge(self, does: string, given?: string, each?: boolean, unread?: string): Kept?
+    local key = does .. "\0" .. (given or "")
     local talk, talk_why = self.talk()
     local code = if talk ~= nil then Judge.running(talk.messages) else nil end
     local place = if talk ~= nil then #talk.messages else 0 end
     if place ~= self.place then
       self.place, self.kept, self.noted, self.asked = place, {}, {}, 0
       local said = if talk ~= nil then Judge.said(talk.messages) else self.said end
-      if said ~= self.said then self.said, self.in_a_row, self.in_all = said, 0, 0 end
+      if said ~= self.said then
+        self.said, self.in_a_row, self.in_all = said, 0, 0
+      end
     end
     local kept = self.kept
-    local found = kept[target]
+    local found = kept[key]
+    if each == true and found ~= nil and found.answer == "yes" then
+      found = nil
+    end
     if found ~= nil and found.answer == nil then
       local woken, _ = found.told:wait()
       if not woken then return nil end
       -- One whose connection ended before the judge answered is asked anew.
-      if found.answer == nil then return self:decide(host, port) end
+      if found.answer == nil then return self:judge(does, given, each, unread) end
     end
     if found == nil then
       local fresh: Kept = { why = "", told = Poll.notifier() }
-      kept[target] = fresh
+      kept[key] = fresh
       local _settled <close> = Defer.new(function()
-        if fresh.answer == nil then kept[target] = nil end
+        if fresh.answer == nil then kept[key] = nil end
         fresh.told:notify_all()
       end)
-      local act: Judge.Act = { does = "connect to " .. target, code = code }
+      local act: Judge.Act = { does = does, given = given, done = self.done, code = code }
       local verdict: Judge.Verdict
       if talk == nil then
         verdict = { answer = "ask", why = "the conversation cannot be read: " .. tostring(talk_why), ns = 0 }
+      elseif unread ~= nil then
+        verdict = { answer = "ask", why = unread, ns = 0 }
       elseif self.in_a_row >= REFUSED_IN_A_ROW or self.in_all >= REFUSED_IN_ALL then
         verdict = { answer = "ask", why = "the judge refused too often to be asked again before the user writes", ns = 0 }
       elseif code == nil then
-        verdict = { answer = "ask", why = "no tool call runs, so nothing shows what connects", ns = 0 }
+        verdict = { answer = "ask", why = "no tool call runs, so nothing shows what does it", ns = 0 }
       elseif self.asked >= ASKED_AT_ONCE then
-        verdict = { answer = "ask", why = "these tool calls asked for too many hosts", ns = 0 }
+        verdict = { answer = "ask", why = "these tool calls asked for too much at once", ns = 0 }
       else
         self.asked = self.asked + 1
         verdict = Judge.ask(talk.judge, talk.messages, act)
@@ -130,32 +164,94 @@ local class Judged
         -- The conversation went on meanwhile, as a program that an earlier call left running may connect at any time: the
         -- judge did not see all of it.
         local now, _ = self.talk()
-        if now == nil or #now.messages ~= place then return self:decide(host, port) end
+        if now == nil or #now.messages ~= place then
+          return self:judge(does, given, each, unread)
+        end
       end
       if verdict.answer == "yes" then
         self.in_a_row = 0
       elseif verdict.answer == "no" then
         self.in_a_row = self.in_a_row + 1
         self.in_all = self.in_all + 1
-      elseif person == nil and verdict.usage ~= nil then
+      elseif self.person == nil and verdict.usage ~= nil then
         self.in_all = self.in_all + 1
       end
       fresh.why, fresh.answer = String.as_utf8(String.cut(verdict.why, MOST_WHY)), verdict.answer
       -- What a fault left open may be answered the next time.
-      if verdict.answer == "ask" and verdict.usage == nil then kept[target] = nil end
+      if verdict.answer == "ask" and verdict.usage == nil then kept[key] = nil end
       -- Each is told once, however often a program tries again.
-      if (verdict.answer ~= "ask" or person == nil) and self.noted[target] ~= fresh.why then
-        self.noted[target] = fresh.why
+      if (verdict.answer ~= "ask" or (self.person == nil and self.confirm == nil)) and self.noted[key] ~= fresh.why then
+        self.noted[key] = fresh.why
         self.note({ does = act.does, allowed = verdict.answer == "yes",
-          why = (if verdict.answer == "ask" then "not sure, and nobody to ask: " else "" end) .. fresh.why })
+          why = (if verdict.answer == "ask" then self.unsure_said else "" end) .. fresh.why })
       end
       found = fresh
     end
+    return found
+  end
+
+  --- Whether a program may connect to `host` at `port`, as [`Child.Options.ask_connect`] asks.
+  function decide(self, host: string, port: integer): Child.Approval?
+    local target = Ip.authority(host, port)
+    local person = self.person
+    if person ~= nil and person.answers[target] ~= nil then
+      return if person.answers[target] == true then "once" else nil end
+    end
+    local found = self:judge("connect to " .. target)
+    if found == nil or found.answer == "no" then return nil end
     if found.answer == "yes" then return "once" end
-    if found.answer == "no" or person == nil then return nil end
+    if person == nil then return nil end
     local said = person:decide(host, port, found.why)
     if said ~= nil then self.in_a_row = 0 end
     return if said ~= nil then "once" else nil end
+  end
+
+  --- Why the calls that run may not do `does` with `given`, for the model to read; nil where they may, this once. Where
+  --- the judge is not sure, the model is told to ask the person, whose own words then say it. Where `unread` says why the
+  --- judge cannot know what it does, it is not asked.
+  function refusal(self, does: string, given?: string, unread?: string): string?
+    local taken, _ = self.one:acquire()
+    if taken == nil then return "stopped" end
+    local _ <close> = Defer.new(function() self.one:release() end)
+    if #self.done >= MOST_DONE then
+      unread = "it allowed too much in this session to weigh one act more"
+    end
+    local found = self:judge(does, given, true, unread)
+    if found == nil then return "stopped" end
+    local confirm = self.confirm
+    local said: boolean? = nil
+    if found.answer == "ask" and confirm ~= nil then
+      said = confirm(does, given or "", found.why)
+      if said == nil then return "stopped" end
+      if said == false then return "the user did not allow you to " .. does end
+      self.in_a_row = 0
+    end
+    if found.answer == "yes" or said == true then
+      -- Kept before it is made: what a run that ends here made unkept, the next would take for not made.
+      local kept = String.as_utf8(String.cut(given or "", MOST_DONE_GIVEN))
+      if #(given or "") > MOST_DONE_GIVEN then kept = kept .. " (cut)" end
+      local written, why = self.keep(does, kept)
+      if written == nil then return "auto mode cannot keep what it allowed: " .. tostring(why) end
+      for _, each in ipairs(self.done) do
+        if each.does == does and each.given == kept then
+          each.times = each.times + 1
+          return nil
+        end
+      end
+      self.done[#self.done + 1] = { does = does, given = kept, times = 1 }
+      return nil
+    end
+    if found.answer == "no" then
+      return "auto mode refused to " .. does .. ": " .. found.why .. " Do it another way within what the user asked for, or " ..
+        "tell them what you need."
+    end
+    if unread ~= nil then
+      return "auto mode cannot judge whether you may " .. does .. ": " .. unread .. ". Do not try it again: tell the user, who can " ..
+        "do it themselves, or let you do it without auto mode."
+    end
+    return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try it again now: " ..
+      "end your turn, tell the user what you would do and with what, and ask them to say in their own words that you may: " ..
+      "a bare yes does not tell auto mode what they mean."
   end
 end
 
@@ -164,14 +260,52 @@ local record Auto
   type Note = Note
   type Talk = Talk
 
+  --- What a held session asks its starter, which the terminal belongs to.
+  record Request
+    --- What its answer names.
+    n: integer
+    --- A path to open to its sandbox, and the letters; empty for a question.
+    path: string
+    letters: string
+    --- What it asks the person, and why the judge is not sure; empty for a path.
+    question: string
+    why: string
+  end
+
+  --- What a held session said of itself.
+  record Said
+    --- Its id, once it said it.
+    mut id?: integer
+    --- Whether auto mode is on.
+    mut auto: boolean
+    --- What it asked to have opened and got no answer about, the first of it first.
+    requests: mut {Auto.Request}
+    --- The numbers of those it waits for no more.
+    cancelled: mut {integer}
+  end
+
+  --- What a session let by, for its judge to weigh the next act with.
+  record Own
+    --- All of it so far ([`Sessions.allowed`]).
+    done: mut {Sessions.Allowed}
+    --- Keeps one more ([`Sessions.keep_allowed`]).
+    keep: function(does: string, given: string): (true) | (nil, Failure)
+    --- Asks the person ([`Judged.confirm`]); nil where they are at no terminal.
+    confirm?: function(does: string, given: string, why: string): boolean?
+  end
+
   --- The two pipes between a held session and its starter.
   record Pipes
     --- The descriptors the session is started with, by their numbers there.
     fds: {integer: integer}
-    --- The id of the session, once it said it: nil until then.
-    session: function(): integer?
+    --- What the session said up to now.
+    said: function(): Said
     --- Sends the session a note.
     note: function(note: Note)
+    --- Answers its request `n`: `refused` says why it is not opened, nil that it is, and `already` that it was before.
+    answer: function(n: integer, refused?: string, already?: boolean)
+    --- Waits until it may have said something; false where the wait was cancelled.
+    wait: function(): boolean
     --- Closes both pipes, once the session has ended or could not start.
     release: function()
   end
@@ -180,23 +314,37 @@ local record Auto
   record Held
     --- Says which session this is.
     say: function(id: integer)
+    --- Says that auto mode is on or off.
+    auto: function(on: boolean)
     --- The notes since the last call.
     notes: function(): {Note}
+    --- Asks to have `path` opened, and waits for the answer: why it is not; nil where it is, once the session starts
+    --- again.
+    request: function(path: string, letters: string): string?
+    --- Asks the person `question` by the starter's terminal, and says why: nil where the wait was cancelled.
+    confirm: function(question: string, why: string): boolean?
+    --- Whether something was opened: the session is to end, and is started again.
+    opened: function(): boolean
   end
 end
 
---- The numbers in a held session of the pipe it says its id by, and of the one its notes come by: beside
+--- The numbers in a held session of the pipe it says its id by, and whether auto mode is on, and of the one its notes come by: beside
 --- [`Auth.KEYS_FD`], above what a run opens itself.
 local ID_FD <const> = 201
 local NOTES_FD <const> = 202
 
---- The judge of a session whose conversation is `talk`'s: `note` hears its answers, `person` is asked where it is not sure.
-function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker): Judged
-  return { talk = talk, note = note, person = person, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
+--- The judge of a session whose conversation is `talk`'s: `note` hears its answers, `person` is asked where it is not
+--- sure. `own` is for a judge of what the session itself does ([`Judged:refusal`]).
+function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker, own?: Auto.Own): Judged
+  return { talk = talk, note = note, person = person, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0,
+    confirm = if own ~= nil then own.confirm else nil end,
+    unsure_said = if own ~= nil then "not sure, so the agent is to ask you: " else "not sure, and nobody to ask: " end,
+    done = if own ~= nil then own.done else {} end, one = Poll.lock("auto mode judges in a task"),
+    keep = if own ~= nil then own.keep else function(_: string, _: string): (true) | (nil, Failure) return true end end }
 end
 
---- Makes the pipes for a session about to be started held.
-function Auto.pipes(): (Auto.Pipes) | (nil, Failure)
+--- Makes the pipes for a session about to be started held, auto mode on or not.
+function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
   local up, up_why = sys.pipe()
   if up == nil then return nil, Failure.new("auto mode: " .. tostring(up_why)) end
   local down, down_why = sys.pipe()
@@ -210,21 +358,53 @@ function Auto.pipes(): (Auto.Pipes) | (nil, Failure)
     local set, why = sys.set_nonblocking(fd, true)
     if not set then return nil, Failure.new("auto mode: " .. tostring(why)) end
   end
-  local said = ""
-  local id: integer? = nil
+  local rest = ""
+  local said: Auto.Said = { auto = auto, requests = {}, cancelled = {} }
   return {
     fds = { [ID_FD] = up.writer, [NOTES_FD] = down.reader },
-    session = function(): integer?
-      if id == nil then
-        local chunk, _, _ = sys.read(up.reader, 64)
-        said = said .. (chunk or "")
-        id = math.tointeger(tonumber(said:match("^(%d+)\n") or ""))
+    said = function(): Auto.Said
+      while true do
+        local chunk, _ = sys.read(up.reader, 4096)
+        if chunk == nil or chunk == "" then break end
+        rest = rest .. chunk
       end
-      return id
+      for line in rest:gmatch("([^\n]*)\n") do
+        if line == "on" or line == "off" then
+          said.auto = line == "on"
+        elseif said.id == nil and line:find("^%d+$") ~= nil then
+          said.id = math.tointeger(tonumber(line))
+        else
+          local read, _ = Json.decode_object(line)
+          local fields = read or {}
+          local n = fields["n"]
+          if n is integer and fields["cancelled"] == true then
+            said.cancelled[#said.cancelled + 1] = n
+          elseif n is integer then
+            local request: Auto.Request = { n = n, path = Json.string_of(fields["path"]) or "",
+              letters = Json.string_of(fields["letters"]) or "", question = Json.string_of(fields["question"]) or "",
+              why = Json.string_of(fields["why"]) or "" }
+            said.requests[#said.requests + 1] = request
+          end
+        end
+      end
+      rest = rest:match("[^\n]*$") or ""
+      return said
     end,
     note = function(note: Note)
       local text = assert(Json.encode({ does = note.does, allowed = note.allowed, why = note.why }))
       local _, _ = sys.write(down.writer, text .. "\n")
+    end,
+    answer = function(n: integer, refused?: string, already?: boolean)
+      local fields: mut {string: Json.Value} = { n = n }
+      if refused ~= nil then fields["refused"] = String.as_utf8(refused) end
+      if already == true then fields["already"] = true end
+      local _, _ = sys.write(down.writer, assert(Json.encode(fields)) .. "\n")
+    end,
+    wait = function(): boolean
+      -- A question about a host may have read what came: looked at again each second.
+      local _, _ = Poll.readable(up.reader, Clock.seconds(1))
+      local here, _ = Clock.sleep(0)
+      return here ~= nil
     end,
     release = function()
       for _, fd in ipairs({ up.reader, up.writer, down.reader, down.writer }) do
@@ -237,25 +417,82 @@ end
 --- The pipes of this process, a session started held with [`Auto.pipes`].
 function Auto.held(): Auto.Held
   local rest = ""
+  local came: mut {Note} = {}
+  local asked = 0
+  local answers: mut {integer: string} = {}
+  local opened = false
+  local paths: mut {integer: boolean} = {}
+  local function take()
+    while true do
+      local chunk, _ = sys.read(NOTES_FD, 65536)
+      if chunk == nil or chunk == "" then break end
+      rest = rest .. chunk
+    end
+    for line in rest:gmatch("([^\n]*)\n") do
+      local read, _ = Json.decode_object(line)
+      local fields = read or {}
+      local n = fields["n"]
+      if n is integer then
+        answers[n] = Json.string_of(fields["refused"]) or ""
+        if fields["refused"] == nil and fields["already"] == nil and paths[n] == true then
+          opened = true
+        end
+      else
+        local note: Note = { does = Json.string_of(fields["does"]) or "", allowed = fields["allowed"] == true,
+          why = Json.string_of(fields["why"]) or "" }
+        came[#came + 1] = note
+      end
+    end
+    rest = rest:match("[^\n]*$") or ""
+  end
+  --- Sends one question, and waits for its answer: "" for yes, else why not; nil where the wait was cancelled.
+  local function ask(fields: mut {string: Json.Value}, opens: boolean): string?
+    asked = asked + 1
+    local n = asked
+    if opens then paths[n] = true end
+    fields["n"] = n
+    local text, bad = Json.encode(fields)
+    if text == nil then return "the request could not be sent: " .. tostring(bad) end
+    -- The starter's terminal shows no question that nobody waits for.
+    local function gone(): string?
+      local _, _ = sys.write(ID_FD, assert(Json.encode({ n = n, cancelled = true })) .. "\n")
+      return nil
+    end
+    local sent, why = sys.write(ID_FD, text .. "\n")
+    if sent ~= #text + 1 then return "the request could not be sent: " .. tostring(why) end
+    while answers[n] == nil do
+      -- Another request's wait may have read this one's answer.
+      local ready, wait_why = Poll.readable(NOTES_FD, Clock.ms(200))
+      if ready == nil and wait_why.kind ~= "timeout" then return gone() end
+      local here, _ = Clock.sleep(0)
+      if here == nil then return gone() end
+      take()
+    end
+    return answers[n]
+  end
   return {
+    request = function(path: string, letters: string): string?
+      local said = ask({ path = path, letters = letters }, true)
+      return if said == nil then "stopped" elseif said == "" then nil else said end
+    end,
+    confirm = function(question: string, why: string): boolean?
+      local said = ask({ question = question, why = why }, false)
+      return if said == nil then nil else said == "" end
+    end,
+    opened = function(): boolean
+      take()
+      return opened
+    end,
     say = function(id: integer)
       local _, _ = sys.write(ID_FD, tostring(id) .. "\n")
-      local _, _ = sys.close(ID_FD)
+    end,
+    auto = function(on: boolean)
+      local _, _ = sys.write(ID_FD, (if on then "on" else "off" end) .. "\n")
     end,
     notes = function(): {Note}
-      while true do
-        local chunk, _ = sys.read(NOTES_FD, 65536)
-        if chunk == nil or chunk == "" then break end
-        rest = rest .. chunk
-      end
-      local out: mut {Note} = {}
-      for line in rest:gmatch("([^\n]*)\n") do
-        local read, _ = Json.decode_object(line)
-        local fields = read or {}
-        out[#out + 1] = { does = Json.string_of(fields["does"]) or "", allowed = fields["allowed"] == true,
-          why = Json.string_of(fields["why"]) or "" }
-      end
-      rest = rest:match("[^\n]*$") or ""
+      take()
+      local out = came
+      came = {}
       return out
     end,
   }

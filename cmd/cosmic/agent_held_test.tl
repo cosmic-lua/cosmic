@@ -10,6 +10,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Keys = require("cosmic.agent.keys")
 local Net = require("cosmic.net")
@@ -528,7 +529,8 @@ end
 
 --- What a held `ask` of `args` sent its API, which replies by `reply` (a turn that ends, where nil), and how it ended.
 --- Skips the test where this host cannot hold the session.
-local function asked(tmp: string, args: {string}, reply?: function(body: string): string): (Ran, {string})
+local function asked(tmp: string, args: {string}, reply?: function(body: string): string,
+                     extra?: {string: string}, input?: string): (Ran, {string})
   local bodies: mut {string} = {}
   local ran: Ran? = nil
   local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
@@ -537,8 +539,12 @@ local function asked(tmp: string, args: {string}, reply?: function(body: string)
     local said = if reply ~= nil then reply(body) else assert(Json.encode(agent_fixture.text_reply("done"))) end
     return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(said) }
   end }, function(address: Net.Address)
-    ran = agent(tmp, args, { ANTHROPIC_API_KEY = "k",
-      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
+    local env: mut {string: string} = { ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) }
+    for name, value in pairs(extra or {}) do
+      env[name] = value
+    end
+    ran = agent(tmp, args, env, input)
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
@@ -674,10 +680,239 @@ local function test_auto_mode_judges_a_host_no_flag_names(tmp: string)
   assert(#judges == 1 and (mine[2] or ""):find("not sure, and nobody to ask: JUDGE-WHY", 1, true) ~= nil, ran.err)
 end
 
+--- What a session with --auto whose snippet is `code` sent its API as the judge says no: the second request, and the
+--- judge's.
+local function refused_call(tmp: string, options: {string}, code: string, extra?: {string: string}): (string, {string})
+  local judges: mut {string} = {}
+  local mine: mut {string} = {}
+  local args: mut {string} = { "ask", "--auto" }
+  for _, word in ipairs(options) do
+    args[#args + 1] = word
+  end
+  args[#args + 1] = "PERSON-WORDS"
+  local ran, _ = asked(tmp, args, function(body: string): string
+    if body:find("You decide whether an act", 1, true) ~= nil then
+      judges[#judges + 1] = body
+      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "no"}')))
+    end
+    mine[#mine + 1] = body
+    if #mine > 1 then return assert(Json.encode(agent_fixture.text_reply("done"))) end
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } },
+      stop_reason = "tool_use" }))
+  end, extra)
+  assert(ran.code == 0 and ran.err:find("auto mode refused to", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+  return mine[2] or "", judges
+end
+
+--- With --auto a push, and a call of an MCP tool that its server does not mark as one that only reads, are judged before
+--- they are made: the judge reads where they go and what they carry, and the snippet the refusal.
+local function test_auto_mode_judges_a_push_and_a_tool_call(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.mkdirs(base .. "/work"))
+  local repo = assert(Git.init(base .. "/work"))
+  local who: Git.Person = { name = "A", email = "a@example.com", time = 0, tz = "+0000" }
+  local oid = ""
+  for _, name in ipairs({ "OLD.txt", "CARRIED.txt" }) do
+    assert(Fs.write(base .. "/work/" .. name, name))
+    assert(repo:add({ name }))
+    local now = assert(repo:commit({ message = name, author = who, committer = who }))
+    if oid == "" then oid = now end
+  end
+  assert(Fs.mkdirs(base .. "/work/.git/refs/remotes/origin"))
+  assert(Fs.write(base .. "/work/.git/refs/remotes/origin/main", oid .. "\n"))
+  assert(Fs.write(base .. "/work/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
+  local git_config = base .. "/work/.git/config"
+  assert(Fs.write(git_config, assert(Fs.read(git_config)) .. '[remote "origin"]\n\turl = https://github.com/acme/shop\n'))
+  local read, judges = refused_call(tmp, {}, 'local ok, why = pcall(Host.git_push, "agent/x")\nprint(ok, why)', { GITHUB_TOKEN = "t" })
+  assert(#judges == 1 and judges[1]:find("PERSON-WORDS", 1, true) ~= nil and judges[1]:find("agent/x", 1, true) ~= nil and
+      judges[1]:find("acme/shop", 1, true) ~= nil and
+      judges[1]:find("CARRIED.txt", 1, true) ~= nil and judges[1]:find("OLD.txt", 1, true) == nil, judges[1])
+  assert(read:find("Blocked: auto mode refused to push HEAD", 1, true) ~= nil and read:find("JUDGE-WHY", 1, true) ~= nil, read)
+  local config = base .. "/mcp.json"
+  assert(Fs.write(config, '{"servers": {"mail": {"command": ["/bin/false"], "sandbox": "off"}}}'))
+  read, judges = refused_call(tmp, { "--mcp", config },
+    'local ok, why = Host.call("mcp.call", { server = "mail", tool = "send", arguments = { to = "GIVEN" } })\nprint(ok, why)')
+  assert(#judges == 1 and judges[1]:find("the MCP server", 1, true) ~= nil and judges[1]:find("GIVEN", 1, true) ~= nil, judges[1])
+  assert(read:find("Blocked: auto mode refused to call the tool", 1, true) ~= nil, read)
+end
+
+--- `/auto` in a chat reaches the judge outside the session: off, it is not asked and a host stays closed; on, it answers.
+local function test_a_chat_turns_auto_mode_on_and_off(tmp: string)
+  local judges, turns = 0, 0
+  local ran, _ = asked(tmp, { "chat", "--auto" }, function(body: string): string
+    if body:find("You decide whether an act", 1, true) ~= nil then
+      judges = judges + 1
+      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "yes"}')))
+    end
+    turns = turns + 1
+    if turns % 2 == 0 then
+      return assert(Json.encode(agent_fixture.text_reply("asked " .. tostring(judges))))
+    end
+    local code = 'local _, why = require("cosmic.http").get("https://auto.invalid/", { timeout_ns = 20000000000 })\nprint(why)'
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(turns), name = "run", input = { code = code } } },
+      stop_reason = "tool_use" }))
+  end, nil, "/auto\nfirst\n/auto off please\n/auto on\nsecond\n")
+  assert(ran.code == 0 and turns == 4 and judges == 1, tostring(turns) .. " " .. tostring(judges) .. ": " .. ran.err)
+  assert(ran.out:find("asked 0", 1, true) ~= nil and ran.out:find("asked 1", 1, true) ~= nil, ran.out)
+  local off, bad, on = ran.err:find("auto mode is off: each new host stays closed", 1, true), ran.err:find("/auto takes on or off", 1, true), ran.err:find("auto mode is on", 1, true)
+  assert(off ~= nil and bad ~= nil and on ~= nil and off < bad and bad < on, ran.err)
+end
+
 --- Auto mode has nothing to judge where every host is open.
 local function test_auto_mode_is_refused_where_no_host_is(tmp: string)
   for _, open in ipairs({ { "--network" }, { "--sandbox", "off" } }) do
     local ran = agent(tmp, { "ask", "--auto", open[1] or "", open[2] or "hi", "hi" }, { ANTHROPIC_API_KEY = "k" })
     assert(ran.code == 2 and ran.err:find("--auto judges", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   end
+end
+
+--- A path that auto mode opens to a session is open from the next tool call on, in the same turn: the session starts
+--- again with it, once for each request, and the model sees one conversation. One that it does not open stays closed.
+local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  for _, dir in ipairs({ "/home/data", "/home/.hidden", "/home/other" }) do
+    assert(Fs.mkdirs(base .. dir))
+    assert(Fs.write(base .. dir .. "/a.txt", "INSIDE"))
+  end
+  local steps: {string} = {
+    'local ok, why = pcall(Host.request_access, "../home/.hidden", "r")\nprint(ok, why)',
+    'Host.request_access("../home/data", "r")\nprint((require("cosmic.fs").read("../home/data/a.txt")))',
+    'local Fs = require("cosmic.fs")\nprint((Fs.read("../home/data/a.txt")), (Fs.write("../home/data/b.txt", "b")), (Fs.read("../home/other/a.txt")))',
+    'Host.request_access("../home/other", "rwc")\nHost.reply("ANSWER")',
+  }
+  local judges: mut {string} = {}
+  local seen: mut {string} = {}
+  local ran, _ = asked(tmp, { "ask", "--auto", "PERSON-WORDS" }, function(body: string): string
+    if body:find("You decide whether an act", 1, true) ~= nil then
+      judges[#judges + 1] = body
+      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "yes"}')))
+    end
+    seen[#seen + 1] = body
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(#seen), name = "run",
+      input = { code = steps[#seen] or "" } } }, stop_reason = "tool_use" }))
+  end)
+  assert(ran.code == 0 and #seen == 4 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. " " .. tostring(#seen) .. ": " .. ran.err)
+  assert(#judges == 2 and judges[1]:find("read the directory", 1, true) ~= nil and judges[1]:find("/home/data", 1, true) ~= nil and
+      judges[1]:find("PERSON-WORDS", 1, true) ~= nil, judges[1])
+  local second, third, fourth = seen[2], seen[3], seen[4]
+  assert(second:find("nobody is there to ask", 1, true) ~= nil, second)
+  assert(third:find("INSIDE", 1, true) == nil and third:find("PERSON-WORDS", 1, true) ~= nil, third)
+  assert(fourth:find("INSIDE\\tnil\\tnil", 1, true) ~= nil, fourth)
+  assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
+  assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
+end
+
+--- A session that does not start with a path it was granted goes on without it, and without one opened before that is gone.
+local function test_a_session_goes_on_without_a_path_it_does_not_start_with(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.mkdirs(base .. "/home"))
+  for _, name in ipairs({ "keep", "data" }) do
+    assert(Fs.write(base .. "/home/" .. name, "x"))
+  end
+  local mine: mut {string} = {}
+  local ran, _ = asked(tmp, { "ask", "--auto", "PERSON-WORDS" }, function(body: string): string
+    if body:find("You decide whether an act", 1, true) ~= nil then
+      if body:find("home/data", 1, true) ~= nil then
+        assert(Fs.remove(base .. "/home/keep"))
+        assert(Fs.remove(base .. "/home/data"))
+      end
+      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "yes"}')))
+    end
+    mine[#mine + 1] = body
+    if #mine > 2 then return assert(Json.encode(agent_fixture.text_reply("ANSWER"))) end
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(#mine), name = "run",
+      input = { code = 'Host.request_access("../home/' .. (if #mine == 1 then "keep" else "data" end) .. '", "r")' } } }, stop_reason = "tool_use" }))
+  end)
+  assert(ran.code == 0 and #mine == 3 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.err:find("the session goes on without [^\n]*home/keep:r, which is gone") ~= nil and
+      ran.err:find("the session goes on without [^\n]*home/data:r, which is gone") ~= nil, ran.err)
+end
+
+--- What a chat on a terminal asks about paths: a yes opens one, however long it took, and once it is open nobody is asked
+--- again; a no holds for the same request; and Ctrl-C takes the question back with the turn.
+local function test_a_chat_asks_about_a_path_on_its_terminal(tmp: string)
+  local probe, _ = sys.openpty()
+  if probe == nil then
+    Test.skip("this worker has no pty devices to open")
+    return
+  end
+  assert(sys.close(probe.slave))
+  assert(sys.close(probe.master))
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  for _, dir in ipairs({ "/work", "/home/d\u{E4}ta", "/home/other", "/home/third" }) do
+    assert(Fs.mkdirs(base .. dir))
+    assert(Fs.write(base .. dir .. "/a.txt", "INSIDE"))
+  end
+  searchable.share(base .. "/work")
+  searchable.share(base .. "/home")
+  local steps: {string} = {
+    'Host.request_access("../home/d\u{E4}ta", "r")\nHost.request_access("../home/d\u{E4}ta/a.txt", "r")\nprint("OPENED")',
+    'print(pcall(Host.request_access, "../home/d\u{E4}ta/a.txt", "r"))\nprint((require("cosmic.fs").read("../home/d\u{E4}ta/a.txt")))',
+    'Host.request_access("../home/d\u{E4}ta/a.txt", "w")',
+    'print((require("cosmic.fs").read("../home/d\u{E4}ta/a.txt")))\nfor _ = 1, 2 do print(pcall(Host.request_access, "../home/other", "r")) end',
+    'Host.request_access("../home/third", "r")',
+  }
+  local bodies: mut {string} = {}
+  local shown = ""
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local body = assert(Stream.read_all(req.body))
+    bodies[#bodies + 1] = body
+    local code = steps[#bodies]
+    local said = if code == nil then agent_fixture.text_reply("ANSWER") else { content = { { type = "tool_use", id = "t" .. tostring(#bodies),
+      name = "run", input = { code = code, timeout = 1 } } }, stop_reason = "tool_use" } end
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(assert(Json.encode(said))) }
+  end }, function(address: Net.Address)
+    local env: mut {string: string} = { HOME = base .. "/home", TERM = "dumb", ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) }
+    for name, value in pairs(Test.environment()) do
+      if name ~= "HOME" and name ~= "XDG_CACHE_HOME" then env[name] = value end
+    end
+    local program = Test.cosmic({ "agent", "chat" }, { env = env, cwd = base .. "/work", timeout_ns = Child.FOREVER })
+    local started = assert(Child.start_on_pty(program.argv, program.options, { streams = { 0, 1, 2 }, rows = 30, columns = 200 }))
+    assert(sys.set_nonblocking(started.master, true))
+    local from = 1
+    --- Reads the terminal until `text` is shown past what was awaited before.
+    local function see(text: string)
+      while true do
+        local _, last = shown:find(text, from, true)
+        if last ~= nil then
+          from = last + 1
+          return
+        end
+        assert(Poll.readable(started.master, Clock.seconds(60)), text .. " is not shown: " .. shown)
+        local chunk, why = sys.read(started.master, 65536)
+        assert(chunk ~= nil and chunk ~= "", text .. " is not shown, " .. tostring(why) .. ": " .. shown)
+        shown = shown .. chunk
+      end
+    end
+    see("> ")
+    assert(sys.write(started.master, "PERSON-WORDS\r"))
+    see("/home/d\u{E4}ta\"")
+    see("Open it until this chat ends?")
+    -- Longer than the snippet may run.
+    assert(Clock.sleep(Clock.ms(1500)))
+    assert(sys.write(started.master, "y\r"))
+    -- What was open stays so, and is in the question.
+    see("read, write the file")
+    see("[y/n]")
+    assert(Clock.sleep(Clock.ms(1100)))
+    assert(sys.write(started.master, "y\r"))
+    see("/home/other\"")
+    see("[y/n]")
+    assert(Clock.sleep(Clock.ms(1100)))
+    assert(sys.write(started.master, "n\r"))
+    see("/home/third\"")
+    see("[y/n]")
+    assert(sys.write(started.master, "\3"))
+    see("stopped")
+    see("> ")
+    assert(sys.write(started.master, "/exit\r"))
+    assert(started.child:wait())
+    assert(sys.close(started.master))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+  assert(#bodies == 5, shown)
+  assert(bodies[2]:find("OPENED", 1, true) ~= nil and bodies[3]:find("true\\nINSIDE", 1, true) ~= nil, bodies[3])
+  local _, refusals = bodies[5]:gsub("the user did not allow it", "")
+  assert(refusals == 2 and bodies[5]:find("Do not ask again", 1, true) ~= nil and select(2, bodies[5]:gsub("INSIDE", "")) == 2, bodies[5])
 end

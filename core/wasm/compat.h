@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -53,7 +54,7 @@ static inline long syscall (long number, ...) {
 static inline int cosmic_wasm_clock_gettime (int which, struct timespec *now) {
   if (which == 0) return clock_gettime(CLOCK_REALTIME, now);
   if (which == 1) return clock_gettime(CLOCK_MONOTONIC, now);
-  errno = EINVAL;
+  errno = which == 2 || which == 3 ? ENOSYS : EINVAL;
   return -1;
 }
 #undef CLOCK_REALTIME
@@ -71,10 +72,13 @@ static inline uid_t geteuid (void) { return 0; }
 static inline gid_t getgid (void) { return 0; }
 static inline gid_t getegid (void) { return 0; }
 
-#define chown(path, uid, gid) ((void)(path), (void)(uid), (void)(gid), cosmic_wasm_absent())
-#define lchown(path, uid, gid) ((void)(path), (void)(uid), (void)(gid), cosmic_wasm_absent())
-#define SYS_renameat2 0
-#define RENAME_NOREPLACE 1
+/* A file given to the one user there is has that owner already. */
+static inline int cosmic_wasm_chown (int found, uid_t user, gid_t group) {
+  if (found != 0) return found;
+  return (user == 0 || user == (uid_t)-1) && (group == 0 || group == (gid_t)-1) ? 0 : cosmic_wasm_absent();
+}
+#define chown(path, user, group) cosmic_wasm_chown(access(path, F_OK), user, group)
+#define lchown(path, user, group) cosmic_wasm_chown((lstat)(path, &(struct stat){0}), user, group)
 /* A TLS session over a socket (core/tls.c) makes these calls. With libc's own,
  * every host of the module would have to import WASI's socket calls. */
 #define send(fd, data, size, flags) ((void)(fd), (void)(data), (void)(size), (void)(flags), cosmic_wasm_absent())
@@ -84,6 +88,53 @@ static inline gid_t getegid (void) { return 0; }
 #define sigaddset(set, number) ((void)(set), (void)(number), 0)
 #define pthread_sigmask(how, set, old) ((void)(how), (void)(set), (void)(old), 0)
 
+struct cosmic_artifact;
+bool cosmic_wasm_adopt (const char *path, struct cosmic_artifact *artifact);
+pid_t cosmic_wasm_getpid (void);
+#define getpid cosmic_wasm_getpid
+/* Whether this program catches the signal (core/wasm/system.c). */
+bool cosmic_wasm_signal_wanted (int number);
+/* Whether it has a child it has not reaped (core/wasm/process.c). */
+bool cosmic_wasm_has_child (void);
+struct lua_State;
+/* The failure of a call that cosmic goes on without: a value's, and an
+ * effect's. */
+int cosmic_wasm_without (struct lua_State *L);
+int cosmic_wasm_without_effect (struct lua_State *L);
+int cosmic_wasm_lock (int fd, char kind, int file, long long start, long long length);
+
+/* A file's mode, which WASI has no word of: the host keeps it, as Linux does
+ * for root, and holds nobody to it. It says it in the upper half of a file's
+ * count of links, plus one. A host with no modes leaves that half 0: its files
+ * are said to have the mode a file is made with. */
+static inline int cosmic_wasm_moded (int result, struct stat *found) {
+  unsigned said = result == 0 ? (unsigned)(found->st_nlink >> 32) : 0;
+  if (said != 0) {
+    found->st_mode = (found->st_mode & S_IFMT) | ((said - 1) & 07777);
+    found->st_nlink &= 0xffffffff;
+  } else if (result == 0) {
+    found->st_mode |= S_ISDIR(found->st_mode) ? 0755 : 0644;
+  }
+  return result;
+}
+#define stat(path, found) cosmic_wasm_moded((stat)(path, found), found)
+#define lstat(path, found) cosmic_wasm_moded((lstat)(path, found), found)
+#define fstat(fd, found) cosmic_wasm_moded((fstat)(fd, found), found)
+#define fstatat(dir, name, found, flags) cosmic_wasm_moded((fstatat)(dir, name, found, flags), found)
+extern mode_t cosmic_wasm_umask;
+/* Tells the host the mode of what the next call makes. */
+bool cosmic_wasm_making (mode_t mode);
+int cosmic_wasm_openat (int dir, const char *name, int flags, ...);
+#define open(...) cosmic_wasm_openat(AT_FDCWD, __VA_ARGS__)
+#define openat(...) cosmic_wasm_openat(__VA_ARGS__)
+#define mkdir(path, mode) (cosmic_wasm_making(mode), (mkdir)(path, mode))
+#define mkdirat(dir, name, mode) (cosmic_wasm_making(mode), (mkdirat)(dir, name, mode))
+
+int cosmic_wasm_fchmod (int fd, mode_t mode);
+int cosmic_wasm_fchmodat (int dir, const char *name, mode_t mode, int flags);
+#define chmod(path, mode) cosmic_wasm_fchmodat(AT_FDCWD, path, mode, 0)
+#define fchmod cosmic_wasm_fchmod
+#define fchmodat cosmic_wasm_fchmodat
 pid_t waitpid (pid_t pid, int *status, int options);
 int flock (int fd, int operation);
 int mkstemp (char *name);

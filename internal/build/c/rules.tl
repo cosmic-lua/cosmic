@@ -138,6 +138,20 @@ local exempt: {string: string} = {
   ["core/spawn.c cosmic_sys_relaunch descriptor-argument"] =
     "its artifact_fd and core_fd are the numbers the child is to see its " ..
     "descriptors as, 3 to 255, not descriptors of this process",
+  ["core/wasm/compat.h cosmic_wasm_getpid single-file"] =
+    "the core for wasm calls it by the name `getpid`, for which that header puts it, in files this check reads as native",
+  ["core/wasm/compat.h cosmic_wasm_fchmod single-file"] =
+    "the core for wasm calls it by the name `fchmod`, for which that header puts it, in files this check reads as native",
+  ["core/wasm/compat.h cosmic_wasm_fchmodat single-file"] =
+    "the core for wasm calls it by the name `fchmodat`, for which that header puts it, in files this check reads as native",
+  ["core/wasm/compat.h cosmic_wasm_has_child single-file"] =
+    "core/syscalls_basic.c calls it in the core for wasm, in a branch this check, which reads it as native, leaves out",
+  ["core/wasm/compat.h cosmic_wasm_without single-file"] =
+    "core/syscalls_fs.c calls it in the core for wasm, in a branch this check, which reads it as native, leaves out",
+  ["core/wasm/process.c cosmic_sys_relaunch descriptor-argument"] =
+    "its arguments are the numbers a native child holds the artifact and the core by, which a child in a page is not handed",
+  ["core/wasm/process.c cosmic_sys_ignore_sigpipe true-alone"] =
+    "the native one can fail, and a page sends no such signal to ignore",
   ["core/boot.c slurp held-across-raise"] =
     "boot runs outside any protected call: a raise there ends the process, " ..
     "which releases everything",

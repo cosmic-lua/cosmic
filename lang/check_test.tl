@@ -498,6 +498,10 @@ local CASES <const>: {Case} = {
     msg = "this literal has no items and no type to make it from", fix = "declare the type: `local name: mut {T} = {}`",
   },
   {
+    code = "literal_needs_type", source = "local function f(_text: string, _data?: any) end\nf(\"a\", {})\n", at = { line = 2, column = 8 },
+    msg = "this literal has no items and no type to make it from", fix = "or leave it out, where it is an argument that may be left out",
+  },
+  {
     code = "literal_ambiguous",
     source = "local enum AK \"a\" end\nlocal enum BK \"b\" end\nlocal record A\n  kind: AK\n  n: integer\nend\n" ..
       "local record B\n  kind: BK\n  n: integer\nend\nlocal x: A | B = { n = 1 }\n",

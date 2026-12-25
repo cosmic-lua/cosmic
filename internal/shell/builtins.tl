@@ -778,7 +778,9 @@ local BUILTINS: {string: Shells.Builtin} = {
     if mask == nil or mask < 0 or mask > 511 then
       command:stop("`" .. word .. "` is no mask; write one in octal, as 022")
     end
-    if Machine.in_wasm() then command:stop("files have no modes on this system") end
+    if Machine.in_wasm() then
+      command:stop("this system has no mask: `chmod` sets the mode of a file")
+    end
     shell.mask = mask
     return 0
   end,
