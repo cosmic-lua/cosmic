@@ -448,7 +448,7 @@ local record Agent
     --- after the tool call that runs, and the calls after it skipped.
     mut steering?: function(): {string}
     --- Whether the user stops the turn: asked between steps, and ten
-    --- times a second while a request or a tool waits. The caller sets
+    --- times a second while a request or a tool waits, until it says yes. The caller sets
     --- it; the agent sets `stopped` after.
     mut stopping?: function(): boolean
     --- The conversation, each message as the API takes it.
@@ -1370,12 +1370,17 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
     if chunk ~= false then raw[#raw + 1] = chunk end
     return chunk
   end
+  -- Which of the reply's texts the last words were of.
+  local text_index: integer? = nil
   local reply, stream_why = provider.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
     local said = piece.text
     -- A summary is no reply: its words are not shown.
     if said ~= nil and said ~= "" and cut == nil then
-      if words ~= nil then words[#words + 1] = said end
+      if words ~= nil then
+        if #words > 0 and piece.index ~= text_index then words[#words + 1] = "\n\n" end
+        words[#words + 1], text_index = said, piece.index
+      end
       -- Shielded, so that a stop cuts no event short as it is written.
       local function show() tell(s, { kind = "delta", text = said, index = piece.index }) end
       if Poll.in_task() then Poll.shielded(show) else show() end
@@ -1405,31 +1410,50 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   return reply
 end
 
---- [`exchange`], ended where it is once the user stops the turn: nil and [`STOPPED`] then. The API may send nothing for
---- a long time (a tool call's input comes whole), so the request goes in a task, and this one asks meanwhile.
+--- [`exchange`], ended where it is once the user stops the turn: nil and [`STOPPED`] then, with `s.stopped` set. The
+--- API may send nothing for a long time (a tool call's input comes whole), so the request goes in a task, and this one
+--- asks meanwhile. What either raises is raised here, once the task has ended.
 local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cut?: integer, words?: mut {string}):
     ({string: Json.Value}) | (nil, Failure)
   local asked = s.stopping
   if asked == nil then return exchange(s, r, warming, cut, words) end
   local reply: {string: Json.Value}? = nil
   local why = Failure.new(STOPPED)
+  -- What a request or `stopping` raised.
+  local raised: string? = nil
   Poll.within(function()
     local sending = Poll.spawn(function()
-      local got, trouble = exchange(s, r, warming, cut, words)
-      if got ~= nil then reply = got else why = trouble end
+      local fine, fault = pcall(function()
+        local got, trouble = exchange(s, r, warming, cut, words)
+        if got ~= nil then reply = got else why = trouble end
+      end)
+      if not fine then raised = tostring(fault) end
     end)
+    local function finish_early()
+      sending:cancel()
+      Poll.shielded(function() local _, _ = sending:join() end)
+    end
     while not sending:has_ended() do
       local _, waited = sending:join(STOP_EVERY)
-      local halted = asked()
-      if halted or (waited ~= nil and waited.kind == "cancelled") then
-        sending:cancel()
-        Poll.shielded(function() local _, _ = sending:join() end)
-        if halted and reply == nil then
-          why, r.error = Failure.new(STOPPED), STOPPED
+      if sending:has_ended() then break end
+      if waited ~= nil and waited.kind == "cancelled" then
+        finish_early()
+        break
+      end
+      local answered, halted = pcall(asked)
+      if not answered or halted then
+        finish_early()
+        if not answered then
+          raised = raised or tostring(halted)
+        else
+          -- A warm request is no part of a turn.
+          s.stopped = s.stopped or warming == nil
+          if reply == nil then why, r.error = Failure.new(STOPPED), STOPPED end
         end
       end
     end
   end)
+  if raised ~= nil then error(raised, 0) end
   local got = reply
   if got == nil then return nil, why end
   return got
@@ -1467,8 +1491,9 @@ local function warm(s: Agent.Session): (true) | (nil, Failure)
   return true
 end
 
---- Whether the user stopped the turn, by `s.stopping`.
+--- Whether the user stopped the turn, by `s.stopping`: once it said so while a request waited, it need not say it again.
 local function stopped(s: Agent.Session): boolean
+  if s.stopped then return true end
   local asked = s.stopping
   return asked ~= nil and asked()
 end
