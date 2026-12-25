@@ -850,7 +850,7 @@ local class Desk
         if name ~= "set-cookie" then headers[name] = value end
       end
       return { status = reply.status, type = reply.headers["content-type"] or "", url = final, body = Codec.base64(body),
-        headers = headers, cookies = cookies, site = site, from = led }
+        headers = headers, cookies = cookies, site = site, from = led, leads = Sites.leads(reply, final) or "" }
     elseif what == "stream" then
       return self:stream(ask)
     elseif what == "unstream" then

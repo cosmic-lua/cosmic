@@ -11,8 +11,10 @@ const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MO
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
 export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
-/** The name of the window `w` as a question holds it: whoever wrote it cannot end its quotes. */
-export const named = w => { const name = plainly(w.name ?? w.heading()).replace(/["\u201c-\u201f]/g, "'"); return `“${name.length > 60 ? name.slice(0, 60) + '…' : name}”`; };
+/** The words of others as a question holds them: whoever wrote them cannot end the quotes. */
+export const quoted = (words, most) => { words = plainly(words).replace(/["\u201c-\u201f]/g, "'"); return `“${words.length > most ? words.slice(0, most) + '…' : words}”`; };
+/** The name of the window `w` as a question holds it. */
+export const named = w => quoted(w.name ?? w.heading(), 60);
 
 /** The host and the port of `url`, and whether TLS is used, as `Agent.reach` takes them. */
 export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]$/g, ''), Number(port) || (protocol === 'https:' ? 443 : 80), protocol === 'https:'];
@@ -21,7 +23,7 @@ export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]
  *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. */
 export class Hosts {
   constructor(secret) { Object.assign(this, {secret, all: null, over: new AbortController()}); }
-  list() { return this.all ??= this.secret('hosts').then(({value}) => new Set(JSON.parse(value || '[]'))); }
+  list() { return this.all ??= this.secret('hosts').then(({value}) => new Set(JSON.parse(value || '[]')), error => { this.all = null; throw error; }); }
   name(host, port, tls) { return `${tls ? '' : 'plain '}${place(host.toLowerCase().replace(/\.$/, ''), port)}`; }
   async has(...at) { return (await this.list()).has(this.name(...at)); }
   async add(name) { const all = await this.list(); all.add(name); await this.secret('hosts', JSON.stringify([...all])); }
@@ -126,7 +128,7 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
   'app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal; to change one, draw its title anew with app = true, and do not close it. A window has another number after the page is loaded again, so look() before you use an old one. ' +
   'An app of lists, fields and buttons needs no page: the file apps/NAME.tl, Teal alone with require("cosmic.ui") (`cosmic docs cosmic.ui`), which d.open({what = "NAME"}) starts, with what is wrong in its problems, and which starts anew as the file changes. ' +
   'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk("look", {}) makes any of these calls but wait, ask, script and picture; cosmic.on(kind, event => …) hears what wait gives; cosmic.key("ctrl+j", () => …) takes a key; and cosmic.send(value) is a "message" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the person). So a button, a form or a panel does things with no model. ' +
-  'cosmic.live(source, (text, {error}) => …, {every = 60}) keeps a page true with no model: source is a file, whose text comes now and at each change, or an http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for which the person is asked once; an app keeps their yes. text is null where it failed. What comes was written by others: put it in the page with textContent, never as HTML. ' +
+  'cosmic.live(source, (text, {error}) => …, {every = 60}) keeps a page true with no model: source is a file, whose text comes now and at each change, or an http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for whose host the person is asked if they have not let it yet. text is null where it failed. What comes was written by others: put it in the page with textContent, never as HTML. ' +
   'd.ask({text, choices? = {"Yes", "Later"}, fields? = {{name, kind?, options? = {"a", "b"}, value?}}}) asks the person in this chat with a button for each choice and a form for the fields, whose kind is "text", "long", "number", "date" or "yes" (a box to tick): use it for each question with a few answers, as a tap is less work than words. It does not wait: end your turn after it, and what they press comes as their next message. ' +
   'd.wait({what = {"agent", "message"}, seconds?}): {events = {{what, window?, title?, line?, status?, path?, state?, text?, json?}}}, what happened since you last waited for that kind, or happens within the seconds; what holds some of "opened", "closed", "ended" (a line of a terminal), "file", "agent" (state "working", "asks", "idle" with what it said last as text, "over"), "message". ' +
   'd.agent({say, title?, model?}): {window} starts another agent in a chat of its own, of your model where you name none, which sees nothing of this session, so tell it all that it needs; d.tell({window, say}) writes to one, d.agents(): {agents = {{window, title, state, text?}}} lists them; each costs the person money, and you share the files, so give each its own. ' +
@@ -162,7 +164,7 @@ export class Agent {
     if (await hosts.has(host, port, tls)) return;
     if (!this.said.has(key)) {
       if (this.noes >= NOES_MOST) throw new Error(`${refused}: they said no ${NOES_MOST} times, and are asked nothing more until the next run`);
-      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all agents and pages here, until \`cosmic hosts forget\`.`,
+      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by all agents and pages here, until \`cosmic hosts forget\`.`,
         {about, by: this, host: key, signal: AbortSignal.any([this.over.signal, over.signal, signal ?? this.turn.signal])}).then(async yes => {
         if (yes !== false) this.said.delete(key); else { this.said.set(key, false); this.noes++; }
         if (yes && !over.signal.aborted) await hosts.add(key);

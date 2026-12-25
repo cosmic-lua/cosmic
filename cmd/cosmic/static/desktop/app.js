@@ -653,7 +653,7 @@ const desk = {
   windows: stack,
   size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front,
   open: name => { open(name); return windows.get(name); },
-  browse: (url, agent) => browse(url, 'null', {agent}),
+  browse: (url, agent) => browse(url, 'agent', {agent}),
   /** Shows the page `html`, which is kept as a file too: whoever changes the file sees the page change. */
   async draw(w, title, html, agent, app = false) {
     const names = new Set((await tab.files()).map(file => file.path)), leaf = title.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'drawing';
@@ -1237,7 +1237,7 @@ function log() {
 
 // --- pages of tailnet machines, each in a frame with an origin of its own ----------------------
 /** Reads `url`, of the tab's own files or of a site of the tailnet or the tunnel, as `init` says: method, headers, body, `from` (the
- *  site whose page asks), `page` (it is to be shown). */
+ *  site whose page asks, or `agent`, which is told by `leads` of another site that it is sent to), `page` (it is to be shown). */
 async function read(url, {method, headers, body, from, page, at} = {}) {
   const to = new URL(url);
   if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: new Uint8Array(await got.blob.arrayBuffer()), url}; }
@@ -1245,7 +1245,7 @@ async function read(url, {method, headers, body, from, page, at} = {}) {
   const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, at, body: body == null ? undefined : to64(body)});
   // The node and the browser must read the address as the same site, or one could pass for another.
   if (new URL(got.url).origin !== got.site) throw new Error('an address that can be read in two ways: ' + got.url);
-  return {status: got.status, type: got.type, bytes: from64(got.body), url: got.url, headers: got.headers, cookies: got.cookies, from: got.from};
+  return {status: got.status, type: got.type, bytes: from64(got.body), url: got.url, headers: got.headers, cookies: got.cookies, from: got.from, leads: got.leads};
 }
 /** Reads what was typed: a name alone is a Service, whose site is https, or a machine, whose site is mostly http. */
 async function typed(text, init) {
@@ -1370,9 +1370,9 @@ function browse(url, from, {agent, title, html} = {}) {
   };
   const at = () => is_drawn && (!now || now.url === DRAWN) ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
   const running = new Set();
-  let helper = null, waits = 0;
+  let helper = null, waits = 0, noes = 0;
   /** What acts for the page. */
-  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`});
+  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`, noes});
   const allowed = () => { if (!w.runs_it) throw new Error('the scripts of this page do not run in this browser'); };
   /** Runs `line` for the page, with no more rights than an agent's programs have. */
   w.runs = async line => {
@@ -1402,7 +1402,7 @@ function browse(url, from, {agent, title, html} = {}) {
   const lives = new Map();
   w.lives = async (id, source, every, tell) => {
     if (lives.size >= LIVES_MOST) throw new Error(`a page follows ${LIVES_MOST} sources at most`);
-    const live = {look() {}}; lives.set(id, live);
+    const live = {look() {}, tell}; lives.set(id, live);
     const mine = frame, gone = () => lives.get(id) !== live || frame !== mine;
     try {
       allowed();
@@ -1440,7 +1440,7 @@ function browse(url, from, {agent, title, html} = {}) {
     } catch (error) { if (!gone()) { w.quits(id); throw error; } }
   };
   /** The next network may be another's: what was let go for this one is not for that. */
-  w.forgets = () => { for (const [id, {timer}] of [...lives]) if (timer) w.quits(id); };
+  w.forgets = () => { for (const [id, {timer, tell}] of [...lives]) if (timer) { w.quits(id); tell({text: null, error: 'this host is to be asked for anew: load the page again'}); } };
   w.quits = id => { clearInterval(lives.get(id)?.timer); lives.delete(id); };
   /** Takes the key `name` for the page, such as ctrl+j. */
   w.takes = async name => {
@@ -1472,7 +1472,17 @@ function browse(url, from, {agent, title, html} = {}) {
     where.value = next; w.title('Loading ' + next); keep.textContent = 'Keep';
     let page;
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
-    else try { page = await typed(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
+    else try {
+      page = await typed(next, {...init, page: true});
+      // An agent, or a page of the desktop's own, goes on to another site only where the person lets it.
+      for (let times = 0; page.leads && mine === turn; times++) {
+        if (times === 8) throw new Error('too many redirects');
+        const to = new URL(page.leads);
+        w.title(page.url);
+        await hand().reach(...reached(to), {about: w.node});
+        if (mine === turn) page = await read(to.href, {from: 'agent', page: true});
+      }
+    } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
     if (mine !== turn) return;
     // Its components are put in as it is shown: the file keeps their tags.
     let wrong = [];
@@ -1490,7 +1500,7 @@ function browse(url, from, {agent, title, html} = {}) {
     past.push({url: page.url, from: page.from ?? init.from});
     now?.over.abort();
     // What the person let the page before do is not for this one.
-    if (other) { helper?.end(); helper = null; }
+    if (other) { helper?.end(); noes = helper?.noes ?? noes; helper = null; }
     page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
@@ -1548,7 +1558,7 @@ function browse(url, from, {agent, title, html} = {}) {
             return go(to.href, {method: 'POST', headers: {'content-type': String(data.type)}, body: data.body, from: site});
           }
           // A file's page, which a program or an agent may have written, goes nowhere by itself.
-          if (site === null && !await hosts.has(...reached(to))) {
+          if (site === null && !(await hosts.has(...reached(to)) && await known(to.hostname))) {
             if (leaving) return;
             leaving = true;
             const text = `Go to ${to.href.slice(0, 1000)} ?`, why = `The page ${named(w)} wants to leave for it.`;
@@ -1560,7 +1570,7 @@ function browse(url, from, {agent, title, html} = {}) {
           if (fresh !== frame) return;
           // A site that the node does not reach is the browser's to open, in a tab that knows nothing of this one.
           if (to.origin !== site && !await known(to.hostname)) return void open_out(to.href);
-          if (data.apart) { if ([...windows.values()].filter(one => one.key.startsWith('site ')).length < APART_MOST) browse(to.href, site ?? 'null'); } else go(to.href, {from: site ?? 'null'});
+          if (data.apart) { if ([...windows.values()].filter(one => one.key.startsWith('site ')).length < APART_MOST) browse(to.href, site ?? 'agent'); } else go(to.href, {from: site ?? 'agent'});
         } else if (data.at) {
           if (URL.canParse(data.at) && new URL(data.at).origin === site) { where.value = data.at; past.at(-1).url = data.at; }
         } else if (data.cookie) {

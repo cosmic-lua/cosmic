@@ -30,7 +30,7 @@ Your tailnet sees the other one as a new machine, once you join there.
   hosts: `usage: cosmic hosts [forget]
 
 Lists the hosts that you let agents and pages reach. You are asked once for each, and a yes is for all of them.
-\`cosmic hosts forget\` takes every yes back, and so does another network.
+\`cosmic hosts forget\` takes every yes back, and so does another network. What is connected stays so.
 \`plain\` stands before a host whose connection may not be encrypted.
 `,
   erase: `usage: cosmic erase
