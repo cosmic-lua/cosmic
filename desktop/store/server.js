@@ -19,7 +19,7 @@ const PIECE_MOST = 1 << 20, ASK_MOST = 64 << 10, DOOR_MOST = 4096, SKEW_MS = 300
 /** The most pieces in one content. */
 const PIECES_MOST = 512;
 /** What a box may write in a day: so many times, and so many times its size. All boxes share what the account may write and read in one. */
-const WRITES_MOST = 3000, DAY_TIMES = 16;
+const WRITES_MOST = {desk: 6000, door: 100}, DAY_TIMES = 16;
 /** The most boxes that an invite makes in all, those that are gone among them. */
 const MADE_MOST = 100;
 const ORIGINS = /^(https:\/\/(use\.cosmic\.as|cosmic-desktop\.cosmic-as\.workers\.dev)|http:\/\/localhost:\d+)$/;
@@ -122,7 +122,7 @@ export class Box extends DurableObject {
   }
   table({kind, invite, most, gone}) {
     this.ctx.storage.transactionSync(() => {
-      // `size` is that of all pieces; `day` is the last one in which something was written, so many times and so many bytes. The body of a
+      // `size` is that of all pieces; `gone` is 1 while it is deleted and 2 once it is; `day` is the last one in which something was written, so many times and so many bytes. The body of a
       // piece comes last, as a column after it is read through all of it.
       this.sql.exec(`CREATE TABLE box (kind TEXT, invite TEXT, most INTEGER, gone INTEGER, size INTEGER, day INTEGER, writes INTEGER, taken INTEGER);
         CREATE TABLE piece (hash TEXT PRIMARY KEY, at INTEGER, size INTEGER, body BLOB);
@@ -135,18 +135,19 @@ export class Box extends DurableObject {
   async end(key) {
     const box = this.about();
     if (!box) return this.none(box);
+    if (box.gone === 2) return say(200, {});
     this.ctx.storage.transactionSync(() => this.sql.exec('UPDATE box SET gone = 1; DELETE FROM piece; DELETE FROM held'));
     await this.env.INVITE.get(this.env.INVITE.idFromName(box.invite)).back(key);
     // For the room that they took. That the box was there stays, so that a device that had it hears so.
     await this.ctx.storage.deleteAll();
-    if (!this.about()) this.table({...box, gone: 1});
+    if (!this.about()) this.table({...box, gone: 2});
     return say(200, {});
   }
 
   /** Counts a write of `size` bytes: why it may not be today, or undefined. */
   write(box, size) {
     const now = Date.now(), day = Math.floor(now / DAY_MS), {writes, taken} = box.day === day ? box : {writes: 0, taken: 0};
-    if (writes >= WRITES_MOST || taken + size > DAY_TIMES * box.most) return refuse(429, 'the box took in as much as it may in a day', {wait: Math.ceil(((day + 1) * DAY_MS - now) / 1000)});
+    if (writes >= WRITES_MOST[box.kind] || taken + size > DAY_TIMES * box.most) return refuse(429, 'the box took in as much as it may in a day', {wait: Math.ceil(((day + 1) * DAY_MS - now) / 1000)});
     this.sql.exec('UPDATE box SET day = ?, writes = ?, taken = ?', day, writes + 1, taken + size);
   }
 
@@ -173,12 +174,14 @@ export class Box extends DurableObject {
   hold(number, pieces) {
     const box = this.about(), none = this.none(box);
     if (none) return none;
-    if (!Array.isArray(pieces) || !pieces.length || pieces.length > PIECES_MOST || !pieces.every(name => typeof name === 'string' && /^[0-9a-f]{64}$/.test(name))) return refuse(400, `say its pieces, ${PIECES_MOST} at most`);
+    if (!Array.isArray(pieces) || !pieces.length || pieces.length > PIECES_MOST || new Set(pieces).size < pieces.length || !pieces.every(name => typeof name === 'string' && /^[0-9a-f]{64}$/.test(name))) return refuse(400, `say its pieces, ${PIECES_MOST} at most, each once`);
     const [newest] = this.held();
     // The answer to the same request may have been lost.
     if (newest?.number === number && newest.pieces.join() === pieces.join()) return say(200, {});
     // Another device wrote first. What it wrote stays, and this one must read it.
     if (number !== (newest?.number ?? 0) + 1) return refuse(409, 'the box holds another number', {number: newest?.number ?? 0});
+    const late = this.write(box, 0);
+    if (late) return late;
     let size = 0;
     for (const name of pieces) {
       const [piece] = this.rows('SELECT size FROM piece WHERE hash = ?', name);
@@ -186,8 +189,6 @@ export class Box extends DurableObject {
       size += piece.size;
     }
     if (size > box.most) return refuse(413, 'that is more than the box may hold', {most: box.most});
-    const late = this.write(box, 0);
-    if (late) return late;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec('INSERT INTO held VALUES (?, ?, ?, ?)', number, Date.now(), size, JSON.stringify(pieces));
       this.sql.exec('DELETE FROM held WHERE number < ?', number - 1);

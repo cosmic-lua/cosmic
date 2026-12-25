@@ -6,8 +6,6 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex'), invite =
 
 const dir = fs.mkdtempSync(os.tmpdir() + '/cosmic-store-');
 for (const name of ['server.js', 'wrangler.json']) fs.copyFileSync(`${here}/${name}`, `${dir}/${name}`);
-// The test asks more often than one address may.
-fs.writeFileSync(`${dir}/wrangler.json`, fs.readFileSync(`${dir}/wrangler.json`, 'utf8').replace('"limit": 600', '"limit": 100000'));
 fs.writeFileSync(`${dir}/invites.json`, JSON.stringify({[hash(invite)]: {desk: 1, door: 2, bytes: 3 << 19}}));
 const server = spawn(process.argv[2] ?? 'wrangler', ['dev', '--port', PORT], {cwd: dir, detached: true, env: {...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1'}});
 let log = ''; for (const out of [server.stdout, server.stderr]) out.on('data', text => { log += text; });
@@ -68,8 +66,8 @@ try {
   is(await ask(mine, 'DELETE'), 200, 'twice'); is(await make(mine, 'desk'), 409, 'that key makes no other');
   is(await make(other, 'desk'), 201, 'and the invite may make another'); is(await make(pair(), 'desk'), 403, 'one');
   // Many small writes, which cost as much as large ones.
-  let writes = 0; for (; writes < 3100; writes += 20) if ((await Promise.all(Array.from({length: 20}, () => ask(other, 'PUT', '/piece/' + C, c)))).some(({status, said}) => status === 429 && said.wait > 60)) break;
-  assert(writes < 3040, 'writes without end'); console.log('ok   so many writes in a day');
+  let writes = 0; for (; writes < 200; writes += 20) if ((await Promise.all(Array.from({length: 20}, () => ask(door, 'PUT', '/piece/' + C, c)))).some(({status, said}) => status === 429 && said.wait > 60)) break;
+  assert(writes < 120, 'writes without end'); console.log('ok   so many writes in a day');
   // Pages.
   assert.equal((await ask(other, 'GET', '', undefined, {origin: 'https://use.cosmic.as'})).headers.get('access-control-allow-origin'), 'https://use.cosmic.as'); assert.equal((await ask(other, 'GET', '', undefined, {origin: 'https://use.cosmic.as.example'})).headers.get('access-control-allow-origin'), null); console.log('ok   for the desktop\'s page alone');
   over();

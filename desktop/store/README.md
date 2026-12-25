@@ -10,6 +10,9 @@ public key, and lets in only what that key signed. It has no names, no addresses
   desk may hold, `{"HASH": {"desk": 1, "door": 8, "bytes": 100000000}}`. A code is random and long, as its hash is public here.
   A desk can take three times those bytes of the account's storage, for what it holds, what it held before and what comes: the free plan has 5 GB
   for all.
+- A desk takes 6000 writes a day, each piece and each new number one, and a door 100. An invite makes 100 boxes in all, those that are gone
+  among them.
+- A new number drops every piece that no number has, those of another device too: one that was refused sends its pieces again.
 - A box is deleted by its key, which makes no other. Cloudflare can bring back what an object had in the 30 days before, so what was sealed is gone from there
   only after those.
 
