@@ -32,6 +32,9 @@ const UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605
  await tap('echo 0123456789');await rows(long);const wide=await p.locator('#words button').boundingBox();assert(wide.x>=0&&wide.x+wide.width<=402&&wide.height>50,JSON.stringify(wide));await p.screenshot({path:L.dir+'/taps-long.png'});
  // Another terminal's line that ends changes nothing here.
  await p.evaluate(()=>document.querySelector('#desk').append(Object.assign(document.createElement('div'),{id:'other'})));await p.evaluate(()=>{const one=document.querySelector('#other');one.dispatchEvent(new Event('turn',{bubbles:true}));one.remove();});await rows(long);
+ // A name with a long number is no key, and a line that ended in a space is the same line.
+ await t.run('echo x > photo_20261225_143012.txt && ls');await away();await tap('photo_20261225_143012.txt');await rows('open photo_20261225_143012.txt','edit photo_20261225_143012.txt','cat photo_20261225_143012.txt','photo_20261225_143012.txt …');
+ await t.run('echo spaced ');await away();await p.waitForTimeout(600);await tap('echo spaced');await rows('echo spaced');
  // A key in a line is no button, and a terminal of an agent has no row.
  await t.run('export API_KEY=sk-0123456789abcdef');assert(!(await row()).some(text=>/sk-/.test(text)),(await row()).join());
  // While a line runs, a press does nothing.
