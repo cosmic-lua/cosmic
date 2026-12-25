@@ -48,5 +48,7 @@ for(const [name,html] of Object.entries(TEXTS))await draw('text '+name,`<body>${
 if(!only){await p.evaluate(h=>tab.desk.draw(null,'wall',h,null,false),`<!doctype html><title>x</title><style>b{color:rgb(1,2,3)} i{background:url(${O})}</style><body><script>document.body.append('ran')</script><h1>Title</h1><b onclick="1">bold</b><svg viewBox="0 0 9 9"><linearGradient id=g></linearGradient><circle r=4 fill="url(#g)"/></svg><table><tr><td>cell</table><c-card>in a card</c-card><a href="${O}">away</a>`);await p.waitForTimeout(700);
 const f=p.frames().at(-1);assert.equal(await f.locator('b').evaluate(b=>getComputedStyle(b).color),'rgb(1, 2, 3)');const html=await f.content();assert(/Title/.test(html)&&/<circle[^>]*url\(#g\)/.test(html)&&/<td>cell/.test(html)&&/in a card/.test(html)&&/away/.test(html),html);assert(!/<script|onclick|ran<|127\.0\.0\.1/.test(html.replace(/<b>.*?<\/b>/,'')),html);
 assert(await p.locator('.still').last().isVisible());if(process.env.SHOT)await p.screenshot({path:process.env.SHOT});}
+// Nor does a page of a file run a script, whoever wrote it.
+if(!only){await t.run("echo '<h1>own</h1><script>document.title=1;document.body.append(1+1)</script>' > own.html");await t.type('open own.html');await p.waitForTimeout(1200);assert.match(await p.frames().at(-1).content(),/<h1>own<\/h1>\s*<\/body>/);}
 console.log('leaks',JSON.stringify(leaks));if(process.env.EXPECT!=='leaks')assert.deepEqual(leaks,[]);
 console.log('PASS');await t.ctx.close();process.exit(0)})().catch(e=>{console.log(e);process.exit(1)});
