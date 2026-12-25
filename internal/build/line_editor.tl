@@ -6,6 +6,7 @@
 --- terminal makes no signal of a key: Ctrl-C gives the line up, and Ctrl-Z does nothing.
 
 local Defer = require("cosmic.defer")
+local Descriptor = require("internal.shell.descriptor")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
@@ -276,23 +277,6 @@ local function columns_of(fd: integer): integer
   return if size ~= nil and size.columns > 0 then size.columns else 80 end
 end
 
---- Writes all of `text`.
-local function put(fd: integer, text: string): (true) | (nil, Failure)
-  local at = 1
-  while at <= #text do
-    local count, _, errno = sys.write(fd, text:sub(at))
-    if count ~= nil then
-      at = at + count
-    elseif errno == sys.EAGAIN then
-      local ready, late = Poll.writable(fd)
-      if ready == nil then return nil, late end
-    elseif errno ~= sys.EINTR then
-      return nil, Failure.system(errno)
-    end
-  end
-  return true
-end
-
 function LineEditor.read(input: integer, output: integer, prompt: string, paint: LineEditor.Paint,
                          history: LineEditor.History): (LineEditor.Answer) | (nil, Failure)
   -- SIGHUP, SIGINT and SIGTERM wait until the terminal is as it was.
@@ -304,14 +288,14 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
   local raw, _, refused = sys.tcraw(input)
   if not raw then return nil, Failure.system(refused) end
   local _ <close> = Defer.new(function()
-    local _, _ = put(output, "\27[?2004l")
+    local _, _ = Descriptor.write(output, "\27[?2004l")
     local _, _ = sys.tcsetattr(input, saved)
   end)
   local state = LineEditor.new(prompt, paint, history)
   -- What was printed before may have left its last line with no end, which the first drawing would clear: these spaces go
   -- on to the next row then, and fill this one where it is empty.
   -- The terminal is asked to mark what is pasted.
-  local begun, broken = put(output, "\27[?2004h" .. (" "):rep(columns_of(output)) .. "\r")
+  local begun, broken = Descriptor.write(output, "\27[?2004h" .. (" "):rep(columns_of(output)) .. "\r")
   if begun == nil then return nil, broken end
   while true do
     local outcome = state:take(history.ahead)
@@ -319,7 +303,7 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
     local columns = columns_of(output)
     local text = state.left .. state.right
     if outcome ~= "more" then state.left, state.right = text, "" end
-    local shown, lost = put(output, state:drawn(columns) ..
+    local shown, lost = Descriptor.write(output, state:drawn(columns) ..
         (if outcome == "interrupted" then "^C" else "" end) .. (if outcome == "more" then "" else "\r\n" end))
     if shown == nil then return nil, lost end
     if outcome ~= "more" then
