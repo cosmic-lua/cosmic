@@ -1491,11 +1491,11 @@ local function warm(s: Agent.Session): (true) | (nil, Failure)
   return true
 end
 
---- Whether the user stopped the turn, by `s.stopping`: once it said so while a request waited, it need not say it again.
+--- Whether the user stopped the turn, by `s.stopping`: once it said so, it is not asked again.
 local function stopped(s: Agent.Session): boolean
-  if s.stopped then return true end
   local asked = s.stopping
-  return asked ~= nil and asked()
+  if not s.stopped and asked ~= nil then s.stopped = asked() end
+  return s.stopped
 end
 
 --- What the user sent meanwhile, by `s.steering`, less blank lines: none

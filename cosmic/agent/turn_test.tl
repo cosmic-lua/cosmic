@@ -250,7 +250,7 @@ end
 
 --- What a request or `stopping` raises comes to the caller, and in a run of its own tasks too, which goes on after.
 local function test_an_error_while_a_request_waits_is_the_callers()
-  local function raises(set: function(s: Agent.Session))
+  local function raises(set: function(s: Agent.Session), check?: function())
     for _, inside in ipairs({ false, true }) do
       local s = kept({ text_reply("more") })
       s.stopping = function(): boolean return false end
@@ -263,6 +263,7 @@ local function test_an_error_while_a_request_waits_is_the_callers()
       end
       if inside then Poll.run(try) else try() end
       assert(after)
+      if check ~= nil then check() end
     end
   end
   raises(function(s: Agent.Session)
@@ -282,8 +283,7 @@ local function test_an_error_while_a_request_waits_is_the_callers()
       if asked > 2 then error("it broke") end
       return false
     end
-  end)
-  assert(stalled.closed)
+  end, function() assert(stalled.closed) end)
 end
 
 --- The model's words reach `on` as they stream in, before the text event that holds them whole.
