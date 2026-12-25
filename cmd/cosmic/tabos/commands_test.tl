@@ -83,7 +83,7 @@ end
 local function test_the_other_words()
   assert(run({}, { "tailscale", "serve", "on" }, nil, standing("")) == "Your tailnet sees the files of this tab at http://cosmic.tail1.ts.net/\n")
   assert(run({}, { "tailscale", "serve" }, nil, standing("")) == "on: your tailnet sees the files of this tab\n" and run({}, { "tailscale", "serve" }) == "off")
-  assert(run({}, { "tailscale", "serve", "x" }):find("serve on|off", 1, true) ~= nil)
+  assert(run({}, { "tailscale", "serve", "x" }):find("serve [on|off]", 1, true) ~= nil)
 end
 
 local function test_the_rows_of_the_machines()

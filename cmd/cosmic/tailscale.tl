@@ -230,6 +230,11 @@ local function address_of(ts: Tailscale.Client, word: string): string?, Miss
       return first, { code = bare.ok, why = "" }
     end
   end
+  if status.backend_state ~= "Running" then
+    local health = status.health[1]
+    return nil, { code = bare.failed, why = "this node is " .. status.backend_state .. ", so it knows no " .. word ..
+        (if health ~= nil then ": " .. health else "" end) }
+  end
   return nil, { code = bare.failed, why = "no node of the tailnet is named " .. word }
 end
 

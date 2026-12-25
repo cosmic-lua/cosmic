@@ -15,7 +15,8 @@ export function to64(bytes) {
 const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.openai.com', OPENROUTER_API_KEY: 'openrouter.ai'};
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
-/** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers. */
+/** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers; and the socket at which
+ *  `cosmic tailscale` finds the tab's node, tailscaled's own. */
 const DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
 const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000;
 
@@ -524,10 +525,11 @@ export class Kernel {
 
   /** One request to the tab's node, as tailscaled takes it at its socket, and the answer. */
   tailscaled(agent, to, on) {
+    const text = new TextDecoder();
     let request = '';
     on(bytes => {
       if (request === null) return;
-      request += decoder.decode(bytes);
+      request += text.decode(bytes, {stream: true});
       if (!request.includes('\r\n\r\n')) return;
       this.cosmic('localapi', {request, agent}).then(({reply}) => { to({bytes: encoder.encode(reply)}); to({end: true}); }, error => to({why: error.message}));
       request = null;

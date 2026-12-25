@@ -146,7 +146,7 @@ local function tailscale(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
       return { text = if me["serving"] == true then "on: your tailnet sees the files of this tab\n" else "off\n" end }
     end
     if not (word == "on" or word == "off") or #asked.words > 3 then
-      return nil, Failure.new("serve on|off: whether the tailnet sees the files of this tab")
+      return nil, Failure.new("serve [on|off]: whether the tailnet sees the files of this tab")
     end
     local ok, why = desk.serve(word == "on")
     if ok == nil then return nil, why end

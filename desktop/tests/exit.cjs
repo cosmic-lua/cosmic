@@ -42,7 +42,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  assert.match(await t.run('cosmic fetch http://example.com/'),/the public page/);
  assert.match(await t.run('cosmic fetch http://gopeer/'),/hello from gopeer/);
  assert.match(await t.run('cosmic fetch https://nothere.example.org/'),/finds no address/);
- assert.match(await t.run('cosmic tailscale status'),/gopeer.*exit node/); assert.match(await t.run('cosmic tailscale ping gopeer'),/pong from 100\.\S+ via .* in [\d.]+ms/); assert.match(await t.run('cosmic tailscale whois gopeer --json'),/"stable_id"/);
+ assert.match(await t.run('cosmic tailscale status'),/gopeer(?!.*offers).*exit node/); assert.match(await t.run('cosmic tailscale ping gopeer'),/pong from 100\.\S+ via .* in [\d.]+ms/); assert.match(await t.run('cosmic tailscale whois gopeer --json'),/"stable_id"/);
  // An agent's programs have the browser's way alone.
  const ways=await p.evaluate(async()=>{const r=[];for(const [h,a] of [['example.com',false],['example.com',true],['gopeer',true],['openrouter.ai',false]])r.push(await tab.kernel.route(h,a));return r.join()});assert.equal(ways,'node,browser,node,browser');
  await p.evaluate(()=>{tab.browse('example.com/three')});const frame=()=>p.frames().filter(f=>f.parentFrame()).at(-1);

@@ -6,7 +6,7 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Message = require("cosmic.http.message")
 local Tailnet = require("cosmic.tailnet")
-local type Tailscale = require("cosmic.tailscale")
+local Tailscale = require("cosmic.tailscale")
 local type TsNode = require("cosmic.tailscale.node")
 local Url = require("cosmic.url")
 
@@ -66,17 +66,6 @@ local function status(one: TsNode.Status, peers: boolean): Json.Value
     CertDomains = strings(one.cert_domains), Peer = all, User = users }
 end
 
-local function whois(one: Tailscale.WhoIs): Json.Value
-  local node = one.node
-  local caps: mut {string: Json.Value} = {}
-  for name, values in pairs(one.caps) do
-    caps[name] = Json.array(values)
-  end
-  return { Node = { ID = node.id, StableID = node.stable_id, Name = node.name, User = node.user_id,
-    Addresses = strings(node.addresses), Tags = strings(node.tags), Hostinfo = { Hostname = node.host_name, OS = node.os } },
-    UserProfile = user(one.user), CapMap = caps }
-end
-
 local function said(code: integer, text: string, kind?: string): string
   return assert(Message.format_response{ status = code, body = text,
     headers = { ["Content-Type"] = kind or "text/plain", Connection = "close" } })
@@ -128,12 +117,12 @@ function LocalApi.answer(request: string, node: Node?, why: string, agent: boole
     local who, lost = node.whois(given("addr") or "")
     if who == nil then return said(500, lost.message) end
     if who == false then return said(404, "no node has this address") end
-    return json(whois(who))
+    return said(200, Tailscale.whois_encode(who), "application/json")
   elseif what == "POST /localapi/v0/ping" then
-    if node == nil then return said(500, why) end
     if agent then
       return said(403, "a ping reaches a machine, and an agent's program reaches one by a connection that you allow")
     end
+    if node == nil then return said(500, why) end
     local kind = KINDS[given("type") or "disco"]
     if kind == nil then return said(501, "the tab's node sends disco and TSMP pings alone") end
     local pong, lost = node.ping(given("ip") or "", kind)
