@@ -324,7 +324,9 @@ local record Derp
     http?: boolean
     --- Of [`Derp.connect`]: opens a WebSocket that carries bytes, in
     --- place of a dial and an HTTP upgrade: what a program in a browser
-    --- has. The browser checks the server's certificate by its host name.
+    --- has. Its opener checks the server's certificate by its host name,
+    --- and looks the host up, so with it `tls` raises, and a node whose
+    --- `cert_name` is another name or a certificate's hash is refused.
     web_socket?: Exchange.WebSocketDial
     --- Of [`Derp.connect`]: how a host is looked up, as [`Net.resolve`]
     --- takes it, for tests.
@@ -350,7 +352,7 @@ Derp.DISCONNECTED = DerpWire.DISCONNECTED
 Derp.NOT_HERE = 0x01
 
 -- TODO: send `Ideal-Node` when a node that is not its region's first is
--- dialed, and fall back to DERP over WebSocket behind proxies that refuse
+-- dialed, and fall back to DERP over a WebSocket of its own behind proxies that refuse
 -- `Upgrade: DERP`, once magicsock dials by region.
 -- TODO: take the server's key from the meta certificate (CN "derpkey"
 -- and the key's hex) of a TLS 1.3 chain for a fast start on the first
@@ -787,8 +789,14 @@ function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
   local local_host: string? = nil
   local why: Failure? = nil
   if web_socket ~= nil then
-    conn, why = web_socket(("%s://%s%s"):format(if t.secure then "wss" else "ws" end,
-      Exchange.authority(t.host, t.port, t.secure), t.path), { "derp" })
+    if o.tls ~= nil then
+      error("derp: opts.tls is for a connection of its own: the TLS of opts.web_socket is its opener's", 2)
+    end
+    if t.secure and (t.cert_sha256 ~= nil or (t.cert_name ~= nil and t.cert_name ~= t.host)) then
+      return nil, Failure.new("derp: " .. t.host .. " is known by another certificate name, which a WebSocket cannot check")
+    end
+    conn, why = Exchange.web_socket(web_socket, ("%s://%s%s"):format(if t.secure then "wss" else "ws" end,
+      Exchange.authority(t.host, t.port, t.secure), t.path), { "derp" }, CONNECT_NS)
     if conn ~= nil then conn:set_timeout(CONNECT_NS) end
   else
     local dialed_conn, refused = dialed(t, o.tls, o.resolve)

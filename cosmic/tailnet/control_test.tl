@@ -340,6 +340,25 @@ local function test_a_silent_web_socket_times_out()
   end)
 end
 
+--- One whose opener never opens it ends at the timeout too, and one that
+--- opens it late is closed.
+local function test_a_web_socket_that_does_not_open_times_out()
+  local control, machine = TailKey.generate(), TailKey.generate()
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
+    local opts: Control.Options = { url = "http://control.example:81", machine = machine, control_key = control.public,
+      timeout_ns = Clock.ms(50),
+      web_socket = function(_url: string, _protocols: {string}): (Stream.Duplex) | (nil, Failure)
+        local _, _ = Clock.sleep(LIMIT)
+        return Net.connect(listener.address)
+      end }
+    local client, why = Control.connect(opts)
+    assert(client == nil and why.message:find("timed out", 1, true) ~= nil, tostring(why))
+    local ok, raised = pcall(Control.connect, { url = opts.url, machine = machine, web_socket = opts.web_socket })
+    assert(not ok and tostring(raised):find("needs opts.control_key", 1, true) ~= nil, tostring(raised))
+  end)
+end
+
 local function test_refusals()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   local handle = function(p: Peer, r: Request)
