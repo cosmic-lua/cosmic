@@ -80,7 +80,8 @@ self.onmessage = async ({data}) => {
   for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
   host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => {
     // A shell that asks for the next line is done with the files of the last.
-    if (prompts(bytes)) changes();
+    // So is an agent once its turn ends, after which its program may be let go.
+    if (prompts(bytes) || (words[0] === 'agent' && words[1] === 'rpc' && /"type":\s*"end"/.test(new TextDecoder().decode(bytes)))) changes();
     send({out: bytes.slice(), fd});
   }});
   host.parents(HERE); host.parents(HOME);

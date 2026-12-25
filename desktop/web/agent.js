@@ -336,6 +336,8 @@ export class Agent {
     const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && (w.chat.text.value.trim() || ((w.chat.busy || w.due) && w.starter !== this && (this.page || w.chat !== this.talk?.chat))))));
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
+    const written = all.find(w => w.chat?.text.value.trim() && !others.includes(w));
+    if (written) throw new Error(`the person writes in window ${written.id} now`);
     all.forEach(w => this.free(w));
     for (const w of all) if (w.node.isConnected) w.shut();
     this.desk.did(this, `closed ${all.length === 1 ? 'a window' : all.length + ' windows'}`);

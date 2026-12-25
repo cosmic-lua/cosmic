@@ -664,12 +664,12 @@ const desk = {
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,
-  began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions && (agent.goes_on || w !== windows.get('chat'))) w.chat.leave(); },
+  began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
   ended(agent) {
     agents.delete(agent.id); working();
-    if (agent.terminal && agent.chats) talks().find(w => w.sessions === agent.sessions)?.chat.follow(agent.goes_on);
+    if (agent.terminal) for (const {sessions, chat} of talks()) if (sessions === agent.sessions && (agent.chats || chat.later)) chat.follow(agent.goes_on);
     for (const w of windows.values()) if (w.terminal && w.agent === agent) w.terminal.shell.interrupt();
     cosmic('desktop', {agent: agent.id}).catch(() => {});
   },
@@ -1150,13 +1150,12 @@ function browse(url, from, {agent, title, html} = {}) {
   };
   /** Does `what` at the desktop for the page. What costs money needs a hand. */
   w.acts = async (what, args) => {
-    await allowed();
     if (what === 'wait') throw new Error('a page hears what happens by cosmic.on(kind, does)');
-    if (!PAYS.test(what)) return hand().act(what, args);
-    // One press pays for one message.
+    if (!PAYS.test(what)) { await allowed(); return hand().act(what, args); }
+    // One press pays for one message, however long the question about the page takes.
     const at = pressed(w) ? w.pressed : 0;
     w.pressed = 0;
-    try { return await hand().act(what, args, at > 0); } catch (error) { w.pressed ||= at; throw error; }
+    try { await allowed(); return await hand().act(what, args, at > 0); } catch (error) { w.pressed ||= at; throw error; }
   };
   /** Takes the key `name` for the page, such as ctrl+j. */
   w.takes = async name => {

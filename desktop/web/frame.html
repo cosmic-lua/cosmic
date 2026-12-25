@@ -137,9 +137,10 @@
   let hand;
   function hears() {
     let here = false;
-    addEventListener('blur', event => { if (event.target === self) here = false; }, true);
+    // Only the page's own comes here, as one does not bubble.
+    addEventListener('blur', () => { here = false; });
     addEventListener('pointerdown', event => { if (event.isTrusted) { here = true; hand(1); } }, true);
-    addEventListener('keydown', event => { if (event.isTrusted && here) hand(1); }, true);
+    addEventListener('keydown', event => { if (event.isTrusted && !event.repeat && here) hand(1); }, true);
   }
 
   // A policy stops no WebRTC in most browsers, and a frame within this one would have it again, by `srcdoc`, which no

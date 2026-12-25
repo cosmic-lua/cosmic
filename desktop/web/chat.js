@@ -37,12 +37,15 @@ export class Chat {
 
   /** Shows what was said, or asks for what is missing. */
   async open() {
+    if (this.closed) return;
     const mine = ++this.epoch;
     this.log.replaceChildren();
     const {length} = await this.page.models();
     if (mine !== this.epoch) return;
     if (!length) return this.keyless();
-    if (this.id !== 0) await this.started(true);
+    // A program in a terminal writes the session: it is shown once that ends.
+    this.later = this.page.elsewhere();
+    if (this.id !== 0 && !this.later) await this.started(true);
     this.doze();
     if (mine === this.epoch && !this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
   }
@@ -110,8 +113,9 @@ export class Chat {
     if (this.closed) throw new Error('that chat is closed');
     const mine = this.epoch; clearTimeout(this.dozing);
     const {length} = await this.page.models();
-    if (mine !== this.epoch) return;
+    if (mine !== this.epoch) { if (!page) this.text.value ||= text; return; }
     if (!length) { this.text.value ||= text; return this.keyless(); }
+    if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page); }
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
@@ -190,6 +194,7 @@ export class Chat {
   /** Shows the session as a terminal left it: this one, or, where nothing was said here, the newest. */
   follow(same) {
     if (this.busy) return;
+    if (this.later && this.id) return void this.open();
     const empty = !this.log.querySelector('.mine, .theirs');
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
