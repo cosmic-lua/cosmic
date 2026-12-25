@@ -1,0 +1,52 @@
+// The window of files, an app of the desktop's own (cmd/cosmic/static/desktop/apps): a file of the same name takes its place, and a change shows at once,
+// but for one that does not work. Needs `node desktop/serve.mjs`.
+const fs=require('fs'),{start}=require('./agent.cjs');
+(async()=>{
+  const phone=!!process.env.PHONE,t=await start(process.env.PROF||require('./lib.cjs').dir+'/files'+(phone?'-phone':''),phone?{viewport:{width:402,height:812},isMobile:true,hasTouch:true}:{}),{p,ctx}=t;let n=0;
+  const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
+  const wait=ms=>p.waitForTimeout(ms),until=async(does,want,ms=20000)=>{let got;for(const end=Date.now()+ms;Date.now()<end;await wait(20)){got=await does();if(want(got))return got;}return got;};
+  const put=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);
+  const window=name=>p.locator('.window',{has:p.locator('h2',{hasText:name})}),shows=(w,want)=>until(()=>w.locator('.body').textContent().catch(()=>''),x=>want.test(x));
+  const type=async line=>{await p.evaluate(()=>tab.open('terminal'));await t.type(line);};
+  const shot=async name=>{if(process.env.SHOTS){await wait(300);await p.screenshot({path:`${process.env.SHOTS}/${name}${phone?'-phone':''}.png`});}};
+
+  await put('big.txt','x'.repeat(1234567));await put('sum.tl','print(1 + 1)\n');await put('.hidden','no');
+  const times=[],w=window(/^Files$/);
+  for(let i=0;i<3;i++){const began=Date.now();await p.evaluate(()=>tab.open('files'));await shows(w,/sum\.tl/);times.push(Date.now()-began);if(i<2)await w.locator('.close').click();}
+  console.log('it shows the files after '+times.join(', ')+' ms');
+  const text=await shows(w,/sum\.tl/);ok('it lists the files',/big\.txt1,234,567 bytes/.test(text)&&!/hidden/.test(text),text);
+  await put('new.txt','a');ok('a new file shows',/new\.txt1 bytes/.test(await shows(w,/new\.txt/)),await w.innerText());
+  const row=name=>w.locator('tr',{hasText:name});await shot('files');
+  await row('sum.tl').locator('button',{hasText:'Edit'}).click();ok('Edit opens the editor',await until(()=>p.locator('textarea[data-path="sum.tl"]').count(),x=>x===1)===1);
+  await p.evaluate(()=>tab.open('files'));await row('new.txt').locator('button',{hasText:'View'}).click();ok('View shows it',await until(()=>window(/^new\.txt$/).count(),x=>x===1)===1);
+  // An agent finds the window, its file, and what it holds.
+  const seen=await p.evaluate(async()=>{const w=tab.desk.windows().find(w=>w.key==='files');return {kind:w.kind(),file:w.file,text:(await w.says()).text};});ok('an agent reads it',seen.kind==='files'&&seen.file==='apps/files.tl'&&/sum\.tl/.test(seen.text),seen);
+
+  // The person's own in its place.
+  await type('edit apps/files.tl');const area=p.locator('textarea[data-path="apps/files.tl"]');const was=await until(()=>area.inputValue().catch(()=>''),x=>!!x);ok('edit begins with the one that is there',/Ui\.run/.test(was),was);
+  const save=async text=>{await p.evaluate(()=>tab.edit('apps/files.tl'));await area.fill(text);const began=await p.evaluate(()=>performance.now());await window(/^apps\/files\.tl$/).locator('button',{hasText:'Save'}).click();return Date.now();};
+  await wait(300);const edits=[];
+  for(const title of ['Mine','Ours','All']){const began=await save(was.replace('title = "Files"',`title = "${title}"`));await until(()=>window(new RegExp(`^${title}$`)).count(),x=>x===1);edits.push(Date.now()-began);}
+  console.log('an edit showed after '+edits.join(', ')+' ms');ok('an edit shows in under a second',Math.max(...edits)<1000,edits);
+  const all=window(/^All$/);
+  const bad=Date.now();await save(was.replace('commas(file.size)','commas(file.path)'));const said=await shows(all,/does not work yet/);console.log(`what is wrong showed after ${Date.now()-bad} ms`);
+  ok('one that does not work leaves the window as it was, and says why',/apps\/files\.tl:\d+/.test(said)&&/integer/.test(said)&&/sum\.tl/.test(said),said);await p.evaluate(()=>tab.open('files'));await shot('files-broken');
+  await put('later.txt','abc');ok('and that one goes on',/later\.txt3 bytes/.test(await shows(all,/later\.txt/)));
+  ok('an agent is told of it',await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='files').problems.join().includes('integer')));
+  await save(was);ok('one that works is there again',!/does not work/.test(await until(()=>w.locator('.body').textContent().catch(()=>'does not work'),x=>!/does not work/.test(x)))&&await p.evaluate(()=>!tab.desk.windows().find(w=>w.key==='files').problems.length));
+
+  // What is typed stays while the app is changed.
+  for(let i=0;i<14;i++)await put(`many${i}.txt`,'x');await shows(w,/many13/);await p.evaluate(()=>tab.open('files'));
+  const find=w.locator('.ui-field input');await find.click();await p.keyboard.type('many1');await shows(w,/^(?!.*sum\.tl)/);
+  await put('apps/files.tl',was.replace('title = "Files"','title = "Kept"'));const kept=window(/^Kept$/);await until(()=>kept.count(),x=>x===1);
+  ok('what was typed stays, with its caret',await until(()=>kept.locator('tr').count(),x=>x===5)===5&&await kept.locator('.ui-field input').evaluate(x=>x.value==='many1'&&x===document.activeElement),await kept.locator('.body').textContent());
+  await p.keyboard.type('3');ok('and typing goes on',await until(()=>kept.locator('tr').count(),x=>x===1)===1,await kept.innerText());
+  await kept.locator('button',{hasText:'View'}).click();ok('and its buttons work',await until(()=>window(/^many13\.txt$/).count(),x=>x===1)===1);
+
+  await p.evaluate(()=>tab.kernel.saving);await wait(2600);await p.reload();ok('it is the person\'s after a reload',/many1/.test(await shows(window(/^Kept$/),/many1/)));
+  await p.evaluate(()=>tab.kernel.remove('apps/files.tl'));ok('without that file, the desktop\'s own is back',await until(()=>window(/^Files$/).count(),x=>x===1)===1);
+  // Of two changes at once the last one stays, and one program runs.
+  for(const title of ['A','B','C'])await put('apps/files.tl',was.replace('title = "Files"',`title = "${title}"`));await until(()=>window(/^C$/).count(),x=>x===1);await wait(2500);
+  ok('one program is left',await p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page).length)===1&&await window(/^C$/).count()===1);
+  console.log(n+' checks');await ctx.close();process.exit();
+})().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

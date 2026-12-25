@@ -16,11 +16,11 @@ const holds = (node, name, value, heard) => { if (heard && node[name] !== value)
 const field = tag => ({
   make: does => {
     const text = el(tag), node = el('label', el('span'), text);
-    text.oninput = () => does('change', text.value);
+    text.oninput = () => { node.typed = true; does('change', text.value); };
     if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); does('enter', text.value); } };
     return node;
   },
-  set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); holds(field, 'value', words(value), heard); },
+  set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
 });
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
@@ -57,8 +57,9 @@ function fill(at, parts, tell, heard, room) {
     seen.set(name, again + 1);
     const {make, set, kids} = PARTS[kind];
     let node = had.get(known);
-    if (!node) { node = make((event, value) => tell(node.does, event, value)); node.known = known; node.classList.add('ui', 'ui-' + kind); }
-    node.does = part.id;
+    if (!node) { node = make((event, value) => node.tell(node.does, event, value)); node.known = known; node.classList.add('ui', 'ui-' + kind); }
+    // A part stays where the program that drew it is another now.
+    node.does = part.id; node.tell = tell;
     if (part.tone) node.dataset.tone = words(part.tone); else delete node.dataset.tone;
     set(node, part, heard);
     if (kids) fill(kids(node), part.kids, tell, heard, room);
@@ -70,82 +71,116 @@ function fill(at, parts, tell, heard, room) {
   for (const node of all) if (node === next) next = next.nextElementSibling; else if (node.parentNode === at && at.moveBefore) at.moveBefore(node, next); else at.insertBefore(node, next);
 }
 
-/** Has the window `w` be the app that is the file `w.file`, whose text is `w.html`. `may(signal)` resolves to whether it may run, and `hand()` gives
- *  what acts for it. `w.rest` tells the page that a program of the window's may be ended and started again. */
-export function runs_app(w, kernel, {may, hand, note}) {
-  let program = null, turn = 0, first, timer = null, late = null, title = w.name, asks = new AbortController();
-  const say = (text, ...more) => w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more);
-  /** Ends it once it has done what it heard, so that what it was to keep is kept; resolves once no program of this file runs, also one of
-   *  a window that was closed. */
-  const rest = async () => {
-    turn++; clearInterval(timer); asks.abort(); asks = new AbortController();
-    const one = program; program = null;
-    if (one) { one.end(); setTimeout(() => one.kill(), END_MS); }
-    await Promise.all([...kernel.live].filter(({agent, words}) => agent?.page?.rest && words[0] === w.file).map(({done}) => done));
-    await kernel.saving;
-  };
-  const start = async () => {
-    const before = rest(), mine = turn, {signal} = asks; let done;
-    first = new Promise(ok => { done = ok; }); w.problems = [];
-    const over = (text, more = '') => { if (mine !== turn) return done(); clearInterval(timer); w.problems = [text, ...(more ? [more] : [])]; say(text, el('pre', more), Object.assign(el('button', 'Start again'), {className: 'main', onclick: start})); done(); };
-    await before;
-    if (mine !== turn) return done();
-    say('Starting…');
-    let yes; try { yes = await may(signal); } catch (error) { return over(error.message); }
-    if (mine !== turn) return done();
-    if (!yes) return over('You did not let this app run.');
-    // A yes is for the text that was there.
-    const bytes = await kernel.bytes(w.file), now = bytes && new TextDecoder().decode(bytes);
-    if (mine !== turn) return done();
-    if (now === null) { w.html = null; return over('The file of this app is gone.'); }
-    if (now !== w.html) { w.html = now; done(); return start(); }
-    const top = Object.assign(el('div'), {className: 'app'}), text = new TextDecoder(), wrong = new TextDecoder(), its = hand();
-    // `owed`: the lines that it has not answered, each of which it does with a view.
-    let left = '', errors = '', said = '', count = 0, view = 0, owed = 0, newest = null, drawing = null, last = 0;
-    const send = what => { owed++; one.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); };
-    const tell = (node, event, value) => { if (mine === turn && node !== undefined) send({node, event, value, count: ++count}); };
+/** Has the window `w` be the app that is the file `w.file`. `text()` gives the program, `{text, own}`: `own` is one that the desktop has itself, as
+ *  there is no such file, and null where it has none either. `may(signal)` resolves to whether it may run, `hand()` gives what acts for it, and
+ *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
+ *  A changed file is run beside the program that the window has, and takes its place once it shows something: until then, and where it does
+ *  not work, the window stays as it is, and says why. */
+export function runs_app(w, kernel, {text, may, hand, opens, note}) {
+  // `live` is the program that the window shows, `next` the one that is to take its place.
+  let live = null, next = null, turn = 0, first, late = null, title = w.name, asks = new AbortController();
+  const top = Object.assign(el('div'), {className: 'app'}), bar = Object.assign(el('div'), {className: 'trouble'});
+  const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
+  /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
+  const end = run => { if (!run) return; clearInterval(run.timer); run.over = true; run.program.end(); setTimeout(() => run.program.kill(), END_MS); };
+  /** Resolves once no program of this file runs, but for those of this window where `others`. */
+  const ended = others => Promise.all([...kernel.live].filter(({agent}) => agent?.page?.rest && agent.page.file === w.file && !(others && agent.page === w)).map(({done}) => done));
+  /** Ends what runs here, and resolves once that is so, also for a window of this file that was closed. */
+  const rest = async () => { turn++; asks.abort(); asks = new AbortController(); end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
+
+  /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
+  const run = (code, own, mine, done) => {
+    const out = new TextDecoder(), wrong = new TextDecoder(), its = hand(), problems = [];
+    // `owed`: the lines that it has not answered, each of which it does with a view. `opened`: the last act that it opened something for.
+    let left = '', errors = '', said = '', count = 0, view = 0, owed = 0, opened = 0, newest = null, drawing = null, last = 0;
+    const one = {code, timer: null, over: false, program: null, send(what) { owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
+    const tell = (node, event, value) => { if (one === live && node !== undefined) one.send({node, event, value, count: ++count}); };
     const show = () => {
       drawing = null; last = performance.now();
-      const now = JSON.parse(newest); newest = null;
+      const now = JSON.parse(newest), fresh = one !== live; newest = null;
+      // One that shows what no window can has no turn.
+      if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
+      // What was typed in the version before is told to this one, whose parts are where they were.
+      const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value]) : [];
       fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST});
-      view = now.view;
+      view = now.view; top.inert = false;
+      for (const [node, value] of typed) if (node.isConnected && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
-      if (!top.isConnected) w.body.replaceChildren(top);
+      if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
-      if (now.every && timer === null) timer = setInterval(() => { if (!document.hidden && !owed) send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
+      if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
       done();
     };
-    const shows = () => { drawing = null; if (mine !== turn) return; try { show(); } catch (error) { errors = error.message; one.kill(1); } };
-    timer = null;
-    const one = program = kernel.start([w.file], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, out: (bytes, fd) => {
+    const fails = why => { errors = why; one.program.kill(1); };
+    const shows = () => { drawing = null; if (one.over) return; try { show(); } catch (error) { fails(error.message); } };
+    one.program = kernel.start(own ? ['-e', code] : [w.file], {agent: its, inside: true, env: {HOME: '/home/tab', COSMIC_WINDOW: '1'}, out: (bytes, fd) => {
       if (fd === 2) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);
         // A write that was refused is told here too, where the app itself knows nothing of it.
-        for (const line of lines) { note(`${title}: ${line.slice(0, 500)}`); if (mine === turn && w.problems.length < 20 && !line.startsWith('what the person had stays')) w.problems.push(line.slice(0, 500)); }
+        for (const line of lines) { note(`${title}: ${line.slice(0, 500)}`); if (problems.length < 20 && !line.startsWith('what the person had stays')) problems.push(line.slice(0, 500)); }
         return;
       }
-      if (mine !== turn) return;
-      const lines = (left + text.decode(bytes, {stream: true})).split('\n'); left = lines.pop();
-      if (left.length > LINE_MOST) { errors = 'a view of the app has more than 4 MB'; return one.kill(1); }
-      // What it prints for itself is no view.
-      for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) { newest = line; owed--; } else if (line) note(`${title}: ${line.slice(0, 500)}`);
+      if (one.over) return;
+      const lines = (left + out.decode(bytes, {stream: true})).split('\n'); left = lines.pop();
+      if (left.length > LINE_MOST) return fails('a view of the app has more than 4 MB');
+      for (const line of lines) if (line.startsWith('{') && line.includes('"root":')) {
+        newest = line; owed--;
+        // Each view may be passed over but for what it opens, once for what the person did, and no more than a few.
+        if (line.includes('"open":')) try { const now = JSON.parse(line); if (now.open && now.count > opened && one === live) { opened = now.count; for (const what of now.open.slice(0, 5)) Promise.resolve(opens(its, what)).catch(error => note(`${title}: ${error.message}`)); } } catch {}
+        // What it prints for itself is no view.
+      } else if (line) note(`${title}: ${line.slice(0, 500)}`);
       if (newest && drawing === null) { const soon = FRAME_MS - (performance.now() - last); if (soon <= 0) shows(); else drawing = setTimeout(shows, soon); }
     }});
-    w.send = send;
-    send({});
-    const status = await one.done;
-    its.end(); clearTimeout(drawing);
-    if (program === one) { program = null; w.send = null; }
-    over(status ? 'The app has ended, as something went wrong.' : 'The app has ended.', errors.trim());
+    one.send({});
+    one.program.done.then(status => {
+      its.end(); clearTimeout(drawing); clearInterval(one.timer); done();
+      if (one.over) return;
+      one.over = true;
+      const why = errors.trim();
+      if (one === next) next = null;
+      if (one === live) { live = null; over(status ? 'The app has ended, as something went wrong.' : 'The app has ended.', why); }
+      else if (mine === turn) over(status ? 'The app does not work.' : 'The app has ended.', why);
+    });
+    return one;
   };
-  w.kind = () => 'app'; // One that is folded away on a phone has no text as it is seen.
+  /** Says why there is no app, or, above the one that there is, why it is not the one that its file has now. */
+  const over = (text, more = '') => {
+    w.problems = [text, ...(more ? [more] : [])];
+    if (!live) return say(text, Object.assign(el('pre', more), {className: 'wrong'}), Object.assign(el('button', 'Start again'), {className: 'main', onclick: () => start()}));
+    bar.replaceChildren(el('p', `${w.file} has changed, but does not work yet. This is the app as it was before.`), Object.assign(el('pre', more || text), {className: 'wrong'})); w.body.prepend(bar);
+  };
+  const start = async () => {
+    const mine = ++turn; let done;
+    asks.abort(); asks = new AbortController(); end(next); next = null;
+    const {signal} = asks;
+    first = new Promise(ok => { done = ok; });
+    if (!live) { w.problems = []; if (!top.isConnected) say('Starting…'); }
+    try {
+      await ended(true);
+      for (let last; mine === turn;) {
+        const now = await text();
+        if (mine !== turn) return;
+        if (!now) { end(live); live = null; return over('The file of this app is gone.'); }
+        // It is again what it was before a change that did not work.
+        if (live?.code === now.text) { bar.remove(); w.problems = []; return; }
+        // A yes is for the text that was there.
+        if (now.own || last === now.text) { next = run(now.text, now.own, mine, done); done = null; return; }
+        last = now.text;
+        const yes = await may(signal);
+        if (mine !== turn) return;
+        if (!yes) return over('You did not let this app run.');
+      }
+    } catch (error) { if (mine === turn) over(error.message); } finally { done?.(); }
+  };
+  if (w.app) w.kind = () => 'app';
+  // One that is folded away on a phone has no text as it is seen.
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
   const files = new Set();
   /** Tells it that `from` changed the file `path`. Many that change at once are told at once. */
   w.follows = (path, from) => {
-    if (!program || from === program || path === w.file) return;
-    files.add(path); late ??= setTimeout(() => { late = null; if (program) w.send({files: [...files]}); files.clear(); }, 50);
+    if (path === w.file || from && (from === live?.program || from === next?.program)) return;
+    files.add(path); late ??= setTimeout(() => { late = null; for (const one of [live, next]) one?.send({files: [...files]}); files.clear(); }, 50);
   };
   /** Resolves once it shows something, or has ended. */
   w.check = async () => { await Promise.race([first, new Promise(done => setTimeout(done, FIRST_MS))]); return w.problems; };

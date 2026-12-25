@@ -213,13 +213,13 @@ function Ui.card(title: string, parts: {Ui.Node}): Ui.Node
   return { kind = "card", kids = kids }
 end
 
---- A table with the names `heads` over its columns, a part for each place of each row.
+--- A table with the names `heads` over its columns, or with none over them where that is empty, a part for each place of each row.
 function Ui.table(heads: {string}, rows: {{Ui.Node}}): Ui.Node
   local names: mut {Ui.Node} = {}
   for i, name in ipairs(heads) do
     names[i] = { kind = "head", text = name }
   end
-  local lines: mut {Ui.Node} = { { kind = "line", kids = names } }
+  local lines: mut {Ui.Node} = if #names > 0 then { { kind = "line", kids = names } } else {} end
   for _, row in ipairs(rows) do
     local cells: mut {Ui.Node} = {}
     for i, part in ipairs(row) do
@@ -263,12 +263,33 @@ local record Drawn
   id?: integer
 end
 
+--- What is to open: see [`Ui.open`].
+local record Opened
+  what: string
+  edit?: boolean
+end
+
 local record View
   view: integer
   count: integer
   title: string
   every?: integer
+  open?: {Opened}
   root: Drawn
+end
+
+--- What is to open with the next view.
+local opened: mut {Opened} = {}
+
+--- Opens `what` on the desktop, as the word `open` of its shell does: a file, an app, one of its windows such as "guide", or
+--- a site, http://name/path. For what a part does: the desktop opens nothing that the person did not press for.
+function Ui.open(what: string)
+  opened[#opened + 1] = { what = what }
+end
+
+--- Opens the file `path` in the desktop's editor, as [`Ui.open`] opens one to be read.
+function Ui.edit(path: string)
+  opened[#opened + 1] = { what = path, edit = true }
 end
 
 --- What an app hears.
@@ -359,8 +380,10 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     count = window.count,
     title = String.as_utf8(app.title),
     every = if tick ~= nil then math.max(1, app.every or 60) else nil end,
+    open = if #opened > 0 then opened else nil end,
     root = root,
   }
+  opened = {}
   return Json.encode_any(now)
 end
 

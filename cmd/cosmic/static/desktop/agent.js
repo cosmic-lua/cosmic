@@ -270,8 +270,9 @@ export class Agent {
     const {desk} = this, had = new Set(desk.windows()), placed = w => { this.set(w, place, !had.has(w)); return this.row(w); };
     if (/^(terminal|files|machines|guide|log)$/.test(what)) {
       const w = what === 'terminal' ? desk.shell(this) : desk.open(what);
-      desk.did(this, `opened ${what}`, w);
-      return placed(w);
+      desk.did(this, `opened ${what}`, w); placed(w);
+      if (w.rest) await w.check();
+      return this.row(w);
     }
     let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
     if (!/^\w+:/.test(what)) {
