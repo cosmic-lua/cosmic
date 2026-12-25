@@ -16,19 +16,26 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await t.p.evaluate(()=>{document.querySelector('.term').scrollTop=0;keyboard(443,290)});await t.p.locator('.term').click({position:{x:200,y:60}});assert.equal(await t.p.evaluate(()=>document.querySelector('.term').scrollTop),0);
  await t.p.evaluate(()=>keyboard(0));await t.p.waitForTimeout(100);
  b=await t.p.locator('#desk').boundingBox();assert.equal(b.y,0);assert.equal(b.height,812);
- // Windows: a stack, one of them open.
- assert.equal(await t.p.locator('.first > header').isVisible(),false,'one window needs no bar');
+ // Windows: one has the screen, and its bar is at the bottom. All of them are a list, which a tap on the bar opens.
+ const front=()=>t.p.evaluate(()=>document.querySelector('.window.front h2').textContent),list=t.p.locator('#windows'),rows=()=>list.locator('.to').allInnerTexts();
  await t.run('open files');await t.run('edit sky.tl');await t.run('open terminal');await t.p.waitForTimeout(600);await shot(3);
- const tall=()=>t.p.evaluate(()=>[...document.querySelectorAll('.window')].sort((a,b)=>a.getBoundingClientRect().y-b.getBoundingClientRect().y).map(w=>[w.querySelector('h2').textContent,Math.round(w.getBoundingClientRect().height)]));
- assert.deepEqual(await tall(),[['Terminal',44],['Files',44],['sky.tl',44],['Terminal 2',680]]);
- await t.p.touchscreen.tap(60,44+22);await t.p.waitForTimeout(150);await shot(4);
- assert.deepEqual(await tall(),[['Terminal',44],['Files',680],['sky.tl',44],['Terminal 2',44]]);
- await t.p.locator('.window.front .close').tap();await t.p.locator('.window.first > header').tap();await t.p.waitForTimeout(150);
- assert.deepEqual((await tall()).map(([name])=>name),['Terminal','sky.tl','Terminal 2']);assert.equal((await tall())[0][1],724);
- assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY','a bar opens no keyboard');
+ const seen=()=>t.p.evaluate(()=>[...document.querySelectorAll('.window')].map(w=>{const {y,width,height}=w.getBoundingClientRect(),shown=[w,...w.children].some(node=>getComputedStyle(node).visibility==='visible');return [w.querySelector('h2').textContent,shown,y,width,height].join()}));
+ assert.deepEqual(await seen(),['Terminal','Files','sky.tl','Terminal 2'].map(name=>`${name},${name==='Terminal 2'},0,402,812`));
+ b=await box('.front > header');assert.deepEqual([b.y,b.height],[760,52]);
+ assert.equal(await t.p.evaluate(()=>getComputedStyle(document.querySelector('#all'),'::before').content&&document.querySelectorAll('.window').length),4);
+ await t.p.locator('#all').tap();await t.p.waitForTimeout(150);await shot(4);assert.deepEqual((await rows()).map(text=>text.trim()),['Terminal','Files','sky.tl','Terminal 2']);
+ assert.equal(await list.locator('p').first().locator('.off').count(),0,'the first terminal stays');
+ await list.getByRole('button',{name:'Files',exact:true}).first().tap();assert.equal(await front(),'Files');assert.equal(await list.isVisible(),false);
+ await t.p.locator('.front h2').tap();await list.getByRole('button',{name:'Close Files'}).tap();assert.deepEqual((await rows()).map(text=>text.trim()),['Terminal','sky.tl','Terminal 2']);assert(await list.isVisible(),'it stays for the next');
+ await t.p.touchscreen.tap(200,60);assert.equal(await list.isVisible(),false,'a tap beside it closes it');
+ // A swipe along the bar goes to the next window, and round; one that is short does not.
+ const swipe=far=>t.p.evaluate(far=>{const at=document.querySelector('.front h2'),tell=(type,clientX)=>at.dispatchEvent(new PointerEvent(type,{clientX,clientY:780,bubbles:true}));tell('pointerdown',200);tell('pointerup',200+far)},far);
+ await list.evaluate(node=>node.hidePopover());await t.p.locator('#all').tap();await list.getByRole('button',{name:'Terminal',exact:true}).tap();
+ for(const [far,name] of [[-80,'sky.tl'],[-80,'Terminal 2'],[-80,'Terminal'],[80,'Terminal 2'],[20,'Terminal 2'],[-80,'Terminal']]){await swipe(far);assert.equal(await front(),name)}
+ assert.equal(await t.p.evaluate(()=>document.activeElement.closest('.window')),null,'a swipe opens no keyboard');
  // The row of keys, and what iOS makes of quotes.
  await t.p.locator('.first .term').tap();await t.p.evaluate(()=>keyboard(443,0));await t.p.waitForTimeout(150);
- assert.deepEqual((await tall()).slice(1),[['sky.tl',24],['Terminal 2',24]]);
+ assert.equal(await t.p.locator('.front > header').isVisible(),false,'the text has the room');b=await box('.first .live');assert(b.y+b.height<=402,'the prompt is above the keys: '+JSON.stringify(b));
  // On its side, a phone leaves little: the row of keys is still whole.
  await t.p.evaluate(()=>keyboard(150,0));b=await t.p.locator('#keys').boundingBox();assert(b.y+b.height<=150.5,JSON.stringify(b));await t.p.evaluate(()=>keyboard(443,0));
  const line=t.p.locator('.first .live input'),key=name=>t.p.locator('#keys').getByRole('button',{name,exact:true}).tap();
@@ -41,7 +48,7 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
  // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
- await t.p.evaluate(()=>[...document.querySelectorAll('.window > header')].at(-1).click());
+ await swipe(80);
  assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['INPUT','Terminal 2']);
  await t.type('edit lost.tl');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='lost.tl',null,{timeout:3000});assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY');
  await t.p.evaluate(()=>keyboard(0));await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await shot(6);

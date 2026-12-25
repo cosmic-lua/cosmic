@@ -62,9 +62,37 @@ function plain(event) {
   target.setRangeText([...typed].map(one => PLAIN[one] ?? one).join(''), from, at, 'end');
 }
 
+/** A swipe goes at least this far, in pixels. */
+const SWIPE_LEAST = 50;
+/** The button of all windows and their list, and the swipe along the bar. `all()` is the windows in the order they were opened, `front(w)` shows one,
+ *  `opens` has a function for each kind that the list offers. */
+function switches(desk, {all, front, opens}) {
+  const make = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
+  const list = make('div', {id: 'windows', popover: 'auto'}), button = make('button', {id: 'all', ariaLabel: 'All windows', popoverTargetElement: list});
+  const draw = () => list.replaceChildren(...all().map(w => {
+    const {classList} = w.node, says = [classList.contains('agents') && 'Agent', classList.contains('apps') && 'App', {asks: 'asks you', working: 'at work'}[w.state]].filter(Boolean).join(', ');
+    const to = make('button', {className: 'to', onclick: () => { list.hidePopover(); front(w); }}, w.heading(), make('small', {}, says)), row = make('p', {className: classList.contains('front') ? 'now' : ''}, to);
+    // One that is not saved says so in its bar, and stays.
+    if (!w.main) row.append(make('button', {className: 'off', ariaLabel: `Close ${w.heading()}`, textContent: '×', onclick: () => { w.shut(); if (all().includes(w)) { list.hidePopover(); front(w); } else draw(); }}));
+    return row;
+  }), make('p', {className: 'new'}, ...Object.entries(opens).map(([name, open]) => make('button', {textContent: name, onclick: () => { list.hidePopover(); open(); }}))));
+  list.addEventListener('beforetoggle', event => { if (event.newState === 'open') draw(); });
+  let from = null;
+  const bar = event => PHONE.matches && event.target.closest('.window > header');
+  desk.addEventListener('pointerdown', event => { from = bar(event) ? event.clientX : null; });
+  desk.addEventListener('pointerup', event => {
+    const far = from === null ? 0 : event.clientX - from, there = all(), at = there.findIndex(w => w.node.classList.contains('front'));
+    from = null;
+    if (Math.abs(far) >= SWIPE_LEAST && there.length > 1) front(there.at((at + (far < 0 ? 1 : -1)) % there.length));
+  });
+  desk.addEventListener('click', event => { if (bar(event) && !event.target.closest('button')) list.showPopover(); });
+  desk.after(button, list);
+}
+
 /** Keeps `desk` where it can be seen while the keyboard is open, with what is typed at its end. What `visualViewport`
  *  calls seen ends above the bar with arrows that iOS puts over its keyboard. */
-export function phone(desk) {
+export function phone(desk, windows) {
+  switches(desk, windows);
   const seen = window.visualViewport;
   if (!seen) return;
   // iOS makes the page larger when a field with small letters is typed in. This stops that, and not the fingers' own zoom.

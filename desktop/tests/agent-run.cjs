@@ -21,7 +21,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('arranges','local w = d.look().windows[1]!\nd.arrange({windows={{window=w.window, x=10, y=20, width=500, height=300}}})\nlocal g = d.look().windows[1]!\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);
   await p.setViewportSize({width:390,height:800});
   await is('a phone: a stack, with no places','local g = d.look()\nprint(g.stacked, g.windows[1]!.x, g.windows[1]!.front)',[],/true\s+nil\s+true/);
-  await is('a phone: no window moves','local w = d.look().windows[1]!\nd.arrange({windows={{window=w.window, x=10}}})',[],/in a stack/);
+  await is('a phone: no window moves','local w = d.look().windows[1]!\nd.arrange({windows={{window=w.window, x=10}}})',[],/one window has all of it/);
   await is('a phone: draws, and brings another in front','local w = d.look().windows[1]!\nlocal n = d.draw({title="Small", html="<h1>S</h1>", x=5, y=5})\nprint(n.front, d.arrange({windows={{window=w.window, front=true}}}).windows[1]!.window == w.window)\nd.close({windows={n.window}})',[],/true\s+true/);
   await p.setViewportSize({width:1200,height:760});
   await is('draws','local w = d.draw({title="Plan", html="<h1>Plan A</h1>"})\nprint(d.draw({title="Plan", html="<h1>Plan B</h1>", window=w.window}).window == w.window)\nprint(d.read({window=w.window}).text)',[],/true[\s\S]*Plan B/);
