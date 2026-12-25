@@ -3,6 +3,9 @@
 // what it runs by itself, so that a network that goes away later ends no shell.
 import {SAMPLES} from '../cmd/cosmic/static/desktop/samples.js';
 
+/** What the page gives a command: kernel.js. */
+export const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', TAB_DATA: '/data', COSMIC_BUILD_CACHE: '0'};
+export const schemes = ['page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn'];
 /** The files of the terminal's directory. */
 export const files = {...SAMPLES, 'hello.tl': 'print("hello")\n'};
 /** How many runs the page waits for. */

@@ -7,7 +7,7 @@
 ---   listed after it (`tree/build.db`), its tool and its programs. The next
 ---   build makes it again.
 --- - `cores`, `build`, `verdicts`, `standalone`, `version`, `zig`,
----   `zig-global`, `zig-project`, `vendor`, `vendor-libs` and `bootstrap`
+---   `zig-global`, `zig-project`, `vendor` and `bootstrap`
 ---   are caches that all projects share. The next run that needs one makes or downloads it again.
 --- - `trees` is the build directories of other projects. `clean` removes
 ---   them only when you name it.

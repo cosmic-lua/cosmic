@@ -34,6 +34,7 @@ local function until_shown(master: integer, want: string): string
   return said
 end
 
+--- An entry prints with the marks of a paste off (`\27[?2004l`), and the next prompt turns them on.
 local function test_a_line_and_its_value_are_colored()
   local on = start({ TERM = "xterm" })
   local new = assert(sys.openpty())
@@ -44,11 +45,11 @@ local function test_a_line_and_its_value_are_colored()
   local system = assert(sys.uname()).sysname
   assert(not termios.same(assert(sys.tcgetattr(on.master)), fresh, system), "the terminal was not raw")
   assert(sys.write(on.master, "{ n = 12 }\r"))
-  local said = until_shown(on.master, "\r\n{ n \27[90m=\27[0m \27[36m12\27[0m }\r\n")
+  local said = until_shown(on.master, "\r\n\27[?2004l{ n \27[90m=\27[0m \27[36m12\27[0m }\r\n")
   assert(said:find("> { n \27[90m=\27[0m \27[36m12\27[0m }", 1, true) ~= nil, said)
   -- What has no line end stays: the next prompt goes on in a row of its own.
   assert(sys.write(on.master, 'local _, _ = Fs.stdout:write("p")\r'))
-  local _ = until_shown(on.master, "\r\np" .. (" "):rep(80) .. "\r\r\27[J> ")
+  local _ = until_shown(on.master, "\r\n\27[?2004lp\27[?2004h" .. (" "):rep(80) .. "\r\r\27[J> ")
   assert(sys.write(on.master, "for\3\27[A\27[A\4\21\4"))
   local _ = until_shown(on.master, "^C")
   local done = assert(on.child:wait())
@@ -59,7 +60,7 @@ end
 local function test_no_color_leaves_the_text_plain()
   local on = start({ TERM = "xterm", NO_COLOR = "1" })
   assert(sys.write(on.master, "{ n = 12 }\r"))
-  local _ = until_shown(on.master, "\r\n{ n = 12 }\r\n")
+  local _ = until_shown(on.master, "\r\n\27[?2004l{ n = 12 }\r\n")
   assert(sys.write(on.master, "\4"))
   assert(assert(on.child:wait()).code == 0)
   assert(sys.close(on.master))

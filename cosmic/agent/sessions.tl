@@ -462,6 +462,13 @@ function Sessions.latest(db: Sqlite.Handle, cwd: string): (integer | false) | (n
   return row:integer(1)
 end
 
+--- How many messages session `id` holds.
+function Sessions.count(db: Sqlite.Handle, id: integer): (integer) | (nil, Failure)
+  local rows, why = db:rows("SELECT count(*) FROM messages WHERE session = ?1", { { integer = id } })
+  if rows == nil then return nil, why end
+  return rows[1]!:integer(1)
+end
+
 --- Session `id`, its messages in order: or nil and why, where there is
 --- no such session.
 function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil, Failure)

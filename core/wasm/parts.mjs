@@ -3,11 +3,13 @@
 //
 //   node core/wasm/parts.mjs PROGRAM FOLDER [RUNS]
 //
-// PROGRAM is what `cosmic build --arch wasi-wasm32` or `cosmic pack` writes, or CORE+DATABASE, two files. `FOLDER.core.wasm` gets the core it was
+// PROGRAM is what `cosmic build --arch wasi-wasm32` or `cosmic pack` writes. `FOLDER.core.wasm` gets the core it was
 // written on, and FOLDER `index.json` and the parts, `0.wasm` and on, which are named so because web hosts compress a
-// file of that type. RUNS is a module that exports `runs`, the words of each run of the program, and `files`, the texts in
-// the directory they run in: the pages they read lead, in the order they are read, and those of the first run, or of the
-// first `starts`, are what the page waits for. Without RUNS the program runs once with no words, until it waits.
+// file of that type. RUNS is a module that exports `runs`, the words of each run of the program: the pages they read lead,
+// in the order they are read, and those of the first run, or of the first `starts`, are what the page waits for. It may
+// export `files` too, the texts in the directory the program runs in (its `env`'s PWD, or /work), `env`, and `schemes`, the
+// names of those the page has, each a stream here that says nothing. Without RUNS the program runs once with no words,
+// until it waits.
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -15,8 +17,10 @@ import {Host, partPlaces} from './host.mjs';
 
 const PAGE = 4096, PER = 64, RUN_MOST_MS = 5000;
 const [program, folder, given] = process.argv.slice(2);
-const {runs, files, starts = 1} = given ? await import(pathToFileURL(path.resolve(given))) : {runs: [[]], files: {}};
-const [bytes, apart_from] = program.split('+').map(name => fs.readFileSync(name));
+const {runs = [[]], files = {}, env = {}, schemes = [], starts = 1} = given ? await import(pathToFileURL(path.resolve(given))) : {};
+const home = env.PWD ?? '/work';
+// CORE+DATABASE names the two in files of their own: a database that `cosmic build` did not put in a core.
+const [bytes, apart_from] = program.split('+').map(file => fs.readFileSync(file));
 
 /** The unsigned LEB128 number at `at`, and where what follows it is. */
 function number(from, at) {
@@ -69,12 +73,12 @@ async function run(module, words, first) {
     into.set(part);
     return part.length;
   }};
-  const at = {'/program.db': new Uint8Array(), '/data/.keep': new Uint8Array(), '/root/.keep': new Uint8Array(), '/home/tab/.keep': new Uint8Array()};
-  for (const [name, text] of Object.entries(files)) at['/home/tab/' + name] = Buffer.from(text);
+  const at = {'/program.db': new Uint8Array()};
+  for (const [name, text] of Object.entries(files)) at[`${home}/${name}`] = Buffer.from(text);
   const quiet = (_url, stream) => { queueMicrotask(() => stream.opened()); return {write() {}, close() {}}; };
   const host = new Host({args: ['cosmic', '--database', '/program.db', ...words], files: at,
-    env: {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', TAB_DATA: '/data', COSMIC_BUILD_CACHE: '0'},
-    schemes: Object.fromEntries(['page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn'].map(name => [name, quiet]))});
+    env: {...env, PWD: home}, schemes: Object.fromEntries(schemes.map(name => [name, quiet]))});
+  host.parents(home + '/');
   host.nodes.get('/program.db').bytes = read;
   host.stdin.opened();
   if (words.length > 0) host.stdin.end();
