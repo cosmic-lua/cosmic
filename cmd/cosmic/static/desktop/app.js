@@ -268,6 +268,12 @@ const tab = {
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
   /** What acts at the desktop for a program or a page of the person's, as an agent may: whoever takes it ends it. */
   hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
+  /** Puts the words of `quote` in the chat, the one in front or a new one, and sends them with `remark`, where there is one. */
+  async comment(quote, remark) {
+    const w = stack().find(w => w.chat && !w.terminal && !w.agent) ?? chat();
+    front(w); w.chat.quote({...quote, words: bare(quote.words)});
+    if (remark) await w.chat.say(remark);
+  },
   install: () => install(), edit: path => edit(path, undefined, true), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
 };
@@ -1230,8 +1236,8 @@ async function guide(part) {
 }
 commenting({
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare, front,
-  // The talk where the words are, that of the agent whose window it is, or the one in front.
-  chat: w => [w, w.agent?.talk?.w, ...desk.windows()].find(one => one?.chat && !one.terminal && one.node.isConnected),
+  // The talk where the words are, that of the agent whose window it is, the one in front, or a new one, where a model has a key.
+  chat: (w, opens) => [w, w.agent?.talk?.w, ...desk.windows()].find(one => one?.chat && !one.terminal && one.node.isConnected) ?? (windows.get('terminal 1')?.chat?.on ? opens ? chat() : w : null),
 });
 /** What the page does for the talk of `w`: `number` and `held`, the name it is kept by, are those of a chat, and `titled` its title. */
 function talked(w, {number, held, titled}) {
