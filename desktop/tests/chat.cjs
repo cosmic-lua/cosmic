@@ -18,7 +18,7 @@ const D='local d = require("mcp.desktop")\n';
   ok('an answer',(await all('.theirs')).at(-1)==='done',await talk());
   ok('one line for what ran, which opens',(await all('.did summary')).at(-1)==='Ran a program'&&/print\("x"\)/.test(await p.evaluate(()=>[...document.querySelectorAll('.did')].at(-1).textContent)),await talk());
   play.reply='See `clock.html`, [out](https://example.com/x) and <b onclick=x>no</b>';
-  await say('draw','local w = d.draw({title="Clock", html="<h1 id=a>12:00</h1>"})\nprint(w.file, w.id)');await rest();
+  await say('draw','local w = d.draw({title="Clock", html="<h1 id=a>12:00</h1>"})\nprint(w.file, w.window)');await rest();
   ok('a drawing is a file',/^clock\.html\s+\d/.test(last()),last());
   ok('no question for a drawing',!await t.ask());
   ok('it does not cover the talk',await p.evaluate(()=>{const [a,b]=['.talk','.window iframe'].map(x=>document.querySelector(x).closest('.window').getBoundingClientRect());return b.right<=a.left||b.left>=a.right;}));
@@ -29,9 +29,9 @@ const D='local d = require("mcp.desktop")\n';
   ok('a change of the file shows in its window',await shows()==='13:00',await shows());
   // A drawing tells what is wrong in it, runs commands, hears of files, and writes to the agent.
   const inner=async sel=>{for(let i=0;i<60;i++){for(const f of p.frames())try{if(await f.locator(sel).count())return f;}catch{}await p.waitForTimeout(100);}throw new Error('no frame has '+sel);};
-  await say('broken','local w = d.draw({title="Bad", html="<div style=\'height:3000px\'></div><script>nope()</script><img src=https://example.com/a.png>"})\nprint(table.concat(w.problems or {}, "\\n"))');await rest();
+  await say('broken','local w = d.draw({title="Bad", html="<div style=\'height:3000px\'></div><script>nope()</script><img src=https://example.com/a.png>"})\nprint(table.concat(w.problems, "\\n"))');await rest();
   ok('a drawing tells what is wrong',/nope is not defined/.test(last())&&/example\.com\/a\.png/.test(last())&&/rest is scrolled/.test(last()),last());
-  await say('good','local w = d.draw({title="Tool", html="<button id=run>Run</button><button id=tell>Tell</button><pre id=out></pre><pre id=file></pre><script>run.onclick = async () => { const r = await cosmic.run(\'echo hi > made.txt; cat made.txt; false\'); out.textContent = JSON.stringify(r); }; tell.onclick = () => cosmic.send({pick: 3}).catch(e => out.textContent = e.message); cosmic.on(\'file\', e => file.textContent += e.path); cosmic.send(\'auto\').then(() => out.textContent = \'queued\');</script>"})\nprint("problems", #(w.problems or {}))');await rest();
+  await say('good','local w = d.draw({title="Tool", html="<button id=run>Run</button><button id=tell>Tell</button><pre id=out></pre><pre id=file></pre><script>run.onclick = async () => { const r = await cosmic.run(\'echo hi > made.txt; cat made.txt; false\'); out.textContent = JSON.stringify(r); }; tell.onclick = () => cosmic.send({pick: 3}).catch(e => out.textContent = e.message); cosmic.on(\'file\', e => file.textContent += e.path); cosmic.send(\'auto\').then(() => out.textContent = \'queued\');</script>"})\nprint("problems", #(w.problems))');await rest();
   ok('and nothing where all is well',/problems\s+0/.test(last()),last());
   let tool=await inner('#tell');const said_before=(await all('.mine')).length;
   ok('what no hand sent starts no turn',await tool.locator('#out').textContent()==='queued'&&(await all('.mine')).length===said_before);
@@ -86,8 +86,8 @@ const D='local d = require("mcp.desktop")\n';
   ok('the question is gone from the talk',!await p.locator('.talk #ask').count());
   const id=await p.evaluate(()=>[...document.querySelectorAll('.window')].length);
   await say('machines, while the chat is moved',`local id = 0
-for _, w in ipairs(d.look().windows) do if w.kind == "chat" then id = w.id end end
-d.arrange({windows={{id=id, x=0, y=0, width=280, height=160, front=true}}})
+for _, w in ipairs(d.look().windows) do if w.kind == "chat" then id = w.window end end
+d.arrange({windows={{window=id, x=0, y=0, width=280, height=160, front=true}}})
 print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   ok('a question that would not be seen whole there lies over the windows',!q.within,q);
   await p.click('#ask .no');await rest();ok('no',/did not let you/.test(last()),last());
@@ -117,7 +117,7 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   await say('long',`print(pcall(d.open, {what="http://a.example/${'x'.repeat(850)}"}))`);q=await asked();ok('a long question is not cut short in the talk',!q.within||await p.evaluate(()=>{const x=document.querySelector('#ask .text');return x.scrollHeight<=x.clientHeight+1;}),q);await p.click('#ask .no');await rest();
   ok('no link of the model is one of the browser',!await p.locator('.talk a').count());
   await p.evaluate(()=>tab.kernel.write('clock.html',new TextEncoder().encode('<h1>mine</h1>')));await p.waitForTimeout(300);
-  await say('redraw','for _, w in ipairs(d.look().windows) do if w.kind == "drawing" then print(d.draw({window=w.id, title="Clock", html="<h1>new</h1>"}).file) end end');await p.click('#ask .yes',{timeout:8000}).catch(()=>{});await rest();
+  await say('redraw','for _, w in ipairs(d.look().windows) do if w.kind == "drawing" then print(d.draw({window=w.window, title="Clock", html="<h1>new</h1>"}).file) end end');await p.click('#ask .yes',{timeout:8000}).catch(()=>{});await rest();
   ok('a drawing keeps the file that I changed',/^clock\.html/.test(last())&&await p.evaluate(async()=>(await tab.kernel.home()).filter(([n])=>n==='.old/clock.html').map(([,b])=>new TextDecoder().decode(b))[0])==='<h1>mine</h1>',last());
   await t.type('cosmic agent chat --continue');await p.waitForTimeout(1500);
   await say('meanwhile');ok('waits for the terminal that has the talk',/goes on in a terminal/.test(await talk())&&!await busy(),await talk());

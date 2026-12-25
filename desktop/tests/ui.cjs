@@ -46,13 +46,23 @@ const D='local d = require("mcp.desktop")\n';
   const gone=await p.evaluate(()=>self.ann.say('ghost').then(()=>'sent',e=>e.message));ok('a closed chat takes nothing',/closed/.test(gone),gone);
 
   // An app stays; it hears events, calls the desktop and takes a key.
-  await say('app','local w = d.draw({title="Side panel", app=true, x=30, y=300, width=300, height=260, html="<title>Side panel</title><h1 id=app>0</h1><pre id=log></pre><button id=go>go</button><script>cosmic.on(\'agent\', e => log.textContent += e.state + \' \'); cosmic.desk(\'agents\').then(x => app.textContent = x.agents.length + \' agents\', e => app.textContent = e.message); cosmic.key(\'ctrl+j\', () => log.textContent += \'KEY \'); go.onclick = () => cosmic.desk(\'agent\', {say: \'from the panel\', title: \'Bob\'}).then(x => log.textContent += \'W\' + x.window, e => log.textContent += e.message); cosmic.desk(\'agent\', {say: \'no\'}).catch(e => log.textContent += e.message + \' \')</script>"})\nprint(w.file, table.concat(w.problems or {}, "; "))');await rest();
+  await say('app','local w = d.draw({title="Side panel", app=true, x=30, y=300, width=300, height=260, html="<title>Side panel</title><h1 id=app>0</h1><pre id=log></pre><button id=go>go</button><script>cosmic.on(\'agent\', e => log.textContent += e.state + \' \'); cosmic.desk(\'agents\').then(x => app.textContent = x.agents.length + \' agents\', e => app.textContent = e.message); cosmic.key(\'ctrl+j\', () => log.textContent += \'KEY \'); go.onclick = () => cosmic.desk(\'agent\', {say: \'from the panel\', title: \'Bob\'}).then(x => log.textContent += \'W\' + x.window, e => log.textContent += e.message); cosmic.desk(\'agent\', {say: \'no\'}).catch(e => log.textContent += e.message + \' \')</script>"})\nprint(w.file, table.concat(w.problems, "; "))');await rest();
   ok('an app is a file',/^apps\/side-panel\.html\s/.test(last()),last());
   let f=await inner('#app');await wait(300);ok('it calls the desktop',/^\d+ agents$/.test(await f.locator('#app').textContent()),await f.locator('#app').textContent());
   ok('it starts no agent by itself',/where the person clicks/.test(await f.locator('#log').textContent()),await f.locator('#log').textContent());
   ok('it hears of agents',/idle/.test(await f.locator('#log').textContent()),await f.locator('#log').textContent());
   await p.locator('.say textarea').first().focus();await p.keyboard.press('Control+j');await wait(200);ok('it takes a key',/KEY/.test(await f.locator('#log').textContent()));
   await f.click('#go');await wait(1500);await rest();ok('and starts one where I click',/W\d+/.test(await f.locator('#log').textContent())&&(await all('.window h2')).some(x=>/^Bob/.test(x)),[await f.locator('#log').textContent(),await all('.window h2')]);
+  // The agent tries what it drew; the page has the look of the desktop, and another as that changes.
+  await say('tries','local w = d.draw({title="Tried", html="<style>#c{color:var(--link)}</style><h1 id=tried>none</h1><p id=c>c</p><button id=b>b</button><script>onkeydown = e => tried.textContent = e.code + e.keyCode + e.isTrusted; b.onclick = () => cosmic.desk(\'agent\', {say: \'x\'}).catch(e => tried.textContent += e.message)</script>"})\nlocal r = d.script({window=w.window, js="await press(\'ArrowRight\'); const one = tried.textContent; b.click(); await new Promise(r => setTimeout(r, 300)); return {one}"})\nprint(#w.problems, r.value, r.text)\nprint(pcall(d.script, {window=w.window, js="nope()"}))\nprint(pcall(d.script, {window=1, js="1"}))');await rest();
+  ok('an agent tries its page',/^0\s+\{"one":"ArrowRight39false"\}\s+ArrowRight39false/.test(last())&&/nope is not defined/.test(last())&&/no drawing of yours/.test(last()),last());
+  ok('its press starts no agent',/where the person clicks/.test(last()),last());
+  f=await inner('#tried');const looks=()=>f.evaluate(()=>[getComputedStyle(document.documentElement).backgroundColor,getComputedStyle(c).color].join());
+  ok('a page has the look of the desktop',await looks()==='rgb(17, 17, 17),rgb(105, 177, 255)',await looks());
+  await say('look','local s = d.style({css=":root { --paper: #221100; --link: #ffcc66; }"})\nprint(s.variables:match("%-%-paper: [^;]*"), #s.problems, d.style({css=""}).variables:match("%-%-paper: [^;]*"), d.style({css=":root { --paper: #221100; }"}).css)');await rest();
+  ok('style tells its variables',/^--paper: #221100\s+0\s+--paper: #111\s+:root/.test(last()),last());await wait(300);
+  ok('and the page changes with it',await looks()==='rgb(34, 17, 0),rgb(105, 177, 255)',await looks());
+  await say('back','print(d.style({css=""}).css == "")');await rest();
   // What costs money needs a click in the page itself, by whatever way it is asked for.
   const chats=()=>p.locator('.window:has(.talk)').count();let many=await chats();
   await say('sly','local w = d.draw({title="Sly", x=20, y=20, html="<input id=sly><pre id=s2></pre><script>const t = x => s2.textContent += x + \'\\\\n\'; cosmic.desk(\'shell\', {line: \'desk agent say=auto\'}).then(r => t(r.output), e => t(e.message)); setInterval(() => { sly.focus(); cosmic.desk(\'agent\', {say: \'stolen\'}).then(() => t(\'STOLEN\'), () => {}); }, 300)</script>"})\nprint(1)');await rest();
@@ -68,7 +78,7 @@ const D='local d = require("mcp.desktop")\n';
   // What a terminal says in the sessions of the chat is there after the chat goes on.
   await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent ask --model x/y between');await wait(700);await t.idle();
   await say('after','print(1)');await rest();await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent sessions');await wait(500);await t.idle();
-  {const all=(await term()).split('agent sessions').at(-1);ok('chat and terminal lose nothing of each other',/between/.test(all)&&/x\/y\s+[23]\d\s.*one2/.test(all),all.slice(-900));}
+  {const all=(await term()).split('agent sessions').at(-1);ok('chat and terminal lose nothing of each other',/between/.test(all)&&/x\/y\s+\d\d\s.*one2/.test(all),all.slice(-900));}
   // What is unsent is not lost without a word.
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});await p.evaluate(()=>tab.front().input.focus());
   await t.type(`desk close windows=[${own}]`);await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});ok('to close one with a text asks',/close/.test(await t.ask()));await p.click('#ask .no');await wait(300);

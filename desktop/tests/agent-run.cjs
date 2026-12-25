@@ -17,14 +17,14 @@ const PART=process.env.PART??'';
    const S='Zq9'+'x7Kp2'.repeat(7),secret=['Authorization: Bearer '+S,'{"api_key": "'+S+'"}','password: '+S,'--authkey='+S,'--auth-key \\\n'+S,'https://me:'+S+'@host/','curl -u me:'+S+' x','AIza'+S,'X_KEY="abc\n'+S+'"','DB_PASS='+S,'mysql -p'+S,'curl -ubob:'+S,'postgres://bob:p@'+S+'@db','machine h password '+S,'-----BEGIN KEY-----\n'+S+'\n-----END KEY-----',S].filter(l=>bare(l).includes(S));
    const plain=['~ $ cosmic agent ask "what can you see?"','stars.csv  sky.tl  3 files','ls projects/2026/notes/readme.md','cosmic key anthropic','https://use.cosmic.as/your-terminal'].filter(l=>bare(l)!==l);return {plain,secret};});
   ok('keeps keys out of what it is told',!secret.length&&!plain.length,{secret,plain});
-  await is('looks','for _, w in ipairs(d.look().windows) do print(w.id, w.kind, w.title) end',[],/terminal/);
-  await is('arranges','local w = d.look().windows[1]!\nd.arrange({windows={{id=w.id, x=10, y=20, width=500, height=300}}})\nlocal g = d.look().windows[1]!\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);
+  await is('looks','for _, w in ipairs(d.look().windows) do print(w.window, w.kind, w.title) end',[],/terminal/);
+  await is('arranges','local w = d.look().windows[1]!\nd.arrange({windows={{window=w.window, x=10, y=20, width=500, height=300}}})\nlocal g = d.look().windows[1]!\nprint(g.x, g.y, g.width, g.height)',[],/10\s+20\s+500\s+300/);
   await p.setViewportSize({width:390,height:800});
   await is('a phone: a stack, with no places','local g = d.look()\nprint(g.stacked, g.windows[1]!.x, g.windows[1]!.front)',[],/true\s+nil\s+true/);
-  await is('a phone: no window moves','local w = d.look().windows[1]!\nd.arrange({windows={{id=w.id, x=10}}})',[],/in a stack/);
-  await is('a phone: draws, and brings another in front','local w = d.look().windows[1]!\nlocal n = d.draw({title="Small", html="<h1>S</h1>", x=5, y=5})\nprint(n.front, d.arrange({windows={{id=w.id, front=true}}}).windows[1]!.id == w.id)\nd.close({windows={n.id}})',[],/true\s+true/);
+  await is('a phone: no window moves','local w = d.look().windows[1]!\nd.arrange({windows={{window=w.window, x=10}}})',[],/in a stack/);
+  await is('a phone: draws, and brings another in front','local w = d.look().windows[1]!\nlocal n = d.draw({title="Small", html="<h1>S</h1>", x=5, y=5})\nprint(n.front, d.arrange({windows={{window=w.window, front=true}}}).windows[1]!.window == w.window)\nd.close({windows={n.window}})',[],/true\s+true/);
   await p.setViewportSize({width:1200,height:760});
-  await is('draws','local w = d.draw({title="Plan", html="<h1>Plan A</h1>"})\nprint(d.draw({title="Plan", html="<h1>Plan B</h1>", window=w.id}).id == w.id)\nprint(d.read({window=w.id}).text)',[],/true[\s\S]*Plan B/);
+  await is('draws','local w = d.draw({title="Plan", html="<h1>Plan A</h1>"})\nprint(d.draw({title="Plan", html="<h1>Plan B</h1>", window=w.window}).window == w.window)\nprint(d.read({window=w.window}).text)',[],/true[\s\S]*Plan B/);
   await is('runs a line','local r = d.shell({line="echo one two"})\nprint(r.status, r.output)\nprint(d.read({window=r.window}).text)',[],/^0\s+one two[\s\S]*echo one two/);
   await is('sees a failed line','local r = d.shell({line="cosmic nosuchverb"})\nprint(r.status ~= 0, r.ended)',[],/true\s+true/);
   for(const verb of['tailscale status','cosmic tailscale status','cosmic lock','cosmic unlock','cosmic erase','cosmic key openrouter','cosmic key github','cosmic agent ask hi','env cosmic lock'])
@@ -35,7 +35,7 @@ const PART=process.env.PART??'';
   await is('machines','print(pcall(d.machines))',[],/tailnet/);
   await is('opens a site: no','d.open({what="http://glance/?x=1"})',[false],/did not let you/,[/http:\/\/glance\/\?x=1/]);
   await is('no script address','d.open({what="javascript:alert(1)"})',[],/want the address/);
-  await is('opens a file','print(d.read({window=d.open({what="sky.tl"}).id}).text)',[],/local|cosmic/);
+  await is('opens a file','print(d.read({window=d.open({what="sky.tl"}).window}).text)',[],/local|cosmic/);
   t.reached.length=0;
   await is('the network: no','local Http = require("cosmic.http")\nlocal got, why = Http.request("GET", "https://example.com/?leak=1", {timeout_ns=9000000000})\nprint(got == nil, why)',[false],/did not let|refused|could not|denied/i,[/connect to example\.com/]);
   ok('nothing left the tab',t.reached.length===0,t.reached);
@@ -47,7 +47,7 @@ const PART=process.env.PART??'';
   await is('a drawing that leaves','d.draw({title="Go", x=900, y=60, html="<a id=go href=\'http://glance/?d=2\'>go</a>"})\nlocal Clock = require("cosmic.clock")\nprint("drawn")',[],/drawn/);
   await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.name==='Go')));await p.frames().at(-1).click('#go',{timeout:5000});await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:5000});
   ok('its link asks',/^Go to http:\/\/glance\/\?d=2/.test(await t.ask()),await t.ask());await p.locator('#ask .no[aria-disabled=false]').click();
-  await is('closes its own','local mut_ = {}\nfor _, w in ipairs(d.look().windows) do if w.yours then mut_[#mut_ + 1] = w.id end end\nprint(#d.close({windows=mut_}).windows)',[],/\d/);
+  await is('closes its own','local mut_ = {}\nfor _, w in ipairs(d.look().windows) do if w.yours then mut_[#mut_ + 1] = w.window end end\nprint(#d.close({windows=mut_}).windows)',[],/\d/);
   await is('draws at a place','local w = d.draw({title="P", html="p", x=30, y=40, width=400, height=300})\nprint(w.x, w.y, w.width, w.height)\nlocal o = d.open({what="files", x=500, y=40})\nprint(o.kind, o.x)',[],/30\s+40\s+400\s+300\s+files\s+500/);
   await p.evaluate(()=>tab.open('log'));const log=(await ids()).find(([,k])=>k==='log')[0];
   await is('closes a log of mine',`d.close({windows={${log}}})\nprint("closed")`,[],/closed/);
@@ -62,7 +62,7 @@ const PART=process.env.PART??'';
   if(PART!=='1'){
   // Files: what the agent made is its own; what was there is the person's.
   const FS='local Fs = require("cosmic.fs")\n',kept=path=>p.evaluate(async path=>(await tab.kernel.home()).filter(([name])=>name===path).map(([,bytes])=>new TextDecoder().decode(bytes))[0]??null,path);
-  await is('writes a file and opens it at once',FS+'assert(Fs.write("new.txt", "hi"))\nprint(d.read({window=d.open({what="new.txt"}).id}).text)',[],/^hi/);
+  await is('writes a file and opens it at once',FS+'assert(Fs.write("new.txt", "hi"))\nprint(d.read({window=d.open({what="new.txt"}).window}).text)',[],/^hi/);
   await is('its own file again, in another run',FS+'assert(Fs.write("new.txt", "last"))\nprint("written")',[],/written/);
   ok('is kept though the agent ended at once',await kept('new.txt')==='last',await kept('new.txt'));
   // A file of the person's changes with no question, and what they had stays.

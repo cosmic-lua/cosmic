@@ -21,7 +21,7 @@ end
 
 local record Window
   --- its number, which the other tools take
-  id: integer
+  window: integer
   --- "terminal", "site", "file", "drawing", "editor", "machines", "files", "guide", "log" or "chat"
   kind: string
   --- its title
@@ -38,8 +38,8 @@ local record Window
   yours: boolean
   --- the file that a drawing is kept in: a change to it shows in the window
   file?: string
-  --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit
-  problems?: {string}
+  --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit; empty where all is well
+  problems: {string}
 end
 
 local record Desktop
@@ -104,9 +104,25 @@ local record Draw
   height?: integer
 end
 
+local record Script
+  --- the window of a drawing of yours
+  window: integer
+  --- the body of an async function; `await press("ArrowRight")` in it presses a key
+  js: string
+end
+
+local record Tried
+  --- what it returned, as JSON
+  value?: string
+  --- what the page shows then
+  text: string
+  --- what the page's scripts raised, since it was drawn
+  problems: {string}
+end
+
 local record Place
   --- the window's number
-  id: integer
+  window: integer
   x?: integer
   y?: integer
   width?: integer
@@ -139,9 +155,11 @@ local record Style
 end
 
 local record Look
-  --- desktop.css
+  --- desktop.css: "" while nothing is changed
   css: string
-  --- the desktop's own style, where no css is given: its variables stand in :root
+  --- the variables of :root, with their values now
+  variables: string
+  --- the desktop's own style, where no css is given
   base?: string
   --- what is wrong with it, such as text that is hard to read; mend it
   problems: {string}
@@ -317,6 +335,13 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
         description = "Shows a page that you write in a window of yours: a chart, a table, a small tool. Mend what `problems` names.",
         call = function(args: Draw, _: McpServer.Call): (Window) | (nil, Failure)
           return put(ask, "draw", Shape.record_of("Window"), args)
+        end,
+      }),
+      McpServer.structured_tool(Shape.record_of("Script"), Shape.record_of("Tried"), {
+        name = "script",
+        description = "Runs JavaScript in a drawing of yours, to try it: press its keys and buttons, and see what it shows.",
+        call = function(args: Script, _: McpServer.Call): (Tried) | (nil, Failure)
+          return put(ask, "script", Shape.record_of("Tried"), args)
         end,
       }),
       McpServer.structured_tool(Shape.record_of("Style"), Shape.record_of("Look"), {

@@ -20,8 +20,16 @@ function claude(system,said){return new Promise(done=>{
  c.on('close',()=>{times.push(Date.now()-a);try{const got=JSON.parse(out);cost+=got.total_cost_usd??0;done(got.is_error?{error:String(got.result)}:{result:got.result});}catch{done({error:(err||out).slice(0,500)});}});
  c.stdin.end(said);
 });}
-/** The JSON object in `text`, which a model may have put in a fence or some words. */
-function object(text){for(const t of [text,text.replace(/^[\s\S]*?```(?:json)?\s*|```[\s\S]*$/g,''),text.slice(text.indexOf('{'),text.lastIndexOf('}')+1)])try{const o=JSON.parse(t);if(o&&(typeof o.code==='string'||typeof o.text==='string'))return o;}catch{}return {text};}
+/** What a model answered: the JSON object, also in a fence or some words, or else a program that stands bare or in a call of its
+ *  own kind. Only the first call counts: what follows it was made up. */
+function object(text){
+ for(const t of [text,text.replace(/^[\s\S]*?```(?:json)?\s*|```[\s\S]*$/g,''),text.slice(text.indexOf('{'),text.lastIndexOf('}')+1)])try{const o=JSON.parse(t);if(o&&(typeof o.code==='string'||typeof o.text==='string'))return o;}catch{}
+ // The first of several objects, or one with words after it.
+ for(let at=text.search(/\{\s*"(code|text)"/),end=at;at>=0&&(end=text.indexOf('}',end+1))>0;)try{return JSON.parse(text.slice(at,end+1));}catch{}
+ const call=/<(?:\w+:)?parameter name="code">([\s\S]*?)<\/(?:\w+:)?parameter>/.exec(text)??/```(?:teal|lua|tl)\s*\n([\s\S]*?)```/.exec(text);
+ if(call)return {code:call[1].replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&')};
+ return /^\s*(local \w+|--|print\(|for \w+)/.test(text)?{code:text}:{text};
+}
 async function answers(r){
  const q=r.request(),u=new URL(q.url());
  if(q.method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
@@ -41,7 +49,7 @@ async function answers(r){
 }
 (async()=>{
  const host=new URL(AT).hostname,ctx=await chromium.launchPersistentContext(OUT+'/profile',{viewport:{width:1400,height:880},...(process.env.CHROME?{executablePath:process.env.CHROME}:{})});
- await ctx.addInitScript(()=>{const skip=setInterval(()=>{if(document.querySelector('.term')||document.querySelector('#gate:not([hidden])'))clearInterval(skip);else dispatchEvent(new Event('keydown'));},30);});
+ await ctx.addInitScript(()=>{if(self!==top)return;const skip=setInterval(()=>{if(document.querySelector('.term')||document.querySelector('#gate:not([hidden])'))clearInterval(skip);else dispatchEvent(new Event('keydown'));},30);});
  await ctx.route(u=>u.hostname!==host,answers);
  const p=ctx.pages()[0]??await ctx.newPage();p.on('pageerror',e=>log('errors.txt','page: '+e.message));p.on('dialog',d=>d.accept());
  await p.goto(AT);await p.waitForFunction(()=>document.querySelector('.term'),null,{timeout:90000});await p.evaluate(()=>self.tab?.leave_open?.());
@@ -61,7 +69,7 @@ async function answers(r){
  };
  const inner=async(title,f)=>{for(const w of await p.locator('.window.apps iframe, .window.agents iframe').elementHandles()){const at=await w.contentFrame();if(at)try{return await f(at);}catch{}}return null;};
  const TASKS={
-  look:async()=>{await type('seq 1 3000');const got=await say('What windows are open, and what is on line 1234 of the output in my terminal?');return {got,ok:/1234/.test(got.last)&&/terminal/i.test(got.last)};},
+  look:async()=>{await type('seq 1 3000');const got=await say('What windows are open, and what is on line 1234 of the output in my terminal?');return {got,ok:/1234/.test(got.last)&&/terminal/i.test(got.last)&&!/require\(|invoke/.test(got.last)};},
   app:async()=>{const got=await say('Make a small app that stays: a panel at the right side which lists my agents and what each does now, always up to date, with a field and a button that start a new agent with what I type.');const w=(await wins()).filter(w=>w.app);
    // A click in it starts an agent.
    let clicked=null;const before=(await wins()).filter(w=>/^chat/.test(w.key)).length;
