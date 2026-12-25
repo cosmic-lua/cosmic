@@ -31,9 +31,14 @@ const {start}=require('./agent.cjs');
  await waits();await ear.click();ok('a second press leaves the offer',await rests());
  await waits();await p.click('.fresh');ok('so does a new talk',await rests());
  await waits();await p.fill('.say textarea','hello');await p.keyboard.press('Enter');ok('so does a message',await rests());
- await p.click('.fresh');await p.waitForTimeout(800);files.engine='stall';
- await waits();await p.click('.talk .links button:text("Load ")');for(let i=0;i<50&&!p.workers().some(w=>/voice-worker/.test(w.url()));i++)await p.waitForTimeout(100);
- const began=p.workers().some(w=>/voice-worker/.test(w.url()));await ear.click();const left=await rests();await p.waitForTimeout(500);ok('a second press ends a load that stands still, and its worker',began&&left&&!p.workers().some(w=>/voice-worker/.test(w.url())),[began,left]);
+ await p.waitForSelector('.talk .mine');await p.waitForFunction(()=>!document.querySelector('.say .stop:not([hidden])'),null,{timeout:15000});
+ await waits();await p.fill('.say textarea','hello again');await p.keyboard.press('Enter');ok('so does the next message',await rests());
+ await p.click('.fresh');await p.waitForTimeout(800);files.engine='stall';const works=()=>p.workers().filter(w=>/voice-worker/.test(w.url())).length;
+ const stalls=async()=>{await waits();await p.click('.talk .links button:text("Load ")');for(let i=0;i<50&&!works();i++)await p.waitForTimeout(100);return works()===1;},over=async()=>{for(let i=0;i<20&&works();i++)await p.waitForTimeout(100);return !works();};
+ ok('a second press ends a load that stands still, and its worker',await stalls()&&(await ear.click(),await rests())&&await over());
+ ok('so does a new talk',await stalls()&&(await p.click('.fresh'),await rests())&&await over());
+ ok('and a talk that is closed',await stalls()&&(await p.evaluate(()=>document.querySelector('.talk').closest('.window').querySelector('.close').click()),await over()));
+ await t.type('open chat');await p.waitForSelector('.say .ear');await p.waitForTimeout(800);
  files.engine=Buffer.alloc(1047527);await offer('Load ');ok('an engine that is another is not run',/use.cosmic.as sent another file than the one that is known here/.test(await p.innerText('.talk')),await p.innerText('.talk'));
  if(!trial)console.log('not tried: the engine itself');
  else{
@@ -42,6 +47,9 @@ const {start}=require('./agent.cjs');
   const words=fs.readFileSync(trial+'/said.txt','utf8').toLowerCase().match(/[a-z]{4,}/g),said=async()=>{const text=await p.inputValue('.say textarea');console.log('heard',text);return words.filter(word=>text.toLowerCase().includes(word)).length>=words.length*0.7;};
   asked=0;await offer('Load ',5000);ok('it loads the two files, and hears',asked===2&&await said(),[asked,await p.innerText('.talk')]);
   asked=0;await p.fill('.say textarea','');const from=Date.now();await speak(5000);console.log(Date.now()-from-5000,'ms');ok('what it loaded is kept, and asks nothing',asked===0&&await said()&&!await p.locator('.talk .links button').count(),asked);
+  const [texts,most]=[await p.evaluate(async data=>{const voice=await import('/voice.js'),real=Worker;let now=0;self.most=0;self.Worker=class extends real{constructor(...all){super(...all);self.most=Math.max(self.most,++now);}terminate(){now--;super.terminate();}};
+   const one=()=>voice.hear(Uint8Array.from(atob(data),c=>c.charCodeAt(0)),()=>{},new AbortController().signal);try{return await Promise.all([one(),one()]);}finally{self.Worker=real;}},fs.readFileSync(trial+'/said.wav').toString('base64')),await p.evaluate(()=>most)];
+  ok('two recordings are heard one after the other',most===1&&texts[0]&&texts[0]===texts[1],[most,texts]);
  }
  await ctx.close();
 })().catch(e=>{console.log('FAIL',e);process.exit(1);});

@@ -196,7 +196,7 @@ export class Chat {
     if (!length) { this.text.value ||= text; return this.keyless(); }
     if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page); }
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.clear();
-    if (!page) this.unasks();
+    if (!page) { this.unasks(); this.refuse?.(); }
     if (!page && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
@@ -282,7 +282,7 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  fresh() { this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
+  fresh() { this.unasks(); this.ear.ends?.abort(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
   shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
