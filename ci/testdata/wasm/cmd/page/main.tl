@@ -251,6 +251,7 @@ local function policies(): integer
     { grants = { { credential = "GIVEN", host = "echo.example" } } }, { grants = { { path = "nothing", letters = "r" } } },
     { grants = { { path = "/tmp/held-in/out/link", letters = "r" }, { path = "out", letters = "rwc" } } },
     { grants = { { path = program, letters = "rw" } } },
+    { grants = { { path = "/bin", letters = "rx" }, { at_most = program, letters = "r" } } },
   }
   for _, policy in ipairs(refused) do
     print(start(policy, "tries"))

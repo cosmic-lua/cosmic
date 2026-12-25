@@ -36,6 +36,8 @@ class Become extends Error {
   constructor(request) { super('exec'); this.request = request; }
 }
 const refuse = errno => { throw new Refusal(errno); };
+/** A place in a file or a size, which a call gives as 64 bits: before a file's start there may be what a store keeps of it. */
+const place = given => given >= 0n && given <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(given) : refuse(E.INVAL);
 
 /** A stream of bytes between the program and the page. Its handler, `{write(bytes), close(), unsent?()}`, has what the
  *  program writes; whoever feeds it calls `opened`, `push`, `end` and `fail`. */
@@ -170,19 +172,21 @@ function reached(scheme, url) {
   // An `http:` URL leaves out its own port, 80, and so does a `ws:` one.
   try { read = new URL(socket ? url : 'http://' + rest); } catch { return null; }
   if (read.username || read.password) return null;
+  // One dot may end a name, and no part of it is empty: the browser takes `localhost..`.
+  if (/\.\.|^\.?$/.test(read.hostname)) return null;
   const host = read.hostname.replace(/\.$/, ''), port = Number(read.port) || (scheme === 'wss' ? 443 : 80);
   return {host, port, sent: socket ? read.href : `${scheme}:${host}:${port}`};
 }
 
 /** What a program may do, with all that it starts, as `cosmic.sandbox` has it. `text` is JSON: `paths`, each `{path,
- *  letters}` with letters of `rwxc`; `caps`, each the most that is left at a path and beneath it; `calls`, of `fork` and
+ *  letters}` with a real path, no link on it, and letters of `rwxc`; `caps`, each the most that is left at a path and beneath it; `calls`, of `fork` and
  *  `fattr`; and `connect`, each `host:port`, where either may be `*`. The page may add to `connect` as the program runs.
  *  A program may read its own file, `program`, whatever `paths` gives. A file is held by its path once links are followed. As on Linux, what a program is handed open stays as open as it
  *  was, and it may learn that a file is there, how long it is and where a link leads. */
 export class Policy {
   constructor(text) {
     const {paths = [], caps = [], calls = [], connect = [], ...rest} = JSON.parse(text);
-    const plain = ({path, letters}, of) => typeof path === 'string' && /^\/(?!\/)/.test(path) && new RegExp(`^[${of}]*$`).test(letters);
+    const plain = ({path, letters}, of) => typeof path === 'string' && /^\/$|^(\/(?!\.\.?(\/|$))[^\/]+)+$/.test(path) && new RegExp(`^[${of}]*$`).test(letters);
     if (Object.keys(rest).length > 0 || !paths.every(one => plain(one, 'rwxc')) || !caps.every(one => plain(one, 'rx'))
       || !calls.every(one => one === 'fork' || one === 'fattr') || !connect.every(one => typeof one === 'string')) throw new TypeError('no policy that a page holds: ' + text);
     Object.assign(this, {paths, caps, calls, connect});
@@ -992,14 +996,14 @@ export class Host {
     };
     switch (name) {
       case 'self': return says(String(this.pid));
-      case 'making': this.making = number(0); return says('');
+      case 'making': this.making = number(0) & 0o7777; return says('');
       case 'chmod': {
         const open = this.descriptors.get(number(0)) ?? refuse(E.BADF), node = open.node ?? this.nodes.get(open.path);
         if (node) this.attributes(undefined, open);
         // One opened for this alone is closed here: a chmod(2) lets go of no lock, as a close does.
         if (words[2] === 'close') this.release(number(0), true);
         if (!node) return says('');
-        node.mode = number(1);
+        node.mode = number(1) & 0o7777;
         if (node.bytes) node.store.chmod?.(node.bytes, node.mode);
         return says('');
       }
@@ -1055,6 +1059,8 @@ export class Host {
       case 'lock': case 'flock': {
         const open = this.descriptors.get(number(0)) ?? refuse(E.BADF), start = number(2), length = number(3);
         const node = open.node ?? this.nodes.get(open.path);
+        // A file opened to be neither read nor written is no way to hold a lock of it.
+        this.obey(one => open.kind === 'dir' ? one.gives(open.path, 'r') : open.kind !== 'file' || open.rights & (READS | WRITES));
         if (node) this.lock(node, name === 'lock' ? this.pid : open, words[1], start, length === 0 ? Infinity : start + length);
         return says('');
       }
@@ -1289,11 +1295,11 @@ export class Host {
       fd_fdstat_set_flags: (fd, flags) => { (this.descriptors.get(fd) ?? refuse(E.BADF)).flags = flags; },
       fd_sync: fd => { (this.descriptors.get(fd) ?? refuse(E.BADF)).node?.bytes?.flush(); }, fd_datasync: fd => table.fd_sync(fd),
       fd_advise: () => {}, fd_allocate: (fd, at, length) => {
-        const {node} = this.file(fd, ALLOCATES), size = Number(at + length);
+        const {node} = this.file(fd, ALLOCATES), size = place(at) + place(length);
         if (size > node.bytes.size) node.bytes.resize(size);
       },
       fd_filestat_get: (fd, at) => { const open = this.descriptors.get(fd) ?? refuse(E.BADF); this.stat(at, open.kind, open.node ?? this.nodes.get(open.path)); },
-      fd_filestat_set_size: (fd, size) => { this.file(fd, SIZES, E.INVAL).node.bytes.resize(Number(size)); },
+      fd_filestat_set_size: (fd, size) => { this.file(fd, SIZES, E.INVAL).node.bytes.resize(place(size)); },
       fd_filestat_set_times: (fd, access, modified, flags) => { const open = this.file(fd); this.attributes(undefined, open); time(open.node, access, modified, flags); },
       path_filestat_set_times: (fd, follow, at, length, access, modified, flags) => { const path = this.path(fd, at, length, follow & 1), node = this.found(path); this.attributes(path); time(node, access, modified, flags); },
       // wasi-libc asks from 3 on until one is not open: those a child is handed come before the root, and are none.
@@ -1316,7 +1322,7 @@ export class Host {
       },
       fd_pread: (fd, list, count, from, at) => {
         const {node} = this.file(fd, READS);
-        u32(at, this.parts(list, count, (part, done) => node.bytes.read(part, Number(from) + done)));
+        u32(at, this.parts(list, count, (part, done) => node.bytes.read(part, place(from) + done)));
       },
       fd_write: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
@@ -1332,7 +1338,7 @@ export class Host {
       fd_pwrite: (fd, list, count, to, at) => {
         const {node} = this.file(fd, WRITES);
         node.time = Date.now();
-        u32(at, this.parts(list, count, (part, done) => node.bytes.write(part, Number(to) + done)));
+        u32(at, this.parts(list, count, (part, done) => node.bytes.write(part, place(to) + done)));
       },
       fd_readdir: (fd, to, length, cookie, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
@@ -1411,7 +1417,7 @@ export class Host {
         // Nothing gains a right by its move, as Landlock has it.
         this.obey(one => ['r', 'w', 'x', 'c'].every(letter => one.gives(from, letter) || !one.gives(into, letter)), E.XDEV);
         if (node.bytes instanceof PartedBytes || old?.bytes instanceof PartedBytes) refuse(E.ROFS);
-        if (into.startsWith(from + '/') || this.mounts.some(mount => mount.path === from || mount.path === into)) refuse(E.INVAL);
+        if (into.startsWith(from + '/') || this.mounts.some(mount => within(mount.path, from) || within(mount.path, into))) refuse(E.INVAL);
         if (this.store(into).store !== this.store(from).store) refuse(E.XDEV);
         if (old && (old.kind === 'dir') !== (node.kind === 'dir')) refuse(old.kind === 'dir' ? E.ISDIR : E.NOTDIR);
         if (old?.kind === 'dir' && this.children(into).length > 0) refuse(E.NOTEMPTY);

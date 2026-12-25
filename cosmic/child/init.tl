@@ -3930,6 +3930,11 @@ local function held_by_page(argv: {string}, opts: Options, policy: Rules.Policy)
   if missing ~= "" and not startable(real, paths, opts.cwd) then return unplanned(missing) end
   local plan, unread = Page.plan(merged, opts.cwd)
   if plan == nil then return nil, unread end
+  for _, cap in ipairs(plan.caps) do
+    if beneath(real, cap.path) and not lettered(cap.letters, "x") then
+      return unplanned("the cap of " .. cap.path .. " leaves no x on the program " .. real)
+    end
+  end
   return { path = real, env = given_env(merged), tmp = "", wants_tmp = setup_of(merged).tmp == true,
     keeps_tmpdir = tmpdir_kept(merged, false), sandbox = {}, page = plan, nests = false }
 end

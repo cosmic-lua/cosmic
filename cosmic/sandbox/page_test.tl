@@ -22,6 +22,7 @@ local function test_a_field_that_no_page_holds_is_refused()
     tmp_bytes = { limits = { tmp_bytes = 9 } },
     memory_bytes = { limits = { memory_bytes = 9 } },
     cpu_percent = { limits = { cpu_percent = 9 } },
+    whole = { setup = { whole = true } },
     user = { setup = { user = 1000 } },
     group = { setup = { group = 1000 } },
     database = { setup = { database = { path = "/a.db" } } },
@@ -37,7 +38,7 @@ local function test_what_a_page_holds_is_told_by_real_paths(tmp: string)
   local dir = assert(sys.realpath(tmp))
   assert(Fs.mkdirs(dir .. "/tree/kept"))
   assert(sys.symlink("tree", dir .. "/named"))
-  local policy: Rules.Policy = { limits = {}, setup = { tmp = true, set_env = { A = "b" }, whole = true }, grants = {
+  local policy: Rules.Policy = { limits = {}, setup = { tmp = true, set_env = { A = "b" } }, grants = {
     { path = "named", letters = "rwc" }, { at_most = "tree/kept", letters = "r" }, { calls = "fork" },
     { connect = "api.github.com:443" }, { env = "HOME" } } }
   assert(Page.unsupported(policy) == "")
