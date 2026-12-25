@@ -49,7 +49,6 @@ local McpModule = require("cosmic.agent.mcp_module")
 local Nearby = require("internal.build.chunk_requires")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
-local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
 local Sandbox = require("cosmic.sandbox")
@@ -58,7 +57,6 @@ local StandardText = require("internal.build.standard_text")
 local String = require("cosmic.string")
 local standalone = require("internal.build.standalone")
 local sys = require("cosmic.sys")
-local Wasm = require("internal.cosmic.wasm")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record worker
@@ -72,11 +70,27 @@ end
 --- A response line, as it is sent.
 local type Answer = {string: Json.Value}
 
---- Where a snippet's output goes while it runs.
-local record Capture
-  --- Runs `f` with descriptors 1 and 2 pointed at the agent's output pipe, between the marks of the request `id`
-  --- ([`Worker.mark`]): what `f` returns.
-  run: function(Capture, id: integer, f: function(): Answer): Answer
+--- What the worker reads its requests from and writes its answers to, the agent's output pipe, and /dev/null, which
+--- descriptors 0, 1 and 2 are but while a snippet runs.
+local record Ends
+  input: integer
+  out: integer
+  output: integer
+  null: integer
+end
+
+--- Runs `f` with descriptors 1 and 2 pointed at the output pipe, between the marks of the request `id` ([`Worker.mark`]):
+--- what `f` returns. 0 stays /dev/null, so neither the snippet nor a program it starts reads the requests. The agent reads
+--- the pipe while the snippet runs, keeping its end alone, so no file holds what a snippet prints without end.
+local function captured(ends: Ends, id: integer, f: function(): Answer): Answer
+  local _, _ = Fs.from_fd(ends.output):write(Worker.mark("start", id))
+  local _, _ = sys.dup2(ends.output, 1)
+  local _, _ = sys.dup2(ends.output, 2)
+  local answer = f()
+  local _, _ = sys.dup2(ends.null, 1)
+  local _, _ = sys.dup2(ends.null, 2)
+  local _, _ = Fs.from_fd(ends.output):write(Worker.mark("end", id))
+  return answer
 end
 
 --- The most bytes of the JSON of what a snippet returned a response line holds: well within the line of 1MB the agent reads a
@@ -791,9 +805,9 @@ local function raised(value: any, held: {string}): string
     ": write the file at its new path and remove the old one"
 end
 
---- The response line to the request `line` holds, checked by `kept` and run within `capture`, its calls sent on `channel`;
+--- The response line to the request `line` holds, checked by `kept` and its output sent to that of `ends`, its calls sent on `channel`;
 --- the MCP modules a snippet requires are made into `modules`, which `kept` reads.
-local function answer_to(loading: Loading, modules: Modules, capture: Capture, channel: Channel, line: string): Answer
+local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel: Channel, line: string): Answer
   local request, why = Json.decode_object(line)
   if request == nil then
     return failed(Json.null, "the request is no JSON object: " .. tostring(why))
@@ -858,7 +872,7 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   if chunk == nil then return failed(id, load_trouble) end
   local ran: mut {string: Json.Value} = {}
   -- The agent sends each request an integer id, which marks its output.
-  local answer = capture:run(if id is integer then id else 0 end, function(): Answer
+  local answer = captured(ends, if id is integer then id else 0 end, function(): Answer
     local done, value = pcall(function(): any return (chunk()) end)
     if not done then return { ok = false, error = told_within(raised(value, held)) } end
     if value == nil then return { ok = true } end
@@ -873,59 +887,10 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   return ran
 end
 
---- A capture through `output`, the pipe the agent reads a snippet's output on, with `null` the descriptor 0, 1 and 2
---- point at but while a snippet runs: then 1 and 2 are `output`, and 0 stays /dev/null, so neither the snippet nor a
---- program it starts reads the requests. The agent reads the pipe while the snippet runs, keeping its end alone, so no
---- file holds what a snippet prints without end.
-local function capture_on(output: integer, null: integer): Capture
-  return {
-    run = function(_self: Capture, id: integer, f: function(): Answer): Answer
-      local _, _ = Fs.from_fd(output):write(Worker.mark("start", id))
-      local _, _ = sys.dup2(output, 1)
-      local _, _ = sys.dup2(output, 2)
-      local answer = f()
-      local _, _ = sys.dup2(null, 1)
-      local _, _ = sys.dup2(null, 2)
-      local _, _ = Fs.from_fd(output):write(Worker.mark("end", id))
-      return answer
-    end,
-  }
-end
-
---- A capture in a page, whose worker has an instance of its own: what a snippet prints goes to the agent as it is, for the
---- requests and the answers go by a stream of their own.
-local function capture_in_page(): Capture
-  return {
-    run = function(_self: Capture, id: integer, f: function(): Answer): Answer
-      local _, _ = Fs.stderr:write(Worker.mark("start", id))
-      local answer = f()
-      local _, _ = Fs.stderr:write(Worker.mark("end", id))
-      return answer
-    end,
-  }
-end
-
---- What the worker reads its requests from and writes its answers to, and the capture of what a snippet prints.
-local record Ends
-  input: integer
-  out: integer
-  capture: Capture
-end
-
-local function ends_in_page(): Ends?, string
-  local asks, why = Pages.open("page:requests")
-  if asks == nil then return nil, tostring(why) end
-  -- The page has not opened it yet, and an answer written before it has would be lost, and end the worker.
-  local ready, late = Poll.writable(asks.fd)
-  if not ready then return nil, tostring(late) end
-  if asks:gone() then return nil, "no agent in this page started it" end
-  return { input = asks.fd, out = asks.fd, capture = capture_in_page() }, ""
-end
-
 --- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
 --- snippet's output on a copy of standard error ([`Worker.mark`]); descriptors 0, 1 and 2 are /dev/null, but 1
 --- and 2 while a snippet runs.
-local function ends_of_copies(): Ends?, string
+local function ends_of(): Ends?, string
   local input, input_why = sys.dup(0)
   local out, out_why = sys.dup(1)
   local output, output_why = sys.dup(2)
@@ -936,13 +901,7 @@ local function ends_of_copies(): Ends?, string
   local _, _ = sys.dup2(null, 0)
   local _, _ = sys.dup2(null, 1)
   local _, _ = sys.dup2(null, 2)
-  return { input = input, out = out, capture = capture_on(output, null) }, ""
-end
-
---- [`Ends`] where this worker runs.
-local function ends_of(): Ends?, string
-  if Wasm.here then return ends_in_page() end
-  return ends_of_copies()
+  return { input = input, out = out, output = output, null = null }, ""
 end
 
 function worker.main(given?: {string}): integer
@@ -956,7 +915,7 @@ function worker.main(given?: {string}): integer
     local _, _ = Fs.stderr:write("cosmic: agent worker: " .. ends_why .. "\n")
     return 5
   end
-  local input, out, capture = ends.input, ends.out, ends.capture
+  local input, out = ends.input, ends.out
   -- The checker reads an MCP server's module where the binary has none of its name.
   local modules: Modules = { teal = {}, values = {} }
   local standard = options.standard or Pipeline.carried()
@@ -991,7 +950,7 @@ function worker.main(given?: {string}): integer
     if line == nil then break end
     -- A reply to a call whose snippet ended already (one a task of it left) is no request, and is let go.
     if not stale(line) then
-      local answer = answer_to(loading, modules, capture, channel, line)
+      local answer = answer_to(loading, modules, ends, channel, line)
       local text, encode_why = Json.encode(answer)
       if text == nil then
         local id = answer["id"]

@@ -1,5 +1,6 @@
 // The page's side of a terminal's shell. The shell is `cosmic sh`, a program as any other: this starts it, tells it of
 // Ctrl-C, and runs the programs it asks for (`exec:`), some of which are windows of this page.
+import {Runs} from './runs.js';
 import {Verbs} from './verbs.js';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -16,14 +17,14 @@ const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', '
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => this.program?.does(), path => this.program && this.kernel.reads(this.program, path)), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => this.program?.does(), path => this.program && this.kernel.reads(this.program, path)), runs: new Runs((asked, run) => this.exec(asked, run)), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
     while (!this.over) {
       const began = Date.now(), {terminal} = this, columns = Math.max(20, Math.floor(terminal.node.clientWidth / terminal.wide()) - 2);
       this.opened = new Set(); this.jobs = false;
-      this.runs.clear(); this.break = this.words = null; this.prompted = false;
+      this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), agent: this.agent, inside: !!this.agent,
         env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(hint|install|mesg|terminal)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^hint.*\n/, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
@@ -34,7 +35,7 @@ export class Shell {
       let waits;
       Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => { clearTimeout(late); waits?.remove(); });
       const status = await program.done;
-      for (const run of this.runs.values()) run.stop();
+      this.runs.stop();
       for (const answer of this.answers.values()) answer(null);
       this.answers.clear(); terminal.idle = false; terminal.attach(null);
       if (this.over) return;
@@ -102,40 +103,15 @@ export class Shell {
       }, () => {});
       return true;
     }
-    if (kind === 'exec') {
-      const cut = rest.indexOf(':'), run = {early: [], ended: false, out: null, err: null, held: {out: [], err: []}, over: false, stop: () => { run.over = true; this.verbs.stop?.(); }};
-      this.runs.set(rest.slice(0, cut), run);
-      on(() => {}, () => { if (!run.over) run.stop(); this.runs.delete(rest.slice(0, cut)); });
-      to({opened: true});
-      this.exec(JSON.parse(rest.slice(cut + 1)), run).then(status => {
-        run.over = true;
-        for (const name of ['out', 'err']) this.said(run, name, {end: true});
-        // How much it read of its input, which one that was stopped does not say. Nor does a verb that asked for a key,
-        // as what was typed before the question goes to nothing else.
-        const read = run.program ? run.program.took : run.asked ? undefined : 0;
-        to({bytes: encoder.encode(read === undefined ? String(status) : `${status} ${read}`)}); to({end: true});
-      });
-      return true;
-    }
-    if (!['in', 'out', 'err'].includes(kind) || !this.runs.has(rest)) return false;
-    const run = this.runs.get(rest);
-    to({opened: true});
-    if (kind === 'in') {
-      const give = bytes => run.program ? run.program.input(bytes) : run.early.push(bytes);
-      on(give, () => give(new Uint8Array()));
-    } else { run[kind] = to; for (const message of run.held[kind].splice(0)) to(message); on(() => {}, () => { run[kind] = () => {}; }); }
-    return true;
+    return this.runs.serve(kind, rest, to, on);
   }
-  said(run, name, message) { if (run[name]) run[name](message); else run.held[name].push(message); }
 
   /** Runs what the shell asks for: its status. */
   async exec({argv: [name, ...words], cwd, env, tty}, run) {
     delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
-    const say = name => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) this.said(run, name, {bytes}); };
-    const io = {out: say('out'), err: say(tty[1] && tty[2] ? 'out' : 'err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, asks: () => { run.asked = true; }, begun: program => {
-      run.program = program; run.stop = () => { run.over = true; program.kill(); };
-      for (const bytes of run.early.splice(0)) program.input(bytes);
-    }};
+    const say = name => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) run.said(name, {bytes}); };
+    run.stop = () => this.verbs.stop?.();
+    const io = {out: say('out'), err: say(tty[1] && tty[2] ? 'out' : 'err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, asks: () => { run.asked = true; }, begun: program => run.begun(program)};
     try { return await this.command(name, words, io, cwd) ?? 0; } catch (error) { io.err(`${name}: ${error.message}\n`); return 1; }
   }
   /** The name in this tab of the file `name`, as the shell in `cwd` sees it. */

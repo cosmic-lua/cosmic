@@ -1,9 +1,7 @@
 --- The programs a shell starts. In a system's process they are its programs, found on `PATH`; `cosmic` is this program,
 --- whatever `PATH` has. In a web page there are none but those the page runs, which it names in `COSMIC_SHELL_PAGE`.
 ---
---- The page is asked by streams it serves at `/dev/url/`: `exec:<id>:<json>` starts a program and gives its status,
---- `in:<id>`, `out:<id>` and `err:<id>` are its streams. After the status stands how much the program read of its input,
---- where it ended by itself: the shell reads the rest. A page's `exec:` that is closed ends its program.
+--- The page starts them by [`Pages.run`]. What a program left of its input, where it ended by itself, the shell reads.
 
 local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
@@ -14,6 +12,7 @@ local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Machine = require("internal.shell.machine")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local type Shells = require("internal.shell.shell")
@@ -84,18 +83,6 @@ local function join(tasks: {Poll.Task})
   end
 end
 
---- A stream of the page's.
-local record Page
-end
-
-function Page.open(url: string): (Fs.File) | (nil, Failure)
-  local fd, why, errno = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)
-  if fd == nil then return nil, Failure.of_errno(errno, why) end
-  return Fs.from_fd(fd)
-end
-
-local started = 0
-
 local function output_of(launch: Shells.Launch, fd: integer): Flow.Output?
   local open = launch.streams[fd]
   return if open ~= nil then open.output else nil end
@@ -109,8 +96,6 @@ end
 local function start_in_page(launch: Shells.Launch): integer?
   local name = launch.argv[1] or ""
   if not Programs.served(name) then return nil end
-  started = started + 1
-  local id = tostring(started)
   local env: mut {string: Json.Value} = {}
   for var, value in pairs(launch.env) do
     env[var] = value
@@ -121,10 +106,8 @@ local function start_in_page(launch: Shells.Launch): integer?
     ttys[#ttys + 1] = open ~= nil and open.fd == fd
   end
   local words = Json.encode({ argv = Json.array(launch.argv), cwd = launch.cwd, env = env, tty = Json.array(ttys) })!
-  local run <close> = Page.open("exec:" .. id .. ":" .. words)!
-  local into <close> = Page.open("in:" .. id)!
-  local out <close> = Page.open("out:" .. id)!
-  local err <close> = Page.open("err:" .. id)!
+  local run <close> = Pages.run(words)!
+  local into, out, err = run.input, run.output, run.errors
   -- What the program was given, of which it may read less.
   local given: mut {string} = {}
   local feeding = Flow.spawn(function()
@@ -150,7 +133,7 @@ local function start_in_page(launch: Shells.Launch): integer?
   })
   local status = ""
   while true do
-    local text, why = Descriptor.read(run.fd)
+    local text, why = Descriptor.read(run.status.fd)
     if text == nil then Flow.give_up(why) end
     if text == false then break end
     status = status .. text
@@ -428,7 +411,7 @@ end
 --- Opens the stream `url` of the page: what reads it and what writes to it; nil where there is no page, or it has none.
 function Programs.page(url: string): Programs.Served?
   if not in_page then return nil end
-  local file, _ = Page.open(url)
+  local file, _ = Pages.open(url)
   if file == nil then return nil end
   return {
     input = Flow.input(function(): (string | false) | (nil, Failure)
