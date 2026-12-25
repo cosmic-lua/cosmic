@@ -9,8 +9,8 @@ public key, and lets in only what that key signed. It has no names, no addresses
 - To make a box takes an invite. Each is a secret of the Worker, named `INVITE_` and a word, so the repository does not say who may store.
   It has the SHA-256 of a code, how many boxes that may make and the most bytes that a desk may hold,
   `{"hash": "HASH", "desk": 1, "door": 8, "bytes": 100000000}`. `wrangler secret put INVITE_NAME` adds one and `wrangler secret delete` drops
-  it, with no new version of the server. No one can read it back. A code is random and long. A dropped invite makes no more boxes, and those
-  that it made stay.
+  it at once, with no upload of the server. No one can read it back, and the free plan has room for 64. A code is random and long. A dropped
+  invite makes no more boxes, and those that it made stay.
   A desk can take three times those bytes of the account's storage, for what it holds, what it held before and what comes: the free plan has 5 GB
   for all.
 - A desk takes 6000 writes a day, each piece and each new number one, and a door 100. An invite makes 100 boxes in all, those that are gone

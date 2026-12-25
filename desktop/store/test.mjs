@@ -7,7 +7,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex'), invite =
 const dir = fs.mkdtempSync(os.tmpdir() + '/cosmic-store-');
 for (const name of ['server.js', 'wrangler.json']) fs.copyFileSync(`${here}/${name}`, `${dir}/${name}`);
 const allow = (name, code, desk) => `INVITE_${name}='${JSON.stringify({hash: hash(code), desk, door: 2, bytes: 3 << 19})}'\n`;
-fs.writeFileSync(`${dir}/.dev.vars`, allow('ONE', invite, 1) + allow('TWO', 'another invite', 1));
+fs.writeFileSync(`${dir}/.dev.vars`, allow('ONE', invite, 1) + allow('TWO', 'another invite', 1) + allow('WIDE', 'a wrong invite', 'many') + 'INVITE_BAD=a code by mistake\nINVITE_NULL=null\n');
 const server = spawn(process.argv[2] ?? 'wrangler', ['dev', '--port', PORT], {cwd: dir, detached: true, env: {...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1'}});
 let log = ''; for (const out of [server.stdout, server.stderr]) out.on('data', text => { log += text; });
 const over = why => { try { process.kill(-server.pid); } catch { /* It ended. */ } fs.rmSync(dir, {recursive: true, force: true}); if (why) { console.log(log.slice(-3000)); console.error(why); } process.exit(why ? 1 : 0); };
@@ -35,6 +35,7 @@ try {
   is(await fetch(`http://${HOST}/1/${mine.name}`).then(async got => ({status: got.status, bytes: await got.text()})), 401, 'not signed');
   is(await ask(mine, 'POST', '', {invite: 'no', kind: 'desk'}), 403, 'no invite');
   is(await ask(mine, 'POST', '', {invite: 'constructor', kind: 'desk'}), 403, 'no name of an object either');
+  is(await make(mine, 'desk', {invite: 'a wrong invite'}), 403, 'nor one whose limits are no numbers');
   is(await ask(mine, 'POST', '', {invite, kind: 'desk'}, {sent: {invite, kind: 'door'}}), 400, 'another body than was signed');
   // Boxes.
   // One key is one box, of one kind, also where both are asked for at once.
