@@ -7,6 +7,8 @@ import {covered} from './look.js';
 import {models, place} from './kernel.js';
 import {bare} from './terminal.js';
 
+/** How long after a press what it does may cost money. */
+export const PRESS_MS = 5000;
 const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000, HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
@@ -134,7 +136,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null});
+    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null, pressed: 0});
   }
   /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or page do so, or
    *  says yes now to `text`. A no is for this agent alone, until the person writes again. */
@@ -366,10 +368,13 @@ export class Agent {
     if (odd !== undefined || !what.length) throw new Error(`wait takes some of ${KINDS.join(', ')}`);
     return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, AbortSignal.any([this.over.signal, this.waits.signal]))).map(({n, ...one}) => one)};
   }
-  /** Fails where it may not have the person pay for a message to an agent: a page needs their click for each, and so does what a
-   *  page runs. */
+  /** Fails where it may not have the person pay for a message to an agent: a page and an app need their press for each, and so does what
+   *  they run. */
   async pays(by_hand) {
-    if (this.page && !by_hand) throw new Error('a page writes to an agent where the person clicks, once for each click, by cosmic.desk');
+    if (this.page && !by_hand) {
+      by_hand = Date.now() - this.pressed < PRESS_MS; this.pressed = 0;
+      if (!by_hand) throw new Error('an app or a page writes to an agent where the person presses something, once for each press');
+    }
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     if (by_hand || this.typed) this.desk.asked();
   }
