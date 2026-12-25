@@ -1,6 +1,6 @@
 // Takes the desktop elsewhere: `cosmic download` saves a cosmic with all of it inside, sealed (cmd/cosmic/tabos/carry.tl), and the
 // page of `cosmic desktop`, served from such a file, opens it in a browser that has no desktop of its own there.
-const beside = name => new URL(name, import.meta.url).href;
+import {beside} from './parts.js';
 const NAME = 'my-cosmic', WORK = '/tmp';
 const el = (name, text, more = {}) => Object.assign(document.createElement(name), text === undefined ? {} : {textContent: text}, more);
 async function bytes(name) {

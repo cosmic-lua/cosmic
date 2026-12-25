@@ -148,6 +148,7 @@ end
 local function serve(): integer
   local big = string.rep("z", 3000000)
   local trouble: string? = nil
+  local answered = false
   local held = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local _, taken = Net.listen(held.address)
   local _, far = Net.listen(Net.tcp("192.0.2.1", 80))
@@ -163,6 +164,7 @@ local function serve(): integer
     -- So each connection comes while the one before it is kept, idle.
     limits = { connections = 1 },
     handle = function(req: Server.Request): Server.Reply
+      if req.path == "/page" then answered = true end
       if req.path == "/big" then return { status = 200, body = big } end
       return { status = 200, body = req.method .. " " .. req.path .. " from " .. tostring(req.peer!.host) }
     end,
@@ -172,7 +174,11 @@ local function serve(): integer
         if ran.code ~= 0 then trouble = "with a child that failed" end
         print("big " .. tostring(#assert(Http.get("http://127.0.0.1:49152/big", { timeout_ns = Clock.seconds(20) })).body))
         print("the page is next")
-        assert(Clock.sleep(Clock.ms(300)))
+        -- The page asks when it has read that line, which takes long where the machine is busy.
+        for _ = 1, 2000 do
+          if answered then break end
+          assert(Clock.sleep(Clock.ms(10)))
+        end
         server:stop()
       end)
     end,
