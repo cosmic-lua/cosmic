@@ -337,12 +337,17 @@ local function test_a_message_reaches_the_page_without_its_media()
       { type = "image", source = { type = "base64", media_type = "image/png", data = ("A"):rep(size) } },
       { type = "input_audio", input_audio = { data = ("B"):rep(size), format = "wav" } } } } })))
   end
+  -- One in a tool's result too.
+  fx.built.feed(assert(Json.encode({ type = "message", message = { role = "user", content = {
+    { type = "tool_result", tool_use_id = "t1", content = { { type = "text", text = "seen" },
+      { type = "image", source = { type = "base64", media_type = "image/png", data = ("A"):rep(Serve.MAX_EVENT) } } } } } } })))
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     local body = events(client)
-    local text = wrote(body, 2)
+    local text = wrote(body, 3)
     local _, whole = text:gsub('{"message":{"content":%[{"text":"look","type":"text"},{"type":"image"},' ..
         '{"type":"input_audio"}%],"role":"user"},"type":"message"}', "")
     assert(whole == 2, text:sub(1, 1000))
+    assert(text:find('{"content":[{"text":"seen","type":"text"},{"type":"image"}]', 1, true) ~= nil, text:sub(1, 1000))
     assert(body:close())
   end)
 end

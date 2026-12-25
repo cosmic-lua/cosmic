@@ -24,7 +24,9 @@
 --- A tool that fails says why to the model, which goes on from there.
 
 local AgentMcp = require("cosmic.agent.mcp")
+local Attachment = require("cosmic.agent.attachment")
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Git = require("cosmic.git")
 local AgentGithub = require("cosmic.agent.github")
@@ -65,6 +67,8 @@ local record Tools
     --- What a snippet of run gave by [`Host.reply`], where it ran to its end: the turn ends with it, as the model's
     --- reply, and no request asks the model for one.
     mut answer?: string
+    --- The images a snippet of run showed the model by [`Host.show`], which reads them with the text.
+    mut images?: {Attachment.Item}
   end
 
   --- A file a snippet changed: an edit's replacements (the lines they change, with one of context, each cut to 4KB), or
@@ -141,6 +145,10 @@ local record Tools
     amend?: function(name: string, input: Object, result: Result): Result
     --- What a snippet gave by [`Host.reply`] as its answer to the user, where it gave one: the turn ends with it.
     mut answered?: string
+    --- Why the model cannot be shown `images`, those of this call; nil where it can. Nil for no reason ever.
+    unseen?: function(images: {Attachment.Item}): string?
+    --- The images a snippet gave by [`Host.show`].
+    mut images?: {Attachment.Item}
   end
 
   --- A path a call touches, and how: one of [`Sandbox.permits`]'s actions.
@@ -664,10 +672,38 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
   return result.text
 end
 
+--- The most images one snippet shows.
+local IMAGES_MOST <const> = 4
+
+--- Keeps the image that `args` holds in base64, `{data}`, for the model to read with the result of the snippet of `context`.
+local function showing(context: Tools.Context, args: Json.Value): (Json.Value) | (nil, Failure)
+  local fields, _ = Json.to_object(args)
+  local given = fields and fields["data"]
+  if not (given is string) then return nil, Failure.new("the call holds no image") end
+  local bytes, no_base64 = Codec.unbase64(given)
+  if bytes == nil then return nil, no_base64 end
+  local item, no_image = Attachment.new(bytes, "image")
+  if item == nil then return nil, no_image end
+  local images: mut {Attachment.Item} = {}
+  for _, one in ipairs(context.images or {}) do
+    images[#images + 1] = one
+  end
+  if #images == IMAGES_MOST then
+    return nil, Failure.new("a snippet shows at most " .. String.counted(IMAGES_MOST, "image"))
+  end
+  images[#images + 1] = item
+  local unseen = context.unseen
+  local why = if unseen ~= nil then unseen(images) else nil end
+  if why ~= nil then return nil, Failure.new(why) end
+  context.images = images
+  return true
+end
+
 --- What serves the calls a snippet of `context` makes of the agent (history, a read-only query of sessions.db,
 --- git.add, git.commit, git.push, github.pr, mcp.servers, mcp.tools, mcp.call, and use, a tool's call by
 --- [`Host.use`]), each asked of its guard first and given to its amend after, failed or not; use by the tool's own
---- name. A call of no other name is refused before either is asked.
+--- name. An answer and an image to show change nothing, and are only kept. A call of no other name is refused before
+--- either is asked.
 local function served(context: Tools.Context): Worker.Serve
   local answer_of = served_unguarded(context)
   return function(name: string, args: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
@@ -681,10 +717,11 @@ local function served(context: Tools.Context): Worker.Serve
       context.answered = text
       return true
     end
+    if name == "show" then return showing(context, args) end
     if SERVED[name] ~= true then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
           ": it serves history, cosmic, git.add, git.commit, git.push, github.pr, mcp.servers, " ..
-          "mcp.tools, mcp.call, use " ..
+          "mcp.tools, mcp.call, use, show " ..
           "and answer")
     end
     local fields, _ = Json.to_object(args)
@@ -833,6 +870,7 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
   if cut then r.raw = said end
   r.changes = changes_in(answer["changes"])
   if answer["ok"] == true then r.answer = context.answered end
+  r.images = context.images
   return r
 end
 

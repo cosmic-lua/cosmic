@@ -83,6 +83,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local type Doc = require("cosmic.doc")
+local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Poll = require("cosmic.poll")
@@ -962,6 +963,58 @@ function Host.structured(server: string, tool: string, arguments?: {string: Json
     error("mcp: " .. server .. "." .. tool .. ": the tool answered no structuredContent", 2)
   end
   return structured
+end
+
+--- The most bytes of an image that one call carries in base64 (cmd/cosmic/agent_worker.tl, `MAX_CALL`).
+local SHOWN_MOST <const> = 380 * 1024
+
+--- `bytes`, an image, as one call can carry it: a larger one is a JPEG with fewer pixels. One that is cut short is refused
+--- here, as a model's API refuses it, with each later request of the session.
+local function carried(bytes: string): (string) | (nil, Failure)
+  -- Loaded where an image is shown, as the worker reads this module before each first snippet.
+  local Image = require("cosmic.image")
+  local whole, why = Image.decode(bytes)
+  if whole == nil then return nil, why end
+  if #bytes <= SHOWN_MOST then return bytes end
+  local longest = math.max(whole.width, whole.height)
+  for _, side in ipairs({ 1568, 1000, 600 }) do
+    local scale = math.min(1.0, side / longest)
+    local small, small_why = Image.resize(whole, math.max(1, math.floor((whole.width * scale) + 0.5)),
+      math.max(1, math.floor((whole.height * scale) + 0.5)))
+    if small == nil then return nil, small_why end
+    local jpeg, jpeg_why = Image.encode(small, { format = "jpeg", quality = 85 })
+    if jpeg == nil then return nil, jpeg_why end
+    if #jpeg <= SHOWN_MOST then return jpeg end
+  end
+  return nil, Failure.new("the image is too large to show: cut out the part that matters")
+end
+
+--- Shows the model an image with what the snippet prints, once the snippet has ended: `image` is the bytes of a PNG,
+--- JPEG, GIF or WebP (`Host.show(Fs.read("plot.png")!)`), or what a tool of an MCP server replied, whose images are all shown. At
+--- most four a snippet; a large one is made smaller. Raises where it fails, as "host: show: ...": also where the model
+--- takes no images.
+--- @entry an agent's snippet calls it by name
+function Host.show(image: string | Host.Result)
+  local all: mut {string} = {}
+  if image is string then
+    all[1] = image
+  else
+    for _, block in ipairs(image.content) do
+      local data = block["data"]
+      if block["type"] == "image" and data is string then
+        local bytes, why = Codec.unbase64(data)
+        if bytes == nil then raise("show", why) end
+        all[#all + 1] = bytes
+      end
+    end
+    if #all == 0 then error("host: show: the tool's reply holds no image", 2) end
+  end
+  for _, bytes in ipairs(all) do
+    local small, why = carried(bytes)
+    if small == nil then raise("show", why) end
+    local _, refused = Host.call("show", { data = Codec.base64(small) })
+    if refused ~= nil then error(tostring(refused), 2) end
+  end
 end
 
 --- Ends the turn with `text` as the reply to the user, once the snippet has run to its end: no request asks the model
