@@ -62,11 +62,10 @@ function halt() {
   asked.clear(); kernel.cut();
 }
 
-// The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null. A store from before each had
-// a key has none, and `why` says why it still has not.
+// The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null.
 /** Whether this is the loopback, where a test drives the page. */
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
-const keep = {pool: null, lock: null, key: undefined, why: ''};
+const keep = {pool: null, lock: null, key: undefined};
 /** The stores there are, the one to use first: the newest whole one. */
 async function stores() {
   const root = await navigator.storage.getDirectory(), all = [];
@@ -85,8 +84,6 @@ function note(text) { lines.push(`${new Date().toLocaleTimeString()}  ${text}`);
 let looking = null;
 const on = {
   ready() { started(); },
-  /** The store could not be made: the one from before goes on. */
-  unmade({from, why}) { Object.assign(keep, {pool: from, key: undefined, why}); note('The files are not encrypted: ' + why); },
   login({url}) {
     link = url; who('waits for your approval');
     if (waiting) return waiting.login(url);
@@ -197,12 +194,11 @@ const tab = {
   cancel: () => cosmic('wireguard cancel').catch(() => {}),
   locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
-  unsealed: () => !!self.PublicKeyCredential && !!keep.key && !tab.locked() && !open_said,
+  unsealed: () => !!self.PublicKeyCredential && !tab.locked() && !open_said,
   async leave_open() { open_said = true; await word('open', true); },
   unask() { Lock.over.abort(new Error('stopped')); Lock.over = new AbortController(); },
   async lock() {
     if (tab.locked()) throw new Error('this tab is locked with a passkey already');
-    if (!keep.key) throw new Error(`the files of this tab have no key yet: ${keep.why}. Load the page again, which tries it once more`);
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
     const {signal} = Lock.over, lock = await Lock.make(signal);
     signal.throwIfAborted();
@@ -337,7 +333,7 @@ function hold() {
     return lock && new Promise(() => {});
   }));
 }
-/** Opens the store in use, and resolves once cosmic runs. `make` has it made first, of the files of the store `from`, if there is one. */
+/** Opens the store in use, and resolves once cosmic runs. `make` has it made first. */
 function start(make) {
   const mine = worker = new Worker(beside('worker.js'), {type: 'module'});
   mine.onmessage = ({data}) => {
@@ -350,7 +346,7 @@ function start(make) {
   mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
   return new Promise((done, fail) => {
     started = done; failed = fail;
-    COSMIC.start(mine, {pool: keep.pool, key: keep.key, make: make && {...make, ...keep}, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).then(() => {
+    COSMIC.start(mine, {pool: keep.pool, key: keep.key, make, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).then(() => {
       if (mine !== worker) COSMIC.stop(mine);
     }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
@@ -1533,19 +1529,21 @@ const lingered = new Promise(done => {
 async function land() {
   // The site answers an address that it has no page for with this one.
   if (NAME === null) return splash('Nothing is here', 'No page has this address.', 'To the desktop', () => location.assign('/'));
-  // Loaded again, since the other tab may have moved the store to a newer version; but a link's key, which is held in
+  // Loaded again, since the other tab may have another version of the page, or another store; but a link's key, which is held in
   // this page alone, would be lost.
   if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());
   early();
   const [first] = await stores(), store = first?.whole ? first : null;
   // What was left where a store was made, or erased, and that was cut off.
   await clear(store?.name);
-  if (!store?.lock && !store?.key) {
-    // There is none yet, or one from before a store had a key: its files go to one that has.
-    const key = crypto.getRandomValues(new Uint8Array(32));
-    Object.assign(keep, {pool: `${BASE}-${Math.max(Date.now(), 1 + (store?.made ?? 0))}`, key});
-    await desktop({from: store?.name});
-    return clear(keep.pool);
+  if (!store) {
+    Object.assign(keep, {pool: `${BASE}-${Date.now()}`, key: crypto.getRandomValues(new Uint8Array(32))});
+    return desktop(true);
+  }
+  // One from before a store had a key.
+  if (!store.lock && !store.key) {
+    await lingered;
+    return splash('A new version', 'The files in this tab are from an older version of the desktop, which this one does not open. Start over erases them, and gives you a new desktop.', '', null, true);
   }
   Object.assign(keep, {pool: store.name, lock: store.lock});
   if (tab.locked()) {
