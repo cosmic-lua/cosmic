@@ -48,7 +48,7 @@ end
 function OpenRouterSignIn.key(pasted: string, verifier: string, opts: OpenRouterSignIn.Options): (string) | (nil, Failure)
   local code = String.trim(pasted)
   if code:sub(1, 3) == "sk-" then return code end
-  if code == "" or code:find("[%s%c\"']") ~= nil or code:find("sk-", 1, true) ~= nil then
+  if code == "" or code:find("[%s%c\"']") ~= nil or code:find("=[^=]") ~= nil or code:find("%f[%w]sk%-") ~= nil then
     return refuse("this is neither a code nor a key alone")
   end
   local send: Oauth.Request = opts.request or Http.request

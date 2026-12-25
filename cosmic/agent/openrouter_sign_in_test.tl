@@ -51,7 +51,7 @@ local function test_only_a_code_is_sent()
       end })
   end
   assert(assert(pasted(" sk-or-v1-abc\n")) == "sk-or-v1-abc")
-  for _, text in ipairs({ "", " ", "OPENROUTER_API_KEY=sk-or-v1-abc", "'sk-or-v1-abc'", '"quoted"', "two words" }) do
+  for _, text in ipairs({ "", " ", "OPENROUTER_API_KEY=sk-or-v1-abc", "OTHER_KEY=AIzaabc", "'sk-or-v1-abc'", '"quoted"', "two words" }) do
     local key, why = pasted(text)
     assert(key == nil and tostring(why):find("neither a code nor a key", 1, true) ~= nil, tostring(why))
   end
