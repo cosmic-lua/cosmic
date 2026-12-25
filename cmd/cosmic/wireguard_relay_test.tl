@@ -77,6 +77,8 @@ local function test_a_line_says_what_to_relay()
     { argv = { "--token-file=t", "--agree-tos", "--domain=a.example", "--state=", "192.0.2.1:1" }, code = bare.refused, says = "--state takes" },
     { argv = { "--token-file=t", "--agree-tos", "--domain=a.example", "--directory=http://a.example", "192.0.2.1:1" },
       code = bare.refused, says = "https URL" },
+    { argv = { "--token-file=t", "--agree-tos", "--domain=a.example", "--directory=https://", "192.0.2.1:1" },
+      code = bare.refused, says = "https URL" },
     { argv = { "--token-file=t", "--agree-tos", "--domain=a.example", "--listen=0.0.0.0:80", "192.0.2.1:1" },
       code = bare.refused, says = "port 80" },
     { argv = { "--token-file=gone", "192.0.2.1:1" }, code = bare.undone, says = "gone: No such file" },

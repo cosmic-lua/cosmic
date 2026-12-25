@@ -80,10 +80,14 @@
 --- Clients then connect to `wss://relay.example.com/`. It listens at port
 --- 443 of every IPv4 address (`--listen '[::]:443'` takes IPv6 too), and
 --- at port 80 of the same, where Let's Encrypt checks the name: both have
---- to be reached from outside. On Linux a user other than root needs
+--- to be reached from outside. Port 80 sends anything else to port 443,
+--- whatever `--listen` says. On Linux a user other than root needs
 --- `CAP_NET_BIND_SERVICE` for them. The certificate and its keys stay in
 --- `--state`, and one relay at a time uses that directory. `--directory`
---- names another ACME server. Clients need a post-quantum key exchange,
+--- names another ACME server, whose certificate is kept apart unless
+--- `--state` says where. While the authority cannot be reached or cannot
+--- check the name, the relay says so and tries again; it ends where the
+--- authority refuses for good. Clients need a post-quantum key exchange,
 --- as today's browsers have.
 ---
 --- With no `--domain` it listens on the loopback, in the clear, for
@@ -92,12 +96,14 @@
 --- the network unencrypted. The token comes in the
 --- `Sec-WebSocket-Protocol` header, as a browser sends no other, and a
 --- server in front may log it: Caddy does with each request that it could
---- not pass on, unless its log's `format filter` deletes
---- `request>headers>Sec-Websocket-Protocol`.
+--- not pass on, unless its log's `format filter` deletes both
+--- `request>headers>Sec-Websocket-Protocol` and
+--- `request>headers>Sec-WebSocket-Protocol`.
 ---
 --- It serves at most 64 clients at once, and one more gets 503. Its lines
 --- on standard error say who came, who went and why one was refused, and
---- never show the token. Its exit codes are `proxy`'s.
+--- never show the token. Its exit codes are `proxy`'s, and 5 is also a
+--- certificate that the authority refused.
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -130,7 +136,7 @@ local command: Flags.Command = {
         ["--agree-tos"] = { about = "accept the certificate authority's terms of service; needed with --domain" },
         ["--directory"] = { value = "url", about = "another ACME server's directory than Let's Encrypt's" },
         ["--state"] = { value = "dir",
-          about = "where the certificate is kept (default $XDG_DATA_HOME/cosmic/wireguard-relay/<name>)" },
+          about = "where the certificate is kept (default a directory for the name in $XDG_DATA_HOME/cosmic/wireguard-relay)" },
         ["--token-file"] = { value = "file", about = "a file holding the token every client gives; needed" },
         ["--origin"] = { value = "url", about = "a site whose pages may connect; may be repeated" },
       },

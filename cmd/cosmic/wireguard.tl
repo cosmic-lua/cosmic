@@ -8,8 +8,8 @@
 --- file is refused where its group or others may read it.
 ---
 --- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
---- file it could not read or refuses, or a tunnel or a port that did not
---- come up. Complaints go to standard error as `cosmic: wireguard: ...`.
+--- file it could not read or refuses, a tunnel or a port that did not
+--- come up, or a certificate that the relay could not get or keep. Complaints go to standard error as `cosmic: wireguard: ...`.
 --- Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`. `cosmic wireguard relay`
 --- is [`cmd.cosmic.wireguard_relay`]'s, with the same exit codes.
 
@@ -187,7 +187,7 @@ verb.spec = {
   tests = { "cmd.cosmic.wireguard_test", "cmd.cosmic.wireguard_relay_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`wireguard` serves its proxy or relay until stopped: it exits 0 on a stop, 2 when it refuses the command line, 5 when it refuses the config or the token, a file could not be read or its group or others may read it, or the tunnel, the port or the certificate's directory did not come up.",
+  exits = "`wireguard` serves its proxy or relay until stopped: it exits 0 on a stop, 2 when it refuses the command line, 5 when it refuses the config or the token, a file could not be read or its group or others may read it, the tunnel or the port did not come up, or the relay got no certificate or directory to keep it in.",
   passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/wireguard_test.tl)",
 }
 

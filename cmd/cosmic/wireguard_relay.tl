@@ -109,9 +109,9 @@ local function is_domain(name: string): boolean
   return labels > 1
 end
 
---- What `parsed` says of the relay's certificate, nil where it asks for none, and why it is refused, "" where it is not.
---- `at` is where the relay listens.
-local function public_of(parsed: Flags.Parsed, at: ProxyLine.At): WireguardRelay.Public?, string
+--- The name `parsed` wants a certificate for, nil where it asks for none, and why the line is refused, "" where it is
+--- not. `at` is where the relay listens.
+local function domain_of(parsed: Flags.Parsed, at: ProxyLine.At): string?, string
   local given, directory, agreed = parsed.values["--domain"], parsed.values["--directory"], parsed.set["--agree-tos"] == true
   local state = parsed.values["--state"]
   if given == nil then
@@ -120,12 +120,11 @@ local function public_of(parsed: Flags.Parsed, at: ProxyLine.At): WireguardRelay
     end
     return nil, ""
   end
-  local domain = given:lower()
-  if not is_domain(domain) then
+  if not is_domain(given) then
     return nil, "--domain takes this machine's public name, such as relay.example.com"
   end
-  if directory ~= nil and directory:sub(1, 8):lower() ~= "https://" then
-    return nil, "--directory is an https URL"
+  if directory ~= nil and directory:find("^https://[^/?#]") == nil then
+    return nil, "--directory takes an https URL"
   end
   if not agreed then
     return nil, "--domain asks a certificate authority for a certificate: accept its terms of service with --agree-tos" ..
@@ -135,13 +134,21 @@ local function public_of(parsed: Flags.Parsed, at: ProxyLine.At): WireguardRelay
     return nil, "--listen: port 80 is where the certificate authority checks the name"
   end
   if state == "" then return nil, "--state takes a directory" end
-  local dir = state
+  return given:lower(), ""
+end
+
+--- What serves `domain` its certificate, as `parsed` says, or nil and why there is no directory to keep it in.
+local function public_of(parsed: Flags.Parsed, domain: string, at: ProxyLine.At): WireguardRelay.Public?, string
+  local directory = parsed.values["--directory"]
+  local dir = parsed.values["--state"]
   if dir == nil then
     local base, why = Fs.data_dir("cosmic")
     if base == nil then
       return nil, "no default state directory (" .. tostring(why) .. "); give --state"
     end
-    dir = base .. "/wireguard-relay/" .. domain
+    -- A kept certificate is served whoever signed it, so that of a trial's authority is kept apart.
+    local authority = if directory ~= nil then "@" .. directory:match("^https://([^/?#]+)")! else "" end
+    dir = base .. "/wireguard-relay/" .. domain .. authority
   end
   return {
     domain = domain, check = Net.tcp(at.address.host!, CHECK),
@@ -175,7 +182,7 @@ function WireguardRelay.run(parsed: Flags.Parsed, read: function(path: string): 
   local at, astray = ProxyLine.listen(parsed.values["--listen"] or
       (if parsed.values["--domain"] ~= nil then "0.0.0.0:443" else "127.0.0.1:1081" end))
   if at == nil then return refuse(astray) end
-  local public, unfit = public_of(parsed, at)
+  local domain, unfit = domain_of(parsed, at)
   if unfit ~= "" then return refuse(unfit) end
   local file = parsed.values["--token-file"]
   if file == nil then
@@ -193,6 +200,15 @@ function WireguardRelay.run(parsed: Flags.Parsed, read: function(path: string): 
     complain(("--token-file: %s: its first line is the token, at least %d letters, digits, - or _, as `cosmic rand token` prints"):format(
       file, Relay.TOKEN_LEAST))
     return bare.undone
+  end
+  local public: WireguardRelay.Public? = nil
+  if domain ~= nil then
+    local opened, no_state = public_of(parsed, domain, at)
+    if opened == nil then
+      complain(no_state)
+      return bare.undone
+    end
+    public = opened
   end
   return start({ endpoints = endpoints, token = token, origins = origins, at = at, public = public })
 end
