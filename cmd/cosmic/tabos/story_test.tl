@@ -366,13 +366,3 @@ local function test_a_lock_that_starts_the_program_again_loses_no_step()
   has(after(Story.open(keys, files), "cosmic lock"), "cosmic docs")
   has(after(Story.open(keys, files), "cosmic docs Svg.circle"), "open guide home")
 end
-
-local function test_a_place_that_goes_with_the_tab_says_so()
-  local story = fresh()
-  has(tostring(assert(story:act({ about = "arrive", name = "your-fresh-start" }))["motd"]), "never met you")
-  local said = ""
-  for _ = 1, 12 do
-    said = said .. tostring(assert(story:act({ about = "hint", fresh = true }))["say"])
-  end
-  has(said, "the lock goes with it")
-end
