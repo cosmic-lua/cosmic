@@ -210,10 +210,11 @@ end
 local function test_what_is_called_may_yield()
   local answer: mut {string} = {}
   local task = coroutine.create(function()
-    answer[1] = tostring(Compiled.call(function(...: any): any...
+    local got = Compiled.call(function(...: any): any...
       coroutine.yield()
-      return "after the wait"
-    end))
+      return (...)
+    end, "after the wait")
+    answer[1] = tostring(got)
   end)
   assert(coroutine.resume(task))
   assert(answer[1] == nil and coroutine.status(task) == "suspended")
