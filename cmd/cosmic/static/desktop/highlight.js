@@ -169,11 +169,11 @@ export function editor(value, read) {
   const finds = says => {
     colors.found(true);
     let went = false;
-    const goes = () => { went = true; }, looks = finder(back, says, () => { text.scrollTop = back.scrollTop; });
-    text.addEventListener('focus', goes);
+    const goes = () => { went = true; }, steps = ['focus', 'input', 'keydown', 'pointerdown'], looks = finder(back, says, () => { text.scrollTop = back.scrollTop; });
+    for (const step of steps) text.addEventListener(step, goes);
     return {look(words) { went = false; looks.look(words); }, go(step) { went = false; looks.go(step); }, drop(had) {
       const mark = looks.drop();
-      text.removeEventListener('focus', goes);
+      for (const step of steps) text.removeEventListener(step, goes);
       if (had && !went && mark?.startContainer.isConnected) text.setSelectionRange(colors.place(mark.startContainer, mark.startOffset), colors.place(mark.endContainer, mark.endOffset));
       colors.found(false);
     }};
