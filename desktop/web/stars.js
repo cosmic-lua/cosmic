@@ -4,14 +4,13 @@
 // and fades; between two there is nothing to do, and none does where less motion is asked for or the page is hidden.
 /** Where the stars of what was done stand, in hundredths of the sky: beside a terminal in the middle, where there is room. */
 const DONE = [[9, 22], [91, 13], [14, 71], [87, 66], [30, 7], [72, 93], [5, 47], [95, 40], [47, 95], [58, 5], [22, 90], [81, 28], [12, 9], [93, 88], [17, 42], [84, 82], [38, 91]];
+/** How far a star goes around the middle on its way out, in radians. */
+const SWIRL = 1.1;
+const rgb = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
 export function sky(canvas, loading) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  let stars = [], timer, lit = [];
+  let stars = [], all = [], timer, lit = [];
   const place = number => { const [x, y] = DONE[(number - 1) % DONE.length]; return {x: x * canvas.clientWidth / 100, y: y * canvas.clientHeight / 100}; };
-  /** Where a star at `x`, `y` is on its way out of the galaxy: `way` is 0 in it and 1 at its place. */
-  let way = 1;
-  const from = (x, y, turn) => { const wide = canvas.clientWidth, tall = canvas.clientHeight, a = turn * 40, r = 8 + 90 * turn ** 0.7, u = r * Math.cos(a), v = r * Math.sin(a) * 0.5;
-    return [x * way + (wide / 2 + u * 0.95 + v * 0.31) * (1 - way), y * way + (tall * 0.42 - u * 0.31 + v * 0.95) * (1 - way)]; };
   function draw() {
     const scale = Math.min(devicePixelRatio || 1, 2), {clientWidth: wide, clientHeight: tall} = canvas, pen = canvas.getContext('2d');
     canvas.width = wide * scale; canvas.height = tall * scale;
@@ -19,16 +18,16 @@ export function sky(canvas, loading) {
     // The same sky each time.
     let seed = 20261224;
     const next = () => { seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ seed >>> 12) >>> 0) / 2 ** 32; };
-    stars = [];
+    stars = []; all = [];
     for (let left = Math.round(wide * tall / 6000); left > 0; left--) {
       const far = next() ** 3, star = {x: next() * wide, y: next() * tall, size: 0.45 + 0.75 * far, light: 0.2 + 0.6 * far, tint: next()};
       pen.globalAlpha = star.light;
       pen.fillStyle = star.tint < 0.12 ? '#97c4ff' : star.tint < 0.18 ? '#ffde80' : '#fafafa';
-      const [x, y] = way === 1 ? [star.x, star.y] : from(star.x, star.y, next_turn(left));
-      pen.beginPath(); pen.arc(x, y, star.size, 0, 7); pen.fill();
+      pen.beginPath(); pen.arc(star.x, star.y, star.size, 0, 7); pen.fill();
+      all.push(star);
       if (far > 0.35) stars.push(star);
     }
-    if (way === 1) for (const {x, y} of lit.map(place)) {
+    for (const {x, y} of lit.map(place)) {
       const glow = pen.createRadialGradient(x, y, 0, x, y, 9);
       glow.addColorStop(0, '#ffcc8166'); glow.addColorStop(1, '#ffcc8100');
       pen.globalAlpha = 1; pen.fillStyle = glow; pen.fillRect(x - 9, y - 9, 18, 18);
@@ -39,37 +38,92 @@ export function sky(canvas, loading) {
   glint.className = 'glint'; canvas.after(glint);
   function shine() {
     clearTimeout(timer);
-    if (calm.matches || document.hidden || !stars.length || canvas.classList.contains('still')) return;
+    if (calm.matches || document.hidden || !stars.length || flying || canvas.classList.contains('still')) return;
     timer = setTimeout(() => {
       const {x, y} = stars[Math.floor(Math.random() * stars.length)];
       glint.style.transform = `translate(${x}px, ${y}px)`;
       glint.animate([{opacity: 0}, {opacity: 0.85, offset: 0.4}, {opacity: 0}], {duration: 2600, easing: 'ease-in-out'}).onfinish = shine;
     }, 1500 + Math.random() * 4000);
   }
-  /** A number from 0 to 1 for the star `n`, which takes none of those that place it. */
-  function next_turn(n) { return n * 0.618034 % 1; }
   canvas.classList.add('still');
-  let settle;
+  let settle, flying = false;
   draw(); shine();
-  new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { draw(); shine(); }, 60); }).observe(canvas);
+  new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (!flying) { draw(); shine(); } }, 60); }).observe(canvas);
   document.addEventListener('visibilitychange', shine); calm.addEventListener('change', shine);
-  let shown = null, looks;
+  /** The stars of the galaxy as they stand now, in its own plane, and the way from there to the canvas. */
+  function galaxy() {
+    const node = loading.querySelector('.galaxy'), size = node.offsetWidth / 200, box = canvas.getBoundingClientRect(), at = node.getBoundingClientRect(), out = [];
+    for (const ring of node.children) {
+      const turned = new DOMMatrix(getComputedStyle(ring).transform);
+      for (const path of ring.children) {
+        const [tint, wide, light] = ['stroke', 'stroke-width', 'opacity'].map(name => path.getAttribute(name));
+        for (const [, x, y] of path.getAttribute('d').matchAll(/M(-?\d+) (-?\d+)/g)) {
+          const {x: u, y: v} = turned.transformPoint({x: x * size, y: y * size});
+          out.push({far: Math.hypot(u, v), angle: Math.atan2(v, u), size: wide * size / 2, light: Number(light), tint: rgb(tint)});
+        }
+      }
+    }
+    return {out, plane: new DOMMatrix(getComputedStyle(node).transform), x: at.x + at.width / 2 - box.x, y: at.y + at.height / 2 - box.y};
+  }
+  /** Lets the galaxy go: each star of the sky was one of its stars, and goes to its place on a spiral in the galaxy's plane, the
+   *  outer ones first. The others go farther, and out. Answers when they are there. */
+  function fly(lasts) {
+    const {out, plane, x, y} = galaxy(), back = plane.inverse(), round = 2 * Math.PI, turn = angle => ((angle % round) + round) % round;
+    // Those that lie on about the same line from the middle go together, so that few ways cross.
+    const goals = all.map(star => { const {x: u, y: v} = back.transformPoint({x: star.x - x, y: star.y - y}); return {star, far: Math.hypot(u, v), angle: Math.atan2(v, u), tint: rgb(star.tint < 0.12 ? '#97c4ff' : star.tint < 0.18 ? '#ffde80' : '#fafafa')}; })
+      .sort((a, b) => turn(a.angle) - turn(b.angle));
+    out.sort((a, b) => turn(a.angle - SWIRL) - turn(b.angle - SWIRL));
+    const most = Math.max(...out.map(({far}) => far)), chosen = new Map(goals.map((goal, i) => [Math.floor(i * out.length / goals.length), goal]));
+    const ways = out.map((from, i) => {
+      const goal = chosen.get(i), angle = goal ? goal.angle : from.angle - SWIRL * 1.2;
+      // The galaxy turns against the clock, and so does the way out.
+      return {from, goal, far: goal ? goal.far : from.far * 2.6 + 60, by: -turn(from.angle - angle), wait: 0.3 * (1 - from.far / most)};
+    });
+    // A sky with more stars than the galaxy has: the rest appear.
+    const rest = goals.filter(goal => ![...chosen.values()].includes(goal));
+    const pen = canvas.getContext('2d'), scale = Math.min(devicePixelRatio || 1, 2), tilt = Math.atan2(plane.b, plane.a), flat = Math.hypot(plane.c, plane.d);
+    return new Promise(done => {
+      const first = performance.now(), step = now => {
+        const t = (now - first) / lasts;
+        if (t >= 1 || document.hidden) return done();
+        pen.setTransform(scale, 0, 0, scale, 0, 0); pen.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+        for (const {from, goal, far, by, wait} of ways) {
+          const part = Math.min(1, Math.max(0, (t - wait) / 0.7)), way = part * part * part * (part * (6 * part - 15) + 10);
+          const light = from.light + ((goal ? goal.star.light : 0) - from.light) * (goal ? way : Math.min(1, way * 1.5));
+          if (light <= 0) continue;
+          const angle = from.angle + by * way, r = from.far + (far - from.far) * way, at = plane.transformPoint({x: r * Math.cos(angle), y: r * Math.sin(angle)});
+          pen.globalAlpha = light; pen.fillStyle = `rgb(${from.tint.map((one, i) => Math.round(one + ((goal ? goal.tint[i] : one) - one) * way)).join(' ')})`;
+          const wide = from.size + ((goal ? goal.star.size : from.size) - from.size) * way;
+          // In the galaxy a star is as flat as its plane.
+          pen.beginPath(); pen.ellipse(x + at.x, y + at.y, wide, wide * (flat + (1 - flat) * way), tilt, 0, 7); pen.fill();
+        }
+        for (const {star, tint} of rest) { pen.globalAlpha = star.light * t; pen.fillStyle = `rgb(${tint.join(' ')})`; pen.beginPath(); pen.arc(star.x, star.y, star.size, 0, 7); pen.fill(); }
+        requestAnimationFrame(step);
+      };
+      step(first);
+      document.addEventListener('visibilitychange', () => document.hidden && done(), {once: true});
+    });
+  }
+  let shown = null, looks, open = false, flown = Promise.resolve();
   return {
-    /** Ends the wait: the galaxy's stars go to their places, where it was on the screen, and else they stand there at once. */
-    open() {
-      if (!canvas.classList.contains('still')) return;
-      canvas.classList.remove('still'); shine();
-      const seen = loading && Number(getComputedStyle(loading).opacity) > 0.2, end = () => { way = 1; draw(); loading?.remove(); };
-      if (!seen || calm.matches || document.hidden) return end();
-      loading.classList.add('gone');
-      const first = performance.now(), step = now => { const t = (now - first) / 2400; if (t >= 1) return end(); way = 1 - (1 - Math.max(0, t)) ** 3; draw(); requestAnimationFrame(step); };
-      way = 0; requestAnimationFrame(step);
+    /** Ends the wait: the galaxy's stars go to their places, and the windows come after them, both faster for whoever is in a
+     *  `hurry`. Where the galaxy was not seen, all is there at once. */
+    open(hurry = false) {
+      if (open) return;
+      open = true;
+      const end = () => { document.body.classList.remove('arriving', 'hurry'); flying = false; draw(); shine(); loading?.remove(); };
+      if (!loading || !(Number(getComputedStyle(loading).opacity) > 0.2) || calm.matches || document.hidden) { canvas.classList.remove('still'); return end(); }
+      flying = true;
+      flown = fly(hurry ? 1500 : 3600).then(end, end);
+      document.body.classList.add('arriving'); document.body.classList.toggle('hurry', hurry);
+      canvas.classList.remove('still'); loading.classList.add('gone');
     },
+    opened: () => open,
     /** Lights the stars of `numbers`; `fresh` ones flare. */
     light(numbers, fresh = false) {
       const more = numbers.filter(number => !lit.includes(number));
       if (!more.length) return;
-      lit = numbers; draw();
+      lit = numbers; if (!flying) draw();
       if (fresh && !calm.matches) for (const {x, y} of more.map(place)) {
         const flare = document.createElement('i');
         flare.className = 'glint flare'; canvas.after(flare);
@@ -79,10 +133,11 @@ export function sky(canvas, loading) {
     /** Shows the picture at `url`, or none. A `fresh` one is seen through the windows for a moment. One that is damaged changes nothing. */
     async paint(url, fresh = false) {
       const image = url && Object.assign(document.createElement('img'), {className: 'heaven', alt: '', src: url});
+      await flown;
       if (image && !await image.decode().then(() => true, () => false)) return;
       const last = shown;
       shown = image;
-      if (image) { (last ?? glint).after(image); image.animate([{opacity: 0}, {opacity: 1}], {duration: calm.matches ? 0 : fresh ? 1600 : 500, easing: 'ease-out'}); }
+      if (image) { (last ?? glint).after(image); image.animate([{opacity: 0}, {opacity: 1}], {duration: calm.matches ? 0 : fresh ? 1600 : 1200, easing: 'ease-out'}); }
       if (last) last.animate([{opacity: 1}, {opacity: 0}], {duration: calm.matches ? 0 : 900}).onfinish = () => last.remove();
       document.body.classList.toggle('painted', !!image);
       if (image && fresh) { document.body.classList.add('looking'); clearTimeout(looks); looks = setTimeout(() => document.body.classList.remove('looking'), 3200); }

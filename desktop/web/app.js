@@ -364,8 +364,8 @@ async function resume() {
 }
 /** What stands before the desktop: a lock, or a stop. */
 function splash(title, text, act, does, more = false) {
-  heaven.open();
-  $('gate').hidden = false; $('title').textContent = title; $('note').textContent = text;
+  $('gate').hidden = false; heaven.open(hurry);
+  $('title').textContent = title; $('note').textContent = text;
   $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('over').hidden = !more;
 }
 async function desktop(key) {
@@ -381,7 +381,7 @@ async function desktop(key) {
   // What a fresh start left goes, where none is open now.
   if (!FRESH) navigator.locks.request('tab-fresh', {ifAvailable: true}, lock => lock && clear(null, /^tab-fresh(-\d+)?$/)).catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  await lingered; await back(); heaven.open();
+  await lingered; await back(); heaven.open(hurry);
   painted().catch(error => note(error.message));
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
@@ -1103,12 +1103,13 @@ function browse(url, from, {agent, title, html} = {}) {
 }
 
 /** How long the galaxy turns before the desktop is there, in milliseconds. */
-const LINGER = 4000;
+const LINGER = 6600;
+let hurry = false;
 /** Over once the galaxy has turned for a while, however fast the page loads: at once for whoever presses a key or taps, and where nothing moves. */
 const lingered = new Promise(done => {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) return done();
   setTimeout(done, LINGER - performance.now());
-  for (const what of ['keydown', 'pointerdown']) addEventListener(what, done, {once: true, capture: true});
+  for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { if (!heaven.opened()) hurry = true; done(); }, {once: true, capture: true});
 });
 async function land() {
   // Loaded again, since the other tab may have moved the store to a newer version; but a link's key, which is held in
