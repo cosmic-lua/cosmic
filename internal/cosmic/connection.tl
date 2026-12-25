@@ -938,7 +938,7 @@ local record Connection
     --- connection fails "Operation timed out" (ETIMEDOUT), so one whose
     --- peer vanished without a FIN or RST ends. 60 seconds by default, so
     --- a dead peer's connection ends in 10 minutes and an idle one sends a
-    --- probe a minute; 0 for none. A unix connection ignores it.
+    --- probe a minute; 0 for none. A unix connection ignores it, and a page has none.
     keepalive_ns?: integer
   end
 

@@ -98,6 +98,9 @@ local record Pipeline
     --- `c and x or y` (and_ternary) and operators that mix without parentheses (mixed_operators) are let pass in it
     --- too. An agent's snippet is not one: it is told the rewrite, so the model learns it.
     mut throwaway?: boolean
+    --- Whether the text goes on: it is a session of `cosmic repl` so far, so a name its later entries may read is no
+    --- fault where it is assigned and not yet read, nor is a local declared again.
+    mut goes_on?: boolean
     --- Whether a text checked alone is held to what a run of its tree holds it to besides the checker: the error-slot
     --- discipline ([`internal.build.syntax_contracts`]). A run holds it to none, and so does a snippet, which no one calls.
     mut contracts?: boolean
@@ -1287,13 +1290,14 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   local allowed: {string} = if declared_return == true then {}
     elseif options.throwaway == true then { "export_not_declared", "and_ternary", "mixed_operators" }
     else { "export_not_declared" } end
-  for _, line in ipairs(build:held(result, false, { checked = allowed })) do
+  local redeclared: {string} = if options.goes_on == true then { "shadows" } else {} end
+  for _, line in ipairs(build:held(result, false, { checked = allowed, scoped = redeclared })) do
     told[#told + 1] = line
   end
   if not result.broken then
     for _, w in ipairs(result.warnings) do
       -- Lax, an unused name is let pass; an unread value, the sign of a wrong name, is still told.
-      if options.lax ~= true or not w.code:find("^unused_") then
+      if (options.lax ~= true or not w.code:find("^unused_")) and (options.goes_on ~= true or w.code ~= "unread") then
         local line = ErrorRender.line(file, w)
         told[#told + 1] = { text = line, file = file, problem = w }
       end
