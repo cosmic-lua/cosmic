@@ -3,7 +3,7 @@
 import {invitation, invitations, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Events} from './events.js';
-import {LOOK, PLAIN, base, covered, dress} from './look.js';
+import {LOOK, PLAIN, base, covered, dress, told, variables} from './look.js';
 import {Agent, Asker, kept_from_agents, named, plainly} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
@@ -604,11 +604,11 @@ async function dressed(css) {
 const desk = {
   /** The look of the desktop, or with `css` another one, which is a file of the person's. */
   async style(css) {
-    if (css === undefined) return {css: decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array()), base: base(), problems: []};
+    if (css === undefined) return {css: decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array()), variables: variables(), base: base(), problems: []};
     const {taken, problems} = await dressed(css);
-    if (!taken) { await dressed(); return {css: decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array()), problems, theirs: []}; }
+    if (!taken) { await dressed(); return {css: decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array()), variables: variables(), problems, theirs: []}; }
     if (!await kernel.bytes(LOOK)) await kernel.write(LOOK, new Uint8Array());
-    return {css, problems, theirs: await kernel.drawn(LOOK, encoder.encode(css)) ? [LOOK] : []};
+    return {css, variables: variables(), problems, theirs: await kernel.drawn(LOOK, encoder.encode(css)) ? [LOOK] : []};
   },
   windows: () => [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex),
   size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front,
@@ -771,7 +771,7 @@ addEventListener('keydown', event => {
   event.preventDefault(); if (!event.repeat) shut();
 });
 /** Whether the person pressed something in the page of `w` just now, as frame.html tells. */
-const PRESS_MS = 5000, PAYS = /^(agent|tell)$/, pressed = w => Date.now() - w.pressed < PRESS_MS;
+const PRESS_MS = 5000, PAYS = /^(agent|tell)$/, pressed = w => !w.trying?.() && Date.now() - w.pressed < PRESS_MS;
 // The keys that the pages of agents took.
 addEventListener('keydown', event => {
   if (!event.ctrlKey && !event.altKey && !event.metaKey) return;
@@ -1128,6 +1128,9 @@ let sites = 0;
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
+/** How long a script may take that an agent tries in its drawing. */
+const TRY_MS = 10_000;
+told.add(() => { for (const w of windows.values()) w.dressed?.(); });
 /** The headers that a frame's page asked for, as text. */
 const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 40).map(([name, value]) => [name, String(value).slice(0, 8192)]));
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
@@ -1146,6 +1149,7 @@ function browse(url, from, {agent, title, html} = {}) {
   let port_now = null, measured = null;
   w.problems = [];
   w.hears = event => { if (w.tools && w.trusts) port_now?.postMessage({event}); };
+  w.dressed = () => { if (w.tools) port_now?.postMessage({look: variables()}); };
   w.keys = new Set(); w.presses = name => port_now?.postMessage({pressed: name});
   /** What is wrong with the drawing: what its scripts raised, and what does not fit. */
   w.check = async () => {
@@ -1155,6 +1159,25 @@ function browse(url, from, {agent, title, html} = {}) {
     const out = [...w.problems];
     if (!size) out.push('the page did not finish in 2.5 s'); else if (size[0] > size[2] + 2 || size[1] > size[3] + 2) out.push(`the page is ${size[0]}x${size[1]} and its window shows ${size[2]}x${size[3]} of it: the rest is scrolled to`);
     return out;
+  };
+  let tried = null, tries = 0;
+  w.trying = () => !!tried;
+  /** Runs `js` in the page, and tells what it gives and what the page shows then. */
+  w.tries = async js => {
+    if (tried) throw new Error('a script runs in that page already');
+    const id = ++tries; let watch;
+    try {
+      const got = await new Promise((done, fail) => {
+        tried = {id, done, fail};
+        // It may have gone to a site meanwhile, where nothing of an agent's runs.
+        const ask = () => { if (tried?.id !== id) return; if (w.kind() !== 'drawing') fail(new Error('that window shows a site now')); else if (port_now) port_now.postMessage({script: id, js}); else setTimeout(ask, 30); };
+        settled.then(ask); setTimeout(() => fail(new Error(`the script did not end in ${TRY_MS / 1000} s`)), TRY_MS);
+        watch = setInterval(() => { if (!w.node.isConnected) fail(new Error('the window was closed')); }, 200);
+      });
+      if (got.error !== undefined) throw new Error(String(got.error).slice(0, 2000));
+      if (got.value?.length > SENT_MOST) throw new Error('the script returned more than 64 KB: return less');
+      return {...(got.value === undefined ? {} : {value: String(got.value)}), text: String(got.text).slice(0, SENT_MOST), problems: [...w.problems]};
+    } finally { clearInterval(watch); if (tried?.id === id) tried = null; }
   };
   const at = () => is_drawn && (!now || now.url === DRAWN) ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
   const may = new Map(), running = new Set();
@@ -1232,7 +1255,8 @@ function browse(url, from, {agent, title, html} = {}) {
     if (mine !== turn) return;
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
-    now = page; where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
+    now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
+    where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
@@ -1248,7 +1272,7 @@ function browse(url, from, {agent, title, html} = {}) {
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
         const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
-        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
         else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.
@@ -1256,6 +1280,7 @@ function browse(url, from, {agent, title, html} = {}) {
           try { port.postMessage({id, ...(data.run !== undefined ? await w.runs(String(data.run)) : data.desk !== undefined ? {got: await w.acts(String(data.desk), JSON.parse(data.args))} : data.key !== undefined ? {name: await w.takes(String(data.key))} : await w.sends(String(data.send), pressed(w)))}); } catch (error) { port.postMessage({id, error: error.message}); }
         }
         else if (data.problem) { if (tools && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
+        else if (data.script) { if (tried?.id === data.script) tried.done(data); }
         else if (data.measured) measured?.(data.measured.map(Number));
         else if (data.title && w.kind() !== 'drawing') w.title(String(data.title).slice(0, 200));
         else if (data.go) {
