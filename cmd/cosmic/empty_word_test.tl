@@ -67,6 +67,8 @@ local function test_a_refusal_says_that_the_word_is_empty(tmp: string)
     { words = { "tailscale", "forward", "" }, says = "15432:db:5432, not \"\"; usage: " },
     { words = { "tailscale", "proxy", "--password-file=" }, says = "--password-file: an empty file name" },
     { words = { "wireguard", "proxy", "" }, says = "wireguard: an empty file name; usage: " },
+    { words = { "wireguard", "relay", "" }, says = "\"\" is no host:port of a WireGuard endpoint, such as 192.0.2.1:51820; usage: " },
+    { words = { "wireguard", "relay", "--token-file=", "192.0.2.1:51820" }, says = "--token-file: an empty file name; usage: " },
     { words = { "--version", "" }, says = "--version takes nothing after it, not an empty word\n" },
   }
   assert(Fs.write(tmp .. "/a.csv", "a\n1\n"))

@@ -11,6 +11,7 @@ local Poll = require("cosmic.poll")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Test = require("cosmic.test")
 local Wireguard = require("cosmic.wireguard")
+local type WireguardRelay = require("cmd.cosmic.wireguard_relay")
 local bare = require("internal.build.bare")
 local verb = require("cmd.cosmic.wireguard")
 
@@ -40,6 +41,9 @@ local function run(argv: {string}, files: {string: string}): integer, verb.Plan?
     serve = function(plan: verb.Plan, _: function(line: string)): integer
       served = plan
       return bare.ok
+    end,
+    relay = function(_: WireguardRelay.Plan, _: function(line: string)): integer
+      return bare.failed
     end,
   })
   return code, served, table.concat(said, "\n")
