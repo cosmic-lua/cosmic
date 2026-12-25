@@ -26,6 +26,7 @@ local Ip = require("internal.cosmic.ip")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
 local raw_socket = require("internal.cosmic.socket")
+local WebPage = require("internal.cosmic.web_page")
 local sys = require("cosmic.sys")
 
 --- How often [`PageStream.wait_gone`] looks.
@@ -134,12 +135,9 @@ local record Pages
   type PageStream = PageStream
 end
 
-local running, _ = sys.uname()
-local here = running ~= nil and running.sysname == "wasi"
-
 --- Whether this program runs in a page.
 function Pages.here(): boolean
-  return here
+  return WebPage.here()
 end
 
 --- The stream `url` leads to, which the page may not have opened yet.

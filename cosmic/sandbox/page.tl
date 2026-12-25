@@ -6,7 +6,6 @@
 
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
-local Json = require("cosmic.json")
 local PlantedLink = require("internal.cosmic.planted_link")
 local type Rules = require("cosmic.sandbox")
 local rules = require("cosmic.sandbox.policy")
@@ -121,16 +120,34 @@ function Page.plan(policy: Rules.Policy, cwd?: string): (Page.Plan) | (nil, Fail
   return { paths = paths, caps = caps, calls = rules.calls(named), connect = rules.connects(named) }
 end
 
---- `plan` as the text that the host reads.
+--- `plan` as the JSON that the host reads. It is written here, not by [`cosmic.json`], which would make each edit to that
+--- module one to all that starts a child. Text that is not UTF-8 is refused: the host would read another path.
 function Page.text(plan: Page.Plan): (string) | (nil, Failure)
-  local function list(all: {Rules.Path}): {Json.Value}
-    local out: mut {Json.Value} = {}
-    for _, one in ipairs(all) do
-      out[#out + 1] = { path = one.path, letters = one.letters }
-    end
-    return Json.array(out)
+  local function quoted(text: string): string
+    return '"' .. (text:gsub('[%c"\\]', function(c: string): string
+      return ("\\u%04x"):format(c:byte()!)
+    end)) .. '"'
   end
-  return Json.encode({ paths = list(plan.paths), caps = list(plan.caps), calls = Json.array(plan.calls), connect = Json.array(plan.connect) })
+  local function paths(all: {Rules.Path}): string
+    local out: mut {string} = {}
+    for _, one in ipairs(all) do
+      out[#out + 1] = '{"letters":' .. quoted(one.letters) .. ',"path":' .. quoted(one.path) .. "}"
+    end
+    return "[" .. table.concat(out, ",") .. "]"
+  end
+  local function words(all: {string}): string
+    local out: mut {string} = {}
+    for _, one in ipairs(all) do
+      out[#out + 1] = quoted(one)
+    end
+    return "[" .. table.concat(out, ",") .. "]"
+  end
+  local text = '{"calls":' .. words(plan.calls) .. ',"caps":' .. paths(plan.caps) .. ',"connect":' .. words(plan.connect) ..
+    ',"paths":' .. paths(plan.paths) .. "}"
+  if utf8.len(text) == nil then
+    return refuse("a path or host of the policy is not UTF-8, which a web page's names are")
+  end
+  return text
 end
 
 return Page

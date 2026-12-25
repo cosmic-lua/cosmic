@@ -1,5 +1,6 @@
 --- What a web page's host holds of a policy, and what a start there refuses: the parts that need no page.
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Page = require("cosmic.sandbox.page")
 local type Rules = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
@@ -46,6 +47,16 @@ local function test_what_a_page_holds_is_told_by_real_paths(tmp: string)
   assert(text == '{"calls":["fork"],"caps":[{"letters":"r","path":"' .. dir .. '/tree/kept"}],"connect":["api.github.com:443"],' ..
       '"paths":[{"letters":"rwc","path":"' .. dir .. '/tree"}]}', text)
   assert(assert(Page.text(assert(Page.plan({}, dir)))) == '{"calls":[],"caps":[],"connect":[],"paths":[]}')
+end
+
+local function test_the_text_is_json_whatever_a_name_holds()
+  local name = '/a"b\\c\n\0\127é'
+  local text = assert(Page.text({ paths = { { path = name, letters = "r" } }, caps = {}, calls = {}, connect = { name } }))
+  local got = Json.decode_object(text)!
+  local paths = Json.array_of(got["paths"])!
+  assert(Json.string_of(Json.object_of(paths[1])!["path"]) == name and Json.array_of(got["connect"])![1] == name, text)
+  local none, why = Page.text({ paths = {}, caps = {}, calls = {}, connect = { "a\255" } })
+  assert(none == nil and why.message:find("not UTF-8", 1, true) ~= nil)
 end
 
 local function test_a_link_that_leads_out_of_a_grant_is_refused(tmp: string)

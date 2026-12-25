@@ -4,8 +4,8 @@
 --- walks in C (core/sandbox_rules.c's `cosmic_grant_open`).
 
 local Fs = require("cosmic.fs")
-local Pages = require("internal.cosmic.page_stream")
 local sys = require("cosmic.sys")
+local WebPage = require("internal.cosmic.web_page")
 
 local record planted_link
   --- A grant's real path, and whether it gives `w` or `c`.
@@ -31,7 +31,7 @@ end
 --- system's too. core/sandbox_rules.c's [`system_link`] judges the link and
 --- its directory alone, by descriptors it holds. In a web page every file is root's, so no link is known to be the system's.
 local function system_link(step: string, dir: string): boolean
-  if Pages.here() then return false end
+  if WebPage.here() then return false end
   local link, _ = sys.lstat(step)
   if link == nil or link.uid ~= 0 then return false end
   local at = dir
