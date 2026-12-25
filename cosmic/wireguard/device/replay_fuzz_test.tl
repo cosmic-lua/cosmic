@@ -1,10 +1,10 @@
---- A fuzz property for [`cosmic.tailnet.wireguard.replay`]: the window
+--- A fuzz property for [`cosmic.wireguard.device.replay`]: the window
 --- answers as a set of every counter taken does.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
 local Number = require("cosmic.number")
-local Replay = require("cosmic.tailnet.wireguard.replay")
+local Replay = require("cosmic.wireguard.device.replay")
 local Test = require("cosmic.test")
 
 Test.policy{}

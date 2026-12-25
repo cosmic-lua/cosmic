@@ -18,7 +18,7 @@
 --- or by a URL a person visits, given to [`on_login_url`]), and runs the
 --- node's tasks in the caller's run of [`Poll.run`] until
 --- [`Node.close`]: the map poll, the WireGuard device's timers
---- ([`cosmic.tailnet.wireguard`]), the stack's, and the socket that
+--- ([`cosmic.wireguard.device`]), the stack's, and the socket that
 --- moves WireGuard's datagrams (magicsock: direct UDP and DERP). It
 --- returns once the first network map has given the node its addresses
 --- and, waiting at most 5 seconds more, the node is on its home DERP
@@ -153,7 +153,7 @@ local Time = require("cosmic.time")
 local Tsmp = require("cosmic.tailnet.tsmp")
 local type Tailscale = require("cosmic.tailscale")
 local type WebTailnet = require("cosmic.web.tailnet")
-local Wireguard = require("cosmic.tailnet.wireguard")
+local Wireguard = require("cosmic.wireguard.device")
 local Tickers = require("internal.cosmic.ticker")
 
 --- The last labels of names that no public DNS server is to be asked:
