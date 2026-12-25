@@ -675,6 +675,7 @@ const desk = {
   agents: agent => [...talks(), ...[...windows.values()].filter(w => w.terminal && [...agents.values()].some(one => one.terminal === w.terminal))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
+  components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
@@ -1169,19 +1170,29 @@ function browse(url, from, {agent, title, html} = {}) {
   w.trying = () => !!tried;
   /** Runs `js` in the page, and tells what it gives and what the page shows then. */
   w.tries = async js => {
+    const got = await sent({js});
+    if (got.value?.length > SENT_MOST) throw new Error('the script returned more than 64 KB: return less');
+    return {...(got.value === undefined ? {} : {value: String(got.value)}), text: String(got.text).slice(0, SENT_MOST), problems: [...w.problems]};
+  };
+  /** A picture of the page, which it draws of itself. */
+  w.pictured = async () => {
+    const {value} = await sent({picture: true}), [, type, body] = /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]{1,400000})$/.exec(value) ?? [];
+    if (!type) throw new Error('the page gave no picture');
+    return {type, body};
+  };
+  const sent = async what => {
     if (tried) throw new Error('a script runs in that page already');
     const id = ++tries; let watch;
     try {
       const got = await new Promise((done, fail) => {
         tried = {id, done, fail};
         // It may have gone to a site meanwhile, where nothing of an agent's runs.
-        const ask = () => { if (tried?.id !== id) return; if (w.kind() !== 'drawing') fail(new Error('that window shows a site now')); else if (port_now) port_now.postMessage({script: id, js}); else setTimeout(ask, 30); };
+        const ask = () => { if (tried?.id !== id) return; if (w.kind() !== 'drawing') fail(new Error('that window shows a site now')); else if (port_now) port_now.postMessage({script: id, ...what}); else setTimeout(ask, 30); };
         settled.then(ask); setTimeout(() => fail(new Error(`the script did not end in ${TRY_MS / 1000} s`)), TRY_MS);
         watch = setInterval(() => { if (!w.node.isConnected) fail(new Error('the window was closed')); }, 200);
       });
       if (got.error !== undefined) throw new Error(String(got.error).slice(0, 2000));
-      if (got.value?.length > SENT_MOST) throw new Error('the script returned more than 64 KB: return less');
-      return {...(got.value === undefined ? {} : {value: String(got.value)}), text: String(got.text).slice(0, SENT_MOST), problems: [...w.problems]};
+      return got;
     } finally { clearInterval(watch); if (tried?.id === id) tried = null; }
   };
   const at = () => is_drawn && (!now || now.url === DRAWN) ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
@@ -1258,6 +1269,13 @@ function browse(url, from, {agent, title, html} = {}) {
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
     else try { page = await typed(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
     if (mine !== turn) return;
+    // Its components are put in as it is shown: the file keeps their tags.
+    let wrong = [];
+    if (plain.test(page.url) && /html/.test(page.type) && page.bytes.length < BODY_MOST) {
+      const text = decoder.decode(page.bytes);
+      if (/<c-/i.test(text)) { const {html, problems} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; }
+      if (mine !== turn) return;
+    }
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
     now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
@@ -1277,7 +1295,7 @@ function browse(url, from, {agent, title, html} = {}) {
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
         const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
-        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
         else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.

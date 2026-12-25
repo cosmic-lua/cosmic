@@ -842,6 +842,28 @@ local class Desk
         out[#out + 1] = one
       end
       return { files = Json.array(out) }
+    elseif what == "components" then
+      -- Those that the pages of agents have, and with `html`, a page that is made whole.
+      local Components = require("cmd.cosmic.tabos.components")
+      local list, why = self.files:list()
+      if list == nil then return nil, why end
+      local names: mut {string} = {}
+      for _, f in ipairs(list) do
+        local name = f.path:match("^components/(.+)$")
+        if name ~= nil then names[#names + 1] = name end
+      end
+      local function file(name: string): string?
+        local body, _ = self.files:read("components/" .. name)
+        return body
+      end
+      local html = ask["html"]
+      if not (html is string) then return { index = Components.index(names, file) } end
+      local whole = Components.whole(html, names, file)
+      local problems: mut {Json.Value} = {}
+      for i, problem in ipairs(whole.problems) do
+        problems[i] = problem
+      end
+      return { html = whole.html, problems = Json.array(problems) }
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end

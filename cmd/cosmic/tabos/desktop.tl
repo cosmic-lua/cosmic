@@ -7,6 +7,7 @@ local Failure = require("cosmic.failure")
 local HtmlMarkdown = require("cosmic.html.markdown")
 local HtmlTree = require("cosmic.html.tree")
 local Json = require("cosmic.json")
+local Mcp = require("cosmic.mcp")
 local McpServer = require("cosmic.mcp.server")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
@@ -118,6 +119,11 @@ local record Tried
   text: string
   --- what the page's scripts raised, since it was drawn
   problems: {string}
+end
+
+local record Picture
+  --- the window of a drawing of yours
+  window: integer
 end
 
 local record Place
@@ -266,6 +272,17 @@ local function said(kind: string, body: string): (string) | (nil, Failure)
   return HtmlMarkdown.write(tree)
 end
 
+--- The picture of `window`, as the page draws it for `ask`: bytes that nothing here reads.
+local function pictured(ask: Ask, window: integer): (Mcp.ToolResult) | (nil, Failure)
+  local got, why = ask("picture", { window = window })
+  if got == nil then return nil, why end
+  local kind, data = got["type"], got["body"]
+  if not (kind is string) or not (data is string) then
+    return nil, Failure.new("the page gave no picture")
+  end
+  return Mcp.result({ { type = "image", mimeType = kind, data = data } })
+end
+
 --- The most bytes of a text in one answer, which a call of a snippet carries twice, as text and as data, within 512 KB.
 local PART <const> = 100000
 
@@ -342,6 +359,13 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
         description = "Runs JavaScript in a drawing of yours, to try it: press its keys and buttons, and see what it shows.",
         call = function(args: Script, _: McpServer.Call): (Tried) | (nil, Failure)
           return put(ask, "script", Shape.record_of("Tried"), args)
+        end,
+      }),
+      McpServer.tool(Shape.record_of("Picture"), {
+        name = "picture",
+        description = "A picture of a drawing of yours as the person sees it: Host.show takes the answer, and has you see it.",
+        call = function(args: Picture, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+          return pictured(ask, args.window)
         end,
       }),
       McpServer.structured_tool(Shape.record_of("Style"), Shape.record_of("Look"), {
