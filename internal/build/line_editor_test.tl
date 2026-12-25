@@ -140,7 +140,7 @@ local function test_the_words_shown_are_safe_and_few()
   assert(shown:find("\27]", 1, true) == nil and shown:find("\nand 21 more\r\n", 1, true) ~= nil, ("%q"):format(shown))
 end
 
---- A name that Tab puts in the line is shown escaped too, and a byte that is no character takes the columns of its escape.
+--- A name that Tab puts in the line is shown escaped too, and the caret stands after what is shown.
 local function test_a_name_in_the_line_is_shown_escaped()
   local word = "'\27]0;x\7\nb\xff'"
   local state = LineEditor.new("\xff ", plain, { lines = {}, ahead = "" }, function(_: string): integer, {string}
@@ -148,13 +148,13 @@ local function test_a_name_in_the_line_is_shown_escaped()
   end)
   assert(state:take("\t") == "more" and state.left == word)
   local shown = state:drawn(80)
-  assert(shown == "\r\27[J\xff '\\x1B]0;x\\x07\\x0Ab\\xFF'\r\27[28C", ("%q"):format(shown))
+  assert(shown == "\r\27[J\xff '\\x1B]0;x\\x07\\x0Ab\\xFF'\r\27[25C", ("%q"):format(shown))
   assert(state:take("\127\127") == "more" and state.left == word:sub(1, -3))
 end
 
 --- The colors of a prompt take no columns.
 local function test_a_colored_prompt_is_as_wide_as_its_text()
-  local state = LineEditor.new("\27]0;title\7\27[1;32m$\27[0m ", plain, { lines = {}, ahead = "" })
+  local state = LineEditor.new("\7\27]0;title\7\27[1;32m$\27(B\27[0m ", plain, { lines = {}, ahead = "" })
   assert(state:take("ab") == "more")
   local shown = state:drawn(80)
   assert(shown:sub(-5) == "\r\27[4C", ("%q"):format(shown))

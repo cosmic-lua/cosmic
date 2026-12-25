@@ -60,7 +60,7 @@ function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
     local bare = typed:gsub("\\(.)", "%1"):gsub("['\"]", "")
     if first and bare:find("/", 1, true) == nil then
       local function offer(name: string)
-        if name:sub(1, #bare) == bare then found[Syntax.quote(name) .. " "] = true end
+        if name:sub(1, #bare) == bare then found[name .. " "] = true end
       end
       for name in pairs(shell.builtins) do
         offer(name)
@@ -81,7 +81,10 @@ function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
         for dir in (shell:get("PATH") or ""):gmatch("[^:]+") do
           local names, _ = Fs.list(dir)
           for _, name in ipairs(names or {}) do
-            offer(name)
+            -- `[` is the shell's too, and stays as it is.
+            if found[name .. " "] == nil and name:sub(1, #bare) == bare then
+              found[Syntax.quote(name) .. " "] = true
+            end
           end
         end
       end

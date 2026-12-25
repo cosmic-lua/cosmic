@@ -100,9 +100,16 @@ local function test_an_interrupt_leaves_the_prompt()
     { after = "\27[?2004l", keys = "" },
     { after = "% ", keys = "x\3" },
     { after = "^C", keys = "" },
-    { after = "% ", keys = "echo next\r" },
     { after = "caught\r\n", keys = "" },
-    { after = "% ", keys = "exit 3\r" },
+    { after = "% ", keys = "echo =$?=\r" },
+    { after = "=130=\r\n", keys = "" },
+    -- What is pasted is text, also a key alone after the end of a line.
+    { after = "% ", keys = "\27[200~echo a\n\4echo b\n\27[201~" },
+    { after = "\27[?2004la\r\n", keys = "" },
+    { after = "\27[?2004lb\r\n", keys = "" },
+    { after = "% ", keys = "trap 'exit 3' INT\r" },
+    { after = "\27[?2004l", keys = "" },
+    { after = "% ", keys = "\3" },
   })
   assert(assert(on.child:wait()).code == 3)
   assert(sys.close(on.master))
@@ -116,7 +123,7 @@ local function test_a_command_has_what_was_typed_ahead()
     { after = "=one=\r\n", keys = "" },
     { after = "% ", keys = "read v; echo =$v=\rtwo\r" },
     { after = "=two=\r\n", keys = "" },
-    { after = "% ", keys = "(sleep 0.2; echo a; echo b) &\r" },
+    { after = "% ", keys = "(sleep 0.5; printf 'a\\nb\\n') &\r" },
     { after = "a\r\nb\r\n", keys = "exit\r" },
   })
   assert(assert(on.child:wait()).code == 0)

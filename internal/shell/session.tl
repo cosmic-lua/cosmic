@@ -275,10 +275,10 @@ local function converse(shell: Shell, input: Flow.Input): integer
     if stopped or dropped or (quit ~= nil and quit.status == 130) then
       if not interactive or shell.session.ended then return 130 end
       if not dropped then newline(shell) end
-      -- The editor took the key, and no signal came of it.
-      if dropped and shell.traps["INT"] ~= nil then shell.caught[#shell.caught + 1] = "INT" end
       entry, waits, until_line = "", {}, nil
       shell.status = 130
+      -- The editor took the key, and no signal came of it.
+      if dropped and shell.traps["INT"] ~= nil then shell.caught[#shell.caught + 1] = "INT" end
     elseif quit ~= nil then
       return quit.status
     elseif wrong ~= nil then
@@ -291,9 +291,10 @@ local function converse(shell: Shell, input: Flow.Input): integer
         shell:writes(2):flush()
       end
       return shell.status
-    elseif list ~= nil then
+    end
+    if list ~= nil or dropped then
       local ended, left = attended(shell, function()
-        shell:run(list!)
+        if list ~= nil then shell:run(list!) else shell:trapped() end
         shell:writes(1):flush()
       end)
       if ended and left == nil then left = Flow.stopped() end

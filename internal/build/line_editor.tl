@@ -89,9 +89,12 @@ local function visible(text: string): string
   end
 end
 
---- `prompt` without the escapes in it, which move nothing: its colors, and what it tells the terminal of itself.
+--- `prompt` without what in it moves nothing: its colors, what it tells the terminal of itself, and control characters.
+--- One that is no valid text has a mark in place of each byte of its characters.
 local function bare(prompt: string): string
-  return (prompt:gsub("\27%[[0-?]*[ -/]*[@-~]", ""):gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\7\27]*\27\\", ""))
+  local text = prompt:gsub("\27%[[0-?]*[ -/]*[@-~]", ""):gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\7\27]*\27\\", "")
+    :gsub("\27[ -/]+[0-~]", ""):gsub("%c", "")
+  return if utf8.len(text, 1, -1, true) ~= nil then text else text:gsub("[\128-\255]", "?") end
 end
 
 --- What all of `words` begin with, whole characters of it.
@@ -214,7 +217,7 @@ local class Line
     local up = if self.clear then "\27[H\27[2J" elseif self.row > 0 then ("\27[%dA"):format(self.row) else "" end
     self.clear = false
     local left, right = visible(self.left), visible(self.right)
-    local before = visible(bare(self.prompt)) .. left
+    local before = bare(self.prompt) .. left
     local row, column = ends_at(before, columns)
     local last, taken = ends_at(before .. right, columns)
     -- A terminal waits at the end of a full row: a caret there goes on to the next.
@@ -391,7 +394,7 @@ local function columns_of(fd: integer): integer
 end
 
 --- The keys that the terminal `input` has, at least one, or "" at its end. They are read one byte at a time, up to one that
---- may end the line: what comes after it stays in the terminal, for what the line runs.
+--- ends the line: what comes after it stays in the terminal, for what the line runs.
 local function pressed(input: integer): (string) | (nil, Failure)
   local out: mut {string} = {}
   while true do
@@ -403,7 +406,7 @@ local function pressed(input: integer): (string) | (nil, Failure)
     local key, _, errno = sys.read(input, 1)
     if key ~= nil then
       out[#out + 1] = key
-      if key == "" or key:find("[\r\n\3\4]") ~= nil then return table.concat(out) end
+      if key == "" or key:find("[\r\n]") ~= nil then return table.concat(out) end
     elseif errno ~= sys.EAGAIN and errno ~= sys.EINTR then
       return nil, Failure.system(errno)
     end
@@ -417,8 +420,9 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
   local raw, _, refused = sys.tcraw(input, true)
   if not raw then return nil, Failure.system(refused) end
   local _ <close> = Defer.new(function()
-    local _, _ = Descriptor.write(output, "\27[?2004l")
+    -- In this order, so that who sees the mark can type to what comes next.
     local _, _ = sys.tcsetattr(input, saved)
+    local _, _ = Descriptor.write(output, "\27[?2004l")
   end)
   local state = LineEditor.new(prompt, paint, history, finish)
   -- What was printed before may have left its last line with no end, which the first drawing would clear: these spaces go
