@@ -725,7 +725,10 @@ local class Desk
     local sealed, why2 = Carry.sealed(DATA, work, key)
     if sealed == nil then return nil, why2 end
     local ok, why3 = Carry.program(work .. "/launcher", work .. "/cosmic.db", sealed, work .. "/cosmic")
-    if ok == nil then return nil, why3 end
+    if ok == nil then
+      local _, _ = Fs.remove(work .. "/cosmic")
+      return nil, why3
+    end
     return { key = key }
   end
 
@@ -739,8 +742,9 @@ local class Desk
     return true
   end
 
-  --- Opens with `key` the desktop in the file `state.sealed` of the directory `work`, which `name` names, where nothing is kept yet.
-  function unpack(self, work: string, key: string, name: string): (Ask) | (nil, Failure)
+  --- Opens with `key` the desktop in the file `state.sealed` of the directory `work`, which `name` names, where nothing is kept
+  --- yet. With no name it only tries the key.
+  function unpack(self, work: string, key: string, name?: string): (Ask) | (nil, Failure)
     local Carry = require("cmd.cosmic.tabos.carry")
     local path = work .. "/state.sealed"
     local sealed, why = Fs.read(path)
@@ -749,9 +753,14 @@ local class Desk
     local empty, why2 = self:empty()
     if empty == nil then return nil, why2 end
     if not empty then return nil, Failure.new("this browser has a desktop here already") end
-    local ok, why3 = Carry.open(sealed, key, DATA, work)
-    if ok ~= nil then ok, why3 = self.keys:write("secret.carried", name) end
+    local ok, why3: true?, Failure? = nil, nil
+    if name == nil then
+      ok, why3 = Carry.opens(sealed, key)
+    else
+      ok, why3 = Carry.open(sealed, key, name, DATA, work)
+    end
     if ok == nil then return nil, why3 end
+    if name == nil then return {} end
     self.story = Story.open(self.keys, self.files)
     self:event("files", {})
     return {}
@@ -815,8 +824,8 @@ local class Desk
       return { empty = empty }
     elseif what == "unpack" then
       local work, key, name = ask["work"], ask["key"], ask["name"]
-      if not (work is string) or not (key is string) or not (name is string) then
-        return nil, Failure.new("unpack takes a directory, a key and a name")
+      if not (work is string) or not (key is string) or not (name is string or name == nil) then
+        return nil, Failure.new("unpack takes a directory, a key and maybe a name")
       end
       return self:unpack(work, key, name)
     elseif what == "story" then

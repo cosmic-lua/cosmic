@@ -13,6 +13,8 @@ const ended=()=>new Promise(done=>{served.removeAllListeners('exit');served.on('
 let t=await fresh('from');await t.idle();
 await t.run('echo print\\(40 + 2\\) > sum.tl');await t.run('mkdir empty');
 await t.p.evaluate(async()=>{await tab.cosmic('secret',{name:'openrouter',value:'sk-or-v1-of-a-test'});await tab.kernel.write('theirs.tl',new TextEncoder().encode('print("agent")'),{inside:true});});
+// What an agent writes while the file is made has its mark in it, or is not in it.
+await t.p.evaluate(()=>{const {kernel}=tab;self.late=(async()=>{for(let i=0;!document.getElementById('carry');i++){await kernel.write(`late${i}.tl`,new TextEncoder().encode('print(2)'),{inside:true});await new Promise(done=>setTimeout(done,10));}})();});
 let key=await download(t);await t.ctx.close();
 assert(!fs.readFileSync(FILE).includes('sk-or-v1-of-a-test'));
 await serve();const URL=process.env.URL=`http://localhost:${PORT}/`;
@@ -20,17 +22,27 @@ await serve();const URL=process.env.URL=`http://localhost:${PORT}/`;
 assert.equal((await fetch(`http://${AT}/`,{redirect:'manual'})).headers.get('location'),URL);
 
 t=await fresh('to',{offer:true});await passkeys(t);const {p}=t;await p.waitForSelector('#gate input');
-await p.fill('#gate input','aaaaa-aaaaa-aaaaa-aaaaa-aaaaa');await p.click('#act');await p.waitForFunction(()=>/does not open/.test(note.textContent));
-// Loaded again before it is open, it is offered again, now behind the passkey that was made.
-await p.reload();await p.waitForFunction(()=>/passkey/.test(act.textContent)&&!act.disabled);await p.click('#act');await p.waitForSelector('#gate input');
+await p.fill('#gate input','aaaaa-aaaaa-aaaaa-aaaaa-aaaaa');await p.click('#act');await p.waitForFunction(()=>/does not open/.test(note.textContent)&&!act.disabled);
+// No passkey was made for it. Loaded again where one was, before it is open, it is offered again behind that.
+assert.equal(await p.evaluate(()=>mode.textContent),'');
+await p.evaluate(()=>{const post=Worker.prototype.postMessage;Worker.prototype.postMessage=function(message,...more){if(message.do==='unpack'&&message.name)self.stopped=true;else post.call(this,message,...more);};});
+await p.fill('#gate input',key);await p.click('#act');await p.waitForFunction(()=>self.stopped);await p.reload();await p.waitForFunction(()=>/passkey/.test(act.textContent)&&!act.disabled);await p.click('#act');await p.waitForSelector('#gate input');
 await p.fill('#gate input',key.toUpperCase());await p.click('#act');await t.idle();
 const same=async()=>{assert.match(await t.run('cosmic sum.tl; ls'),/42[^]*empty/);assert.equal(await secret(t,'openrouter'),'sk-or-v1-of-a-test');assert.equal(await p.evaluate(()=>tab.kernel.marks.get('theirs.tl')),'agent');};
-await same();assert.match(await p.evaluate(()=>mode.textContent),/locked/);assert.equal(await p.evaluate(async()=>(await tab.cosmic('hello')).up),false);
+await same();
+const late=await p.evaluate(async()=>{const all=(await tab.cosmic('files')).files.map(({path})=>path).filter(path=>/^late/.test(path));return [all.length,all.filter(path=>tab.kernel.marks.get(path)!=='agent')];});assert(late[0]>0);assert.deepEqual(late[1],[]);
+// No program there finds the sealed part, though the page has it.
+assert.equal((await fetch(URL+'state.sealed')).status,200);
+await t.p.evaluate(()=>tab.kernel.write('find.tl',new TextEncoder().encode(`local Store = require("cosmic.store") local n = 0 for _, db in ipairs(Store.databases()) do n = n + #(db:rows("SELECT 1 FROM payload WHERE path = 'desktop/state.sealed'") or {}) end print("sealed parts: " .. tostring(n))`)));
+assert.match(await t.run('cosmic find.tl'),/sealed parts: 0/);
+assert.match(await p.evaluate(()=>mode.textContent),/locked/);assert.equal(await p.evaluate(async()=>(await tab.cosmic('hello')).up),false);
 await p.reload();await p.waitForFunction(()=>!gate.hidden&&!act.disabled);await p.click('#act');await t.idle();await same();assert(!(await t.text()).includes('carries another'));
 // From there it goes on again. The browser that has a desktop keeps its own, and says so.
 await t.run('echo more > later.txt');key=await download(t);await ended();await serve();
 await p.reload();await p.waitForFunction(()=>!gate.hidden&&!act.disabled);await p.click('#act');await t.idle();await p.waitForFunction(()=>/carries another desktop/.test(document.querySelector('.term').innerText));await t.ctx.close();
 t=await fresh('third',{offer:true});await t.p.waitForSelector('#gate input');await t.p.fill('#gate input',key);await t.p.click('#gate button:text("Open without a passkey")');await t.idle();assert.match(await t.run('cat later.txt'),/more/);await t.ctx.close();
 // Or it begins empty.
-t=await fresh('none',{offer:true});await t.p.click('#gate button:text("Begin with an empty one")');await t.idle();assert(!/later/.test(await t.run('ls')));assert.equal(await secret(t,'openrouter'),'');await t.ctx.close();
+t=await fresh('none',{offer:true});await t.p.click('#gate button:text("Begin with an empty one")');await t.idle();assert(!/later/.test(await t.run('ls')));assert.equal(await secret(t,'openrouter'),'');
+// It says once that another is in it.
+const hints=async()=>(await t.text()).split('carries another desktop').length-1;await t.p.waitForFunction(()=>/carries another desktop/.test(document.querySelector('.term').innerText));await t.p.reload();await t.idle();assert(await hints()<=1);await t.ctx.close();
 await ended();console.log('good')})().catch(e=>{console.log('ERR',e.stack);served?.kill();process.exit(1)});

@@ -195,9 +195,11 @@ const tab = {
   /** Saves a cosmic with the desktop in it. */
   download: async () => {
     const {hand, pack} = await import('./carry.js');
-    let made;
-    await change(async () => { await kernel.saving; await kernel.store(); made = await pack(cosmic, COSMIC); });
-    return hand(made);
+    // Nothing is written between the marks and what is taken, so no file of an agent's goes without its mark.
+    return hand(await pack(cosmic, COSMIC, work => change(async () => {
+      await keepShape();
+      return kernel.next(async () => { if (!await kernel.store()) throw new Error('there is no room to keep what agents wrote'); return work(); });
+    })));
   },
   erase: () => erase(), secret: (name, value) => cosmic('secret', {name, value}),
   /** What each part of `text`, a file of that name, is: see highlight.js. */
@@ -342,12 +344,12 @@ function busy() {
   // The terminal that asks is one that is not at its prompt.
   if ([...windows.values()].filter(w => w.terminal && !w.terminal.idle).length > 1) throw new Error('something runs in another terminal: end it first');
 }
-/** Does `work`, a change of the lock, alone. */
+/** Does `work`, which moves or copies the store, alone. */
 async function change(work) {
-  if (changing) throw new Error('another terminal changes the lock');
+  if (changing) throw new Error('another terminal changes the lock, or downloads');
   busy();
   changing = true;
-  try { await work(); } finally { changing = false; }
+  try { return await work(); } finally { changing = false; }
 }
 /** Moves everything to a new store with another key, or with none, then erases the old one. */
 async function move(from_key, key, lock) {
@@ -425,7 +427,10 @@ async function desktop(key) {
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
-  if (carried() && (await tab.secret('carried')).value !== carried()) shellWindow().terminal.say('This cosmic carries another desktop than the one you see, which this browser had already.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
+  if (carried() && (await tab.secret('carried')).value !== carried()) {
+    shellWindow().terminal.say('This cosmic carries another desktop than the one you see.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
+    await tab.secret('carried', carried());
+  }
   // After the command line has loaded, so that nothing is loaded twice.
   all.then(kept).catch(error => note(error.message));
 }

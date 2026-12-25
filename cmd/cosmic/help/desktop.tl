@@ -7,7 +7,8 @@
 ---
 --- `cosmic download`, typed in a terminal of the desktop, saves a cosmic with that desktop in it: the files, the windows
 --- and the keys of models and of GitHub, sealed under a key that the page shows once. `desktop` of that file asks for the
---- key and goes on from there, in a browser that has no desktop at this address yet. The two do not follow each other, and
+--- key and goes on from there, in a browser that has no desktop at this address yet.
+--- Whoever gets a copy of that file gets the sealed desktop with it, and so does what `pack` makes of it. The two do not follow each other, and
 --- the new one is a new machine to a tailnet.
 ---
 --- It listens at 127.0.0.1:8088. Another machine reaches the page only over https, since a browser gives a page over plain

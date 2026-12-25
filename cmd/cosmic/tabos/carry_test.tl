@@ -30,7 +30,7 @@ local function test_all_comes_along_but_what_names_the_machine(tmp: string)
     assert(sealed:find(value, 1, true) == nil, value)
   end
   -- As a person may type it.
-  assert(Carry.open(sealed, " " .. key:upper():gsub("-", " ") .. "\n", to, work))
+  assert(Carry.open(sealed, " " .. key:upper():gsub("-", " ") .. "\n", "one", to, work))
   local there, held = assert(Home.open(to))
   for name, value in pairs(comes) do
     assert(there:read(name) == value, name)
@@ -38,7 +38,7 @@ local function test_all_comes_along_but_what_names_the_machine(tmp: string)
   for name in pairs(stays) do
     assert(there:read(name) == false, name)
   end
-  assert(there:read("tab.down") == "yes")
+  assert(there:read("tab.down") == "yes" and there:read("secret.carried") == "one" and there:read(Home.OPENING) == false)
   local body, _, mode = held:read("run.sh")
   assert(body == "\0\xff" and mode == 493 and #assert(held:list()) == 2)
   assert(#assert(Fs.list(work)) == 0, "nothing that is open is left behind")
@@ -50,7 +50,7 @@ local function test_another_key_or_a_changed_file_opens_nothing(tmp: string)
   local key, other = assert(Carry.key()), assert(Carry.key())
   local sealed = assert(Carry.sealed(from, work, key))
   local function refused(text: string, with: string, says: string)
-    local ok, why = Carry.open(text, with, to, work)
+    local ok, why = Carry.open(text, with, "one", to, work)
     assert(ok == nil and tostring(why):find(says, 1, true) ~= nil, tostring(why))
   end
   refused(sealed, other, "does not open")
@@ -59,6 +59,41 @@ local function test_another_key_or_a_changed_file_opens_nothing(tmp: string)
   refused(sealed:sub(1, 30), key, "cut off")
   refused("x" .. sealed, key, "no desktop")
   assert(assert(Home.open(to)):read("secret.openrouter") == false)
+end
+
+local function test_one_that_does_not_come_whole_leaves_nothing(tmp: string)
+  local from, to, work = folder(tmp, "from"), folder(tmp, "to"), folder(tmp, "work")
+  local keys, files = assert(Home.open(from))
+  assert(keys:write("secret.touched", '{"a.tl":"agent"}'))
+  assert(files:write("a.tl", "print(1)", "text/plain"))
+  local key = assert(Carry.key())
+  local sealed = assert(Carry.sealed(from, work, key))
+  local there, held = assert(Home.open(to))
+  assert(held.db:exec("CREATE TRIGGER full BEFORE INSERT ON file BEGIN SELECT RAISE(ABORT, 'no room'); END"))
+  local ok, why = Carry.open(sealed, key, "one", to, work)
+  assert(ok == nil and tostring(why):find("no room", 1, true) ~= nil, tostring(why))
+  assert(#assert(there.db:rows("SELECT name FROM keep")) == 0 and #assert(held:list()) == 0)
+  -- A tab that ended between the two parts had the keys alone: the next start takes them away, and then all comes.
+  assert(there:write_all({ [Home.OPENING] = "yes", ["secret.touched"] = "{}" }))
+  assert(Home.open(to))
+  assert(#assert(there.db:rows("SELECT name FROM keep")) == 0)
+  assert(held.db:exec("DROP TRIGGER full"))
+  assert(Carry.open(sealed, key, "one", to, work))
+  assert(there:read("secret.touched") == '{"a.tl":"agent"}' and #assert(held:list()) == 1)
+  -- One that ended after them had all.
+  assert(there:write(Home.OPENING, "yes"))
+  assert(Home.open(to))
+  assert(there:read(Home.OPENING) == false and there:read("secret.touched") ~= false)
+end
+
+local function test_too_many_files_are_refused_with_their_size(tmp: string)
+  local from, work = folder(tmp, "from"), folder(tmp, "work")
+  local _, files = assert(Home.open(from))
+  for i = 1, 3 do
+    assert(files.db:run("INSERT INTO file (path, type, body, at) VALUES (?1, 'text/plain', zeroblob(70000000), 0)", { "f" .. tostring(i) }))
+  end
+  local sealed, why = Carry.sealed(from, work, assert(Carry.key()))
+  assert(sealed == nil and why!.message:find("210 MB, and a download takes 200 MB", 1, true) ~= nil, tostring(why))
 end
 
 local function test_the_program_is_whole_and_has_the_sealed_part(tmp: string)

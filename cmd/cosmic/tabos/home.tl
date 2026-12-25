@@ -95,7 +95,11 @@ local record Home
   type Keys = Keys
   type Files = Files
   type File = File
+  --- The name of the key that is there while a desktop from elsewhere is put in the store.
+  OPENING: string
 end
+
+Home.OPENING = "tab.opening"
 
 --- The paths of the programs that the index `bytes` of a git repository names, of version 2 or 3.
 local function programs(bytes: string): {string}
@@ -134,6 +138,17 @@ local function moded(files: Sqlite.Handle): (true) | (nil, Failure)
   return true
 end
 
+--- Ends what a desktop that came from elsewhere left where it did not come whole ([`cmd.cosmic.tabos.carry`]): its keys come first
+--- and its files at once, so keys alone go again.
+function Home.settle(keys: Keys, files: Files): (true) | (nil, Failure)
+  local opening, why = keys:read(Home.OPENING)
+  if opening == nil then return nil, why end
+  if opening == false then return true end
+  local rows, why2 = files.db:rows("SELECT 1 FROM file LIMIT 1")
+  if rows == nil then return nil, why2 end
+  return keys.db:exec(if #rows == 0 then "DELETE FROM keep" else "DELETE FROM keep WHERE name = '" .. Home.OPENING .. "'" end)
+end
+
 --- Opens both databases in the directory `dir`.
 function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   local keys, why = Sqlite.open(dir .. "/keys.db", { writable = true })
@@ -153,6 +168,8 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   end
   local held: Keys = { db = keys }
   local kept: Files = { db = files }
+  local settled, why7 = Home.settle(held, kept)
+  if settled == nil then return nil, why7 end
   return held, kept
 end
 

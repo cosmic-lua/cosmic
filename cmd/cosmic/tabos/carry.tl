@@ -3,8 +3,8 @@
 ---
 --- The key is random and stands for nothing else, so nobody can guess it, and the person keeps it in words of their own
 --- password manager. What names one machine stays behind: the keys of the tailnet's node, since two machines cannot share
---- them, and the cookies of its sites. A WireGuard tunnel comes along, down. So does no leave that the person gave a page to
---- read a site: it is given anew. The marks that say which files agents wrote do come along ([`cmd.cosmic.tabos.main`]).
+--- them, and the cookies of its sites, and so does the leave that the person gave a page to read a site: it is given anew. A
+--- WireGuard tunnel comes along, down. The marks that say which files agents wrote do come along ([`cmd.cosmic.tabos.main`]).
 
 local Cipher = require("cosmic.cipher")
 local Compress = require("cosmic.compress")
@@ -29,8 +29,9 @@ local MAGIC <const> = "cosmic desktop 1\n"
 --- The letters of a key: 32 that are not taken for one another.
 local LETTERS <const> = "abcdefghjkmnpqrstuvwxyz023456789"
 local LENGTH <const>, GROUP <const> = 25, 5
---- The most that is unpacked, and the bytes that are copied at a time.
-local MOST <const>, PIECE <const> = 1 << 30, 1 << 20
+--- The most bytes of files that go along, as some copies of them are in memory at once, the most that is unpacked, and the
+--- bytes that are copied at a time.
+local FILES_MOST <const>, MOST <const>, PIECE <const> = 200 * 1000 * 1000, 1 << 28, 1 << 20
 
 --- What of the keys comes along.
 local COMES <const> = "(name LIKE 'secret.%' AND name <> 'secret.reads') OR name IN ('wireguard.config', 'wireguard.relay', 'wireguard.token', 'tab.control', 'tab.key', 'tab.name')"
@@ -62,6 +63,15 @@ local function copied(into: Sqlite.Handle, from: string): (true) | (nil, Failure
     local ok, why = into:run("ATTACH DATABASE ?1 AS " .. name, { from .. "/" .. name .. ".db" })
     if ok == nil then return nil, why end
   end
+  local rows, why = into:rows("SELECT length(body) FROM home.file")
+  if rows == nil then return nil, why end
+  local size = 0
+  for _, row in ipairs(rows) do
+    size = size + row:integer(1)
+  end
+  if size > FILES_MOST then
+    return nil, Failure.new(string.format("the files here are %d MB, and a download takes %d MB of them at most", size // 1000000, FILES_MOST // 1000000))
+  end
   return into:exec("BEGIN; CREATE TABLE keep AS SELECT name, value FROM keys.keep WHERE " .. COMES .. "; " ..
       "CREATE TABLE file AS SELECT path, type, body, at, mode FROM home.file; COMMIT")
 end
@@ -88,18 +98,8 @@ function Carry.sealed(from: string, work: string, key: string): (string) | (nil,
   return MAGIC .. nonce .. Cipher.seal("xchacha20-poly1305", cipher_key, nonce, packed, MAGIC)
 end
 
---- Puts the rows of the table `name` of the database at `path` in that of `db`, all or none.
-local function taken(db: Sqlite.Handle, path: string, name: string, columns: string): (true) | (nil, Failure)
-  local ok, why = db:run("ATTACH DATABASE ?1 AS state", { path })
-  if ok == nil then return nil, why end
-  local done, why2 = db:exec("INSERT OR REPLACE INTO main." .. name .. " (" .. columns .. ") SELECT " .. columns .. " FROM state." .. name)
-  local _, _ = db:exec("DETACH DATABASE state")
-  if done == nil then return nil, why2 end
-  return true
-end
-
---- Opens `sealed` with `key` in the store in the directory `to`, which holds nothing of the person's yet: all of it, or none.
-function Carry.open(sealed: string, key: string, to: string, work: string): (true) | (nil, Failure)
+--- What `sealed` holds, still packed, where `key` opens it.
+local function unsealed(sealed: string, key: string): (string) | (nil, Failure)
   local cipher_key, bad = read_key(key)
   if cipher_key == nil then return nil, bad end
   if sealed:sub(1, #MAGIC) ~= MAGIC then
@@ -113,6 +113,35 @@ function Carry.open(sealed: string, key: string, to: string, work: string): (tru
   if packed == nil then
     return nil, Failure.mismatch("the key does not open this desktop, or the file is damaged")
   end
+  return packed
+end
+
+--- Whether `key` opens `sealed`: true, or why not.
+function Carry.opens(sealed: string, key: string): (true) | (nil, Failure)
+  local packed, why = unsealed(sealed, key)
+  if packed == nil then return nil, why end
+  return true
+end
+
+--- Puts the rows of the table `name` of the database at `path` in that of `db`, with `more` rows, all or none.
+local function taken(db: Sqlite.Handle, path: string, name: string, columns: string, more: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
+  local ok, why = db:run("ATTACH DATABASE ?1 AS state", { path })
+  if ok == nil then return nil, why end
+  local done, why2 = db:transact(function(): (true) | (nil, Failure)
+    local put, why3 = db:exec("INSERT OR REPLACE INTO main." .. name .. " (" .. columns .. ") SELECT " .. columns .. " FROM state." .. name)
+    if put == nil then return nil, why3 end
+    return more()
+  end)
+  local _, _ = db:exec("DETACH DATABASE state")
+  if done == nil then return nil, why2 end
+  return true
+end
+
+--- Opens `sealed`, which `name` names, with `key` in the store in the directory `to`, which holds nothing of the person's yet: all
+--- of it, or none.
+function Carry.open(sealed: string, key: string, name: string, to: string, work: string): (true) | (nil, Failure)
+  local packed, bad = unsealed(sealed, key)
+  if packed == nil then return nil, bad end
   local whole, why = Compress.decode("zstd", packed, { max_bytes = MOST })
   if whole == nil then return nil, why end
   local path = work .. "/state.db"
@@ -121,12 +150,26 @@ function Carry.open(sealed: string, key: string, to: string, work: string): (tru
   if wrote == nil then return nil, why2 end
   local keys, files = Home.open(to)
   if keys == nil then return nil, files end
-  -- One of the two could be written and the other not, so the keys, by which a store is no longer empty, are last.
-  local ok, why3 = taken(files.db, path, "file", "path, type, body, at, mode")
-  if ok ~= nil then ok, why3 = taken(keys.db, path, "keep", "name, value") end
-  if ok == nil then return nil, why3 end
-  -- It joins its tailnet as a machine of its own, once the person asks for that.
-  return keys:write("tab.down", "yes")
+  -- The keys are first, as the marks of what agents wrote are among them: no file is ever there without its mark. Where the
+  -- files do not come, the keys go again, at once or with the next start. It joins its tailnet as a machine of its own, once
+  -- the person asks for that.
+  local ok, why3 = taken(keys.db, path, "keep", "name, value", function(): (true) | (nil, Failure)
+    for key_name, value in pairs({ ["tab.down"] = "yes", ["secret.carried"] = name, [Home.OPENING] = "yes" }) do
+      local put, why4 = keys:write(key_name, value)
+      if put == nil then return nil, why4 end
+    end
+    return true
+  end)
+  if ok ~= nil then
+    ok, why3 = taken(files.db, path, "file", "path, type, body, at, mode", function(): (true) | (nil, Failure)
+      return true
+    end)
+  end
+  if ok == nil then
+    local _, _ = Home.settle(keys, files)
+    return nil, why3
+  end
+  return keys.db:run("DELETE FROM keep WHERE name = ?1", { Home.OPENING })
 end
 
 --- Copies the rest of `from` to `into`, and to `hasher`.

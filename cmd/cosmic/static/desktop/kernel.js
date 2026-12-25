@@ -189,13 +189,13 @@ export class Kernel {
     if (this.agents(path) && runs(path)) this.trusted?.clear();
     if (this.known) this.marking ??= setTimeout(() => this.store(), 200);
   }
-  /** Keeps the marks for the next time the page is loaded. */
+  /** Keeps the marks for the next time the page is loaded: whether it could. */
   store() {
     clearTimeout(this.marking); this.marking = null;
-    if (!this.known) return Promise.resolve();
+    if (!this.known) return Promise.resolve(true);
     const all = [...this.marks].filter(([path]) => !/\.git\/objects\//.test(path));
     // Where there is no room for them, a file is kept all the same, and they are tried again with the next.
-    return this.cosmic('secret', {name: 'touched', value: JSON.stringify(Object.fromEntries(all.length > MARKS_MOST ? all.filter(([path]) => runs(path)).slice(-MARKS_MOST) : all))}).catch(() => {});
+    return this.cosmic('secret', {name: 'touched', value: JSON.stringify(Object.fromEntries(all.length > MARKS_MOST ? all.filter(([path]) => runs(path)).slice(-MARKS_MOST) : all))}).then(() => true, () => false);
   }
   async marked() {
     try { for (const [path, who] of Object.entries(JSON.parse((await this.cosmic('secret', {name: 'touched'})).value || '{}'))) if (!this.marks.has(path)) this.marks.set(path, who); } catch {}

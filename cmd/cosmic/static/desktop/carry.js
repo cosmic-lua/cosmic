@@ -9,11 +9,14 @@ async function bytes(name) {
   return new Uint8Array(await answer.arrayBuffer());
 }
 
-/** Makes the file: a Blob, and the key that opens it. `program` is cosmic's (parts.js). */
-export async function pack(cosmic, program) {
+/** Makes the file: a Blob, and the key that opens it. `program` is cosmic's (parts.js), and `alone` does the work that it is given
+ *  once all is loaded. */
+export async function pack(cosmic, program, alone) {
   const [head] = await Promise.all([bytes('launcher.bin'), program.ready()]);
-  const {key} = await cosmic('download', {work: WORK, give: {[WORK + '/launcher']: head, [WORK + '/cosmic.db']: {index: program.index, parts: program.parts}}});
-  return {key, file: await cosmic('take', {path: `${WORK}/cosmic`})};
+  return alone(async () => {
+    const {key} = await cosmic('download', {work: WORK, give: {[WORK + '/launcher']: head, [WORK + '/cosmic.db']: {index: program.index, parts: program.parts}}});
+    return {key, file: await cosmic('take', {path: `${WORK}/cosmic`})};
+  });
 }
 
 /** Shows the key once, over all windows, and saves the file: resolves with whether it was saved once the person is done. The key is on
@@ -42,8 +45,11 @@ export function unpack(cosmic, {name, act, say, seal}) {
       for (const one of all) one.disabled = true;
       say('');
       try {
+        const ask = {work: WORK, key: key.value, give: {[WORK + '/state.sealed']: await bytes('state.sealed')}};
+        // The key alone first, so that no passkey is made for one that opens nothing.
+        await cosmic('unpack', ask);
         if (sealed) await seal();
-        await cosmic('unpack', {work: WORK, key: key.value, name, give: {[WORK + '/state.sealed']: await bytes('state.sealed')}});
+        await cosmic('unpack', {...ask, name});
         return end();
       } catch (error) { say(error.message); }
       for (const one of all) one.disabled = false;

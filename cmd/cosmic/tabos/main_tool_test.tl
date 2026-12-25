@@ -109,6 +109,10 @@ local function test_a_desktop_opens_only_where_none_is(tmp: string)
   end
   local got = unpack(assert(Carry.key()))
   assert(got[1] == '{"empty":true}' and got[2]!:find("does not open", 1, true) ~= nil and got[3] == '{"value":""}', table.concat(got, " "))
+  -- With no name the key alone is tried.
+  assert(Fs.write(tmp .. "/state.sealed", sealed))
+  got = answers(to, { { ["do"] = "unpack", work = tmp, key = key }, { ["do"] = "empty" } })
+  assert(got[1] == "{}" and got[2] == '{"empty":true}', table.concat(got, " "))
   got = unpack(key)
   assert(got[1] == '{"empty":true}' and got[3] == '{"value":"a key"}', table.concat(got, " "))
   assert(assert(Home.open(to)):read("secret.carried") == "one")

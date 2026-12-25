@@ -16,6 +16,7 @@ local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Server = require("cosmic.http.server")
+local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local bare = require("internal.build.bare")
 local type Net = require("cosmic.net")
@@ -61,15 +62,39 @@ local function carried(path: string): (File) | (nil, Failure)
   return { type = row:text(1), data = row:bytes(2), gzip = if row:null(3) then nil else row:blob(3) end }
 end
 
---- The database of the tab's node, made of the modules this cosmic carries.
-local function node(): (string) | (nil, Failure)
+--- The bytes of the database that `make` puts at the path it is given.
+local function made_by(make: function(path: string): (true) | (nil, Failure)): (string) | (nil, Failure)
   local folder, unmade = Fs.mkdtemp("cosmic-desktop-")
   if folder == nil then return nil, unmade end
   local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(folder) end)
-  local path = folder .. "/tabos.db"
-  local sealed, why = Store.seal(Store.closure({ NODE }), path, { main = NODE })
-  if sealed == nil then return nil, why end
+  local path = folder .. "/made.db"
+  local made, why = make(path)
+  if made == nil then return nil, why end
   return Fs.read(path)
+end
+
+--- The database of the tab's node, made of the modules this cosmic carries.
+local function node(): (string) | (nil, Failure)
+  return made_by(function(path: string): (true) | (nil, Failure)
+    local sealed, why = Store.seal(Store.closure({ NODE }), path, { main = NODE })
+    if sealed == nil then return nil, why end
+    return true
+  end)
+end
+
+--- This cosmic's own database, which programs in the tab can read: without the desktop that it may carry.
+local function own(): (string) | (nil, Failure)
+  local whole, why = Store.own_database()
+  if whole == nil then return nil, why end
+  if carried("state.sealed") == nil then return whole end
+  return made_by(function(path: string): (true) | (nil, Failure)
+    local wrote, why2 = Fs.write(path, whole)
+    if wrote == nil then return nil, why2 end
+    local db_opened, why3 = Sqlite.open(path, { writable = true, create = false })
+    if db_opened == nil then return nil, why3 end
+    local db <close> = db_opened
+    return db:exec("DELETE FROM payload WHERE program = 'cosmic' AND path = 'desktop/state.sealed'; VACUUM")
+  end)
 end
 
 --- The page. It names the desktop that this cosmic carries, if one was put in it (cmd/cosmic/tabos/carry.tl).
@@ -85,7 +110,7 @@ end
 --- What gives each file, from the core `core`: a database is made once.
 local function files(core: string): function(path: string): (File) | (nil, Failure)
   local made: mut {string: string} = {}
-  local makers: {string: function(): (string) | (nil, Failure)} = { cosmic = Store.own_database, tabos = node }
+  local makers: {string: function(): (string) | (nil, Failure)} = { cosmic = own, tabos = node }
   return function(path: string): (File) | (nil, Failure)
     if path == "core.wasm" then return { type = "application/wasm", data = core } end
     if path == "launcher.bin" then

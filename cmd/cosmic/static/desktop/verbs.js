@@ -17,9 +17,12 @@ Takes the lock of \`cosmic lock\` off. The files and keys stay, and are no longe
 `,
   download: `usage: cosmic download
 
-Saves this cosmic as one file, with your files, your keys and your windows sealed in it.
+Saves this cosmic as one file, with your files, your keys and your windows sealed in it,
+as long as the files are no more than 200 MB.
 It runs on a Mac and on Linux. There, \`sh my-cosmic desktop\` goes on where you are now.
 The page shows the key that opens it once: keep it in your password manager.
+
+Whoever has the file and the key has all of it, and so do they with a copy of the file.
 
 This tab goes on as it is, and the two do not follow each other.
 Your tailnet sees the other one as a new machine, once you join there.
