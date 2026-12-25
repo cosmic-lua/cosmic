@@ -231,9 +231,10 @@ local record Ui
     tick?: function()
     --- how many seconds lie between two calls of `tick`: 60 without it, 1 at least
     every?: integer
-    --- called with each key that is pressed while the window is in front and no field has the caret, before `draw`: "a",
-    --- "A", " ", "Enter" or "ArrowLeft", by the names of the browser's `KeyboardEvent.key`. One that is held comes again
-    --- and again. The browser has Tab, and what is pressed with Ctrl, Alt or Command
+    --- called with each key that is pressed while the window is in front and no field, box, list or slider has the focus, before
+    --- `draw`: a letter such as "a", "A" or " ", an arrow such as "ArrowLeft", "Enter", "Escape", "Backspace", "Delete", "Home",
+    --- "End", "PageUp" or "PageDown". One that is held comes again and again. The browser has all others, and what is
+    --- pressed with Ctrl, Alt or Command
     key?: function(key: string)
   end
 
@@ -276,6 +277,9 @@ Ui.IN_WINDOW = "COSMIC_WINDOW"
 
 --- Where the desktop answers a program ([`Ui.desk`]).
 local DESKTOP <const> = "/run/desktop.sock"
+
+--- How long it may take, in nanoseconds: a call may wait 100 seconds for the person or for what happens.
+local ANSWER_NS <const> = 180 * 1000000000
 
 --- The longest line that an app hears, which holds the text of one field.
 local LINE_MOST <const> = 8 << 20
@@ -608,13 +612,13 @@ end
 
 --- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
 --- `Ui.desk("look")` has the windows, and `Ui.desk("close", { windows = Json.array({ 3 }) })` closes one. `cosmic docs desktop-apps` lists
---- them. "agent" and "tell", which cost money, work once after each press of the person's. Nil and a [`Failure`] where the
+--- them. "agent" and "tell" cost money: each press of a button, or of Enter in a field, pays for one of them in the 5 seconds
+--- after it. Nil and a [`Failure`] where the
 --- desktop refused it, or there is none.
 function Ui.desk(what: string, args?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
-  local Clock = require("cosmic.clock")
   local McpClient = require("cosmic.mcp.client")
   local Net = require("cosmic.net")
-  local conn, unheard = Net.connect(Net.unix(DESKTOP), { timeout_ns = Clock.seconds(5) })
+  local conn, unheard = Net.connect(Net.unix(DESKTOP), { timeout_ns = ANSWER_NS })
   if conn == nil then return nil, Failure.within(unheard, "ui: the desktop") end
   local desk = McpClient.stdio(conn, conn)
   local got, why = desk:call(what, args or {})

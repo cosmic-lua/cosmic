@@ -5,10 +5,14 @@
 import {plainly} from './agent.js';
 import {told} from './look.js';
 
-const LINE_MOST = 4 << 20, KEYS_MOST = 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
+const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
 /** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
+/** The keys that an app hears, and when the last of all was pressed. */
+const HEARD = /^(.|[\u{10000}-\u{10ffff}]|Arrow\w+|Enter|Escape|Backspace|Delete|Home|End|Page\w+)$/u;
+let typed_at = 0;
+addEventListener('keydown', () => { typed_at = performance.now(); }, true);
 /** The colors of the desktop that a surface knows by name. */
 const COLORS = ['paper', 'bar', 'line', 'ink', 'text', 'soft', 'faint', 'blue', 'link', 'bad', 'star'];
 const encoder = new TextEncoder();
@@ -23,7 +27,7 @@ const field = tag => ({
   make: does => {
     const text = el(tag), node = el('label', el('span'), text);
     text.oninput = () => { node.typed = true; does('change', text.value); };
-    if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); node.typed = false; does('enter', text.value); } };
+    if (tag === 'input') text.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); if (event.repeat) return; node.typed = false; does('enter', text.value); } };
     return node;
   },
   set: (node, {text, hint, value}, heard) => { const [label, field] = node.children; label.textContent = words(text); field.placeholder = words(hint); field.ariaLabel = words(text) || words(hint); if (heard && field.value !== words(value)) node.typed = false; holds(field, 'value', words(value), heard); },
@@ -31,7 +35,7 @@ const field = tag => ({
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
   text: {make: () => el('p'), set: (node, {text}) => { node.textContent = words(text); }},
-  button: {make: does => { const node = el('button'); node.onclick = () => does('press', ''); return node; }, set: (node, {text, on, off}) => { node.textContent = words(text); node.classList.toggle('main', on === true); node.disabled = off === true; }},
+  button: {make: does => { const node = el('button'); node.clicked = false; node.onclick = event => { node.clicked = event.detail > 0; does('press', ''); }; node.onblur = () => { node.clicked = false; }; node.onkeydown = event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }; return node; }, set: (node, {text, on, off}) => { node.textContent = words(text); node.classList.toggle('main', on === true); node.disabled = off === true; }},
   field: field('input'), long: field('textarea'),
   check: {
     make: does => { const tick = Object.assign(el('input'), {type: 'checkbox'}); tick.onchange = () => does('change', tick.checked ? 'yes' : ''); return el('label', tick, el('span')); },
@@ -138,6 +142,7 @@ function fill(at, parts, tell, heard, room) {
  *  not work, the window stays as it is, and says why. */
 export function runs_app(w, kernel, {text, hand, opens, note}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
+  const made = performance.now();
   let live = null, next = null, turn = 0, first, title = w.name;
   const top = Object.assign(el('div'), {className: 'app', tabIndex: -1}), bar = Object.assign(el('div'), {className: 'trouble'});
   const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
@@ -173,7 +178,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
       // Whoever typed `open NAME` plays with the next key.
-      if (now.keys === true && !one.keys && !w.opener && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
+      if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term')) top.focus({preventScroll: true});
       one.keys = now.keys === true;
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
@@ -241,8 +246,10 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
   w.says = async () => ({text: w.body.innerText || w.body.textContent});
   /** Tells it the key of `event`, where it takes keys and no field has it: whether it did. One that is held is told as the app has time for it. */
   w.takes_key = event => {
-    const {key, repeat, target} = event, on = target.closest?.('input, textarea, select, [contenteditable]') ?? null;
-    if (!live?.keys || on || key === 'Tab' || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || ((key === 'Enter' || key === ' ') && target.closest?.('button'))) return false;
+    const {key, repeat, target} = event;
+    if (!live?.keys || !HEARD.test(key) || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || target.closest?.('input, textarea, select') || document.querySelector('dialog:modal')) return false;
+    // A button that was reached by keys is pressed by them, and one that was clicked is not.
+    if ((key === 'Enter' || key === ' ') && target.closest?.('button')?.clicked === false) return false;
     if (live.owed < (repeat ? 1 : KEYS_MOST)) live.send({key});
     return true;
   };

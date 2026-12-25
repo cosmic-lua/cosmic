@@ -130,7 +130,7 @@ cosmic apps/notes.tl # exits 1
 - `tick` is called each `every` seconds while the desktop is seen, for a clock or a site that is read
   again.
 - `key` is called with each key that is pressed while the window is in front and
-  no field has the caret, for a game or a shortcut.
+  no field, box, list or slider has the focus, for a game or a shortcut.
 - [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
   work only after a press of the person's.
 - [`cosmic.http`] reaches the network. The person is asked once for each host, each
@@ -140,7 +140,7 @@ cosmic apps/notes.tl # exits 1
 - [`Ui.desk`] makes the calls that an agent has: `Ui.desk("look")` gives the
   windows, `Ui.desk("shell", { line = "ls" })` runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
-  works once after each press of the person's.
+  works once after each press of a button, or of Enter in a field.
 
 ## replace a window of the desktop's own
 
