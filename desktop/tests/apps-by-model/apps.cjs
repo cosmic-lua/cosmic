@@ -2,7 +2,7 @@
 //   MODEL=haiku CLAUDE=/path/to/claude URL=http://localhost:8090/ OUT=/tmp/apps node apps.cjs ARM REP [TASK...]
 const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),{spawn}=require('child_process');
 const {MODEL='haiku',CLAUDE='claude',URL:AT='http://localhost:8090/'}=process.env,[ARM,REP,...only]=process.argv.slice(2),ROOT=process.env.OUT??'/tmp/apps';let OUT=ROOT;
-if(!/^(page|teal)$/.test(ARM))throw new Error('ARM is page or teal');
+if(!/^(page|teal|now)$/.test(ARM))throw new Error('ARM is page, teal or now, which is what the desktop itself tells');
 const arms=require('./arms.cjs');
 const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*'},log=(name,...all)=>fs.appendFileSync(`${OUT}/${name}`,all.map(x=>typeof x==='string'?x:JSON.stringify(x,null,1)).join('\n')+'\n\n');
 const sse=(...parts)=>parts.map(x=>'data: '+JSON.stringify({id:'g',model:'claude/'+MODEL,choices:[x]})+'\n\n').join('')+'data: [DONE]\n\n';
@@ -34,7 +34,7 @@ async function answers(r){
  if(u.hostname!=='openrouter.ai'){reached.push(u.href);return r.fulfill({status:200,headers:cors,body:'public'});}
  if(!/completions/.test(u.pathname))return r.fulfill({status:200,headers:{...cors,'content-type':'application/json'},body:'{"data":{"id":"claude/'+MODEL+'","endpoints":[{"context_length":200000}]}}'});
  const m=JSON.parse(q.postData()).messages,tools=JSON.parse(q.postData()).tools??[],n=++asks;
- const system=arms.change(ARM,m.filter(x=>x.role==='system').map(x=>words(x.content)).join('\n'))+'\n\n# Tools\n'+JSON.stringify(tools)+HOW;
+ const told=m.filter(x=>x.role==='system').map(x=>words(x.content)).join('\n'),system=(ARM==='now'?told:arms.change(ARM,told))+'\n\n# Tools\n'+JSON.stringify(tools)+HOW;
  const said=m.filter(x=>x.role!=='system').map(x=>x.role==='assistant'?'<you>\n'+JSON.stringify(x.tool_calls?.length?JSON.parse(x.tool_calls[0].function.arguments):{text:words(x.content)})+'\n</you>':x.role==='tool'?'<output>\n'+words(x.content)+'\n</output>':'<message>\n'+words(x.content)+'\n</message>').join('\n');
  if(n===1)log('system.txt',system);
  const pictures=m.flatMap(x=>Array.isArray(x.content)?x.content.flatMap(y=>y.type==='image_url'?[y.image_url.url]:[]):[]).slice(-3);seen+=m.at(-1).role==='user'&&/a picture/.test(words(m.at(-1).content));
