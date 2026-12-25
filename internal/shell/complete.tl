@@ -47,6 +47,18 @@ local function last_word(line: string): integer, boolean
   return start, first
 end
 
+--- The programs of `PATH`.
+function Complete.programs(shell: Shells.Shell): {string: boolean}
+  local names: mut {string: boolean} = {}
+  for dir in (shell:get("PATH") or ""):gmatch("[^:]+") do
+    local found, _ = Fs.list(dir)
+    for _, name in ipairs(found or {}) do
+      names[name] = true
+    end
+  end
+  return names
+end
+
 --- The names that `shell` runs something by, with those of `PATH` where `programs`.
 function Complete.commands(shell: Shells.Shell, programs: boolean): {string: boolean}
   local names: mut {string: boolean} = {}
@@ -66,21 +78,21 @@ function Complete.commands(shell: Shells.Shell, programs: boolean): {string: boo
     names[name] = true
   end
   if programs then
-    for dir in (shell:get("PATH") or ""):gmatch("[^:]+") do
-      local found, _ = Fs.list(dir)
-      for _, name in ipairs(found or {}) do
-        names[name] = true
-      end
+    for name in pairs(Complete.programs(shell)) do
+      names[name] = true
     end
   end
   return names
 end
 
---- Whether `line`, typed at the prompt of `shell`, is words for an agent; `replies` where one spoke last.
-function Complete.agents(shell: Shells.Shell, line: string, replies: boolean): boolean
+--- What says whether a line typed at the prompt of `shell` is words for an agent; `replies` where one spoke last, and
+--- `programs` those of `PATH` where they are known.
+function Complete.whose(shell: Shells.Shell, replies: boolean, programs?: {string: boolean}): function(line: string): boolean
   local names: mut {string: boolean} = {}
-  for name in pairs(Complete.commands(shell, true)) do
-    names[name] = true
+  for _, some in ipairs({ Complete.commands(shell, false), programs or Complete.programs(shell) }) do
+    for name in pairs(some) do
+      names[name] = true
+    end
   end
   local own: mut {string: boolean} = {}
   for name in pairs(shell.functions) do
@@ -92,13 +104,14 @@ function Complete.agents(shell: Shells.Shell, line: string, replies: boolean): b
   for name in ("if then else elif fi for while until do done case esac select function time in"):gmatch("%a+") do
     names[name] = true
   end
-  return Whose.agents(line, {
+  local place: Whose.Place = {
     names = names, own = own, replies = replies,
     file = function(name: string): boolean
       local at, _ = Fs.stat(shell:place(name))
       return at ~= nil
     end,
-  })
+  }
+  return function(line: string): boolean return Whose.agents(line, place) end
 end
 
 function Complete.words(shell: Shells.Shell, line: string): Complete.Answer

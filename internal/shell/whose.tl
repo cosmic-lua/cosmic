@@ -50,7 +50,7 @@ local NAMING <const> = set("grep egrep fgrep mkdir touch cp mv ln tr sed awk rmd
 local GIT <const> = set("add commit status push pull log diff clone checkout branch merge stash rebase fetch show")
 --- Programs of other machines, which a person may expect here.
 local ELSEWHERE <const> = set("npm npx yarn pnpm node deno bun pip pip3 python python3 ruby perl php java cargo rustc docker podman kubectl brew apt apt-get dnf yum pacman apk " ..
-    "sudo systemctl service ssh scp rsync curl wget gcc clang cmake ninja nvim nano less emacs helm tmux screen htop zsh bash fish gh aws gcloud terraform psql mysql sqlite3 code")
+    "sudo systemctl service ssh scp rsync curl wget gcc clang cmake ninja nvim nano less emacs helm flutter rails vagrant tmux screen htop zsh bash fish gh aws gcloud terraform psql mysql sqlite3 code")
 
 --- Whether `a` is `b` with one letter more, less or other, or with two in each other's place; with `short`, also where
 --- that leaves little of them.
