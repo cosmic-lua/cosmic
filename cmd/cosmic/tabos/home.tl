@@ -65,13 +65,13 @@ local class Files
     return out
   end
 
-  --- A file's bytes and type.
-  function read(self, path: string): (string, string) | (nil, Failure)
-    local rows, why = self.db:rows("SELECT body, type FROM file WHERE path = ?1", { path })
+  --- A file's bytes, its type, and its mode where one was chosen.
+  function read(self, path: string): (string, string, integer?) | (nil, Failure)
+    local rows, why = self.db:rows("SELECT body, type, mode FROM file WHERE path = ?1", { path })
     if rows == nil then return nil, why end
     local row = rows[1]
     if row == nil then return nil, Failure.new("no file " .. path) end
-    return row:blob(1), row:text(2)
+    return row:blob(1), row:text(2), if row:null(3) then nil else row:integer(3) end
   end
 
   --- Writes a file. It keeps the mode that it has where `mode` is nil.
@@ -97,6 +97,43 @@ local record Home
   type File = File
 end
 
+--- The paths of the programs that the index `bytes` of a git repository names, of version 2 or 3.
+local function programs(bytes: string): {string}
+  local out: mut {string} = {}
+  if #bytes < 12 or bytes:sub(1, 4) ~= "DIRC" then return out end
+  local version, count = string.unpack(">I4I4", bytes, 5)
+  if version ~= 2 and version ~= 3 then return out end
+  local at = 13
+  for _ = 1, count do
+    if at + 62 > #bytes then return out end
+    local mode, flags = string.unpack(">I4", bytes, at + 24), string.unpack(">I2", bytes, at + 60)
+    local from = at + 62 + (if (flags & 0x4000) ~= 0 then 2 else 0 end)
+    local over = bytes:find("\0", from, true)
+    if over == nil then return out end
+    if mode == 33261 then out[#out + 1] = bytes:sub(from, over - 1) end
+    -- An entry ends in 1 to 8 zeros, at a multiple of 8 bytes.
+    at = at + ((over - at) // 8 + 1) * 8
+  end
+  return out
+end
+
+--- Gives a store of before, which had no modes, a column for them. Git asks whether a file is a program, and its index
+--- says which are.
+local function moded(files: Sqlite.Handle): (true) | (nil, Failure)
+  local ok, why = files:exec("ALTER TABLE file ADD COLUMN mode INTEGER")
+  if ok == nil then return nil, why end
+  local rows, why2 = files:rows("SELECT path, body FROM file WHERE path = '.git/index' OR path LIKE '%/.git/index'")
+  if rows == nil then return nil, why2 end
+  for _, row in ipairs(rows) do
+    local folder = row:text(1):sub(1, -#".git/index" - 1)
+    for _, name in ipairs(programs(row:blob(2))) do
+      local set, why3 = files:run("UPDATE file SET mode = 493 WHERE path = ?1", { folder .. name })
+      if set == nil then return nil, why3 end
+    end
+  end
+  return true
+end
+
 --- Opens both databases in the directory `dir`.
 function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   local keys, why = Sqlite.open(dir .. "/keys.db", { writable = true })
@@ -111,8 +148,7 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   local modes, why5 = files:rows("SELECT 1 FROM pragma_table_info('file') WHERE name = 'mode'")
   if modes == nil then return nil, why5 end
   if #modes == 0 then
-    -- A store of before had no modes, and git asks whether a script is a program.
-    local ok3, why6 = files:exec("BEGIN; ALTER TABLE file ADD COLUMN mode INTEGER; UPDATE file SET mode = 493 WHERE substr(body, 1, 2) = x'2321'; COMMIT")
+    local ok3, why6 = files:transact(function(): (true) | (nil, Failure) return moded(files) end)
     if ok3 == nil then return nil, why6 end
   end
   local held: Keys = { db = keys }
