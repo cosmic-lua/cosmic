@@ -47,6 +47,9 @@ await p.evaluate(()=>tab.kernel.marks.clear());await put('g.sh',NET);await runs(
 // The way of an agent's connection is asked for as an agent's.
 assert.deepEqual(await p.evaluate(async()=>{const k=tab.kernel,real=k.cosmic,seen=[];k.cosmic=(what,more)=>{if(what==='way'||what==='dial')seen.push([what,more.agent]);return what==='way'?Promise.resolve({way:'node'}):what==='dial'?Promise.reject(new Error('no')):real(what,more);};
  try{await k.connect('tcp','example.com:80',{guarded:true,agent:{reach:async()=>{}}},()=>{},()=>{});}finally{k.cosmic=real;}return seen;}),[['way',true],['dial',true]]);
+// A policy's grant of every host gives no machine of the tailnet: it must be named.
+assert.deepEqual(await p.evaluate(async()=>{const k=tab.kernel,real=k.cosmic,said=[];k.cosmic=(what,more)=>what==='way'?Promise.resolve({way:'node'}):what==='dial'?Promise.reject(new Error('dialed')):real(what,more);
+ try{for(const named of [false,true])await k.connect('tls','nas:443',{guarded:true,agent:{reach:async()=>{}}},({why})=>{if(why)said.push(why);},()=>{},{held:true,named}).catch(error=>said.push(error.message));}finally{k.cosmic=real;}return said.map(one=>/name it in the grant/.test(one)?'refused':one);}),['refused','dialed']);
 // What an undo sets aside is the agent's still.
 await p.evaluate(()=>tab.kernel.marks.clear());await runs('echo echo mine > v.sh');await put('v.sh',NET);await p.evaluate(()=>tab.kernel.undo('v.sh'));await runs('sh v.sh');await asks('sh .old/v.sh');await runs('rm v.sh .old/v.sh');
 const churn=await p.evaluate(async()=>{let over=false;const e=new TextEncoder(),busy=(async()=>{for(let i=0;!over;i++){await tab.kernel.write('tmp'+i%5,e.encode('x'+i));await tab.kernel.remove('tmp'+i%5);}})(),bad=[];

@@ -42,14 +42,35 @@ async function move({from, from_key, pool, key, lock}, module) {
   }
 }
 
-let begin, database;
+/** Puts `bytes`, or a whole database that came in parts, in the program's memory as the file `path`. */
+function give(path, bytes) {
+  if (bytes.index) {
+    const parted = new PartedBytes(bytes.index, bytes.parts, text => say({event: 'log', text}));
+    parted.read(bytes = new Uint8Array(parted.size), 0);
+  }
+  const made = host.store(path).store.create();
+  Object.assign(made, {bytes, size: bytes.length});
+  host.nodes.set(path, host.node('file', made, host.store(path).store));
+}
+/** Takes such a file out of it. */
+function take({id, path}) {
+  const node = host.nodes.get(path);
+  if (!node) return say({id, error: 'no such file: ' + path});
+  host.nodes.delete(path);
+  say({id, ok: true, value: new Blob([node.bytes.bytes.subarray(0, node.bytes.size)], {type: 'application/octet-stream'})});
+}
+
+let begin, database, host;
 const begun = new Promise(done => { begin = done; });
 self.onmessage = ({data}) => {
   if (data.start || data.move) return begin(data);
   if (data.blob) return database?.take(data.part, data.blob);
+  if (data.do === 'take') return take(data);
+  const {give: files, ...ask} = data;
+  try { for (const [path, bytes] of Object.entries(files ?? {})) give(path, bytes); } catch (error) { return say({id: data.id, error: String(error?.message ?? error)}); }
   let line;
   // What cannot be written is one request that fails, and no end of the tab.
-  try { line = encoder.encode(JSON.stringify(data) + '\n'); } catch (error) { return say({id: data?.id, error: String(error?.message ?? error)}); }
+  try { line = encoder.encode(JSON.stringify(ask) + '\n'); } catch (error) { return say({id: data?.id, error: String(error?.message ?? error)}); }
   if (stream) stream.push(line); else waiting.push(line);
 };
 
@@ -61,7 +82,7 @@ async function main() {
   }
   database = new PartedBytes(index, parts, text => say({event: 'log', text}));
   const files = await PrivateFiles.open(pool, key ? {key, module} : undefined);
-  const host = new Host({args: ['tabos', '--database', '/tabos.db'], files: {'/tabos.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {})}, schemes: {page},
+  host = new Host({args: ['tabos', '--database', '/tabos.db'], files: {'/tabos.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {})}, schemes: {page},
     out: (_fd, bytes) => say({event: 'log', text: decoder.decode(bytes).trimEnd()})});
   await host.mount('/data', files);
   const status = await host.run(module);
