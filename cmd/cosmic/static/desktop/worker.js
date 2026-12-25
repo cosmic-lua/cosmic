@@ -82,7 +82,7 @@ async function main() {
   }
   database = new PartedBytes(index, parts, text => say({event: 'log', text}));
   const files = await PrivateFiles.open(pool, key ? {key, module} : undefined);
-  host = new Host({args: ['tabos', '--database', '/tabos.db'], files: {'/tabos.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {})}, schemes: {page},
+  host = new Host({args: ['cosmic', '--database', '/cosmic.db', 'desktop', '--node'], files: {'/cosmic.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {})}, schemes: {page},
     out: (_fd, bytes) => say({event: 'log', text: decoder.decode(bytes).trimEnd()})});
   await host.mount('/data', files);
   const status = await host.run(module);

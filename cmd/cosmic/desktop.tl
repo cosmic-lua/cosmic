@@ -1,11 +1,10 @@
---- `cosmic desktop`: serves the desktop that runs in a browser tab, the page of cmd/cosmic/static/desktop, with the two
---- programs that it runs: this cosmic, and the tab's own node, cmd/cosmic/tabos. The help page ([`cmd.cosmic.help.desktop`]) says
+--- `cosmic desktop`: serves the desktop that runs in a browser tab, the page of cmd/cosmic/static/desktop, with the
+--- program that it runs: this cosmic, which is the tab's own node too ([`cmd.cosmic.tabos.main`]). The help page ([`cmd.cosmic.help.desktop`]) says
 --- what it does.
 ---
---- A program is the bare core for wasm, one for both, and a database, which the page asks for in parts (`PartedBytes` of
---- core/wasm/host.mjs). The database of the first is the one this cosmic carries, and the other is made from its modules
---- when it is asked for first. core/wasm/parts.mjs lays the parts out for a slow network, with what a start reads in the
---- first ones; here each lies where it is.
+--- The program is the bare core for wasm and the database that this cosmic carries, which the page asks for in parts
+--- (`PartedBytes` of core/wasm/host.mjs). core/wasm/parts.mjs lays the parts out for a slow network, with what a start
+--- reads in the first ones; here each lies where it is.
 
 local Array = require("cosmic.array")
 local Defer = require("cosmic.defer")
@@ -29,8 +28,6 @@ end
 
 --- The pages of a part, and the bytes of a page.
 local PER <const>, PAGE <const> = 64, 4096
---- The main module of the tab's own node.
-local NODE <const> = "cmd.cosmic.tabos.main"
 --- What the core that a page runs is named by.
 local WASM <const> = "wasi-wasm32"
 
@@ -67,26 +64,6 @@ local function carried(path: string): (File) | (nil, Failure)
   return { type = row:text(1), data = row:bytes(2), gzip = if row:null(3) then nil else row:blob(3) end }
 end
 
---- The bytes of the database that `make` puts at the path it is given.
-local function made_by(make: function(path: string): (true) | (nil, Failure)): (string) | (nil, Failure)
-  local folder, unmade = Fs.mkdtemp("cosmic-desktop-")
-  if folder == nil then return nil, unmade end
-  local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(folder) end)
-  local path = folder .. "/made.db"
-  local made, why = make(path)
-  if made == nil then return nil, why end
-  return Fs.read(path)
-end
-
---- The database of the tab's node, made of the modules this cosmic carries.
-local function node(): (string) | (nil, Failure)
-  return made_by(function(path: string): (true) | (nil, Failure)
-    local sealed, why = Store.seal(Store.closure({ NODE }), path, { main = NODE })
-    if sealed == nil then return nil, why end
-    return true
-  end)
-end
-
 --- This cosmic's own database, which programs in the tab can read: without the desktop that it may carry.
 local function own(): (string) | (nil, Failure)
   local whole, why = Store.own_database()
@@ -94,14 +71,19 @@ local function own(): (string) | (nil, Failure)
   local state, unread = rows_of("state.sealed")
   if state == nil then return nil, unread end
   if #state == 0 then return whole end
-  return made_by(function(path: string): (true) | (nil, Failure)
-    local wrote, why2 = Fs.write(path, whole)
-    if wrote == nil then return nil, why2 end
-    local db_opened, why3 = Sqlite.open(path, { writable = true, create = false })
-    if db_opened == nil then return nil, why3 end
-    local db <close> = db_opened
-    return db:exec("DELETE FROM payload WHERE program = 'cosmic' AND path = 'desktop/state.sealed'; VACUUM")
-  end)
+  local folder, unmade = Fs.mkdtemp("cosmic-desktop-")
+  if folder == nil then return nil, unmade end
+  local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(folder) end)
+  local path = folder .. "/cosmic.db"
+  local wrote, why2 = Fs.write(path, whole)
+  if wrote == nil then return nil, why2 end
+  local opened, why3 = Sqlite.open(path, { writable = true, create = false })
+  if opened == nil then return nil, why3 end
+  local cleared, why4 = opened:exec("DELETE FROM payload WHERE program = 'cosmic' AND path = 'desktop/state.sealed'; VACUUM")
+  local closed, why5 = opened:close()
+  if cleared == nil then return nil, why4 end
+  if closed == nil then return nil, why5 end
+  return Fs.read(path)
 end
 
 --- The page. It names the desktop that this cosmic carries, if one was put in it (cmd/cosmic/tabos/carry.tl).
@@ -114,10 +96,9 @@ local function page(): (File) | (nil, Failure)
   return { type = index.type, data = data }
 end
 
---- What gives each file, from the core `core`: a database is made once.
+--- What gives each file, from the core `core`: the database is read once.
 local function files(core: string): function(path: string): (File) | (nil, Failure)
-  local made: mut {string: string} = {}
-  local makers: {string: function(): (string) | (nil, Failure)} = { cosmic = own, tabos = node }
+  local database: string? = nil
   return function(path: string): (File) | (nil, Failure)
     if path == "core.wasm" then return { type = "application/wasm", data = core } end
     if path == "launcher.bin" then
@@ -126,26 +107,24 @@ local function files(core: string): function(path: string): (File) | (nil, Failu
       return { type = "application/octet-stream", data = head }
     end
     if path == "index.html" then return page() end
-    local program, name = path:match("^(%l+)/([%w.]+)$")
-    local maker = if program ~= nil then makers[program] else nil end
-    if program == nil or name == nil or maker == nil then return carried(path) end
-    local database = made[program]
-    if database == nil then
-      local bytes, why = maker()
-      if bytes == nil then return nil, why end
-      database = bytes
-      made[program] = bytes
+    local name = path:match("^cosmic/([%w.]+)$")
+    if name == nil then return carried(path) end
+    local whole = database
+    if whole == nil then
+      local read, why = own()
+      if read == nil then return nil, why end
+      whole, database = read, read
     end
     if name == "index.json" then
-      local text, why = Json.encode({ size = #database, page = PAGE, per = PER, start = 0, first = Json.array({}) })
+      local text, why = Json.encode({ size = #whole, page = PAGE, per = PER, start = 0, first = Json.array({}) })
       if text == nil then return nil, why end
       return { type = "application/json", data = text }
     end
     local number = math.tointeger(tonumber(name:match("^(%d%d?%d?%d?%d?)%.wasm$")))
-    if number == nil or number * PER * PAGE >= #database then
+    if number == nil or number * PER * PAGE >= #whole then
       return nil, Failure.new(path .. ": there is no such part")
     end
-    return { type = "application/wasm", data = database:sub(number * PER * PAGE + 1, (number + 1) * PER * PAGE) }
+    return { type = "application/wasm", data = whole:sub(number * PER * PAGE + 1, (number + 1) * PER * PAGE) }
   end
 end
 

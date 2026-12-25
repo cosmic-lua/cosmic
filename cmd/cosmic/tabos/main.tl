@@ -1,7 +1,8 @@
 --- A small operating system in a browser tab: a Tailscale node of its own, files and keys in
 --- SQLite, connections for the programs of its terminal, and a site on the tailnet. The page draws the windows and asks for the rest
 --- over one stream, a JSON object a line: `{id, do, ...}` one way, `{id, ok, ...}` or
---- `{event, ...}` the other.
+--- `{event, ...}` the other. `cosmic desktop --node` runs it ([`cmd/cosmic/main.tl`]).
+--- @tree
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")

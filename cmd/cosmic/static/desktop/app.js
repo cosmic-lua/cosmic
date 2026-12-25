@@ -8,7 +8,7 @@ import {Agent, Asker, kept_from_agents, named, plainly} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Terminal, bare} from './terminal.js';
-import {COSMIC, TAB, Unloaded, beside, early, rest} from './parts.js';
+import {COSMIC, Unloaded, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
@@ -46,7 +46,7 @@ function cosmic(what, more = {}) {
 }
 /** Ends the tab's own program, and what waits for it. */
 function halt() {
-  worker?.terminate(); TAB.stop(worker); worker = null; joining = up = false;
+  worker?.terminate(); COSMIC.stop(worker); worker = null; joining = up = false;
   waiting?.fail(new Error('the tab started again')); waiting = null;
   for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
   asked.clear(); kernel.cut();
@@ -334,8 +334,8 @@ function start(key) {
   mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
   return new Promise((done, fail) => {
     started = done; failed = fail;
-    TAB.start(mine, {start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).then(() => {
-      if (mine !== worker) TAB.stop(mine);
+    COSMIC.start(mine, {start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).then(() => {
+      if (mine !== worker) COSMIC.stop(mine);
     }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
 }
@@ -365,11 +365,11 @@ async function move(from_key, key, lock) {
     await new Promise((done, fail) => {
       mover.onmessage = ({data}) => data.moved ? done() : fail(new Error(data.why));
       mover.onerror = event => fail(new Error(event.message || 'the worker did not start'));
-      TAB.start(mover, {move: {from, from_key, pool, key, lock: lock && JSON.stringify(lock)}}).catch(fail);
+      COSMIC.start(mover, {move: {from, from_key, pool, key, lock: lock && JSON.stringify(lock)}}).catch(fail);
     });
     Object.assign(keep, {pool, lock});
   } catch (error) { why = error; }
-  mover.terminate(); TAB.stop(mover);
+  mover.terminate(); COSMIC.stop(mover);
   // What is left of the other store goes with the next load.
   await clear(keep.pool).catch(error => note(error.message));
   await start(why ? from_key : key); await resume();
