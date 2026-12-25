@@ -22,7 +22,7 @@ assert.equal((await fetch(`http://${AT}/`,{redirect:'manual'})).headers.get('loc
 t=await fresh('to',{offer:true});await passkeys(t);const {p}=t;await p.waitForSelector('#gate input');
 await p.fill('#gate input','aaaaa-aaaaa-aaaaa-aaaaa-aaaaa');await p.click('#act');await p.waitForFunction(()=>/does not open/.test(note.textContent)&&!act.disabled);
 // No passkey was made for it. Loaded again where one was, before it is open, it is offered again behind that.
-assert.equal(await p.evaluate(()=>mode.textContent),'');
+assert.equal(await p.evaluate(()=>(tab.locked()?'locked':'')),'');
 await p.evaluate(()=>{const post=Worker.prototype.postMessage;Worker.prototype.postMessage=function(message,...more){if(message.do==='unpack'&&message.name)self.stopped=true;else post.call(this,message,...more);};});
 await p.fill('#gate input',key);await p.click('#act');await p.waitForFunction(()=>self.stopped);await p.reload();await p.waitForFunction(()=>/passkey/.test(act.textContent)&&!act.disabled);await p.click('#act');await p.waitForSelector('#gate input');
 await p.fill('#gate input',key.toUpperCase());await p.click('#act');await t.idle();
@@ -32,7 +32,7 @@ await same();
 assert.equal((await fetch(URL+'state.sealed')).status,200);
 await t.p.evaluate(()=>tab.kernel.write('find.tl',new TextEncoder().encode(`local Store = require("cosmic.store") local n = 0 for _, db in ipairs(Store.databases()) do n = n + #(db:rows("SELECT 1 FROM payload WHERE path = 'desktop/state.sealed'") or {}) end print("sealed parts: " .. tostring(n))`)));
 assert.match(await t.run('cosmic find.tl'),/sealed parts: 0/);
-assert.match(await p.evaluate(()=>mode.textContent),/locked/);assert.equal(await p.evaluate(async()=>(await tab.cosmic('hello')).up),false);
+assert.match(await p.evaluate(()=>(tab.locked()?'locked':'')),/locked/);assert.equal(await p.evaluate(async()=>(await tab.cosmic('hello')).up),false);
 await p.reload();await p.waitForFunction(()=>!gate.hidden&&!act.disabled);await p.click('#act');await t.idle();await same();assert(!(await t.text()).includes('carries another'));
 // From there it goes on again. The browser that has a desktop keeps its own, and says so.
 await t.run('echo more > later.txt');key=await download(t);await ended();await serve();

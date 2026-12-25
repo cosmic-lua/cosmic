@@ -97,7 +97,7 @@ end })
   ok('a part that is none is refused',/does not know/.test(await shows(app('Raw'),'.body',x=>/does not know/.test(x)))&&await p.locator('iframe').count()===0,await app('Raw').innerText());
   // A lock ends nothing.
   const ran=await p.evaluate(()=>{self.RAN=[...tab.kernel.live];return RAN.length;});const c=await ctx.newCDPSession(p);await c.send('WebAuthn.enable');await c.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,hasPrf:true,isUserVerified:true,automaticPresenceSimulation:true}});
-  await p.evaluate(()=>tab.open('terminal'));await t.type('cosmic lock');ok('it locks while apps run',/locked/.test(await until(()=>p.evaluate(()=>mode.textContent),x=>/locked/.test(x))),await t.text());
+  await p.evaluate(()=>tab.open('terminal'));await t.type('cosmic lock');ok('it locks while apps run',/locked/.test(await until(()=>p.evaluate(()=>(tab.locked()?'locked':'')),x=>/locked/.test(x))),await t.text());
   ok('and they go on',ran>=3&&await p.evaluate(()=>RAN.every(one=>tab.kernel.live.has(one)))&&/plumber/.test(await shows(app('Tasks'),'.ui-check',x=>/plumber/.test(x)))&&await until(()=>spy.locator('.ui-field').count(),1)===1,await app('Tasks').innerText());
   // The programs end with their windows.
   const live=()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page?.id).length);ok('those that run',await live()>=3,await live());
