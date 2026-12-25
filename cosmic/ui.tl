@@ -93,6 +93,11 @@ local record Ui
     enter?: function(text: string)
   end
 
+  record OpenOptions
+    --- words that are then looked for in the window, which shows the first place that has them
+    find?: string
+  end
+
   --- What [`Ui.run`] takes.
   record App
     --- the window's title
@@ -117,7 +122,7 @@ local record Ui
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`, a tree of parts
   --- with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it heard, and `every`
-  --- is there where the app has a `tick`. `open` has what [`Ui.open`] and [`Ui.edit`] were called with since the view before.
+  --- is there where the app has a `tick`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were called with since the view before.
   record Window
     --- whose window it is
     app: App
@@ -265,8 +270,10 @@ end
 
 --- What is to open: see [`Ui.open`].
 local record Opened
-  what: string
+  what?: string
   edit?: boolean
+  window?: integer
+  find?: string
 end
 
 local record View
@@ -283,13 +290,18 @@ local opened: mut {Opened} = {}
 
 --- Opens `what` on the desktop, as the word `open` of its shell does: a file, an app, one of its windows such as "guide", or
 --- a site, http://name/path. For what a button or Enter does: the desktop opens nothing without a press of the person's.
-function Ui.open(what: string)
-  opened[#opened + 1] = { what = what }
+function Ui.open(what: string, opts?: Ui.OpenOptions)
+  opened[#opened + 1] = { what = what, find = if opts ~= nil then opts.find else nil end }
+end
+
+--- Brings the window to the front whose number is `window`, as `look` of the desktop's server says them.
+function Ui.show(window: integer, opts?: Ui.OpenOptions)
+  opened[#opened + 1] = { window = window, find = if opts ~= nil then opts.find else nil end }
 end
 
 --- Opens the file `path` in the desktop's editor, as [`Ui.open`] opens one to be read.
-function Ui.edit(path: string)
-  opened[#opened + 1] = { what = path, edit = true }
+function Ui.edit(path: string, opts?: Ui.OpenOptions)
+  opened[#opened + 1] = { what = path, edit = true, find = if opts ~= nil then opts.find else nil end }
 end
 
 --- What an app hears.

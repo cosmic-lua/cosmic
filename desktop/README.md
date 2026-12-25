@@ -22,7 +22,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   for themselves, and the chat has an Undo. What the person runs
   in a terminal acts for the person, also where an agent wrote it, as in any other system.
   [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
-  and the files' names.
+  and the files' names, and the calls, which are written there once, as types with their descriptions.
 - All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in [`agent.js`]): an agent as
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, a drawing as `cosmic.desk(call, args)`, and a program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
@@ -41,11 +41,12 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
-  was, which says why. [`tests/files.cjs`] tests this. To make another window such an app, write it in `apps/`, link it in the page's `apps/`, and
-  name it in `OWN` of [`app.js`].
+  was, which says why. The one that the page carries runs before it is opened, but not
+  on a phone, so that its window shows at once; the person's own waits for them. [`tests/files.cjs`] tests this. To make another
+  window such an app, write it in `apps/`, link it in the page's `apps/`, and name it in `OWN` of [`app.js`].
 - Cmd-F, or Ctrl-F, finds words in the window in front ([`find.js`]). It marks them by the browser's highlight API, so nothing in the window
-  changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. [`tests/find.cjs`] tests
-  this.
+  changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. With Shift it is the window of search,
+  [`apps/search.tl`], over all windows and files: an app that reads the windows from the desktop's own server. [`tests/find.cjs`] tests both.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
@@ -105,6 +106,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
 [`apps/files.tl`]: apps/files.tl
+[`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js

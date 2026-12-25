@@ -67,7 +67,7 @@ local function asked(ask: Ask): (Sites.Ask) | (nil, Failure)
     if value is string then headers[name] = value end
   end
   return { url = url, method = if method is string then method:upper() else "GET" end, headers = headers,
-    body = if body is string then Codec.unbase64(body) else nil end, from = if from is string then from else "" end, page = ask["page"] == true, at = if at is string then at else nil end }
+    body = if body is string then Codec.unbase64(body) else nil end, from = if from is string then from else "" end, page = ask["page"] == true, own = ask["own"] == true, at = if at is string then at else nil end, lost = false }
 end
 
 --- A question of the desktop's server that the page has not answered yet, or its answer.
@@ -550,20 +550,9 @@ local class Desk
         exit = if p.exit_node then "used" elseif p.exit_node_option then "offered" else "" end,
         user = if user ~= nil then user.login_name else "" end }
     end
-    -- A Tailscale Service has a name in the tailnet's DNS and no machine of its own.
     local services: mut {Json.Value} = {}
-    local map = node:netmap()
-    local dns = if map ~= nil then map.dns else nil end
-    local seen: mut {string: boolean} = {}
-    local records = if dns ~= nil then Json.array_of(dns["ExtraRecords"]) else nil end
-    for _, one in ipairs(records or {}) do
-      local name = Json.string_of((Json.object_of(one) or {})["Name"])
-      if name == nil then continue end
-      name = name:lower():gsub("%.$", "")
-      if not (seen[name] == true) then
-        seen[name] = true
-        services[#services + 1] = { name = name:match("^[^.]+") or name, dns = name, address = node:lookup(name) or "" }
-      end
+    for i, name in ipairs(self:services()) do
+      services[i] = { name = name:match("^[^.]+") or name, dns = name, address = node:lookup(name) or "" }
     end
     local me = status.self
     local exit, exit_why = self:kept("tab.exit"), ""
@@ -577,6 +566,36 @@ local class Desk
     end
     return { exit = exit, exit_why = exit_why, name = if me ~= nil then me.host_name else "" end, dns = if me ~= nil then me.dns_name else "" end,
       address = status.addresses[1] or "", peers = Json.array(peers), services = Json.array(services), serving = self.site ~= nil }
+  end
+
+  --- The whole names of the tailnet's Services. A Tailscale Service has a name in the tailnet's DNS and no machine of its own.
+  function services(self): {string}
+    local node, _ = self:online()
+    local map = if node ~= nil then node:netmap() else nil end
+    local dns = if map ~= nil then map.dns else nil end
+    local out, seen: mut {string}, mut {string: boolean} = {}, {}
+    for _, one in ipairs((if dns ~= nil then Json.array_of(dns["ExtraRecords"]) else nil end) or {}) do
+      local name = (Json.string_of((Json.object_of(one) or {})["Name"]) or ""):lower():gsub("%.$", "")
+      if name ~= "" and not (seen[name] == true) then
+        seen[name] = true
+        out[#out + 1] = name
+      end
+    end
+    return out
+  end
+
+  --- The addresses to try for `typed`, which has no scheme ([`Ways.sites`]).
+  function sites_of(self, typed: string): {string}
+    local host = Ways.host(typed)
+    local service = false
+    for _, name in ipairs(self:services()) do
+      if name == host or name:match("^[^.]+") == host then service = true end
+    end
+    -- What an exit node or the tunnel carries, and what is no one's but the public's: a name of the tailnet's or the tunnel's may have no https.
+    local public = (self:way_out() ~= "" or self.tunnel:carries_all()) and self:address(host) == "" and
+      not Ways.own(host, self:kept("secret.suffix")) and not self.tunnel:claims(host) and
+      (self.tunnel:carries_all() or self.tunnel:lookup(host) == "")
+    return Ways.sites(typed, service, public)
   end
 
   --- Reads a site's answer as it comes, in events.
@@ -896,6 +915,8 @@ local class Desk
       local agent, line = ask["agent"], ask["line"]
       if not (agent is integer) then return nil, Failure.new("desktop takes an agent") end
       return self:desktop(agent, if line is string then line else nil end)
+    elseif what == "calls" then
+      return { text = require("cmd.cosmic.tabos.desktop").calls() }
     elseif what == "answer" then
       local number, value, why = ask["ask"], Json.object_of(ask["value"]), ask["why"]
       local question = if number is integer then self.asked[number] else nil end
@@ -951,7 +972,8 @@ local class Desk
       if ways == nil then return nil, why end
       local wanted, bad = asked(ask)
       if wanted == nil then return nil, bad end
-      local reply, body, final, cookies, site, led = self.sites:fetch(ways, wanted)
+      local urls = if wanted.url:find("^%w+://") ~= nil then { wanted.url } else self:sites_of(wanted.url) end
+      local reply, body, final, cookies, site, led = self.sites:fetch(ways, wanted, urls)
       if reply == nil then return nil, body end
       local headers: mut {string: Json.Value} = {}
       for name, value in pairs(reply.headers) do
@@ -997,12 +1019,6 @@ local class Desk
         spans[#spans + 1] = span.kind
       end
       return { spans = Json.array(spans) }
-    elseif what == "lookup" then
-      local host = ask["host"]
-      if not (host is string) then return nil, Failure.new("lookup takes a host") end
-      -- `own` for one that the public is never asked for: it may have no https.
-      return { address = self:address(host), own = Ways.own(host, self:kept("secret.suffix")) or self.tunnel:claims(host) or
-          (not self.tunnel:carries_all() and self.tunnel:lookup(host) ~= "") }
     elseif what == "command" then
       return self:command(ask)
     elseif what == "wireguard cancel" then
