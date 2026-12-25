@@ -225,6 +225,17 @@ function Flow.quit_of(trouble: any): Quit?
   return nil
 end
 
+--- Starts a task of `body` that a [`Flow.Quit`] ends, which `ended` is given.
+function Flow.spawn(body: function(), ended?: function(Flow.Quit)): Poll.Task
+  return Poll.spawn(function()
+    local ok, trouble = pcall(body)
+    if ok then return end
+    local quit_by = Flow.quit_of(trouble)
+    if quit_by == nil then error(trouble, 0) end
+    if ended ~= nil then ended(quit_by) end
+  end)
+end
+
 Flow.quit = quit
 Flow.leave = leave
 Flow.give_up = give_up
