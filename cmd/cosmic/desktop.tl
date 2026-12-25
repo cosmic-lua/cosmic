@@ -157,11 +157,12 @@ local function answering(core: string, say: function(line: string)): function(Se
       return { status = 405, headers = { ["Allow"] = "GET, HEAD" }, body = "" }
     end
     local path = request.path:sub(2)
-    -- Each address of cmd/cosmic/tabos/story.tl is the same page, which reads its own address.
-    if path == "" or path:find("^your%-[%l-]+$") ~= nil then
+    -- /your/NAME is the same page for any name, which reads its own address: see cmd/cosmic/tabos/story.tl.
+    if path == "" or path == "your" or path:find("^your[/-]") ~= nil then
       local host = request.headers["host"] or ""
       if named(host) ~= host then
-        return { status = 307, headers = { ["Location"] = "http://" .. named(host) .. "/" .. path, ["Cache-Control"] = "no-store" }, body = "" }
+        local asked = if request.query == "" then path else path .. "?" .. request.query end
+        return { status = 307, headers = { ["Location"] = "http://" .. named(host) .. "/" .. asked, ["Cache-Control"] = "no-store" }, body = "" }
       end
       path = "index.html"
     end

@@ -313,24 +313,33 @@ end
 
 local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small machine, somewhere in the dark.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" }
 
--- The addresses that read as a sentence, such as use.cosmic.as/your-database: the same desktop and the same files, with
+-- The addresses that read as a sentence, such as use.cosmic.as/your/database: the same desktop and the same files, with
 -- other first words. cards.mjs reads them here, for the previews.
 local SCENES <const>: {string: Scene} = {
-  ["your-terminal"] = { title = "cosmic as your terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" },
-  ["your-database"] = { title = "cosmic as your database", first = "sql",
+  ["terminal"] = { title = "cosmic as your terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" },
+  ["database"] = { title = "cosmic as your database", first = "sql",
     motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n' },
-  ["your-tailnet-client"] = { title = "cosmic as your tailnet client", first = "tailnet",
+  ["tailnet-client"] = { title = "cosmic as your tailnet client", first = "tailnet",
     motd = "There are other machines out here. Some may be yours.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
-  ["your-wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
+  ["wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
     motd = "A private network, and no program to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
-  ["your-prompt"] = { title = "cosmic as your prompt", first = "agent",
+  ["prompt"] = { title = "cosmic as your prompt", first = "agent",
     motd = "One prompt, for commands and for plain words.\n\nType a command, \27]8;;type:\als\27]8;;\a say. For words, it needs a key first: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
-  ["your-agent"] = { title = "cosmic as your agent", first = "agent",
+  ["agent"] = { title = "cosmic as your agent", first = "agent",
     motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
 }
 
---- What /your-database says where no star is without a name.
+--- What /your/database says where no star is without a name.
 local TABLES <const> = 'Every file here is a table.\n\nType: \27]8;;type:\acosmic sql "SELECT name, magnitude FROM stars" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n'
+
+--- The scene of an address whose name `name` is no one's yet. Whoever made the link chose the name: it is shown, and only
+--- where it is a few plain words.
+local function unnamed(name: string): Scene
+  if #name > 40 or name:find("^%l[%l%d%-]*$") == nil then return PLAIN end
+  local thing = name:gsub("%-+", " ")
+  return { title = "cosmic as your " .. thing, first = "ls",
+    motd = ("Your %s is not here yet. What it could be made of is.\n\nType %s to look around, or %s when you are lost.\n\n"):format(thing, typed("ls"), typed("hint")) }
+end
 
 local HELP <const> = [==[
 hint                            what to try next
@@ -655,7 +664,7 @@ local class Story
   --- the files, and so does the first at an address of its own, whose words speak of them. What cannot be kept is no
   --- reason to show nothing: `why` tells the log.
   function arrive(self, name: string): Ask
-    local scene = SCENES[name] or PLAIN
+    local scene = SCENES[name] or unnamed(name)
     local list, why = self.files:list()
     local bad: Failure? = if list == nil then why else nil end
     -- `rm *` leaves a file whose name begins with a dot, and is meant as all of them.
@@ -663,7 +672,7 @@ local class Story
     for _, file in ipairs(list or {}) do
       if file.path ~= ".night-13" then bare = false end
     end
-    local at_name = "at-" .. name
+    local at_name = "at-your-" .. name
     local named = SCENES[name] ~= nil and not (self.seen[at_name] == true)
     if bare or named then
       local ok, trouble = self:bring()

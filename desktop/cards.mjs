@@ -1,6 +1,6 @@
 // The previews of the addresses in chat apps: for each scene of cmd/cosmic/tabos/story.tl, and for the bare address, a picture of the
 // sky and a terminal with the scene's first line and command, and the tags that name it. `node cards.mjs DIR INDEX`
-// draws what DIR/cards lacks and writes DIR/NAME.html for each, from the page INDEX.
+// draws what DIR/cards lacks and writes DIR/your/NAME.html for each, and DIR/your-NAME.html for its older address, from the page INDEX.
 //
 // Chat apps keep a picture by its address, so its name says what it shows. The page itself loads none. Playwright draws them.
 import {createHash} from 'crypto'; import fs from 'fs'; import {createRequire} from 'module'; import path from 'path';
@@ -30,11 +30,11 @@ const picture = ({name, line, types}) => `<!doctype html><meta charset="utf-8"><
 </style><canvas id="sky"></canvas><section><h1>${safe(new URL(name, SITE).href.replace('https://', '').replace(/\/$/, ''))}</h1><div><p>${safe(line)}</p><p><b>~ $</b> ${types.split(' ').map(word => `<u>${safe(word)}</u>`).join(' ')}<i></i></p></div></section>
 <script type="module">import {sky} from './stars.js'; sky(document.querySelector('canvas')).open(); await Promise.all(['400 20px "Plex Mono"', '600 20px Plex'].map(one => document.fonts.load(one))); document.title = 'drawn';</script>`;
 
-const all = [['', {title: said(plain, 'title'), motd: said(plain, 'motd')}], ...SCENES].map(card), looks = ['style.css', 'stars.js'].map(name => fs.readFileSync(web + name));
-fs.mkdirSync(path.join(to, 'cards'), {recursive: true});
+const all = [['', {title: said(plain, 'title'), motd: said(plain, 'motd')}], ...SCENES.map(([name, scene]) => ['your/' + name, scene])].map(card), looks = ['style.css', 'stars.js'].map(name => fs.readFileSync(web + name));
+for (const folder of ['cards', 'your']) fs.mkdirSync(path.join(to, folder), {recursive: true});
 for (const one of all) {
   const hash = createHash('sha256').update(picture(one)); for (const look of looks) hash.update(look);
-  one.file = `cards/${one.name || 'cosmic'}-${hash.digest('hex').slice(0, 10)}.png`;
+  one.file = `cards/${one.name.replace('/', '-') || 'cosmic'}-${hash.digest('hex').slice(0, 10)}.png`;
 }
 const lacking = all.filter(({file}) => !fs.existsSync(path.join(to, file)));
 if (lacking.length) {
@@ -51,5 +51,6 @@ for (const {name, title, line, file} of all) {
   const tags = [['name', 'description', line], ['property', 'og:type', 'website'], ['property', 'og:site_name', 'cosmic'], ['property', 'og:title', title], ['property', 'og:description', line],
     ['property', 'og:url', SITE + name], ['property', 'og:image', SITE + file], ['property', 'og:image:type', 'image/png'], ['property', 'og:image:width', WIDE], ['property', 'og:image:height', TALL],
     ['property', 'og:image:alt', `A terminal under a night sky. ${line}`], ['name', 'twitter:card', 'summary_large_image']];
-  fs.writeFileSync(path.join(to, `${name || 'index'}.html`), page.replace('<title>cosmic</title>', () => [`<title>${safe(title)}</title>`, ...tags.map(([kind, what, says]) => `<meta ${kind}="${what}" content="${safe(String(says))}">`)].join('\n')));
+  const text = page.replace('<title>cosmic</title>', () => [`<title>${safe(title)}</title>`, ...tags.map(([kind, what, says]) => `<meta ${kind}="${what}" content="${safe(String(says))}">`)].join('\n'));
+  for (const at of name ? [name, name.replace('/', '-')] : ['index']) fs.writeFileSync(path.join(to, `${at}.html`), text);
 }

@@ -5,14 +5,15 @@
 // always gets through; what is kept answers only where the network does not. A version is served from here once all of
 // it is kept, so that none is ever half old.
 const KEEP = 'desk-', VERSION = /^\/([0-9a-f]{10})\//, WAIT = 4000;
-const scenes = /^\/(your-[a-z-]+|index)?(\.html)?$/;
+// Not /your: the host sends that on to /your/, and a browser takes no answer of a service worker that was sent on.
+const scenes = /^\/(index(\.html)?|your[-\/].*)?$/;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
 /** Keeps the version that `page`, an answer with the page, names, and drops those that are neither it nor `used`. */
 async function keep(page, used) {
-  const version = /src="([0-9a-f]{10})\/app\.js"/.exec(await page.clone().text())?.[1];
+  const version = /src="\/([0-9a-f]{10})\/app\.js"/.exec(await page.clone().text())?.[1];
   if (!version) return;
   const cache = await caches.open(KEEP + version);
   if (!await cache.match('/')) await whole(cache, version, page);
@@ -44,7 +45,7 @@ async function page(event) {
   const old = await kept(), stop = new AbortController(), timer = old && setTimeout(() => stop.abort(), WAIT);
   try {
     const fresh = await fetch(event.request.url, {cache: 'no-cache', signal: stop.signal});
-    // An address that is no more says so, though one kept page answers for all of them.
+    // The site has a page for some names alone, and answers any other with the same page and a 404: see 404.html in publish.sh.
     if (fresh.ok || !old || fresh.status === 404 && !/^\/(index\.html)?$/.test(new URL(event.request.url).pathname)) return fresh;
   } catch (error) { if (!old) throw error; } finally { clearTimeout(timer); }
   return old;

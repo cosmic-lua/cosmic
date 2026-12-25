@@ -35,6 +35,11 @@ end
 local function test_the_story_goes_on_as_it_is_followed()
   local story, files = fresh()
   has(tostring(assert(story:act({ about = "arrive", name = "" }))["motd"]), "somewhere in the dark")
+  -- Any name is an address, but only plain words are shown.
+  has(tostring(assert(story:act({ about = "arrive", name = "time-machine" }))["motd"]), "Your time machine is not here yet")
+  for _, name in ipairs({ "<b>", "a b", "\27[2J", ("a"):rep(41), "-" }) do
+    assert(assert(story:act({ about = "arrive", name = name }))["title"] == "cosmic", name)
+  end
   assert(#assert(files:list()) == 4)
   has(after(story, "ls"), "cosmic sky.tl")
   has(after(story, "cosmic sky.tl"), "edit sky.tl")
