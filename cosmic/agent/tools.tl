@@ -300,6 +300,12 @@ end
 --- worker's response line may be, should the snippet return them.
 local MAX_REPLY <const> = 512 * 1024
 
+--- That an answer of `bytes` is too long for a reply.
+local function too_long(bytes: integer): Failure
+  return Failure.new("the answer is " .. String.counted(bytes, "byte") .. ", more than the " ..
+      String.counted(MAX_REPLY, "byte") .. " a reply holds")
+end
+
 --- The rows of `query` on `db`, each an object of its columns, for a snippet's history call; `?1` is `session`. It stops
 --- between rows once `over` is true: the snippet's time ran out, or the user stopped the turn; a step that runs past
 --- the time `db` was given, or that Ctrl-C stops, fails ([`Sqlite.Handle.time_limit`]).
@@ -370,7 +376,7 @@ local VERBS <const>: {string: boolean} = { uses = true, test = true, build = tru
 
 --- What `cosmic <verb> <args>` did, run for a snippet of `context` ([`Worker.program`]): in the session's directory,
 --- under its policy, with no program runnable but this one, for the time the snippet has left; as Host.Ran.
-local function ran_cosmic(context: Tools.Context, given: {string: Json.Value}, budget: Worker.Budget):
+local function ran_cosmic(context: Tools.Context, _: string, given: {string: Json.Value}, budget: Worker.Budget):
     (Json.Value) | (nil, Failure)
   local verb = given["verb"]
   if not (verb is string) or VERBS[verb] ~= true then
@@ -462,7 +468,7 @@ end
 --- What `git.push` or `github.pr` did, for a snippet of `context`, in the agent's own process, which alone holds the
 --- GitHub credential: the branch pushed and its commit, or the pull request's number and page. Refused where no
 --- credential is set, or where the policy does not let the snippet write the working directory (--sandbox read).
-local function served_github(context: Tools.Context, name: string, given: {string: Json.Value}):
+local function served_github(context: Tools.Context, name: string, given: Tools.Object, _: Worker.Budget):
     (Json.Value) | (nil, Failure)
   local forge = context.github
   if forge == nil then
@@ -499,7 +505,8 @@ local function served_github(context: Tools.Context, name: string, given: {strin
 end
 
 --- What a request to open a path to the sandbox answers: true, or nil and why it stays closed.
-local function served_request(context: Tools.Context, given: {string: Json.Value}): (Json.Value) | (nil, Failure)
+local function served_request(context: Tools.Context, _: string, given: Tools.Object, _: Worker.Budget):
+    (Json.Value) | (nil, Failure)
   local request = context.request
   if request == nil then
     return nil, Failure.new("nobody can open the sandbox of this session: tell the user, who can start it with --grant <path>:<rwxc>")
@@ -512,100 +519,101 @@ local function served_request(context: Tools.Context, given: {string: Json.Value
   return true
 end
 
---- What serves the calls a snippet of `context` makes of the agent, as they come, with no guard: history (a
---- read-only query of sessions.db), git's add, commit and push, GitHub's pull requests, and the MCP servers.
-local function served_unguarded(context: Tools.Context): Worker.Serve
-  return function(name: string, args: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
-    local fields, _ = Json.to_object(args)
-    local given: {string: Json.Value} = fields or {}
-    if name == "history" then
-      local query = given["query"]
-      if not (query is string) then return nil, Failure.new("the call has no query") end
-      local reader, open_why = reader_of(context, budget.left())
-      if reader == nil then return nil, Failure.new(open_why) end
-      local rows, why = objects_of(reader, query, context.session, budget.over)
-      local _, _ = reader:close()
-      if rows == nil then return nil, why end
-      return rows
-    end
-    if name == "cosmic" then return ran_cosmic(context, given, budget) end
-    if name == "git.add" or name == "git.commit" then
-      return served_git(context, name, given, budget)
-    end
-    if name == "git.push" or name == "github.pr" then return served_github(context, name, given) end
-    if name == "access.request" then return served_request(context, given) end
-    if name ~= "mcp.servers" and name ~= "mcp.tools" and name ~= "mcp.call" then
-      return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
-          ": it serves history, cosmic, git.add, git.commit, git.push, github.pr, access.request, " ..
-          "mcp.servers, mcp.tools, mcp.call and use")
-    end
-    local set = context.mcp
-    if name == "mcp.servers" then
-      if set == nil then return Json.array({}) end
-      return AgentMcp.listed(set)
-    end
-    if set == nil then
-      return nil, Failure.new("no MCP server is configured: see `cosmic help agent`")
-    end
-    local server = given["server"]
-    if not (server is string) then return nil, Failure.new("the call names no server") end
-    local answer: Json.Value
-    if name == "mcp.tools" then
-      local tools, why = AgentMcp.tools(set, server)
-      if tools == nil then return nil, why end
-      answer = tools
-    else
-      local tool = given["tool"]
-      if not (tool is string) then return nil, Failure.new("the call names no tool") end
-      local stated = given["arguments"]
-      local none: {string: Json.Value} = {}
-      local arguments, _ = Json.to_object(if stated == nil then none else stated end)
-      if arguments == nil then return nil, Failure.new("the call's arguments are no object") end
-      local result, why = AgentMcp.call(set, server, tool, arguments)
-      if result == nil then return nil, why end
-      answer = result
-    end
-    local text, encode_why = Json.encode(answer)
-    if text == nil then
-      return nil, Failure.new("the answer is no JSON: " .. tostring(encode_why))
-    end
-    if #text > MAX_REPLY then
-      return nil, Failure.new("the answer is " .. String.counted(#text, "byte") .. " of JSON, more than the " ..
-          String.counted(MAX_REPLY, "byte") .. " a reply holds")
-    end
-    return answer
-  end
+--- The rows of a snippet's read-only query of sessions.db.
+local function served_history(context: Tools.Context, _: string, given: Tools.Object, budget: Worker.Budget):
+    (Json.Value) | (nil, Failure)
+  local query = given["query"]
+  if not (query is string) then return nil, Failure.new("the call has no query") end
+  local reader, open_why = reader_of(context, budget.left())
+  if reader == nil then return nil, Failure.new(open_why) end
+  local rows, why = objects_of(reader, query, context.session, budget.over)
+  local _, _ = reader:close()
+  if rows == nil then return nil, why end
+  return rows
 end
 
---- The calls a snippet may make of the agent, each by the name its guard and amend know it by.
-local SERVED <const>: {string: boolean} = {
-  ["history"] = true, ["cosmic"] = true,
-  ["git.add"] = true, ["git.commit"] = true, ["git.push"] = true, ["github.pr"] = true,
-  ["mcp.servers"] = true, ["mcp.tools"] = true, ["mcp.call"] = true, ["access.request"] = true,
+--- What `mcp.tools` or `mcp.call` gave of the MCP servers of `context`.
+local function served_mcp(context: Tools.Context, name: string, given: Tools.Object, _: Worker.Budget):
+    (Json.Value) | (nil, Failure)
+  local set = context.mcp
+  if set == nil then
+    return nil, Failure.new("no MCP server is configured: see `cosmic help agent`")
+  end
+  local server = given["server"]
+  if not (server is string) then return nil, Failure.new("the call names no server") end
+  local answer: Json.Value
+  if name == "mcp.tools" then
+    local tools, why = AgentMcp.tools(set, server)
+    if tools == nil then return nil, why end
+    answer = tools
+  else
+    local tool = given["tool"]
+    if not (tool is string) then return nil, Failure.new("the call names no tool") end
+    local stated = given["arguments"]
+    local none: {string: Json.Value} = {}
+    local arguments, _ = Json.to_object(if stated == nil then none else stated end)
+    if arguments == nil then return nil, Failure.new("the call's arguments are no object") end
+    local result, why = AgentMcp.call(set, server, tool, arguments)
+    if result == nil then return nil, why end
+    answer = result
+  end
+  local text, encode_why = Json.encode(answer)
+  if text == nil then
+    return nil, Failure.new("the answer is no JSON: " .. tostring(encode_why))
+  end
+  if #text > MAX_REPLY then return nil, too_long(#text) end
+  return answer
+end
+
+--- The MCP servers of `context`, by name.
+local function served_servers(context: Tools.Context, _: string, _: Tools.Object, _: Worker.Budget): (Json.Value) | (nil, Failure)
+  local set = context.mcp
+  return if set == nil then Json.array({}) else AgentMcp.listed(set) end
+end
+
+--- What serves the host call `name`, given its input, within the snippet's time.
+local type Served = function(context: Tools.Context, name: string, given: Tools.Object, budget: Worker.Budget):
+    (Json.Value) | (nil, Failure)
+
+--- The calls a snippet may make of the agent, each by the name its guard and amend know it by, and what serves it.
+local SERVED <const>: {string: Served} = {
+  ["history"] = served_history, ["cosmic"] = ran_cosmic,
+  ["git.add"] = served_git, ["git.commit"] = served_git, ["git.push"] = served_github, ["github.pr"] = served_github,
+  ["mcp.servers"] = served_servers, ["mcp.tools"] = served_mcp, ["mcp.call"] = served_mcp,
+  ["access.request"] = served_request,
 }
 
---- What `context`'s amend makes of the host call `name` with `given`, whose result is `result`: the value the
---- snippet reads, or nil and why. An amend that raises, or returns no text, makes the call fail.
+--- Why the guard of `context` refuses the call `name` with `given`; nil where it does not. One that raises refuses.
+local function blocked(context: Tools.Context, name: string, given: Tools.Object): Failure?
+  local guard = context.guard
+  if guard == nil then return nil end
+  local ran, reason = pcall(guard, name, given)
+  if not ran then
+    return Failure.new("Blocked: the agent's before hook failed: " .. tostring(reason))
+  end
+  return if reason ~= nil then Failure.new("Blocked: " .. tostring(reason)) else nil end
+end
+
+--- The text of `result`, of the call `name` with `given`, as `context`'s amend makes it, or as it is where there is
+--- none; nil and why for an error. An amend that raises, or returns no text, makes the call fail.
 local function amended(context: Tools.Context, name: string, given: Tools.Object, result: Tools.Result):
-    (Json.Value) | (nil, Failure)
+    (string) | (nil, Failure)
+  local made = result
   local amend = context.amend
-  if amend == nil then return nil, Failure.new("no amend") end
-  local amend_ran, made = pcall(amend, name, given, result)
-  if not amend_ran then
-    return nil, Failure.new("the agent's after hook failed: " .. tostring(made))
+  if amend ~= nil then
+    local ran, by_amend = pcall(amend, name, given, result)
+    if not ran then
+      return nil, Failure.new("the agent's after hook failed: " .. tostring(by_amend))
+    end
+    made = by_amend
   end
   local text = made.text
   if not (text is string) then
     return nil, Failure.new("the agent's after hook answered no text")
   end
   if made.is_error then return nil, Failure.new(text) end
-  if #text > MAX_REPLY then
-    return nil, Failure.new("the after hook's answer is " .. String.counted(#text, "byte") .. ", more than the " ..
-        String.counted(MAX_REPLY, "byte") .. " a reply holds")
-  end
-  local value, _ = Json.decode(text, { null_value = Json.null })
-  if value == nil then return text end
-  return value
+  if #text > MAX_REPLY then return nil, too_long(#text) end
+  return text
 end
 
 --- What a tool code may call ([`Tools.for_code`]) returns to a snippet of `context` that calls it with `args`,
@@ -618,7 +626,7 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
   if not (named is string) then return nil, Failure.new("the call names no tool") end
   local t = Tools.find(context.tools or {}, named)
   -- A host call's name is the host call's: a hook told it could not tell the two apart.
-  if t ~= nil and Tools.for_code(t) and SERVED[named] == true then
+  if t ~= nil and Tools.for_code(t) and SERVED[named] ~= nil then
     return nil, Failure.new("the tool " .. named .. " has the name of a host call, so code cannot call it by Host.use")
   end
   if t == nil or not Tools.for_code(t) then
@@ -633,14 +641,8 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
   local stated = given["input"]
   local input, _ = Json.to_object(if stated == nil then none else stated end)
   if input == nil then return nil, Failure.new("the call's input is no object") end
-  local guard = context.guard
-  if guard ~= nil then
-    local guard_ran, reason = pcall(guard, named, input)
-    if not guard_ran then
-      return nil, Failure.new("Blocked: the agent's before hook failed: " .. tostring(reason))
-    end
-    if reason ~= nil then return nil, Failure.new("Blocked: " .. tostring(reason)) end
-  end
+  local refused = blocked(context, named, input)
+  if refused ~= nil then return nil, refused end
   -- The tool runs in the agent, outside the snippet's sandbox, held to the snippet's time, with no worker: the
   -- snippet that called it holds the worker until it returns.
   local left = budget.left()
@@ -653,23 +655,7 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
   local tool_ran, answered = pcall(t.run, input, scoped)
   local result: Tools.Result = if tool_ran then answered else
     { text = "the tool " .. named .. " failed: " .. tostring(answered), is_error = true } end
-  local amend = context.amend
-  if amend ~= nil then
-    local amend_ran, made = pcall(amend, named, input, result)
-    if not amend_ran then
-      return nil, Failure.new("the agent's after hook failed: " .. tostring(made))
-    end
-    if not (made.text is string) then
-      return nil, Failure.new("the agent's after hook answered no text")
-    end
-    result = made
-  end
-  if result.is_error then return nil, Failure.new(result.text) end
-  if #result.text > MAX_REPLY then
-    return nil, Failure.new("the tool's answer is " .. String.counted(#result.text, "byte") .. ", more than the " ..
-        String.counted(MAX_REPLY, "byte") .. " a reply holds")
-  end
-  return result.text
+  return amended(context, named, input, result)
 end
 
 --- The most images one snippet shows.
@@ -705,7 +691,6 @@ end
 --- name. An answer and an image to show change nothing, and are only kept. A call of no other name is refused before
 --- either is asked.
 local function served(context: Tools.Context): Worker.Serve
-  local answer_of = served_unguarded(context)
   return function(name: string, args: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
     if name == "use" then return used(context, args, budget) end
     if name == "answer" then
@@ -718,35 +703,37 @@ local function served(context: Tools.Context): Worker.Serve
       return true
     end
     if name == "show" then return showing(context, args) end
-    if SERVED[name] ~= true then
-      return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
-          ": it serves history, cosmic, git.add, git.commit, git.push, github.pr, mcp.servers, " ..
-          "mcp.tools, mcp.call, use, show " ..
-          "and answer")
+    local serve = SERVED[name]
+    if serve == nil then
+      local names: mut {string} = {}
+      for known in pairs(SERVED) do
+        names[#names + 1] = known
+      end
+      table.sort(names)
+      return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) .. ": it serves " ..
+          table.concat(names, ", ") .. ", use, show and answer")
     end
     local fields, _ = Json.to_object(args)
     local given: {string: Json.Value} = fields or {}
-    local guard = context.guard
-    if guard ~= nil then
-      local guard_ran, reason = pcall(guard, name, given)
-      if not guard_ran then
-        return nil, Failure.new("Blocked: the agent's before hook failed: " .. tostring(reason))
-      end
-      if reason ~= nil then return nil, Failure.new("Blocked: " .. tostring(reason)) end
-    end
-    local answer, why = answer_of(name, args, budget)
+    local refused = blocked(context, name, given)
+    if refused ~= nil then return nil, refused end
+    local answer, why = serve(context, name, given, budget)
     if context.amend == nil then
       if answer == nil then return nil, why end
       return answer
     end
-    if answer == nil then
-      return amended(context, name, given, { text = tostring(why), is_error = true })
+    local result: Tools.Result = { text = tostring(why), is_error = true }
+    if answer ~= nil then
+      local encoded, encode_why = Json.encode(answer)
+      if encoded == nil then
+        return nil, Failure.new("the answer is no JSON: " .. tostring(encode_why))
+      end
+      result = { text = encoded, is_error = false }
     end
-    local text, encode_why = Json.encode(answer)
-    if text == nil then
-      return nil, Failure.new("the answer is no JSON: " .. tostring(encode_why))
-    end
-    return amended(context, name, given, { text = text, is_error = false })
+    local text, amend_why = amended(context, name, given, result)
+    if text == nil then return nil, amend_why end
+    local value, _ = Json.decode(text, { null_value = Json.null })
+    return if value == nil then text else value end
   end
 end
 
