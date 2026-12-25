@@ -2,7 +2,7 @@
 --- holds it, a peer's prefixes go when it is removed, and prefix text is
 --- read strictly.
 
-local AllowedIps = require("cosmic.tailnet.wireguard.allowedips")
+local AllowedIps = require("cosmic.wireguard.device.allowedips")
 local Codec = require("cosmic.codec")
 local Ip = require("internal.cosmic.ip")
 

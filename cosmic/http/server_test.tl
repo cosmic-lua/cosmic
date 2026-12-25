@@ -880,6 +880,28 @@ local function test_a_full_server_closes_an_idle_connection_for_a_client_waiting
   assert(Clock.monotonic_ns() - started < Clock.seconds(10))
 end
 
+--- On a full server, a new connection has 250 ms to send its first byte, and then makes room as any idle one.
+local function test_a_full_server_gives_a_new_connection_time_to_ask()
+  local _time <close> = HeldClock.hold()
+  serving(echo, function(address: Net.Address)
+    local slow <close> = peer(address)
+    local waiting <close> = peer(address)
+    send(waiting, get("/waiting"))
+    assert(Clock.sleep(Clock.ms(200)))
+    send(slow, get("/slow"))
+    assert(reply(slow).status == 200)
+    assert(ended(slow), "the connection that was answered stayed open")
+    assert(reply(waiting).status == 200)
+    local silent <close> = peer(address)
+    local last <close> = peer(address)
+    local since = Clock.monotonic_ns()
+    send(last, get("/last"))
+    assert(reply(last).status == 200)
+    assert(ended(silent), "the connection that sent nothing stayed open")
+    assert(Clock.monotonic_ns() - since < Clock.seconds(1))
+  end, { limits = { connections = 1 }, idle_ns = Clock.seconds(60) })
+end
+
 --- A body the handler reads in part, or not at all, is dropped before
 --- the next request, which is read from where the body ends.
 local function test_a_body_left_unread_is_dropped_before_the_next_request()
