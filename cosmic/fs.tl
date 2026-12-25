@@ -35,10 +35,7 @@
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
-
--- Whether this program runs in a web page.
-local system, _ = sys.uname()
-local in_page <const> = system ~= nil and system.sysname == "wasi"
+local Wasm = require("internal.cosmic.wasm")
 
 --- Removes the scratch directory `path` ([`Fs.scratch`]) with its `owner` file last: everything else first, then `owner`,
 --- then the directory. A removal that fails partway leaves `owner`, so the next sweep can still lock it, prove its holder
@@ -149,7 +146,7 @@ local class File
       local data, why, errno = sys.read(self.fd, count)
       if data == "" then return false end
       if data ~= nil then return data end
-      if not (in_page and errno == sys.EAGAIN) then return nil, Failure.of_errno(errno, why) end
+      if not (Wasm.here and errno == sys.EAGAIN) then return nil, Failure.of_errno(errno, why) end
       -- A page has no descriptor that blocks, so what a read waits for elsewhere is waited for here.
       local ready, trouble, poll_errno = sys.poll({ self.fd }, { sys.POLLIN }, -1)
       if ready == nil then return nil, Failure.of_errno(poll_errno, trouble) end

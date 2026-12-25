@@ -14,6 +14,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 local formats = require("internal.build.cache_formats")
 
 local record shared_sqlite
@@ -78,9 +79,6 @@ function shared_sqlite.transact(db: Sqlite.Handle, steps: function(): (boolean, 
   return false, if said ~= "" then said else shared_sqlite.unsettled(doing, why) end
 end
 
-local system, _ = sys.uname()
-local in_page <const> = system ~= nil and system.sysname == "wasi"
-
 --- Puts `db` in write-ahead mode, so a run's reads never wait on
 --- another's write. The switch is one statement that reads the file's
 --- header, then writes it. When another connection holds the write lock
@@ -101,7 +99,7 @@ local function to_wal(db: Sqlite.Handle, wait_ns: integer): boolean, string
         why.extended_code, why.kind)
     end
     local mode = if rows[1] ~= nil then rows[1]:text(1) else "" end
-    if mode ~= "wal" and not in_page then
+    if mode ~= "wal" and not Wasm.here then
       return nil, Failure.new("journal mode is " .. mode .. ", not wal")
     end
     return true
