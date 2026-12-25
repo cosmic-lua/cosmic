@@ -5,15 +5,17 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Home = require("cmd.cosmic.tabos.home")
 local HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Oauth = require("cosmic.oauth")
 local type McpServer = require("cosmic.mcp.server")
 local type Net = require("cosmic.net")
-local Pipes = require("cmd.cosmic.tabos.pipe")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Sites = require("cmd.cosmic.tabos.sites")
 local Highlight = require("cosmic.highlight")
@@ -31,6 +33,8 @@ local Ways = require("cmd.cosmic.tabos.ways")
 
 local type Ask = {string: Json.Value}
 
+--- The directory of the store.
+local DATA <const> = Env.get("TAB_DATA") or "/data"
 local WAIT <const> = Clock.seconds(20)
 local MOST <const> = 24 * 1024 * 1024
 
@@ -77,11 +81,10 @@ end
 
 --- What the program is made of while it runs.
 local class Desk
-  page: Pipes.Pipe
-  browser: boolean
+  page: Stream.Writer
   keys: Home.Keys
   files: Home.Files
-  story: Story.Story
+  mut story: Story.Story
   mut sites: Sites.Sites
   --- The answers that are read as they come, by number.
   streams: mut {integer: HttpClient.Response}
@@ -103,6 +106,11 @@ local class Desk
   --- What the page's challenge of a sign-in to OpenRouter was made from, until one signed in.
   mut pkce?: Oauth.Pkce
   answers: Poll.Waiters
+
+  --- A string that the store holds by `name`, "" for none.
+  function kept(self, name: string): string
+    return words((self.keys:read(name)))
+  end
 
   function send(self, value: Ask)
     local text = Json.encode(value)
@@ -146,8 +154,8 @@ local class Desk
   function ways(self): (Tunnels.Ways) | (nil, Failure)
     local node, why = self:online()
     if node == nil and not self.tunnel:wanted() then return nil, why end
-    local on = words((self.keys:read("tab.control"))) ~= "" and words((self.keys:read("tab.down"))) == ""
-    return Tunnels.ways(self.tunnel, { node = node, tailnet = if node ~= nil then Ways.suffix("x." .. node:suffix()) else words((self.keys:read("secret.suffix"))) end,
+    local on = self:kept("tab.control") ~= "" and self:kept("tab.down") == ""
+    return Tunnels.ways(self.tunnel, { node = node, tailnet = if node ~= nil then Ways.suffix("x." .. node:suffix()) else self:kept("secret.suffix") end,
       away = if node == nil and on then why else nil end, exits = self:way_out() ~= "" })
   end
 
@@ -164,7 +172,7 @@ local class Desk
   --- `git` with a token for GitHub. It fails where the store cannot be read, as the host may be a private one.
   function way(self, host: string, agent: boolean, git: boolean): (string) | (nil, Failure)
     if Ways.company(host) then return "browser" end
-    if git and host == "api.github.com" and words((self.keys:read("secret.github"))) ~= "" then
+    if git and host == "api.github.com" and self:kept("secret.github") ~= "" then
       return "browser"
     end
     local held: mut {string: string} = {}
@@ -206,7 +214,7 @@ local class Desk
   function hear(self, sound: string, kind: string): (Ask) | (nil, Failure)
     local Hear = require("cmd.cosmic.tabos.hear")
     for _, one in ipairs(Hear.COMPANIES) do
-      local key = words((self.keys:read("secret." .. one.id)))
+      local key = self:kept("secret." .. one.id)
       if key ~= "" then
         local request, why = Hear.request(one.id, key, kind, sound)
         if request == nil then return nil, why end
@@ -261,7 +269,7 @@ local class Desk
       return { text = got.text, seal = got.question ~= nil, question = got.question or "", other = got.other }
     end
     local got, why = Commands.run({ read = function(name: string): string
-      return words((self.keys:read(name)))
+      return self:kept(name)
     end,
       write = function(name: string, value: string): (true) | (nil, Failure)
         return self.keys:write(name, value)
@@ -311,11 +319,7 @@ local class Desk
     local Commands = require("cmd.cosmic.tabos.commands")
     local me, _ = self:status()
     if me ~= nil then
-      local rows: mut {Json.Value} = {}
-      for _, one in ipairs(Commands.rows(me)) do
-        rows[#rows + 1] = one
-      end
-      return { on = true, rows = Json.array(rows), exit = "" }
+      return { on = true, rows = Json.array(Commands.rows(me)), exit = "" }
     end
     return { on = false, rows = Json.array({}), exit = self:way_out() }
   end
@@ -324,9 +328,9 @@ local class Desk
   function env(self, git: boolean): Ask
     local out: mut {string: Json.Value} = {}
     for _, one in ipairs(Ways.COMPANIES) do
-      if words((self.keys:read("secret." .. one.id))) ~= "" then out[one.env] = one.stands end
+      if self:kept("secret." .. one.id) ~= "" then out[one.env] = one.stands end
     end
-    if git and words((self.keys:read("secret.github"))) ~= "" then
+    if git and self:kept("secret.github") ~= "" then
       out["GITHUB_TOKEN"] = Ways.GITHUB
     end
     return out
@@ -347,11 +351,10 @@ local class Desk
     end
     local auth = ask["auth_key"]
     -- By its address, which stays with the machine: another may take its name.
-    local exit = words((self.keys:read("tab.exit_at")))
+    local exit = self:kept("tab.exit_at")
     local node = Tailnet.new{ hostname = name, state = self.keys, control_url = control, control_key = public,
       auth_key = if auth is string then auth else "" end, derp_http = control:find("^http://") ~= nil,
       exit_node = if exit ~= "" then exit else nil end,
-      web_socket = if self.browser then Pipes.web_socket else nil end,
       on_login_url = function(url: string)
         self:event("login", { url = url })
         if self.up then self:signed_in_again() end
@@ -403,8 +406,8 @@ local class Desk
   --- The machine that carries what the tailnet does not have, "" for none: also while it is away, or this tab is not on
   --- its tailnet yet, so that nothing goes another way meanwhile.
   function way_out(self): string
-    if words((self.keys:read("tab.down"))) ~= "" then return "" end
-    return words((self.keys:read("tab.exit")))
+    if self:kept("tab.down") ~= "" then return "" end
+    return self:kept("tab.exit")
   end
 
   --- Tells the page once a node whose key had expired is approved again.
@@ -447,7 +450,7 @@ local class Desk
       local user = status.users[p.user_id]
       peers[#peers + 1] = { name = p.host_name, dns = p.dns_name, os = p.os, online = p.online, address = p.addresses[1] or "",
         exit = if p.exit_node then "used" elseif p.exit_node_option then "offered" else "" end,
-        user = if user ~= nil then user.login_name else "" end, rx = p.rx_bytes or 0, tx = p.tx_bytes or 0 }
+        user = if user ~= nil then user.login_name else "" end }
     end
     -- A Tailscale Service has a name in the tailnet's DNS and no machine of its own.
     local services: mut {Json.Value} = {}
@@ -465,7 +468,7 @@ local class Desk
       end
     end
     local me = status.self
-    local exit, exit_why = words((self.keys:read("tab.exit"))), ""
+    local exit, exit_why = self:kept("tab.exit"), ""
     if exit ~= "" then
       local found, lost = node:exit_node()
       if found == nil then
@@ -475,7 +478,7 @@ local class Desk
       end
     end
     return { exit = exit, exit_why = exit_why, name = if me ~= nil then me.host_name else "" end, dns = if me ~= nil then me.dns_name else "" end,
-      address = status.addresses[1] or "", tailnet = status.tailnet, peers = Json.array(peers), services = Json.array(services), serving = self.site ~= nil }
+      address = status.addresses[1] or "", peers = Json.array(peers), services = Json.array(services), serving = self.site ~= nil }
   end
 
   --- Reads a site's answer as it comes, in events.
@@ -504,13 +507,16 @@ local class Desk
 
   --- Answers one connection to the tab's own site: a file, or the list of them.
   function answer(self, conn: Net.Conn)
-    conn:set_timeout(WAIT)
+    -- One wait for the whole head, or a byte at a time would hold the connection for hours.
+    local deadline = Clock.deadline(WAIT)
     local head = ""
     while head:find("\r\n\r\n", 1, true) == nil and #head < 16384 do
+      conn:set_timeout(Clock.left(deadline))
       local more = conn:read()
       if more == nil or more == false then return end
       head = head .. more
     end
+    conn:set_timeout(WAIT)
     local path = head:match("^GET /([^ ?]*)[^ ]* HTTP/1") or ""
     local status, kind, body = "200 OK", "text/html; charset=utf-8", ""
     if head:match("^GET ") == nil then
@@ -707,18 +713,74 @@ local class Desk
     return true
   end
 
+  --- Makes a cosmic with all that is kept here in it, `cosmic` in the directory `work`, where the page put its `launcher` and its
+  --- database `cosmic.db`: the key that opens it.
+  function download(self, work: string): (Ask) | (nil, Failure)
+    -- Opened when one is asked for, as the desktop's server is.
+    local Carry = require("cmd.cosmic.tabos.carry")
+    local _ <close> = Defer.new(function()
+      for _, name in ipairs({ "launcher", "cosmic.db" }) do
+        local _, _ = Fs.remove(work .. "/" .. name)
+      end
+    end)
+    local key, why = Carry.key()
+    if key == nil then return nil, why end
+    local sealed, why2 = Carry.sealed(DATA, work, key)
+    if sealed == nil then return nil, why2 end
+    local ok, why3 = Carry.program(work .. "/launcher", work .. "/cosmic.db", sealed, work .. "/cosmic")
+    if ok == nil then
+      local _, _ = Fs.remove(work .. "/cosmic")
+      return nil, why3
+    end
+    return { key = key }
+  end
+
+  --- Whether nothing is kept here yet, once what did not come whole is gone.
+  function empty(self): (boolean) | (nil, Failure)
+    local settled, why0 = Home.settle(self.keys, self.files)
+    if settled == nil then return nil, why0 end
+    for _, one in ipairs({ { db = self.keys.db, name = "keep" }, { db = self.files.db, name = "file" } }) do
+      local rows, why = one.db:rows("SELECT 1 FROM " .. one.name .. " LIMIT 1")
+      if rows == nil then return nil, why end
+      if #rows > 0 then return false end
+    end
+    return true
+  end
+
+  --- Opens with `key` the desktop in the file `state.sealed` of the directory `work`, which `name` names, where nothing is kept
+  --- yet. With no name it only tries the key.
+  function unpack(self, work: string, key: string, name?: string): (Ask) | (nil, Failure)
+    local Carry = require("cmd.cosmic.tabos.carry")
+    local path = work .. "/state.sealed"
+    local sealed, why = Fs.read(path)
+    if sealed == nil then return nil, why end
+    local _, _ = Fs.remove(path)
+    local empty, why2 = self:empty()
+    if empty == nil then return nil, why2 end
+    if not empty then return nil, Failure.new("this browser has a desktop here already") end
+    local ok, why3: true?, Failure? = nil, nil
+    if name == nil then
+      ok, why3 = Carry.opens(sealed, key)
+    else
+      ok, why3 = Carry.open(sealed, key, name, DATA, work)
+    end
+    if ok == nil then return nil, why3 end
+    if name == nil then return {} end
+    self.story = Story.open(self.keys, self.files)
+    self:event("files", {})
+    return {}
+  end
+
   --- Does what `ask` asks.
   function act(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["do"]
     if what == "hello" then
-      local control, name, key = self.keys:read("tab.control"), self.keys:read("tab.name"), self.keys:read("tab.key")
-      local down = self.keys:read("tab.down")
       -- The companies whose models this tab holds a key for.
       local models: mut {Json.Value} = {}
       for _, one in ipairs(Ways.COMPANIES) do
-        if words((self.keys:read("secret." .. one.id))) ~= "" then models[#models + 1] = one.id end
+        if self:kept("secret." .. one.id) ~= "" then models[#models + 1] = one.id end
       end
-      return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "", exit = self:way_out(),
+      return { control = self:kept("tab.control"), name = self:kept("tab.name"), control_key = self:kept("tab.key"), up = self.up, down = self:kept("tab.down") ~= "",
         models = Json.array(models), tunnel = { wanted = self.tunnel:wanted(), up = self.tunnel.tunnel ~= nil, all = self.tunnel:carries_all() } }
     elseif what == "down" then
       return self:down(ask["again"] == true)
@@ -754,7 +816,21 @@ local class Desk
         if ok == nil then return nil, why end
         return {}
       end
-      return { value = words((self.keys:read("secret." .. name))) }
+      return { value = self:kept("secret." .. name) }
+    elseif what == "download" then
+      local work = ask["work"]
+      if not (work is string) then return nil, Failure.new("download takes a directory") end
+      return self:download(work)
+    elseif what == "empty" then
+      local empty, why = self:empty()
+      if empty == nil then return nil, why end
+      return { empty = empty }
+    elseif what == "unpack" then
+      local work, key, name = ask["work"], ask["key"], ask["name"]
+      if not (work is string) or not (key is string) or not (name is string or name == nil) then
+        return nil, Failure.new("unpack takes a directory, a key and maybe a name")
+      end
+      return self:unpack(work, key, name)
     elseif what == "story" then
       return self.story:act(ask)
     elseif what == "remove" then
@@ -825,7 +901,7 @@ local class Desk
       local host = ask["host"]
       if not (host is string) then return nil, Failure.new("lookup takes a host") end
       -- `own` for one that the public is never asked for: it may have no https.
-      return { address = self:address(host), own = Ways.own(host, words((self.keys:read("secret.suffix")))) or self.tunnel:claims(host) or
+      return { address = self:address(host), own = Ways.own(host, self:kept("secret.suffix")) or self.tunnel:claims(host) or
           (not self.tunnel:carries_all() and self.tunnel:lookup(host) ~= "") }
     elseif what == "command" then
       return self:command(ask)
@@ -852,7 +928,7 @@ local class Desk
         headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
       end
       local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, git = ask["git"] == true },
-        function(name: string): string return words((self.keys:read("secret." .. name))) end)
+        function(name: string): string return self:kept("secret." .. name) end)
       if got == nil then return nil, why end
       local out: mut {Json.Value} = {}
       for _, pair in ipairs(got.headers) do
@@ -933,8 +1009,10 @@ local class Desk
 end
 
 return function(_argv: {string}): integer
-  local keys, files = Home.open(Env.get("TAB_DATA") or "/data")
-  local page, browser = Pipes.page()
+  local keys, files = Home.open(DATA)
+  -- In a terminal, where no page is, the standard streams are in its place.
+  local talk, _ = Pages.open("page:")
+  local page: Stream.Writer = talk or Stream.to_fd(1)
   if keys == nil then
     local _, _ = page:write(assert(Json.encode({ event = "broken", why = files.message })) .. "\n")
     return 1
@@ -947,17 +1025,15 @@ return function(_argv: {string}): integer
     end, function()
       local say = tell
       if say ~= nil then say("tunnel", {}) end
-    end, if browser then function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
-      return Pipes.taken_web_socket(url, protocols, Clock.seconds(15))
-    end else nil end)
-    local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
+    end)
+    local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
       agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run") }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then
       Poll.spawn(function() tunnel:resume() end)
     end
-    local lines = Stream.lines(page, 2 * MOST)
+    local lines = Stream.lines(talk or Stream.from_fd(0), 2 * MOST)
     for line in lines:each() do
       Poll.spawn(function()
         local ask, bad = Json.decode_object(line)

@@ -128,6 +128,8 @@ local record Worker
     base?: Child.Options
     --- The worker running, nil where none runs.
     mut handle?: Child.Handle
+    --- The same in a web page.
+    mut run?: Pages.Run
     --- Its response lines.
     mut lines?: Stream.Lines
     --- Its requests.
@@ -307,10 +309,11 @@ end
 
 --- Ends the worker of `set`, if one runs, and removes its temporary directory; the next snippet starts another.
 function Worker.close(set: Worker.Set)
-  local writer, handle, temp = set.writer, set.handle, set.temp
-  set.writer, set.lines, set.handle, set.output, set.temp = nil, nil, nil, nil, nil
+  local writer, handle, run, temp = set.writer, set.handle, set.run, set.temp
+  set.writer, set.lines, set.handle, set.run, set.output, set.temp = nil, nil, nil, nil, nil, nil
   if writer ~= nil then local _, _ = writer:close() end
   if handle ~= nil then local _, _ = handle:close() end
+  if run ~= nil then run:close() end
   if temp ~= nil then drop_temp(temp) end
 end
 
@@ -414,12 +417,12 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
     if opts.policy ~= nil then
       return nil, Failure.new("worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without")
     end
-    local words, words_why = Json.encode(Json.array({ table.unpack(argv, 2) }))
-    if words == nil then return nil, words_why end
-    local talk, output = Pages.run(words)
-    if talk == nil then return nil, Failure.within(output, "worker: starting it") end
-    local page_lines = Stream.lines(talk)
-    set.writer, set.lines, set.output = talk, page_lines, output
+    local asked, asked_why = Json.encode({ argv = Json.array(argv) })
+    if asked == nil then return nil, asked_why end
+    local run, why = Pages.run(asked)
+    if run == nil then return nil, Failure.within(why, "worker: starting it") end
+    local page_lines = Stream.lines(run.output)
+    set.run, set.writer, set.lines, set.output = run, run.input, page_lines, run.errors
     set.held, set.held_commands, set.held_modules, set.read_only = nil, commands, modules, {}
     set.started = set.started + 1
     return page_lines

@@ -8,18 +8,10 @@ local Syntax = require("internal.shell.syntax")
 
 local record Complete
   record Answer
-    --- How much of the line stays, in UTF-16 units, as a page counts them.
-    from: integer
+    --- How many bytes of the line stay.
+    kept: integer
     words: {string}
   end
-end
-
-local function units(text: string): integer
-  local count = 0
-  for ch in text:gmatch("[^\x80-\xbf]") do
-    count = count + (if ch:byte()! >= 0xf0 then 2 else 1 end)
-  end
-  return count
 end
 
 --- Where the last word of `line` begins, and whether it stands where a command does.
@@ -89,7 +81,10 @@ function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
         for dir in (shell:get("PATH") or ""):gmatch("[^:]+") do
           local names, _ = Fs.list(dir)
           for _, name in ipairs(names or {}) do
-            offer(name)
+            -- `[` is the shell's too, and stays as it is.
+            if found[name .. " "] == nil and name:sub(1, #bare) == bare then
+              found[Syntax.quote(name) .. " "] = true
+            end
           end
         end
       end
@@ -116,7 +111,7 @@ function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
     words[#words + 1] = word
   end
   table.sort(words)
-  return { from = units(line:sub(1, start - 1)), words = words }
+  return { kept = start - 1, words = words }
 end
 
 return Complete

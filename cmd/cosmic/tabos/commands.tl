@@ -2,6 +2,7 @@
 --- words and says theirs. What only the page can do, a passkey and a join, it asks of the page.
 
 local Failure = require("cosmic.failure")
+local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Ways = require("cmd.cosmic.tabos.ways")
@@ -61,34 +62,8 @@ local record Commands
   type Answer = Answer
 end
 
---- What `words` say after the first `from`: a value for each option of `takes`, and the other words. An option with false
---- takes no value.
-local function options(words: {string}, from: integer, takes: {string: boolean}): ({string: string}, {string}) | (nil, Failure)
-  local got: mut {string: string} = {}
-  local rest: mut {string} = {}
-  local at = from + 1
-  while at <= #words do
-    local word = words[at]!
-    local name, value = word:match("^%-%-([%w-]+)=(.*)$")
-    name = name or word:match("^%-%-([%w-]+)$")
-    if name == nil then
-      rest[#rest + 1] = word
-    elseif takes[name] == nil then
-      return nil, Failure.new("no such option: --" .. name)
-    elseif takes[name] == false then
-      got[name] = "yes"
-    else
-      if value == nil then
-        at = at + 1
-        value = words[at]
-      end
-      if value == nil then return nil, Failure.new("--" .. name .. " takes a value") end
-      got[name] = value
-    end
-    at = at + 1
-  end
-  return got, rest
-end
+local TAILSCALE <const> = "cosmic tailscale up [--hostname=NAME] [--login-server=URL] [--control-key=KEY] [--auth-key=KEY] [--exit-node=NAME], down, logout, status, ping NAME or serve on|off"
+local KEY <const> = "cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it"
 
 --- `text` with spaces up to `width` characters.
 local function wide(text: string, width: integer): string
@@ -132,18 +107,24 @@ function Commands.word(dns: string, address: string): string
   return (address:gsub("[^%x.:]", ""))
 end
 
+--- What each option of `up` is for the page.
+local UP <const>: {string: string} = { ["--hostname"] = "name", ["--login-server"] = "control", ["--control-key"] = "key", ["--auth-key"] = "auth", ["--exit-node"] = "exit" }
+
 local function up(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
-  local got, rest = options(asked.words, 2, { ["hostname"] = true, ["login-server"] = true, ["auth-key"] = true, ["control-key"] = true, ["exit-node"] = true })
-  if got == nil then return nil, rest end
-  if #rest > 0 then
-    return nil, Failure.new("up takes options alone: --hostname, --login-server, --auth-key, --exit-node")
+  local spec: mut {string: boolean} = {}
+  for option in pairs(UP) do
+    spec[option] = true
   end
-  local exit = got["exit-node"]
+  local got, _ = Flags.parse(asked.words, 3, spec)
+  -- What is wrong is not said again: it may hold a key, as `-auth-key=KEY` does.
+  if got == nil or #got.words > 0 then
+    return nil, Failure.new("up takes options alone, each with a value: --hostname, --login-server, --control-key, --auth-key, --exit-node")
+  end
+  local exit = got.values["--exit-node"]
   if not asked.again then
     local join: mut {string: string} = {}
-    for option, name in pairs({ ["hostname"] = "name", ["login-server"] = "control", ["control-key"] = "key", ["auth-key"] = "auth", ["exit-node"] = "exit" }) do
-      local value = got[option]
-      if value ~= nil then join[name] = value end
+    for option, value in pairs(got.values) do
+      join[UP[option]!] = value
     end
     return { text = "", seal = desk.read("tab.control") == "", join = join }
   end
@@ -203,7 +184,7 @@ local function tailscale(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
     if me == nil then return nil, lost end
     return { text = "Your tailnet sees the files of this tab at http://" .. bare(of(me, "dns")) .. "/\n" }
   end
-  return nil, Failure.new("cosmic tailscale up, down, logout, status, ping NAME or serve on|off")
+  return nil, Failure.new(TAILSCALE)
 end
 
 --- Whether `text` has the form of a key that begins as `begins` says, with no more than `most` characters after that.
@@ -221,9 +202,9 @@ local function key_of(one: Ways.Company, text: string): boolean
 end
 
 local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
-  local got, rest = options(asked.words, 1, { clear = false })
-  if got == nil then return nil, rest end
-  local id, clear = rest[1], got["clear"] ~= nil
+  local got, bad = Flags.parse(asked.words, 2, { ["--clear"] = false })
+  if got == nil then return nil, bad end
+  local id, clear = got.words[1], got.set["--clear"] == true
   if id == nil and not clear then
     local out: mut {string} = {}
     for _, one in ipairs(Ways.COMPANIES) do
@@ -236,8 +217,8 @@ local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   for _, one in ipairs(Ways.COMPANIES) do
     if one.id == id then company = one end
   end
-  if id == nil or #rest > 1 or (company == nil and id ~= "github") then
-    return nil, Failure.new("cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it")
+  if id == nil or #got.words > 1 or (company == nil and id ~= "github") then
+    return nil, Failure.new(KEY)
   end
   if clear then
     local ok, why = desk.write("secret." .. id, "")
@@ -282,30 +263,21 @@ end
 
 --- Does what `asked` says.
 function Commands.run(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
-  if asked.words[1] == "tailscale" then return tailscale(desk, asked) end
-  if asked.words[1] == "key" then return key(desk, asked) end
+  local verb = asked.words[1]
+  if verb == "tailscale" or verb == "key" then
+    if Flags.asks_help(asked.words, 2, {}) then
+      return { text = "usage: " .. (if verb == "key" then KEY else TAILSCALE end) .. "\n" }
+    end
+    if verb == "key" then return key(desk, asked) end
+    return tailscale(desk, asked)
+  end
   return nil, Failure.new("no such command of the tab")
 end
 
---- One row of the window of machines.
-local record Row
-  name: string
-  about: string
-  --- Whether it is shown as one that is not there.
-  off: boolean
-  --- What its button for the exit node says, and the line it types; "" for none.
-  exit: string
-  line: string
-  --- What its `Open` opens, "" for none.
-  open: string
-end
-
---- The rows of the window of machines, from how the tailnet stands.
+--- The rows of the window of machines, from how the tailnet stands. `off` is one that is shown as not there, `exit` what its
+--- button for the exit node says and `line` what that types, and `open` what its `Open` opens; each is "" for none.
 function Commands.rows(me: {string: Json.Value}): {{string: Json.Value}}
   local out: mut {{string: Json.Value}} = {}
-  local function add(one: Row)
-    out[#out + 1] = { name = one.name, about = one.about, off = one.off, exit = one.exit, line = one.line, open = one.open }
-  end
   local ends = "cosmic tailscale up --exit-node="
   local carried = false
   for _, peer in ipairs(machines(me)) do
@@ -313,19 +285,19 @@ function Commands.rows(me: {string: Json.Value}): {{string: Json.Value}}
   end
   for _, one in ipairs(Json.array_of(me["services"]) or {}) do
     local service = Json.object_of(one) or {}
-    add({ name = of(service, "name"), about = "a site of the tailnet", off = false, exit = "", line = "", open = "https://" .. of(service, "dns") .. "/" })
+    out[#out + 1] = { name = of(service, "name"), about = "a site of the tailnet", off = false, exit = "", line = "", open = "https://" .. of(service, "dns") .. "/" }
   end
   if of(me, "exit") ~= "" and not carried then
-    add({ name = of(me, "exit"), about = "the exit node, which carries nothing: " .. of(me, "exit_why"), off = true, exit = "Stop as exit", line = ends, open = "" })
+    out[#out + 1] = { name = of(me, "exit"), about = "the exit node, which carries nothing: " .. of(me, "exit_why"), off = true, exit = "Stop as exit", line = ends, open = "" }
   end
   for _, peer in ipairs(machines(me)) do
     local online, exit = peer["online"] == true, of(peer, "exit")
     local offers = exit == "offered" and online
     local name = bare(of(peer, "dns"))
-    add({ name = short(peer), about = of(peer, "address") .. "  " .. of(peer, "os") .. "  " .. of(peer, "user"), off = not online,
+    out[#out + 1] = { name = short(peer), about = of(peer, "address") .. "  " .. of(peer, "os") .. "  " .. of(peer, "user"), off = not online,
       exit = if exit == "used" then "Stop as exit" elseif offers then "Use as exit" else "" end,
       line = if exit == "used" then ends elseif offers then ends .. Commands.word(of(peer, "dns"), of(peer, "address")) else "" end,
-      open = if not online then "" elseif name ~= "" then name else of(peer, "name") end })
+      open = if not online then "" elseif name ~= "" then name else of(peer, "name") end }
   end
   return out
 end

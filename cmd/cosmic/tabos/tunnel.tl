@@ -6,6 +6,7 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local type Home = require("cmd.cosmic.tabos.home")
+local Ip = require("internal.cosmic.ip")
 local type Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
@@ -20,52 +21,48 @@ local CONFIG_MOST <const> = 65536
 --- How long the config's DNS is not asked about names that may be anyone's, after it answered nothing.
 local QUIET_NS <const> = Clock.seconds(30)
 
---- What reaches a tailnet's machines alone: Tailscale's own ranges.
-local TAILNET <const>: {string} = { "100.64.0.0/10", "fd7a:115c:a1e0::/48" }
-
---- The bits of the address `bytes`, as text of 0 and 1.
-local function bits_of(bytes: string): string
-  local out: mut {string} = {}
-  for i = 1, #bytes do
-    local byte = bytes:byte(i) or 0
-    for at = 7, 0, -1 do
-      out[#out + 1] = if ((byte >> at) & 1) == 1 then "1" else "0" end
-    end
-  end
-  return table.concat(out)
-end
-
---- The bits of each of `prefixes` that is of the family whose addresses have `size` bytes.
-local function bits_in(prefixes: {string}, size: integer): {string}
-  local out: mut {string} = {}
-  for _, prefix in ipairs(prefixes) do
-    local address, length = prefix:match("^(.+)/(%d+)$")
-    local bytes = Packet.address(address or prefix)
-    if bytes ~= nil and #bytes == size then
-      out[#out + 1] = bits_of(bytes):sub(1, math.tointeger(tonumber(length or "")) or (size * 8))
-    end
+--- The prefixes that `texts` spell.
+local function prefixes_of(texts: {string}): {Ip.Prefix}
+  local out: mut {Ip.Prefix} = {}
+  for _, text in ipairs(texts) do
+    local prefix = Ip.prefix(text)
+    if prefix ~= nil then out[#out + 1] = prefix end
   end
   return out
 end
 
---- Whether one of `prefixes`, by the length of an address, holds the address `bytes`.
-local function holds(prefixes: {integer: {string}}, bytes: string): boolean
-  local bits = bits_of(bytes)
-  for _, prefix in ipairs(prefixes[#bytes] or {}) do
-    if bits:sub(1, #prefix) == prefix then return true end
+--- What reaches a tailnet's machines alone: Tailscale's own ranges.
+local TAILNET <const> = prefixes_of({ "100.64.0.0/10", "fd7a:115c:a1e0::/48" })
+
+--- Whether one of `prefixes` holds the address `bytes`.
+local function holds(prefixes: {Ip.Prefix}, bytes: string): boolean
+  for _, prefix in ipairs(prefixes) do
+    if Ip.contains(prefix, bytes) then return true end
   end
   return false
 end
 
---- Which part of what starts with the bits `under` the `prefixes`, bits too, take: 0 to 1.
-local function share(prefixes: {string}, under: string): number
-  local inside: mut {string} = {}
-  for _, prefix in ipairs(prefixes) do
-    if under:sub(1, #prefix) == prefix then return 1 end
-    if prefix:sub(1, #under) == under then inside[#inside + 1] = prefix end
+--- Whether `outer` holds all of `inner`.
+local function covers(outer: Ip.Prefix, inner: Ip.Prefix): boolean
+  return outer.bits <= inner.bits and Ip.contains(outer, inner.bytes)
+end
+
+--- Which part of `whole` the `prefixes` take: 0 to 1.
+local function share(prefixes: {Ip.Prefix}, whole: Ip.Prefix): number
+  -- Of two prefixes, one holds the other or they share nothing, and in this order one stands before all that it holds.
+  local sorted = table.move(prefixes, 1, #prefixes, 1, {})
+  table.sort(sorted, function(a: Ip.Prefix, b: Ip.Prefix): boolean
+    return if a.bytes == b.bytes then a.bits < b.bits else a.bytes < b.bytes end
+  end)
+  local part, last: number, Ip.Prefix? = 0.0, nil
+  for _, prefix in ipairs(sorted) do
+    if covers(prefix, whole) then return 1 end
+    if covers(whole, prefix) and not (last ~= nil and covers(last, prefix)) then
+      part = part + 2.0 ^ (whole.bits - prefix.bits)
+      last = prefix
+    end
   end
-  if #inside == 0 then return 0 end
-  return (share(inside, under .. "0") + share(inside, under .. "1")) / 2
+  return part
 end
 
 --- The prefixes that the peers of `config` take.
@@ -82,23 +79,22 @@ end
 --- What a config says, with what is asked of it for each connection.
 local record Read
   config: Wireguard.Config
-  --- The prefixes that its peers take, by the length of an address.
-  prefixes: {integer: {string}}
+  --- The prefixes that its peers take.
+  prefixes: {Ip.Prefix}
   --- [`takes_most`].
   most: boolean
 end
 
---- Whether the prefixes, `four` of IPv4 and `six` of IPv6, are of a tunnel for the internet: they take most of the addresses of a family, as `0.0.0.0/0`
+--- Whether `prefixes` are of a tunnel for the internet: they take most of the addresses of a family, as `0.0.0.0/0`
 --- does, and `0.0.0.0/1, 128.0.0.0/1`, and all but the private ranges. IPv6's public addresses start with 001.
-local function takes_most(four: {string}, six: {string}): boolean
-  return share(four, "") > 0.5 or share(six, "001") > 0.5
+local function takes_most(prefixes: {Ip.Prefix}): boolean
+  return share(prefixes, Ip.prefix("0.0.0.0/0")!) > 0.5 or share(prefixes, Ip.prefix("2000::/3")!) > 0.5
 end
 
 --- `config`, read once.
 local function read_of(config: Wireguard.Config): Read
-  local prefixes = taken(config)
-  local four, six = bits_in(prefixes, 4), bits_in(prefixes, 16)
-  return { config = config, prefixes = { [4] = four, [16] = six }, most = takes_most(four, six) }
+  local prefixes = prefixes_of(taken(config))
+  return { config = config, prefixes = prefixes, most = takes_most(prefixes) }
 end
 
 --- The name `name` as names are compared: lower case, with no final dot.
@@ -169,8 +165,6 @@ end
 --- The tab's tunnel.
 local class Tunnel
   keys: Home.Keys
-  --- Opens a WebSocket: the host's.
-  web_socket?: Wireguard.WebSocketDial
   log: function(line: string)
   --- Called once a tunnel is up.
   on_up: function()
@@ -220,7 +214,7 @@ local class Tunnel
     if config == nil then return nil, bad end
     local mine = self.turn
     local tunnel, why = Wires.start(config, { log = self.log,
-      relay = { url = relay, token = token, web_socket = self.web_socket } }, WAIT)
+      relay = { url = relay, token = token } }, WAIT)
     if tunnel == nil then return nil, why end
     if self.turn ~= mine then
       tunnel:close()
@@ -406,7 +400,7 @@ local class Ways
   function own(self, host: string): boolean
     if self.node == nil and self.away == nil then return false end
     local bytes = Packet.address(host)
-    if bytes ~= nil then return holds({ [#bytes] = bits_in(TAILNET, #bytes) }, bytes) end
+    if bytes ~= nil then return holds(TAILNET, bytes) end
     -- One label may be a machine's name, which only the node can tell.
     if self.node == nil and not bare(host):find(".", 1, true) then return true end
     return within(host, "ts.net") or within(host, self.tailnet)
@@ -463,9 +457,9 @@ local record Tunnels
   type Ways = Ways
 end
 
---- The tunnel that `keys` holds, not up yet. `web_socket` opens a WebSocket; nil for cosmic's own.
-function Tunnels.open(keys: Home.Keys, log: function(line: string), on_up: function(), web_socket?: Wireguard.WebSocketDial): Tunnel
-  local tunnel: Tunnel = { keys = keys, log = log, on_up = on_up, web_socket = web_socket, why = "", turn = 0, tunnel = nil,
+--- The tunnel that `keys` holds, not up yet.
+function Tunnels.open(keys: Home.Keys, log: function(line: string), on_up: function()): Tunnel
+  local tunnel: Tunnel = { keys = keys, log = log, on_up = on_up, why = "", turn = 0, tunnel = nil,
     read = nil, quiet_until = 0 }
   return tunnel
 end

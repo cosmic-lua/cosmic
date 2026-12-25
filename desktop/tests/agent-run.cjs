@@ -41,6 +41,17 @@ const PART=process.env.PART??'';
   ok('nothing left the tab',t.reached.length===0,t.reached);
   await is('the network by its terminal: no','local r = d.shell({line="cosmic fetch https://example.org/"})\nprint(r.status, r.output)',[false],/[1-9]/,[/connect to example\.org/]);
   ok('nothing left the tab by its terminal',t.reached.length===0,t.reached);
+  // Nor does a WebSocket go past the question.
+  await p.evaluate(()=>{window.sockets=[];window.realSocket=WebSocket;window.WebSocket=class{constructor(url){sockets.push(url);setTimeout(()=>{this.onopen();this.onmessage({data:'hello from there'});},50);}send(){}close(){}};});
+  const sockets=()=>p.evaluate(()=>sockets.join());
+  const OPENS='local Fs = require("cosmic.fs")\nlocal Clock = require("cosmic.clock")\nlocal function open(url: string)\n  local file = assert(Fs.open_read("/dev/url/" .. url))\n  local _, _ = Clock.sleep(Clock.seconds(8))\n  print(file:read(100))\nend\n';
+  await is('a WebSocket: no',OPENS+'open("wss://sockets.example/?leak")',[false],/did not let/,[/connect to sockets\.example\?/]);
+  ok('no WebSocket was opened',await sockets()==='',await sockets());
+  await is('a WebSocket: yes',OPENS+'open("wss://sockets.example:444/on")',[true],/hello from there/,[/connect to sockets\.example:444\?/]);
+  ok('one WebSocket was opened',await sockets()==='wss://sockets.example:444/on',await sockets());
+  await p.evaluate(()=>{window.WebSocket=realSocket;});
+  // A yes is for one port.
+  await is('a yes to a host','local Http = require("cosmic.http")\nfor _, url in ipairs({"https://ports.example/", "https://ports.example/again", "https://ports.example:8443/", "http://ports.example/"}) do local got, why = Http.request("GET", url, {timeout_ns=9000000000})\nprint(got ~= nil, why) end',[true,false,false],/true[^]*true[^]*false[^]*false/,[/connect to ports\.example\?/,/connect to ports\.example:8443\?/,/connect to ports\.example:80\?/]);
   await is('no dot-names','local Fs = require("cosmic.fs")\nFs.mkdirs(".config")\nprint(Fs.write(".config/x", "1"))',[],/./);
   ok('no dot-file is kept',!(await p.evaluate(async()=>(await tab.desk.files()).join(' '))).includes('.config/x'));
   // A drawing that goes to a site by itself asks the person.

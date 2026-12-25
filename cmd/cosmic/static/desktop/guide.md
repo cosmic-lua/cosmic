@@ -203,7 +203,7 @@ Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a mod
 cosmic key openrouter
 ```
 
-The agent sees this desktop: it reads, opens, draws in and arranges windows. It asks you before it reads what may be private:
+The agent sees this desktop: it reads, opens, draws in and arranges windows. It reads what the windows hold, with what looks like a key left out of your terminals. It asks you before it opens a site, reaches a host, or closes a window where something runs or is not saved:
 
 ```sh
 cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
@@ -220,3 +220,12 @@ Encrypt what this tab keeps, with a passkey:
 ```sh
 cosmic lock
 ```
+
+Go on at another computer, with all that is here in one file:
+
+```sh
+cosmic download
+```
+
+The file is a cosmic that runs on a Mac and on Linux, and `sh my-cosmic desktop` opens this desktop there. The page shows its
+key once: keep it in your password manager.

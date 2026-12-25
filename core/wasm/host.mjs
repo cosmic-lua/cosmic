@@ -109,7 +109,8 @@ function joined(parts) {
   return whole;
 }
 
-function webSocket(url, stream) {
+/** The browser's WebSocket to `url`, with its subprotocols after a `#`. What it gives goes to `stream`. */
+export function webSocket(url, stream) {
   const mark = url.indexOf('#');
   const socket = new WebSocket(mark < 0 ? url : url.slice(0, mark), mark < 0 ? [] : url.slice(mark + 1).split(','));
   socket.binaryType = 'arraybuffer';
@@ -201,13 +202,14 @@ export class Policy {
   changes(path, renamed = false) {
     return this.gives(path, 'c', true) && ![...this.caps, ...(renamed ? this.paths : [])].some(one => one.path !== path && within(one.path, path));
   }
-  /** Whether it grants a connection to `host`, as the browser reads it, at `port`. `*` is every name and no address. */
-  reaches(host, port) {
+  /** Whether it grants a connection to `host`, as the browser reads it, at `port`. `*` is every name and no address, and does not
+   *  count where the host must be `named`. */
+  reaches(host, port, named = false) {
     const bare = /^\[|^[\d.]+$|(^|\.)localhost$/.test(host);
     return this.connect.some(one => {
       const at = one.lastIndexOf(':'), name = one.slice(0, at), to = one.slice(at + 1);
       if (to !== '*' && Number(to) !== port) return false;
-      return name === '*' ? !bare : reached('tcp', `tcp:${name}:1`)?.host === host;
+      return name === '*' ? !bare && !named : reached('tcp', `tcp:${name}:1`)?.host === host;
     });
   }
 }
@@ -238,7 +240,8 @@ class Processes {
 
 /** The bytes of a file in memory. */
 class MemoryBytes {
-  constructor(bytes = new Uint8Array()) { this.bytes = bytes; this.size = bytes.length; }
+  /** `changes`: how often they were written or cut. */
+  constructor(bytes = new Uint8Array()) { this.bytes = bytes; this.size = bytes.length; this.changes = 0; }
   read(into, at) {
     const part = this.bytes.subarray(at, Math.min(at + into.length, this.size));
     into.set(part);
@@ -247,6 +250,7 @@ class MemoryBytes {
   write(from, at) {
     this.room(at + from.length);
     this.bytes.set(from, at);
+    this.changes++;
     this.size = Math.max(this.size, at + from.length);
     return from.length;
   }
@@ -258,6 +262,7 @@ class MemoryBytes {
   }
   resize(size) {
     this.room(size);
+    this.changes++;
     if (size < this.size) this.bytes.fill(0, size, this.size);
     this.size = size;
   }
@@ -760,9 +765,10 @@ export class PrivateFiles {
 
 export class Host {
   /** `args` with the program's name first, `env`, `files` (path to Uint8Array) in memory or in parts ([`PartedBytes`]), `out(fd, bytes)` for what the
-   *  program prints, `schemes` (name to `(url, stream, held) => handler`) and the [`Policy`] that holds the program, if
+   *  program prints, `schemes` (name to `(url, stream, held, named) => handler`) and the [`Policy`] that holds the program, if
    *  one does. A program that is held reaches a host only by a scheme whose function has `direct` set: it leads to the host and port
-   *  that `url` names and, with `held` true, to no other, as by a redirect. */
+   *  that `url` names and, with `held` true, to no other, as by a redirect. Where `named` is false then, only a `*` grants the host, which gives no machine
+   *  of a private network: a function that reaches one refuses it. */
   constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policy = null} = {}) {
     Object.assign(this, {args, env, out, policies: policy ? [policy] : [], schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
     this.shared.table.set(1, {pid: 1, group: 1, parent: 0, bound: false, host: this, status: null});
@@ -1189,9 +1195,11 @@ export class Host {
   }
   openUrl(url) {
     const stream = new Stream(this), scheme = url.slice(0, url.indexOf(':')), held = this.policies.length > 0;
+    let named = !held;
     if (held) {
       const to = ['tcp', 'tls', 'ws', 'wss'].includes(scheme) ? reached(scheme, url) : null;
       this.obey(one => to && one.reaches(to.host, to.port));
+      named = this.policies.every(one => one.reaches(to.host, to.port, true));
       url = to.sent;
     }
     const rest = url.slice(scheme.length + 1);
@@ -1207,9 +1215,10 @@ export class Host {
     if (host && LOOPBACK.test(host) && !Object.hasOwn(this.schemes, 'tcp')) refuse(E.CONNREFUSED);
     const handler = Object.hasOwn(this.schemes, scheme) ? this.schemes[scheme] : refuse(E.NOENT);
     if (held && !handler.direct) refuse(E.ACCES);
-    // What it is named by where it fails: a WebSocket's subprotocols, after the `#`, may hold a token.
-    stream.url = url.split('#', 1)[0];
-    try { stream.handler = handler(url, stream, held); } catch (error) { stream.fail(error.message); }
+    // What it is named by where it fails: a query, a WebSocket's subprotocols after a `#`, and what a program is started
+    // with after a `{` may hold a token.
+    stream.url = url.split(/[?#{]/, 1)[0];
+    try { stream.handler = handler(url, stream, held, named); } catch (error) { stream.fail(error.message); }
     return stream;
   }
   descriptor(open) {

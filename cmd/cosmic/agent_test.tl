@@ -644,6 +644,21 @@ local function test_the_model_or_the_keys_choose_the_provider()
     local policed = cli({ "policy", "--grant", dir .. ":r" }, {}, {})
     assert(policed.code ~= 0, policed.out)
   end
+  -- Nor one of a secret that the environment names, where it lies outside the working directory.
+  local secrets = scratch()
+  assert(Fs.write(secrets .. "/app.pem", "key"))
+  for _, name in ipairs({ "GITHUB_APP_KEY_FILE", "ANTHROPIC_IDENTITY_TOKEN_FILE" }) do
+    for _, path in ipairs({ secrets, secrets .. "/app.pem" }) do
+      assert(cli({ "policy", "--grant", path .. ":r" }, {}, {}).code == 0, path)
+      assert(cli({ "policy", "--grant", path .. ":r" }, { [name] = secrets .. "/app.pem" }, {}).code ~= 0, name .. " " .. path)
+    end
+    -- By a link to it, and where it is not there yet.
+    assert(Fs.symlink(secrets .. "/app.pem", elsewhere .. "/" .. name))
+    assert(cli({ "policy", "--grant", secrets .. ":r" }, { [name] = elsewhere .. "/" .. name }, {}).code ~= 0, name)
+    assert(cli({ "policy", "--grant", secrets .. ":r" }, { [name] = secrets .. "/later.pem" }, {}).code ~= 0, name)
+    -- One in the working directory stops no session there.
+    assert(cli({ "policy" }, { [name] = "app.pem" }, {}).code == 0, name)
+  end
   local keyless = cli({ "ask", "--model", "gpt-6-luna", "x" }, KEYED, {})
   assert(keyless.code == Flags.UNDONE and keyless.err:find("set OPENAI_API_KEY", 1, true) ~= nil, keyless.err)
 end

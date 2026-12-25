@@ -334,6 +334,17 @@ local function shown(ask: Ask, args: Read): (Text) | (nil, Failure)
   return part_of(title, page, args.from or 1)
 end
 
+--- The tool `name`: the page does what it is called for, with what the call `takes`, and answers what it `gives`.
+local function asks<A is Some, R is Some>(ask: Ask, name: string, takes: Shape.Typed<A>, gives: Shape.Typed<R>, description: string): McpServer.ToolSpec
+  return McpServer.structured_tool(takes, gives, {
+    name = name,
+    description = description,
+    call = function(args: A, _: McpServer.Call): (R) | (nil, Failure)
+      return put(ask, name, gives, args)
+    end,
+  })
+end
+
 local record DesktopServer
 end
 
@@ -343,13 +354,8 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
   return McpServer.new{
     info = { name = "desktop", version = "1" },
     tools = {
-      McpServer.structured_tool(nothing, desktop, {
-        name = "look",
-        description = "The desktop now: its size, and each window with its number, kind, title and place.",
-        call = function(args: Nothing, _: McpServer.Call): (Desktop) | (nil, Failure)
-          return put(ask, "look", desktop, args)
-        end,
-      }),
+      asks(ask, "look", nothing, desktop,
+        "The desktop now: its size, and each window with its number, kind, title and place."),
       McpServer.structured_tool(Shape.record_of("Read"), Shape.record_of("Text"), {
         name = "read",
         description = "All that a window holds, as text: a terminal with everything it printed. A long text comes in parts of 100 KB, by `next`. Take what you need from it before you print it.",
@@ -357,41 +363,16 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
           return shown(ask, args)
         end,
       }),
-      McpServer.structured_tool(nothing, Shape.record_of("Machines"), {
-        name = "machines",
-        description = "The machines of the person's tailnet.",
-        call = function(args: Nothing, _: McpServer.Call): (Machines) | (nil, Failure)
-          return put(ask, "machines", Shape.record_of("Machines"), args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Open"), Shape.record_of("Window"), {
-        name = "open",
-        description = "Opens a window, or brings the one there is to the front. For a site the person is asked first.",
-        call = function(args: Open, _: McpServer.Call): (Window) | (nil, Failure)
-          return put(ask, "open", Shape.record_of("Window"), args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Draw"), Shape.record_of("Window"), {
-        name = "draw",
-        description = "Shows a page that you write in a window of yours: a chart, a table, a small tool. Mend what `problems` names.",
-        call = function(args: Draw, _: McpServer.Call): (Window) | (nil, Failure)
-          return put(ask, "draw", Shape.record_of("Window"), args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Question"), Shape.record_of("Asked"), {
-        name = "ask",
-        description = "Asks the person in the chat, with buttons or a form. It does not wait: end your turn, and the answer is their next message.",
-        call = function(args: Question, _: McpServer.Call): (Asked) | (nil, Failure)
-          return put(ask, "ask", Shape.record_of("Asked"), args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Script"), Shape.record_of("Tried"), {
-        name = "script",
-        description = "Runs JavaScript in a drawing of yours, to try it: press its keys and buttons, and see what it shows.",
-        call = function(args: Script, _: McpServer.Call): (Tried) | (nil, Failure)
-          return put(ask, "script", Shape.record_of("Tried"), args)
-        end,
-      }),
+      asks(ask, "machines", nothing, Shape.record_of("Machines"),
+        "The machines of the person's tailnet."),
+      asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
+        "Opens a window, or brings the one there is to the front. For a site the person is asked first."),
+      asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
+        "Shows a page that you write in a window of yours: a chart, a table, a small tool. Mend what `problems` names."),
+      asks(ask, "ask", Shape.record_of("Question"), Shape.record_of("Asked"),
+        "Asks the person in the chat, with buttons or a form. It does not wait: end your turn, and the answer is their next message."),
+      asks(ask, "script", Shape.record_of("Script"), Shape.record_of("Tried"),
+        "Runs JavaScript in a drawing of yours, to try it: press its keys and buttons, and see what it shows."),
       McpServer.tool(Shape.record_of("Picture"), {
         name = "picture",
         description = "A picture of a drawing of yours as the person sees it: Host.show takes the answer, and has you see it.",
@@ -399,63 +380,23 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
           return pictured(ask, args.window)
         end,
       }),
-      McpServer.structured_tool(Shape.record_of("Style"), Shape.record_of("Look"), {
-        name = "style",
-        description = "Changes the look of the desktop itself: colors, letters, windows, sky. Without css it returns the style as it is.",
-        call = function(args: Style, _: McpServer.Call): (Look) | (nil, Failure)
-          return put(ask, "style", Shape.record_of("Look"), args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Wait"), Shape.record_of("Events"), {
-        name = "wait",
-        description = "What happened on the desktop since you last asked, or what happens within the seconds.",
-        call = function(args: Wait, _: McpServer.Call): (Events) | (nil, Failure)
-          return put(ask, "wait", Shape.record_of("Events"), args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Start"), Shape.record_of("Started"), {
-        name = "agent",
-        description = "Starts another agent in a chat of its own, where the person sees it. It costs them money, and shares the files with you.",
-        call = function(args: Start, _: McpServer.Call): (Started) | (nil, Failure)
-          return put(ask, "agent", Shape.record_of("Started"), args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Tell"), Shape.record_of("Started"), {
-        name = "tell",
-        description = "Writes to another agent. wait() for \"agent\" tells when it is idle, with what it said.",
-        call = function(args: Tell, _: McpServer.Call): (Started) | (nil, Failure)
-          return put(ask, "tell", Shape.record_of("Started"), args)
-        end,
-      }),
-      McpServer.structured_tool(nothing, Shape.record_of("Workers"), {
-        name = "agents",
-        description = "The agents that are here, and what each does.",
-        call = function(args: Nothing, _: McpServer.Call): (Workers) | (nil, Failure)
-          return put(ask, "agents", Shape.record_of("Workers"), args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Arrange"), desktop, {
-        name = "arrange",
-        description = "Moves and sizes windows, all in one call. A field left out stays as it is.",
-        call = function(args: Arrange, _: McpServer.Call): (Desktop) | (nil, Failure)
-          return put(ask, "arrange", desktop, args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Close"), desktop, {
-        name = "close",
-        description = "Closes windows. The person is asked first where a text of theirs is not saved, or something runs in a terminal of theirs.",
-        call = function(args: Close, _: McpServer.Call): (Desktop) | (nil, Failure)
-          return put(ask, "close", desktop, args)
-        end,
-      }),
-      McpServer.structured_tool(Shape.record_of("Shell"), Shape.record_of("Ran"), {
-        name = "shell",
-        description = "Runs a line in a terminal of yours, where the person sees it: `help` lists the commands, `cosmic help` " ..
-          "those of cosmic. Use it to show work or start a program; for data, a snippet is shorter.",
-        call = function(args: Shell, _: McpServer.Call): (Ran) | (nil, Failure)
-          return put(ask, "shell", Shape.record_of("Ran"), args)
-        end,
-      }),
+      asks(ask, "style", Shape.record_of("Style"), Shape.record_of("Look"),
+        "Changes the look of the desktop itself: colors, letters, windows, sky. Without css it returns the style as it is."),
+      asks(ask, "wait", Shape.record_of("Wait"), Shape.record_of("Events"),
+        "What happened on the desktop since you last asked, or what happens within the seconds."),
+      asks(ask, "agent", Shape.record_of("Start"), Shape.record_of("Started"),
+        "Starts another agent in a chat of its own, where the person sees it. It costs them money, and shares the files with you."),
+      asks(ask, "tell", Shape.record_of("Tell"), Shape.record_of("Started"),
+        "Writes to another agent. wait() for \"agent\" tells when it is idle, with what it said."),
+      asks(ask, "agents", nothing, Shape.record_of("Workers"),
+        "The agents that are here, and what each does."),
+      asks(ask, "arrange", Shape.record_of("Arrange"), desktop,
+        "Moves and sizes windows, all in one call. A field left out stays as it is."),
+      asks(ask, "close", Shape.record_of("Close"), desktop,
+        "Closes windows. The person is asked first where a text of theirs is not saved, or something runs in a terminal of theirs."),
+      asks(ask, "shell", Shape.record_of("Shell"), Shape.record_of("Ran"),
+        "Runs a line in a terminal of yours, where the person sees it: `help` lists the commands, `cosmic help` " ..
+          "those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
     },
   }
 end

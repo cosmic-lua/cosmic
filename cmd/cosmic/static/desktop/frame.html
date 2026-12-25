@@ -577,7 +577,7 @@
       const data = event.isTrusted ? apply(data_of, event, []) : {};
       if (data.draw) {
         if (begun) return;
-        begun = true; agents = data.draw.tools; stands = !!data.draw.stands; drawn = draw(data.draw).catch(error => say({failed: String(error)})); return; }
+        begun = true; agents = data.draw.tools; stands = !!data.draw.stands; drawn = draw(data.draw).catch(error => say({problem: String(error)})); return; }
       if (data.measure) return void measure();
       // Not by what came of the drawing, which may have failed.
       if (data.script && stands) return say({script: data.script, error: 'the scripts of a page do not run in this browser'});

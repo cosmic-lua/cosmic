@@ -8,7 +8,7 @@ import {Agent, Asker, kept_from_agents, named, plainly} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
 import {Terminal, bare} from './terminal.js';
-import {COSMIC, TAB, Unloaded, early, rest} from './parts.js';
+import {COSMIC, TAB, Unloaded, beside, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
@@ -27,8 +27,6 @@ let NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
 /** Whether this is the address that begins anew in each tab of the browser, with a store of its own: to see the first minutes again, or to
  *  show them, with nothing of the other store read or changed. */
 const FRESH = NAME === 'your-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
-/** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
-const beside = name => new URL(name, import.meta.url).href;
 /** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
 const governed = () => !navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url) ? null
   : Promise.race([navigator.serviceWorker.ready, new Promise(done => setTimeout(done, 4000))]);
@@ -200,13 +198,22 @@ const tab = {
     if (!keep.lock) throw new Error('this tab has no lock');
     await move(await Lock.open(), undefined, null);
   }),
+  /** Saves a cosmic with the desktop in it. */
+  download: async () => {
+    const {hand, pack} = await import('./carry.js');
+    // Nothing is written between the marks and what is taken, so a file of an agent's goes with the mark that the page keeps of it.
+    return hand(await pack(cosmic, COSMIC, work => change(async () => {
+      await keepShape();
+      return kernel.next(async () => { if (!await kernel.store()) throw new Error('there is no room to keep what agents wrote'); return work(); });
+    })));
+  },
   erase: () => erase(), secret: (name, value) => cosmic('secret', {name, value}),
   /** What each part of `text`, a file of that name, is: see highlight.js. */
   colors: async (text, name) => (await cosmic('highlight', {text, name})).spans,
   // The programs' own home, of names with a dot, is not shown.
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => from64((await cosmic('read', {path})).body),
-  busy, write: (path, bytes) => kernel.write(path, bytes), remove: path => kernel.remove(path),
+  busy, write: (path, bytes) => kernel.write(path, bytes),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
@@ -343,12 +350,12 @@ function busy() {
   // The terminal that asks is one that is not at its prompt.
   if ([...windows.values()].filter(w => w.terminal && !w.terminal.idle).length > 1) throw new Error('something runs in another terminal: end it first');
 }
-/** Does `work`, a change of the lock, alone. */
+/** Does `work`, which moves or copies the store, alone. */
 async function change(work) {
-  if (changing) throw new Error('another terminal changes the lock');
+  if (changing) throw new Error('another terminal changes the lock, or downloads');
   busy();
   changing = true;
-  try { await work(); } finally { changing = false; }
+  try { return await work(); } finally { changing = false; }
 }
 /** Moves everything to a new store with another key, or with none, then erases the old one. */
 async function move(from_key, key, lock) {
@@ -408,6 +415,7 @@ async function desktop(key) {
   // A fast start says nothing.
   const slow = setTimeout(() => who('loading'), 3000);
   try { await start(key); } finally { clearTimeout(slow); if ($('who').textContent === 'loading') who(''); }
+  if (carried()) await arrive();
   $('gate').hidden = true; covered('gate', false);
   await kernel.marked();
   const all = rest();
@@ -425,6 +433,10 @@ async function desktop(key) {
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));
+  if (carried() && (await tab.secret('carried')).value !== carried()) {
+    shellWindow().terminal.say('This cosmic carries another desktop than the one you see.\nTo see that one, stop the program and start it at another port: sh my-cosmic desktop --listen 127.0.0.1:8089\n', 'hint');
+    await tab.secret('carried', carried()).catch(error => note(error.message));
+  }
   // After the command line has loaded, so that nothing is loaded twice.
   all.then(kept).catch(error => note(error.message));
 }
@@ -520,7 +532,7 @@ async function kept() {
 /** The windows as they stand, from the back to the front, with what their terminals show. */
 function shape() {
   // What an agent opened ends with it, or was its drawing: neither comes back as the person's.
-  const all = [...windows.values()].filter(w => !w.agent || w.app).sort((a, b) => a.node.style.zIndex - b.node.style.zIndex).map(w => {
+  const all = stack().reverse().filter(w => !w.agent || w.app).map(w => {
     const {left, top, width, height} = w.node.style, one = {key: w.key, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
@@ -560,7 +572,7 @@ function anew(one) {
   if (one.app) { opened(one.app).then(w => placedAs(w, one)).catch(error => note(error.message)); return null; }
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
-  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].filter(other => other !== w).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
+  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = stack().find(other => other !== w); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
   return placedAs(windows.get(one.key), one);
@@ -619,21 +631,22 @@ async function back() {
 const agents = new Map(), asker = new Asker($('ask'));
 asker.asks = () => states();
 let agent_count = 0;
+/** The person's own style, "" where there is none. */
+const look = async () => decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array());
 /** Lays the person's style over the desktop, where there is one. */
 async function dressed(css) {
-  css ??= decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array());
-  return dress(css, [...windows.values()].filter(w => w.main || w.chat).map(w => w.node));
+  return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node));
 }
 const desk = {
   /** The look of the desktop, or with `css` another one, which is a file of the person's. */
   async style(css) {
-    if (css === undefined) return {css: decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array()), variables: variables(), base: base(), problems: []};
+    if (css === undefined) return {css: await look(), variables: variables(), base: base(), problems: []};
     const {taken, problems} = await dressed(css);
-    if (!taken) { await dressed(); return {css: decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array()), variables: variables(), problems, theirs: []}; }
+    if (!taken) { await dressed(); return {css: await look(), variables: variables(), problems, theirs: []}; }
     if (!await kernel.bytes(LOOK)) await kernel.write(LOOK, new Uint8Array());
     return {css, variables: variables(), problems, theirs: await kernel.drawn(LOOK, encoder.encode(css)) ? [LOOK] : []};
   },
-  windows: () => [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex),
+  windows: stack,
   size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front,
   open: name => { open(name); return windows.get(name); },
   browse: (url, agent) => browse(url, 'null', {agent}),
@@ -740,6 +753,8 @@ $('stop').onclick = () => { for (const agent of [...agents.values()]) if (agent.
 
 // --- windows ----------------------------------------------------------------------------------
 const windows = new Map();
+/** The windows, the one on top first: of two at one height, the later one, as the browser draws it. */
+function stack() { return [...windows.values()].reverse().sort((a, b) => b.node.style.zIndex - a.node.style.zIndex); }
 let height = 1, placed = 0, window_count = 0;
 function el(name, text, more = {}) { const node = document.createElement(name); if (text != null) node.textContent = text; return Object.assign(node, more); }
 function front(w) {
@@ -774,7 +789,7 @@ function show(key, title, wide, tall, right = false) {
       if (event.target.closest('button')) return;
       if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true}); else if (!node.classList.contains('front')) front(w);
     };
-    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
+    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = stack()[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     head.ondblclick = event => { if (!event.target.closest('button') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
       if (event.target.closest('button') || node.classList.contains('wide') || PHONE.matches) return;
@@ -792,16 +807,17 @@ function show(key, title, wide, tall, right = false) {
 function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('agents', !!agent); return w; }
 /** Marks `w` as `agent`'s, unless the person had it open. */
 const shown = (w, agent) => 'agent' in w ? w : marked(w, agent);
-/** Closes the window in front, but for the terminal that is always there. */
 let shutting = false;
-function shut() { shutting = true; try { [...windows.values()].sort((a, b) => b.node.classList.contains('front') - a.node.classList.contains('front') || b.node.style.zIndex - a.node.style.zIndex)[0]?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
+/** Closes the window in front, but for the terminal that is always there. */
+function shut() { shutting = true; try { (stack().find(w => w.node.classList.contains('front')) ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
 // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
 addEventListener('keydown', event => {
   if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
   event.preventDefault(); if (!event.repeat) shut();
 });
+const PRESS_MS = 5000, PAYS = /^(agent|tell)$/;
 /** Whether the person pressed something in the page of `w` just now, as frame.html tells. */
-const PRESS_MS = 5000, PAYS = /^(agent|tell)$/, pressed = w => !w.trying?.() && Date.now() - w.pressed < PRESS_MS;
+const pressed = w => !w.trying?.() && Date.now() - w.pressed < PRESS_MS;
 // The keys that the pages of agents took.
 addEventListener('keydown', event => {
   if (!event.ctrlKey && !event.altKey && !event.metaKey) return;
@@ -915,10 +931,10 @@ async function edit(path, draft, typing = false) {
 let terminals = 0;
 /** The person's terminal in front, or a new one where there is none, or where `another` is asked for: `agent`'s own, with one. */
 function shellWindow(another = false, was, agent = null) {
-  const last = [...windows.values()].filter(w => w.terminal && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
+  const last = stack().find(w => w.terminal && !w.agent);
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
   const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480);
-  const terminal = w.terminal = new Terminal(w.body, {close: () => w.node.querySelector('.close').click()}); terminal.window = w.id;
+  const terminal = w.terminal = new Terminal(w.body); terminal.window = w.id;
   const shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
   marked(w, agent); w.says = async () => ({text: terminal.text()});
   terminal.shell = shell;
@@ -950,7 +966,7 @@ async function story(about, more) {
 }
 /** Tells the story that the person saved `path`: their words go to the terminal. */
 async function goes_on(path) {
-  const w = [...windows.values()].filter(w => w.terminal?.idle && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
+  const w = stack().find(w => w.terminal?.idle && !w.agent);
   if (path !== 'stars.csv' || !w) return;
   const {touched} = hands, {say, named} = await story('saved'); if (!say) return;
   w.terminal.say(say, 'hint');
@@ -980,7 +996,7 @@ for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { ha
 /** Says the next message in every terminal where nothing runs and nothing is typed, if the one in front is such a one. */
 async function wall() {
   const free = w => w.terminal?.idle && !w.terminal.input.value && !w.terminal.queue.length;
-  const all = [...windows.values()].filter(w => w.terminal && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex);
+  const all = stack().filter(w => w.terminal && !w.agent);
   if (document.hidden || waiting || !all.length || !free(all[0]) || !hands.rest()) return;
   hands.said = Date.now(); hands.count++;
   const {say} = await story('rest', {time: new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})});
@@ -1012,7 +1028,7 @@ function painted() {
 const run_here = line => type(line, true);
 /** Types `line` in a terminal where nothing runs, and enters it. */
 function type(line, home = false) {
-  const idle = [...windows.values()].filter(w => w.terminal?.idle && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
+  const idle = stack().find(w => w.terminal?.idle && !w.agent);
   const w = idle ?? shellWindow(true);
   front(w); w.terminal.input.focus(); w.terminal.enter(home && idle && w.terminal.prompt.textContent.trim() !== '~ $' ? `(cd ~ && ${line})` : line);
 }
@@ -1096,7 +1112,7 @@ function chat(number = 1, name, model, starter) {
       const agent = tab.agent(null, seen);
       // What happened while no program of it ran is news to the next.
       agent.seen = seen.heard ??= agent.seen;
-      const program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', ...(number === 1 ? {} : {XDG_DATA_HOME: w.sessions}), TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}});
+      const program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', ...(number === 1 ? {} : {XDG_DATA_HOME: w.sessions})}});
       agent.begin(program);
       return {agent, program};
     },
@@ -1209,12 +1225,12 @@ let sites = 0;
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
-/** How many sources a page may follow, how often one may be told no, and the sites that the person lets each app read:
- *  {FILE: ['PRINT ORIGIN'…]}, for the page of that print alone (`print_of`). An app whose file is
- *  gone has none, whoever makes the file anew. */
+/** How many sources a page may follow, and how often one may be told no. */
 const LIVES_MOST = 8, PAGE_NOES_MOST = 3;
 /** What a page that is shown is known by: a yes to it is none to the next page of its name. */
 const print_of = async page => page.print ??= [...new Uint8Array(await crypto.subtle.digest('SHA-256', page.bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+/** The sites that the person lets each app read: {FILE: ['PRINT ORIGIN'…]}, for the page of that print alone (`print_of`). An app
+ *  whose file is gone has none, whoever makes the file anew. */
 const kept_reads = async () => { let kept = {}; try { kept = JSON.parse((await tab.secret('reads')).value || '{}'); } catch {} const there = new Set((await tab.files()).map(file => file.path)); return Object.fromEntries(Object.entries(kept).filter(([path]) => there.has(path))); };
 let keeping_read = Promise.resolve();
 const keep_read = (path, print, origin, signal) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); if (signal.aborted) return; kept[path] = [...new Set([...(kept[path] ?? []).filter(one => one.startsWith(print)), `${print} ${origin}`])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
@@ -1333,7 +1349,7 @@ function browse(url, from, {agent, title, html} = {}) {
     let program;
     try {
       let output = ''; const of = new TextDecoder();
-      program = kernel.start(['sh', '-c', line], {agent: mine, inside: true, env: {HOME: '/home/tab', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
+      program = kernel.start(['sh', '-c', line], {agent: mine, inside: true, env: {HOME: '/home/tab'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
       running.add(program); program.end();
       const late = setTimeout(() => program.kill(124), RUN_MS), status = await program.done;
       clearTimeout(late); await kernel.saving;
@@ -1605,6 +1621,18 @@ async function land() {
     }, true);
   }
   await desktop();
+}
+/** What names the desktop in the cosmic that serves this page, or undefined. */
+const carried = () => document.documentElement.dataset.carries;
+/** Opens the desktop that the cosmic which serves this page carries, where this browser has none. */
+async function arrive() {
+  if (!(await cosmic('empty')).empty) return;
+  await lingered;
+  splash('Your desktop is in this cosmic', 'Its key opens it in this browser, and you go on where you were.', 'Open', null);
+  const {unpack} = await import('./carry.js');
+  await unpack(cosmic, {name: carried(), act: $('act'), say: text => { $('note').textContent = text; }, seal: tab.unsealed() ? async () => { if (!tab.locked()) await tab.lock(); } : null});
+  // Nothing begins on what is left of one that did not come whole.
+  await cosmic('empty');
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }

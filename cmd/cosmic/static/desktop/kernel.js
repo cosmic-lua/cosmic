@@ -1,6 +1,7 @@
 // The page's part of a program's system calls: it starts programs, joins their streams to the tailnet, to the browser's
 // own fetch or to one another, and keeps their files.
 import {kept_from_agents} from './agent.js';
+import {Runs} from './runs.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 export const from64 = text => Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), c => c.charCodeAt(0));
 export function to64(bytes) {
@@ -15,8 +16,8 @@ const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.ope
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers. */
-const DESKTOP = '/run/desktop.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/';
-const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20;
+const DESKTOP = '/run/desktop.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
+const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
 export const models = host => Object.values(MODELS).includes(host);
@@ -36,9 +37,9 @@ const HELD = /(^|\/)(objects\/(?!info\/)|logs\/)/, REFS = /\.git\/(refs\/|HEAD$|
 const SHOWS = new Set(['show', 'diff', 'log', 'blame', 'grep', 'cat-file', 'archive', 'stash', 'format-patch']);
 /** The commands that run what a file holds, and what is no program. */
 const RUNNERS = new Set(['repl', 'run', 'sh', 'test', 'build', '-e']), DATA = /\.(html?|css|md|txt|json|csv|tsv|svg|png|jpe?g|gif|webp|pdf|db|sqlite)$/i;
-/** Whether what is in `path` may be a program. */
 /** Whether a shell would read the name `path` as more than one word. */
 const odd = path => /[\s'"`$;&|()<>\\]/.test(path);
+/** Whether what is in `path` may be a program. */
 const runs = path => !DATA.test(path) && !/(^|\/)\.git\//.test(path);
 const MARKS_MOST = 20_000, VERSIONS = 5;
 /** Where the version of a file that the person had is kept, once an agent changes it. */
@@ -50,6 +51,16 @@ const version = (path, number) => `.old/.${number}/${path}`;
 const base_of = path => /^(|.*?\/)\.git\//.exec(path)?.[1] ?? null;
 /** A number that differs for most bytes that do. */
 const sum = bytes => { let sum = 0; for (const byte of bytes) sum = (Math.imul(sum, 31) + byte) | 0; return sum; };
+
+/** Whether the directory `at` is in a clone of cosmic, one of the `files`. */
+function cosmics(at, files) {
+  const names = new Set(files.map(([name]) => name));
+  if (!(at + '/').startsWith(HERE)) return false;
+  for (let base = (at + '/').slice(HERE.length); ; base = base.replace(/[^/]*\/$/, '')) {
+    if (names.has(base + 'cmd/cosmic/main.tl') && names.has(base + 'bin/zig')) return true;
+    if (!base) return false;
+  }
+}
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
@@ -191,13 +202,13 @@ export class Kernel {
     if (this.agents(path) && runs(path)) this.trusted?.clear();
     if (this.known) this.marking ??= setTimeout(() => this.store(), 200);
   }
-  /** Keeps the marks for the next time the page is loaded. */
+  /** Keeps the marks for the next time the page is loaded: whether it could. */
   store() {
     clearTimeout(this.marking); this.marking = null;
-    if (!this.known) return Promise.resolve();
+    if (!this.known) return Promise.resolve(true);
     const all = [...this.marks].filter(([path]) => !/\.git\/objects\//.test(path));
     // Where there is no room for them, a file is kept all the same, and they are tried again with the next.
-    return this.cosmic('secret', {name: 'touched', value: JSON.stringify(Object.fromEntries(all.length > MARKS_MOST ? all.filter(([path]) => runs(path)).slice(-MARKS_MOST) : all))}).catch(() => {});
+    return this.cosmic('secret', {name: 'touched', value: JSON.stringify(Object.fromEntries(all.length > MARKS_MOST ? all.filter(([path]) => runs(path)).slice(-MARKS_MOST) : all))}).then(() => true, () => false);
   }
   async marked() {
     try { for (const [path, who] of Object.entries(JSON.parse((await this.cosmic('secret', {name: 'touched'})).value || '{}'))) if (!this.marks.has(path)) this.marks.set(path, who); } catch {}
@@ -303,7 +314,14 @@ export class Kernel {
     if (theirs.length) { say(`what the person had stays in ${theirs.slice(0, 5).map(before).join(' ')}${theirs.length > 5 ? ` and ${theirs.length - 5} more` : ''}\n`); from.agent?.changed(theirs); }
   }
 
-  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream of a program that started it.
+  /** What was compiled of cosmic's own tree, or null where the page has none: without it `cosmic test` there takes minutes.
+   *  Each program gets it as it was published. What one adds goes to no other, as it is code that the next would run. */
+  builds() {
+    return this.compiled ??= fetch(new URL('builds.db', import.meta.url), {signal: AbortSignal.timeout(BUILDS_MOST_MS)}).then(got => got.ok ? got.blob() : null)
+      .catch(() => { this.compiled = null; return null; });
+  }
+
+  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints.
    *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
@@ -312,10 +330,10 @@ export class Kernel {
    *  `noted(path)` is told of a file that may be an agent's and that it read, as what started it may get its words.
    *  `terminal`: its input is what is typed, which a program reads a line at a time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, noted, draws, terminal = false}) {
-    const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
+  start(words, {out, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, noted, draws, terminal = false}) {
+    const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false;
-    const missed = [], unasked = [], git = typed && !agent && !inside && words[0] === 'git';
+    const missed = [], git = typed && !agent && !inside && words[0] === 'git';
     // `read`: a file that may be an agent's and that it opened, or null, and `now` one of its present line, where it is a shell
     // (shell.js). `does`: what it starts is to know.
     const program = {git, noted, made: new Set(), read: null, now: null, stays: false, does: () => program.mixed || (program.read ? 'now' : false), lost: new Set(), theirs: new Set(),
@@ -324,18 +342,22 @@ export class Kernel {
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
       mark: () => program.give({mark: true}),
-      // What the agent asks of its worker, once that has opened its stream.
-      asks: null, asked: bytes => { if (program.asks) program.asks(bytes); else unasked.push(bytes); },
       end: () => program.input(new Uint8Array()),
       kill: (status = 130) => {
         if (over) return;
         over = true; this.live.delete(program);
         worker.terminate(); this.command.stop(worker);
         for (const close of closers.values()) close();
-        for (const {program: child} of children.values()) child.kill();
+        children.stop();
         finish(status);
       },
     };
+    // What it starts by itself, as an agent does its worker: held as it is.
+    const children = new Runs(({argv: [, ...list]}, run) => {
+      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, mixed: program.does(), noted: path => this.reads(program, path), env: own, out: (bytes, fd) => run.said(fd === 2 ? 'err' : 'out', {bytes})});
+      run.begun(child);
+      return child.done;
+    });
     if (this.mixes(program)) program.mixed = 'now';
     program.shows = words[0] === 'git' && this.shows(words.slice(1), own.PWD ?? '');
     this.live.add(program);
@@ -345,7 +367,7 @@ export class Kernel {
     // What an agent's program does after it changed a file waits until the file is kept, or refused.
     let turn = Promise.resolve();
     worker.onmessage = ({data}) => {
-      if (!inside || (data.out && !serve)) return void heard(data);
+      if (!inside) return void heard(data);
       turn = turn.then(() => data.put ? this.theirs(data.put, data.gone, say, program) : heard(data)).catch(error => say(error.message + '\n'));
     };
     const heard = data => {
@@ -366,37 +388,20 @@ export class Kernel {
       const id = data.open, to = message => { if (!over) worker.postMessage({stream: id, ...message}); };
       const fail = why => to({why}), url = String(data.url), [kind] = url.split(':', 1), rest = url.slice(kind.length + 1);
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
-      if (serve?.(kind, rest, to, on)) return;
-      if (kind === 'tcp' || kind === 'tls') this.connect(kind, rest, program, to, on).catch(error => fail(error.message));
+      if (serve?.(kind, rest, to, on) || children.serve(kind, rest, to, on)) return;
+      if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if (kind === 'unix' && rest === DESKTOP && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; hand.allow = () => this.wary(program, 'write to an agent, which costs money', hand.over.signal); program.done.then(() => hand.end()); }
         this.desktop(agent ?? program.hand, to, on);
       }
-      else if (kind === 'run') {
-        const [number, list] = [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
-        const child = {early: [], print: null};
-        child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.does(), noted: path => this.reads(program, path), env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
-        child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
-        child.program.end();
-        children.set(number, child);
-        on(bytes => child.program.asked(bytes), () => child.program.kill());
-        to({opened: true});
-      } else if (kind === 'out' && children.has(rest)) {
-        const child = children.get(rest);
-        child.print = to; to({opened: true});
-        for (const bytes of child.early.splice(0)) to({bytes});
-        on(() => {}, () => { child.print = () => {}; });
-      } else if (kind === 'page' && parent && !program.asks) {
-        on(bytes => parent({bytes}), () => {}); to({opened: true});
-        program.asks = bytes => to({bytes});
-        for (const bytes of unasked.splice(0)) to({bytes});
-      }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready()]).then(async ([files, {env: held}]) => {
       if (over) return;
-      const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
+      const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
+      // The shell hands on what it was started with, so this comes last.
+      if (/^(build|check|fix|test)$/.test(words[0]) && cosmics(env.PWD, files)) env.COSMIC_BUILD_CACHE = BUILDS;
       const given = {}, mine = words.some(word => /^--mcp(=|$)/.test(word));
       if (agent && !inside && mine) say('the servers are those of --mcp alone, so the agent does not see the desktop\n');
       if (agent && !inside && !mine) {
@@ -406,6 +411,10 @@ export class Kernel {
         if (found) try { own = JSON.parse(decoder.decode(found[1])); if (own?.constructor !== Object) throw new Error('it is no object'); } catch (error) { say(`${config} is left out: ${error.message}\n`); }
         given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about(files.map(([path]) => path), words.some(word => /^(resume|--(continue|session|fork)(=.*)?)$/.test(word)))}}}));
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
+      }
+      if (env.COSMIC_BUILD_CACHE === BUILDS) {
+        const builds = await this.builds();
+        if (builds) given[BUILDS] = new Uint8Array(await builds.arrayBuffer());
       }
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name];
@@ -477,24 +486,38 @@ export class Kernel {
     } else if (await said.get(what) !== true) throw new Error('not done: an agent changed what this may run, and you did not say yes');
   }
 
-  /** Opens a program's connection. An agent has the models alone, and what it started has nothing, until the person says
+  /** Opens a program's connection. One that is `held` to it, by a policy of its own, is led to no other host, and to a machine
+   *  of the tailnet only where it is `named`. A WebSocket is always the browser's. An agent has the models alone, and what it started has nothing, until the person says
    *  yes to a host: a machine of the tailnet would take it for the person, and any other could be told what it read. */
-  async connect(kind, rest, program, to, on) {
+  async connect(kind, rest, program, to, on, {held = false, named = true} = {}) {
     const early = [], {agent, inside} = program, gone = new AbortController();
     let write = bytes => early.push(bytes), close = () => { close = null; gone.abort(); };
     on(bytes => write(bytes), () => close?.());
-    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), tls = kind === 'tls';
+    const socket = kind === 'ws' || kind === 'wss' ? new URL(`${kind}:${rest}`) : null, tls = kind === 'tls' || kind === 'wss';
+    const at = socket ? `${socket.hostname}:${socket.port || (tls ? 443 : 80)}` : rest, cut = at.lastIndexOf(':'), host = plain(at.slice(0, cut)), port = Number(at.slice(cut + 1));
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
+    if (kind === 'ws' && !/^(127\.0\.0\.1|localhost)$/.test(host)) throw new Error(`${host}: the browser opens a WebSocket that is not encrypted to this computer alone: use wss`);
     // Asked before the name is looked up, which may tell the name to others.
-    if (program.guarded && !(tls && !inside && port === 443 && models(host))) {
+    if (program.guarded && !(kind === 'tls' && !inside && port === 443 && models(host))) {
       if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
-      await agent.reach(host, gone.signal);
+      await agent.reach(host, port, tls, gone.signal);
     }
-    if (!program.guarded) await this.wary(program, `connect to ${host}`, gone.signal);
+    if (!program.guarded) await this.wary(program, `connect to ${place(host, port)}${tls ? '' : ', maybe not encrypted'}`, gone.signal);
     const way = await this.route(host, program.guarded, program.git);
     if (close === null) return;
+    // An exit node's way is refused with that of a machine, as they are one here.
+    if (!named && !(tls && way === 'browser')) throw new Error(`${host}: a grant of every host gives none that this tab's network reaches: name it in the grant`);
     const then = (writes, closes) => { write = writes; close = closes; };
-    if (tls && way === 'browser') this.browser({host, port, agent: program.guarded, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
+    if (socket) {
+      const stream = {open: false, opened: () => { stream.open = true; to({opened: true}); }, push: bytes => to({bytes}), end: () => to({end: true}), fail: why => to({why})};
+      const {webSocket} = await import('./host.mjs');
+      if (close === null) return;
+      const made = webSocket(socket.href, stream);
+      then(bytes => {
+        made.write(bytes);
+        if (made.unsent() > REQUEST_MOST) { made.close(); stream.fail(`more than ${REQUEST_MOST >> 20} MB wait to be sent`); }
+      }, made.close);
+    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
@@ -567,6 +590,8 @@ export class Kernel {
   }
 }
 
+/** How a person is told of `host` at `port`: as an address has it, where the port of https goes unsaid. */
+export const place = (host, port) => (host.includes(':') ? `[${host}]` : host) + (port === 443 ? '' : `:${port}`);
 /** `host` as the browser reads it, so that what is checked is what is reached: 0x64.0x65.1.2 is 100.101.1.2. */
 export function plain(host) {
   host = host.replace(/^\[|\]$/g, '');

@@ -86,16 +86,21 @@ function artifact_layout.entry(target_id: integer, configuration_id: integer, ki
     stored_digest .. string.pack(">I8", length) .. digest
 end
 
---- The program whose head (everything ahead of its database) and database
---- are `body`, the head `head_length` bytes of it: `body`, its digest by
+--- The trailer of `magic` that ends a program whose head (everything ahead of its database) and database have these
+--- lengths.
+function artifact_layout.trailer(magic: string, head_length: integer, database_length: integer): string
+  local L = artifact_layout
+  return magic .. string.pack(">I4I4I8I8I8I8", L.version, L.trailer_length,
+    head_length - L.manifest_length, L.manifest_length, head_length, database_length)
+end
+
+--- The program whose head and database are `body`, the head `head_length` bytes of it: `body`, its digest by
 --- `sha256`, and a trailer of `magic`.
 function artifact_layout.closed(magic: string, body: string, head_length: integer,
                                 sha256: function(string): string): string
-  local L = artifact_layout
   local digest = sha256(body)
-  assert(#digest == L.digest_length, "a program is closed by a raw SHA-256")
-  return body .. digest .. magic .. string.pack(">I4I4I8I8I8I8", L.version, L.trailer_length,
-    head_length - L.manifest_length, L.manifest_length, head_length, #body - head_length)
+  assert(#digest == artifact_layout.digest_length, "a program is closed by a raw SHA-256")
+  return body .. digest .. artifact_layout.trailer(magic, head_length, #body - head_length)
 end
 
 --- A host program of `core` and `database` (see the top of this module).

@@ -12,9 +12,11 @@ local Defer = require("cosmic.defer")
 local Embed = require("internal.build.embed")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Server = require("cosmic.http.server")
+local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local bare = require("internal.build.bare")
 local type Net = require("cosmic.net")
@@ -48,35 +50,82 @@ local record File
   gzip?: string
 end
 
---- The file of the page at `path`, which this cosmic carries, or nil and why not.
-local function carried(path: string): (File) | (nil, Failure)
+--- The row of the file of the page at `path`, or none.
+local function rows_of(path: string): ({Sqlite.Row}) | (nil, Failure)
   local databases = Store.databases()
   -- The binary's own database is always the last of them.
-  local rows, why = Array.at(databases, #databases):rows(
+  return Array.at(databases, #databases):rows(
     "SELECT type, data, gzip FROM payload WHERE program = 'cosmic' AND path = ?1", { { text = "desktop/" .. path } })
+end
+
+--- The file of the page at `path`, which this cosmic carries, or nil and why not.
+local function carried(path: string): (File) | (nil, Failure)
+  local rows, why = rows_of(path)
   if rows == nil then return nil, why end
   local row = rows[1]
   if row == nil then return nil, Failure.new(path .. ": the page has no such file") end
   return { type = row:text(1), data = row:bytes(2), gzip = if row:null(3) then nil else row:blob(3) end }
 end
 
---- The database of the tab's node, made of the modules this cosmic carries.
-local function node(): (string) | (nil, Failure)
+--- The bytes of the database that `make` puts at the path it is given.
+local function made_by(make: function(path: string): (true) | (nil, Failure)): (string) | (nil, Failure)
   local folder, unmade = Fs.mkdtemp("cosmic-desktop-")
   if folder == nil then return nil, unmade end
   local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(folder) end)
-  local path = folder .. "/tabos.db"
-  local sealed, why = Store.seal(Store.closure({ NODE }), path, { main = NODE })
-  if sealed == nil then return nil, why end
+  local path = folder .. "/made.db"
+  local made, why = make(path)
+  if made == nil then return nil, why end
   return Fs.read(path)
+end
+
+--- The database of the tab's node, made of the modules this cosmic carries.
+local function node(): (string) | (nil, Failure)
+  return made_by(function(path: string): (true) | (nil, Failure)
+    local sealed, why = Store.seal(Store.closure({ NODE }), path, { main = NODE })
+    if sealed == nil then return nil, why end
+    return true
+  end)
+end
+
+--- This cosmic's own database, which programs in the tab can read: without the desktop that it may carry.
+local function own(): (string) | (nil, Failure)
+  local whole, why = Store.own_database()
+  if whole == nil then return nil, why end
+  local state, unread = rows_of("state.sealed")
+  if state == nil then return nil, unread end
+  if #state == 0 then return whole end
+  return made_by(function(path: string): (true) | (nil, Failure)
+    local wrote, why2 = Fs.write(path, whole)
+    if wrote == nil then return nil, why2 end
+    local db_opened, why3 = Sqlite.open(path, { writable = true, create = false })
+    if db_opened == nil then return nil, why3 end
+    local db <close> = db_opened
+    return db:exec("DELETE FROM payload WHERE program = 'cosmic' AND path = 'desktop/state.sealed'; VACUUM")
+  end)
+end
+
+--- The page. It names the desktop that this cosmic carries, if one was put in it (cmd/cosmic/tabos/carry.tl).
+local function page(): (File) | (nil, Failure)
+  local index, why = carried("index.html")
+  if index == nil then return nil, why end
+  local state = carried("state.sealed")
+  if state == nil then return index end
+  local data = index.data:gsub("<html ", '<html data-carries="' .. Hash.hex_sha256(state.data):sub(1, 16) .. '" ', 1)
+  return { type = index.type, data = data }
 end
 
 --- What gives each file, from the core `core`: a database is made once.
 local function files(core: string): function(path: string): (File) | (nil, Failure)
   local made: mut {string: string} = {}
-  local makers: {string: function(): (string) | (nil, Failure)} = { cosmic = Store.own_database, tabos = node }
+  local makers: {string: function(): (string) | (nil, Failure)} = { cosmic = own, tabos = node }
   return function(path: string): (File) | (nil, Failure)
     if path == "core.wasm" then return { type = "application/wasm", data = core } end
+    if path == "launcher.bin" then
+      local head, why = Embed.portable.prefix()
+      if head == nil then return nil, Failure.new(why) end
+      return { type = "application/octet-stream", data = head }
+    end
+    if path == "index.html" then return page() end
     local program, name = path:match("^(%l+)/([%w.]+)$")
     local maker = if program ~= nil then makers[program] else nil end
     if program == nil or name == nil or maker == nil then return carried(path) end
@@ -123,6 +172,12 @@ local function answering(core: string, say: function(line: string)): function(Se
     end
     local headers: mut {string: string} = { ["Content-Type"] = found.type, ["Cache-Control"] = "no-cache",
       ["X-Content-Type-Options"] = "nosniff", ["Vary"] = "Accept-Encoding" }
+    -- The frame of a drawn page, whose scripts run where the browser lets it connect to nothing: what sw.js of the page
+    -- answers with where the desktop is published, as it has a service worker there alone.
+    if path == "frame.html" and request.query == "held" then
+      headers["Connection-Allowlist"] = "(response-origin)"
+      return { status = 200, headers = headers, body = (found.data:gsub('<meta charset="utf%-8">', '%0<meta name="held">', 1)) }
+    end
     local zipped = found.gzip
     if zipped ~= nil and Server.encoding(request.headers["accept-encoding"], { "gzip" }) == "gzip" then
       headers["Content-Encoding"] = "gzip"

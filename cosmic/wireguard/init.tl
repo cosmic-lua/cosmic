@@ -437,8 +437,6 @@ local record Wireguard
   type PeerStatus = PeerStatus
   --- Which relay a tunnel goes through ([`Options.relay`]).
   type Relay = RelayLinks.Through
-  --- What opens a relay's WebSocket ([`Relay`]'s `web_socket`).
-  type WebSocketDial = RelayLinks.Dial
   type Tunnel = Tunnel
 end
 

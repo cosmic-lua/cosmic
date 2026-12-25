@@ -1,19 +1,21 @@
 // Runs the tests of the desktop in Chromium: `node desktop/tests/run.mjs [NAME...]`, after programs.sh. It serves the page
 // at 8090 and the stand-in for GitHub at 8091, for its own time, and needs Playwright. With no name it runs all that need
-// nothing else. The others say what they need: exit and way a tailnet, wco a real window, names two folders of publish.sh, first times the start.
+// nothing else. The others say what they need: exit and way a tailnet, wco a real window, names two folders of publish.sh, first times the start, claude a model.
 import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
 const here = import.meta.dirname, tree = path.resolve(here, '../..'), cosmic = tree + '/bin/cosmic';
 const work = process.env.COSMIC_DESKTOP_WORK = fs.mkdtempSync(os.tmpdir() + '/cosmic-desktop-'), AT_ONCE = 4, MOST_MS = 280_000;
 const ALL = ['chat', 'ui', 'ahead', 'wall', 'asks', 'trust', 'trust-read', 'trust-lines', 'trust-left', 'project', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'phone', 'pictures', 'keys', 'wireguard',
-  'passkey-forms', 'link', 'stall', 'highlight', 'look', 'picture', 'comment', 'hear'];
+  'passkey-forms', 'link', 'stall', 'highlight', 'look', 'picture', 'comment', 'hear', 'carry', 'guide'];
 const names = process.argv.length > 2 ? process.argv.slice(2) : ALL;
 
 fs.mkdirSync(work + '/hub', {recursive: true});
 const git = (...words) => execFileSync('git', ['-C', work + '/hub', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...words], {stdio: 'ignore'});
 git('init', '-q', '-b', 'main');
 fs.writeFileSync(work + '/hub/README.md', '# repo\n'); fs.writeFileSync(work + '/hub/hi.tl', 'print("hi")\n'); fs.writeFileSync(work + '/hub/run.sh', '#!/bin/sh\necho run\n', {mode: 0o755});
+// The page keeps no link: git keeps it as a file that holds where it leads, and does not call it changed.
+fs.symlinkSync('hi.tl', work + '/hub/link.tl');
 git('add', '-A'); git('commit', '-qm', 'first');
 fs.writeFileSync(work + '/hub/a.txt', 'a\n'); git('add', '-A'); git('commit', '-qm', 'second');
 

@@ -9,10 +9,11 @@
 --- - `listen:<host>:<port>:<backlog>`, a port of the page's own loopback to listen at, 0 for one the page picks: it is
 ---   readable while a connection waits, what it reads is the port, and `accept:<port>` takes the connection. A program of the
 ---   page reaches it by `tcp:` and a loopback address, and the page itself by the host's `connect`;
---- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere.
+--- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere;
+--- - `ws:` and `wss:` URLs, a WebSocket of the browser's, whose subprotocols stand after a `#`.
 ---
---- And an agent has the page run its worker ([`Pages.run`]), by `run:<id>:<words>` and `out:<id>`; the worker
---- opens the other end as `page:requests`.
+--- And a program has the page start another ([`Pages.run`]), as a shell does each command and an agent its worker:
+--- `exec:<id>:<json>` starts it and gives its status, and `in:<id>`, `out:<id>` and `err:<id>` are its streams.
 ---
 --- A host that is an IPv6 address is in brackets. The page makes a connection as it likes and may ask the person first, so it is
 --- the page that holds a host to an address, and no proxy of the environment is asked. A stream stays open until it is
@@ -25,6 +26,7 @@ local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
+local Wasm = require("internal.cosmic.wasm")
 local raw_socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 
@@ -34,12 +36,10 @@ local LOOK_NS <const> = Clock.ms(100)
 --- One stream of the page's, which [`Connection.over`] carries.
 local class PageStream is Connection.Carrier
   fd: integer
-  --- What it leads to.
+  --- What it leads to, up to a query, a `#` or a `{`: what follows may hold a token.
   url: string
   mut open: boolean
   mut limit?: integer
-  --- One that closes with this one.
-  mut beside?: PageStream
   skip?: function(PageStream, n: integer): (true) | (nil, Failure)
 
   function set_timeout(self, timeout_ns: integer?)
@@ -78,8 +78,6 @@ local class PageStream is Connection.Carrier
   function close(self): (true) | (nil, Failure)
     if not self.open then return true end
     self.open = false
-    local beside = self.beside
-    if beside ~= nil then local _, _ = beside:close() end
     Poll.closing(self.fd)
     local ok, why = sys.close(self.fd)
     if not ok then return nil, Failure.new(self.url .. ": " .. why) end
@@ -122,7 +120,7 @@ local class PageStream is Connection.Carrier
     -- What is there to read would end a wait for the end, so this looks now and then.
     while not self:gone() do
       local left = if ends ~= nil then ends - Clock.monotonic_ns() else LOOK_NS end
-      if left <= 0 then return nil, Failure.timeout(self.url) end
+      if left <= 0 then return nil, Failure.timeout(self.url .. ": timed out") end
       local ok, why = Clock.sleep(math.min(left, LOOK_NS))
       if ok == nil then return nil, why end
     end
@@ -130,15 +128,43 @@ local class PageStream is Connection.Carrier
   end
 end
 
+--- A program that the page runs for this one, as an instance of its own.
+local class Run
+  --- Its status once it has ended, and after a space how many bytes it read of its input, where it ended by itself.
+  --- Closing it ends the program.
+  status: PageStream
+  input: PageStream
+  output: PageStream
+  errors: PageStream
+
+  --- Ends the program, and closes its streams.
+  function close(self)
+    for _, one in ipairs({ self.status, self.input, self.output, self.errors }) do
+      local _, _ = one:close()
+    end
+  end
+
+  function __close(self)
+    self:close()
+  end
+end
+
 local record Pages
   type PageStream = PageStream
+  type Run = Run
+
+  --- Opens a WebSocket to a `wss://` or `ws://` URL, offering `protocols`, as a stream of bytes: what each binary message
+  --- holds, in order, with no mark of where one ends. It is open once this returns, and has `within_ns` to become so. Nil
+  --- outside a web page, where a program dials itself; a test may set its own.
+  mut web_socket?: function(url: string, protocols: {string}, within_ns: integer): (Stream.Duplex) | (nil, Failure)
 end
 
 --- The stream `url` leads to, which the page may not have opened yet.
 function Pages.open(url: string): (PageStream) | (nil, Failure)
   local fd, why, errno = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)
-  if fd == nil then return nil, Failure.of_errno(errno, url .. ": " .. why) end
-  return { fd = fd, url = url, open = true, limit = nil, beside = nil, skip = nil }
+  local named = url:match("^[^?#{]*") or ""
+  if fd == nil then return nil, Failure.of_errno(errno, named .. ": " .. why) end
+  return { fd = fd, url = named, open = true, limit = nil, skip = nil }
 end
 
 --- A connection by the stream of `url`, once the page has made it, which it is given `within_ns` for, nil for no limit.
@@ -156,14 +182,20 @@ function Pages.connect(url: string, within_ns?: integer, timeout_ns?: integer): 
   if made ~= nil and (stream:state() & (sys.POLLERR | sys.POLLIN)) == sys.POLLERR then
     -- A read says which.
     local _, refused = stream:read(1)
-    made, late = nil, refused or Failure.new(url .. ": refused")
+    made, late = nil, refused or Failure.new(stream.url .. ": refused")
   end
   if made == nil then
     local why_not = late!
-    return nil, if why_not.kind == "timeout" then Failure.timeout(url) else why_not end
+    return nil, if why_not.kind == "timeout" then Failure.timeout(stream.url .. ": timed out") else why_not end
   end
   waiting = false
   return Connection.over(stream, nil, timeout_ns, nil, stream.fd)
+end
+
+if Wasm.here then
+  Pages.web_socket = function(url: string, protocols: {string}, within_ns: integer): (Stream.Duplex) | (nil, Failure)
+    return Pages.connect(url .. "#" .. table.concat(protocols, ","), within_ns)
+  end
 end
 
 --- Listens at `port` of the page's loopback, and gives the descriptor to wait on, and the port.
@@ -191,21 +223,24 @@ end
 --- How many programs this one started.
 local started = 0
 
---- Has the page run this program again with `words`, a JSON array, as an instance of its own, with a
---- copy of the files that the page keeps in step. So the page can end it as it computes, and tells what it does from what
---- this program does. Its standard input has nothing. Gives the stream that it opens as `page:requests`, and the stream of what it prints; closing the first ends it and closes both.
-function Pages.run(words: string): (PageStream, PageStream) | (nil, Failure)
+--- Has the page start what `asked` names, a JSON object: `argv`, whose first word is the program's name, and for a
+--- terminal's shell `cwd`, `env` and `tty`, three booleans, whether each standard stream is the terminal's. What any other
+--- program starts has its directory and environment, whatever it gives. The program has a copy of the files that the page
+--- keeps in step. So the page can end it as it computes, and tells what it does from what this program does.
+function Pages.run(asked: string): (Run) | (nil, Failure)
   started = started + 1
-  local id = tostring(started)
-  local talk, talk_why = Pages.open("run:" .. id .. ":" .. words)
-  if talk == nil then return nil, talk_why end
-  local output, output_why = Pages.open("out:" .. id)
-  if output == nil then
-    local _, _ = talk:close()
-    return nil, output_why
+  local opened: mut {PageStream} = {}
+  for _, kind in ipairs({ "exec", "in", "out", "err" }) do
+    local stream, why = Pages.open(kind .. ":" .. tostring(started) .. (if kind == "exec" then ":" .. asked else "" end))
+    if stream == nil then
+      for _, one in ipairs(opened) do
+        local _, _ = one:close()
+      end
+      return nil, why
+    end
+    opened[#opened + 1] = stream
   end
-  talk.beside = output
-  return talk, output
+  return { status = opened[1]!, input = opened[2]!, output = opened[3]!, errors = opened[4]! }
 end
 
 return Pages
