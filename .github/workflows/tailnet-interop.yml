@@ -5,7 +5,9 @@
 
   # cosmic.tailnet against a real control server (headscale) and real Go
   # peers (tailscaled), where every other tailnet test meets stand-ins
-  # written from reading Go's code (cosmic/tailnet/interop_test.tl). An
+  # written from reading Go's code (cosmic/tailnet/interop_test.tl), and
+  # cosmic.wireguard against the kernel's WireGuard
+  # (cosmic/wireguard/interop_test.tl). An
   # integration test run by hand (Will, 2026-12-21: "run when we want
   # to"): `gh workflow run tailnet-interop.yml --ref <branch>`, or the
   # Actions tab. No pull request, push or schedule starts it.
@@ -57,13 +59,19 @@
           shell: "sh",
           run: "sh .github/scripts/tailnet-interop.sh start",
         },
+        {
+          name: "start the kernel's WireGuard",
+          "working-directory": ".",
+          shell: "sh",
+          run: "sh .github/scripts/wireguard-interop.sh start",
+        },
         # Unsandboxed: a sandboxed worker's loopback is its own, and
-        # headscale and the peers listen on the container's. Held
+        # headscale, the peers and WireGuard are on the container's. Held
         # (COSMIC_CI_REQUIRE_SANDBOX, which goes on unsandboxed where
         # COSMIC_TEST_SANDBOX=0 says so) to this job's promises, its entry
         # tailnet-interop in ci/capabilities.json, so the test fails,
         # rather than counting n/a or skipped, were COSMIC_TAILNET_INTEROP
-        # lost on the way. --all: the verdict stands on nothing outside
+        # or COSMIC_WIREGUARD_INTEROP lost on the way. --all: the verdict stands on nothing outside
         # this tree, which is what this run is for.
         {
           name: "run the interop test",
@@ -72,16 +80,16 @@
             COSMIC_CI_REQUIRE_SANDBOX: "1",
             COSMIC_TEST_SANDBOX: "0",
             COSMIC_TEST_LEG: "tailnet-interop",
-            COSMIC_TEST_PROMISES: "loopback,env:COSMIC_TAILNET_INTEROP",
+            COSMIC_TEST_PROMISES: "loopback,env:COSMIC_TAILNET_INTEROP,env:COSMIC_WIREGUARD_INTEROP",
           },
-          run: "bin/cosmic test --all --show-output cosmic/tailnet/interop_test.tl",
+          run: "bin/cosmic test --all --show-output cosmic/tailnet/interop_test.tl cosmic/wireguard/interop_test.tl",
         },
         {
           name: "show headscale's and the peers' logs",
           if: "failure()",
           "working-directory": ".",
           shell: "sh",
-          run: "sh .github/scripts/tailnet-interop.sh logs",
+          run: "sh .github/scripts/tailnet-interop.sh logs; sh .github/scripts/wireguard-interop.sh logs",
         },
         {
           name: "remove headscale and the peers",

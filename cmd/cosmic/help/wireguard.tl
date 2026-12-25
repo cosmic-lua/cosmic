@@ -1,0 +1,114 @@
+--- `cosmic wireguard proxy [options] <file>`: brings up the WireGuard
+--- tunnel of a config file, as `wg-quick` takes one, in this process, and
+--- serves a proxy into it on the loopback. `cosmic wireguard relay`, below,
+--- carries WireGuard for clients that have no UDP.
+---
+---     cosmic wireguard proxy home.conf
+---     curl -x http://127.0.0.1:1080 http://nas/
+---
+--- It needs no root and no WireGuard on the machine, and changes none of
+--- its interfaces, routes or DNS: a program reaches the tunnel only
+--- through the proxy. A program does the same with [`cosmic.wireguard`].
+---
+--- One port takes three protocols:
+---
+--- - HTTP CONNECT, for a browser or `curl -x http://127.0.0.1:1080`
+---   (`https://` URLs, and anything else over a tunnel).
+--- - Plain HTTP to an `http://` URL, one request on each connection.
+--- - SOCKS5, for `curl --socks5-hostname 127.0.0.1:1080`,
+---   `ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:1080 %h %p'`, and
+---   `ALL_PROXY=socks5h://127.0.0.1:1080`.
+---
+--- A target is an address that a peer's `AllowedIPs` holds, or a name,
+--- which the config's `DNS` servers are asked for through the tunnel.
+--- Nothing goes out by the machine's own network: a target that no peer
+--- takes is refused, and so is a name where the config has no `DNS`
+--- line.
+---
+--- The config's keys that say what the tunnel is are read: `PrivateKey`,
+--- `Address`, `ListenPort`, `DNS` and `MTU`, and a peer's `PublicKey`,
+--- `PresharedKey`, `Endpoint`, `AllowedIPs` and `PersistentKeepalive`. A
+--- file with another key is refused, and the complaint names the line:
+--- `PreUp`, `PostUp`, `PreDown` and `PostDown` run commands, `Table` and
+--- `FwMark` steer the kernel's routes, and `SaveConfig` writes the file.
+--- No complaint shows a key.
+---
+--- The file holds a private key, so it is refused where its group or
+--- others may read it. Two tunnels with one private key take each other's
+--- traffic: do not run this beside a `wg-quick` with the same file.
+---
+--- Whoever reaches the port acts as you in the tunnel, so the proxy
+--- listens on the loopback. `--password-file` makes every client give
+--- that password (any user name), so other programs on the machine cannot
+--- use it. `--listen` at another address needs one, which crosses that
+--- network unencrypted on every connection, as does what the proxy
+--- carries that is not itself encrypted.
+---
+--- WireGuard tells nobody that it refused a packet: the peer is not asked
+--- before the first connection, and one that fails says where no
+--- handshake was answered.
+---
+--- It serves at most 128 clients at once; one more waits until one ends.
+--- It runs until it is stopped (Ctrl-C, SIGTERM). Exit 0 is a stop, 2 a
+--- command line it refuses, 5 a config it refuses, a file that could not
+--- be read or that its group or others may read, an `Endpoint` whose name
+--- has no address, or a port that is taken.
+---
+--- `cosmic wireguard relay [options] <endpoint>...` carries WireGuard's
+--- datagrams for clients that have no UDP, such as a web page: they come
+--- over a WebSocket, and go on as UDP.
+---
+---     (umask 077; cosmic rand token > relay.token)
+---     cosmic wireguard relay --token-file relay.token --origin https://app.example.com 192.0.2.1:51820
+---
+--- It sends only to the endpoints on its command line, and only what has
+--- the form of a WireGuard message. An endpoint is a numeric address or a
+--- name with a port; a name is looked up as each client connects.
+---
+--- Each client gives the token in the file, at least 32 characters, and a
+--- web page's site must be named with `--origin`, which may come more than
+--- once. A client without the token is refused before it gets anything.
+--- The relay needs no key of the tunnel, and cannot read what it carries.
+---
+--- It listens on the loopback, in the clear. For clients elsewhere, put a
+--- server with a certificate in front that passes WebSockets on: a page
+--- served over `https://` opens only `wss://` URLs off its own machine. Off
+--- the loopback (`--listen`) the token crosses the network unencrypted.
+---
+--- It serves at most 64 clients at once, and one more gets 503. Its lines
+--- on standard error say who came, who went and why one was refused, and
+--- never show the token. Its exit codes are `proxy`'s.
+--- @public
+
+local Flags = require("cosmic.flags")
+
+local command: Flags.Command = {
+  about = "a proxy into a WireGuard tunnel, or a relay",
+  usage = "<proxy|relay> ...",
+  examples = {
+    { line = "proxy home.conf", about = "serve a proxy into the tunnel at 127.0.0.1:1080, with no WireGuard installed" },
+    { line = "relay --token-file relay.token 192.0.2.1:51820", about = "carry WireGuard over a WebSocket at 127.0.0.1:1081 to that endpoint" },
+  },
+  subcommands = {
+    proxy = {
+      about = "bring up a tunnel in this process, with no root, and serve an HTTP CONNECT and SOCKS5 proxy into it",
+      usage = "[options] <file>",
+      spec = {
+        ["--listen"] = { value = "host:port", about = "where the proxy listens", default = "127.0.0.1:1080" },
+        ["--password-file"] = { value = "file",
+          about = "a file holding the password every client gives; needed off the loopback" },
+      },
+    },
+    relay = {
+      about = "carry WireGuard between WebSocket clients that give a token and the UDP endpoints named",
+      usage = "[options] <endpoint>...",
+      spec = {
+        ["--listen"] = { value = "host:port", about = "where the relay listens", default = "127.0.0.1:1081" },
+        ["--token-file"] = { value = "file", about = "a file holding the token every client gives; needed" },
+        ["--origin"] = { value = "url", about = "a site whose pages may connect; may be repeated" },
+      },
+    },
+  },
+}
+
+return command
