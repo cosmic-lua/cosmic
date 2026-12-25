@@ -206,6 +206,9 @@ under a call of C, it raises. A host with none of this calls `_start`, where
 a wait blocks. [`core/wasm/host.mjs`] is the host for a web worker and for Node. A
 program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and `PrivateFiles` keeps files in the browser's private storage.
+A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
+lays its database out in parts, the pages a start reads first, and
+`PartedBytes` loads each part when SQLite reads a page of it.
 
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes
@@ -2273,6 +2276,7 @@ with the status `proposed`.
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
+[`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
