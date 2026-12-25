@@ -41,7 +41,7 @@ function Programs.host(): string
   if in_wasm then return "cosmic" end
   local kept, _ = Fs.read("/proc/sys/kernel/hostname")
   if kept ~= nil then return (kept:gsub("%s+$", "")) end
-  local said, _ = Child.run({ "/bin/hostname" }, { timeout_ns = 5000000000 })
+  local said, _ = Child.run({ "/bin/hostname" }, { stdout = "capture", timeout_ns = 5000000000 })
   return if said ~= nil and said.stdout ~= "" then (said.stdout!:gsub("%s+$", "")) else "localhost" end
 end
 
