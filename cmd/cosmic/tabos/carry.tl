@@ -4,7 +4,7 @@
 --- The key is random and stands for nothing else, so nobody can guess it, and the person keeps it in words of their own
 --- password manager. What names one machine stays behind: the keys of the tailnet's node, since two machines cannot share
 --- them, and the cookies of its sites, and so does the leave that the person gave a page to read a site: it is given anew. A
---- WireGuard tunnel comes along, down. The marks that say which files agents wrote do come along ([`cmd.cosmic.tabos.main`]).
+--- WireGuard tunnel comes along, down.
 
 local Cipher = require("cosmic.cipher")
 local Compress = require("cosmic.compress")
@@ -154,8 +154,7 @@ function Carry.open(sealed: string, key: string, name: string, to: string, work:
   if wrote == nil then return nil, why2 end
   local keys, files = Home.open(to)
   if keys == nil then return nil, files end
-  -- The keys are first, as the marks of what agents wrote are among them: no file is ever there without its mark. Where the
-  -- files do not come, the keys go again, at once or with the next start. It joins its tailnet as a machine of its own, once
+  -- Where the files do not come, the keys go again, at once or with the next start. It joins its tailnet as a machine of its own, once
   -- the person asks for that.
   local ok, why3 = taken(keys.db, path, "keep", "name, value", function(): (true) | (nil, Failure)
     for key_name, value in pairs({ ["tab.down"] = "yes", ["secret.carried"] = name, [Home.OPENING] = "yes" }) do

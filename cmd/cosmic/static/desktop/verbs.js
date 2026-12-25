@@ -35,7 +35,7 @@ Erases the files and keys that this tab keeps, after it has asked you.
 
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
-  constructor(terminal, kernel, tab, agent, mixed, noted) { Object.assign(this, {terminal, kernel, tab, agent, mixed, noted, stop: null}); }
+  constructor(terminal, kernel, tab, agent) { Object.assign(this, {terminal, kernel, tab, agent, stop: null}); }
   /** Waits for `promise`, or fails once Ctrl-C is pressed. */
   held(promise, undo) {
     return new Promise((done, fail) => {
@@ -55,7 +55,6 @@ export class Verbs {
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
     if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
-    if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|down|logout|serve)$/.test(rest[0])) || /^((un)?lock|download)$/.test(verb))) await this.kernel.wary({mixed: this.mixed()}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.asked(words, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help') && !rest.includes('-h')) return this.asked(words, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
@@ -91,7 +90,7 @@ export class Verbs {
     }
     const own = works ? tab.agent(this.terminal) : null;
     if (own) Object.assign(own, {sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, mixed: this.mixed(), noted: this.noted, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
     if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));

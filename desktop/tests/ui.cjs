@@ -84,12 +84,10 @@ const D='local d = require("mcp.desktop")\n';
   await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent ask --model x/y between');await wait(700);await t.idle();
   await say('after','print(1)');await rest();await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent sessions');await wait(500);await t.idle();
   {const all=(await term()).split('agent sessions').at(-1);ok('chat and terminal lose nothing of each other',/between/.test(all)&&/x\/y\s+\d\d\s.*one2/.test(all),all.slice(-900));}
-  // What is unsent is not lost without a word.
-  const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});await p.evaluate(()=>tab.front().input.focus());
-  await t.type(`desk close windows=[${own}]`);await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});ok('to close one with a text asks',/close/.test(await t.ask()));await p.click('#ask .no');await wait(300);
+  // What is unsent stays, whatever the agent does; what works ends with its window.
+  const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});
+  ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.act('close',{windows:[id]}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));
   await p.evaluate(()=>{tab.desk.windows().find(w=>w.key==='chat').chat.text.value='';});
-  play.wait=4000;await say('long','print(1)');await wait(300);const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').id);await p.evaluate(()=>tab.front().input.focus());
-  await t.type(`desk close windows=[${id}]`);await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});ok('to close a chat that works asks',/close/.test(await t.ask()),await t.ask());await p.click('#ask .no');await wait(300);play.wait=0;await rest();
   // After Stop a click goes to the chat again.
   await say('wait on','print(#d.wait({what={"message"}, seconds=60}).events)');await wait(2500);await p.evaluate(()=>document.querySelector('.say .stop').click());await rest();
   ok('nobody waits after Stop',!await p.evaluate(()=>tab.desk.events.waits('message')));

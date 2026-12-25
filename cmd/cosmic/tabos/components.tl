@@ -24,8 +24,6 @@ local record Components
     html: string
     --- What is wrong with it: a component that is not there, or too many.
     problems: {string}
-    --- The files that it is made of beside its own: "tag.html", "tag.css".
-    used: {string}
   end
 
   --- Those that are there without a file; a file of the same name goes first.
@@ -147,7 +145,6 @@ function Components.whole(html: string, files: {string}, file: function(name: st
   local made, count, open_tags = 0, 0, 0
   -- Those whose own markup is being made whole.
   local around: mut {string: boolean} = {}
-  local used: mut {string} = {}
   local function problem(text: string)
     if told[text] == true then return end
     told[text] = true
@@ -161,8 +158,6 @@ function Components.whole(html: string, files: {string}, file: function(name: st
     read[name] = one
     -- One that needs no file takes no style of a file either.
     if file(name .. ".html") ~= nil then
-      used[#used + 1] = name .. ".html"
-      if one.css ~= "" then used[#used + 1] = name .. ".css" end
     end
     if one.css ~= "" then styles[#styles + 1] = one.css end
     return one
@@ -239,13 +234,13 @@ function Components.whole(html: string, files: {string}, file: function(name: st
     return table.concat(out), #text + 1
   end
   local whole = walk(html, 1, "", 0)
-  if #styles == 0 then return { html = whole, problems = problems, used = used } end
+  if #styles == 0 then return { html = whole, problems = problems } end
   local style = "<style>" .. table.concat(styles, "\n") .. "</style>"
   -- Before the page's own styles, so that those win; and after a doctype, which has to be first.
   local head = whole:match("^%s*<![Dd][Oo][Cc][^>]*>()") or 1
   local _, inside = whole:find("<[Hh][Ee][Aa][Dd][^>]*>", head)
   local at = if inside ~= nil then inside + 1 else head end
-  return { html = whole:sub(1, at - 1) .. style .. whole:sub(at), problems = problems, used = used }
+  return { html = whole:sub(1, at - 1) .. style .. whole:sub(at), problems = problems }
 end
 
 return Components

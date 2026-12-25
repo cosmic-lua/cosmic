@@ -978,11 +978,7 @@ local class Desk
       for i, problem in ipairs(whole.problems) do
         problems[i] = problem
       end
-      local used: mut {Json.Value} = {}
-      for i, name in ipairs(whole.used) do
-        used[i] = "components/" .. name
-      end
-      return { html = whole.html, problems = Json.array(problems), used = Json.array(used) }
+      return { html = whole.html, problems = Json.array(problems) }
     elseif what == "read" then
       local path = ask["path"]
       if not (path is string) then return nil, Failure.new("read takes a path") end

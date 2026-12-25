@@ -17,7 +17,7 @@ end
 local function test_all_comes_along_but_what_names_the_machine(tmp: string)
   local from, to, work = folder(tmp, "from"), folder(tmp, "to"), folder(tmp, "work")
   local keys, files = assert(Home.open(from))
-  local comes = { ["secret.openrouter"] = "a key", ["secret.touched"] = '{"a.tl":"agent"}', ["wireguard.config"] = "a tunnel", ["tab.control"] = "https://control.example",
+  local comes = { ["secret.openrouter"] = "a key", ["secret.notes"] = '{"a":"b"}', ["wireguard.config"] = "a tunnel", ["tab.control"] = "https://control.example",
     ["tab.name"] = "a-tab-of-mine" }
   local stays = { ["_machinekey"] = "privkey:1", ["cookies"] = "[]", ["secret.reads"] = "{}", ["wireguard.on"] = "yes", ["tab.exit"] = "gopeer", ["tab.serve"] = "on", ["profile-1"] = "node" }
   assert(keys:write_all(comes))
@@ -64,7 +64,7 @@ end
 local function test_one_that_does_not_come_whole_leaves_nothing(tmp: string)
   local from, to, work = folder(tmp, "from"), folder(tmp, "to"), folder(tmp, "work")
   local keys, files = assert(Home.open(from))
-  assert(keys:write("secret.touched", '{"a.tl":"agent"}'))
+  assert(keys:write("secret.notes", '{"a":"b"}'))
   assert(files:write("a.tl", "print(1)", "text/plain"))
   local key = assert(Carry.key())
   local sealed = assert(Carry.sealed(from, work, key))
@@ -79,15 +79,15 @@ local function test_one_that_does_not_come_whole_leaves_nothing(tmp: string)
   assert(Carry.open(sealed, key, "one", to, work) == nil and #assert(held:list()) == 0)
   assert(there.db:exec("DROP TRIGGER full"))
   -- A tab that ended between the two parts had the keys alone: the next start takes them away, and then all comes.
-  assert(there:write_all({ [Home.OPENING] = "yes", ["secret.touched"] = "{}" }))
+  assert(there:write_all({ [Home.OPENING] = "yes", ["secret.notes"] = "{}" }))
   assert(Home.open(to))
   assert(#assert(there.db:rows("SELECT name FROM keep")) == 0)
   assert(Carry.open(sealed, key, "one", to, work))
-  assert(there:read("secret.touched") == '{"a.tl":"agent"}' and #assert(held:list()) == 1)
+  assert(there:read("secret.notes") == '{"a":"b"}' and #assert(held:list()) == 1)
   -- One that ended after them had all.
   assert(there:write(Home.OPENING, "yes"))
   assert(Home.open(to))
-  assert(there:read(Home.OPENING) == false and there:read("secret.touched") ~= false)
+  assert(there:read(Home.OPENING) == false and there:read("secret.notes") ~= false)
 end
 
 local function test_too_many_files_are_refused_with_their_size(tmp: string)
