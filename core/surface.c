@@ -734,8 +734,8 @@ static int open_compiled (lua_State *L) {
   lua_createtable(L, 0, 4);
   lua_pushcfunction(L, compiled_call);
   lua_setfield(L, -2, "call");
-  lua_pushcfunction(L, cosmic_store_give_words);
-  lua_setfield(L, -2, "give_words");
+  lua_pushcfunction(L, cosmic_store_run);
+  lua_setfield(L, -2, "run");
   lua_pushcfunction(L, compiled_load);
   lua_setfield(L, -2, "load");
   lua_pushcfunction(L, compiled_load_binary);

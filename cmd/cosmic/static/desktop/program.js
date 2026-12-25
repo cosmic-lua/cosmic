@@ -9,11 +9,14 @@ let next = 0, agent = false, host, database, surfaces = null;
 
 function remote(url, stream, held = false, named = true) {
   const id = ++next;
+  let unsent = 0;
   streams.set(id, stream);
   send({open: id, url, held, named});
   return {
+    // Of an offered file, whose page says when it has done what was written.
+    unsent: () => unsent, done() { unsent--; stream.host.shared.changed(); },
     // Whoever is told that a file is written finds it.
-    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); send({write: id, bytes: bytes.slice()}); },
+    write(bytes) { if (/^unix:/.test(url) || (agent && /^in:/.test(url)) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); if (stream.offered) unsent++; send({write: id, bytes: bytes.slice()}); },
     close() { streams.delete(id); send({close: id}); },
   };
 }
@@ -22,6 +25,7 @@ function remote(url, stream, held = false, named = true) {
  *  directory, which holds what programs keep for themselves. */
 const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
+const WINDOWS = '/dev/windows/';
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
 
 /** Where a build of cosmic's own tree keeps what it compiled. The page gives what is there at first (`builds` in kernel.js). */
@@ -54,6 +58,14 @@ function take(name, blob, mode) {
     // A mode that this program chose meanwhile stays, and is still to be told.
     if (chose) host.nodes.get(inside(name)).mode = node.mode;
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
+}
+
+/** Offers the files of the windows that the desktop has now, and takes back those of the others. */
+function windows(ids) {
+  if (!Host.PAUSES) return;
+  host.parents(WINDOWS);
+  for (const path of [...host.nodes.keys()]) if (path.startsWith(WINDOWS) && !ids.includes(Number(path.slice(WINDOWS.length).split('/')[0]))) host.nodes.delete(path);
+  for (const id of ids) for (const name of ['ctl', 'body']) if (!host.nodes.has(`${WINDOWS}${id}/${name}`)) host.offer(`${WINDOWS}${id}/${name}`, `window:${id}/${name}`);
 }
 
 /** Removes the folders that are empty now that another program took `names` out of them, but for those in `stay`. */
@@ -111,6 +123,7 @@ self.onmessage = async ({data}) => {
     for (const change of put) take(...change);
     return;
   }
+  if (data.windows && host) return windows(data.windows);
   if (data.from) {
     const heard = others.get(data.from);
     if (data.bytes) return heard?.said(data.fd, data.bytes);
@@ -120,12 +133,13 @@ self.onmessage = async ({data}) => {
   if (data.stream) {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();
+    if (data.done) stream?.handler.done();
     if (data.bytes) stream?.push(data.bytes);
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal, policies = []} = data, schemes = {};
-  for (const name of ['unix', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
+  for (const name of ['unix', 'interrupt', 'complete', 'drawn', 'prompt', 'window']) schemes[name] = remote;
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
@@ -155,6 +169,7 @@ self.onmessage = async ({data}) => {
   }
   // A database may be a program, which starts only with a mode that lets it.
   for (const [name, blob, mode] of files) place(name, blob, mode);
+  windows(data.windows);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.

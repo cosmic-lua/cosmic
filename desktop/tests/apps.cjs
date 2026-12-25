@@ -40,6 +40,10 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   const counter='local Ui = require("cosmic.ui")\nlocal count = 0\nUi.run({\n  title = "Bad",\n  every = 1,\n  tick = function() count = count + 1 end,\n  draw = function(): Ui.Node return Ui.text(tostring(count)) end,\n})\n';
   await put('apps/bad.tl',counter);ok('a change starts it anew, and it ticks',Number(await shows(app('Bad'),'.ui-text',x=>Number(x)>1))>1,await app('Bad').innerText());
 
+  // One with a module of its own waits as one alone does.
+  await put('apps/greeting.tl','local record greeting\n  word: string\nend\ngreeting.word = "Hello"\nreturn greeting\n');await put('apps/two.tl',counter.replace('"Bad"','"Two"').replace('local count','local greeting = require("apps.greeting")\nlocal count').replace('tostring(count)','greeting.word .. tostring(count)'));await open('two');
+  ok('an app with a module of its own draws and ticks',/^Hello[1-9]/.test(await shows(app('Two'),'.ui-text',x=>/^Hello[1-9]/.test(x))),await app('Two').innerText().catch(()=>null));
+
   // Whoever wrote it, it runs, and an agent opens its own.
   await put('apps/theirs.tl',counter.replace('"Bad"','"Theirs"'),'agent');await open('theirs');
   ok('one that an agent\'s program wrote runs, with no question',Number(await shows(app('Theirs'),'.ui-text',x=>Number(x)>0))>0&&!await t.ask(),await app('Theirs').innerText());

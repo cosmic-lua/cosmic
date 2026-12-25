@@ -79,6 +79,7 @@ local function standard(fd: integer): Flow.Open
   local function fill(): (string | false) | (nil, Failure)
     while true do
       if held ~= "" then return part(held) end
+      Flow.rest()
       local ready, late = Poll.readable(fd)
       if ready == nil then return nil, late end
       local text, _, errno = sys.read(fd, 65536)

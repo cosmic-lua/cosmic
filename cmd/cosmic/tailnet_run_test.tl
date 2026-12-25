@@ -8,6 +8,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local NetProxy = require("cosmic.net.proxy")
 local Proxy = require("cosmic.tailnet.proxy")
 local bare = require("internal.build.bare")
 local sys = require("cosmic.sys")
@@ -56,6 +57,7 @@ local function with_node(tmp: string, body: function(state: string, dialed: {str
         dialed[#dialed + 1] = asked
         return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = WAIT })
       end,
+      suffix = function(_: Stand): string return "example.ts.net" end,
     }
     local listener = assert(shared.listen(root .. "/state"))
     local serving = Poll.spawn(function()
@@ -64,7 +66,7 @@ local function with_node(tmp: string, body: function(state: string, dialed: {str
         if conn == nil then return end
         local _ = Poll.spawn(function()
           local held <close> = conn
-          Proxy.serve(held, { dial = Proxy.tailnet(near) })
+          NetProxy.serve(held, { dial = Proxy.dial(near) })
         end)
       end
     end)
@@ -142,7 +144,7 @@ local record Farm
 end
 
 local function maker(farm: Farm, far: integer): shared.Make
-  return function(_: shared.Node, _: function(line: string)): shared.Joining, (function(): string)
+  return function(_: shared.Node, _: function(line: string)): shared.Joining
     farm.made = farm.made + 1
     local node: Joined = {
       lookup = function(_: Joined, name: string): string?
@@ -160,8 +162,9 @@ local function maker(farm: Farm, far: integer): shared.Make
         return true
       end,
       close = function(_: Joined) farm.closed = farm.closed + 1 end,
+      suffix = function(_: Joined): string return "example.ts.net" end,
     }
-    return node, function(): string return "example.ts.net" end
+    return node
   end
 end
 
@@ -235,7 +238,7 @@ local function test_a_shared_exit_node_is_remembered(tmp: string)
           if conn == nil then return end
           local _ = Poll.spawn(function()
             local held <close> = conn
-            Proxy.serve(held, { dial = Proxy.tailnet(near, { exit = exit }) })
+            NetProxy.serve(held, { dial = Proxy.dial(near, { exit = exit }) })
           end)
         end
       end)
@@ -248,7 +251,7 @@ local function test_a_shared_exit_node_is_remembered(tmp: string)
     local stop = holder(false)
     local hold = shared.hold(of, quiet, maker(farm, far))
     assert(hold:take(), hold.why)
-    local dial = Proxy.or_direct(shared.way(hold), function(host: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+    local dial = NetProxy.or_direct(shared.way(hold), function(host: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
       direct[#direct + 1] = host
       return nil, Failure.new("direct")
     end)
@@ -368,7 +371,7 @@ local function test_the_socket_of_a_proxy_asks_for_no_password(tmp: string)
   local state = tmp .. "/state"
   Net.with_loopback(far_side, function(far: integer)
     local node = maker(farm, far)({ hostname = "laptop" }, function(_: string) end)
-    local opts: Proxy.Options = { dial = Proxy.tailnet(node), password = "sesame" }
+    local opts: NetProxy.Options = { dial = Proxy.dial(node), password = "sesame" }
     local port = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
     local doors = assert(tailnet.doors({ listen = port.address, shown = "", hostname = "laptop", state = state,
       ephemeral = false }, port, function(_: string) end))
@@ -379,9 +382,9 @@ local function test_the_socket_of_a_proxy_asks_for_no_password(tmp: string)
         tailnet.answer(conn, opts)
       end)
     end
-    local own <close> = assert(Proxy.through(shared.socket(state))("hub.example.ts.net", 22, WAIT))
+    local own <close> = assert(NetProxy.through(shared.socket(state))("hub.example.ts.net", 22, WAIT))
     assert(own:read(6) == "hello\n")
-    local other, why = Proxy.through(port.address)("hub.example.ts.net", 22, WAIT)
+    local other, why = NetProxy.through(port.address)("hub.example.ts.net", 22, WAIT)
     assert(other == nil and tostring(why):find("Proxy Authentication", 1, true) ~= nil, tostring(why))
     for _, listener in ipairs(doors) do
       assert(listener:close())

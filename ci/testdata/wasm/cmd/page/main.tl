@@ -280,6 +280,26 @@ local function nested(): integer
   return ran.code or 1
 end
 
+--- Reads and writes the files that the page answers, in a coroutine and beneath a call of C, where a wait for a descriptor
+--- raises.
+local function offered(): integer
+  local walk = coroutine.wrap(function()
+    print("offered " .. assert(Fs.read("/offered/word")))
+    local file <close> = assert(Fs.open_write("/offered/word"))
+    file:write("twice")!
+    print("written " .. assert(Fs.read("/offered/word")))
+    local _, refused = file:write("no")
+    print("refused " .. tostring(refused!.errno == sys.EINVAL))
+    local _, gone = Fs.read("/offered/gone")
+    print("gone " .. tostring(gone!.errno == sys.EACCES))
+  end)
+  walk()
+  print((string.gsub("beneath C: @", "@", function(): string
+    return assert(Fs.read("/offered/word"))
+  end)))
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "files" then return files() end
@@ -289,6 +309,7 @@ local function main(words: {string}): integer
   if word == "idle" then return 0 end
   if word == "tries" then return tries() end
   if word == "nested" then return nested() end
+  if word == "offered" then return offered() end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.
   local turns = 0
