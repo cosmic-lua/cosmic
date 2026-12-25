@@ -882,8 +882,9 @@ async function view(path, agent) {
   page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
   linked(page, to => {
     // An agent may have written it: the address may tell the site what the agent read.
-    const go = then => asker.ask(`Go to ${to.slice(0, 1000)} ?`, `The page ${named(w)} has this link.`, {about: w.node}).then(yes => { if (yes) return then(); }).catch(error => w.title(error.message));
-    if (/^https?:/.test(to)) go(() => browseOut(to)); else if (!/^(\w+:|#)/.test(to)) go(() => view(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent));
+    const fails = error => w.title(error.message);
+    if (/^https?:/.test(to)) asker.ask(`Go to ${to.slice(0, 1000)} ?`, `The page ${named(w)} has this link.`, {about: w.node}).then(yes => { if (yes) return browseOut(to); }).catch(fails);
+    else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent).catch(fails);
   });
   w.body.replaceChildren(page);
   return w;
@@ -1164,8 +1165,9 @@ function page_of(html, files, agent) {
 }
 /** Brings the file `path` to the front: the drawing that it is, or a window that shows it. */
 async function shown_file(path) {
-  const w = [...windows.values()].find(w => w.file === path), wrote = kernel.wrote.has(path);
+  const w = [...windows.values()].find(w => w.file === path);
   if (w) return front(w);
+  const wrote = await kernel.next(() => kernel.wrote.has(path));
   await view(path, wrote ? talk()?.agent ?? undefined : undefined);
 }
 /** Shows a file that changed anew in the windows where it is. */
@@ -1478,7 +1480,7 @@ function browse(url, from, {agent, title, html} = {}) {
         if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? '')} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
         else if (wired && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.

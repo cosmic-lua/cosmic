@@ -81,16 +81,15 @@ export class Kernel {
   next(work) {
     const done = this.saving.then(async () => {
       if (this.noted === null) {
-        this.noted = (await this.cosmic('secret', {name: 'wrote'})).value || '[]';
-        for (const path of JSON.parse(this.noted)) this.wrote.add(path);
+        this.noted = '[]';
+        try { for (const path of JSON.parse((await this.cosmic('secret', {name: 'wrote'})).value || '[]')) this.wrote.add(path); this.noted = this.marks(); } catch {}
       }
-      try { return await work(); } finally {
-        const now = JSON.stringify([...this.wrote]);
-        if (now !== this.noted) await this.cosmic('secret', {name: 'wrote', value: now}).then(() => { this.noted = now; }, () => {});
-      }
+      try { return await work(); } finally { await this.note(); }
     });
     this.saving = done.catch(() => {}); return done;
   }
+  marks() { return JSON.stringify([...this.wrote]); }
+  async note() { const now = this.marks(); if (now !== this.noted) await this.cosmic('secret', {name: 'wrote', value: now}).then(() => { this.noted = now; }, () => {}); }
   /** Writes a file, and gives it to every running program but `from`, which wrote it. */
   write(path, bytes, from) { return this.next(() => this.put(path, bytes, from)); }
   remove(path, from) { return this.next(() => this.drop(path, from)); }
@@ -108,7 +107,7 @@ export class Kernel {
     this.told(path, null, from);
   }
   /** Fails where an agent would change what is kept of the files that it changed. */
-  free(path, from) { if (from?.inside && path.startsWith('.old/')) throw new Error('.old/ keeps what was there before: copy from it, and leave it as it is'); }
+  free(path, from) { if (from?.inside && /^\.old(\/|$)/.test(path)) throw new Error('.old/ keeps what was there before: copy from it, and leave it as it is'); }
   told(path, bytes, from, mode = this.files.get(path)?.mode) {
     // Without `at`, `home` reads it again.
     const file = bytes && {bytes, mode};
@@ -167,6 +166,10 @@ export class Kernel {
   save(put, gone, say, from) {
     return this.next(async () => {
       let whole = true;
+      // An empty directory of the old versions says that a program removed them: they stay.
+      if (from.inside) put = put.filter(([path]) => path !== '.old/');
+      // All is kept and noted first, so that a page that closes in the middle leaves no agent's text that passes for the person's.
+      if (from.inside) { for (const path of [...put.map(([path]) => path), ...gone]) if (!/^\.old(\/|$)/.test(path)) await this.keep(path, from).catch(() => {}); await this.note(); }
       for (const [path, bytes, mode] of put) await this.put(path, bytes, from, mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       for (const path of gone) from.lost.delete(path);
