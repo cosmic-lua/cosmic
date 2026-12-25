@@ -1146,7 +1146,7 @@ const beginning = new Map();
 const LIVES_MOST = 8;
 const kept_reads = async () => { let kept = {}; try { kept = JSON.parse((await tab.secret('reads')).value || '{}'); } catch {} const there = new Set((await tab.files()).map(file => file.path)); return Object.fromEntries(Object.entries(kept).filter(([path]) => there.has(path))); };
 let keeping_read = Promise.resolve();
-const keep_read = (path, origin) => keeping_read = keeping_read.then(async () => { const kept = await kept_reads(); kept[path] = [...new Set([...kept[path] ?? [], origin])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
+const keep_read = (path, origin) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); kept[path] = [...new Set([...kept[path] ?? [], origin])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
 /** An app that is removed leaves no yes to one of its name. */
 const unkept_read = path => { if (/^apps\//.test(path)) keeping_read = keeping_read.then(async () => { const kept = JSON.parse((await tab.secret('reads')).value || '{}'); if (kept[path] && !await kernel.bytes(path)) { delete kept[path]; await tab.secret('reads', JSON.stringify(kept)); } }).catch(error => note(error.message)); };
 const of_models = origin => models(plain(new URL(origin).hostname));
@@ -1160,7 +1160,9 @@ async function part(url) {
     return text;
   }
   // A machine has its whole name in its certificate, by which the node calls it.
-  const {peers = [], services = []} = url.protocol === 'https:' && !url.hostname.includes('.') ? await cosmic('status').catch(() => ({})) : {}, dns = [...services, ...peers].map(one => one.dns?.replace(/\.$/, '').toLowerCase()).find(dns => dns?.split('.')[0] === url.hostname);
+  // The tailnet of this tab, and no other that shares a machine with it.
+  const {dns: own = '', peers = [], services = []} = url.protocol === 'https:' && !url.hostname.includes('.') ? await cosmic('status').catch(() => ({})) : {}, bare_dns = name => (name ?? '').replace(/\.$/, '').toLowerCase();
+  const suffix = bare_dns(own).replace(/^[^.]*/, ''), dns = suffix && [...services, ...peers].map(one => bare_dns(one.dns)).find(dns => dns === url.hostname + suffix);
   const from = dns ? `https://${dns}${url.port ? ':' + url.port : ''}` : url.origin, got = await read(from + url.pathname + url.search, {from});
   if (got.status < 200 || got.status > 299) throw new Error(`${url.host} answered ${got.status}`);
   if (got.bytes.length > BODY_MOST) throw new Error('the answer has more than 4 MB');

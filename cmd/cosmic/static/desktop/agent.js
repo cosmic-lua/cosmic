@@ -115,7 +115,7 @@ const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, 
 export const kept_from_agents = path => /^(\.?\/)*\./.test(path);
 
 /** What a field of a question may be, and the names of those that none is for. */
-const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /(^|[^a-z])(api|secret|access|private|auth|ssh)[ _-]?keys?\b|^\s*keys?\s*$|tokens?\b|passw|passphrase|passcode|credential|\bpin\b/i;
+const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /(^|[^a-z]|api|secret|access)keys?\b(?! *(colou?r|word|point|date))|tokens?\b|passw|passphrase|passcode|credential|\bpin\b/i;
 
 export class Agent {
   /** `desk` is what the page does for it: windows, open, browse, draw, shell, files, machines, state. `terminal` is the one it

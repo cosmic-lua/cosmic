@@ -78,8 +78,9 @@ export class Chat {
     };
     // Enter in a field picks no choice.
     card.onkeydown = event => { if (event.key === 'Enter' && event.target.localName === 'input' && question.choices.length > 1) event.preventDefault(); };
+    card.keeps = () => this.page.asked(JSON.stringify({id: this.id, after: this.last_mine(), question}));
     this.question = card; this.kept = true; this.add(card); this.down();
-    if (!kept) this.page.asked(JSON.stringify({id: this.id, after: this.last_mine(), question}));
+    if (!kept) card.keeps();
     this.page.working();
   }
   last_mine() { return [...this.log.querySelectorAll('.mine')].at(-1)?.textContent ?? ''; }
@@ -183,6 +184,8 @@ export class Chat {
     if (!page && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
+    // What a page or another agent says answers no question of the person's.
+    this.question?.keeps();
     if (!steers) this.work();
     // The first ask may only have found that there is no session yet.
     const there = await (async () => await this.started() || (mine === this.epoch && await this.started()))().catch(error => { this.starting = null; this.note(error.message); return false; });
