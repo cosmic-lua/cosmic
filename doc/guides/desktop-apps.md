@@ -69,6 +69,9 @@ again. `cosmic docs cosmic.ui` lists the parts with their types.
 - To lay out: [`Ui.row`], [`Ui.column`], [`Ui.card`] and [`Ui.table`].
 - To show: [`Ui.meter`], a bar, and [`Ui.picture`], an SVG made with
   [`cosmic.svg`], such as a chart.
+- To draw on: [`Ui.surface`], for what an SVG is too slow for, such as many
+  points or what moves. The app draws on it with a [`Ui.Pen`], and hears where
+  the pointer is.
 
 A list whose rows come and go gives each a name with [`Ui.keyed`], so that a
 caret or a tick stays with its row.
@@ -185,8 +188,10 @@ or `desk arrange '{"tile": [1, 2]}'`.
 [`Ui.keyed`]: ../../cosmic/ui.tl
 [`Ui.meter`]: ../../cosmic/ui.tl
 [`Ui.open`]: ../../cosmic/ui.tl
+[`Ui.Pen`]: ../../cosmic/ui.tl
 [`Ui.picture`]: ../../cosmic/ui.tl
 [`Ui.row`]: ../../cosmic/ui.tl
+[`Ui.surface`]: ../../cosmic/ui.tl
 [`Ui.table`]: ../../cosmic/ui.tl
 [`Ui.text`]: ../../cosmic/ui.tl
 [`Ui.window`]: ../../cosmic/ui.tl

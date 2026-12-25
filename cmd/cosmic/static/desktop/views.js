@@ -3,8 +3,14 @@
 // does there. Each part is one of PARTS, which this page makes: no markup, style, address or script of the app's comes here, so
 // its window needs no wall as a drawn page does.
 import {plainly} from './agent.js';
+import {told} from './look.js';
 
 const LINE_MOST = 4 << 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
+/** How many surfaces an app has, how large one is, and how many pixels of the screen it takes: each holds memory. */
+const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
+let surfaces = 0;
+/** The colors of the desktop that a surface knows by name. */
+const COLORS = ['paper', 'bar', 'line', 'ink', 'text', 'soft', 'faint', 'blue', 'link', 'bad', 'star'];
 const encoder = new TextEncoder();
 const el = (name, ...kids) => { const node = document.createElement(name); node.append(...kids); return node; };
 const words = value => typeof value === 'string' ? value : '';
@@ -42,6 +48,47 @@ const PARTS = {
   },
   meter: {make: () => el('label', el('span'), el('progress')), set: (node, {text, part}) => { node.firstChild.textContent = words(text); node.lastChild.value = Number(part) || 0; }},
   picture: {make: () => el('img'), set: (node, {text, value}) => { const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(words(value)); node.alt = words(text); if (node.src !== src) node.src = src; }},
+  // The program draws on it by itself (surface.js), so another program gets another canvas.
+  surface: {
+    make: () => el('div'),
+    set: (node, {text, height}, heard, room) => {
+      if (--room.surfaces < 0) throw new Error(`the app shows more than ${SURFACES_MOST} surfaces`);
+      const {tell} = node, tall = Math.min(Math.max(1, Number(height) || 1), SIDE_MOST), name = words(text); node.style.height = tall + 'px'; node.tall = tall;
+      if (node.firstChild) node.firstChild.style.touchAction = node.does === undefined ? '' : 'none';
+      if (!tell.gives || (node.by === tell && node.name === name)) return;
+      node.ends?.();
+      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name; node.replaceChildren(page);
+      if (node.does !== undefined) page.style.touchAction = 'none';
+      let canvas = page.transferControlToOffscreen();
+      const sends = () => {
+        if (!page.isConnected || node.does === undefined) { waits.length = 0; return; }
+        if (!node.tell.busy()) node.tell(node.does, 'pointer', waits.shift().slice(0, 4).join(' '));
+        if (waits.length) requestAnimationFrame(sends);
+      };
+      const tells = (event, wheel = 0) => {
+        if (node.does === undefined || event.isPrimary === false) return;
+        const at = page.getBoundingClientRect(), down = event.buttons && event.type !== 'pointercancel' ? 1 : 0, last = waits.at(-1), now = [event.clientX - at.left, event.clientY - at.top, down, wheel, down !== was];
+        was = down;
+        // Moves that it has no time for are made one, and where it was pressed or let go is kept.
+        if (last && !last[4] && !now[4]) { now[3] += last[3]; waits[waits.length - 1] = now; } else if (waits.push(now) === 1) requestAnimationFrame(sends);
+      };
+      page.onpointerdown = event => { if (node.does !== undefined) page.setPointerCapture(event.pointerId); tells(event); };
+      page.onpointermove = page.onpointerup = page.onpointercancel = event => tells(event);
+      page.addEventListener('wheel', event => { if (node.does !== undefined) { event.preventDefault(); tells(event, event.deltaY); } }, {passive: false});
+      // It is as wide as its place, which is known once it stands there. One that was removed has no size either.
+      const sizes = () => {
+        if (!node.isConnected) return node.ends();
+        const wide = Math.min(node.clientWidth, WIDE_MOST), look = getComputedStyle(document.documentElement); if (!wide) return;
+        page.style.width = wide + 'px';
+        tell.gives({surface: id, name, canvas, wide, tall: node.tall, scale: Math.min(devicePixelRatio, 3, Math.sqrt(PIXELS_MOST / wide / node.tall)), colors: Object.fromEntries(COLORS.map(name => [name, look.getPropertyValue('--' + name).trim()]))}, canvas ? [canvas] : []);
+        canvas = null;
+      };
+      const observer = new ResizeObserver(sizes); told.add(sizes);
+      node.ends = () => { observer.disconnect(); told.delete(sizes); tell.gives({surface: id, gone: true}); };
+      // By the pixels of the screen it hears of another screen too, where the browser can tell.
+      try { observer.observe(node, {box: 'device-pixel-content-box'}); } catch { observer.observe(node); }
+    },
+  },
   head: {make: () => el('th'), set: (node, {text}) => { node.textContent = words(text); }},
   row: box('div'), column: box('div'), card: box('section'), table: box('table'), line: box('tr'), cell: box('td'),
 };
@@ -61,11 +108,11 @@ function fill(at, parts, tell, heard, room) {
     // A part stays where the program that drew it is another now.
     node.does = part.id; node.tell = tell;
     if (part.tone) node.dataset.tone = words(part.tone); else delete node.dataset.tone;
-    set(node, part, heard);
+    set(node, part, heard, room);
     if (kids) fill(kids(node), part.kids, tell, heard, room);
     all.add(node);
   }
-  for (const node of [...at.children]) if (!all.has(node)) node.remove();
+  for (const node of [...at.children]) if (!all.has(node)) { for (const one of [node, ...node.querySelectorAll('.ui-surface')]) one.ends?.(); node.remove(); }
   let next = at.firstElementChild;
   // One that is where it was is not moved, and one that is keeps its caret where the browser can do that.
   for (const node of all) if (node === next) next = next.nextElementSibling; else if (node.parentNode === at && at.moveBefore) at.moveBefore(node, next); else at.insertBefore(node, next);
@@ -95,7 +142,8 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event !== 'change') pressed.push(count); };
+    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') pressed.push(count); };
+    Object.assign(tell, {gives: (...how) => { if (!one.over) one.program.give(...how); }, busy: () => one.owed > 0});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.
@@ -103,10 +151,10 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       last = performance.now();
       const now = JSON.parse(newest), fresh = one !== live; newest = null;
       // One that shows what no window can has no turn.
-      if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
+      if (fresh) { if (mine !== turn) return; fill(el('div'), [now.root], () => {}, true, {left: PARTS_MOST, surfaces: SURFACES_MOST}); end(live); live = one; next = null; w.html = code; w.problems = problems; }
       // What was typed in the version before is told to this one, whose parts are where they were.
       const typed = fresh && top.isConnected ? [...top.querySelectorAll('.ui-field, .ui-long')].filter(node => node.typed).map(node => [node, node.lastChild.value, node.lastChild.ariaLabel]) : [];
-      fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST});
+      fill(top, [now.root], tell, now.count === count, {left: PARTS_MOST, surfaces: SURFACES_MOST});
       view = now.view; top.inert = false; pressed = pressed.filter(at => at > now.count);
       for (const [node, value, label] of typed) if (node.isConnected && node.lastChild.ariaLabel === label && node.lastChild.value !== value) { node.lastChild.value = value; node.typed = true; tell(node.does, 'change', value); }
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
