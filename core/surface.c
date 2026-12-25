@@ -770,7 +770,9 @@ static bool tree_only (const char *name) {
  * main thread. */
 static lua_State *main_coroutine;
 
+#if defined(__wasm__)
 void cosmic_surface_set_main (lua_State *L) { main_coroutine = L; }
+#endif
 
 /* Whether the tree's own code asked for the module that the running
  * surface_require is to load: a chunk named with '@', as the store and
