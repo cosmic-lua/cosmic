@@ -22,7 +22,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.match(await t.run('cosmic wireguard up nothere.conf '+URL_),/no such file/);
  // A wrong token: told, and nothing is up or wanted.
  assert.match(await up('home.conf '+URL_,'wrong-token-0123456789abcdef01234567'),/relay/);assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);
- await t.type('log');await p.waitForFunction(()=>/took no WebSocket|the connection failed/.test([...document.querySelectorAll('.window pre.out')].at(-1)?.innerText??''));
+ await t.type('open log');await p.waitForFunction(()=>/took no WebSocket|the connection failed/.test([...document.querySelectorAll('.window pre.out')].at(-1)?.innerText??''));
  const quiet=async()=>assert(!(await p.evaluate(()=>document.documentElement.outerHTML)).match(/token\.|relay-token|wrong-token/));await quiet();
  // Up: by address, by the config's own name, and in a window. What else there is goes the browser's way.
  assert.match(await up('home.conf '+URL_),/tunnel is up\.[^]*10\.77\.0\.2[^]*rm home\.conf/);
@@ -61,7 +61,7 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.equal(await ways(['nas.home.test',true]),'node'); // For an agent that is a refusal, and no question to the public DNS.
  assert.equal(await ways(['public.example.com',false],['public.example.com',true]),'node,browser');assert.match(await t.run('cosmic fetch http://public.example.com/eight',90000),/tunnel|not up|relay/);
  assert.match(await t.run('cosmic wireguard status'),/not up/);
- assert.match(await up('',null),/took no WebSocket/);await t.type('log');await p.waitForTimeout(500);await quiet();
+ assert.match(await up('',null),/took no WebSocket/);await t.type('open log');await p.waitForTimeout(500);await quiet();
  // The relay comes back, and with no word the tunnel and the window of its site do.
  r=relay(origin,'127.0.0.1:51899');await until(async()=>/at \/back/.test(await t.run('cosmic fetch http://public.example.com/back')),70000);await until(()=>p.frames().some(f=>f.parentFrame()));
  assert.match(await t.run('cosmic wireguard down --forget'),/erased/);assert(!p.frames().some(f=>f.parentFrame()));r.kill();await p.waitForTimeout(500);assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);assert.equal(await ways(['public.example.com',false]),'browser');
