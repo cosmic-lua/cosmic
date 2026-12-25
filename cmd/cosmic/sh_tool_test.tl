@@ -43,6 +43,20 @@ local function typed(master: integer, turns: {{after: string, keys: string}})
   end
 end
 
+--- How the shell ended, once `before` has looked at its terminal. What it wrote is read first: macOS holds a program that
+--- ends until its terminal has taken all of it.
+local function ended(on: Child.PtyStart, before?: function()): Child.Result
+  while true do
+    assert(Poll.readable(on.master, Clock.seconds(20)), "the shell did not end")
+    local part, _ = sys.read(on.master, 4096)
+    if part == nil or part == "" then break end
+  end
+  local result = assert(on.child:wait())
+  if before ~= nil then before() end
+  assert(sys.close(on.master))
+  return result
+end
+
 --- A terminal's line is changed by keys and finished by Tab, one before comes back, and Ctrl-C drops one.
 --- Before what a line writes, the marks of a paste go off (`\27[?2004l`).
 local function test_a_terminal_has_the_keys_of_a_line_editor()
@@ -66,8 +80,7 @@ local function test_a_terminal_has_the_keys_of_a_line_editor()
     { after = "given\r\n=given=\r\n", keys = "" },
     { after = "% ", keys = "exit 7\r" },
   })
-  assert(assert(on.child:wait()).code == 7)
-  assert(sys.close(on.master))
+  assert(ended(on).code == 7)
 end
 
 --- A signal at the prompt ends the shell, and the terminal has the modes that it began with.
@@ -81,9 +94,9 @@ local function test_a_signal_at_the_prompt_puts_the_terminal_back()
   local system = assert(sys.uname()).sysname
   assert(not termios.same(assert(sys.tcgetattr(on.master)), fresh, system), "the terminal was not raw")
   assert(sys.kill(on.child.pid, sys.SIGHUP))
-  assert(assert(on.child:wait()).signal == sys.SIGHUP)
-  assert(termios.same(assert(sys.tcgetattr(on.master)), fresh, system), "the terminal was not put back")
-  assert(sys.close(on.master))
+  assert(ended(on, function()
+    assert(termios.same(assert(sys.tcgetattr(on.master)), fresh, system), "the terminal was not put back")
+  end).signal == sys.SIGHUP)
 end
 
 --- What ends a line and a program at the terminal leaves the shell at its prompt: Ctrl-C while a program runs, and a
@@ -111,8 +124,7 @@ local function test_an_interrupt_leaves_the_prompt()
     { after = "\27[?2004l", keys = "" },
     { after = "% ", keys = "\3" },
   })
-  assert(assert(on.child:wait()).code == 3)
-  assert(sys.close(on.master))
+  assert(ended(on).code == 3)
 end
 
 --- What is typed ahead of a command is the command's, and what a job writes beside the prompt begins each row.
@@ -126,6 +138,5 @@ local function test_a_command_has_what_was_typed_ahead()
     { after = "% ", keys = "(sleep 0.5; printf 'a\\nb\\n') &\r" },
     { after = "a\r\nb\r\n", keys = "exit\r" },
   })
-  assert(assert(on.child:wait()).code == 0)
-  assert(sys.close(on.master))
+  assert(ended(on).code == 0)
 end
