@@ -12,7 +12,7 @@ fs.rmSync(d,{recursive:true,force:true});let svg='<svg xmlns="http://www.w3.org/
 const limit=(ms,work)=>Promise.race([work.catch(()=>null),new Promise(done=>setTimeout(done,ms,null))]);
 // The first start writes it, the second and third may hang on it, and the one after opens and says why.
 for(let i=0;i<4;i++){const ctx=await require('playwright').chromium.launchPersistentContext(d,{viewport:{width:1280,height:800}}),p=ctx.pages()[0];let said=null;
- await limit(9000,(async()=>{await p.goto('http://localhost:8090/',{waitUntil:'commit'});await p.waitForSelector('.live input');await p.waitForTimeout(1500);said=await p.evaluate(()=>document.querySelector('.term').innerText);})());
+ await limit(9000,(async()=>{await p.goto(process.env.URL??'http://localhost:8090/',{waitUntil:'commit'});await p.waitForSelector('.live input');await p.waitForTimeout(1500);said=await p.evaluate(()=>document.querySelector('.term').innerText);})());
  console.log('start',i,said===null?'hangs':'answers');
  if(i===0)await limit(3000,p.evaluate(svg=>tab.kernel.write('sky.svg',new TextEncoder().encode(svg)),svg)),await new Promise(done=>setTimeout(done,2500));
  else if(said!==null&&/sky\.svg stopped this page/.test(said)){console.log('PASS');process.exit(0)}
