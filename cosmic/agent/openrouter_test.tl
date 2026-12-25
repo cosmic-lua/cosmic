@@ -1038,6 +1038,17 @@ local function priced(steps: {integer}): string
     { context_length = 200000, pricing = { prompt = "0.1", overrides = Json.array(overrides) } } }) } })))
 end
 
+--- A model whose listed input holds no image is known to take none; one with no list is not.
+local function test_a_model_that_takes_no_images_is_known()
+  local function blind(architecture: string): boolean?
+    return assert(OpenRouter.context("x/y", function(_: string): string?
+      return '{"data":{"architecture":' .. architecture .. ',"endpoints":[{"context_length":9000}]}}'
+    end)).no_images
+  end
+  assert(blind('{"input_modalities":["text"]}') == true)
+  assert(blind('{"input_modalities":["text","image"]}') == false and blind("{}") == false and blind("null") == false)
+end
+
 local function test_a_conversation_is_summed_up_before_its_model_costs_more()
   local function step_of(steps: {integer}): integer?
     local takes = assert(OpenRouter.context("x/y", function(_: string): string?

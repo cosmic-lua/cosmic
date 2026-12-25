@@ -494,6 +494,8 @@ local record Agent
     mut context?: integer
     --- The least prompt the model has higher prices for ([`Provider.Context`]); nil where none is known.
     mut price_step?: integer
+    --- True where the model is known to take no images.
+    mut no_images?: boolean
     --- The provider and model `context` is of; nil until it was asked, and where `context` is a guess.
     mut context_of?: string
     --- The last of `messages` that a compaction block heads: a summary of what came before. Nil where none is. The
@@ -715,9 +717,10 @@ local function afterward(s: Agent.Session, call: Agent.Call, result: Tools.Resul
     return { text = "The agent's after hook failed: " .. told(made), is_error = true, changes = result.changes }
   end
   -- What the snippet changed is shown whatever the hook made of what the model reads, and the answer it gave ends the
-  -- turn where the hook left the result one that ran.
+  -- turn where the hook left the result one that ran. The images it showed stay unless the hook gave others, or `{}`.
   if made ~= nil and made.changes == nil then made.changes = result.changes end
   if made ~= nil and made.answer == nil and not made.is_error then made.answer = result.answer end
+  if made ~= nil and made.images == nil then made.images = result.images end
   return made or result
 end
 
@@ -792,6 +795,16 @@ local function settle(s: Agent.Session): (true) | (nil, Failure)
   end
   if #results == 0 then return true end
   return add(s, { role = "user", content = Json.array(results) })
+end
+
+--- The content of a tool's result: its text, and after it the images it showed.
+local function with_images(text: string, images?: {Attachment.Item}): Json.Value
+  if images == nil or #images == 0 then return text end
+  local blocks: mut {Json.Value} = { { type = "text", text = text } }
+  for _, item in ipairs(images) do
+    blocks[#blocks + 1] = Attachment.block(item)
+  end
+  return Json.array(blocks)
 end
 
 --- Keeps `result` of the call `call` of `tool` with `input` where `s`
@@ -1219,13 +1232,15 @@ local function learn_context(s: Agent.Session)
   local of = model_of(s)
   if s.context_of == of then return end
   local answered = true
-  s.context, s.price_step = nil, nil
+  s.context, s.price_step, s.no_images = nil, nil, nil
   local takes = s.provider.context(s.model, function(path: string): string?
     local text, came = get(s, path)
     if not came then answered = false end
     return text
   end)
-  if takes ~= nil then s.context, s.price_step = takes.tokens, takes.price_step end
+  if takes ~= nil then
+    s.context, s.price_step, s.no_images = takes.tokens, takes.price_step, takes.no_images
+  end
   if answered then s.context_of = of end
 end
 
@@ -1960,6 +1975,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     -- What a request used is worth keeping, but not worth the turn: the turn goes on without it.
     local _, _ = keep_request(s, request)
     local results: mut {Json.Value} = {}
+    local beside: mut {Json.Value} = {}
     local sent: mut {string} = {}
     local halted = false
     -- Why a result could not be kept, which ends the turn.
@@ -2049,6 +2065,11 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
               policy = policy, worker = s.worker,
               mcp = s.mcp, github = s.github, request = s.request, stopped = asking, deadline_ns = deadline, tools = s.tools,
               commands = s.commands, modules = s.modules,
+              unseen = function(images: {Attachment.Item}): string?
+                if s.no_images == true then return "the model " .. s.model .. " takes no images" end
+                local room, no_room = Attachment.fits_session(s.messages, images)
+                return if room then nil else tostring(no_room) end
+              end,
               guard = if s.before == nil then nil else function(host: string, args: Tools.Object): string?
                 local touches, touches_why = code_paths(s, host, args)
                 local by_code: Agent.Call = { name = host, input = args, caller = "code", cwd = s.cwd, id = s.id,
@@ -2074,10 +2095,19 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           local shown, record_why = record(s, call_id, called, given, result)
           if shown == nil then failed = record_why end
           tell(s, { kind = "result", name = called, result = result })
-          results[#results + 1] = { type = "tool_result", tool_use_id = call_id, content = shown or result.text,
-            is_error = result.is_error }
+          -- The API takes text alone in a result that failed: its images stand after the results.
+          results[#results + 1] = { type = "tool_result", tool_use_id = call_id, is_error = result.is_error,
+            content = with_images(shown or result.text, if result.is_error then nil else result.images end) }
+          if result.is_error then
+            for _, image in ipairs(result.images or {}) do
+              beside[#beside + 1] = Attachment.block(image)
+            end
+          end
         end
       end
+    end
+    for _, image in ipairs(beside) do
+      results[#results + 1] = image
     end
     if #results > 0 and not halted and failed == nil then
       for _, t in ipairs(steering(s)) do
@@ -2240,6 +2270,7 @@ local class AgentSession is Agent.Session
   mut read_to?: integer
   mut context?: integer
   mut price_step?: integer
+  mut no_images?: boolean
   mut context_of?: string
   mut compacted_at?: integer
   mut holds_audio: boolean
@@ -2322,7 +2353,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = nil,
-    sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, context_of = nil,
+    sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, no_images = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,
   }
