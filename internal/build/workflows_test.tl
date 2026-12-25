@@ -334,7 +334,7 @@ local KEY_ENVIRONMENTS <const>: {string:string} = {
 --- reads no key. The train job, which mints the App's token, is one such
 --- job, and records no deployment of its runs.
 local function test_a_job_that_reads_a_secret_names_the_main_only_environment()
-  local readers = 0
+  local readers: mut {string:boolean} = {}
   for name, workflow in pairs(decoded_workflows()) do
     local whole = assert(Json.encode_any(workflow.env or {}))
     assert(not whole:find("secrets", 1, true), name .. " hands a secret to every job in its env")
@@ -349,12 +349,14 @@ local function test_a_job_that_reads_a_secret_names_the_main_only_environment()
           local due = assert(KEY_ENVIRONMENTS[name .. " " .. job_name], name .. " " .. job_name .. " reads secrets." .. secret)
           assert(environment ~= nil and environment.name == due,
             name .. " " .. job_name .. " reads secrets." .. secret .. " outside the environment " .. due)
-          readers = readers + 1
+          readers[name .. " " .. job_name] = true
         end
       end
     end
   end
-  assert(readers > 1, "a job of KEY_ENVIRONMENTS reads no secret: its environment holds nothing used")
+  for job in pairs(KEY_ENVIRONMENTS) do
+    assert(readers[job] == true, job .. " reads no secret: its environment holds nothing used")
+  end
   local train = assert(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs["train"])
   local environment = assert(train.environment, "the train job names no environment")
   assert(environment.deployment == false, "the train job records a deployment every ten minutes")
@@ -3189,8 +3191,12 @@ local function test_only_the_train_holds_the_apps_key()
   table.sort(held)
   assert(table.concat(held, ", ") == DIR .. "/cloudflare.yml deploy, " .. DIR .. "/train.yml train", "jobs that read a secret or mint an App token: " ..
       table.concat(held, ", "))
-  for secret in assert(Json.encode_any(assert(decoded_workflows()[DIR .. "/cloudflare.yml"]))):gmatch("secrets%.([%w_]+)") do
-    assert(secret == "CLOUDFLARE_API_TOKEN", "cloudflare.yml reads secrets." .. secret)
+  local deploy = job_of(assert(decoded_workflows()[DIR .. "/cloudflare.yml"]).jobs, "deploy")
+  assert(not names_a_secret(assert(Json.encode_any(deploy.env or {}))), "cloudflare.yml's job hands a secret to every step")
+  for _, step in ipairs(deploy.steps) do
+    local text = assert(Json.encode_any(step))
+    local rest = if step.name == "put it at Cloudflare" then (text:gsub("%${{ secrets%.CLOUDFLARE_API_TOKEN }}", "")) else text end
+    assert(not names_a_secret(rest), "cloudflare.yml reads another secret, or in another step: " .. text)
   end
   local train = job_of(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs, "train")
   local steps = train.steps
