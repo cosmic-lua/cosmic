@@ -1,0 +1,192 @@
+/* The person and the agent may lay a style of theirs over this one: the file desktop.css (look.js). What tells an agent's
+   windows and work from the person's stays, whatever it says. */
+@layer {
+  .window, .window.agents > header, .window.agents > header::before, #working, #stop { animation: none !important; visibility: visible !important; filter: none !important; clip-path: none !important; mask: none !important; transform: none !important; scale: none !important; rotate: none !important; }
+  .window:is(.agents, .apps) > header { display: flex !important; position: static !important; opacity: 1 !important; min-height: 30px !important; margin: 0 !important; }
+  .window.apps > header::before { content: "App" !important; }
+  .window.agents > header::before { content: "Agent" !important; }
+  .window:is(.agents, .apps) > header::before { display: inline !important; position: static !important; opacity: 1 !important; margin: 0 9px 0 0 !important; order: -1 !important; font-size: 12px !important; text-indent: 0 !important; color: #69b1ff !important; background: #19283c !important; translate: none !important; }
+  html::before, html::after, body::before, body::after, #desk::before, #desk::after, .window::before, .window::after, .window:not(.agents):not(.apps) > header::before, .window > header::after { content: none !important; }
+  #working { top: calc(10px + var(--roof)) !important; right: 12px !important; bottom: auto !important; left: auto !important; opacity: 1 !important; pointer-events: auto !important; translate: none !important; }
+  #stop { opacity: 1 !important; pointer-events: auto !important; }
+}
+/* The colors are those of the theme Pierre Dark for protanopia and deuteranopia (npm @pierre/theme, Apache-2.0): blue and
+   orange carry what red and green often do. The letters are IBM Plex (fonts/LICENSE.txt). */
+@font-face { font-family: Plex; src: url(fonts/IBMPlexSans-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: Plex; src: url(fonts/IBMPlexSans-SemiBold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url(fonts/IBMPlexMono-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url(fonts/IBMPlexMono-SemiBold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+:root {
+  color-scheme: dark;
+  --sky: #0a0a0a; --paper: #111; --bar: #171717; --field: #1d1d1d; --line: #2a2a2a; --edge: #3d3d3d;
+  --ink: #fafafa; --text: #d4d4d4; --soft: #a3a3a3; --faint: #8a8a8a;
+  --blue: #009fff; --link: #69b1ff; --bad: #ffa359; --pick: #19283c;
+  --star: #fafafa; --glow: #97c4ff; --ember: #ffde80;
+  --sans: Plex, system-ui, sans-serif; --mono: "Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  font: 16px/1.4 var(--sans); color: var(--text); font-kerning: normal; -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--sky); overflow: hidden; }
+::selection { background: #009fff4d; }
+* { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+button, input, textarea { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 5px 10px; border-radius: 5px; cursor: pointer; }
+button:hover { background: var(--pick); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
+
+#state { position: absolute; right: 16px; bottom: 12px; display: flex; gap: 14px; font-size: 14px; color: var(--faint); font-variant-numeric: tabular-nums; pointer-events: none; }
+#who.up::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 0; border-radius: 50%; background: var(--blue); }
+
+#desk { position: fixed; inset: var(--roof) 0 0; }
+/* The installed app without a title bar: the sky fills the window, and the desk with its windows starts below the
+   browser's own buttons. Everywhere else the roof has no height. */
+:root { --roof: max(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px), env(safe-area-inset-top, 0px)); }
+#sky { position: absolute; top: calc(-1 * var(--roof)); left: 0; width: 100%; height: calc(100% + var(--roof)); }
+#roof { position: fixed; top: 0; left: env(titlebar-area-x, 0px); width: env(titlebar-area-width, 100%); height: var(--roof); -webkit-app-region: drag; app-region: drag; }
+.glint { position: absolute; left: -2px; top: calc(-2px - var(--roof)); width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 7px 1px var(--glow); opacity: 0; pointer-events: none; }
+
+/* What the visitor's program drew. The windows let it through, a new one for a moment more. */
+.heaven { position: absolute; top: calc(-1 * var(--roof)); left: 0; width: 100%; height: calc(100% + var(--roof)); object-fit: cover; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.window { transition: background .8s, opacity .8s; } .painted .window:has(> .body > .term) { background: rgb(17 17 17 / .9); }
+/* Where windows lie over one another, their words do not mix. */
+.painted #desk:has(> .window ~ .window) .window:has(> .body > .term) { background: var(--paper); }
+/* The sky alone, for a moment (stars.js, `gaze`). */
+body:is(.gazing, .back):not(.measured) #desk .window { pointer-events: none; } body.gazing:not(.measured) #desk .window.window { opacity: 0; transition-duration: .7s; } .heaven { transform-origin: 0 0; }
+body.looking #desk .window.window.window { background: rgb(17 17 17 / .2); } .looking .window:not(.front) { opacity: .15; }
+.term .types { color: var(--link); cursor: pointer; } .term .types:hover { text-decoration: underline; }
+body.asking iframe { pointer-events: none; }
+/* What the page asks for an agent lies over every window; nothing in a window can lie over it. */
+#ask { position: fixed; z-index: 1; top: calc(54px + var(--roof)); left: 50%; translate: -50%; width: min(520px, calc(100% - 24px)); padding: 18px 22px 20px; background: var(--bar); border: 1px solid var(--blue); border-radius: 10px; box-shadow: 0 14px 50px rgb(0 0 0 / .8); }
+#ask p { margin: 0 0 6px; overflow-wrap: anywhere; } #ask .text { max-height: 40vh; overflow: auto; color: var(--ink); font-weight: 600; } #ask .why { margin-bottom: 16px; color: var(--soft); }
+#ask .no { border: 1px solid var(--edge); padding: 7px 15px; } #ask button[aria-disabled=true] { opacity: .5; }
+#working { position: fixed; z-index: 1; top: calc(10px + var(--roof)); right: 12px; max-width: calc(100% - 24px); display: flex; align-items: center; padding: 5px 7px 5px 13px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / .6); font-size: 14px; color: var(--link); } #working span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34em; }
+#stop { margin-left: 8px; padding: 3px 10px; border: 1px solid var(--bad); color: var(--bad); }
+
+/* The galaxy turns while cosmic loads, faster near its middle. It turns for a while on a fast start too (app.js, `lingered`). */
+#loading { position: absolute; inset: 0; top: calc(42% - 160px); text-align: center; color: var(--faint); pointer-events: none; opacity: 0; animation: appear 1.4s ease-out forwards; }
+.galaxy { position: relative; width: min(320px, 86vw); aspect-ratio: 1; margin: auto; transform: rotate(-18deg) scaleY(.5); background: radial-gradient(circle, rgb(255 227 184 / .5), rgb(151 196 255 / .14) 14%, rgb(151 196 255 / .05) 34%, transparent 62%); }
+.galaxy svg { position: absolute; inset: 0; width: 100%; height: 100%; animation: turn 34s linear infinite; } .galaxy svg:nth-child(1) { animation-duration: 13s; } .galaxy svg:nth-child(2) { animation-duration: 21s; }
+#loading p { margin: 0; opacity: 0; animation: appear 1s 14s forwards; } #loading p:nth-of-type(3) { animation-delay: 40s; }
+#loading .skip { display: none; } #loading.first .skip { display: block; animation: glance 5s 1.8s forwards; } @keyframes glance { 20%, 80% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes appear { to { opacity: 1; } } @keyframes turn { to { transform: rotate(-360deg); } }
+/* Its stars are drawn on the sky from the moment that they go; the light in its middle fades, and the windows come last. */
+.gone .galaxy svg, .gone p { visibility: hidden; } #loading.gone { opacity: 1; animation: none; } .gone .galaxy { animation: fade 1.6s ease-in-out forwards; } .hurry .gone .galaxy { animation-duration: .7s; }
+/* A style is measured as it is in the end (look.js). */
+.measured * { transition: none !important; }
+#sky.still, body:not(.measured) #sky.still ~ :is(.window, #gate) { opacity: 0; } #sky.still ~ :is(.window, #gate) { translate: 0 14px; transition: none; }
+.arriving :is(.window, #gate) { transition: opacity 1.3s 2.2s cubic-bezier(.2, .6, .2, 1), translate 1.3s 2.2s cubic-bezier(.2, .6, .2, 1); } .hurry :is(.window, #gate) { transition-duration: .7s; transition-delay: .5s; }
+@keyframes fade { to { opacity: 0; } }
+.wait { display: inline-flex; align-items: center; gap: .7em; color: var(--faint); } .wait .galaxy { width: 40px; margin: 0; flex: none; }
+@media (prefers-reduced-motion: reduce) { .galaxy svg { animation: none; } }
+
+#gate { position: relative; width: min(400px, calc(100% - 24px)); margin: min(18vh, 150px) auto 0; padding: 30px 32px 32px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
+#note { margin: 0 0 20px; color: var(--bad); } #note:empty { display: none; }
+.main { padding: 8px 16px; background: var(--blue); color: #0a0a0a; font-weight: 600; }
+.main:hover { background: #69b1ff; color: #0a0a0a; } .main:disabled { opacity: .6; cursor: default; }
+
+.window { position: absolute; display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 14px 40px rgb(0 0 0 / .6); overflow: hidden; resize: both; min-width: 280px; min-height: 160px; }
+/* A window that an agent opened says so in a place its content cannot reach. */
+.window.apps > header::before { content: "App"; }
+.window.agents > header::before { content: "Agent"; }
+.window:is(.agents, .apps) > header::before { margin-right: 9px; padding: 1px 7px; border-radius: 4px; background: var(--pick); color: var(--link); font-size: 12px; font-weight: 600; }
+.window.asked { outline: 2px solid var(--blue); }
+.window.front { border-color: var(--edge); }
+.window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
+.window h2 { flex: 1; margin: 0; font-size: 14px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.window.front h2 { color: var(--ink); }
+.window .close { padding: 3px 9px; font-size: 18px; line-height: 1.2; color: var(--soft); }
+.window .body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.window.wide { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; resize: none; }
+.tools { display: flex; gap: 2px; padding: 5px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.tools input { flex: 1; min-width: 0; padding: 4px 10px; font: 14px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 5px; }
+.text, .page { flex: 1; min-height: 0; margin: 0; overflow: auto; padding: 14px 18px 20px; }
+.text { font: 14px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.window .page { padding: 10px 28px 28px; }
+.window .page :is(h1, h2, h3) { margin: 1.2em 0 .3em; color: var(--ink); font-size: 17px; white-space: normal; } .window .page h1 { font-size: 24px; } .window .page h2 { font-size: 19px; }
+.page p, .page li { max-width: 40em; } .page :is(a, .link) { color: var(--link); } .link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; cursor: pointer; } .page code { font: .9em var(--mono); } .page pre { padding: 10px 14px; border-radius: 4px; background: #1c1c1c; overflow-x: auto; }
+.page td, .page th { padding: 3px 14px 3px 0; text-align: left; }
+.picture { flex: 1; min-height: 0; object-fit: contain; }
+.drag #desk { outline: 2px solid var(--blue); outline-offset: -2px; } .drag iframe { pointer-events: none; }
+iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light; }
+
+.list { width: 100%; border-collapse: collapse; font-size: 15px; } .list td { padding: 9px 15px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+.list td:first-child { color: var(--ink); overflow-wrap: anywhere; } .list td:last-child { padding-right: 7px; text-align: right; white-space: nowrap; }
+.list small { display: block; margin-top: 1px; font-size: 14px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.list .off td { color: var(--faint); } .list button { color: var(--link); }
+.empty { max-width: 34em; margin: 0; padding: 20px 22px 4px; } .empty + button { align-self: flex-start; margin: 14px 22px; }
+.answers { display: flex; gap: 10px; margin: 18px 22px; }
+
+.guide { padding: 6px 24px 26px; }
+/* The talk with the agent. */
+.window .fresh { padding: 2px 9px; font-size: 13px; color: var(--soft); }
+.talk { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 14px 14px 6px; font-size: 15px; line-height: 1.45; }
+.talk > * { flex: none; margin: 0; } .talk > :first-child { margin-top: auto; }
+.talk .mine { align-self: end; max-width: 85%; padding: 7px 13px; border-radius: 15px 15px 4px 15px; background: var(--pick); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; } .talk .unsaid { opacity: .5; }
+.talk .theirs { align-self: start; max-width: 92%; padding: 7px 13px; border-radius: 15px 15px 15px 4px; background: var(--field); overflow-wrap: anywhere; } .talk .live { white-space: pre-wrap; }
+.window .talk .theirs > :first-child { margin-top: 0; } .window .talk .theirs > :last-child { margin-bottom: 0; } .window .talk .theirs :is(h1, h2, h3) { font-size: 15px; white-space: normal; }
+.talk .name { padding: 0; font: .92em var(--mono); color: var(--link); text-align: left; overflow-wrap: anywhere; }
+.talk .aside { color: var(--soft); font-size: 14px; } .talk .bad { color: var(--bad); }
+.talk .did { color: var(--faint); font-size: 13px; } .talk .did summary { cursor: pointer; list-style: none; overflow-wrap: anywhere; } .talk .did summary::-webkit-details-marker { display: none; } .talk .did[open] summary { color: var(--soft); }
+.talk .did pre { max-height: 240px; margin: 6px 0; padding: 8px 12px; overflow: auto; border-radius: 4px; background: #1c1c1c; font: 12px/1.4 var(--mono); } .talk .did .out { background: none; border: 1px solid var(--line); }
+.talk .links { display: flex; flex-wrap: wrap; gap: 6px; } .talk .links button { max-width: 100%; padding: 3px 11px; border: 1px solid var(--edge); border-radius: 13px; color: var(--link); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talk #ask { position: static; translate: none; width: auto; padding: 12px 14px 14px; box-shadow: none; } .window .talk #ask .text { max-height: 9em; padding: 0; font: 600 15px/1.45 var(--sans); } body:has(.window.front .talk) #working.talks { display: none; } body.asking .window:has(#ask) { z-index: 2147483000 !important; }
+.say { display: flex; align-items: end; gap: 6px; padding: 8px; border-top: 1px solid var(--line); } .say textarea { flex: 1; min-width: 0; max-height: 9em; padding: 7px 12px; font: 15px/1.4 var(--sans); background: var(--field); border: 1px solid var(--line); border-radius: 10px; } .say button { padding: 7px 13px; }
+.window .guide h2 { color: var(--ink); white-space: normal; margin: 24px 0 2px; font-size: 17px; }
+.guide p { margin: 0 0 8px; color: var(--soft); max-width: 34em; }
+.guide button { display: block; width: calc(100% + 20px); margin: 0 -10px; padding: 6px 10px 7px; text-align: left; }
+.guide button.done::after { content: "✓"; float: right; margin-top: -1.4em; color: var(--blue); }
+.guide button span { display: block; }
+.guide p code { font: 0.9em var(--mono); color: var(--link); }
+.guide button code { display: block; margin-top: 1px; font: 13px/1.4 var(--mono); color: var(--link); overflow-wrap: anywhere; }
+
+.term, .out, textarea { font: 14px/1.4 var(--mono); font-variant-ligatures: none; }
+.term { flex: 1; padding: 13px 16px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.term a { color: var(--link); text-underline-offset: 2px; } .term .typed { color: var(--ink); } .term .bad { color: var(--bad); } .term .soft { color: var(--soft); } .term .hello { color: var(--soft); } .term .hint { color: var(--faint); font-style: italic; }
+.term img { max-width: 100%; height: auto; vertical-align: bottom; }
+.term .dense { display: block; line-height: 1.3; }
+.live { display: flex; } .live .enter { flex: none; height: 1.5em; padding: 0 .8em; border: 1px solid var(--line); border-radius: 5px; background: none; color: var(--link); font: inherit; line-height: 1.3; cursor: pointer; } .live .enter[hidden] { display: none; } .live > :first-child { flex: none; max-width: 80%; color: var(--link); } .line { position: relative; display: flex; flex: 1; min-width: 4ch; } .line .colors { position: absolute; inset: 0; padding: 0; font: inherit; overflow: hidden; white-space: pre; }
+.live input { position: relative; flex: 1; min-width: 4ch; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; outline: none; caret-color: var(--blue); }
+.c0 { color: #737373; } .c1 { color: #ffa359; } .c2 { color: #69b1ff; } .c3 { color: #ffd452; } .c4 { color: #009fff; } .c5 { color: #b969f3; } .c6 { color: #68cdf2; } .c7 { color: #fafafa; }
+.strong { font-weight: 600; } .dim { opacity: .7; }
+.out { flex: 1; margin: 0; padding: 13px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
+.editor { position: relative; flex: 1; min-height: 0; }
+.editor > * { position: absolute; inset: 0; width: 100%; height: 100%; overflow-y: scroll; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+.colors { padding: 13px 16px; font: 14px/1.4 var(--mono); font-variant-ligatures: none; color: var(--ink); pointer-events: none; scrollbar-color: transparent transparent; }
+/* Each line of the text is a block of its own behind the field, and carries its number. */
+.numbered > * { padding-left: 46px; } .numbered .colors { counter-reset: line; } .numbered .colors > div { position: relative; } .numbered .colors > div::before { counter-increment: line; content: counter(line); position: absolute; top: 0; right: 100%; margin-right: 12px; white-space: pre; color: var(--faint); opacity: .7; }
+.editor .colored, .line .colored { color: transparent; }
+.h-comment { color: #8a8a8a; } .h-string { color: #97c4ff; } .h-number { color: #96d9f6; } .h-constant { color: #ffcc81; } .h-keyword { color: #b969f3; } .h-function { color: #ba8ffd; } .h-type { color: #e290f0; }
+.h-property { color: #ffa359; } .h-operator { color: #08c0ef; } .h-heading { color: #ffa359; font-weight: 600; } .h-strong { color: #ffcc81; font-weight: 600; } .h-emphasis { color: #b969f3; } .h-link { color: #ba8ffd; }
+textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: none; color: var(--ink); outline: none; caret-color: var(--blue); }
+
+/* The keys that a phone's keyboard lacks, or hides: phone.js. */
+#keys { display: none; order: 1; position: relative; flex: none; overflow-x: auto; scrollbar-width: none; background: var(--bar); border-top: 1px solid var(--line); touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+#keys button { flex: 1 0 auto; min-width: 26px; height: 40px; padding: 0 6px; border-radius: 0; font: 15px var(--mono); color: var(--soft); } #keys .sign { display: none; } #desk:has(.window.front .editor) #keys .sign { display: block; } #keys button[aria-pressed=true] { background: var(--pick); color: var(--ink); }
+
+@media (hover: none) { button:not(.main):hover { background: none; } }
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
+  /* phone.js says how much of the page the keyboard leaves. */
+  .typing #desk { top: calc(var(--seen-top) + var(--roof)); bottom: auto; height: calc(var(--seen) - var(--roof)); }
+  .typing #desk { padding-bottom: 0; }
+  /* The windows are a stack of title bars, and the one in front is open under its own. Alone, it needs no bar. */
+  #desk { display: flex; flex-direction: column; padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+  .window, .window.wide { position: relative; inset: auto !important; width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; resize: none; flex: 0 1 min(44px, 8vh); }
+  .window.first { order: -1; } .window.front { flex: 1 0 50%; } .window:only-of-type > header { display: none; }
+  .window > header { flex: none; height: min(44px, 8vh); cursor: pointer; border-top: 1px solid var(--line); touch-action: manipulation; } .window.front > header { cursor: default; }
+  .window:not(.front) > header { flex: 1; min-height: 0; border-bottom: 0; } .window:not(.front) > .body { flex: 0; visibility: hidden; }
+  /* While the keyboard is open, the others are low, and thin lines where there are many: the text keeps the room. */
+  .typing .window:not(.front) { flex-basis: 24px; } .typing .window:not(.front) h2 { font-size: 12px; } .typing .window:not(.front) .close { visibility: hidden; }
+  .typing .window.front { flex-basis: calc(75% - 41px); }
+  #desk:has(> .window) #state { display: none; }
+  /* The sky shows behind a terminal, dark enough to read on. What scrolls away fades. */
+  .window:has(> .body > .term), .painted #desk .window.window:has(> .body > .term), .painted #desk:has(> .window ~ .window) .window.window:has(> .body > .term) { background: rgb(10 10 10 / .84); }
+  .term { overscroll-behavior: contain; -webkit-mask-image: linear-gradient(#0000, #000 16px); mask-image: linear-gradient(#0000, #000 16px); }
+  /* A cursor that shows before the keyboard is open too. */
+  .live input:placeholder-shown { background: linear-gradient(var(--blue), var(--blue)) 0 / .6em 100% no-repeat; }
+  .typing #desk:has(.window.front :is(.term, .editor)) #keys { display: flex; } #desk:has(.window.front .editor) #keys button:not(.sign) { display: none; }
+  button { padding: 9px 10px; } .tools input, textarea, .say textarea, .colors { font-size: 16px; } .line .colors { font-size: inherit; }
+}
