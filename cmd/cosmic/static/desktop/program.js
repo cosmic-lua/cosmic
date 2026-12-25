@@ -60,6 +60,15 @@ function take(name, bytes, mode) {
   if (mode !== undefined || !modes.has(name)) modes.set(name, host.nodes.get(path).mode);
 }
 
+/** Removes the folders that are empty now that another program took `names` out of them, but for those in `stay`. */
+function empties(names, stay) {
+  const above = path => path.slice(0, path.lastIndexOf('/')), has = new Map();
+  for (const path of host.nodes.keys()) has.set(above(path), (has.get(above(path)) ?? 0) + 1);
+  for (const name of names) for (let at = name.endsWith('/') ? inside(name).slice(0, -1) : above(inside(name)); at.startsWith(HERE) && !has.get(at) && !kept.has(outside(at) + '/') && !stay.has(outside(at) + '/') && host.nodes.get(at)?.kind === 'dir'; at = above(at)) {
+    host.nodes.delete(at); has.set(above(at), has.get(above(at)) - 1);
+  }
+}
+
 /** The bytes that `changes` last found at each path, and how often they had changed. */
 let found = new Map();
 /** Tells the page what the program changed since the last time. What did not change is not read, as a clone of cosmic is 100 MB. */
@@ -97,7 +106,14 @@ self.onmessage = async ({data}) => {
   if (data.mark) return host.stdin.mark();
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
   if (data.blob) return database.take(data.part, data.blob);
-  if (data.changes) { for (const change of data.changes) take(...change); return; }
+  if (data.changes) {
+    // What goes makes room for what comes, as a file may take the name of a folder.
+    const gone = data.changes.filter(([, bytes]) => !bytes), put = data.changes.filter(([, bytes]) => bytes);
+    for (const change of gone) take(...change);
+    if (gone.length) empties(gone.map(([name]) => name), new Set(put.map(([name]) => name)));
+    for (const change of put) take(...change);
+    return;
+  }
   if (data.stream) {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();

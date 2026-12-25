@@ -126,8 +126,19 @@ export class Kernel {
     if (from && file && !this.files.has(path)) from.made?.add(path);
     if (file) this.files.set(path, file); else this.files.delete(path);
     for (const late of this.homes) late.set(path, file);
+    // All of one step is told in one: a program that hears of a part takes the rest for a change of its own.
+    if (this.going) return void this.going.set(path, [bytes, mode, from]);
     for (const program of this.live) if (program !== from) program.tell([[path, bytes, mode]]);
     this.changed?.(path, from);
+  }
+  /** Does `work`, then tells what changed meanwhile. */
+  async together(work) {
+    const going = this.going = new Map();
+    try { await work(); } finally {
+      this.going = null;
+      for (const program of this.live) { const its = [...going].filter(([, [, , by]]) => by !== program).map(([path, [bytes, mode]]) => [path, bytes, mode]); if (its.length) program.tell(its); }
+      for (const [path, [, , by]] of going) this.changed?.(path, by);
+    }
   }
   /** The bytes of `path`, or null where there is no such file. */
   async bytes(path) { return (await this.held(path))?.bytes ?? null; }
@@ -265,10 +276,12 @@ export class Kernel {
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
       }
-      for (const [path, bytes, mode] of put) await this.put(path, bytes, from, likes.get(path) && this.agents(path) ? 'same' : (mixed && !this.owned(path, bytes)) || likes.has(path), mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
-      // A file moved to a name that is refused stays where it was.
-      for (const path of gone) from.lost.delete(path);
-      if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });
+      await this.together(async () => {
+        for (const [path, bytes, mode] of put) await this.put(path, bytes, from, likes.get(path) && this.agents(path) ? 'same' : (mixed && !this.owned(path, bytes)) || likes.has(path), mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
+        // A file moved to a name that is refused stays where it was.
+        for (const path of gone) from.lost.delete(path);
+        if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });
+      });
     });
   }
 
@@ -306,6 +319,8 @@ export class Kernel {
       const refused = refuse([...others.keys()].filter(name => kept.has(others.get(name))), 'the person did not let the agent change them');
       // Nor is what the person wrote or removed while they were asked.
       refused.push(...refuse(names.filter(name => !not.has(name) && here.get(name) !== now.get(name)), 'they changed meanwhile'));
+      // A folder that they would have left empty is not, so it is not told as one that is.
+      for (const [name] of put) if (name.endsWith('/') && refused.some(file => file !== name && file.startsWith(name))) { not.add(name); refused.push(name); }
       here = now;
       from.tell(await Promise.all(refused.map(async name => [name, here.has(name) ? await this.cosmic('read', {path: name}).then(({body}) => from64(body), () => null) : null])));
     }
@@ -338,7 +353,7 @@ export class Kernel {
     // `read`: a file that may be an agent's and that it opened, or null, and `now` one of its present line, where it is a shell
     // (shell.js). `does`: what it starts is to know.
     const program = {git, noted, made: new Set(), read: null, now: null, stays: false, does: () => program.mixed || (program.read ? 'now' : false), lost: new Set(), theirs: new Set(),
-      words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && this.others().some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
+      words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && this.others().some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -423,7 +438,7 @@ export class Kernel {
       await this.command.start(worker, {args: ['cosmic', ...words], env, files: inside ? files.filter(([name]) => !kept_from_agents(name)) : files, given, terminal});
       if (over) return this.command.stop(worker);
       live = true;
-      if (missed.length) worker.postMessage({changes: missed});
+      for (const changes of missed) worker.postMessage({changes});
       for (const message of waiting) worker.postMessage(message);
     }).catch(error => { say(`cosmic did not start: ${error.message}\n`); program.kill(134); });
     return program;
