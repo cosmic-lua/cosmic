@@ -29,14 +29,14 @@ end
 local function test_ask_shows_the_code_and_waits_for_the_person()
   local sent: mut {Sent} = {}
   local shown: mut {string} = {}
-  local opts = fake({ { status = 200, body = START }, { status = 200, body = '{"error":"authorization_pending"}' },
+  local opts = fake({ { status = 200, body = START }, { status = 502, body = "" }, { status = 200, body = '{"error":"authorization_pending"}' },
     { status = 200, body = TOKEN } }, sent)
   local _held <close> = ClockTesting.hold()
   local text = assert(GithubSignIn.ask(CLIENT, opts, function(code: string, url: string)
     shown[#shown + 1] = code .. " " .. url
   end))
   assert(#shown == 1 and shown[1] == "WDJB-MJHT https://github.com/login/device")
-  assert(#sent == 3 and sent[3]!.body["device_code"] == "dc1")
+  assert(#sent == 4 and sent[4]!.body["device_code"] == "dc1")
   assert(GithubSignIn.client(text) == CLIENT)
   assert(assert(GithubSignIn.fresh(text, fake({}, {}))).token == "ghu_one")
 end
@@ -51,9 +51,9 @@ end
 local function test_fresh_makes_a_new_token_where_the_old_ends_soon()
   local sent: mut {Sent} = {}
   local text = kept(100000)
-  local same = assert(GithubSignIn.fresh(text, fake({}, sent), 100000 - 5 * 3600))
+  local same = assert(GithubSignIn.fresh(text, fake({}, sent), 100000 - 3600))
   assert(same.token == "ghu_one" and same.kept == text and #sent == 0)
-  local new = assert(GithubSignIn.fresh(text, fake({ { status = 200, body = (TOKEN:gsub("one", "two")) } }, sent), 100000 - 3600))
+  local new = assert(GithubSignIn.fresh(text, fake({ { status = 200, body = (TOKEN:gsub("one", "two")) } }, sent), 100000 - 300))
   assert(new.token == "ghu_two" and new.kept ~= text and GithubSignIn.client(new.kept) == CLIENT)
   assert(sent[1]!.body["refresh_token"] == "ghr_one")
 end
@@ -61,7 +61,7 @@ end
 local function test_fresh_uses_what_is_left_where_github_refuses()
   local text = kept(100000)
   local refusal: GithubFixture.Reply = { status = 200, body = '{"error":"bad_refresh_token"}' }
-  assert(assert(GithubSignIn.fresh(text, fake({ refusal }, {}), 100000 - 3600)).token == "ghu_one")
+  assert(assert(GithubSignIn.fresh(text, fake({ refusal }, {}), 100000 - 300)).token == "ghu_one")
   local got, why = GithubSignIn.fresh(text, fake({ refusal }, {}), 100001)
   assert(got == nil and tostring(why):find("ghr_one", 1, true) == nil and tostring(why):find("ghu_one", 1, true) == nil, tostring(why))
   local none, bad = GithubSignIn.fresh("ghp_plain", fake({}, {}))

@@ -12,9 +12,11 @@
 ---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do print(name, #key) end
 
 local Auth = require("cosmic.agent.auth")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local sys = require("cosmic.sys")
 
 local record Keys
   --- The variable that stands for each provider's key.
@@ -75,13 +77,24 @@ function Keys.fault(provider: string, key: string): string?
   return nil
 end
 
---- Keeps `key` as `provider`'s in the file `path`, or with none forgets the one there.
-function Keys.keep(path: string, provider: string, key?: string): (true) | (nil, Failure)
-  local keys, why = Keys.read(path)
-  if keys == nil then return nil, why end
-  if key ~= nil then keys[provider] = key else keys[provider] = nil end
+--- Keeps as `provider`'s in the file `path` what `change` makes of the one kept now, and forgets it where that is "", which
+--- stands for none. No other process changes the file meanwhile: a lock beside it is held.
+function Keys.change(path: string, provider: string, change: function(kept: string): (string) | (nil, Failure)):
+    (true) | (nil, Failure)
   local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, made_why end
+  local fd, no_lock, lock_errno = sys.open(path .. ".lock", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
+  if fd == nil then return nil, Failure.of_errno(lock_errno, no_lock, path .. ".lock") end
+  local _lock <close> = Defer.new(function() local _, _ = sys.close(fd) end)
+  local locked, busy, busy_errno = sys.flock(fd, "exclusive", -1)
+  if not locked then return nil, Failure.of_errno(busy_errno, busy, path .. ".lock") end
+  local keys, why = Keys.read(path)
+  if keys == nil then return nil, why end
+  local had = keys[provider] or ""
+  local key, refused = change(had)
+  if key == nil then return nil, refused end
+  if key == had then return true end
+  if key ~= "" then keys[provider] = key else keys[provider] = nil end
   local rows: mut {string: Json.Value} = {}
   for name, held in pairs(keys) do
     rows[name] = held
@@ -91,6 +104,13 @@ function Keys.keep(path: string, provider: string, key?: string): (true) | (nil,
   -- The file a link leads to, and not the link: a key forgotten is then gone.
   local real, _ = Fs.absolute(path)
   return Fs.save(real or path, text .. "\n", 0x180)
+end
+
+--- Keeps `key` as `provider`'s in the file `path`, or with none forgets the one there.
+function Keys.keep(path: string, provider: string, key?: string): (true) | (nil, Failure)
+  return Keys.change(path, provider, function(_: string): (string) | (nil, Failure)
+    return key or ""
+  end)
 end
 
 --- The variables that stand for the keys in the file `path`, where `env` holds no credential of their provider. What the

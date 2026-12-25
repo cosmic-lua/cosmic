@@ -2,7 +2,8 @@
 --- Signs in to GitHub by the code of a GitHub App (its device flow, [`cosmic.github_device`]), so that `cosmic agent`
 --- pushes branches and opens pull requests as the person, with no token to make by hand. The App's client id is all that is
 --- needed: it is no secret. What the sign-in gives is kept as one text beside the API keys ([`cosmic.agent.keys`]), with the
---- client id; a token of an App lasts 8 hours, and [`GithubSignIn.fresh`] makes the next one before a run.
+--- client id. A token lasts 8 hours, and [`GithubSignIn.fresh`] makes the next one; where the App's setting "Expire user
+--- authorization tokens" is off, it does not end.
 ---
 ---     local kept = assert(GithubSignIn.ask("Iv23li0123456789", { timeout_ns = Clock.seconds(30) }, function(code: string, url: string)
 ---       print("Enter " .. code .. " at " .. url)
@@ -15,6 +16,7 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local GithubDevice = require("cosmic.github_device")
+local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 
 local record GithubSignIn
@@ -29,8 +31,9 @@ end
 
 local refuse <const> = Failure.refuser("github")
 
---- How long a token must last yet to be used for a run, in seconds: half of what GitHub gives one.
-local LEFT <const> = 4 * 60 * 60
+--- How long a token must last yet to be used for a run, in seconds. Not more, as to make a new one ends the old one, which
+--- another run may hold.
+local LEFT <const> = 10 * 60
 
 --- `token` of the App `client`, as it is kept.
 local function kept_as(client: string, token: GithubDevice.Token): (string) | (nil, Failure)
@@ -60,18 +63,29 @@ function GithubSignIn.ask(client: string, opts: GithubDevice.Options, show: func
   while Clock.monotonic_ns() < ends do
     local slept, cancelled = Clock.sleep(Clock.seconds(every))
     if slept == nil then return nil, cancelled end
-    local got, refused = GithubDevice.poll(client, code.device_code, opts)
-    if got == nil then return nil, refused end
-    local token = got.token
-    if token ~= nil then return kept_as(client, token) end
-    every = math.max(every, got.interval_seconds or 0)
+    -- A request that did not get through is made again: the person may be at the page.
+    local reached = true
+    local got, refused = GithubDevice.poll(client, code.device_code, { ...opts,
+      request = function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+        local reply, lost = (opts.request or Http.request)(method, url, how)
+        reached = reply ~= nil and reply.status < 500
+        if reply == nil then return nil, lost end
+        return reply
+      end })
+    if got ~= nil then
+      local token = got.token
+      if token ~= nil then return kept_as(client, token) end
+      every = math.max(every, got.interval_seconds or 0)
+    elseif reached then
+      return nil, refused
+    end
   end
   return refuse("the code expired: start again")
 end
 
 --- A token of `kept`, the text that [`GithubSignIn.ask`] gave, to use at `now` (Unix seconds; the time where nil): the one
---- it holds where that lasts 4 hours yet, else a new one. A new one uses up what `kept` held to make it with, so its `kept`
---- is to be kept first.
+--- it holds where that lasts 10 minutes yet, else a new one. A new one uses up what `kept` held to make it with, so ask for
+--- it while no other process can ([`Keys.change`]), and keep its `kept` before it is used.
 function GithubSignIn.fresh(kept: string, opts: GithubDevice.Options, now?: integer): (GithubSignIn.Fresh) | (nil, Failure)
   local held, _ = Json.decode_object(kept)
   local client = Json.string_of(held and held["client"])

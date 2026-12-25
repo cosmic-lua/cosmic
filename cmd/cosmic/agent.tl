@@ -2852,24 +2852,18 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   worker = worker, key = key,
 }
 
---- A token of `kept`, the sign-in to GitHub in the file `path`. A new one is made where it ends soon, and kept there before
---- it is used, as what makes the next is in it.
-local function github_token(path: string, kept: string): (string) | (nil, Failure)
-  local got, why = GithubSignIn.fresh(kept, { timeout_ns = Clock.seconds(10) })
-  if got == nil then
-    -- Another run may have made a new one meanwhile.
-    local now, _ = Keys.read(path)
-    local later = now and now[Keys.GITHUB]
-    if later == nil or later == kept then return nil, why end
-    got, why = GithubSignIn.fresh(later, { timeout_ns = Clock.seconds(10) })
-    if got == nil then return nil, why end
-    kept = later
-  end
-  if got.kept ~= kept then
-    local saved, unsaved = Keys.keep(path, Keys.GITHUB, got.kept)
-    if saved == nil then return nil, unsaved end
-  end
-  return got.token
+--- A token of the sign-in to GitHub that is kept in the file `path`: a new one where it ends soon, which is kept there first,
+--- as what makes the next is in it.
+local function github_token(path: string): (string) | (nil, Failure)
+  local token = ""
+  local kept, why = Keys.change(path, Keys.GITHUB, function(before: string): (string) | (nil, Failure)
+    local got, refused = GithubSignIn.fresh(before, { timeout_ns = Clock.seconds(10) })
+    if got == nil then return nil, refused end
+    token = got.token
+    return got.kept
+  end)
+  if kept == nil then return nil, why end
+  return token
 end
 
 --- `io` with the keys that `cosmic agent key` keeps in what its `env` reads, where that has no credential of their
@@ -2900,8 +2894,7 @@ local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
   for _, provider in ipairs(Keys.PROVIDERS) do
     if unset[Keys.VARIABLES[provider] or ""] ~= nil then names[#names + 1] = provider end
   end
-  local sign_in = unset["GITHUB_TOKEN"]
-  if sign_in == nil then
+  if unset["GITHUB_TOKEN"] == nil then
     return { ...io, env = function(name: string): string?
       if name == KEPT then return table.concat(names, " ") end
       return unset[name] or io.env(name)
@@ -2914,9 +2907,9 @@ local function with_kept(io: verb.Io, complain: function(line: string)): verb.Io
   local function github(): string?
     if asked then return token end
     asked = true
-    local got, refused = github_token(path, sign_in)
+    local got, refused = github_token(path)
     if got == nil then
-      complain(tostring(refused) .. "; sign in again: cosmic agent key github")
+      complain(tostring(refused) .. "; this run goes on without GitHub (cosmic agent key github signs in again)")
     end
     token = got
     return got
