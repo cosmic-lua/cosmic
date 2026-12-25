@@ -397,6 +397,27 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   -- A worker held to another policy is ended: a sandbox narrowed between runs holds the next one.
   if lines ~= nil then Worker.close(set) end
+  local argv: mut {string} = {}
+  for _, word in ipairs(set.argv) do
+    argv[#argv + 1] = word
+  end
+  argv[#argv + 1] = "--modules"
+  argv[#argv + 1] = if modules == "" then "none" else modules end
+  if Pages.here() then
+    -- The page alone can hold an instance, and its worker has nothing of this one's.
+    if opts.policy ~= nil then
+      return nil, Failure.new("worker: a program in a page has no sandbox to hold it with")
+    end
+    local words, words_why = Json.encode(Json.array({ table.unpack(argv, 2) }))
+    if words == nil then return nil, words_why end
+    local talk, output = Pages.run(words)
+    if talk == nil then return nil, Failure.within(output, "worker: starting it") end
+    local page_lines = Stream.lines(talk)
+    set.writer, set.lines, set.output = talk, page_lines, output
+    set.held, set.held_commands, set.held_modules, set.read_only = nil, commands, modules, {}
+    set.started = set.started + 1
+    return page_lines
+  end
   local policy: Sandbox.Policy? = nil
   local temp: Worker.Temp? = nil
   local given = opts.policy
@@ -420,22 +441,6 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
     end
   end
   local base = set.base
-  local argv: mut {string} = {}
-  for _, word in ipairs(set.argv) do
-    argv[#argv + 1] = word
-  end
-  argv[#argv + 1] = "--modules"
-  argv[#argv + 1] = if modules == "" then "none" else modules end
-  if Pages.here() then
-    -- The page runs it as an instance of its own, with memory and files of its own, so nothing holds it besides.
-    local talk, output = Pages.run({ table.unpack(argv, 2) })
-    if talk == nil then return nil, Failure.within(output, "worker: starting it") end
-    local page_lines = Stream.lines(talk)
-    set.writer, set.lines, set.output = talk, page_lines, output
-    set.held, set.held_commands, set.held_modules, set.read_only = opts.policy, commands, modules, {}
-    set.started = set.started + 1
-    return page_lines
-  end
   local ask = if base ~= nil and policy ~= nil then base.ask_connect else nil end
   set.asking = 0
   local handle, why = Child.start(argv, { cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
