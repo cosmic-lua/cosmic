@@ -92,11 +92,11 @@ export class Kernel {
     const changes = await Promise.all(paths.map(async path => {
       const [, blob = null, mode] = known.get(path) ?? [];
       if (known.has(path) || !heard) return [path, blob, mode];
-      const file = await this.held(path);
-      return [path, file?.blob ?? null, file?.mode ?? 0o644];
+      // It is kept, whether or not it can be read now: a program then has what it had.
+      try { const file = await this.held(path); return [path, file?.blob ?? null, file?.mode ?? null]; } catch (error) { console.error(error); return [path]; }
     }));
     for (const [path, blob] of changes) if (known.has(path) && blob) this.files.set(path, {at, blob}); else this.files.delete(path);
-    for (const program of this.live) { const news = program === from ? changes.filter(([path]) => !known.has(path)) : changes; if (news.length) program.tell(news); }
+    for (const program of this.live) { const news = changes.filter(([path, blob]) => blob !== undefined && (program !== from || !known.has(path))); if (news.length) program.tell(news); }
     for (const [path] of changes) this.changed?.(path, from);
   }
   /** The bytes of `path`, or null where there is no such file. */

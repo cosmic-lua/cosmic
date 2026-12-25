@@ -278,7 +278,7 @@ export class BlobBytes extends MemoryBytes {
   }
   read(into, at) { this.load(); return super.read(into, at); }
   room(size) { this.load(); super.room(size); }
-  resize(size) { if (size === 0) { this.blob = null; this.size = 0; } super.resize(size); }
+  resize(size) { if (size === 0 && this.blob) { this.blob = null; this.size = 0; } super.resize(size); }
 }
 const memoryFiles = {create: () => new MemoryBytes(), move() {}, remove() {}, list: () => []};
 

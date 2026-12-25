@@ -34,22 +34,26 @@ const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = 
 const known = node => ({bytes: node.bytes, count: node.bytes?.changes, mode: node.mode});
 const same = (node, was) => !!was && node.bytes === was.bytes && node.bytes?.changes === was.count;
 
-/** Puts the file or the empty directory `name` of the page in the program's memory. */
+/** The mode of a file for which nobody chose one: a program is one that runs. */
+const usual = blob => new FileReaderSync().readAsText(blob.slice(0, 16)) === 'SQLite format 3\0' ? 0o755 : 0o644;
+/** Puts the file or the empty directory `name` of the page in the program's memory, with `mode`, or null where nobody chose one. */
 function place(name, blob, mode) {
   const path = inside(name);
   host.parents(path);
   if (name.endsWith('/')) return void kept.set(name, {});
-  const node = host.node('file', new BlobBytes(blob), host.store(path).store, mode);
+  const node = host.node('file', new BlobBytes(blob), host.store(path).store, mode ?? usual(blob));
   host.nodes.set(path, node); kept.set(name, known(node));
 }
-/** Takes a file that another program wrote, or removed, but leaves one that this program has open or has changed. */
+/** Takes a file that another program wrote, or removed, but leaves one that this program has open or has changed. It has the
+ *  mode that it had where `mode` is undefined. */
 function take(name, blob, mode) {
   const node = host.nodes.get(inside(name)), was = kept.get(name);
   if (!name.endsWith('/') && node && (node.kind !== 'file' || node.users > 0 || !same(node, was))) return;
   if (blob) {
-    place(name, blob, mode ?? node?.mode);
-    // A mode that this program chose meanwhile is still to be told.
-    if (mode === undefined && was) kept.get(name).mode = was.mode;
+    const chose = was && node && node.mode !== was.mode;
+    place(name, blob, mode === undefined ? node?.mode : mode);
+    // A mode that this program chose meanwhile stays, and is still to be told.
+    if (chose) host.nodes.get(inside(name)).mode = node.mode;
   } else { kept.delete(name); if (!name.endsWith('/')) host.nodes.delete(inside(name)); }
 }
 
@@ -107,8 +111,7 @@ self.onmessage = async ({data}) => {
     for (let at = BUILDS.lastIndexOf('/'); at > HOME.length; at = BUILDS.lastIndexOf('/', at - 1)) host.nodes.get(BUILDS.slice(0, at)).mode = 0o700;
   }
   // A database may be a program, which starts only with a mode that lets it.
-  const runs = blob => new FileReaderSync().readAsText(blob.slice(0, 16)) === 'SQLite format 3\0';
-  for (const [name, blob, mode] of files) place(name, blob, mode ?? (runs(blob) ? 0o755 : 0o644));
+  for (const [name, blob, mode] of files) place(name, blob, mode);
   host.stdin.opened();
   // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
   // rest is for whoever reads next.
