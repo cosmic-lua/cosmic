@@ -1228,32 +1228,18 @@ function log() {
 
 // --- pages of tailnet machines, each in a frame with an origin of its own ----------------------
 /** Reads `url`, of the tab's own files or of a site of the tailnet or the tunnel, as `init` says: method, headers, body, `from` (the
- *  site whose page asks), `page` (it is to be shown). */
-async function read(url, {method, headers, body, from, page, at} = {}) {
-  const to = new URL(url);
+ *  site whose page asks) or `own` (it asks as a page of its own site), `page` (it is to be shown). An address as it was typed may lack the
+ *  scheme, which cosmic finds. */
+async function read(url, {method, headers, body, from, own, page, at} = {}) {
+  const bare = !/^(\w+:\/\/|tab:)/.test(url), to = new URL(bare ? 'http://' + url.trim() : url);
+  // The name as the browser reads it: an international one in its ASCII form, and no user.
+  const href = bare ? url.trim().replace(/^[^/?#]*?(?=(:\d*)?([/?#]|$))/, to.hostname) : to.href;
   if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
-  const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, at, body: body == null ? undefined : to64(body)});
+  const got = await cosmic('fetch', {url: href, method: method === undefined ? undefined : String(method), headers, from, own, page, at, body: body == null ? undefined : to64(body)});
   // The node and the browser must read the address as the same site, or one could pass for another.
   if (new URL(got.url).origin !== got.site) throw new Error('an address that can be read in two ways: ' + got.url);
   return {status: got.status, type: got.type, bytes: from64(got.body), url: got.url, headers: got.headers, cookies: got.cookies, from: got.from};
-}
-/** Reads what was typed: a name alone is a Service, whose site is https, or a machine, whose site is mostly http. */
-async function typed(text, init) {
-  if (/^(\w+:\/\/|tab:)/.test(text)) return read(text, init);
-  // As the browser reads it: an international name in its ASCII form, and no user.
-  const host = plain(new URL('http://' + text.trim()).hostname), {tunnel} = await cosmic('hello');
-  // With a tunnel and no tailnet, there are no machines to know.
-  const {services, exit} = await cosmic('status').catch(error => { if (tunnel.wanted) return {services: []}; throw error; });
-  // A public site, which an exit node or the tunnel carries: https, and never less because it was not reached there.
-  const {address, own} = (exit || tunnel.all) && host.includes('.') ? await cosmic('lookup', {host}) : {own: true};
-  if (!address && !own) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
-  const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
-  try { return await read(first + text.trim(), init); } catch (error) {
-    // Nothing listens there. What else fails, such as a certificate, is not a reason to go on without TLS.
-    if (!/cannot dial/.test(error.message)) throw error;
-    try { return await read((first === 'https://' ? 'http://' : 'https://') + text.trim(), init); } catch (second) { throw /cannot dial/.test(second.message) ? error : second; }
-  }
 }
 /** Whether `host` opens here: the tailnet has it, or the WireGuard tunnel or an exit node carries it. */
 const known = async host => await kernel.route(plain(host)) === 'node';
@@ -1289,11 +1275,7 @@ async function part(url) {
     if (text.length > BODY_MOST) throw new Error('the answer has more than 4 MB');
     return text;
   }
-  // A machine has its whole name in its certificate, by which the node calls it.
-  // The tailnet of this tab, and no other that shares a machine with it.
-  const {dns: own = '', peers = [], services = []} = url.protocol === 'https:' && !url.hostname.includes('.') ? await cosmic('status').catch(() => ({})) : {}, bare_dns = name => (name ?? '').replace(/\.$/, '').toLowerCase();
-  const suffix = bare_dns(own).replace(/^[^.]*/, ''), dns = suffix && [...services, ...peers].map(one => bare_dns(one.dns)).find(dns => dns === url.hostname + suffix);
-  const from = dns ? `https://${dns}${url.port ? ':' + url.port : ''}` : url.origin, got = await read(from + url.pathname + url.search, {from});
+  const got = await read(url.origin + url.pathname + url.search, {own: true});
   if (got.status < 200 || got.status > 299) throw new Error(`${url.host} answered ${got.status}`);
   if (got.bytes.length > BODY_MOST) throw new Error('the answer has more than 4 MB');
   return decoder.decode(got.bytes);
@@ -1477,7 +1459,7 @@ function browse(url, from, {agent, title, html} = {}) {
     where.value = next; w.title('Loading ' + next); keep.textContent = 'Keep';
     let page;
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
-    else try { page = await typed(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
+    else try { page = await read(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
     if (mine !== turn) return;
     // Its components are put in as it is shown: the file keeps their tags.
     let wrong = [];

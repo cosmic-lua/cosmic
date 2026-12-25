@@ -105,6 +105,23 @@ function Ways.suffix(dns: string): string
   return if String.contains(rest, ".") then rest else "" end
 end
 
+--- The name in `typed`, which has no scheme: of `grafana:3000/d`, `grafana`.
+function Ways.host(typed: string): string
+  return ((typed:match("^%[([^%]]*)%]") or typed:match("^[^/?#:]*") or ""):lower():gsub("%.$", ""))
+end
+
+--- The addresses to try, in this order, for `typed`, which has no scheme. A `public` site is asked by https, or by http at a port that it
+--- names, and never by less because it was not reached. A machine's site is mostly http, and one of a Tailscale `service` is https; where nothing
+--- listens for the one, the other is tried.
+function Ways.sites(typed: string, service: boolean, public: boolean): {string}
+  local http, https = "http://" .. typed, "https://" .. typed
+  if public then
+    local port = typed:match("^[^/?#%[]*:(%d+)") or typed:match("^%[[^%]]*%]:(%d+)")
+    return { if port ~= nil and port ~= "443" then http else https end }
+  end
+  return if service or String.ends_with(Ways.host(typed), ".ts.net") then { https, http } else { http, https } end
+end
+
 --- Whether `host` is a company's, whose key goes by the browser alone.
 function Ways.company(host: string): boolean
   for _, one in ipairs(Ways.COMPANIES) do
