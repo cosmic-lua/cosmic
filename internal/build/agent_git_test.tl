@@ -221,6 +221,23 @@ return { oid = pushed.oid, number = pull.number, url = pull.url, outside = tostr
   bodiless = tostring(bodiless), untitled = tostring(untitled), unbranched = tostring(unbranched) }
 ]]
 
+--- A push that was judged is read twice in processes held as the snippets are, and sent where both reads tell the same.
+local function test_a_judged_push_is_read_in_the_sandbox()
+  local dir = assert(Fs.mkdtemp("agent-git-"))
+  repository(dir)
+  local w = Worker.new()
+  local policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  local forge = forge_for("refs/heads/agent/more", {})
+  local script = assert(forge.script)
+  local reads = Tools.reads(w, dir, policy, forge.timeout_ns)
+  local sends = assert(AgentGithub.carried({ ...forge, script = { script[1]! } }, reads, "agent/more"))
+  assert(assert(sends.given):find('"files":["a.txt"', 1, true) ~= nil, sends.given)
+  forge.judged = { ["agent/more"] = sends }
+  local pushed = assert(AgentGithub.push(forge, reads, "agent/more"))
+  Worker.close(w)
+  assert(pushed.oid == sends.head)
+end
+
 --- A snippet pushes HEAD to a prefixed branch and opens a pull request of it; the agent's process holds the token,
 --- and a branch outside the prefix is refused. With no credential, both calls say how to set one; under --sandbox
 --- read, neither is made.

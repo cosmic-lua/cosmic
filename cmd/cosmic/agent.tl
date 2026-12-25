@@ -916,8 +916,8 @@ local record Meant
   --- What it does, and with what ([`Judge.Act`]).
   does: string
   given?: string
-  --- The commit that a push would send.
-  head?: string
+  --- What a push would send.
+  sends?: AgentGithub.Carried
   --- Why a judge cannot know what it does.
   unread?: string
   --- Why it would fail, so that nobody is asked.
@@ -946,7 +946,7 @@ local function act_of(s: Agent.Session, call: Agent.Call): Meant?
       if forge == nil then return nil end
       local found, why = AgentGithub.carried(forge, Agent.reads(s, forge.timeout_ns), Json.string_of(input["branch"]) or "")
       if found == nil then return { does = does, refused = tostring(why) } end
-      return { does = does, given = found.given, unread = found.unread, head = found.head }
+      return { does = does, given = found.given, unread = found.unread, sends = found }
     end
     return { does = "open a pull request on " .. where, given = Json.encode(input) }
   end
@@ -994,9 +994,9 @@ local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Back
     local act = act_of(s, call)
     if act == nil then return nil end
     local refused = act.refused or judged:refusal(act.does, act.given, act.unread)
-    local head = act.head
-    if refused == nil and head ~= nil and forge ~= nil then
-      forge.judged = { [Json.string_of(call.input["branch"]) or ""] = head }
+    local sends = act.sends
+    if refused == nil and sends ~= nil and forge ~= nil then
+      forge.judged = { [Json.string_of(call.input["branch"]) or ""] = sends }
     end
     return refused
   end
@@ -2620,11 +2620,10 @@ local function mark_run(r: Run, mode: string): boolean
       for _, line in ipairs(said or {}) do
         r.complain(line)
       end
-      if said == nil and mode == "write" then
+      if said == nil then
         r.complain(left_why)
-        return false
+        if mode == "write" then return false end
       end
-      if said == nil then r.complain(left_why) end
       local marked, mark_why = new_mark(locks)
       if marked ~= nil then
         r.mark, r.mark_file, r.mark_lock = marked.mark, marked.file, marked.lock
@@ -2633,8 +2632,12 @@ local function mark_run(r: Run, mode: string): boolean
       why = mark_why
     end
   end
+  if mode == "write" then
+    r.complain("no run starts under --sandbox write, as nothing would end a process that it leaves behind: " .. why)
+    return false
+  end
   r.complain("a process that the sandbox held and that is left behind is not ended with the run: " .. why)
-  return mode ~= "write"
+  return true
 end
 
 --- The line a person types at the terminal `fd`, which does not show it; nil where they leave with Ctrl-C or Ctrl-D.

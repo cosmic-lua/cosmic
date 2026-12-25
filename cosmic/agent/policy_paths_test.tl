@@ -20,7 +20,8 @@ local function test_a_worktree_reaches_its_repository()
   assert(Fs.write(repo .. "/tracked.txt", "x"))
   assert(Fs.mkdirs(common))
   assert(Fs.write(common .. "/HEAD", "ref: refs/heads/main\n"))
-  assert(Fs.write(common .. "/config", "[core]\n\tbare = false\n"))
+  -- A format that cosmic.git does not read, and git does.
+  assert(Fs.write(common .. "/config", "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n"))
   local function worktree(name: string, dotgit_text?: string): string
     local at = scratch()
     local gitdir = common .. "/worktrees/" .. name
@@ -392,7 +393,7 @@ end
 
 --- A directory that a command could write once, and made to look like the repository of the working directory, is not
 --- granted to a later run: it is not named as git names one.
-local function test_a_directory_named_as_no_repository_is_not_granted()
+local function test_a_directory_not_named_as_a_repository_is_left_out()
   local work, data = assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch()))
   local function forged(gitdir: string): Sandbox.Policy
     assert(Fs.mkdirs(gitdir .. "/objects"))
@@ -405,6 +406,12 @@ local function test_a_directory_named_as_no_repository_is_not_granted()
   assert(not allows(forged(data), data .. "/secret", "r"))
   assert(not allows(forged(data .. "/modules/x"), data .. "/modules/x/HEAD", "r"))
   assert(allows(forged(data .. "/.git/modules/x"), data .. "/.git/modules/x/HEAD", "rwc"))
+  assert(allows(forged(data .. "/.git/worktrees/w/modules/x"), data .. "/.git/worktrees/w/modules/x/HEAD", "rwc"))
+  -- The start says so, unless the person grants it.
+  local _ = forged(data)
+  local told = Policy.left_out(work, { mode = "write", network = false, grants = {} })
+  assert(#told == 1 and told[1]!:find("--grant " .. data .. ":rwc", 1, true) ~= nil, tostring(told[1]))
+  assert(#Policy.left_out(work, { mode = "write", network = false, grants = { { path = data, letters = "rwc" } } }) == 0)
   -- A FIFO there does not hold the start.
   assert(Fs.remove(work .. "/.git"))
   assert(sys.mkfifo(work .. "/.git", 0x180))

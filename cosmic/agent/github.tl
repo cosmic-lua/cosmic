@@ -53,6 +53,8 @@ local record AgentGithub
     given?: string
     --- Why `given` is nil.
     unread?: string
+    --- The objects that the origin said it holds.
+    haves: {string}
   end
 
   --- What is asked of the repository ([`AgentGithub.read`]).
@@ -109,8 +111,8 @@ local record AgentGithub
     --- branch it pushed there, and the commit it pushed to it: an earlier run's too, where the session was gone on
     --- with or forked (cosmic.agent.sessions keeps them).
     pushed: mut {string: mut {string: string}}
-    --- The only commit a push may carry now, by its branch, where someone judged one ([`AgentGithub.carried`]).
-    mut judged?: {string: string}
+    --- The only thing a push may carry now, by its branch, where someone judged one ([`AgentGithub.carried`]).
+    mut judged?: {string: AgentGithub.Carried}
     --- Keeps a push past this run, where set, so that a session gone on with later moves the branch forward: the
     --- repository as `pushed` names it, the branch and the commit.
     keep?: function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
@@ -371,7 +373,8 @@ end
 
 --- What the commits of `head` that `haves` lack say and change.
 local function told(repo: Git.Repo, head: string, haves: {string}): (AgentGithub.Carried) | (nil, Failure)
-  local too_much: AgentGithub.Carried = { head = head, unread = "the push sends more than auto mode can read" }
+  local too_much: AgentGithub.Carried = { head = head, haves = haves, unread = "the push sends more than auto mode can read " ..
+      "(where the clone lacks what the origin holds now, a git fetch makes it less)" }
   local commits, log_why = repo:log({ from = head, without = haves, limit = MOST_COMMITS + 1 })
   if commits == nil then return nil, log_why end
   if #commits > MOST_COMMITS then return too_much end
@@ -397,7 +400,7 @@ local function told(repo: Git.Repo, head: string, haves: {string}): (AgentGithub
   table.sort(files)
   local text, why = Json.encode({ commits = Json.array(messages), files = Json.array(files) })
   if text == nil then return nil, why end
-  return { head = head, given = text }
+  return { head = head, haves = haves, given = text }
 end
 
 --- What `asked` asks of `repo`; nil and why where a push of its HEAD is refused.
@@ -417,10 +420,13 @@ function AgentGithub.read(repo: Git.Repo, asked: AgentGithub.Asked): (AgentGithu
       return refuse("HEAD does not descend from " .. old .. ", which this session pushed to the branch: push to a new branch")
     end
   end
-  -- The origin's tags, and refs this clone never fetched, may name what is no commit here.
+  -- The origin may hold what this clone never fetched, and a tag may name what is no commit.
   local haves: mut {string} = {}
   for _, oid in ipairs(asked.haves or {}) do
-    if repo:has(oid) and repo:commit_info(oid) ~= nil then haves[#haves + 1] = oid end
+    if repo:has(oid) then
+      local commit, _ = repo:log({ from = oid, limit = 1 })
+      if commit ~= nil then haves[#haves + 1] = commit[1]!.oid end
+    end
   end
   local carried: AgentGithub.Carried? = nil
   if asked.tells == true then
@@ -470,7 +476,7 @@ function AgentGithub.carried(forge: AgentGithub.Forge, reads: AgentGithub.Reads,
   end
   local found, why = reads({ haves = haves, tells = true })
   if found == nil then return nil, why end
-  return { head = found.head, given = found.given, unread = found.unread }
+  return { head = found.head, given = found.given, unread = found.unread, haves = haves }
 end
 
 --- Pushes the HEAD that `reads` reads to the origin as `branch`: a new branch, or one this session pushed, moved forward.
@@ -489,7 +495,7 @@ function AgentGithub.push(forge: AgentGithub.Forge, reads: AgentGithub.Reads, br
   if judging ~= nil and judged == nil then
     return refuse("the push to " .. branch .. " was not judged: push again")
   end
-  local found, found_why = reads({ head = judged, old = old })
+  local found, found_why = reads({ head = if judged ~= nil then judged.head else nil end, old = old })
   if found == nil then return nil, found_why end
   if found.default == branch then
     return refuse("the branch " .. branch .. " is the origin's default branch")
@@ -499,8 +505,14 @@ function AgentGithub.push(forge: AgentGithub.Forge, reads: AgentGithub.Reads, br
   if to == nil then return nil, to_why end
   local done, push_why = Git.push_pack(to.url, { ref = "refs/heads/" .. branch, new = head, old = old },
     function(haves: {string}): (string) | (nil, Failure)
-      local packed, pack_why = reads({ head = head, haves = haves, packs = true })
+      -- One read tells what the pack holds and makes it: a command may have changed since where the history ends
+      -- (`.git/shallow`), and so what the judge was told.
+      local packed, pack_why = reads({ head = head, haves = if judged ~= nil then judged.haves else haves end,
+        tells = judged ~= nil, packs = true })
       if packed == nil then return nil, pack_why end
+      if judged ~= nil and (packed.given ~= judged.given or packed.unread ~= judged.unread) then
+        return refuse("what the push sends changed since it was judged: push again")
+      end
       local pack = packed.pack
       if pack == nil then return refuse("no pack was made") end
       return pack

@@ -176,15 +176,37 @@ local function test_a_judged_push_carries_what_was_judged(tmp: string)
     tostring(sends.given))
   local got, why = carried(forge, repo, "main")
   refused(got, why, "does not start with agent/")
-  forge.judged = { ["agent/x"] = base }
+  forge.judged = { ["agent/x"] = { ...sends, head = base } }
   local pushed, push_why = push(forge, assert(Git.open(dir)), "agent/x")
   refused(pushed, push_why, "HEAD moved to " .. head)
+  -- Where the history ends is a command's to write: what was judged of a history cut short is not the whole that is sent.
+  local origin = advertised({ { "refs/heads/main", base }, { "refs/tags/unknown", THIRD } })
+  assert(Fs.write(dir .. "/.git/shallow", head .. "\n"))
+  local cut = assert(carried(scripted(forge, { origin }), repo, "agent/x"))
+  assert(cut.head == head and cut.given ~= sends.given)
+  assert(Fs.remove(dir .. "/.git/shallow"))
+  forge.judged = { ["agent/x"] = cut }
+  pushed, push_why = push(scripted(forge, { origin, reported("refs/heads/agent/x") }), repo, "agent/x")
+  refused(pushed, push_why, "what the push sends changed since it was judged")
+  forge.judged = { ["agent/x"] = sends }
+  assert(push(scripted(forge, { origin, reported("refs/heads/agent/x") }), repo, "agent/x"))
+  forge.judged = nil
   local _ = commit("long.txt", "x")
   for n = 1, 50 do
     local _ = commit("long.txt", tostring(n))
   end
   sends = assert(carried(forge, repo, "agent/x"))
   assert(sends.given == nil and assert(sends.unread):find("more than auto mode can read", 1, true) ~= nil)
+end
+
+--- An annotated tag of the origin says that it holds the commit that the tag names.
+local function test_a_tag_of_the_origin_holds_its_commit(tmp: string)
+  local repo = scratch(tmp, ORIGIN)
+  local function told(oid: string): string
+    return assert(assert(carried(forge_of({ advertised({ { "refs/tags/v1", oid } }) }), repo, "agent/x")).given)
+  end
+  local tag, commit = "282b19966d72a810b3332c2f7f2305c8934d14ea", "f0f5f8b007a63964697ba58b7f7b0119a6b800f6"
+  assert(told(tag) == told(commit) and told(tag) ~= told(ZERO), told(tag))
 end
 
 --- An App's installation token is made for the origin once, and used again within its time; a key that cannot be
@@ -218,9 +240,7 @@ local function test_push_makes_a_branch_and_moves_it_forward(tmp: string)
   local repo = scratch(tmp, ORIGIN)
   local sent: mut {string} = {}
   local forge = forge_of({ advertised({}), reported("refs/heads/agent/x") }, sent)
-  forge.judged = { ["agent/x"] = THIRD }
   local pushed = assert(push(forge, repo, "agent/x"))
-  forge.judged = nil
   assert(pushed.branch == "agent/x" and pushed.oid == THIRD, pushed.oid)
   assert(sent[1]!:find("^GET /whilp/scratch.git/info/refs%?service=git%-receive%-pack ") ~= nil, sent[1]!)
   assert(sent[2]!:find("Authorization: Basic " .. Codec.base64("x-access-token:t") .. "\r\n", 1, true) ~= nil,

@@ -432,6 +432,20 @@ local function test_sessions_are_kept_and_go_on()
   assert(found == 1, tostring(found))
 end
 
+--- A name or an address of the person's that no variable can hold, or that is no person's by its length, does not stop
+--- the start: the commands have none then.
+local function test_a_name_that_no_variable_holds_stops_no_start()
+  home = scratch()
+  assert(Env.with("GIT_AUTHOR_EMAIL", "a@example.com", function()
+    for _, name in ipairs({ "A\tB", ("x"):rep(5000), "Ann" }) do
+      assert(Env.with("GIT_AUTHOR_NAME", name, function()
+        local seen = cli({ "policy" }, KEYED, {})
+        assert(seen.code == 0, seen.err)
+      end))
+    end
+  end))
+end
+
 local function test_the_sandbox_on_the_command_line()
   home = scratch()
   local outside = scratch()

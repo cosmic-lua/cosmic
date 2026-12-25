@@ -109,7 +109,8 @@
 --- trust, or run with --sandbox read. In a git worktree, whose .git is a
 --- file ("gitdir: path"), or a submodule, the git directories it names are
 --- granted as the working directory is, where they are named as git names
---- them (.git, .bare, .git/modules/) and name the worktree back.
+--- them (.git, name.git, .bare, or within .git) and name the worktree back;
+--- one with another name needs --grant.
 ---
 --- The program that runs the agent is read and run: where the working
 --- directory holds it (./bin/cosmic), what holds it there (./bin) is
@@ -347,23 +348,20 @@ local function whole_from(root: string, path: string): string
   return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
 end
 
---- Whether the directory `dir` is named as one that git keeps a repository in: `.git`, `project.git` or `.bare`, or a
---- submodule's in `.git/modules`. A command that could write some other directory for one run cannot make it look like
---- the repository of the working directory, and so have it granted to every later run.
+--- Whether the directory `dir` is named as one that git keeps a repository in: `.git`, `project.git` or `.bare`, or one
+--- that git keeps within `.git`, as a submodule's. A command that could write a directory for one run can make it look
+--- like the repository of the working directory, which every later run is granted. So one with another name, which may
+--- hold anything of the person's, is granted only where the person names it.
 local function named_as_git(dir: string): boolean
   local name = Fs.basename(dir):lower()
-  return name:sub(-4) == ".git" or name == ".bare" or dir:find("/.git/modules/", 1, true) ~= nil
+  return name:sub(-4) == ".git" or name == ".bare" or dir:find("/.git/", 1, true) ~= nil
 end
 
---- Where the git worktree checked out at `root` keeps its repository, where that is outside `root`: its own git directory
---- and the one it shares with the other worktrees, by their real names. Both are granted only where they name `root`
---- back ([`Git.Repo.names_worktree`]), since a command can write `root/.git`, and are named as git names them.
+--- Where the git worktree checked out at `root` keeps its repository, where that is outside `root` ([`Git.outside`]) and
+--- named as git names one.
 local function worktree_dirs(root: string): {string}
-  local repo, _ = Git.open(root, { plain = true })
-  if repo == nil or repo.worktree ~= root or not repo:names_worktree() or not named_as_git(repo.commondir) then
-    return {}
-  end
-  return { repo.gitdir, repo.commondir }
+  local dirs = Git.outside(root)
+  return if named_as_git(dirs[#dirs] or "") then dirs else {} end
 end
 
 --- [`OPEN_FILES`], or this process's own soft limit where that is lower: one the system has taken, where macOS may
@@ -557,8 +555,8 @@ end
 
 --- What [`Policy.of`] leaves out of the policy `config` asks for in `cwd`
 --- though the person's environment names it, since a command may have
---- planted a link that leads there: a line for each entry of PATH, and for
---- SSL_CERT_FILE, saying why and what to do. A directory that is there all
+--- planted a link that leads there: a line for each entry of PATH, for
+--- SSL_CERT_FILE and for a worktree's repository, saying why and what to do. A directory that is there all
 --- the same, by a grant or by another entry, is not told of.
 function Policy.left_out(cwd: string, config: Policy.Config): {string}
   local out: mut {string} = {}
@@ -590,6 +588,18 @@ function Policy.left_out(cwd: string, config: Policy.Config): {string}
       out[#out + 1] = line
       -- Told of once.
       there[#there + 1] = real
+    end
+  end
+  local outside = Git.outside(root)
+  local shared = outside[#outside]
+  if shared ~= nil and not named_as_git(shared) then
+    local granted = false
+    for _, g in ipairs(config.grants) do
+      if Fs.within(shared, reached(whole_from(root, g.path))) then granted = true end
+    end
+    if not granted then
+      out[#out + 1] = "the repository of this worktree is left out: " .. shared .. " is not named as git names one " ..
+        "(.git, name.git or .bare); if it is yours, add --grant " .. shared .. ":rwc"
     end
   end
   local cert_file = config.cert_file or ""

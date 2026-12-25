@@ -442,7 +442,9 @@ What the default sandbox holds:
   programs (`/usr`, `/bin`, the directories on `PATH`), and read the
   files programs need, such as `/etc/ssl`. Nothing else is there.
 - **Git.** A repository in the working directory is the commands' to
-  change, its `.git` too, as are the git directories of a worktree. So
+  change, its `.git` too, as are the git directories of a worktree or a
+  submodule. Where a worktree's repository is not named `.git`,
+  `name.git` or `.bare`, the start says so, and `--grant` adds it. So
   `git commit` works by [`Host.bash`], and [`Host.git_add`] and
   [`Host.git_commit`] work without `--commands`. A command may also
   leave a hook, or a setting such as `core.fsmonitor`. Your next git
@@ -498,9 +500,9 @@ These flags change it:
   world (`openWorldHint` false). Without `--auto` these are made with
   no question. Its yes is for one of them, made once. Of a push it reads
   the commit messages and the names of the files, not what is in them.
-  A push that adds more than 50 commits, or whose clone records no default
-  branch of origin (`git remote set-head origin -a` does), it cannot
-  judge. Where it is not sure, a `chat` at a terminal asks you about that
+  A push that adds more than 50 commits it cannot judge. What it adds is
+  what the origin lacks and this clone knows of, so run `git fetch` where
+  others pushed since. Where it is not sure, a `chat` at a terminal asks you about that
   act. Elsewhere the model is told to end its turn and ask you: say what
   you allow in your own words, as a bare yes does not tell the judge what
   you mean. In a `chat` at a terminal, `/auto` turns auto mode on or off

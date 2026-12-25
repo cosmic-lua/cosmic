@@ -389,9 +389,6 @@ local record Git
     read: function(Repo, oid: string): (Object) | (nil, Failure)
     --- Whether the store holds `oid`.
     has: function(Repo, oid: string): boolean
-    --- Whether a git directory outside the worktree names this worktree back, as git writes it: a linked worktree's by its
-    --- `gitdir` file, any other's (a submodule's) by `core.worktree`. False where `.git` is the worktree's own directory.
-    names_worktree: function(Repo): boolean
     --- The commit `oid` names, parsed.
     commit_info: function(Repo, oid: string): (Commit) | (nil, Failure)
     --- The entries of the tree `oid` names, in the tree's order.
@@ -5094,19 +5091,6 @@ local class Repository is Git.Repo
     return tree
   end
 
-  function names_worktree(self): boolean
-    local top, _ = sys.realpath(self.worktree)
-    if top == nil or self.gitdir == top .. "/.git" then return false end
-    if self.commondir == self.gitdir then
-      return config_get(self.local_config, "core.worktree") ~= nil
-    end
-    if Fs.dirname(self.gitdir) ~= self.commondir .. "/worktrees" then return false end
-    local text, _ = opening_text(self.gitdir .. "/gitdir")
-    if text == nil then return false end
-    local back, _ = sys.realpath(from_dir(self.gitdir, (text:gsub("%s+$", ""))))
-    return back == top .. "/.git"
-  end
-
   --- Who did something, from the environment or the config.
   function identity(self, role: string): (Git.Person) | (nil, Failure)
     return identity_of(self.config, role)
@@ -8458,6 +8442,16 @@ local function user_config(included: IncludeCount, gitdir?: string, branch?: str
   return config
 end
 
+--- The directory that the worktrees of the repository share, as `gitdir` names it, by its real name; nil where `gitdir` is
+--- no linked worktree's.
+local function shared_dir(gitdir: string): string?
+  local text, _ = opening_text(gitdir .. "/commondir")
+  if text == nil then return nil end
+  local named = from_dir(gitdir, (text:gsub("%s+$", "")))
+  local real, _ = Fs.absolute(named)
+  return real or named
+end
+
 --- What [`Git.open`] does, its repository as this module makes it.
 function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, Failure)
   local plain = opts ~= nil and opts.plain == true
@@ -8503,14 +8497,8 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
     if named == nil then return nil, ntrouble end
     index_file = named
   end
-  local commondir = gitdir
-  local common_text, _ = opening_text(gitdir .. "/commondir")
-  if common_text ~= nil then
-    local named = common_text:gsub("%s+$", "")
-    commondir = if named:sub(1, 1) == "/" then named else gitdir .. "/" .. named end
-    local real, _ = Fs.absolute(commondir)
-    if real ~= nil then commondir = real end
-  end
+  local shared = shared_dir(gitdir)
+  local commondir = shared or gitdir
   local head_text, _ = opening_text(gitdir .. "/HEAD")
   local branch: string? = if head_text ~= nil then head_text:match("^ref: refs/heads/(%S+)") else nil end
   local included: IncludeCount = { files = 0 }
@@ -8550,7 +8538,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
       end
     end
   end
-  if config_bool(repo_config, "core.bare", false) and common_text == nil and not env_tree then
+  if config_bool(repo_config, "core.bare", false) and shared == nil and not env_tree then
     return refuse("a bare repository has no worktree", commondir)
   end
   -- git writes core.worktree in each submodule it makes, and may honor any
@@ -8559,7 +8547,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   -- main worktree's in a linked one, but not under extensions.worktreeConfig.
   local config_tree = config_get(repo_config, "core.worktree")
   if config_tree ~= nil and not env_tree and
-      (common_text == nil or config_bool(repo_config, "extensions.worktreeconfig", false)) then
+      (shared == nil or config_bool(repo_config, "extensions.worktreeconfig", false)) then
     local named, _ = sys.realpath(from_dir(gitdir, config_tree))
     local real_top, _ = sys.realpath(top)
     if named == nil or named ~= real_top then
@@ -8847,6 +8835,39 @@ function Git.push_pack(url: string, update: Git.Update, pack: function(haves: {s
   local made, pack_why = pack(settled.there)
   if made == nil then return nil, pack_why end
   return send_push(url, settled, { made })
+end
+
+--- The git directories outside the directory `top` that a worktree checked out there has: its own, and the one it shares
+--- with the repository's other worktrees, by their real names. None where `.git` is the worktree's own directory, or
+--- where they do not name `top` back as git writes it: a linked worktree's by its `gitdir` file, any other's (a
+--- submodule's) by `core.worktree`. The repository's format does not matter, so [`Git.open`] may refuse it.
+---
+---     for _, dir in ipairs(Git.outside(".")) do
+---       print(dir)
+---     end
+function Git.outside(top: string): {string}
+  local real_top, _ = Fs.absolute(top)
+  if real_top == nil then return {} end
+  local named, _ = gitdir_of(real_top .. "/.git")
+  if named == nil or named == false then return {} end
+  local gitdir, _ = Fs.absolute(named)
+  if gitdir == nil or gitdir == real_top .. "/.git" then return {} end
+  local shared = shared_dir(gitdir)
+  if shared ~= nil then
+    if Fs.dirname(gitdir) ~= shared .. "/worktrees" then return {} end
+    local text, _ = opening_text(gitdir .. "/gitdir")
+    if text == nil then return {} end
+    local back, _ = Fs.absolute(from_dir(gitdir, (text:gsub("%s+$", ""))))
+    return if back == real_top .. "/.git" then { gitdir, shared } else {} end
+  end
+  local text, _ = opening_text(gitdir .. "/config")
+  if text == nil then return {} end
+  local config: Config = {}
+  local parsed, _ = parse_config(text, config, { file = gitdir .. "/config", gitdir = gitdir, depth = 0, included = { files = 0 } })
+  local tree = if parsed == true then config_get(config, "core.worktree") else nil end
+  if tree == nil then return {} end
+  local back, _ = Fs.absolute(from_dir(gitdir, tree))
+  return if back == real_top then { gitdir } else {} end
 end
 
 --- Who a commit made in the directory `dir` names, from GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, or the config of the
