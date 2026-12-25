@@ -367,7 +367,7 @@ export class Kernel {
       const fail = why => to({why}), url = String(data.url), [kind] = url.split(':', 1), rest = url.slice(kind.length + 1);
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
       if (serve?.(kind, rest, to, on)) return;
-      if (kind === 'tcp' || kind === 'tls') this.connect(kind, rest, program, to, on, data.held).catch(error => fail(error.message));
+      if (['tcp', 'tls', 'ws', 'wss'].includes(kind)) this.connect(kind, rest, program, to, on, data).catch(error => fail(error.message));
       else if (kind === 'unix' && rest === DESKTOP && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; hand.allow = () => this.wary(program, 'write to an agent, which costs money', hand.over.signal); program.done.then(() => hand.end()); }
@@ -477,25 +477,38 @@ export class Kernel {
     } else if (await said.get(what) !== true) throw new Error('not done: an agent changed what this may run, and you did not say yes');
   }
 
-  /** Opens a program's connection. One that is `held` to it, by a policy of its own, is led to no other host.
-   * An agent has the models alone, and what it started has nothing, until the person says
+  /** Opens a program's connection. One that is `held` to it, by a policy of its own, is led to no other host, and to a machine
+   *  of the tailnet only where it is `named`. A WebSocket is always the browser's. An agent has the models alone, and what it started has nothing, until the person says
    *  yes to a host: a machine of the tailnet would take it for the person, and any other could be told what it read. */
-  async connect(kind, rest, program, to, on, held = false) {
+  async connect(kind, rest, program, to, on, {held = false, named = true} = {}) {
     const early = [], {agent, inside} = program, gone = new AbortController();
     let write = bytes => early.push(bytes), close = () => { close = null; gone.abort(); };
     on(bytes => write(bytes), () => close?.());
-    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), tls = kind === 'tls';
+    const socket = kind === 'ws' || kind === 'wss' ? new URL(`${kind}:${rest}`) : null, tls = kind === 'tls' || kind === 'wss';
+    const at = socket ? `${socket.hostname}:${socket.port || (tls ? 443 : 80)}` : rest, cut = at.lastIndexOf(':'), host = plain(at.slice(0, cut)), port = Number(at.slice(cut + 1));
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
+    if (kind === 'ws' && !/^(127\.0\.0\.1|localhost)$/.test(host)) throw new Error(`${host}: the browser opens a WebSocket that is not encrypted to this computer alone: use wss`);
     // Asked before the name is looked up, which may tell the name to others.
-    if (program.guarded && !(tls && !inside && port === 443 && models(host))) {
+    if (program.guarded && !(kind === 'tls' && !inside && port === 443 && models(host))) {
       if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
       await agent.reach(host, port, tls, gone.signal);
     }
-    if (!program.guarded) await this.wary(program, `connect to ${place(host, port)}`, gone.signal);
+    if (!program.guarded) await this.wary(program, `connect to ${place(host, port)}${tls ? '' : ', maybe not encrypted'}`, gone.signal);
     const way = await this.route(host, program.guarded, program.git);
     if (close === null) return;
+    // An exit node's way is refused with that of a machine, as they are one here.
+    if (!named && !(tls && way === 'browser')) throw new Error(`${host}: a grant of every host gives none that this tab's network reaches: name it in the grant`);
     const then = (writes, closes) => { write = writes; close = closes; };
-    if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
+    if (socket) {
+      const stream = {open: false, opened: () => { stream.open = true; to({opened: true}); }, push: bytes => to({bytes}), end: () => to({end: true}), fail: why => to({why})};
+      const {webSocket} = await import('./host.mjs');
+      if (close === null) return;
+      const made = webSocket(socket.href, stream);
+      then(bytes => {
+        made.write(bytes);
+        if (made.unsent() > REQUEST_MOST) { made.close(); stream.fail(`more than ${REQUEST_MOST >> 20} MB wait to be sent`); }
+      }, made.close);
+    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
