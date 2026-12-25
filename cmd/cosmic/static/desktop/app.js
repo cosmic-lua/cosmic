@@ -257,7 +257,7 @@ const tab = {
   // The programs' own home, of names with a dot, is not shown.
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => new Uint8Array(await (await cosmic('read', {path})).blob.arrayBuffer()),
-  write: (path, bytes) => kernel.write(path, bytes),
+  hosts: async () => [...await hosts.list()].sort(), forget_hosts, write: (path, bytes) => kernel.write(path, bytes),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
