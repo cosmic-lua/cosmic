@@ -5,13 +5,12 @@ as WebAssembly. It makes the tab a machine on your tailnet, encrypts what the
 tab keeps with a passkey, and gives `cosmic agent` an OpenRouter key.
 
 - `core.wasm` and `cosmic/`: the cosmic tool, `cosmic pack --arch wasi-wasm32 --without launcher`, its database in parts.
-- `tabos/`: the tab's own node and store, from `source/`,
-  `cosmic build --arch wasi-wasm32 cmd/tabos`.
+- `tabos/`: the tab's own node and store, `cmd/cosmic/tabos`, in parts too.
 - `kernel.js` starts each command in a worker of its own (`program.js`) and is its
   way to the tailnet, to https sites and to the files.
 
-The library and the core are on the branch `claude/project-thread-wrt49q` of this
-repository. This branch always holds one commit.
+The sources are in this repository, commit d9c32b9cd010077ecc7ab23718e9e9b6182e0544: `cmd/cosmic/static/desktop`,
+`cmd/cosmic/tabos` and `desktop/`. The folder `source/` here is of an older version.
 
 Everything but `index.html` lies in a folder named by what it holds (`source/publish.sh`),
 so that a browser's cache never mixes two versions. `app.js` and `style.css` at the root
