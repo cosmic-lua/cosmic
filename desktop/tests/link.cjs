@@ -7,5 +7,5 @@ await p.waitForSelector('.answers');const w=()=>p.evaluate(()=>[...document.quer
 await p.evaluate(()=>{const {credentials}=navigator,real=credentials.create.bind(credentials);let first=true;credentials.create=how=>first?(first=false,Promise.reject(new Error('refused'))):real(how)});
 await p.bringToFront();await p.click('.answers button:nth-child(2):not([disabled])');await p.waitForFunction(()=>document.body.innerText.includes('has not joined'));console.log(await w());
 assert.equal(await p.evaluate(async()=>(await tab.cosmic('hello')).control),'');
-await p.click('text=Try the passkey again');await p.waitForFunction(()=>/did not join|This tab is/.test(document.body.innerText)&&(tab.locked()?'locked':'').includes('locked'),null,{timeout:30000});console.log(await w());
+await p.click('text=Try the passkey again');await p.waitForFunction(()=>/did not join|This tab is/.test(document.body.innerText)&&tab.locked(),null,{timeout:30000});console.log(await w());
 await t.ctx.close();console.log('good')})().catch(e=>{console.log('ERR',e.stack);process.exit(1)})

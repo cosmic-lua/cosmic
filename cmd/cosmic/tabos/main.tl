@@ -414,7 +414,7 @@ local class Desk
       end,
       build = function(): string? return require("cmd.cosmic.version").build_name() end,
       page = function(): (HttpClient.Reply) | (nil, Failure)
-        local got, why = self:question("web", { method = "GET", url = (Json.string_of(ask["origin"]) or "") .. "/", headers = { ["cache-control"] = "no-cache" }, wait = 8000 })
+        local got, why = self:question("web", { method = "GET", url = (Json.string_of(ask["origin"]) or "") .. "/", cache = "no-cache" })
         if got == nil then return nil, why end
         return { status = Json.integer_of(got["status"]) or 0, headers = {}, body = Json.string_of(got["body"]) or "" }
       end,

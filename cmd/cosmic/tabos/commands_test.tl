@@ -123,13 +123,16 @@ store      on: your other devices can open this desktop
   says({ joining = "" }, "tailnet    joining\n")
   says({ joining = "https://a.example/1" }, "tailnet    waits for your approval at https://a.example/1\n")
   says({ joining = "https://a.example/1" }, "; it must be approved again at https://a.example/1\n", standing(""))
+  says({ ["tab.control"] = "https://x" }, "tailnet    off: `cosmic tailscale up` brings this machine back\n")
+  says({ ["store.key"] = "00" }, "store      a part of this desktop is stored")
+  says({ ["store.on"] = "yes", ["store.due"] = "yes" }, "store      on, but your passkey does not open it yet")
   says({ ["store.on"] = "yes", trouble = "status 500" }, "store      on, but not up to date: status 500\n")
 end
 
 local function test_an_update_is_loaded_where_there_is_one()
   local old <const>, new <const> = "0123456789", "abcdef0123"
   local said, got = run({ site = new }, { "update" }, nil, nil, old)
-  assert(said == "The newer version loads.\n" and got!.update == true)
+  assert(said == "There is a newer version.\n" and got!.update == true)
   said, got = run({ site = old }, { "update" }, nil, nil, old)
   assert(said == "This is the newest version.\n" and got!.update ~= true)
   assert(run({}, { "update" }, nil, nil, old) == "x did not answer")

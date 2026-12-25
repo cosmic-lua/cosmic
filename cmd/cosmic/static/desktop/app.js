@@ -35,8 +35,10 @@ function spoken(at) {
 if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history.state, '', `/your/${NAME}${location.search}${location.hash}`);
 /** The first store, and any later one: see `stores`. */
 const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
+/** The version of this page, which names its folder where the page is published, or "". */
+const VERSION = /\/([0-9a-f]{10})\/app\.js$/.exec(import.meta.url)?.[1] ?? '';
 /** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
-const governed = () => !navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url) ? null
+const governed = () => !navigator.serviceWorker || !VERSION ? null
   : Promise.race([navigator.serviceWorker.ready, new Promise(done => setTimeout(done, 4000))]);
 /** Whether the browser itself connects the page in `frame` to nothing, whatever its scripts do. No content policy covers all: a link may
  *  connect ahead, and so does Chromium where a page is about to go. Since 152 it has rules for that, which `held` in sw.js gives. */
@@ -63,8 +65,6 @@ function halt() {
 }
 
 // The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null.
-/** The version of this page, which names its folder where the page is published, or "". */
-const VERSION = /\/([0-9a-f]{10})\/app\.js$/.exec(import.meta.url)?.[1] ?? '';
 /** Whether this is the loopback, where a test drives the page. */
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
 const keep = {pool: null, lock: null, key: undefined};
@@ -121,8 +121,8 @@ const on = {
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: error.message})).catch(() => {});
   },
   /** A request of the tab's own program, not of one that runs in it. */
-  web({ask, url, bytes, raw, body, wait, ...how}) {
-    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(wait ?? (raw ? 60_000 : 30_000))}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
+  web({ask, url, bytes, raw, body, ...how}) {
+    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 60_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: `${new URL(url).hostname} did not answer: ${error.message}`})).catch(() => {});
   },
   /** Another device saved this desktop while this one changed. */
@@ -237,7 +237,12 @@ const tab = {
   sealed_by: async ({id, secret}) => relock(await Lock.seal(id, secret)),
   again: () => { leaving = true; location.reload(); },
   /** Loads the page anew, which brings the newest version. What is typed and the windows come back. */
-  async update() { await change(async () => { await typed_kept(); leaving = true; }); location.reload(); },
+  async update() {
+    const w = talks().find(w => w.chat.text.value.trim());
+    if (w) throw new Error(`${named(w)} has a message that is not sent: send it or clear it first`);
+    await change(async () => { await typed_kept(); leaving = true; });
+    location.reload();
+  },
   async unlock() {
     if (!tab.locked()) throw new Error('this tab has no lock');
     keep.key = await Lock.open();
@@ -1782,7 +1787,7 @@ async function land() {
     await lingered;
     return splash('This tab is locked', wrong, 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
-      try { keep.key = await Lock.open(); await desktop(); } catch (error) {
+      try { keep.key = await Lock.open(); $('note').textContent = 'Opening…'; await desktop(); } catch (error) {
         if (worker) return note(error.message);
         $('note').textContent = error.name === 'NotAllowedError' ? 'The passkey was not given.' : error.message || 'This passkey does not open the store.';
       } finally { $('act').disabled = false; }

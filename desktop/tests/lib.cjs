@@ -13,5 +13,7 @@ exports.open=async(prof,{offer,...opt}={})=>{
  const idle=(ms=60000)=>p.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle&&!tab.front().holds,null,{timeout:ms});
  const type=async l=>{await p.locator('.live input').last().fill(l);await p.keyboard.press('Enter');};
  const run=async(l,ms=60000)=>{const a=Date.now(),was=(await text()).length;await type(l);await idle(ms).catch(()=>console.log('TIMEOUT'));const t=await text();console.log(`--- ${l} (${Date.now()-a} ms)\n`+t.slice(was).slice(0,+(process.env.MAX||900)));return t.slice(was);};
- return {ctx,p,text,idle,type,run,who:()=>p.evaluate(()=>tab.cosmic('status').then(({dns,name,address})=>`${dns||name}  ${address}`,()=>''))};
+ /** Waits until the tab is on its tailnet. Here, as waitForFunction takes a promise for a yes. */
+ const joined=async()=>{for(let left=200;left--;await p.waitForTimeout(200))if(await p.evaluate(async()=>(await tab.cosmic('hello')).up))return;throw new Error('the tab did not join');};
+ return {ctx,p,text,idle,type,run,joined,who:()=>p.evaluate(()=>tab.cosmic('status').then(({dns,name,address})=>`${dns||name}  ${address}`,()=>''))};
 };

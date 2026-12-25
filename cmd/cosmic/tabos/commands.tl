@@ -87,7 +87,7 @@ its WireGuard tunnel and its store stand.
 local UPDATE <const> = [[cosmic update
 
 Loads the newest version of the desktop, where this is not it. Your windows and files come back, and a locked tab asks for its
-passkey. What runs in a terminal ends.
+passkey. What runs in a terminal ends, and what you typed into a site is lost.
 ]]
 
 --- The string `name` of `one`, "" for none.
@@ -301,7 +301,9 @@ local function tailnet(desk: Desk): string
   local me, _ = desk.status()
   local approve = desk.joining()
   if me == nil then
-    if approve == nil then return "off: `cosmic tailscale up` joins one" end
+    if approve == nil then
+      return if desk.read("tab.control") == "" then "off: `cosmic tailscale up` joins one" else "off: `cosmic tailscale up` brings this machine back" end
+    end
     return if approve ~= "" then "waits for your approval at " .. approve else "joining" end
   end
   local name, exit = bare(of(me, "dns")), of(me, "exit")
@@ -309,6 +311,16 @@ local function tailnet(desk: Desk): string
     (if exit ~= "" then ", with the exit node " .. exit else "" end) ..
     (if me["serving"] == true then "; its machines see the files of this tab" else "" end) ..
     (if (approve or "") ~= "" then "; it must be approved again at " .. approve! else "" end)
+end
+
+--- How the stored desktop stands, in words. `cosmic store` says more.
+local function stored(desk: Desk): string
+  local trouble = desk.trouble()
+  if desk.read("store.on") == "" then
+    return if desk.read("store.key") == "" then "off: this desktop is on this device alone" else "a part of this desktop is stored: see `cosmic store`" end
+  end
+  if trouble ~= "" then return "on, but not up to date: " .. trouble end
+  return if desk.read("store.due") ~= "" then "on, but your passkey does not open it yet: `cosmic store on` mends that" else "on: your other devices can open this desktop" end
 end
 
 local function status(desk: Desk, asked: Asked): Answer
@@ -319,14 +331,13 @@ local function status(desk: Desk, asked: Asked): Answer
     local there, why = newest(desk)
     news = if there == nil then "not known: " .. why.message elseif there == page then "none: this is the newest version" else "there is a newer version: `cosmic update` loads it" end
   end
-  local trouble = desk.trouble()
   local rows: {{string}} = {
     { "version", (build or "of no release") .. (if page ~= "" then ", page " .. page else "" end) },
     { "updates", news },
     { "lock", if asked.locked then "on: your passkey opens this tab" else "off: `cosmic lock` has your passkey open this tab" end },
     { "tailnet", tailnet(desk) },
     { "wireguard", desk.tunnel() or "off" },
-    { "store", if desk.read("store.on") == "" then "off: this desktop is on this device alone" elseif trouble ~= "" then "on, but not up to date: " .. trouble else "on: your other devices can open this desktop" end },
+    { "store", stored(desk) },
   }
   local out: mut {string} = {}
   for i, row in ipairs(rows) do
@@ -342,7 +353,7 @@ local function update(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   local there, why = newest(desk)
   if there == nil then return nil, why end
   if there == asked.page then return { text = "This is the newest version.\n" } end
-  return { text = "The newer version loads.\n", update = true }
+  return { text = "There is a newer version.\n", update = true }
 end
 
 --- Does what `asked` says.
