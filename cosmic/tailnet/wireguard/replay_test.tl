@@ -2,7 +2,7 @@
 --- case: counters taken once, the window's edges, counters near and past
 --- 2^64 - 2^13 - 1, and the bulk runs forward and back.
 
-local Replay = require("cosmic.wireguard.device.replay")
+local Replay = require("cosmic.tailnet.wireguard.replay")
 
 --- 2^64 - 2^13 - 1, as an unsigned 64-bit integer.
 local REJECT <const> = -(1 << 13) - 1

@@ -49,12 +49,12 @@ local function test_the_tool_records_the_public_library()
     "cosmic.mcp.wire cosmic.netstack.rack cosmic.netstack.rate cosmic.netstack.tcp cosmic.relay.address " ..
     "cosmic.relay.grant cosmic.sandbox.policy cosmic.sandbox.seatbelt " ..
     "cosmic.sandbox.tailnet cosmic.sandbox.term_filter cosmic.sandbox.term_relay cosmic.tailnet.exchange cosmic.tailnet.exit " ..
-    "cosmic.tailnet.ingress cosmic.tailnet.tsmp " ..
+    "cosmic.tailnet.ingress cosmic.tailnet.noise_state cosmic.tailnet.tsmp " ..
+    "cosmic.tailnet.wireguard.allowedips cosmic.tailnet.wireguard.noise cosmic.tailnet.wireguard.replay " ..
     "cosmic.template.codegen cosmic.template.context cosmic.template.dialect.html cosmic.template.lex " ..
     "cosmic.template.markup cosmic.template.parse cosmic.template.types cosmic.web.builtin " ..
     "cosmic.web.csrf_field cosmic.web.csrf_meta cosmic.web.dev_tag cosmic.web.error_page " ..
     "cosmic.web.errors cosmic.web.htmx_head cosmic.web.login cosmic.web.markup_data cosmic.web.negotiate " ..
-    "cosmic.web.request cosmic.web.router cosmic.wireguard.config " ..
-    "cosmic.wireguard.device.allowedips cosmic.wireguard.device.noise cosmic.wireguard.device.replay cosmic.wireguard.relay cosmic.wireguard.relay_links"
+    "cosmic.web.request cosmic.web.router cosmic.wireguard.config cosmic.wireguard.relay cosmic.wireguard.relay_links"
   assert(row:text(5) == kept, "the modules the library keeps to itself: " .. row:text(5))
 end

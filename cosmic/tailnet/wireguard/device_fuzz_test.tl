@@ -1,4 +1,4 @@
---- Fuzz properties for a [`cosmic.wireguard.device`] device: against one
+--- Fuzz properties for a [`cosmic.tailnet.wireguard`] device: against one
 --- who holds the wire between two devices, and against a peer who holds
 --- the session's keys. Neither makes it raise or deliver what it must not;
 --- the first can not draw a device's datagrams to itself with what it made
@@ -9,9 +9,9 @@ local Fuzz = require("cosmic.fuzz")
 local Key = require("cosmic.key")
 local Packet = require("cosmic.netstack.packet")
 local Number = require("cosmic.number")
-local Wireguard = require("cosmic.wireguard.device")
-local Noise = require("cosmic.wireguard.device.noise")
-local Replay = require("cosmic.wireguard.device.replay")
+local Wireguard = require("cosmic.tailnet.wireguard")
+local Noise = require("cosmic.tailnet.wireguard.noise")
+local Replay = require("cosmic.tailnet.wireguard.replay")
 local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true }

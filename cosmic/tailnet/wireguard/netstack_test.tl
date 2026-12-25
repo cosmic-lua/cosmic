@@ -9,7 +9,7 @@ local Clock = require("cosmic.clock")
 local Key = require("cosmic.key")
 local Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
-local Wireguard = require("cosmic.wireguard.device")
+local Wireguard = require("cosmic.tailnet.wireguard")
 
 local record Pair
   a: Netstack.Stack

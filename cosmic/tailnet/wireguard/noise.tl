@@ -3,7 +3,7 @@
 --- them: the handshake initiation and response, the cookie reply, the
 --- transport header, mac1 and mac2. Every step takes its randomness
 --- (ephemeral keys, indices, nonces) and its time as arguments, so fixed
---- inputs give fixed bytes; [`cosmic.wireguard.device`] draws them and
+--- inputs give fixed bytes; [`cosmic.tailnet.wireguard`] draws them and
 --- runs the protocol around these steps.
 ---
 --- A handshake is hybrid where both peers agree (Tailscale's
@@ -20,7 +20,7 @@
 local Cipher = require("cosmic.cipher")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
-local NoiseState = require("internal.cosmic.noise_state")
+local NoiseState = require("cosmic.tailnet.noise_state")
 local raw = require("internal.cosmic.cipher")
 
 local CONSTRUCTION <const> = "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s"

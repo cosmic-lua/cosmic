@@ -1,10 +1,10 @@
---- A fuzz property for [`cosmic.wireguard.device.allowedips`]: a table
+--- A fuzz property for [`cosmic.tailnet.wireguard.allowedips`]: a table
 --- given and taken back prefixes at will routes each address as a search
 --- of the whole list does.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
-local AllowedIps = require("cosmic.wireguard.device.allowedips")
+local AllowedIps = require("cosmic.tailnet.wireguard.allowedips")
 local Test = require("cosmic.test")
 local Ip = require("internal.cosmic.ip")
 

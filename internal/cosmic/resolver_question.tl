@@ -11,10 +11,10 @@
 --- twice. Each step reads a bounded count of datagrams, so a flood of them holds nobody.
 
 local Clock = require("cosmic.clock")
-local type Dns = require("cosmic.dns")
-local DnsAnswer = require("internal.cosmic.dns_answer")
+local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
+local Rand = require("cosmic.rand")
 local ResolverConfig = require("internal.cosmic.resolver_config")
 local sys = require("cosmic.sys")
 
@@ -39,14 +39,21 @@ local MESSAGE_MOST <const> = 65535
 local record Try
   socket: raw_socket.Socket
   server: ResolverConfig.Endpoint
-  query: DnsAnswer.Query
+  --- The query's identifier.
+  id: integer
   tcp: boolean
   --- What is still to be sent.
   mut unsent: string
-  --- What a TCP server has sent so far.
-  got: DnsAnswer.Framed
+  --- What a TCP server has sent so far, and how many bytes.
+  mut parts: mut {string}
+  mut size: integer
   --- The datagrams read that are no response to the query.
   mut guesses: integer
+end
+
+--- Whether two names are one, which the case of their ASCII letters does not change.
+local function same_name(a: string, b: string): boolean
+  return a == b or a:lower() == b:lower()
 end
 
 --- A question, asked from its first [`step`]. Closed, it holds no socket.
@@ -121,7 +128,13 @@ local class Question
 
   --- Asks `server`, over TCP or UDP. A server that cannot be asked is lost.
   function ask(self, server: ResolverConfig.Endpoint, tcp: boolean)
-    local query, why = DnsAnswer.query(self.name, self.record_type)
+    local drawn, undrawn = Rand.entropy(2)
+    if drawn == nil then
+      self:lose(undrawn)
+      return
+    end
+    local id = string.unpack(">I2", drawn)
+    local query, why = Dns.encode(Dns.query(self.name, self.record_type, id))
     if query == nil then
       self:lose(why)
       return
@@ -132,8 +145,8 @@ local class Question
       self:lose(Failure.system(errno, nil, trouble))
       return
     end
-    local try: Try = { socket = socket, server = server, query = query, tcp = tcp, got = DnsAnswer.framed(), guesses = 0,
-      unsent = if tcp then query:framed() else query.wire end }
+    local try: Try = { socket = socket, server = server, id = id, tcp = tcp, parts = {}, size = 0, guesses = 0,
+      unsent = if tcp then string.pack(">s2", query) else query end }
     self.tries[#self.tries + 1] = try
     if not tcp then self:send(try) end
   end
@@ -163,18 +176,32 @@ local class Question
 
   --- Judges `data`, a whole message `try` received: whether it was what ended the try.
   function judge(self, try: Try, data: string): boolean
-    local verdict, message = try.query:judge(data, try.tcp)
-    if verdict == "answer" then
-      self:finish(message)
-      return true
-    end
-    if verdict == "cut" then
-      self:over_tcp(try)
-      return true
-    end
-    if verdict ~= "other" then
-      self:drop(try, Failure.new("name server failed"), verdict == "declined")
-      return true
+    local flags = if #data >= 4 and string.unpack(">I2", data) == try.id then string.unpack(">I2", data, 3) else 0 end
+    if (flags & 0x8000) ~= 0 then
+      if (flags & 0x0200) ~= 0 and not try.tcp then
+        self:over_tcp(try)
+        return true
+      end
+      local message = Dns.decode(data)
+      if message == nil then
+        self:drop(try, Failure.new("name server failed"), false)
+        return true
+      end
+      local question = message.questions[1]
+      if #message.questions == 1 and question ~= nil and question.type == self.record_type and
+          question.class == Dns.IN and message.opcode == 0 and same_name(question.name, self.name) then
+        if message.rcode == 0 or message.rcode == 3 then
+          self:finish(message)
+        else
+          self:drop(try, Failure.new("name server failed"), true)
+        end
+        return true
+      end
+      -- A server that could not read the query, or will not, may answer with a header alone.
+      if #message.questions == 0 and message.opcode == 0 and message.rcode ~= 0 and message.rcode ~= 3 then
+        self:drop(try, Failure.new("name server failed"), true)
+        return true
+      end
     end
     try.guesses = try.guesses + 1
     if try.tcp then
@@ -199,8 +226,13 @@ local class Question
           self:drop(try, Failure.new("name server failed"), false)
           return
         end
-        local whole = try.got:take(data)
-        if whole ~= nil then self:judge(try, whole) end
+        try.parts[#try.parts + 1] = data
+        try.size = try.size + #data
+        if try.size < 2 then return end
+        if #(assert(try.parts[1])) < 2 then try.parts = { table.concat(try.parts) } end
+        local size = string.unpack(">I2", (assert(try.parts[1])))
+        if try.size < size + 2 then return end
+        self:judge(try, table.concat(try.parts):sub(3, size + 2))
         return
       end
       if self:judge(try, data) then return end

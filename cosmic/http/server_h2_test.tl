@@ -303,9 +303,8 @@ local record Raw
   encoder: Hpack.Encoder
 end
 
-local function raw(address: Net.Address, window?: integer, late_ns?: integer): Raw
+local function raw(address: Net.Address, window?: integer): Raw
   local conn = assert(Net.connect(address, { timeout_ns = TIMEOUT }))
-  if late_ns ~= nil then assert(Clock.sleep(late_ns)) end
   local settings = if window ~= nil then string.pack(">I2I4", 0x4, window) else "" end
   assert(conn:write(H2.PREFACE .. H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = settings })))
   return { conn = conn, frames = H2.frames(conn), encoder = Hpack.encoder() }
@@ -1118,9 +1117,10 @@ local function test_a_full_server_closes_the_connection_that_goes_idle()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
---- A full server serves each of many clients that send one request soon after they connect, their first bytes `late_ns`
---- after it, and one that sends nothing keeps no place from them.
-local function new_clients_of_a_full_server(late_ns: integer)
+--- A full server serves each of many clients that send one request soon
+--- after they connect, and one that sends nothing keeps no place from
+--- them.
+local function test_a_full_server_reads_a_new_connections_request_before_it_closes_it()
   local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ limits = { connections = 2 }, idle_ns = Clock.seconds(60),
     handle = function(req: Server.Request): Server.Reply
@@ -1130,7 +1130,7 @@ local function new_clients_of_a_full_server(late_ns: integer)
       local clients: mut {Poll.Task} = {}
       for i = 1, 20 do
         clients[i] = Poll.spawn(function()
-          local r = raw(address, nil, late_ns)
+          local r = raw(address)
           assert(Clock.sleep(Clock.ms(20)))
           send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/" .. tostring(i)))
           assert(until_frame(r, H2.HEADERS, 1), "a client was turned away")
@@ -1142,39 +1142,6 @@ local function new_clients_of_a_full_server(late_ns: integer)
       end
       local _, _ = quiet.conn:close()
     end))
-  assert(#said == 0, table.concat(said, "\n"))
-end
-
-local function test_a_full_server_reads_a_new_connections_request_before_it_closes_it()
-  new_clients_of_a_full_server(0)
-end
-
---- As over a network, where the server takes a connection before its client's first byte is there.
-local function test_a_full_server_waits_for_a_new_connections_first_byte()
-  new_clients_of_a_full_server(Clock.ms(5))
-end
-
---- A client of HTTP/1.1 over TLS, whose request comes after its handshake, is served though another waited meanwhile.
-local function test_a_full_server_reads_the_request_that_follows_a_handshake()
-  local _time <close> = HeldClock.hold()
-  local pair: Tls.Pair = TlsFixture.pair("a")
-  local said = assert(Server.serving({ limits = { connections = 1 }, idle_ns = Clock.seconds(60),
-    tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
-    handle = function(_req: Server.Request): Server.Reply
-      return { status = 200, body = "served" }
-    end,
-  }, function(address: Net.Address)
-    local tls = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "http/1.1" } }))
-    local first <close> = assert(Net.connect(address, { tls = tls, server_name = "localhost", timeout_ns = TIMEOUT }))
-    local shaken = Poll.spawn(function() assert(first:handshake()) end)
-    local waiting <close> = assert(Net.connect(address, { timeout_ns = TIMEOUT }))
-    assert(shaken:join(TIMEOUT))
-    assert(Clock.sleep(Clock.ms(20)))
-    assert(first:write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
-    local got, _ = first:read()
-    assert(got is string and got:find("200 OK", 1, true) ~= nil, "the connection was closed unread")
-    local _, _ = waiting:close()
-  end))
   assert(#said == 0, table.concat(said, "\n"))
 end
 

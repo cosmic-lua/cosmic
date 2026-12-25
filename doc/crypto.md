@@ -190,7 +190,7 @@ keys, and runs Tailscale's protocols in cosmic.
   default, which is quantum-safe. Go's fallback to port 80 in the clear, which an
   attacker who blocks port 443 can force, is off unless
   [`Control.Options.cleartext_fallback`] asks for it.
-- WireGuard ([`cosmic.wireguard.device`]): Tailscale's hybrid
+- WireGuard ([`cosmic.tailnet.wireguard`]): Tailscale's hybrid
   handshake, Noise_IKpsk2 over X25519 with ML-KEM-768 added, which is
   quantum-safe. a peer takes it where both nodes send capability
   version 152 or past and control's map does not give the peer
@@ -259,13 +259,13 @@ simulations and tests.
 [`cosmic.password`]: ../cosmic/password.tl
 [`cosmic.srp`]: ../cosmic/srp.tl
 [`cosmic.tailnet.noise`]: ../cosmic/tailnet/noise.tl
+[`cosmic.tailnet.wireguard`]: ../cosmic/tailnet/wireguard/init.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
 [`cosmic.tailscale`]: ../cosmic/tailscale.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.web.assets`]: ../cosmic/web/assets.tl
 [`cosmic.web.session`]: ../cosmic/web/session/init.tl
 [`cosmic.webauthn`]: ../cosmic/webauthn.tl
-[`cosmic.wireguard.device`]: ../cosmic/wireguard/device/init.tl
 [`cosmic.wireguard`]: ../cosmic/wireguard/init.tl
 [`cosmic/crypto_doc_test.tl`]: ../cosmic/crypto_doc_test.tl
 [`doc/design.md`]: design.md

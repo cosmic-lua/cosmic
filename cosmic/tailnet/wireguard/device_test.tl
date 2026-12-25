@@ -9,10 +9,10 @@
 --- rest ([`sound`]), whatever the test is about.
 
 local Key = require("cosmic.key")
-local Noise = require("cosmic.wireguard.device.noise")
+local Noise = require("cosmic.tailnet.wireguard.noise")
 local Packet = require("cosmic.netstack.packet")
 local Rand = require("cosmic.rand")
-local Wireguard = require("cosmic.wireguard.device")
+local Wireguard = require("cosmic.tailnet.wireguard")
 
 local SECOND <const> = 1000000000
 local UDP <const> = 17

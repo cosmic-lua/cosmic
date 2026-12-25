@@ -2,7 +2,7 @@
 --- Framework, 5.2) of ChaChaPoly and BLAKE2s: the running hash, the
 --- chaining key, and the key and counter fields are sealed under. The
 --- control channel's handshake ([`cosmic.tailnet.noise`]) and
---- WireGuard's ([`cosmic.wireguard.device.noise`]) both run on it, each
+--- WireGuard's ([`cosmic.tailnet.wireguard.noise`]) both run on it, each
 --- its own order of steps.
 ---
 --- A state is advanced in place, and a step that fails may leave it part

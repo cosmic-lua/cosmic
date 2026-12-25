@@ -24,7 +24,7 @@ local function served(): Child.Handle, string
       if part == nil or part == false or part == "" then break end
       said = said .. part
     end
-    if said:find("the desktop is at http://" .. at .. "/", 1, true) ~= nil then
+    if said:find("the desktop is at " .. at:gsub("^[%d.]+", "http://localhost") .. "/", 1, true) ~= nil then
       return child, "http://" .. at
     end
     assert(child:close())
@@ -39,8 +39,11 @@ end
 local function test_the_page_is_in_the_program()
   local child <close>, at = served()
   local function get(path: string): Http.Reply
-    return assert(Http.get(at .. path, { timeout_ns = Clock.seconds(30) }))
+    return assert(Http.get(at .. path, { headers = { Host = "localhost" }, timeout_ns = Clock.seconds(30) }))
   end
+  -- A page at an address of numbers can have no passkey, so a browser is sent to the name.
+  local sent = assert(Http.get(at .. "/your-database", { follow = false, timeout_ns = Clock.seconds(30) }))
+  assert(sent.status == 307 and sent.headers["location"] == at:gsub("127.0.0.1", "localhost", 1) .. "/your-database")
   local page = get("/")
   assert(page.status == 200 and page.headers["content-type"]!:find("text/html", 1, true) ~= nil and page.body:find("app.js", 1, true) ~= nil)
   assert(get("/your-database").body == page.body, "an address of the story is the page")

@@ -168,6 +168,10 @@ local WRITE_MOST <const> = 64 * 1024
 local FRAME_MOST <const> = WRITE_MOST - h2_rules.HEAD_BYTES
 --- How long the writer has to send what is queued once the connection ends.
 local FLUSH_NS <const> = Clock.seconds(1)
+--- How long a connection that has opened no stream is not yet idle: a
+--- client sends its first request as it connects, and a full server that
+--- closed the connection before it was read would serve none.
+local FRESH_NS <const> = Clock.ms(250)
 
 --- A Reader of `first`, then of `rest`: the bytes read past the preface
 --- of a connection in the clear, before its own.
@@ -1136,7 +1140,7 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
     end
   end)
   local began = Clock.monotonic_ns()
-  local settled_at = began + math.min(wire.FRESH_NS, o.idle_ns)
+  local settled_at = began + math.min(FRESH_NS, o.idle_ns)
   --- How long the connection is still fresh, 0 once it is not.
   local function fresh(): integer
     return if c.last_id == 0 and not c.draining then math.max(0, settled_at - Clock.monotonic_ns()) else 0 end
