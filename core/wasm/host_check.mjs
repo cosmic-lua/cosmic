@@ -487,6 +487,13 @@ function policies() {
   assert.deepEqual(reaches(['*:*'], 'wss://a.example/x?y=z#one,two'), ['wss://a.example/x?y=z#one,two', true]);
   assert.deepEqual(reaches(['[::1]:80'], 'tcp:[0:0::1]:80'), ['tcp:[::1]:80', true]);
   assert.deepEqual(reaches(['100.101.1.2:*'], 'tcp:0x64.0x65.1.2:22'), ['tcp:100.101.1.2:22', true]);
+  const names = connect => {
+    let named;
+    const host = new Host({policy: new Policy(JSON.stringify({connect})), schemes: {tls: Object.assign((...given) => { named = given[3]; return {}; }, {direct: true})}});
+    host.openUrl('tls:nas:443');
+    return named;
+  };
+  assert.deepEqual([['*:443'], ['nas:443'], ['*:*', 'nas:*'], ['*:*', 'nas:80']].map(names), [false, true, true, false], 'whether a grant names the host');
   for (const url of ['tls:a.example:80', 'tls:b.a.example:443', 'tls:b.example:443', 'ws://a.example', 'tcp:a.example:443:443', 'tls:a.example:443/', 'tls:a.example:443@b.example:443',
     'tls:b.example/@a.example:443', 'wss://me@a.example', 'unix:/a.example:443', 'run:1:a', 'listen:127.0.0.1:80:1', 'a.example:443', ''])
     assert.equal(reaches(['a.example:443'], url), 2, url);
