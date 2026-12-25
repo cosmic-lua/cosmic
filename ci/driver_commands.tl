@@ -90,8 +90,6 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.stage_command },
   ["prerelease-publish"] = { about = "publish the staged prerelease, or verify the one there",
     usage = "", handler = Prerelease.publish_command },
-  ["prerelease-vendor-libs"] = { about = "publish the vendor library bundles a full run packed, or verify the release of their key",
-    usage = "", handler = Prerelease.vendor_libs_command },
   ["prerelease-next"] = { about = "start a full run of main or retry a failed one where due, and name a green one of main's history to publish",
     usage = "", handler = PrereleaseNext.command },
   ["probe-branches"] = { about = "each day, delete the claude/probe-* branches last pushed over a day ago",
