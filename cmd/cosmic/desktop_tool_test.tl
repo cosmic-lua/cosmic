@@ -8,7 +8,7 @@ local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
-Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "core/wasm/host.mjs", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" }, { path = "core/wasm/host.mjs", letters = "r" }, { path = "desktop/apps/files.tl", letters = "r" } } }
 
 --- `cosmic desktop` at a port that was free a moment ago, and where it is once it says that it is there.
 local function served(): Child.Handle, string
@@ -42,15 +42,18 @@ local function test_the_page_is_in_the_program()
     return assert(Http.get(at .. path, { headers = { Host = "localhost" }, timeout_ns = Clock.seconds(30) }))
   end
   -- A page at an address of numbers can have no passkey, so a browser is sent to the name.
-  local sent = assert(Http.get(at .. "/your-database", { follow = false, timeout_ns = Clock.seconds(30) }))
-  assert(sent.status == 307 and sent.headers["location"] == at:gsub("127.0.0.1", "localhost", 1) .. "/your-database")
+  local sent = assert(Http.get(at .. "/your/database?plain", { follow = false, timeout_ns = Clock.seconds(30) }))
+  assert(sent.status == 307 and sent.headers["location"] == at:gsub("127.0.0.1", "localhost", 1) .. "/your/database?plain")
   local page = get("/")
   assert(page.status == 200 and page.headers["content-type"]!:find("text/html", 1, true) ~= nil and page.body:find("app.js", 1, true) ~= nil)
-  assert(get("/your-database").body == page.body, "an address of the story is the page")
+  for _, path in ipairs({ "/your", "/your/", "/your/database", "/your/time-machine", "/your-database" }) do
+    assert(get(path).body == page.body, path)
+  end
   local script = get("/app.js")
   assert(script.status == 200 and script.headers["content-type"]!:find("javascript", 1, true) ~= nil)
   assert(get("/fonts/IBMPlexMono-Regular.woff2").status == 200)
   assert(get("/host.mjs").body == assert(Fs.read("core/wasm/host.mjs")), "the page has the host of core/wasm, by a link")
+  assert(get("/apps/files.tl").body == assert(Fs.read("desktop/apps/files.tl")), "and the apps of its own")
   -- The page of an agent runs its scripts in a frame that the browser connects to nothing, and in no other.
   local held, plain = get("/frame.html?held"), get("/frame.html")
   assert(held.headers["connection-allowlist"] == "(response-origin)" and held.body:find('<meta name="held">', 1, true) ~= nil)
@@ -59,15 +62,13 @@ local function test_the_page_is_in_the_program()
   -- This cosmic carries nobody's desktop, and gives the page what one that does is made of.
   assert(page.body:find("data-carries", 1, true) == nil)
   assert(get("/launcher.bin").body:sub(1, 9) == "#!/bin/sh")
-  for _, path in ipairs({ "/state.sealed", "/tabos/9999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
+  for _, path in ipairs({ "/state.sealed", "/cosmic/99999.wasm", "/fonts/none.woff2", "/../cosmic.db", "/yours", "/elsewhere" }) do
     assert(get(path).status == 404, path)
   end
-  for _, name in ipairs({ "tabos", "cosmic" }) do
-    local size = get("/" .. name .. "/index.json").body:match('"size":(%d+)')
-    assert(size ~= nil and math.tointeger(tonumber(size))! > 1000000, name)
-    local part = get("/" .. name .. "/0.wasm").body
-    assert(#part == 64 * 4096 and part:sub(1, 15) == "SQLite format 3", name)
-  end
+  local size = get("/cosmic/index.json").body:match('"size":(%d+)')
+  assert(size ~= nil and math.tointeger(tonumber(size))! > 1000000)
+  local part = get("/cosmic/0.wasm").body
+  assert(#part == 64 * 4096 and part:sub(1, 15) == "SQLite format 3")
   assert(child:stop(sys.SIGTERM))
   assert(assert(child:wait(Clock.seconds(20))).code == 0)
 end
