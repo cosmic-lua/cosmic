@@ -1,4 +1,5 @@
 // What a phone needs that a computer does not: its keyboard lies over the page, which is not told to be smaller.
+import {covered} from './look.js';
 
 /** Where windows have no room beside each other: style.css asks the same. */
 export const PHONE = matchMedia('(max-width: 700px), (max-height: 500px) and (pointer: coarse)');
@@ -63,9 +64,12 @@ function plain(event) {
 }
 
 const make = (name, more, ...parts) => { const node = Object.assign(document.createElement(name), more); node.append(...parts); return node; };
-/** What comes from below over the whole page, with `inside` at its end: a tap beside that closes it, and reaches nothing else. */
+/** What comes from below over the whole page, with `inside` at its end: a tap beside that closes it, and reaches nothing else. No style of
+ *  the person's or an agent's is laid over it (look.js), so what it says and sends is what is seen. */
 export function sheet(id, inside) {
-  const node = make('div', {id, className: 'sheet', popover: 'auto', onclick: event => { if (event.target === node) node.hidePopover(); }}, inside);
+  let beside = false;
+  const node = make('div', {id, className: 'sheet', popover: 'auto', onpointerdown: event => { beside = event.target === node; }, onclick: event => { if (beside && event.target === node) node.hidePopover(); }}, inside);
+  node.addEventListener('beforetoggle', event => covered(id, event.newState === 'open'));
   return node;
 }
 /** A swipe goes at least this far, in pixels. */

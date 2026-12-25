@@ -11,8 +11,7 @@
   #stop { opacity: 1 !important; pointer-events: auto !important; }
   /* On a phone the window in front is the one that is seen, and no other. */
   @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) { .window:not(.front), .window:not(.front) > header, .window:not(.front) > header::before { visibility: hidden !important; } .window:not(.front) { clip-path: inset(100%) !important; }
-    body:has(.window):not(.typing, .gazing) #all { display: block !important; visibility: visible !important; opacity: 1 !important; position: fixed !important; inset: auto auto env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px) !important; width: 62px !important; height: 52px !important; margin: 0 !important; transform: none !important; translate: none !important; scale: none !important; pointer-events: auto !important; }
-    #windows .to small { display: inline !important; visibility: visible !important; opacity: 1 !important; flex: none !important; font-size: 13px !important; color: var(--link) !important; } }
+    body:has(.window):not(.typing, .gazing) #all { display: block !important; visibility: visible !important; opacity: 1 !important; position: fixed !important; inset: auto auto env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px) !important; width: 62px !important; height: 52px !important; margin: 0 !important; transform: none !important; translate: none !important; scale: none !important; pointer-events: auto !important; z-index: 2147482000 !important; contain: layout paint !important; clip-path: none !important; filter: none !important; mask: none !important; } }
 }
 /* The colors are those of the theme Pierre Dark for protanopia and deuteranopia (npm @pierre/theme, Apache-2.0): blue and
    orange carry what red and green often do. The letters are IBM Plex (fonts/LICENSE.txt). */
