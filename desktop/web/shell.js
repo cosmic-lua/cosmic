@@ -163,7 +163,7 @@ export class Shell {
         // A line of the person's is their word, unless it may be an agent's.
         if (!this.agent) {
           hand.typed = !this.program?.mixed; hand.from = hand.typed ? null : 'a script in a terminal'; hand.seen = this.seen ??= hand.seen;
-          hand.allow = () => this.kernel.wary(this.program, 'write to an agent, which costs money');
+          hand.allow = () => this.kernel.wary(this.program, 'write to an agent, which costs money', hand.over.signal);
         }
         try { io.out(JSON.stringify(await this.verbs.held(hand.act(what, args)), null, 2) + '\n'); } finally { if (!this.agent) hand.end(); }
         return;

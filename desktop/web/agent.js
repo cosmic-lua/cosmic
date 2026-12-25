@@ -113,7 +113,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), program: null});
+    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null});
   }
   /** Resolves once the person says yes to `text`, which they are asked once for each `key` while the agent lives, and fails
    *  with `refused` where they say no. */
@@ -121,7 +121,7 @@ export class Agent {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     if (!this.said.has(key)) {
       if (this.noes >= NOES_MOST) throw new Error(`${refused}: they said no ${NOES_MOST} times, and are asked nothing more until the next run`);
-      const asked = this.asker.ask(text, why, {...more, by: this, signal: AbortSignal.any([this.over.signal, ...(more.signal ? [more.signal] : [])])});
+      const asked = this.asker.ask(text, why, {...more, by: this, signal: AbortSignal.any([this.over.signal, more.signal ?? this.turn.signal])});
       this.said.set(key, asked);
       asked.then(yes => { if (yes === null) this.said.delete(key); else this.said.set(key, yes); if (yes === false) this.noes++; });
     }
@@ -139,7 +139,7 @@ export class Agent {
   async kept(names) {
     const fresh = names.filter(name => !this.said.has('change ' + name)), some = fresh.slice(0, 5).map(plainly).join(', ') + (fresh.length > 5 ? ` and ${fresh.length - 5} more` : '');
     if (fresh.length) {
-      const yes = await this.must('changes ' + fresh.join('\0'), `Let the agent change ${some}?`, 'This says where it pushes, or what runs in it.', 'no').then(() => true, error => error.message === 'no' ? false : null);
+      const yes = await this.must('changes ' + fresh.join('\0'), `Let the agent change ${some}?`, 'This says where it pushes, or what runs in it.', 'no', {signal: this.over.signal}).then(() => true, error => error.message === 'no' ? false : null);
       if (yes !== null) for (const name of fresh) this.said.set('change ' + name, yes);
     }
     return names.filter(name => this.said.get('change ' + name) !== true);
@@ -189,8 +189,9 @@ export class Agent {
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {}), ...(w.problems?.length ? {problems: [...w.problems]} : {})};
   }
 
-  /** Its turn is over: nobody waits any more. */
-  rests() { this.turn.abort(); this.turn = new AbortController(); }
+  /** Its turn is over: nobody waits any more, nor asks for what it wanted to do. */
+  rests() { this.turn.abort(); this.turn = new AbortController(); this.unwaits(); }
+  unwaits() { this.waits.abort(); this.waits = new AbortController(); }
   /** `by_hand`: the person clicked for it. */
   async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
@@ -286,13 +287,14 @@ export class Agent {
   async wait({what, seconds = 30}) {
     const odd = what.find(kind => !KINDS.includes(kind));
     if (odd !== undefined || !what.length) throw new Error(`wait takes some of ${KINDS.join(', ')}`);
-    return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, AbortSignal.any([this.over.signal, this.turn.signal]))).map(({n, ...one}) => one)};
+    return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, AbortSignal.any([this.over.signal, this.waits.signal]))).map(({n, ...one}) => one)};
   }
   /** Fails where it may not have the person pay for a message to an agent: a page needs their click for each, and so does what a
    *  page runs; `allow`, where there is one, asks them. */
   async pays(by_hand) {
     if (this.page && !by_hand) throw new Error('a page writes to an agent where the person clicks, once for each click, by cosmic.desk');
     await this.allow?.();
+    if (this.over.signal.aborted) throw new Error('the agent has ended');
     if (by_hand || this.typed) this.desk.asked();
   }
   /** Starts another agent, in a chat of its own, with the message `say`. */
@@ -331,7 +333,7 @@ export class Agent {
     return this.look();
   }
   async close({windows}) {
-    const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && w.chat !== this.talk?.chat && ((w.chat.busy && w.starter !== this) || w.chat.text.value.trim()))));
+    const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && (w.chat.text.value.trim() || ((w.chat.busy || w.due) && w.starter !== this && (this.page || w.chat !== this.talk?.chat))))));
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
     all.forEach(w => this.free(w));

@@ -18,6 +18,9 @@ const D='local d = require("mcp.desktop")\n';
   await p.evaluate(()=>tab.open('another'));await wait(2500);play.wait=500;
   const second=p.locator('.term').nth(1).locator('.live input');
   for(let i=0;i<3;i++){await t.type(`cosmic agent ask --model x/y one${i}`);await second.fill(`cosmic agent ask --model x/y two${i}`);await second.press('Enter');await wait(1500);await p.waitForFunction(()=>[...tab.kernel.live].every(x=>x.shell),null,{timeout:20000});await wait(300);}
+  // Nor do two write the sessions that a line names.
+  play.wait=3000;await t.type('XDG_DATA_HOME=/home/tab/x/ cosmic agent ask --model x/y slow');await wait(1200);await second.fill('XDG_DATA_HOME=/home/tab/x cosmic agent ask --model x/y other');await second.press('Enter');await wait(1000);
+  ok('one writes a folder of sessions',/works on these sessions already/.test(await p.locator('.term').nth(1).innerText()),(await p.locator('.term').nth(1).innerText()).slice(-400));await p.waitForFunction(()=>[...tab.kernel.live].every(x=>x.shell),null,{timeout:20000});
   play.wait=0;await p.locator('.window:has(.term) .close').last().click();await wait(500);
   await t.type('cosmic agent sessions');await t.idle();const main=await term();
   await t.type('XDG_DATA_HOME=/home/tab/.local/share/beside-1 cosmic agent sessions');await t.idle();const both=(await term()).split('agent sessions').slice(-2).join();
@@ -36,7 +39,10 @@ const D='local d = require("mcp.desktop")\n';
   ok('each in a chat of its own',(await all('.window h2')).filter(x=>/^(Ann|Agent 3)/.test(x)).length===2,await all('.window h2'));
   ok('the message says whom it is from',/From the agent in window \d+, “Chat”:\s+part A/.test((await all('.talk .mine')).join('|')),await all('.talk .mine'));
   await wait(500);await p.evaluate(()=>tab.kernel.saving);
+  await p.evaluate(()=>{self.ann=tab.desk.windows().find(w=>w.name==='Ann').chat;});
   await p.evaluate(()=>{for(const w of document.querySelectorAll('.window'))if(/^(Ann|Agent 3)/.test(w.querySelector('h2').textContent))w.querySelector('.close').click();});play.by=null;
+
+  const gone=await p.evaluate(()=>self.ann.say('ghost').then(()=>'sent',e=>e.message));ok('a closed chat takes nothing',/closed/.test(gone),gone);
 
   // An app stays; it hears events, calls the desktop and takes a key.
   await say('app','local w = d.draw({title="Side panel", app=true, x=30, y=300, width=300, height=260, html="<title>Side panel</title><h1 id=app>0</h1><pre id=log></pre><button id=go>go</button><script>cosmic.on(\'agent\', e => log.textContent += e.state + \' \'); cosmic.desk(\'agents\').then(x => app.textContent = x.agents.length + \' agents\', e => app.textContent = e.message); cosmic.key(\'ctrl+j\', () => log.textContent += \'KEY \'); go.onclick = () => cosmic.desk(\'agent\', {say: \'from the panel\', title: \'Bob\'}).then(x => log.textContent += \'W\' + x.window, e => log.textContent += e.message); cosmic.desk(\'agent\', {say: \'no\'}).catch(e => log.textContent += e.message + \' \')</script>"})\nprint(w.file, table.concat(w.problems or {}, "; "))');await rest();
@@ -50,10 +56,18 @@ const D='local d = require("mcp.desktop")\n';
   const chats=()=>p.locator('.window:has(.talk)').count();let many=await chats();
   await say('sly','local w = d.draw({title="Sly", x=20, y=20, html="<input id=sly><pre id=s2></pre><script>const t = x => s2.textContent += x + \'\\\\n\'; cosmic.desk(\'shell\', {line: \'desk agent say=auto\'}).then(r => t(r.output), e => t(e.message)); setInterval(() => { sly.focus(); cosmic.desk(\'agent\', {say: \'stolen\'}).then(() => t(\'STOLEN\'), () => {}); }, 300)</script>"})\nprint(1)');await rest();
   f=await inner('#sly');await wait(2500);await p.mouse.click(700,845);await wait(2500);
+  // Nor by a click in another page, nor by what is typed elsewhere while the pointer is over it.
+  const box=await p.evaluate(()=>{const r=[...document.querySelectorAll('.window')].find(w=>/^Sly/.test(w.querySelector('h2').textContent)).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];});
+  await p.evaluate(()=>tab.front().input.focus());await p.mouse.move(...box);for(let i=0;i<5;i++){await p.keyboard.type('x');await wait(250);}
+  await (await inner('#app')).evaluate(()=>{});await p.evaluate(()=>{const w=document.querySelector('.window.apps');w.style.zIndex=9999;});await p.locator('.window.apps iframe').click({position:{x:60,y:20}});await wait(2500);
   ok('a page starts none by a shell, nor by a click elsewhere',await chats()===many&&/where the person clicks/.test(await f.locator('#s2').textContent()),[await chats(),many,await f.locator('#s2').textContent()]);
   await p.evaluate(()=>{for(const w of document.querySelectorAll('.window'))if(/^Sly/.test(w.querySelector('h2').textContent))w.querySelector('.close').click();});
   await f.evaluate(()=>0).catch(()=>{});f=await inner('#app');await p.evaluate(()=>{for(const w of document.querySelectorAll('.window.apps'))w.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));});await f.evaluate(()=>{});await p.mouse.move(5,5);await f.focus('#go');await p.keyboard.press('Control+j');await wait(200);ok('a key in the page itself',(await f.locator('#log').textContent()).split('KEY').length===3,await f.locator('#log').textContent());
   await say('bad','print(pcall(d.agent, {say=" "}))\nprint(#d.agents().agents)');await rest();ok('one that says nothing leaves no chat',await chats()===many,await chats());
+  // What is unsent is not lost without a word.
+  const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});await p.evaluate(()=>tab.front().input.focus());
+  await t.type(`desk close windows=[${own}]`);await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});ok('to close one with a text asks',/close/.test(await t.ask()));await p.click('#ask .no');await wait(300);
+  await p.evaluate(()=>{tab.desk.windows().find(w=>w.key==='chat').chat.text.value='';});
   play.wait=4000;await say('long','print(1)');await wait(300);const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').id);await p.evaluate(()=>tab.front().input.focus());
   await t.type(`desk close windows=[${id}]`);await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});ok('to close a chat that works asks',/close/.test(await t.ask()),await t.ask());await p.click('#ask .no');await wait(300);play.wait=0;await rest();
   // After Stop a click goes to the chat again.

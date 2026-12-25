@@ -274,7 +274,7 @@ export class Kernel {
       if (kind === 'tcp' || kind === 'tls') this.connect(kind, rest, program, to, on).catch(error => fail(error.message));
       else if (kind === 'unix' && rest === DESKTOP && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
-        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; hand.allow = () => this.wary(program, 'write to an agent, which costs money'); program.done.then(() => hand.end()); }
+        if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; hand.allow = () => this.wary(program, 'write to an agent, which costs money', hand.over.signal); program.done.then(() => hand.end()); }
         this.desktop(agent ?? program.hand, to, on);
       }
       else if (kind === 'run') {

@@ -120,6 +120,7 @@
     }
     const html = ('<!doctype html>' + page.documentElement.outerHTML).replace(/shadowrootmode/gi, 'data-gone');
     document.open();
+    if (tools) hears();
     alone();
     if (site) { move(url); listen(cookies ?? ''); }
     if (tools) tool();
@@ -128,6 +129,17 @@
     if (site) new MutationObserver(seen => { for (const {type, target, addedNodes} of seen) for (const node of type === 'attributes' ? [target] : addedNodes) if (node.nodeType === 1) load(node, false); })
       .observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'poster']});
     port.postMessage({title: document.title});
+  }
+
+  /** Tells of each press of the person's in this page. The page's scripts, which come later, reach neither `hand` nor what is
+   *  called here, and an event of their own is not trusted. A page may take the keyboard while the person types elsewhere, so a
+   *  key counts only once they clicked here. */
+  let hand;
+  function hears() {
+    let here = false;
+    addEventListener('blur', event => { if (event.target === self) here = false; }, true);
+    addEventListener('pointerdown', event => { if (event.isTrusted) { here = true; hand(1); } }, true);
+    addEventListener('keydown', event => { if (event.isTrusted && here) hand(1); }, true);
   }
 
   // A policy stops no WebRTC in most browsers, and a frame within this one would have it again, by `srcdoc`, which no
@@ -309,6 +321,7 @@
   addEventListener('message', event => {
     if (port || event.source !== parent) return;
     port = event.ports[0];
+    hand = event.ports[1].postMessage.bind(event.ports[1]);
     port.onmessage = ({data}) => {
       if (data.draw) return void draw(data.draw).catch(error => port.postMessage({failed: String(error)}));
       if (data.measure) return void measure();
