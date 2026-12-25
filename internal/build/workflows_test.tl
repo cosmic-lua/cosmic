@@ -1912,10 +1912,13 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
   end
   -- Each path under core/ that the vendored libraries compile from: a file, or a directory, whose name has no dot.
+  local count = 0
   for path in assert(Fs.read("internal/build/vendor_libs.zig")):gmatch('"(core/[^"]*)"') do
     local wanted = "'" .. (if path:find(".", 1, true) == nil then path .. "/**" else path end) .. "'"
+    count = count + 1
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
   end
+  assert(count > 0, "internal/build/vendor_libs.zig names no path under core/")
   assert(not assert(vendor):find("internal/build/patch.tl", 1, true),
     "the vendor part hashes the applier, whose edits write the same trees: " .. assert(vendor))
 end

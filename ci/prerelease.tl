@@ -762,7 +762,7 @@ local function ensure_tag(p: Prerelease.Publish): boolean
     assert(made ~= nil, why)
     -- Another run made it meanwhile, or the probe above read a tag that
     -- is there as a 404 for a moment: verify_tag below holds it to the
-    -- commit (to some commit, for a vendor bundle's tag).
+    -- commit.
     local raced = made.status == 422 and
       made.body:find("Reference already exists", 1, true) ~= nil
     if (made.status < 200 or made.status > 299) and not raced then
@@ -916,8 +916,8 @@ end
 --- The dated releases published on the first page of the releases list
 --- (which lists the newest first), newest first by day and then by the
 --- time each was published. Only a tag
---- `<YYYYMMDD>-<commit>` names a release `publish` made (not
---- an old vendor-libs-*).
+--- `<YYYYMMDD>-<commit>` names a release `publish` made: an old
+--- vendor-libs-* names none.
 local function published_newest_first(c: GithubApi.Client, repo: string): {Dated}
   local releases = assert(Shape.decode_into(assert(GithubApi.get(c, repo .. "/releases?per_page=100")), RELEASES))
   local dated: mut {Dated} = {}
@@ -1110,7 +1110,7 @@ end
 
 --- `driver.tl prerelease-publish`. Where the release was published or
 --- verified, not skipped, it writes `published=true` to $GITHUB_OUTPUT,
---- which the steps after it (the SHA256SUMS attest signs) wait on.
+--- which the step after it (the SHA256SUMS attest signs) waits on.
 function Prerelease.publish_command(argv: {string}, context?: Prerelease.Publish): integer
   return StepEnv.run_command("prerelease-publish", argv, function(): string
     local line = Prerelease.publish(context or Prerelease.publish_context(Env.all()))
