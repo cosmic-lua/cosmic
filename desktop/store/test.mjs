@@ -6,7 +6,9 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex'), invite =
 
 const dir = fs.mkdtempSync(os.tmpdir() + '/cosmic-store-');
 for (const name of ['server.js', 'wrangler.json']) fs.copyFileSync(`${here}/${name}`, `${dir}/${name}`);
-fs.writeFileSync(`${dir}/invites.json`, JSON.stringify({[hash(invite)]: {desk: 1, door: 2, bytes: 6 << 20}}));
+// The test asks more often than one address may.
+fs.writeFileSync(`${dir}/wrangler.json`, fs.readFileSync(`${dir}/wrangler.json`, 'utf8').replace('"limit": 600', '"limit": 100000'));
+fs.writeFileSync(`${dir}/invites.json`, JSON.stringify({[hash(invite)]: {desk: 1, door: 2, bytes: 3 << 19}}));
 const server = spawn(process.argv[2] ?? 'wrangler', ['dev', '--port', PORT], {cwd: dir, detached: true, env: {...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1'}});
 let log = ''; for (const out of [server.stdout, server.stderr]) out.on('data', text => { log += text; });
 const over = why => { try { process.kill(-server.pid); } catch { /* It ended. */ } fs.rmSync(dir, {recursive: true, force: true}); if (why) { console.log(log.slice(-3000)); console.error(why); } process.exit(why ? 1 : 0); };
@@ -36,33 +38,38 @@ try {
   is(await ask(mine, 'POST', '', {invite: 'constructor', kind: 'desk'}), 403, 'no name of an object either');
   is(await ask(mine, 'POST', '', {invite, kind: 'desk'}, {sent: {invite, kind: 'door'}}), 400, 'another body than was signed');
   // Boxes.
-  is(await make(mine, 'desk'), 201, 'a desk');
+  // One key is one box, of one kind, also where both are asked for at once.
+  const both = (await Promise.all([make(mine, 'desk'), make(mine, 'desk'), make(mine, 'door')])).map(({status}) => status); assert.equal(both.filter(status => status === 201).length, 1, both.join()); assert.equal(is(await ask(mine, 'GET'), 200, 'a desk').said.kind, 'desk');
   is(await make(mine, 'desk'), 409, 'once');
   is(await make(other, 'desk'), 403, 'and no other with that invite');
   is(await make(door, 'door'), 201, 'a door');
   is(await make(pair(), 'door'), 201, 'a second'); is(await make(pair(), 'door'), 403, 'and no third');
   // What it holds.
-  const [a, b, c, d] = [4 << 20, 1 << 20, 1000, 4 << 20].map(size => randomBytes(size)), [A, B, C] = [await put(mine, a), await put(mine, b), await put(mine, c)];
+  const [a, b, c, d] = [1 << 20, 1 << 19, 1000, 1 << 20].map(size => randomBytes(size)), [A, B, C] = [await put(mine, a), await put(mine, b), await put(mine, c)];
   is(await ask(mine, 'PUT', '/2', {pieces: [A]}), 409, 'the second is not the first');
   is(await ask(mine, 'PUT', '/1', {pieces: [A, hash(d)]}), 400, 'a piece that is not there');
   is(await ask(mine, 'PUT', '/1', {pieces: [A, B]}), 201, 'the first'); is(await ask(mine, 'PUT', '/1', {pieces: [A, B]}), 200, 'the same again, its answer lost');
   assert.equal(is(await ask(mine, 'PUT', '/1', {pieces: [A]}), 409, 'another first').said.number, 1);
   is(await ask(mine, 'GET', '/piece/' + C), 404, 'what nothing holds is gone');
-  const got = await ask(mine, 'GET'); assert.deepEqual(got.said.held.map(({number, size, pieces}) => ({number, size, pieces})), [{number: 1, size: 5 << 20, pieces: [A, B]}]); assert(a.equals((await ask(mine, 'GET', '/piece/' + A)).bytes)); console.log('ok   it comes back');
+  const got = await ask(mine, 'GET'); assert.deepEqual(got.said.held.map(({number, size, pieces}) => ({number, size, pieces})), [{number: 1, size: 3 << 19, pieces: [A, B]}]); assert(a.equals((await ask(mine, 'GET', '/piece/' + A)).bytes)); console.log('ok   it comes back');
   await put(mine, c); is(await ask(mine, 'PUT', '/2', {pieces: [B, C]}), 201, 'the second');
   assert(a.equals(is(await ask(mine, 'GET', '/piece/' + A), 200, 'the one before stays').bytes));
   is(await ask(mine, 'PUT', '/3', {pieces: [C]}), 201, 'the third'); is(await ask(mine, 'GET', '/piece/' + A), 404, 'the first is gone');
   is(await ask(other, 'GET', '/piece/' + C), 404, 'nothing of it for another');
   is(await ask(mine, 'PUT', '/4', {pieces: [await put(mine, a), await put(mine, d)]}), 413, 'more than the box may hold');
-  is(await ask(mine, 'PUT', '/piece/' + hash(c), b), 400, 'a piece under another name'); is(await ask(mine, 'PUT', '/piece/' + hash(Buffer.alloc((4 << 20) + 1)), Buffer.alloc((4 << 20) + 1)), 413, 'a piece too large');
-  let last; for (let i = 0; i < 5 && typeof (last = await put(mine, randomBytes(4 << 20))) === 'string'; i++); is(last, 413, 'nor does it take in without end');
+  is(await ask(mine, 'PUT', '/piece/' + hash(c), b), 400, 'a piece under another name'); is(await ask(mine, 'PUT', '/piece/' + hash(Buffer.alloc((1 << 20) + 1)), Buffer.alloc((1 << 20) + 1)), 413, 'a piece too large');
+  let last; for (let i = 0; i < 5 && typeof (last = await put(mine, randomBytes(1 << 20))) === 'string'; i++); is(last, 413, 'nor does it take in without end');
   assert.equal((await put(door, randomBytes(4097 * 3))).status, 413); await put(door, c); is(await ask(door, 'PUT', '/1', {pieces: [C]}), 201, 'a door holds little');
   // Two at once: one of them wins.
   await put(door, b.subarray(0, 50)); await put(door, b.subarray(0, 60));
   assert.deepEqual((await Promise.all([50, 60].map(size => ask(door, 'PUT', '/2', {pieces: [hash(b.subarray(0, size))]})))).map(({status}) => status).sort(), [201, 409]); console.log('ok   of two at once, one');
   // The end of it.
-  is(await ask(mine, 'DELETE'), 200, 'deleted'); is(await ask(mine, 'GET'), 404, 'all of it'); is(await ask(mine, 'GET', '/piece/' + C), 404, 'its pieces too');
-  is(await make(other, 'desk'), 201, 'and the invite may make another'); is(await make(mine, 'desk'), 403, 'one');
+  is(await ask(mine, 'DELETE'), 200, 'deleted'); is(await ask(mine, 'GET'), 410, 'all of it'); is(await ask(mine, 'GET', '/piece/' + C), 410, 'its pieces too'); is(await ask(mine, 'PUT', '/piece/' + C, c), 410, 'and takes no more');
+  is(await ask(mine, 'DELETE'), 200, 'twice'); is(await make(mine, 'desk'), 409, 'that key makes no other');
+  is(await make(other, 'desk'), 201, 'and the invite may make another'); is(await make(pair(), 'desk'), 403, 'one');
+  // Many small writes, which cost as much as large ones.
+  let writes = 0; for (; writes < 3100; writes += 20) if ((await Promise.all(Array.from({length: 20}, () => ask(other, 'PUT', '/piece/' + C, c)))).some(({status, said}) => status === 429 && said.wait > 60)) break;
+  assert(writes < 3040, 'writes without end'); console.log('ok   so many writes in a day');
   // Pages.
   assert.equal((await ask(other, 'GET', '', undefined, {origin: 'https://use.cosmic.as'})).headers.get('access-control-allow-origin'), 'https://use.cosmic.as'); assert.equal((await ask(other, 'GET', '', undefined, {origin: 'https://use.cosmic.as.example'})).headers.get('access-control-allow-origin'), null); console.log('ok   for the desktop\'s page alone');
   over();

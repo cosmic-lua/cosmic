@@ -8,161 +8,177 @@
 //   PUT    /1/KEY/piece/HASH   takes a piece, named by its SHA-256
 //   GET    /1/KEY/piece/HASH
 //   PUT    /1/KEY/NUMBER       {"pieces": [HASH]}: these are now what it holds, where NUMBER is the next one
-//   DELETE /1/KEY              forgets all of it
+//   DELETE /1/KEY              forgets all of it, and KEY makes no other box
 //
 // Every request says `Authorization: Cosmic TIME HASH SIGNATURE`: milliseconds since 1970, the SHA-256 of the body, and the Ed25519
 // signature by KEY of the text that `signed` makes. All but the time is in hex.
 import {DurableObject} from 'cloudflare:workers';
 import invites from './invites.json';
 
-const PIECE_MOST = 4 << 20, ASK_MOST = 64 << 10, SKEW_MS = 300_000, DAY_MS = 86_400_000;
-/** The most pieces in one content, and how many times its size a box may take in, new and old, in a day. */
-const PIECES_MOST = 512, DAY_TIMES = 16;
+const PIECE_MOST = 1 << 20, ASK_MOST = 64 << 10, DOOR_MOST = 4096, SKEW_MS = 300_000, DAY_MS = 86_400_000;
+/** The most pieces in one content. */
+const PIECES_MOST = 512;
+/** What a box may write in a day: so many times, and so many times its size. All boxes share what the account may write and read in one. */
+const WRITES_MOST = 3000, DAY_TIMES = 16;
+/** The most boxes that an invite makes in all, those that are gone among them. */
+const MADE_MOST = 100;
 const ORIGINS = /^(https:\/\/(use\.cosmic\.as|cosmic-desktop\.cosmic-as\.workers\.dev)|http:\/\/localhost:\d+)$/;
 
 const encoder = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
 const unhex = text => Uint8Array.from(text.match(/../g), pair => parseInt(pair, 16));
 const sha256 = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
-const say = (status, value, headers) => Response.json(value, {status, headers});
-const refuse = (status, why, more, headers) => say(status, {why, ...more}, headers);
+const say = (status, value) => Response.json(value, {status});
+const refuse = (status, why, more) => say(status, {why, ...more});
 
 /** What a request signs. The host is in it, so that no other server can use it here. */
 const signed = (host, method, path, time, hash) => encoder.encode(`cosmic store 1\n${host}\n${method}\n${path}\n${time}\n${hash}\n`);
-
-/** The body of `request`, or null where it has more than `most` bytes. */
-async function body(request, most) {
-  if (Number(request.headers.get('content-length')) > most) return null;
-  const parts = [];
-  let size = 0;
-  for await (const part of request.body ?? []) {
-    if ((size += part.length) > most) return null;
-    parts.push(part);
-  }
-  return new Uint8Array(await new Blob(parts).arrayBuffer());
-}
 
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('origin'), cors = ORIGINS.test(origin ?? '') ? {'access-control-allow-origin': origin, vary: 'origin'} : {};
     const answer = request.method === 'OPTIONS'
       ? new Response(null, {status: 204, headers: {'access-control-allow-methods': 'GET, POST, PUT, DELETE', 'access-control-allow-headers': 'authorization, content-type', 'access-control-max-age': '86400'}})
-      : await ask(request, env);
+      // An object that was stopped, or that the day has no more room for.
+      : await ask(request, env).catch(error => { console.error(error); return refuse(503, 'the store does not answer now'); });
     const out = new Response(answer.body, answer);
     for (const [name, value] of Object.entries({...cors, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff'})) out.headers.set(name, value);
     return out;
   },
 };
 
-/** Lets through what the box's own key signed: nothing else reaches a box. */
+/** Lets through what the box's own key signed: nothing else reaches a box. The body is read here, as a box that waits for one costs. */
 async function ask(request, env) {
-  if (!(await env.LIMIT.limit({key: request.headers.get('cf-connecting-ip') ?? ''})).success) return refuse(429, 'too many requests', {}, {'retry-after': '60'});
+  const {method, headers} = request;
+  if (!(await env.LIMIT.limit({key: headers.get('cf-connecting-ip') ?? ''})).success) return refuse(429, 'too many requests', {wait: 60});
   const {pathname, search, host} = new URL(request.url);
-  const [, key] = /^\/1\/([0-9a-f]{64})(\/piece\/[0-9a-f]{64}|\/[1-9][0-9]{0,14})?$/.exec(pathname) ?? [];
+  const [, key, what, number] = /^\/1\/([0-9a-f]{64})(?:\/(?:piece\/([0-9a-f]{64})|([1-9][0-9]{0,14})))?$/.exec(pathname) ?? [];
   if (!key || search) return refuse(404, 'no such address');
-  const [, time, hash, signature] = /^Cosmic ([0-9]{13}) ([0-9a-f]{64}) ([0-9a-f]{128})$/.exec(request.headers.get('authorization') ?? '') ?? [];
+  const [, time, hash, signature] = /^Cosmic ([0-9]{13}) ([0-9a-f]{64}) ([0-9a-f]{128})$/.exec(headers.get('authorization') ?? '') ?? [];
   if (!time) return refuse(401, 'the request is not signed');
   let right = false;
   try {
-    right = await crypto.subtle.verify('Ed25519', await crypto.subtle.importKey('raw', unhex(key), 'Ed25519', false, ['verify']), unhex(signature), signed(host, request.method, pathname, time, hash));
+    right = await crypto.subtle.verify('Ed25519', await crypto.subtle.importKey('raw', unhex(key), 'Ed25519', false, ['verify']), unhex(signature), signed(host, method, pathname, time, hash));
   } catch { /* KEY is no key. */ }
   if (!right) return refuse(401, 'the signature is not that of this box');
   // The device's clock may be wrong: it learns what time it is here.
   if (Math.abs(Date.now() - Number(time)) > SKEW_MS) return refuse(401, 'the request is of another time', {now: Date.now()});
-  return env.BOX.get(env.BOX.idFromName(key)).fetch(request);
+
+  const box = env.BOX.get(env.BOX.idFromName(key));
+  if (method === 'GET') return what ? box.give(what) : number ? refuse(405, 'no such request') : box.tell();
+  if (method === 'DELETE' && !what && !number) return box.end(key);
+  if (!(method === 'PUT' ? what || number : method === 'POST' && !what && !number)) return refuse(405, 'no such request');
+  const length = headers.get('content-length'), most = what ? PIECE_MOST : ASK_MOST;
+  if (!length) return refuse(411, 'say how long the body is');
+  if (Number(length) > most) return refuse(413, 'the request is too large');
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > most) return refuse(413, 'the request is too large');
+  if (what) return what === hash ? box.take(what, bytes) : refuse(400, 'the piece has another name than its hash');
+  if (await sha256(bytes) !== hash) return refuse(400, 'the body is not the one that was signed');
+  let said;
+  try { said = JSON.parse(new TextDecoder().decode(bytes)); } catch { return refuse(400, 'the body is no JSON'); }
+  if (number) return box.hold(Number(number), said?.pieces);
+  const {invite, kind} = said ?? {};
+  if (typeof invite !== 'string' || (kind !== 'desk' && kind !== 'door')) return refuse(400, 'say the invite, and desk or door');
+  const by = await sha256(encoder.encode(invite)), allows = Object.hasOwn(invites, by) ? invites[by] : null;
+  if (!allows) return refuse(403, 'no such invite');
+  return box.make(key, kind, by, allows[kind] ?? 0, kind === 'door' ? DOOR_MOST : allows.bytes);
 }
 
-/** One box. Its requests come one at a time wherever they touch what is stored. */
+/** One box. What it checks and what it then writes are never apart: nothing is awaited between them. */
 export class Box extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
   }
   rows(text, ...values) { return this.sql.exec(text, ...values).toArray(); }
-  /** What the box is, or undefined where there is none. Asking makes no table, as anyone may ask for any key of their own. */
-  about() {
-    return this.rows("SELECT 1 FROM sqlite_master WHERE name = 'box'").length ? this.rows('SELECT * FROM box')[0] : undefined;
-  }
-
-  async fetch(request) {
-    const [, , key, what, name] = new URL(request.url).pathname.split('/'), {method} = request;
-    const [, , hash] = request.headers.get('authorization').split(' ');
-    const bytes = await body(request, what === 'piece' ? PIECE_MOST : ASK_MOST);
-    if (!bytes) return refuse(413, 'the request is too large');
-    if (await sha256(bytes) !== hash) return refuse(400, 'the body is not the one that was signed');
-    let said;
-    if (what !== 'piece' && bytes.length) try { said = JSON.parse(new TextDecoder().decode(bytes)); } catch { return refuse(400, 'the body is no JSON'); }
-    if (!what && method === 'POST') return this.make(key, said);
-    const box = this.about();
-    if (!box) return refuse(404, 'no such box');
-    if (!what && method === 'GET') return say(200, {kind: box.kind, most: box.most, held: this.held()});
-    if (!what && method === 'DELETE') return this.end(key, box);
-    if (what === 'piece' && method === 'GET') return this.give(name);
-    if (what === 'piece' && method === 'PUT') return this.take(box, name, hash, bytes);
-    if (what && what !== 'piece' && method === 'PUT') return this.hold(box, Number(what), said?.pieces);
-    return refuse(405, 'no such request');
-  }
-
+  /** What the box is, or undefined where there is none. Asking makes no table, as anyone may ask for a key of their own. */
+  about() { return this.rows("SELECT 1 FROM sqlite_master WHERE name = 'box'").length ? this.rows('SELECT * FROM box')[0] : undefined; }
+  /** Why there is no box to ask, or undefined. */
+  none(box) { return !box ? refuse(404, 'no such box') : box.gone ? refuse(410, 'the box was deleted') : undefined; }
   /** What it holds now, and before that, newest first. */
   held() { return this.rows('SELECT number, at, size, pieces FROM held ORDER BY number DESC').map(row => ({...row, pieces: JSON.parse(row.pieces)})); }
 
-  async make(key, said) {
-    const {invite, kind} = said ?? {};
-    if (typeof invite !== 'string' || (kind !== 'desk' && kind !== 'door')) return refuse(400, 'say the invite, and desk or door');
-    if (this.about()) return refuse(409, 'the box is there already');
-    const by = await sha256(encoder.encode(invite)), allows = Object.hasOwn(invites, by) ? invites[by] : null;
-    if (!allows) return refuse(403, 'no such invite');
-    if (!await this.env.INVITE.get(this.env.INVITE.idFromName(by)).take(key, kind, allows[kind])) return refuse(403, `the invite has made all the ${kind}s that it may`);
-    this.ctx.storage.transactionSync(() => {
-      this.sql.exec(`CREATE TABLE IF NOT EXISTS box (kind TEXT, invite TEXT, most INTEGER, day INTEGER, taken INTEGER);
-        CREATE TABLE IF NOT EXISTS piece (hash TEXT PRIMARY KEY, body BLOB, size INTEGER, at INTEGER);
-        CREATE TABLE IF NOT EXISTS held (number INTEGER PRIMARY KEY, at INTEGER, size INTEGER, pieces TEXT)`);
-      // Another request may have made it meanwhile.
-      if (!this.about()) this.sql.exec('INSERT INTO box VALUES (?, ?, ?, 0, 0)', kind, by, kind === 'door' ? 4096 : allows.bytes);
-    });
-    return say(201, {});
-  }
-
-  /** The invite may make another in its place at once. Where this is cut off between the two, asking again ends it. */
-  async end(key, box) {
-    await this.env.INVITE.get(this.env.INVITE.idFromName(box.invite)).back(key);
-    await this.ctx.storage.deleteAll();
-    return say(200, {});
+  tell() {
+    const box = this.about();
+    return this.none(box) ?? say(200, {kind: box.kind, most: box.most, held: this.held()});
   }
 
   give(name) {
+    const none = this.none(this.about());
+    if (none) return none;
     const [piece] = this.rows('SELECT body FROM piece WHERE hash = ?', name);
     return piece ? new Response(piece.body, {headers: {'content-type': 'application/octet-stream'}}) : refuse(404, 'no such piece');
   }
 
-  async take(box, name, hash, bytes) {
-    if (name !== hash) return refuse(400, 'the piece has another name than its hash');
-    if (!bytes.length) return refuse(400, 'the piece is empty');
-    const now = Date.now(), day = Math.floor(now / DAY_MS), taken = box.day === day ? box.taken : 0;
-    if (this.rows('SELECT 1 FROM piece WHERE hash = ?', name).length) {
-      // It may be about to go, as one that nothing holds.
-      this.sql.exec('UPDATE piece SET at = ? WHERE hash = ?', now, name);
-      return say(200, {});
-    }
-    // What is held now and before, and what comes to be held.
-    const [{size}] = this.rows('SELECT coalesce(sum(size), 0) AS size FROM piece');
-    if (size + bytes.length > 3 * box.most) return refuse(413, 'the box is full', {most: box.most});
-    if (taken + bytes.length > DAY_TIMES * box.most) return refuse(429, 'the box took in as much as it may in a day', {}, {'retry-after': String(Math.ceil(((day + 1) * DAY_MS - now) / 1000))});
+  /** Where this is cut off, the invite has counted a box that is not there: asking again with the same key makes it. */
+  async make(key, kind, invite, count, most) {
+    if (this.about()) return refuse(409, 'that key has or had a box');
+    const why = await this.env.INVITE.get(this.env.INVITE.idFromName(invite)).take(key, kind, count);
+    if (why) return refuse(403, why);
+    if (this.about()) return refuse(409, 'that key has or had a box');
+    this.table({kind, invite, most, gone: 0});
+    return say(201, {});
+  }
+  table({kind, invite, most, gone}) {
     this.ctx.storage.transactionSync(() => {
-      this.sql.exec('INSERT INTO piece VALUES (?, ?, ?, ?)', name, bytes, bytes.length, now);
-      this.sql.exec('UPDATE box SET day = ?, taken = ?', day, taken + bytes.length);
+      // `size` is that of all pieces; `day` is the last one in which something was written, so many times and so many bytes. The body of a
+      // piece comes last, as a column after it is read through all of it.
+      this.sql.exec(`CREATE TABLE box (kind TEXT, invite TEXT, most INTEGER, gone INTEGER, size INTEGER, day INTEGER, writes INTEGER, taken INTEGER);
+        CREATE TABLE piece (hash TEXT PRIMARY KEY, at INTEGER, size INTEGER, body BLOB);
+        CREATE TABLE held (number INTEGER PRIMARY KEY, at INTEGER, size INTEGER, pieces TEXT)`);
+      this.sql.exec('INSERT INTO box VALUES (?, ?, ?, ?, 0, 0, 0, 0)', kind, invite, most, gone);
     });
-    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(now + DAY_MS);
+  }
+
+  /** Where this is cut off, asking again ends it: the box is gone from its first step on. */
+  async end(key) {
+    const box = this.about();
+    if (!box) return this.none(box);
+    this.ctx.storage.transactionSync(() => this.sql.exec('UPDATE box SET gone = 1; DELETE FROM piece; DELETE FROM held'));
+    await this.env.INVITE.get(this.env.INVITE.idFromName(box.invite)).back(key);
+    // For the room that they took. That the box was there stays, so that a device that had it hears so.
+    await this.ctx.storage.deleteAll();
+    if (!this.about()) this.table({...box, gone: 1});
+    return say(200, {});
+  }
+
+  /** Counts a write of `size` bytes: why it may not be today, or undefined. */
+  write(box, size) {
+    const now = Date.now(), day = Math.floor(now / DAY_MS), {writes, taken} = box.day === day ? box : {writes: 0, taken: 0};
+    if (writes >= WRITES_MOST || taken + size > DAY_TIMES * box.most) return refuse(429, 'the box took in as much as it may in a day', {wait: Math.ceil(((day + 1) * DAY_MS - now) / 1000)});
+    this.sql.exec('UPDATE box SET day = ?, writes = ?, taken = ?', day, writes + 1, taken + size);
+  }
+
+  async take(name, bytes) {
+    if (!bytes.byteLength) return refuse(400, 'the piece is empty');
+    if (await sha256(bytes) !== name) return refuse(400, 'the body is not the one that was signed');
+    const box = this.about(), none = this.none(box);
+    if (none) return none;
+    const there = this.rows('SELECT 1 FROM piece WHERE hash = ?', name).length > 0, size = there ? 0 : bytes.byteLength;
+    // What is held now and before, and what comes to be held.
+    if (box.size + size > 3 * box.most) return refuse(413, 'the box is full', {most: box.most});
+    const late = this.write(box, size);
+    if (late) return late;
+    // One that is there may be about to go, as nothing holds it.
+    if (there) this.sql.exec('UPDATE piece SET at = ? WHERE hash = ?', Date.now(), name);
+    else {
+      this.sql.exec('INSERT INTO piece VALUES (?, ?, ?, ?)', name, Date.now(), size, bytes);
+      this.sql.exec('UPDATE box SET size = size + ?', size);
+    }
+    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
     return say(201, {});
   }
 
-  hold(box, number, pieces) {
+  hold(number, pieces) {
+    const box = this.about(), none = this.none(box);
+    if (none) return none;
     if (!Array.isArray(pieces) || !pieces.length || pieces.length > PIECES_MOST || !pieces.every(name => typeof name === 'string' && /^[0-9a-f]{64}$/.test(name))) return refuse(400, `say its pieces, ${PIECES_MOST} at most`);
-    const [newest] = this.held(), next = (newest?.number ?? 0) + 1;
+    const [newest] = this.held();
     // The answer to the same request may have been lost.
     if (newest?.number === number && newest.pieces.join() === pieces.join()) return say(200, {});
     // Another device wrote first. What it wrote stays, and this one must read it.
-    if (number !== next) return refuse(409, 'the box holds another number', {number: newest?.number ?? 0});
+    if (number !== (newest?.number ?? 0) + 1) return refuse(409, 'the box holds another number', {number: newest?.number ?? 0});
     let size = 0;
     for (const name of pieces) {
       const [piece] = this.rows('SELECT size FROM piece WHERE hash = ?', name);
@@ -170,6 +186,8 @@ export class Box extends DurableObject {
       size += piece.size;
     }
     if (size > box.most) return refuse(413, 'that is more than the box may hold', {most: box.most});
+    const late = this.write(box, 0);
+    if (late) return late;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec('INSERT INTO held VALUES (?, ?, ?, ?)', number, Date.now(), size, JSON.stringify(pieces));
       this.sql.exec('DELETE FROM held WHERE number < ?', number - 1);
@@ -178,28 +196,34 @@ export class Box extends DurableObject {
     return say(201, {});
   }
 
-  /** Drops the pieces that no content has and that came before `then`. */
+  /** Drops the pieces that no content has and that came before `then`: whether others are left that none has. */
   clean(then) {
-    const kept = new Set(this.held().flatMap(({pieces}) => pieces));
-    for (const {hash, at} of this.rows('SELECT hash, at FROM piece')) if (!kept.has(hash) && at < then) this.sql.exec('DELETE FROM piece WHERE hash = ?', hash);
+    const kept = new Set(this.held().flatMap(({pieces}) => pieces)), rest = this.rows('SELECT hash, at, size FROM piece').filter(({hash}) => !kept.has(hash));
+    for (const {hash, at, size} of rest) {
+      if (at >= then) continue;
+      this.sql.exec('DELETE FROM piece WHERE hash = ?', hash);
+      this.sql.exec('UPDATE box SET size = size - ?', size);
+    }
+    return rest.some(({at}) => at >= then);
   }
   /** Drops what was sent and never held. */
   async alarm() {
-    if (!this.about()) return;
-    this.clean(Date.now() - DAY_MS / 2);
-    if (this.rows('SELECT 1 FROM piece WHERE hash NOT IN (SELECT value FROM held, json_each(held.pieces)) LIMIT 1').length) await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
+    const box = this.about();
+    if (box && !box.gone && this.ctx.storage.transactionSync(() => this.clean(Date.now() - DAY_MS / 2))) await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
   }
 }
 
-/** The boxes that one invite made. */
+/** The boxes that one invite made: a key is one box, of one kind. */
 export class Invite extends DurableObject {
+  /** Counts a box of `kind`, of which there may be `most`: why there may be no more, or undefined. */
   take(key, kind, most) {
-    const {sql} = this.ctx.storage;
-    sql.exec('CREATE TABLE IF NOT EXISTS made (key TEXT PRIMARY KEY, kind TEXT)');
-    if (sql.exec('SELECT 1 FROM made WHERE key = ? AND kind = ?', key, kind).toArray().length) return true;
-    if (sql.exec('SELECT count(*) AS count FROM made WHERE kind = ?', kind).one().count >= most) return false;
-    sql.exec('INSERT OR REPLACE INTO made VALUES (?, ?)', key, kind);
-    return true;
+    const {sql} = this.ctx.storage, one = (text, ...values) => sql.exec(text, ...values).toArray()[0];
+    sql.exec('CREATE TABLE IF NOT EXISTS made (key TEXT PRIMARY KEY, kind TEXT, gone INTEGER)');
+    const made = one('SELECT kind, gone FROM made WHERE key = ?', key);
+    if (made) return made.kind === kind && !made.gone ? undefined : 'that key has or had another box';
+    if (one('SELECT count(*) AS count FROM made WHERE kind = ? AND NOT gone', kind).count >= most) return `the invite has made all the ${kind}s that it may`;
+    if (one('SELECT count(*) AS count FROM made').count >= MADE_MOST) return 'the invite is used up';
+    sql.exec('INSERT INTO made VALUES (?, ?, 0)', key, kind);
   }
-  back(key) { this.ctx.storage.sql.exec('DELETE FROM made WHERE key = ?', key); }
+  back(key) { this.ctx.storage.sql.exec('UPDATE made SET gone = 1 WHERE key = ?', key); }
 }
