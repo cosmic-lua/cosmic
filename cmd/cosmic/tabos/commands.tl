@@ -251,7 +251,7 @@ local function key(desk: Desk, asked: Asked): (Answer) | (nil, Failure)
   end
   local ok, why = desk.write("secret." .. id, kept)
   if ok == nil then return nil, why end
-  return { text = "Kept in this tab" .. (if asked.locked then ", encrypted under your passkey. " else "; `cosmic lock` encrypts it. " end) ..
+  return { text = "Kept in this tab" .. (if asked.locked then ", encrypted under your passkey. " else "; `cosmic lock` has your passkey open it. " end) ..
       (if company ~= nil then
         "Programs here never see it: the page adds it to requests for " .. company.origin:gsub("^https://", "") .. ".\n"
         else

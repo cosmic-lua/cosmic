@@ -91,14 +91,13 @@ end })
   ok('and reaches none',/^not sent/.test(await shows(spy,'.ui-text[data-tone=bad]',x=>/^not sent/.test(x)))&&!reached.length,[await spy.innerText(),reached]);
   await put('apps/raw.tl','local Env = require("cosmic.env")\nlocal Fs = require("cosmic.fs")\nassert(Env.get("COSMIC_WINDOW") == "1")\nFs.stdout:write([[{"view":1,"count":0,"title":"Raw","root":{"kind":"iframe","text":"x"}}]] .. "\\n")!\nFs.stdin:read(1)!\nFs.stdin:read(1)!\n');await open('raw');
   ok('a part that is none is refused',/does not know/.test(await shows(app('Raw'),'.body',x=>/does not know/.test(x)))&&await p.locator('iframe').count()===0,await app('Raw').innerText());
-  // A lock moves the store: the apps end before, and start again after it.
-  const c=await ctx.newCDPSession(p);await c.send('WebAuthn.enable');await c.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,hasPrf:true,isUserVerified:true,automaticPresenceSimulation:true}});
+  // A lock ends nothing.
+  const ran=await p.evaluate(()=>{self.RAN=[...tab.kernel.live];return RAN.length;});const c=await ctx.newCDPSession(p);await c.send('WebAuthn.enable');await c.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,hasPrf:true,isUserVerified:true,automaticPresenceSimulation:true}});
   await p.evaluate(()=>tab.open('terminal'));await t.type('cosmic lock');ok('it locks while apps run',/locked/.test(await until(()=>p.evaluate(()=>mode.textContent),x=>/locked/.test(x))),await t.text());
-  ok('and they go on',/plumber/.test(await shows(app('Tasks'),'.ui-check',x=>/plumber/.test(x)))&&await until(()=>spy.locator('.ui-field').count(),1)===1,await app('Tasks').innerText());
+  ok('and they go on',ran>=3&&await p.evaluate(()=>RAN.every(one=>tab.kernel.live.has(one)))&&/plumber/.test(await shows(app('Tasks'),'.ui-check',x=>/plumber/.test(x)))&&await until(()=>spy.locator('.ui-field').count(),1)===1,await app('Tasks').innerText());
   // The programs end with their windows.
-  const live=()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page&&one.agent.page.file!=='apps/files.tl').length);ok('those that run',await live()>=3,await live());
+  const live=()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page?.id).length);ok('those that run',await live()>=3,await live());
   await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].forEach(x=>x.click()));ok('a closed one runs no more',await until(live,0)===0,await live());
-  // The window of files, which nobody has opened, ended for the lock, and runs again.
   if(!phone)ok('one program is ready for the files',await until(()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page?.file==='apps/files.tl').length),1)===1);
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

@@ -78,7 +78,7 @@ end
 --- What of the keys comes along and changes as the desktop is only looked at: where its windows are, and what its story has told.
 local PASSING <const> = "name LIKE 'secret.story.%' OR name IN ('secret.desk', 'secret.seen', 'secret.painting', 'secret.trying', 'secret.prompt.keyed', 'secret.carried')"
 --- What of the secrets belongs to this machine: the sites that a page may read, the names of its tailnet, and which cosmic brought it.
-local MACHINE <const> = "name IN ('secret.reads', 'secret.suffix', 'secret.carried')"
+local MACHINE <const> = "name IN ('secret.hosts', 'secret.suffix', 'secret.carried')"
 
 --- Gives the database `into` what of `keys.db` and `home.db` in the directory `from` comes along. The file that changed last comes last, so
 --- that two of these begin the same as far as the files did not change.
