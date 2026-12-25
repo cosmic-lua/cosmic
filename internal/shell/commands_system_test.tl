@@ -95,6 +95,15 @@ a b
 stdin
 1
 + echo in
+$ nope; echo $?; type ls cd; help pwd | head -1; ls --nope; echo $?
+sh: nope: command not found; `help` lists the shell's own
+127
+ls is a command of cosmic's
+cd is a command of the shell
+pwd is a command of the shell itself: `cosmic help sh` describes the language
+ls: no option --nope
+usage: ls [-1aAdFhilnrRsStuxC] [FILE]...
+2
 $ (sleep 0.05; echo late) & echo first; wait; { sleep 5; echo no; } & kill $!; wait; echo $?
 first
 late

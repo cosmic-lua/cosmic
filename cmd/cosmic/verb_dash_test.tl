@@ -33,6 +33,8 @@ local no_dash <const>: {string:string} = {
   ["tailscale ping --socket"] = "the daemon's Unix socket",
   ["tailscale status --socket"] = "the daemon's Unix socket",
   ["tailscale whois --socket"] = "the daemon's Unix socket",
+  ["wireguard proxy --password-file"] = "a secret, read with its mode checked, never from a pipe",
+  ["wireguard relay --token-file"] = "a secret, read with its mode checked, never from a pipe",
 }
 
 --- Each command whose usage names a file word with no `|-` beside it, as "<verb> [<subcommand>...]", with why.
@@ -46,6 +48,7 @@ local no_dash_word <const>: {string:string} = {
   ["uses"] = "paths of the tree, searched",
   ["todos list"] = "paths of the tree, searched",
   ["todos index"] = "a SQLite database, written in place",
+  ["wireguard proxy"] = "a secret, read with its mode checked, never from a pipe",
   ["cache trim compiles"] = "a SQLite database, changed in place",
   ["cache trim verdicts"] = "SQLite databases, changed in place",
   ["git add"] = "paths of the repository, staged",

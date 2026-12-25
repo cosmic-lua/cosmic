@@ -65,6 +65,12 @@ hello A 2 hi $x
 raw $1 \n
 stripped
   two
+$ echo one > f; echo two >> f; cat < f; cat f f | wc -l; echo err 1>&2 2>/dev/null; ls nonexist 2>/dev/null; echo $?
+one
+two
+4
+err
+1
 $ (echo sub; exit 4); echo $?; { echo g; } > o; cat o; (cd /; pwd); pwd | grep -c /
 sub
 4
@@ -82,6 +88,16 @@ b
 1
 0
 1
+$ touch a.c b.c .h d; mkdir s; touch s/x.c; echo *.c; echo *; echo .h*; echo */*.c; echo [ab].c; echo [!a].c; echo ?.c; echo "*.c" '*.c' \*.c; echo no*match
+a.c b.c
+a.c b.c d s
+.h
+s/x.c
+a.c b.c
+b.c
+a.c b.c
+*.c *.c *.c
+no*match
 $ set -e; echo a; false; echo b
 a
 [1]
@@ -239,6 +255,10 @@ alive
 0
 127
 hi
+$ x="*"; echo "$x"; touch q; echo $x; set -f; echo $x
+*
+q
+*
 $ echo a | tr a b | cat - | cat; echo $?; seq 5 | head -2
 b
 0
@@ -367,11 +387,25 @@ sr
 nb
 par
 0
+$ mkdir -p a/b; touch a/b/x 'a/b/y z'; for f in a/b/*; do echo "[$f]"; done; for f in a/*/; do echo "$f"; done; echo a/b/y*; ls a/b/y*
+[a/b/x]
+[a/b/y z]
+a/b/
+a/b/y z
+a/b/y z
 $ exec > log; echo inlog; exec >&2; cat log >&2; echo x
 inlog
 x
 $ echo start; exit; echo no
 start
+$ sh -c 'echo $0 $1' me you; sh -c 'exit 9'; echo $?; echo 'echo from file $1' > s.sh; sh s.sh arg; chmod +x s.sh; ./s.sh z
+me you
+9
+from file arg
+from file z
+$ printf '#!/bin/sh\necho hb $1\n' > h; chmod 755 h; ./h q; PATH=$PWD:$PATH; h w
+hb q
+hb w
 $ . /nope/file; echo after
 .: /nope/file: No such file or directory
 after
@@ -496,11 +530,17 @@ x
 x
 y
 141
+$ mkfifo p; echo hi > p & cat p; echo $!
+hi
+10000001
 $ set -C; echo 1 > g; echo 2 > g; echo $?; echo 3 >| g; cat g; echo x > /dev/null; echo $?
 sh: g: File exists
 1
 3
 0
+$ umask 077; echo > h; umask 022; stat -c %a h; (umask 0); umask
+600
+0022
 $ exec 3> f3; echo a >&3; exec 3>&-; cat f3; echo c >&3
 a
 sh: 3: Bad file descriptor
@@ -570,10 +610,22 @@ c x
 d
 5
 b
+$ { echo x > f; cat f; seq 100000; rm f; } | head -1; ls f; f() { yes; echo no; }; f 2>&1 | head -1; trap '' PIPE; { echo a; sleep .1; echo b || echo fail >&2; } | true
+x
+ls: f: No such file or directory
+y
+sh: echo: write error: Broken pipe
+fail
 $ sh -c '(kill $$); echo no'; echo $?; sh -c 'trap "echo T" TERM; (kill $$); echo yes'
 143
 T
 yes
+$ mkfifo p; { read x < p; echo "ran on"; } & sleep .1; kill $!; wait $!; echo $?; timeout .1 cat p; echo $?; (sleep .1; : > p) & cat p; echo ok
+143
+124
+ok
+$ mkfifo p q; { exec 3< p 6> q; read l <&3; echo got $l >&6; } & exec 4> p 5< q; echo hi >&4; read r <&5; echo $r
+got hi
 $ (ulimit -S -n 200; ulimit -S -n; (ulimit -S -n)); [ "$(ulimit -S -n)" = 200 ] || echo as it was
 200
 200
