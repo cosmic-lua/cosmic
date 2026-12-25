@@ -93,7 +93,7 @@ const on = {
   },
   conn(event) { kernel.conn(event); },
   piece({stream, body}) { const take = pieces.get(stream); if (body === undefined) pieces.delete(stream); take?.(body === undefined ? null : from64(body)); },
-  files() { refresh('files'); },
+  files() { clearTimeout(files.late); files.late = setTimeout(refresh, 150, 'files'); },
   log({text}) { note(text); },
   broken({why}) { note(why); halt(); failed?.(new Error(why)); splash('The tab stopped', why, 'Load again', () => location.reload()); who('stopped'); },
 };
@@ -503,11 +503,13 @@ function shape() {
     if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= 1 << 20) one.draft = value; }
     return one;
   });
-  return JSON.stringify({name: NAME, all: [...later, ...all]});
+  return JSON.stringify({name: NAME, all: [...later, ...skipped.filter(one => !all.some(({key, app}) => one.app ? app === one.app : key === one.key)), ...all]});
 }
 let shaped = '';
 /** The sites of a tailnet that were open, until it is there. */
 const later = [];
+/** What this start leaves out, and the next one has again. */
+const skipped = [];
 async function keepShape() {
   const now = shape();
   if (now === shaped || leaving || !worker) return;
@@ -558,16 +560,17 @@ async function trying() {
 /** Opens the windows as they were, or a terminal alone. */
 async function back() {
   let was = {all: []}, top;
+  const skip = which => { skipped.push(...was.all.filter(which)); was.all = was.all.filter(one => !which(one)); };
   try {
     was = JSON.parse((await tab.secret('desk')).value || '{"all": []}');
     was.all = was.all.filter(one => typeof one?.key === 'string' && Array.isArray(one.at) && one.at.length === 4);
     // A page or a picture that stops the tab would do so at every start: where the last two did not end their first
     // seconds, only terminals and what was not saved come back.
-    if (Number((await tab.secret('trying')).value) >= 2) was.all = was.all.filter(one => one.text || one.draft);
+    if (Number((await tab.secret('trying')).value) >= 2) skip(one => !one.text && !one.draft && !/^chat/.test(one.key));
     await trying().catch(error => note(error.message));
   } catch (error) { note(error.message); was = {all: []}; }
   was.all = was.all.filter(one => !one.key.startsWith('terminal ') || (Array.isArray(one.past) && Array.isArray(one.text) && one.text.every(Array.isArray)));
-  if (PLAIN) was.all = was.all.filter(one => !one.app);
+  if (PLAIN) skip(one => one.app);
   const main = was.all.find(({key}) => key === 'terminal 1'), {control, tunnel} = await cosmic('hello');
   if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
   for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control || tunnel.wanted) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
@@ -602,7 +605,7 @@ const desk = {
   browse: (url, agent) => browse(url, 'null', {agent}),
   /** Shows the page `html`, which is kept as a file too: whoever changes the file sees the page change. */
   async draw(w, title, html, agent, app = false) {
-    const names = new Set((await tab.files()).map(file => file.path)), leaf = title.toLowerCase().normalize('NFKD').replace(/[^a-z\d]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'drawing';
+    const names = new Set((await tab.files()).map(file => file.path)), leaf = title.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'drawing';
     if (app && w && !w.app) throw new Error('that window is a drawing already: draw the app without `window`');
     let file = w?.file ?? (app ? app_file(leaf) : undefined);
     const there = !w && app && [...windows.values()].find(w => w.file === file);
@@ -623,19 +626,34 @@ const desk = {
     return w;
   },
   events,
-  /** A chat for another agent. */
-  async talk(agent, title, model) {
+  /** A chat for another agent, which begins with `text`. */
+  async talk(agent, title, text, model) {
     if (!(await cosmic('hello')).models.length) throw new Error('there is no key for a model yet');
-    if (talks().filter(w => w.chat.busy).length >= AGENTS_MOST) throw new Error(`${AGENTS_MOST} agents work already: wait for one`);
-    return chat(0, plainly(title ?? '').slice(0, 60) || undefined, model ?? agent.talk?.chat.model);
+    desk.sayable(text);
+    const number = await unused_chat();
+    try {
+      desk.sayable(text);
+      const w = chat(number, plainly(title ?? '').slice(0, 60).trim() || `Agent ${number}`, model ?? (agent.page ? undefined : agent.talk?.chat.model) ?? talk()?.model, agent);
+      desk.say(agent, w, text);
+      return w;
+    } finally { choosing.delete(number); }
   },
-  /** Gives the agent in `w` a message of `agent`'s. Without a word of the person's, agents write to one another so often. */
-  say(agent, w, text) {
-    if (unasked >= UNASKED_MOST) throw new Error(`agents wrote ${UNASKED_MOST} messages since the person last did: ask them how to go on`);
+  /** The person did something for it. */
+  asked() { unasked = 0; },
+  /** Fails where no agent takes `text` now: `w`, or a new one. Without a word of the person's, agents write to one another so often. */
+  sayable(text, w) {
     if (!text.trim() || text.length > SENT_MOST) throw new Error('a message has 1 to 65536 characters');
-    unasked++;
-    const from = agent.talk?.w;
-    w.chat.say(from ? `From the agent in window ${from.id}, ${named(from)}:\n\n${text}` : text, true).catch(error => note(error.message));
+    if (unasked >= UNASKED_MOST) throw new Error(`agents wrote ${UNASKED_MOST} messages since the person last did: ask them how to go on`);
+    if (!w?.chat.busy && talks().filter(one => one !== w && (one.chat.busy || one.due)).length >= AGENTS_MOST) throw new Error(`${AGENTS_MOST} agents work already: wait for one`);
+    if (w?.chat.stopped) throw new Error('it is being stopped: write again in a moment');
+    if (w?.chat.page.elsewhere()) throw new Error('its sessions are in use in a terminal: wait until that ends');
+  },
+  /** Gives the agent in `w` a message of `agent`'s, which says whose it is. */
+  say(agent, w, text) {
+    desk.sayable(text, w);
+    unasked++; w.due = true;
+    const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : null);
+    w.chat.say(from ? `From ${from}:\n\n${text}` : text, true).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
   agents: agent => [...talks(), ...[...windows.values()].filter(w => w.terminal && [...agents.values()].some(one => one.terminal === w.terminal))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
@@ -654,6 +672,15 @@ const desk = {
 };
 /** The first chat, which has the sessions of the terminals, and the windows of all. */
 const talk = () => windows.get('chat')?.chat, talks = () => [...windows.values()].filter(w => w.chat);
+/** The number of a chat that was never used, which `choosing` holds until its window is there. */
+const choosing = new Set();
+async function unused_chat() {
+  for (let number = 2; ; number++) if (!windows.has('chat ' + number) && !choosing.has(number)) {
+    choosing.add(number);
+    if (/^0?$/.test((await tab.secret('chat-' + number)).value ?? '')) return number;
+    choosing.delete(number);
+  }
+}
 /** Agents that work at a time, and the messages that they write to one another while the person says nothing. */
 const AGENTS_MOST = 6, UNASKED_MOST = 40;
 let unasked = 0;
@@ -731,6 +758,12 @@ addEventListener('keydown', event => {
   if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
   event.preventDefault(); if (!event.repeat) shut();
 });
+/** When the person last pressed something outside every frame. */
+let pressed_here = 0;
+for (const what of ['pointerdown', 'pointerup', 'keydown']) addEventListener(what, event => { if (event.isTrusted) pressed_here = Date.now(); }, true);
+/** Whether the person clicked or typed in `frame` just now. A page may take the focus after a click elsewhere, which counts for
+ *  it as well: so there was none, or the pointer is over the frame. */
+const clicked = frame => navigator.userActivation.isActive && document.activeElement === frame && (Date.now() - pressed_here > 5500 || frame.matches(':hover'));
 // The keys that the pages of agents took.
 addEventListener('keydown', event => {
   if (!event.ctrlKey && !event.altKey && !event.metaKey) return;
@@ -741,10 +774,10 @@ addEventListener('keydown', event => {
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (!leaving && ([...kernel.live].some(program => !program.shell && (!program.agent?.talk || talk()?.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
+  if (!leaving && ([...kernel.live].some(program => !program.shell && !program.agent?.quiet && (!program.agent?.talk || program.agent.talk.chat.busy)) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines, files, log, guide, chat: () => chat(), agent: () => chat(talk() ? 0 : 1), terminal: () => shellWindow(), another: () => shellWindow(true)};
-function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
+const apps = {machines, files, log, guide, chat: () => chat(), agent: async () => { if (!talk()) return void chat(); const number = await unused_chat(); try { chat(number, undefined, talk()?.model); } finally { choosing.delete(number); } }, terminal: () => shellWindow(), another: () => shellWindow(true)};
+function open(name) { if (/^chat \d+$/.test(name)) return void chat(Math.max(1, Number(name.slice(5)))); apps[name]()?.catch?.(error => note(error.message)); }
 function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
 
 function table(body, rows, none) {
@@ -911,13 +944,14 @@ async function guide() {
   }
 }
 /** The talk with the agent: chat.js. */
-function chat(number = 1, name, model = talk()?.model) {
+function chat(number = 1, name, model, starter) {
   // Each but the first has sessions of its own, as two programs cannot write the same.
-  const fresh_one = number === 0;
-  if (fresh_one) for (number = 2; windows.has('chat ' + number);) number++;
   const key = number === 1 ? 'chat' : 'chat ' + number, held = number === 1 ? 'chat' : 'chat-' + number, titled = name ?? (number === 1 ? 'Chat' : `Chat ${number}`);
+  // One that an agent starts takes neither the keyboard nor, on a phone, the place of the window in use.
+  if (starter) still.add(key);
   const w = show(key, titled, 380, number === 1 ? 560 : 440, number === 1);
   if (w.chat) { w.chat.text.focus(); return w; }
+  if (starter) { w.starter = starter; w.node.style.zIndex = ++height; }
   w.name = titled; if (number === 1) aside(w);
   const seen = {
     w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about),
@@ -934,7 +968,7 @@ function chat(number = 1, name, model = talk()?.model) {
   w.chat = new Chat(w.body, {
     models: async () => (await cosmic('hello')).models, key: name => type(`cosmic key ${name}`), front, working, title: model => w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
     undo: path => kernel.undo(path), remember: id => tab.secret(held, String(id)).catch(error => note(error.message)),
-    elsewhere: () => number === 1 && [...agents.values()].some(agent => agent.terminal && !agent.beside), by_person: () => { unasked = 0; },
+    elsewhere: () => number === 1 && [...agents.values()].some(agent => agent.terminal && !agent.beside), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
       const agent = tab.agent(null, seen), program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', ...(number === 1 ? {} : {XDG_DATA_HOME: `/home/tab/.local/share/${held}`}), TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}});
@@ -942,16 +976,17 @@ function chat(number = 1, name, model = talk()?.model) {
       return {agent, program};
     },
   });
-  if (fresh_one) w.chat.model = model;
+  if (model) w.chat.model = model;
   const fresh = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { w.title(titled); w.chat.fresh(); }});
   w.node.querySelector('.close').before(fresh);
-  w.gone = () => { document.body.append(asker.node); w.chat.shut(); };
-  (fresh_one ? Promise.resolve({value: '0'}) : tab.secret(held)).then(({value}) => { w.chat.id = /^\d+$/.test(value ?? '') ? Number(value) : null; return w.chat.open(); }).catch(error => note(error.message));
-  if (!fresh_one || !name) w.chat.text.focus();
+  w.gone = () => { document.body.append(asker.node); w.chat.shut(); if (number > 1 && w.chat.id) note(`“${titled}” is kept: open chat ${number}`); };
+  // What an agent says to one that it starts comes right after this.
+  (starter ? (w.chat.id = 0, w.chat.open()) : tab.secret(held).then(({value}) => { value ||= number === 1 ? '' : '0'; w.chat.id = /^\d+$/.test(value) ? Number(value) : null; return w.chat.open(); })).catch(error => note(error.message));
+  if (!starter) w.chat.text.focus();
   return w;
 }
 /** The file of the app `name`: a page that stays, as `draw` with `app` keeps one or the person writes it. */
-const app_file = name => /^[\w\-]+$/.test(name) ? `apps/${name}.html` : null;
+const app_file = name => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `apps/${name}.html` : null;
 function as_app(w) { w.app = true; w.node.classList.remove('agents'); w.node.classList.add('apps'); return w; }
 /** Opens the app that is the file `file`, or brings it to the front. */
 async function opened(file) {
@@ -1040,7 +1075,7 @@ async function typed(text, init) {
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 /** What a page of an agent's may do at a time: commands, the time of one, the letters of a message. */
-const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16, HAND_MS = 2000;
+const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16, HAND_MS = 2000, CLICK_MS = 5000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
@@ -1078,6 +1113,8 @@ function browse(url, from, {agent, title, html} = {}) {
   const at = () => is_drawn && (!now || now.url === DRAWN) ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
   const may = new Map(), running = new Set();
   let helper = null, waits = 0;
+  /** What acts for the page. */
+  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`});
   /** Asks for a page that no agent wrote, once while its window is open. */
   const allowed = async () => {
     await kernel.saving;
@@ -1095,8 +1132,7 @@ function browse(url, from, {agent, title, html} = {}) {
   w.runs = async line => {
     await allowed();
     if (running.size >= RUNS_MOST) throw new Error('too many commands of this page run already');
-    helper ??= tab.hand();
-    helper.talk = windows.get('chat')?.seen ?? null;
+    hand().talk = windows.get('chat')?.seen ?? null;
     let program;
     try {
       let output = ''; const of = new TextDecoder();
@@ -1111,15 +1147,17 @@ function browse(url, from, {agent, title, html} = {}) {
   w.acts = async (what, args, by_hand) => {
     await allowed();
     if (what === 'wait') throw new Error('a page hears what happens by cosmic.on(kind, does)');
-    if (/^(agent|tell)$/.test(what) && !by_hand) throw new Error('a page writes to an agent where the person clicks');
-    helper ??= tab.hand();
-    return helper.act(what, args);
+    const pays = /^(agent|tell)$/.test(what);
+    // One click pays for one message.
+    if (pays && by_hand && Date.now() - (w.paid ?? 0) < CLICK_MS) throw new Error('one message for each click: click again in a moment');
+    if (pays && by_hand) w.paid = Date.now();
+    return hand().act(what, args, by_hand);
   };
   /** Takes the key `name` for the page, such as ctrl+j. */
   w.takes = async name => {
     await allowed();
     const parts = name.replaceAll('cmd', 'meta').split('+'), letter = parts.pop(), held = ['ctrl', 'alt', 'shift', 'meta'].filter(one => parts.includes(one));
-    if (!/^[a-z0-9]$/.test(letter) || held.length !== parts.length || !held.some(one => one !== 'shift') || (/^(ctrl|meta)$/.test(held.join('')) && 'acdlnqrtvwxz'.includes(letter))) throw new Error('want a key such as ctrl+j or alt+shift+p, and none that a browser or a shell has');
+    if (!/^[a-z0-9]$/.test(letter) || held.length !== parts.length || !held.some(one => one !== 'shift') || held.includes('alt') || 'abcdefklnpqrtuvwxyz'.includes(letter)) throw new Error('want a key such as ctrl+j or ctrl+shift+m, with one of g h i j m o s or a digit: the others are the browser\'s or the shell\'s');
     const whole = [...held, letter].join('+');
     w.keys.add(whole); return whole;
   };
@@ -1169,7 +1207,7 @@ function browse(url, from, {agent, title, html} = {}) {
         else if (data.measured) measured?.(data.measured.map(Number));
         else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           // A click in a frame counts for the page around it too, which the frame's scripts cannot feign.
-          const id = Number(data.id), by_hand = navigator.userActivation.isActive && document.activeElement === fresh;
+          const id = Number(data.id), by_hand = clicked(fresh);
           try { port.postMessage({id, ...(data.run !== undefined ? await w.runs(String(data.run)) : data.desk !== undefined ? {got: await w.acts(String(data.desk), JSON.parse(data.args), by_hand)} : data.key !== undefined ? {name: await w.takes(String(data.key))} : await w.sends(String(data.send), by_hand))}); } catch (error) { port.postMessage({id, error: error.message}); }
         }
         else if (data.title && w.kind() !== 'drawing') w.title(String(data.title).slice(0, 200));

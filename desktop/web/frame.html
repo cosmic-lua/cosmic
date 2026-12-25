@@ -81,6 +81,11 @@
     const {error} = console;
     console.error = (...all) => { wrong(all.map(one => one?.message ?? String(one)).join(' ')); error.apply(console, all); };
     const call = more => new Promise((done, fail) => { asked.set(++count, [done, fail]); port.postMessage({id: count, ...more}); });
+    // A key that is pressed in the page itself: the desktop hears none of those.
+    addEventListener('keydown', event => {
+      const does = event.isTrusted && keys.get([...['ctrl', 'alt', 'shift', 'meta'].filter(one => event[one + 'Key']), event.code.replace(/^Key|^Digit/, '').toLowerCase()].join('+'));
+      if (does) { event.preventDefault(); does(); }
+    }, true);
     self.cosmic = {
       run: line => call({run: String(line)}).then(({output, status}) => ({output, status})),
       send: value => call({send: JSON.stringify(value) ?? 'null'}).then(() => {}),

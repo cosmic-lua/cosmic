@@ -43,6 +43,7 @@ export class Chat {
     if (mine !== this.epoch) return;
     if (!length) return this.keyless();
     if (this.id !== 0) await this.started(true);
+    this.doze();
     if (mine === this.epoch && !this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
   }
   keyless() {
@@ -102,7 +103,7 @@ export class Chat {
   async say(text, page = false) {
     if (!text.trim() || this.stopped) return;
     if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
-    const mine = this.epoch;
+    const mine = this.epoch; clearTimeout(this.dozing);
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
     const {length} = await this.page.models();
     if (mine !== this.epoch) return;
@@ -112,7 +113,7 @@ export class Chat {
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
     if (!steers) this.work();
     // The first ask may only have found that there is no session yet.
-    const there = await this.started() || (mine === this.epoch && await this.started());
+    const there = await (async () => await this.started() || (mine === this.epoch && await this.started()))().catch(error => { this.starting = null; this.note(error.message); return false; });
     if (mine !== this.epoch) return;
     if (!there) { if (this.busy) { this.rest(); this.bad('The agent did not start.'); } return; }
     if (!page) { this.agent.forgive(); this.page.by_person(); }
@@ -151,7 +152,7 @@ export class Chat {
     return row;
   }
   rest(late = false) {
-    this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping);
+    this.busy = this.stopped = false; this.halt.hidden = true; clearTimeout(this.stopping); this.agent?.rests(); this.doze();
     this.live?.remove(); this.live = null; this.calls.clear();
     const {turn} = this;
     this.turn = null; this.page.working();
@@ -180,6 +181,8 @@ export class Chat {
   }
   /** Lets go of the program, where no turn runs: another may take the session. */
   leave() { if (!this.busy) this.drop(); }
+  /** Lets its program go once nothing is said for a while, where `page.dozes` says how long: the next message starts it. */
+  doze() { clearTimeout(this.dozing); if (this.page.dozes) this.dozing = setTimeout(() => this.leave(), this.page.dozes); }
   /** Shows the session as a terminal left it: this one, or, where nothing was said here, the newest. */
   follow(same) {
     if (this.busy) return;
@@ -188,7 +191,7 @@ export class Chat {
     this.drop(); if (empty) this.id = null; this.open();
   }
   fresh() { this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
-  shut() { this.drop(); this.busy = false; clearTimeout(this.stopping); }
+  shut() { this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
     if (event.type === 'message') return this.message(event.message, event.past);

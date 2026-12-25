@@ -40,9 +40,10 @@ export class Verbs {
     const goes_on = verb === 'agent' && (rest[0] === 'resume' || rest.some(word => /^--(continue|session)(=|$)/.test(word)));
     if (goes_on && tab.talking?.()) throw new Error('an agent works on these sessions already, in the chat or in another terminal: stop it first');
     // One program at a time writes the sessions: where another does, this one has its own.
-    const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? ''), beside = works && !this.agent && !goes_on ? tab.beside() : null, own = works ? tab.agent(this.terminal) : null;
+    const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? ''), beside = works && !this.agent && !goes_on ? io.env.XDG_DATA_HOME ? 'elsewhere' : tab.beside() : null, own = works ? tab.agent(this.terminal) : null;
+    if (beside && beside !== 'elsewhere') io.err(`Another agent works, so this session is kept apart: XDG_DATA_HOME=/home/tab/.local/share/${beside} cosmic agent resume\n`, 'soft');
     if (own) Object.assign(own, {beside, goes_on, chats: goes_on || rest[0] === 'chat'});
-    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, mixed: this.mixed(), draws: io.draws, env: {...io.env, ...(beside ? {XDG_DATA_HOME: `/home/tab/.local/share/${beside}`} : {}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, mixed: this.mixed(), draws: io.draws, env: {...io.env, ...(beside && beside !== 'elsewhere' ? {XDG_DATA_HOME: `/home/tab/.local/share/${beside}`} : {}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
     if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));

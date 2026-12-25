@@ -23,13 +23,13 @@ export class Events {
   async next(kinds, seen, ms, signal) {
     const take = () => kinds.flatMap(kind => { const from = seen.get(kind) ?? 0, list = this.all.get(kind).filter(({n}) => n > from); if (list.length) seen.set(kind, list.at(-1).n); return list; }).sort((a, b) => a.n - b.n);
     const now = take();
-    if (now.length) return now;
+    if (now.length || signal?.aborted) return now;
     await new Promise(done => {
-      const wait = {kinds, done}, late = setTimeout(done, ms);
-      this.waiting.add(wait); signal?.addEventListener('abort', done, {once: true});
-      wait.done = () => { clearTimeout(late); this.waiting.delete(wait); signal?.removeEventListener('abort', done); done(); };
-      setTimeout(() => this.waiting.delete(wait), ms);
+      const wait = {kinds, done: () => { clearTimeout(late); this.waiting.delete(wait); signal?.removeEventListener('abort', wait.done); done(); }}, late = setTimeout(() => wait.done(), ms);
+      this.waiting.add(wait); signal?.addEventListener('abort', wait.done, {once: true});
     });
+    // Who gave up has heard nothing.
+    if (signal?.aborted) return [];
     return take();
   }
 }

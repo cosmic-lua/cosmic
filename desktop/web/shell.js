@@ -145,6 +145,7 @@ export class Shell {
       case 'repl': return this.verbs.run(['repl', ...words], io);
       case 'open': {
         if (!words[0]) throw new Error('open URL|FILE, or open chat|files|guide|log|machines|terminal');
+        if (words[0] === 'chat' && /^\d+$/.test(words[1] ?? '')) return void tab.window('chat ' + words[1]);
         if (WINDOWS.has(words[0])) return void tab.window(words[0] === 'terminal' ? 'another' : words[0]);
         const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
         if (!file && !this.agent) await this.kernel.wary(this.program, `open ${words[0].slice(0, 500)}`);
@@ -158,8 +159,12 @@ export class Shell {
           try { return [word.slice(0, at), JSON.parse(value)]; } catch { return [word.slice(0, at), value]; }
         }));
         if (typeof args.what === 'string' && what === 'wait') args.what = args.what.split(',');
-        if (!this.agent && /^(agent|tell)$/.test(what)) await this.kernel.wary(this.program, 'write to an agent, which costs money');
         const hand = this.agent ?? tab.hand();
+        // A line of the person's is their word, unless it may be an agent's.
+        if (!this.agent) {
+          hand.typed = !this.program?.mixed; hand.from = hand.typed ? null : 'a script in a terminal'; hand.seen = this.seen ??= hand.seen;
+          hand.allow = () => this.kernel.wary(this.program, 'write to an agent, which costs money');
+        }
         try { io.out(JSON.stringify(await this.verbs.held(hand.act(what, args)), null, 2) + '\n'); } finally { if (!this.agent) hand.end(); }
         return;
       }

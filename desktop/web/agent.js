@@ -113,7 +113,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), program: null});
+    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), program: null});
   }
   /** Resolves once the person says yes to `text`, which they are asked once for each `key` while the agent lives, and fails
    *  with `refused` where they say no. */
@@ -189,11 +189,14 @@ export class Agent {
       ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {}), ...(w.problems?.length ? {problems: [...w.problems]} : {})};
   }
 
-  async act(what, args) {
+  /** Its turn is over: nobody waits any more. */
+  rests() { this.turn.abort(); this.turn = new AbortController(); }
+  /** `by_hand`: the person clicked for it. */
+  async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     const does = {look: 1, read: 1, machines: 1, open: 1, draw: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
-    return this[what](args);
+    return this[what](args, by_hand);
   }
   look() {
     const {width, height} = this.desk.size();
@@ -242,9 +245,11 @@ export class Agent {
       desk.did(this, `opened ${what}`, w);
       return placed(w);
     }
-    const path = what.replace(/^(\.?\/)+/, '');
+    let path = what.replace(/^(\.?\/)+/, '');
     if (!/^\w+:/.test(what)) {
-      if (kept_from_agents(path) || !(await desk.files()).includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
+      const files = await desk.files();
+      if (!files.includes(path) && files.includes(`apps/${path}.html`)) path = `apps/${path}.html`;
+      if (kept_from_agents(path) || !files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
       const w = await desk.view(path, this);
       desk.did(this, `opened ${path}`, w);
       return placed(w);
@@ -257,7 +262,7 @@ export class Agent {
     return placed(w);
   }
   /** Fails where the agent has too many windows. */
-  room() { if (this.desk.windows().filter(w => w.agent).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
+  room() { if (this.desk.windows().filter(w => w.agent || w.starter).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
   async draw({app = false, title, html, window, ...place}) {
     if (window === undefined) this.room();
     if (html.length > HTML_MOST) throw new Error('a drawing holds 4 MB at most');
@@ -281,21 +286,31 @@ export class Agent {
   async wait({what, seconds = 30}) {
     const odd = what.find(kind => !KINDS.includes(kind));
     if (odd !== undefined || !what.length) throw new Error(`wait takes some of ${KINDS.join(', ')}`);
-    return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, this.over.signal)).map(({n, ...one}) => one)};
+    return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, AbortSignal.any([this.over.signal, this.turn.signal]))).map(({n, ...one}) => one)};
+  }
+  /** Fails where it may not have the person pay for a message to an agent: a page needs their click for each, and so does what a
+   *  page runs; `allow`, where there is one, asks them. */
+  async pays(by_hand) {
+    if (this.page && !by_hand) throw new Error('a page writes to an agent where the person clicks, once for each click, by cosmic.desk');
+    await this.allow?.();
+    if (by_hand || this.typed) this.desk.asked();
   }
   /** Starts another agent, in a chat of its own, with the message `say`. */
-  async agent({say, title, model}) {
-    this.room();
-    const w = await this.desk.talk(this, title, model);
+  async agent({say, title, model}, by_hand) {
+    if (typeof say !== 'string' || [title, model].some(one => one !== undefined && typeof one !== 'string')) throw new Error('agent takes say, a text, and a title and a model, each a text too');
+    this.room(); await this.pays(by_hand);
+    const w = await this.desk.talk(this, title, say, model);
     this.desk.did(this, `started the agent “${w.name}”`, w);
-    this.set(w, {}); this.desk.say(this, w, say);
+    this.set(w, {});
     return {window: w.id};
   }
   /** Writes to the agent whose chat is `window`. */
-  tell({window, say}) {
+  async tell({window, say}, by_hand) {
     const w = this.window(window);
+    if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
     if (!w.chat) throw new Error(`window ${window} is no chat: agents() lists them`);
-    if (w.chat === this.talk?.chat) throw new Error('that is your own chat');
+    if (!this.page && w.chat === this.talk?.chat) throw new Error('that is your own chat');
+    await this.pays(by_hand);
     this.desk.say(this, w, say); this.desk.did(this, `wrote to “${w.name}”`, w);
     return {window};
   }
@@ -316,7 +331,7 @@ export class Agent {
     return this.look();
   }
   async close({windows}) {
-    const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle)));
+    const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && w.chat !== this.talk?.chat && ((w.chat.busy && w.starter !== this) || w.chat.text.value.trim()))));
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
     all.forEach(w => this.free(w));

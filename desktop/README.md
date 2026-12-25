@@ -23,10 +23,12 @@ is worked on, in a branch; `cosmic` itself is to serve it.
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
   the agent, `cosmic.key(name, does)`, and the two above; what goes wrong in it is told to the agent. Any other page of a file asks
   once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
-  or the last two starts did not last.
+  or the last two starts did not last, and is there again at the start after.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
   cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
-  to one another before the person must say something, as each costs money.
+  to one another before the person must do something for them, as each costs money. So a page writes to an agent only where
+  the person clicks in it, once for each click, and a program that may run an agent's file asks first. A chat that is closed
+  opens again with `open chat N`, and its program ends a minute after its last turn, until the next.
 - `web/look.js` lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
 - `cards.mjs` draws the previews that chat apps show for each address, from `web/scenes.js`; `publish.sh` runs it.
