@@ -7,7 +7,8 @@ import {covered} from './look.js';
 import {models, place} from './kernel.js';
 import {bare} from './terminal.js';
 
-const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000, HTML_MOST = 4 << 20;
+const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000;
+export const HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
 export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
@@ -134,7 +135,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null});
+    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), heard: desk.events.count, noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null});
   }
   /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or page do so, or
    *  says yes now to `text`. A no is for this agent alone, until the person writes again. */
@@ -237,7 +238,7 @@ export class Agent {
   async save({window}) {
     const w = this.window(window);
     if (!w.saves) throw new Error('only an editor is saved');
-    if (!await w.saves()) throw new Error(w.heading());
+    if (!await w.saves(this)) throw new Error(w.heading());
     this.desk.did(this, `saved “${w.heading()}”`, w);
   }
   /** The source of an app. */
