@@ -24,7 +24,7 @@ local function answers(dir: string, asks: {{string: Json.Value}}): {string}
     end
     lines[i] = assert(Json.encode(line)) .. "\n"
   end
-  local started = Test.cosmic({ "-e", 'local main = require("cmd.cosmic.tabos.main") return main({})' },
+  local started = Test.cosmic({ "desktop", "--node" },
     { env = { TAB_DATA = dir }, input = table.concat(lines), stdout = "stream", timeout_ns = Clock.seconds(60) })
   local child <close> = assert(Child.start(started.argv, started.options))
   -- They come in the order they are done, and one that tries to bring a tunnel up does not end by itself.

@@ -13,7 +13,7 @@ before=$(sed -n 's/.*src="\([0-9a-f]\{10\}\)\/app.js".*/\1/p' index.html 2>/dev/
 if [ ! -d "$version" ]; then
   # The service worker does not keep launcher.bin, which `cosmic download` alone asks for.
   # Whole, or not there: a run that is cut off leaves nothing that the next one takes for a version.
-  rm -rf making; mkdir making; cp -r "$web/fonts" "$out/tabos" "$out/cosmic" making/
+  rm -rf making; mkdir making; cp -r "$web/fonts" "$out/cosmic" making/
   cp "$web"/*.js "$web"/*.mjs "$web"/frame.html "$web"/*.md "$web"/style.css "$out"/*.wasm "$out/launcher.bin" making; chmod -R a+rX making
   rm making/sw.js making/sw-off.js
   (cd making; find . -type f ! -name launcher.bin | LC_ALL=C sort | sed 's|^\./||' | while read -r name; do printf '%s"%s":%d' "$comma" "$name" "$(wc -c < "$name")"; comma=,; done | sed '1s/^/{/; $s/$/}/') > files.json
