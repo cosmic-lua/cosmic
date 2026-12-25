@@ -39,7 +39,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
-  was, which says why. [`tests/files.cjs`] tests this. To make another window such an app, write it in `apps/`, link it in the page's `apps/`, and
+  was, which says why. The one that the page carries runs before it is opened, but on a
+  phone or beside more than 32 MB of files, so that its window shows at once; the person's own waits for them. [`tests/files.cjs`] tests this. To make another window such an app, write it in `apps/`, link it in the page's `apps/`, and
   name it in `OWN` of [`app.js`].
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
