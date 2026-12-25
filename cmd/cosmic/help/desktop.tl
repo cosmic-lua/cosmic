@@ -15,7 +15,7 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "serve a desktop that runs cosmic in a browser tab",
+  about = "serve a desktop in a browser tab",
   usage = "[--listen host:port]",
   spec = {
     ["--listen"] = { value = "host:port", default = "127.0.0.1:8088", about = "where to serve it, a numeric address" },
