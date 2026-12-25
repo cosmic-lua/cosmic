@@ -2100,125 +2100,10 @@ end
 local FILE_MODE <const> = 0x1b6
 local DIR_MODE <const> = 0x1ff
 
---- The mode git gives a file of mode `mode` under core.sharedRepository
---- (calc_shared_perm): what `group` or `all` may do is added, and an
---- octal mode stands in place of the permission bits. False where the
---- umask's mode stands (`umask`, `false`, or not set). A directory its
---- group may use also takes the setgid bit, so that what is made in it is
---- the group's.
-local function shared_mode(c: Config, mode: integer, is_dir?: boolean): (integer | false) | (nil, Failure)
-  local value = config_get(c, "core.sharedrepository")
-  if value == nil or value == "umask" then return false end
-  local bits: integer
-  local replaces = false
-  local octal = if value:find("^[0-7]+$") ~= nil then tonumber(value, 8) else nil end
-  if value == "group" then
-    bits = 0x1B0
-  elseif value == "all" or value == "world" or value == "everybody" then
-    bits = 0x1B4
-  elseif octal == nil then
-    if not config_bool(c, "core.sharedrepository", false) then return false end
-    bits = 0x1B0
-  elseif octal == 0 then
-    return false
-  elseif octal == 1 then
-    bits = 0x1B0
-  elseif octal == 2 then
-    bits = 0x1B4
-  else
-    bits, replaces = math.tointeger(octal)! & 0x1B6, true
-    if (bits & 0x180) ~= 0x180 then
-      return refuse("core.sharedRepository is " .. value .. ", which leaves the owner unable to read or write")
-    end
-  end
-  if (mode & 0x80) == 0 then bits = bits & ~0x92 end
-  if (mode & 0x40) ~= 0 then bits = bits | ((bits & 0x124) >> 2) end
-  if is_dir == true and (bits & 0x30) ~= 0 then bits = bits | 0x400 end
-  return if replaces then (mode & ~0x1FF) | bits else mode | bits end
-end
-
---- Gives `path`, a file or directory this process has just made, the mode
---- core.sharedRepository in `c` asks for. Where the setgid bit is refused
---- (a sandbox without `setid`), a directory goes without it; one that has
---- it from its parent keeps it and its mode, since the group's members
---- could not read what is made in it otherwise.
-local function share_path(c: Config, path: string): (true) | (nil, Failure)
-  if config_get(c, "core.sharedrepository") == nil then return true end
-  local st, _, errno = sys.lstat(path)
-  if st == nil then return nil, Failure.system(errno, path) end
-  local mode, trouble = shared_mode(c, st.mode & 0xFFF, st.kind == "dir")
-  if mode == nil then return nil, trouble end
-  if mode == false or mode == (st.mode & 0xFFF) then return true end
-  local set, _, set_errno = sys.chmod(path, mode)
-  if set then return true end
-  if set_errno ~= sys.EPERM or (mode & 0x400) == 0 then
-    return nil, Failure.system(set_errno, path)
-  end
-  if (st.mode & 0x400) ~= 0 then return true end
-  local rest, _, rest_errno = sys.chmod(path, mode & ~0x400)
-  if not rest then return nil, Failure.system(rest_errno, path) end
-  return true
-end
-
---- Makes the directory `dir` and those above it that are missing, each
---- with the mode core.sharedRepository in `c` asks for. One that is there
---- keeps its mode. As in git, a directory has the umask's mode for the
---- moment before it gets this one, and refuses another member's write then.
-local function shared_dirs(c: Config, dir: string): (true) | (nil, Failure)
-  local missing: mut {string} = {}
-  if config_get(c, "core.sharedrepository") ~= nil then
-    local at = dir
-    while at ~= "" and at ~= "/" and at ~= "." do
-      local st, _ = sys.stat(at)
-      if st ~= nil then break end
-      missing[#missing + 1] = at
-      at = Fs.dirname(at)
-    end
-  end
-  for i = #missing, 1, -1 do
-    local made, _, errno = sys.mkdir(missing[i]!, DIR_MODE)
-    if made then
-      local shared, trouble = share_path(c, missing[i]!)
-      if not shared then return nil, trouble end
-    elseif errno ~= sys.EEXIST then
-      return nil, Failure.system(errno, missing[i]!)
-    end
-  end
-  return Fs.mkdirs(dir, DIR_MODE)
-end
-
---- Makes the store's file at `path` with `write`, which writes the file it
---- is given the name of. Where core.sharedRepository is set in `c`, that is
---- a name of its own (`tmp_obj_`, which `git gc` takes out), and the file has
---- its mode before it is renamed to `path`: another member of the group may
---- read `path` at once, or rename the same object onto it, and only a file's
---- owner may change its mode.
-local function store_file(c: Config, path: string, write: function(string): (true) | (nil, Failure)): (true) | (nil, Failure)
-  if config_get(c, "core.sharedrepository") == nil then return write(path) end
-  local token, rtrouble = Rand.entropy(8)
-  if token == nil then return nil, Failure.new("git: " .. tostring(rtrouble)) end
-  local staged = Fs.dirname(path) .. "/tmp_obj_" .. Codec.hex(token)
-  local wrote, wtrouble = write(staged)
-  if not wrote then return nil, wtrouble end
-  local shared, strouble = share_path(c, staged)
-  if not shared then
-    local _, _ = sys.unlink(staged)
-    return nil, strouble
-  end
-  local moved, _, errno = sys.rename(staged, path)
-  if not moved then
-    local _, _ = sys.unlink(staged)
-    return nil, Failure.system(errno, path)
-  end
-  -- What `write` made sure of is the name `staged`.
-  return Fs.sync_dir(Fs.dirname(path))
-end
-
 --- Takes `path`'s lock as git does: creates `path.lock`, which no
---- other writer may then create, with the mode core.sharedRepository in
---- `c` asks for, and writes `data` to it. The lock is committed with
---- [`commit_lock`] or dropped with [`drop_lock`].
-local function take_lock(c: Config, path: string, data: string): (string) | (nil, Failure)
+--- other writer may then create, and writes `data` to it. The lock is
+--- committed with [`commit_lock`] or dropped with [`drop_lock`].
+local function take_lock(path: string, data: string): (string) | (nil, Failure)
   local lock = path .. ".lock"
   local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, FILE_MODE)
   if fd == nil then
@@ -2228,47 +2113,11 @@ local function take_lock(c: Config, path: string, data: string): (string) | (nil
     return nil, Failure.system(errno, lock)
   end
   local file = Fs.from_fd(fd)
-  local function share(): (true) | (nil, Failure)
-    local st, _, st_errno = sys.fstat(fd)
-    if st == nil then return nil, Failure.system(st_errno, lock) end
-    local mode, trouble = shared_mode(c, st.mode & 0xFFF)
-    if mode == nil then return nil, trouble end
-    if mode ~= false and mode ~= (st.mode & 0xFFF) then
-      local set, _, set_errno = sys.fchmod(fd, mode)
-      if not set then return nil, Failure.system(set_errno, lock) end
-    end
-    return file:write(data)
-  end
-  local ok, trouble = share()
+  local ok, trouble = file:write(data)
   local closed, ctrouble = file:close()
-  if not ok then
-    local _, _ = Fs.remove(lock)
-    return nil, trouble
-  end
-  if not closed then
-    local _, _ = Fs.remove(lock)
-    return nil, ctrouble
-  end
-  return lock
-end
-
---- Writes `data` in place of what the held lock `lock` holds, which
---- makes the lock a new file: it gets a shared repository's mode again.
-local function write_locked(c: Config, lock: string, data: string): (true) | (nil, Failure)
-  local wrote, trouble = Fs.write(lock, data, FILE_MODE)
-  if not wrote then return nil, trouble end
-  return share_path(c, lock)
-end
-
---- Appends `line` to the reflog at `path`, made where it is missing. It
---- gets a shared repository's mode each time, as in git; one that is
---- another member's keeps the mode it has.
-local function append_log(c: Config, path: string, line: string): (true) | (nil, Failure)
-  local logged, trouble = Fs.append(path, line, FILE_MODE)
-  if not logged then return nil, trouble end
-  local shared, strouble = share_path(c, path)
-  if not shared and strouble.errno ~= sys.EPERM then return nil, strouble end
-  return true
+  if ok and closed then return lock end
+  local _, _ = Fs.remove(lock)
+  return nil, if not ok then trouble else ctrouble! end
 end
 
 --- Puts what `lock` holds in the place of the file it locks, on storage: a loss of power leaves the old file or the
@@ -2333,7 +2182,7 @@ local function change_config(path: string, change: function(text: string): strin
   local link, _ = sys.lstat(path)
   if real == nil and link ~= nil then return refuse("a link to a file that is not there", path) end
   local file = real or path
-  local lock, ltrouble = take_lock({}, file, "")
+  local lock, ltrouble = take_lock(file, "")
   if lock == nil then return nil, ltrouble end
   local text, trouble = Fs.read(file)
   if text == nil then
@@ -3681,15 +3530,12 @@ local class Repository is Git.Repo
   --- Writes an object that is not in the store there, as a file of its own.
   function write_loose(self, oid: string, kind: Git.Kind, data: string): (true) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/" .. oid:sub(1, 2)
-    local made, mtrouble = shared_dirs(self.config, dir)
+    local made, mtrouble = Fs.mkdirs(dir, DIR_MODE)
     if not made then return nil, mtrouble end
     local packed, ctrouble = Compress.encode("zlib", kind .. " " .. tostring(#data) .. "\0" .. data)
     if packed == nil then return nil, ctrouble end
-    local path = dir .. "/" .. oid:sub(3)
-    return store_file(self.config, path, function(at: string): (true) | (nil, Failure)
-      -- Saved: an object that a loss of power cut short would be taken for one already there.
-      return Fs.save(at, packed, 0x124)
-    end)
+    -- Saved: an object that a loss of power cut short would be taken for one already there.
+    return Fs.save(dir .. "/" .. oid:sub(3), packed, 0x124)
   end
 
   ----------------------------------------------------------------
@@ -4432,7 +4278,7 @@ local class Repository is Git.Repo
   --- holds the lock, the index is no longer `index`, or a write fails, nothing is written and status goes on.
   function refresh_index(self, index: Index, fresh: {Entry})
     local path = self:index_path()
-    local lock, _ = take_lock(self.config, path, "")
+    local lock, _ = take_lock(path, "")
     if lock == nil then return end
     local current, _ = read_index(path, self.gitdir)
     if current == nil or current.bytes ~= index.bytes then
@@ -4795,7 +4641,7 @@ local class Repository is Git.Repo
   function add(self, paths: {string}, opts?: Git.AddOptions): (true) | (nil, Failure)
     local limit = if opts ~= nil then opts.timeout_ns else nil end
     local deadline = Clock.deadline(limit)
-    local lock, ltrouble = take_lock(self.config, self:index_path(), "")
+    local lock, ltrouble = take_lock(self:index_path(), "")
     if lock == nil then return nil, ltrouble end
     -- Dropped where the work raises too, as it does with no memory left: a lock left there refuses each later `add`.
     local held: string? = lock
@@ -5068,9 +4914,9 @@ local class Repository is Git.Repo
   function lock_ref(self, ref: string, old: string?, new: string): (string) | (nil, Failure)
     if not valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
-    local made, mtrouble = shared_dirs(self.config, Fs.dirname(path))
+    local made, mtrouble = Fs.mkdirs(Fs.dirname(path), DIR_MODE)
     if not made then return nil, mtrouble end
-    local lock, ltrouble = take_lock(self.config, path, new .. "\n")
+    local lock, ltrouble = take_lock(path, new .. "\n")
     if lock == nil then return nil, ltrouble end
     local current, ctrouble = self:ref_value(ref)
     if current == nil then
@@ -5099,12 +4945,12 @@ local class Repository is Git.Repo
       local log_path = (if name == "HEAD" then self.gitdir else self.commondir end) .. "/logs/" .. name
       local present, _ = sys.lstat(log_path)
       if log_all or present ~= nil then
-        local dir_ok, dtrouble = shared_dirs(self.config, Fs.dirname(log_path))
+        local dir_ok, dtrouble = Fs.mkdirs(Fs.dirname(log_path), DIR_MODE)
         if not dir_ok then
           drop_lock(lock)
           return nil, dtrouble
         end
-        local logged, atrouble = append_log(self.config, log_path, line)
+        local logged, atrouble = Fs.append(log_path, line, FILE_MODE)
         if not logged then
           drop_lock(lock)
           return nil, atrouble
@@ -5131,18 +4977,18 @@ local class Repository is Git.Repo
     if not room then return nil, rtrouble end
     local who = self:actor(given)
     local head_path = self:ref_path("HEAD")
-    local lock, ltrouble = take_lock(self.config, head_path, "ref: " .. ref .. "\n")
+    local lock, ltrouble = take_lock(head_path, "ref: " .. ref .. "\n")
     if lock == nil then return nil, ltrouble end
     -- The branch is made last but for HEAD, so a failure leaves no
     -- branch, at most a line of HEAD's reflog.
     local was = if from ~= false then from:gsub("^refs/heads/", "") else oid end
-    local logs, log_trouble = shared_dirs(self.config, self.gitdir .. "/logs")
+    local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs", DIR_MODE)
     if not logs then
       drop_lock(lock)
       return nil, log_trouble
     end
-    local logged, atrouble = append_log(self.config, self.gitdir .. "/logs/HEAD", oid .. " " .. oid .. " " .. format_person(who) ..
-        "\tcheckout: moving from " .. was .. " to " .. name .. "\n")
+    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", oid .. " " .. oid .. " " .. format_person(who) ..
+        "\tcheckout: moving from " .. was .. " to " .. name .. "\n", FILE_MODE)
     if not logged then
       drop_lock(lock)
       return nil, atrouble
@@ -5243,13 +5089,13 @@ local class Repository is Git.Repo
     if old == nil then return nil, otrouble end
     local new, ntrouble = self:files(target)
     if new == nil then return nil, ntrouble end
-    local index_lock, itrouble = take_lock(self.config, self:index_path(), "")
+    local index_lock, itrouble = take_lock(self:index_path(), "")
     if index_lock == nil then return nil, itrouble end
     local index_held = true
     local _ <close> = Defer.new(function()
       if index_held then drop_lock(index_lock) end
     end)
-    local head_lock, ltrouble = take_lock(self.config, self:ref_path("HEAD"), "ref: " .. ref .. "\n")
+    local head_lock, ltrouble = take_lock(self:ref_path("HEAD"), "ref: " .. ref .. "\n")
     if head_lock == nil then return nil, ltrouble end
     local head_held = true
     local _ <close> = Defer.new(function()
@@ -5280,10 +5126,10 @@ local class Repository is Git.Repo
       if not set then return nil, strouble end
     end
     local was = if from ~= false then from:gsub("^refs/heads/", "") else head end
-    local logs, log_trouble = shared_dirs(self.config, self.gitdir .. "/logs")
+    local logs, log_trouble = Fs.mkdirs(self.gitdir .. "/logs", DIR_MODE)
     if not logs then return nil, log_trouble end
-    local logged, atrouble = append_log(self.config, self.gitdir .. "/logs/HEAD", head .. " " .. target .. " " ..
-        format_person(who) .. "\tcheckout: moving from " .. was .. " to " .. name .. "\n")
+    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", head .. " " .. target .. " " ..
+        format_person(who) .. "\tcheckout: moving from " .. was .. " to " .. name .. "\n", FILE_MODE)
     if not logged then return nil, atrouble end
     head_held = false
     local there, there_trouble = commit_lock(head_lock)
@@ -5304,7 +5150,7 @@ local class Repository is Git.Repo
   --- `git add` changes the index between the tree written and HEAD
   --- moved.
   function commit(self, opts: Git.CommitOptions): (string) | (nil, Failure)
-    local lock, ltrouble = take_lock(self.config, self:index_path(), "")
+    local lock, ltrouble = take_lock(self:index_path(), "")
     if lock == nil then return nil, ltrouble end
     local _ <close> = Defer.new(function() drop_lock(lock) end)
     local oid, trouble = self:commit_held(opts)
@@ -6160,7 +6006,7 @@ local class Repository is Git.Repo
   function store_pack(self, checksum: string, objects: {PackIndex.Object},
                       fill: function(Fs.Staged): (true) | (nil, Failure)): (boolean) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/pack"
-    local made, mtrouble = shared_dirs(self.config, dir)
+    local made, mtrouble = Fs.mkdirs(dir, DIR_MODE)
     if not made then return nil, mtrouble end
     -- Listed again at the next look: the pack may be another program's, kept since the last.
     self.packs = nil
@@ -6170,21 +6016,17 @@ local class Repository is Git.Repo
     if (Fs.read(name .. ".idx")) == index and ends_with(name .. ".pack", checksum) then
       return false
     end
-    local packed, ptrouble = store_file(self.config, name .. ".pack", function(target: string): (true) | (nil, Failure)
-      local file, ftrouble = Fs.create(target, 0x124)
-      if file == nil then return nil, ftrouble end
-      local ok, trouble = fill(file)
-      if ok ~= nil then ok, trouble = file:sync() end
-      if ok == nil then
-        local _, _ = file:abort()
-        return nil, trouble!
-      end
-      return file:close()
-    end)
+    local file, ftrouble = Fs.create(name .. ".pack", 0x124)
+    if file == nil then return nil, ftrouble end
+    local ok, trouble = fill(file)
+    if ok ~= nil then ok, trouble = file:sync() end
+    if ok == nil then
+      local _, _ = file:abort()
+      return nil, trouble!
+    end
+    local packed, ptrouble = file:close()
     if not packed then return nil, ptrouble end
-    local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
-      return Fs.save(target, index, 0x124)
-    end)
+    local indexed, itrouble = Fs.save(name .. ".idx", index, 0x124)
     -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
     if not indexed then return nil, itrouble end
     return true
@@ -6228,7 +6070,7 @@ local class Repository is Git.Repo
     local lock, ltrouble = self:lock_ref(ref, old, old)
     if lock == nil then return nil, ltrouble end
     local packed_path = self.commondir .. "/packed-refs"
-    local plock, pltrouble = take_lock(self.config, packed_path, "")
+    local plock, pltrouble = take_lock(packed_path, "")
     if plock == nil then
       drop_lock(lock)
       return nil, pltrouble
@@ -6258,7 +6100,7 @@ local class Repository is Git.Repo
         end
       end
       if dropped then
-        local wrote, wtrouble = write_locked(self.config, plock, table.concat(kept))
+        local wrote, wtrouble = Fs.write(plock, table.concat(kept), FILE_MODE)
         if not wrote then
           drop_lock(plock)
           drop_lock(lock)
@@ -6304,7 +6146,7 @@ local class Repository is Git.Repo
   --- file as it was. Refused where a cut of `kept` is no longer there.
   function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (string) | (nil, Failure)
     local path = self.commondir .. "/shallow"
-    local lock, ltrouble = take_lock(self.config, path, "")
+    local lock, ltrouble = take_lock(path, "")
     if lock == nil then return nil, ltrouble end
     local text, rtrouble = Fs.read(path)
     if text == nil and rtrouble.errno ~= sys.ENOENT then
@@ -6332,7 +6174,7 @@ local class Repository is Git.Repo
     end
     table.sort(cuts)
     if #cuts == 0 then return lock end
-    local wrote, wtrouble = write_locked(self.config, lock, table.concat(cuts, "\n") .. "\n")
+    local wrote, wtrouble = Fs.write(lock, table.concat(cuts, "\n") .. "\n", FILE_MODE)
     if not wrote then
       drop_lock(lock)
       return nil, wtrouble
@@ -6605,7 +6447,7 @@ local class Repository is Git.Repo
       request[#request + 1] = v
     end
     local packs = self.object_dirs[1]! .. "/pack"
-    local made, mtrouble = shared_dirs(self.config, packs)
+    local made, mtrouble = Fs.mkdirs(packs, DIR_MODE)
     if not made then return nil, mtrouble end
     local asked = table.concat(request)
     local function answer(): (RemoteReply) | (nil, Failure)
@@ -7636,7 +7478,7 @@ local class Repository is Git.Repo
   --- then the ref.
   function move_head(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                      ref: string, head: string?, target: string, reason: string, who: Git.Person): (true) | (nil, Failure)
-    local index_lock, itrouble = take_lock(self.config, self:index_path(), "")
+    local index_lock, itrouble = take_lock(self:index_path(), "")
     if index_lock == nil then return nil, itrouble end
     local ref_lock, rtrouble = self:lock_ref(ref, head, target)
     if ref_lock == nil then
@@ -7646,7 +7488,7 @@ local class Repository is Git.Repo
     -- Where HEAD was, as git keeps it for `git reset ORIG_HEAD`: written
     -- first, as git writes it, so a failure to keep it changes nothing.
     if head ~= nil then
-      local orig_lock, otrouble = take_lock(self.config, self.gitdir .. "/ORIG_HEAD", head .. "\n")
+      local orig_lock, otrouble = take_lock(self.gitdir .. "/ORIG_HEAD", head .. "\n")
       if orig_lock == nil then
         drop_lock(ref_lock)
         drop_lock(index_lock)
@@ -8254,16 +8096,11 @@ local class Repository is Git.Repo
     local there, _ = sys.lstat(top)
     local made_top = false
     if there == nil then
-      local parents, ptrouble2 = shared_dirs(self.config, Fs.dirname(top))
+      local parents, ptrouble2 = Fs.mkdirs(Fs.dirname(top), DIR_MODE)
       if not parents then return nil, ptrouble2 end
       local made, _, errno = sys.mkdir(top, DIR_MODE)
       if not made then return nil, Failure.system(errno, top) end
       made_top = true
-      local shared_top, shared_trouble = share_path(self.config, top)
-      if not shared_top then
-        local _, _ = sys.rmdir(top)
-        return nil, shared_trouble
-      end
     else
       if there.kind ~= "dir" then return refuse(top .. " exists and is not a directory") end
       local inside, itrouble = Fs.list(top)
@@ -8276,7 +8113,7 @@ local class Repository is Git.Repo
       :gsub("%.lock$", ""):gsub("%.+$", "")
     if base == "" then base = "worktree" end
     local admins = common .. "/worktrees"
-    local made_admins, matrouble = shared_dirs(self.config, admins)
+    local made_admins, matrouble = Fs.mkdirs(admins, DIR_MODE)
     if not made_admins then
       if made_top then local _, _ = sys.rmdir(top) end
       return nil, matrouble
@@ -8319,11 +8156,9 @@ local class Repository is Git.Repo
       local wrote, trouble = Fs.write(f[1]!, f[2]!, FILE_MODE)
       if not wrote then return undo(nil, trouble) end
     end
-    local shared, share_trouble = share_path(self.config, admin .. "/HEAD")
-    if not shared then return undo(nil, share_trouble) end
     local wt, otrouble = Late.open(top, { plain = true })
     if wt == nil then return undo(nil, otrouble) end
-    local lock, ktrouble = take_lock(wt.config, wt:index_path(), "")
+    local lock, ktrouble = take_lock(wt:index_path(), "")
     if lock == nil then return undo(nil, ktrouble!) end
     local wrote, writrouble = wt:checkout_tree({}, files, "worktree add", lock, true)
     if wrote == nil then
@@ -8595,6 +8430,12 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
         list[#list + 1] = v
       end
     end
+  end
+  -- Written with the umask's modes, a file would shut the others of the group out.
+  local shared = config_get(config, "core.sharedrepository")
+  if shared ~= nil and shared ~= "umask" and config_bool(config, "core.sharedrepository", true) then
+    return refuse("core.sharedRepository is " .. shared .. ", and this module shares no repository with a group; " ..
+        "`git config core.sharedRepository umask` turns it off", commondir)
   end
   local object_dirs: mut {string} = { commondir .. "/objects" }
   local alternates, _ = Fs.read(commondir .. "/objects/info/alternates")
