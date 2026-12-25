@@ -28,7 +28,7 @@ await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes
 await said('cosmic notes.tl','leave me a word');
 // A quote left open says so, and nothing of it counts as done.
 const shows=words=>t.p.waitForFunction(words=>document.querySelector('.term').innerText.includes(words),words,{timeout:8000});
-const tap=async words=>{await t.p.locator('.types',{hasText:words}).last().click();assert.equal(await t.p.evaluate(()=>tab.front().input.value),words);await t.p.keyboard.press('Enter');};
+const tap=async words=>{await t.p.locator('.types',{hasText:words}).last().click();assert((await t.p.evaluate(()=>tab.front().input.value)).startsWith(words));await t.p.keyboard.press('Enter');};
 for(const line of ['cat > here.txt <<EOF',"It's here",'EOF'])await t.type(line);await t.idle();assert(!/A quote in that line/.test(await t.p.evaluate(()=>document.querySelector('.term').innerText)));
 await t.type("cosmic notes.tl It's Ada");await shows('A quote in that line is open');await t.type('ls');await t.p.waitForTimeout(700);
 assert(!/It is written down/.test(await t.p.evaluate(()=>document.querySelector('.term').innerText)));await tap("'");await shows('It is written down in a database');
@@ -38,8 +38,18 @@ await said('cat reply.txt','Ada. That is a better name');await shows('Would Ada 
 await t.run('edit sky.tl');const ring=t.p.locator('.window',{has:t.p.locator('[data-path="sky.tl"]')});await ring.locator('textarea').fill((await ring.locator('textarea').inputValue()).replace('boolean = false','boolean = true'));await ring.locator('button',{hasText:'Run'}).click();await shows('It suits Ada.');
 // Where a window closes, the terminal in front has the keyboard.
 await ring.locator('.close').click();assert(await t.p.evaluate(()=>document.querySelector('.term').contains(document.activeElement)));
-await t.type('cosmic lock');await t.p.waitForTimeout(500);const live=await t.p.evaluate(()=>tab.front().idle);if(!live)await t.p.keyboard.press('Control+c');
-await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('What else could you draw'),null,{timeout:6000});
+await shows('Something near Ada blinks');
+// The second part, to its end, by what is offered alone but for the letter and the names.
+const editor=path=>t.p.locator('.window',{has:t.p.locator(`[data-path="${path}"]`)}),back=()=>t.p.waitForFunction(()=>!document.body.classList.contains('gazing')&&tab.front().idle,null,{timeout:9000});
+await tap('head signal.csv');await shows('Stars do not blink like that');await tap('cosmic sql "SELECT light, count(*)');await shows('somebody with a lamp');
+await tap('cosmic signal.tl');await shows('I SEE YOUR LIG[....]T');await tap('edit signal.tl');
+await editor('signal.tl').locator('textarea').fill((await editor('signal.tl').locator('textarea').inputValue()).replace('G = "--.",','G = "--.", H = "....",'));await editor('signal.tl').locator('button',{hasText:'Run'}).click();
+await shows('I SEE YOUR LIGHT I AM WREN LOOK AT 10 HOURS MINUS 38');await shows('So that is who was here before you');
+await tap("echo 'Wren,,10,-38,1.2'");await shows('They were next to you all the time');await back();
+await tap('cosmic signal.tl "Hello Wren"');await t.p.waitForSelector('.gazing');await t.p.waitForTimeout(4000);await t.p.keyboard.press('Shift');await shows('Something blinks back');await tap('cosmic signal.tl answer.csv');await shows('SOMEONE WOULD COME');assert.equal(await t.p.evaluate(async()=>(new TextDecoder().decode(await tab.kernel.bytes('sky.svg')).match(/id="lamp"/g)??[]).length),1);
+await tap('edit stars.csv');const table2=editor('stars.csv').locator('textarea');await table2.fill((await table2.inputValue()).replace('Ada,,','Ada,The Lamp,').replace('Wren,,','Wren,The Lamp,'));await editor('stars.csv').locator('button',{hasText:'Save'}).click();
+await shows('They are together now');await tap('cosmic sky.tl');await shows('The Lamp. It goes from one of you');await back();
+await tap('cosmic postcard.tl');await shows('That was the last star of 20');await tap('open postcard.html');await t.p.waitForTimeout(1500);if(process.env.SHOT)await t.p.screenshot({path:process.env.SHOT});
 // It is there after a reload, and nothing is said again.
 await t.p.reload();await t.idle();await t.p.waitForSelector('img.heaven');await one();
 // Nothing in the file runs or is asked for, and one that is damaged changes nothing.

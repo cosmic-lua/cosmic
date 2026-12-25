@@ -5,7 +5,7 @@ const c=await t.ctx.newCDPSession(t.p);await c.send('WebAuthn.enable');await c.s
 await t.type('ls');await t.p.waitForSelector('.types >> text=cosmic sky.tl');await t.p.locator('.live input').fill('echo long');await t.p.locator('.types',{hasText:'cosmic sky.tl'}).last().click();assert.equal(await t.p.locator('.live input').inputValue(),'echo long');await t.p.locator('.live input').fill('');
 await t.run('mkdir sub');await t.run('cd sub');await t.p.evaluate(()=>tab.kernel.write('hi.tl',new TextEncoder().encode('print("hi there")')));await t.type('edit ../hi.tl');await t.p.getByRole('button',{name:'Run'}).waitFor();await t.p.getByRole('button',{name:'Run'}).dispatchEvent('click');await t.p.waitForFunction(()=>/\nhi there/.test(document.querySelector('.term').innerText));
 await t.idle();await t.type('cosmic lock');await t.p.waitForFunction(()=>/Locked\./.test(document.querySelector('.term').innerText),null,{timeout:15000}).catch(async e=>{console.log((await t.text()).slice(-1500));throw e});
-await t.idle();await t.type('hint');await t.p.waitForFunction(()=>/lights a star: 2 of/.test(document.querySelector('.term').innerText));
+await t.idle();await t.type('hint');await t.p.waitForFunction(()=>/lights a star: 1 of/.test(document.querySelector('.term').innerText));
 await t.ctx.close();
 // Six levels of ten: a million shapes.
 fs.rmSync(d,{recursive:true,force:true});let svg='<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520"><defs><circle id="a0" r="200" cx="300" cy="200" opacity=".5"/>';for(let i=1;i<7;i++)svg+=`<g id="a${i}">`+`<use href="#a${i-1}" x="1"/>`.repeat(10)+'</g>';svg+='</defs><use href="#a6"/></svg>';
