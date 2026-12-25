@@ -2,6 +2,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Control = require("cosmic.tailnet.control")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
@@ -10,6 +11,7 @@ local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
+local TailKey = require("cosmic.tailnet.key")
 local Tls = require("cosmic.tls")
 local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
@@ -317,6 +319,11 @@ local function main(words: {string}): integer
   print("refused " .. tostring(refused) .. " " .. tostring(refused!.errno == sys.ECONNREFUSED))
   local _, late = Net.dial("silent.example", 7, { timeout_ns = Clock.ms(20) })
   print("silent " .. late!.kind)
+  Poll.run(function()
+    local _, unopened = Control.connect({ url = "https://silent.example", machine = TailKey.generate(),
+      control_key = TailKey.generate().public, timeout_ns = Clock.ms(20) })
+    print(tostring(unopened))
+  end)
   local _, private = Net.dial("far.example", 7, { public_only = true })
   print("public_only " .. tostring(private))
   -- What the browser does not do of TLS is this program's, never left out.
