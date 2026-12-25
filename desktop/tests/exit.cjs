@@ -1,7 +1,7 @@
 // The exit node and the link that joins, beside .github/scripts/tailnet-interop.sh with a site at example.com that only
 // its exit node, gopeer, reaches. AUTH is a key of that tailnet, CA the site's certificate authority, a file.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
-(async()=>{const d='/tmp/w/d/exit',base=process.env.URL??'http://localhost:8090/',{AUTH}=process.env,ckey=L.key();fs.rmSync(d,{recursive:true,force:true});
+(async()=>{const d=L.dir+'/exit',base=process.env.URL??'http://localhost:8090/',{AUTH}=process.env,ckey=L.key();fs.rmSync(d,{recursive:true,force:true});
  const address=(more='')=>`${base}#auth-key=${AUTH}&login-server=http://127.0.0.1:8080&control-key=${ckey}${more}`;
  const t=await L.open(d),{p}=t;await t.idle();
  await p.evaluate(ca=>{localStorage['tab-os.test-ca']=ca},fs.readFileSync(process.env.CA,'utf8'));await p.goto('about:blank');await p.goto(address());await t.idle();
@@ -10,7 +10,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  // Asked, not joined, and the key is nowhere.
  await join.waitFor();assert.equal(p.url(),base);assert.match(await said(),/that 127\.0\.0\.1:8080 controls/);
  assert(!/^Join/.test(await p.evaluate(()=>document.activeElement.textContent)));assert(await join.isDisabled());
- await p.screenshot({path:'/tmp/w/d/ask.png'});await press(no);await p.waitForTimeout(2500);
+ await p.screenshot({path:L.dir+'/ask.png'});await press(no);await p.waitForTimeout(2500);
  const nowhere=async()=>p.evaluate(async key=>{const s=JSON.stringify([location.href,document.documentElement.outerHTML,{...localStorage},history.state,(await tab.cosmic('secret',{name:'desk'})).value]);return !s.includes(key)},AUTH);
  assert(await nowhere());assert.match(await t.who(),/^ \|/);
  // One question at a time, and none answered by a click that was on its way.
@@ -46,8 +46,8 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  // An agent's programs have the browser's way alone.
  const ways=await p.evaluate(async()=>{const r=[];for(const [h,a] of [['example.com',false],['example.com',true],['gopeer',true],['openrouter.ai',false]])r.push(await tab.kernel.route(h,a));return r.join()});assert.equal(ways,'node,browser,node,browser');
  await p.evaluate(()=>{tab.browse('example.com/three')});const frame=()=>p.frames().filter(f=>f.parentFrame()).at(-1);
- await p.waitForTimeout(2500);await p.screenshot({path:'/tmp/w/d/site.png'});assert.match(await frame().evaluate(()=>document.body.innerText),/public page of example\.com\/three script ran/);await p.screenshot({path:'/tmp/w/d/site.png'});
- await frame().evaluate(()=>document.getElementById('a').click());await p.waitForTimeout(2500);await p.screenshot({path:'/tmp/w/d/site.png'});assert.match(await frame().evaluate(()=>document.body.innerText),/other\.example\.com\/two/);assert.equal(t.ctx.pages().length,1);
+ await p.waitForTimeout(2500);await p.screenshot({path:L.dir+'/site.png'});assert.match(await frame().evaluate(()=>document.body.innerText),/public page of example\.com\/three script ran/);await p.screenshot({path:L.dir+'/site.png'});
+ await frame().evaluate(()=>document.getElementById('a').click());await p.waitForTimeout(2500);await p.screenshot({path:L.dir+'/site.png'});assert.match(await frame().evaluate(()=>document.body.innerText),/other\.example\.com\/two/);assert.equal(t.ctx.pages().length,1);
  // Another name for the machine leaves no other way meanwhile.
  await p.evaluate(()=>{self.ways=new Set();self.asks=setInterval(async()=>ways.add(await tab.kernel.route('example.com')),15)});await t.run('cosmic tailscale up --hostname other');
  assert.equal(await p.evaluate(()=>{clearInterval(asks);return [...ways].join()}),'node');

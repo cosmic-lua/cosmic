@@ -1,5 +1,5 @@
 // A network that stops: the start says so, or goes on once the network is back.
-const L=require('./lib.cjs'),fs=require('fs');(async()=>{const d='/tmp/w/d/stall1';fs.rmSync(d,{recursive:true,force:true});
+const L=require('./lib.cjs'),fs=require('fs');(async()=>{const d=L.dir+'/stall1';fs.rmSync(d,{recursive:true,force:true});
 const {chromium}=require('playwright');const ctx=await chromium.launchPersistentContext(d,{viewport:{width:1200,height:760}});const p=ctx.pages()[0];
 await p.addInitScript(()=>{const was=AbortSignal.timeout;AbortSignal.timeout=ms=>was.call(AbortSignal,ms/20)});
 let cut=true;await p.route('**/tabos/index.json',r=>cut?undefined:r.continue());

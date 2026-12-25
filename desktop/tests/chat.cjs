@@ -2,7 +2,7 @@
 const {start}=require('./agent.cjs');
 const D='local d = require("mcp.desktop")\n';
 (async()=>{
-  const t=await start(process.env.PROF||'/tmp/chat-run'),{p,ctx,play,snippets,said}=t;let n=0;
+  const t=await start(process.env.PROF||require('./lib.cjs').dir+'/chat'),{p,ctx,play,snippets,said}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const talk=()=>p.evaluate(()=>document.querySelector('.talk').innerText.trim()),all=sel=>p.locator('.talk '+sel).allInnerTexts();
   const busy=()=>p.evaluate(()=>!document.querySelector('.say button[type=button]').hidden),rest=async()=>{await p.waitForTimeout(150);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy: '+await talk());await p.waitForTimeout(100);}await p.waitForTimeout(300);};
@@ -136,7 +136,7 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   await say('fresh','print("f")');await rest();ok('which answers',(await all('.mine')).join()==='fresh',await talk());
   await p.setViewportSize({width:390,height:780});await p.waitForTimeout(400);
   await say('phone','print(pcall(d.open, {what="http://glance/"}))');q=await asked();ok('a phone: a question is a message',q.within,q);
-  await p.screenshot({path:'/tmp/phone-chat.png'});await p.click('#ask .yes');await rest();
+  await p.screenshot({path:require('./lib.cjs').dir+'/phone-chat.png'});await p.click('#ask .yes');await rest();
   // No key; then one, and a first message, twice by a finger that shakes; and one more in the same session.
   await p.setViewportSize({width:1360,height:860});await t.type('cosmic key openrouter --clear');await p.waitForTimeout(800);await t.idle();
   await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await p.click('.window .fresh');await p.waitForTimeout(600);

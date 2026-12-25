@@ -1,5 +1,5 @@
 // A sky.svg that takes for ever to draw does not keep a person out; a lock goes on with the story; what is typed stays.
-const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{const d='/tmp/w/d/bad';fs.rmSync(d,{recursive:true,force:true});
+const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{const d=L.dir+'/bad';fs.rmSync(d,{recursive:true,force:true});
 let t=await L.open(d,{viewport:{width:1280,height:800}});t.p.setDefaultTimeout(6000);await t.idle();
 const c=await t.ctx.newCDPSession(t.p);await c.send('WebAuthn.enable');await c.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,hasPrf:true,isUserVerified:true,automaticPresenceSimulation:true}});
 await t.type('ls');await t.p.waitForSelector('.types >> text=cosmic sky.tl');await t.p.locator('.live input').fill('echo long');await t.p.locator('.types',{hasText:'cosmic sky.tl'}).last().click();assert.equal(await t.p.locator('.live input').inputValue(),'echo long');await t.p.locator('.live input').fill('');

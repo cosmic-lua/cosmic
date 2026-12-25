@@ -1,7 +1,7 @@
 // A visitor of an address's first name, before and after it had a new one: node names.cjs OLD NEW, two folders that
 // publish.sh laid out.
 const L=require('./lib.cjs'),fs=require('fs'),path=require('path'),assert=require('assert'),{spawn}=require('child_process');(async()=>{
-const [,,old,now]=process.argv,d='/tmp/w/d/names',at='http://localhost:8094/';fs.rmSync(d,{recursive:true,force:true});let server;
+const [,,old,now]=process.argv,d=L.dir+'/names',at='http://localhost:8094/';fs.rmSync(d,{recursive:true,force:true});let server;
 const serve=async root=>{if(server){server.kill();await new Promise(r=>server.on('exit',r))}server=spawn('node',[path.join(__dirname,'../serve.mjs'),root+'/','8094'],{stdio:'ignore'});await new Promise(r=>setTimeout(r,700))};
 const visit=async name=>{process.env.URL=at+name;const t=await L.open(d);await t.idle();return t};
 try{await serve(old);let t=await visit('a-database');await t.run('rm stars.csv');await t.run('echo mine > mine.txt');await t.p.waitForTimeout(1500);await t.ctx.close();

@@ -1,6 +1,0 @@
-const L=require('./lib.cjs'),fs=require('fs');(async()=>{const d='/tmp/w/d/x1';fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d,{viewport:{width:1360,height:820}});await t.idle();await t.p.waitForTimeout(400);await t.p.screenshot({path:'x1.png'});
-for(const l of ['help','ls','cosmic sky.tl','open sky.svg'])await t.run(l);await t.p.waitForTimeout(700);await t.p.screenshot({path:'x2.png'});
-console.log(await t.p.evaluate(()=>[...document.querySelectorAll('.window')].map(w=>w.querySelector('h2').textContent+(w.querySelector('.close')?' closable':' kept'))));
-await t.p.locator('.live input').first().focus();await t.p.keyboard.press('Meta+w');await t.p.waitForTimeout(100);await t.p.evaluate(()=>{const w=[...document.querySelectorAll('.window')].at(-1);w.dispatchEvent(new PointerEvent('pointerdown'))});await t.p.keyboard.press('Meta+w');await t.p.waitForTimeout(100);console.log('windows',await t.p.locator('.window').count());
-await t.run('guide');await t.run('exit');await t.p.locator('.live input').first().focus();await t.p.keyboard.press('Control+d');await t.p.waitForTimeout(200);console.log('after exit:',await t.text(),await t.p.evaluate(()=>tab.front().idle));await t.p.screenshot({path:'x3.png'});
-await t.p.reload();await t.idle();await t.run('cosmic sky.tl');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)})

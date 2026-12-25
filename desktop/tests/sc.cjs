@@ -1,3 +1,0 @@
-const L=require('./lib.cjs'),fs=require('fs');(async()=>{const d='/tmp/w/d/sc';fs.rmSync(d,{recursive:true,force:true});let t;
-for(const s of ['your-database','your-terminal','your-tailnet-client','your-agent','your-thing']){process.env.URL='http://localhost:8090/'+s;t=await L.open(d,{viewport:{width:1360,height:820}});await t.idle();console.log('##',s,await t.p.title(),'\n',await t.text());await t.p.screenshot({path:`sc-${s}.png`});await t.run('ls');
-if(s==='your-database'){await t.run('cosmic sql "SELECT name, magnitude FROM stars ORDER BY magnitude LIMIT 5" stars.csv');await t.run('cosmic notes.tl Look up tonight; cosmic sql "SELECT * FROM note" notes.db');await t.run('rm stars.csv')}await t.ctx.close();}})().catch(e=>{console.log(e);process.exit(1)})

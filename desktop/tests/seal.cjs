@@ -1,6 +1,6 @@
 // The passkey is offered before the first secret is kept, once, and holds no visitor up.
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=>{
-const fresh=async(name,key=true)=>{const d='/tmp/w/d/seal-'+name;fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d,{offer:true});await t.idle();const c=await t.ctx.newCDPSession(t.p);if(key){await c.send('WebAuthn.enable');await c.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,hasPrf:key==='prf',isUserVerified:true,automaticPresenceSimulation:true}});}
+const fresh=async(name,key=true)=>{const d=L.dir+'/seal-'+name;fs.rmSync(d,{recursive:true,force:true});const t=await L.open(d,{offer:true});await t.idle();const c=await t.ctx.newCDPSession(t.p);if(key){await c.send('WebAuthn.enable');await c.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',transport:'internal',hasResidentKey:true,hasUserVerification:true,hasPrf:key==='prf',isUserVerified:true,automaticPresenceSimulation:true}});}
  return Object.assign(t,{says:(what,ms=15000)=>t.p.waitForFunction(w=>[...document.querySelectorAll('.term')].at(-1).innerText.includes(w),what,{timeout:ms}),locked:()=>t.p.evaluate(()=>mode.textContent),secret:name=>t.p.evaluate(async name=>(await tab.cosmic('secret',{name})).value,name)});};
 const KEY='sk-or-v1-0123456789abcdef';
 // Made: the key is written to a sealed store alone.
