@@ -169,7 +169,8 @@ export class Agent {
    *  stays the same alone: another text there would have the provider read the whole session anew. */
   async about(files, goes_on) {
     let always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${CALLS}${this.desk.holds() ? '' : STANDS} ${RULES} `;
-    if (this.talk) always += `The person writes to you in the chat in window ${this.talk.window}, where one to three short sentences are read well. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
+    if (this.talk?.at_prompt) always += `The person writes to you at the prompt of terminal window ${this.talk.window}, where they run commands too: a line of plain words comes to you, and a command goes to the shell. What you say stands there below their line, where one to three short sentences are read well. Where they speak of an error, or of what they ran, read() that window first. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
+    else if (this.talk) always += `The person writes to you in the chat in window ${this.talk.window}, where one to three short sentences are read well. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
     if (goes_on) return always + 'look() tells what is there now.';
     try { return always + await this.scene(files); } catch (error) { this.desk.did(this, `was not told of the desktop: ${error.message}`); return always; }
   }
@@ -378,7 +379,7 @@ export class Agent {
   async tell({window, say}, by_hand) {
     const w = this.window(window);
     if (typeof say !== 'string') throw new Error('tell takes a window and say, a text');
-    if (!w.chat) throw new Error(`window ${window} is no chat: agents() lists them`);
+    if (!w.chat || (w.terminal && !w.chat.began)) throw new Error(`window ${window} is no chat: agents() lists them`);
     if (!this.page && w.chat === this.talk?.chat) throw new Error('that is your own chat');
     await this.pays(by_hand);
     this.desk.say(this, w, say); this.desk.did(this, `wrote to “${w.name}”`, w);
@@ -406,7 +407,7 @@ export class Agent {
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
     const written = all.find(w => w.chat?.text.value.trim() && !others.includes(w));
     if (written) throw new Error(`the person writes in window ${written.id} now`);
-    const begun = at_work().find(w => !others.includes(w) && !w.chat);
+    const begun = at_work().find(w => !others.includes(w) && (w.terminal || !w.chat));
     if (begun) throw new Error(`something began in window ${begun.id} meanwhile`);
     all.forEach(w => this.free(w));
     // What is not saved goes too, as the person said.

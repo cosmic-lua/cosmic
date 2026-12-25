@@ -29,6 +29,8 @@ function keys(desk) {
       press(false);
       if (key) return void play(key, false);
       input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
+      // The page is told of it as of a key.
+      input.dispatchEvent(new Event('input', {bubbles: true}));
       if (input.selectionEnd === input.value.length) input.scrollLeft = input.scrollWidth;
     }});
     if (name) button.ariaLabel = name;

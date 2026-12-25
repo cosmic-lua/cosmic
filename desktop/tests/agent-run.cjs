@@ -1,7 +1,7 @@
 // What the agent sees, does and is refused at the desktop. Needs `node desktop/serve.mjs`. PART=1 and PART=2, with a PROF of their own, run beside each other.
 const {start}=require('./agent.cjs'),assert=require('assert');
 const D='local d = require("mcp.desktop")\n';
-const PART=process.env.PART??'';
+const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms));
 (async()=>{
  const t=await start(process.env.PROF??require('./lib.cjs').dir+'/agent-run'),{run,p}=t;let n=0;
  const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
@@ -66,6 +66,14 @@ const PART=process.env.PART??'';
   await p.evaluate(()=>tab.edit('sky.tl'));await p.locator('.window textarea').last().press('x');const edits=(await ids()).find(([,k])=>k==='editor')[0];
   await is('closes what is not saved: no',`d.close({windows={${edits}}})`,[false],/did not let you/,[/close/]);
   await is('closes what is not saved: yes',`d.close({windows={${edits}}})\nprint("closed")`,[true],/closed/,[/close/]);
+  // What begins in a terminal while the question for another one stands is not ended.
+  await p.evaluate(()=>{tab.open('another');tab.open('another');});await wait_ms(2500);const two=(await ids()).filter(([id,k])=>k==='terminal'&&id!==mine).slice(-2).map(([id])=>id);
+  await p.evaluate(([one,other])=>{const at=id=>tab.desk.windows().find(w=>w.id===id).terminal;at(one).enter('sleep 60');const seen=setInterval(()=>{if(document.getElementById('ask').hidden)return;clearInterval(seen);at(other).enter('sleep 61');},20);},two);
+  await is('closes nothing where a command began meanwhile',`d.close({windows={${two}}})`,[true],/something began in window/,[/close/]);
+  await p.evaluate(ids=>{for(const w of tab.desk.windows())if(ids.includes(w.id)){w.sure=true;w.shut();}},two);
+  // Whoever waits for an agent in a terminal hears that it is over.
+  await p.evaluate(()=>{const {events}=tab.desk,{tell}=events;self.told=[];events.tell=(kind,what)=>{if(kind==='agent')told.push(what.state);return tell.call(events,kind,what);};});
+  await run(D+'print(1)');await wait_ms(300);ok('an agent of a terminal is over',(await p.evaluate(()=>told.join())).endsWith('over'),await p.evaluate(()=>told));
   await is('the first terminal stays',`d.close({windows={${mine}}})`,[],/first terminal stays/);
   await is('one terminal takes the place of the last','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(d.look().windows) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
   await is('and again','d.shell({line="true"})\nlocal n = 0\nfor _, w in ipairs(d.look().windows) do if w.kind == "terminal" then n = n + 1 end end\nprint(n)',[],/^2/);
