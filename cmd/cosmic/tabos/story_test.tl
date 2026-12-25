@@ -28,7 +28,7 @@ local function hint(story: Story.Story): string
 end
 
 local function has(text: string, part: string)
-  assert(text:find(part, 1, true) ~= nil, "no " .. part .. " in: " .. text)
+  assert(text:find(part, 1, true) ~= nil, ("%q is not in %q"):format(part, text))
 end
 
 local function test_the_story_goes_on_as_it_is_followed()

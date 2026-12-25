@@ -195,8 +195,8 @@ const tab = {
   busy, write: (path, bytes) => kernel.write(path, bytes), remove: path => kernel.remove(path),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
-    const names = new Set((await tab.files()).map(file => file.path));
-    if (names.has(path)) await view(path); else if (names.has(app_file(path))) await opened(app_file(path)); else browse(what);
+    const there = await names();
+    if (there.has(path)) await view(path); else if (there.has(app_file(path))) await opened(app_file(path)); else browse(what);
   },
   /** Whether messages may come to the terminals; `on` sets it. */
   messages: async on => !await word('mute', on === undefined ? undefined : !on),
@@ -962,6 +962,8 @@ function aside(w) {
   if (main && !PHONE.matches && left >= 16 && main.offsetLeft > left) main.style.left = left + 'px';
 }
 /** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied: `console`, to finish and run here, and `text`, for a computer. */
+/** The names of the person's files. */
+const names = async () => new Set((await tab.files()).map(file => file.path));
 async function guide(part) {
   const w = show('guide', 'Guide', 420, 640, true);
   const to = () => { if (part) [...w.body.querySelectorAll('h2')].find(one => one.textContent.endsWith(part))?.scrollIntoView(); };
