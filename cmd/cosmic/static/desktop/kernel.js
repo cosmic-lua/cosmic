@@ -126,7 +126,7 @@ export class Kernel {
     if (file) this.files.set(path, file); else this.files.delete(path);
     for (const late of this.homes) late.set(path, file);
     for (const program of this.live) if (program !== from) program.tell([[path, bytes, mode]]);
-    this.changed?.(path);
+    this.changed?.(path, from);
   }
   /** The bytes of `path`, or null where there is no such file. */
   async bytes(path) { return (await this.held(path))?.bytes ?? null; }

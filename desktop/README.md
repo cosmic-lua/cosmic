@@ -4,11 +4,10 @@ The page at https://use.cosmic.as: a desktop in a browser tab whose terminal run
 the cosmic's own file; here is what publishes it for a server of plain files, and what tests it.
 
 - `../cmd/cosmic/static/desktop/` is the page, which a cosmic carries. Its `host.mjs` is a link to that of `core/wasm`.
-- `programs.sh` makes its programs in `out/`, which are not kept here: `core.wasm`, the core of both, and the databases of
-  `cosmic` and of `tabos` (`cmd/cosmic/tabos`) in parts of 256 KB. The pages a start reads lie in the first parts,
+- `programs.sh` makes its program in `out/`, which is not kept here: cosmic, as `core.wasm` and its database in parts of 256 KB. The pages a start reads lie in the first parts,
   so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
-- `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet.
+- `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet: `cosmic desktop --node`, which the page starts.
 - [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
   has too. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
@@ -32,6 +31,11 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   (kept for an app in the secret `reads`), and the two above; what goes wrong in it is told to the agent, which tries it with
   `script`. It has the look of the desktop, whose variables every page of a file can use. Any other page of a file asks once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
   or the last two starts did not last, and is there again at the start after.
+- An app may be Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
+  runs it and draws that, from a closed list of parts, so no markup, style, address or script of the app's comes to the page: its window needs no
+  wall, and works in every browser. The program has an agent's rights, whoever wrote it: it sees no hidden file, and the person is asked for each
+  host. So a module that it requires asks for nothing, whoever wrote that. It starts with no question where the person wrote the file, or an agent opened it as its own; else it is asked for each time. A lock or `cosmic download` starts it again.
+  [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
@@ -84,6 +88,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/wireguard.cjs`] tests it.
 
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
+[`apps/tasks.tl`]: apps/tasks.tl
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
 [`cmd/cosmic/tabos/carry.tl`]: ../cmd/cosmic/tabos/carry.tl
@@ -91,6 +96,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
+[`cosmic/ui.tl`]: ../cosmic/ui.tl
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
@@ -99,7 +105,9 @@ token: those go by the browser. The config and the token lie with the node's key
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
+[`tests/apps.cjs`]: tests/apps.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
+[`views.js`]: ../cmd/cosmic/static/desktop/views.js
 [`whose.tl`]: ../internal/shell/whose.tl

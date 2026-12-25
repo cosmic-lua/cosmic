@@ -47,7 +47,7 @@ await editor('signal.tl').locator('textarea').fill((await editor('signal.tl').lo
 await shows('I SEE YOUR LIGHT I AM WREN LOOK AT 10 HOURS MINUS 38');await shows('So that is who was here before you');
 await tap("echo 'Wren,,10,-38,1.2'");await shows('They were next to you all the time');await back();
 await tap('cosmic signal.tl "Hello Wren"');await t.p.waitForSelector('.gazing');await t.p.waitForTimeout(4000);await t.p.keyboard.press('Shift');await shows('Something blinks back');await tap('cosmic signal.tl answer.csv');await shows('SOMEONE WOULD COME');assert.equal(await t.p.evaluate(async()=>(new TextDecoder().decode(await tab.kernel.bytes('sky.svg')).match(/id="lamp"/g)??[]).length),1);
-await tap('edit stars.csv');const table2=editor('stars.csv').locator('textarea');await table2.fill((await table2.inputValue()).replace('Ada,,','Ada,The Lamp,').replace('Wren,,','Wren,The Lamp,'));await editor('stars.csv').locator('button',{hasText:'Save'}).click();
+await tap('edit stars.csv');await back();const table2=editor('stars.csv').locator('textarea');await table2.fill((await table2.inputValue()).replace('Ada,,','Ada,The Lamp,').replace('Wren,,','Wren,The Lamp,'));await editor('stars.csv').locator('button',{hasText:'Save'}).click();
 await shows('They are together now');await tap('cosmic sky.tl');await shows('The Lamp. It goes from one of you');await back();
 await tap('cosmic postcard.tl');await shows('That was the last star of 20');await tap('open postcard.html');await t.p.waitForTimeout(1500);if(process.env.SHOT)await t.p.screenshot({path:process.env.SHOT});
 // It is there after a reload, and nothing is said again.

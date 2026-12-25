@@ -882,7 +882,6 @@ end
 
 local function owner(only_group: boolean): function(Command): integer
   return function(command: Command): integer
-    if Machine.in_wasm() then command:stop("files have no owners on this system") end
     local options = command:options("Rhvcf", { recursive = "R", ["no-dereference"] = "h" })
     local words: mut {string} = Commands.after(options.words, 0)
     local text = table.remove(words, 1)
@@ -1266,9 +1265,6 @@ local Files: Commands.Applets = {
   du = { usage = "[-sahkmbc] [-d DEPTH] [FILE]...", about = "how much files take", run = du },
   tree = { usage = "[-ad] [-L DEPTH] [DIR]...", about = "show directories as a tree", run = tree },
   mkfifo = { usage = "NAME...", about = "make named pipes", run = function(command: Command): integer
-    if Machine.in_wasm() then
-      command:stop("this system has no named pipes; `|` joins two commands")
-    end
     for _, name in ipairs(command:options("").words) do
       local done, _, errno = sys.mkfifo(command:path(name), 0x1b6)
       local ok, why = told(done, errno)

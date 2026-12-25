@@ -48,11 +48,7 @@ local function device(host: Host, name: string, op: string): Flow.Open?
   end
   if name == "/dev/null" then
     -- A program is given the system's own.
-    local own: integer? = nil
-    if not Machine.in_wasm() then
-      local opened, _, _ = sys.open(name, sys.O_RDWR, 0)
-      own = opened
-    end
+    local own, _, _ = sys.open(name, sys.O_RDWR, 0)
     return Flow.both(Flow.text(""), Flow.output(function(_: string): (true) | (nil, Failure)
       return true
     end), own, if own ~= nil then function() local _, _, _ = sys.close(own) end else nil end)

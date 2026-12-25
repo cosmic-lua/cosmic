@@ -117,7 +117,8 @@ self.onmessage = async ({data}) => {
     // A shell that asks for the next line is done with the files of the last.
     // So is an agent once its turn ends, after which its program may be let go.
     // And a worker of an agent's, with each answer.
-    if (prompts(bytes) || (agent && words[1] === 'worker' && fd === 1) || (agent && words[1] === 'rpc' && /"type":\s*"end"/.test(new TextDecoder().decode(bytes)))) changes();
+    // And an app, whose window may close once it shows what was done (views.js).
+    if (prompts(bytes) || (env.COSMIC_WINDOW && fd === 1) || (agent && words[1] === 'worker' && fd === 1) || (agent && words[1] === 'rpc' && /"type":\s*"end"/.test(new TextDecoder().decode(bytes)))) changes();
     send({out: bytes.slice(), fd});
   }});
   host.parents(HERE); host.parents(HOME);
