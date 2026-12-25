@@ -56,7 +56,10 @@ Or let the agent keep it: `cosmic agent key anthropic` asks for the key,
 does not show it, and writes it to a file that you alone can read and that
 the agent's sandboxed tools cannot. `cosmic agent key` says which keys are set, and
 `cosmic agent key anthropic --clear` forgets one. It takes `openai` and
-`openrouter` too. A key in the environment comes first. With no
+`openrouter` too. `cosmic agent key github --app ID` signs in to GitHub with a
+code, so that the agent can push branches and open pull requests as you; `ID`
+is the client id of a GitHub App of yours with device flow on. A key in the
+environment comes first. With no
 key, the agent stops before it sends anything, and exits 5:
 
 ```text
