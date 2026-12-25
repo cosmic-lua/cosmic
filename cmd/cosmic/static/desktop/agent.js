@@ -4,7 +4,7 @@
 // can cover or draw.
 import {KINDS} from './events.js';
 import {covered} from './look.js';
-import {models} from './kernel.js';
+import {models, place} from './kernel.js';
 import {bare} from './terminal.js';
 
 const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000, HTML_MOST = 4 << 20;
@@ -107,7 +107,7 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
 // Where the browser does not hold the connections of a page: `holds` in app.js.
 const STANDS = ' In this browser a page runs no scripts unless the person lets it: cosmic, d.script and d.picture work in none, whatever is said above. So draw what stands still, draw it anew to change it, and ask with d.ask.';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
-  'The person is asked, and may say no, before you open a site, reach any host, close a window where something runs or is not saved, or change the settings of a git repository of theirs. All that is on the desktop you read and arrange freely, also what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks them when you make the call, so make it, and do not ask in words first. ' +
+  'The person is asked, and may say no, before you open a site, reach a host at a port, close a window where something runs or is not saved, or change the settings of a git repository of theirs. All that is on the desktop you read and arrange freely, also what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks them when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
   'This environment is for your use: be helpful, and careful with what is theirs. You may change their files; what they had stays in .old/, by the same name. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30, PARTS_MOST = 2000;
@@ -140,11 +140,12 @@ export class Agent {
     if (yes === null) throw new Error('the person has not answered: say what you need, and ask again later');
     if (!yes) throw new Error(refused);
   }
-  /** Resolves where a program of the agent may connect to `host`. */
-  async reach(host, signal) {
+  /** Resolves where a program of the agent may connect to `host`, at `port` alone, by TLS where `tls` is set. */
+  async reach(host, port, tls, signal) {
     host = host.toLowerCase().replace(/\.$/, '');
     if (models(host)) throw new Error('what an agent starts does not reach the models');
-    await this.must('host ' + host, `Let the agent connect to ${host}?`, 'It can send there what it has read. A machine of your tailnet takes it for you.', `the person did not let the agent connect to ${host}`, {signal});
+    const site = place(host, port);
+    await this.must(`host ${site} ${tls}`, `Let the agent connect to ${site}?`, `It can send there what it has read. A machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'}`, `the person did not let the agent connect to ${site}`, {signal});
   }
   /** Those of the files `names`, which no agent made, that the person does not let the agent change. */
   async kept(names) {
