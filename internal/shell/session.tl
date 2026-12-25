@@ -209,7 +209,8 @@ local function converse(shell: Shell, input: Flow.Input): integer
     local text, _ = Fs.read("/etc/motd")
     if text ~= nil then shell:writes(1):write(text) end
   end
-  -- What runs here may print any mark of a prompt, so a page is also told of each by a stream, which no program can write.
+  -- What runs here may print any mark of a prompt, so a page is also told by a stream, which no program can write:
+  -- `A` and the status before a prompt, `B` after it, and `L` and the line once one is read, before it runs.
   local told = if interactive then Programs.page("prompt:") else nil end
   local function tell(mark: string)
     if told == nil then return end
@@ -244,6 +245,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
         if entry ~= "" then wrong = Syntax.read(entry, shell.aliases).why end
         return
       end
+      tell("L " .. typed)
       if interactive and typed:find("%S") ~= nil then
         shell.session.history[#shell.session.history + 1] = typed
       end

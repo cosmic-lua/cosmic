@@ -71,6 +71,14 @@ local record AgentMcp
     description?: string
   end
 
+  --- The tools that a server said only read what is its own, as it was asked in one session.
+  record Marked
+    --- The session it was asked in: another one is asked anew.
+    session: McpClient.Session
+    --- True for each tool that only reads, by its name.
+    reads: {string: boolean}
+  end
+
   --- The servers of a session, and the sessions to those started.
   record Set
     --- The servers, by name.
@@ -96,6 +104,8 @@ local record AgentMcp
     --- The last part of what each server started over stdio wrote to its standard error, by name: read while a call
     --- to it is out, and told where a call gets no reply.
     tails: mut {string: string}
+    --- Which tools of each server only read, by name, once that was asked ([`AgentMcp.only_reads`]).
+    marked: mut {string: Marked}
   end
 end
 
@@ -286,7 +296,7 @@ function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string, tools?: Sandbox.P
     end
   end
   return { servers = by_name, names = names, written = written, mark = mark, sessions = {}, handles = {}, busy = {}, drained = {},
-    tails = {} }
+    tails = {}, marked = {} }
 end
 
 --- Why `program`, an absolute path, is not run: it lies in one of `written`, or a link there leads to it. Nil where
@@ -499,6 +509,30 @@ function AgentMcp.tools(set: AgentMcp.Set, name: string): ({Json.Value}) | (nil,
   local text, text_why = json_text(listed)
   if text == nil then return nil, text_why end
   return Json.decode_array(text, { null_value = Json.null })
+end
+
+--- Whether the server `name` of `set` marks its tool `tool` as one that only reads (`readOnlyHint`), and from no open
+--- world (`openWorldHint` false): one that fetches a page sends its address, and what a snippet wrote into it. False
+--- where it does not say both, or cannot be asked. The server's word is taken, as the user's config names it.
+function AgentMcp.only_reads(set: AgentMcp.Set, name: string, tool: string): boolean
+  local known = set.marked[name]
+  if known == nil or known.session ~= set.sessions[name] then
+    local tools, _ = AgentMcp.tools(set, name)
+    local session = set.sessions[name]
+    if tools == nil or session == nil then return false end
+    local reads: mut {string: boolean} = {}
+    for _, item in ipairs(tools) do
+      local fields = Json.object_of(item) or {}
+      local called = fields["name"]
+      local hints = Json.object_of(fields["annotations"]) or {}
+      if called is string then
+        reads[called] = hints["readOnlyHint"] == true and hints["openWorldHint"] == false
+      end
+    end
+    known = { session = session, reads = reads }
+    set.marked[name] = known
+  end
+  return known.reads[tool] == true
 end
 
 --- What the MCP server `name` replied for the tool `tool` called with `arguments`, as a JSON object: its content, structuredContent

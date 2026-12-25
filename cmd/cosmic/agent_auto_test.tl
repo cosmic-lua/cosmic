@@ -18,7 +18,11 @@ local class Stage
   earlier: mut {Json.Value}
   mut answer: string
   mut asked: integer
+  --- What the judge was sent last.
+  mut last: string
   notes: mut {string}
+  --- What an earlier run let by, and keeps.
+  mut own?: Auto.Own
 
   function judged(self, person?: Ask.Asker): Auto.Judged
     return Auto.new(function(): (Auto.Talk) | (nil, Failure)
@@ -31,8 +35,9 @@ local class Stage
       return { messages = messages,
         judge = { provider = OpenRouter.provider, model = "m",
           sign = function(): ({string: string}) | (nil, Failure) return {} end,
-          send = function(_: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+          send = function(_: string, sent: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
             self.asked = self.asked + 1
+            self.last = tostring(sent.body)
             local here, gone = Clock.sleep(Clock.ms(5))
             if here == nil then return nil, gone end
             local chunk = assert(Json.encode({ choices = Json.array({ { index = 0, finish_reason = "stop",
@@ -43,12 +48,12 @@ local class Stage
     end, function(note: Auto.Note)
       local said = tostring(note.allowed) .. " " .. note.does
       self.notes[#self.notes + 1] = said
-    end, person)
+    end, person, self.own)
   end
 end
 
 local function stage(answer: string): Stage
-  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, notes = {} }
+  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, last = "", notes = {}, own = nil }
 end
 
 --- Goes on to the next message, of the person where `text` is given, else with a tool's result.
@@ -163,9 +168,77 @@ local function test_where_nobody_is_there()
     assert(judged:decide("a.test", 443) == nil and s.asked == 20)
     on(s)
     s.code = "one"
-    for n = 1, 30 do
+    for n = 1, 80 do
       local _ = judged:decide("n" .. tostring(n) .. ".test", 443)
     end
-    assert(s.asked == 36, tostring(s.asked))
+    assert(s.asked == 84, tostring(s.asked))
+  end)
+end
+
+--- An act of the session's own is refused with the reason, and one the judge is not sure of sends the model to the person,
+--- whose word is then judged.
+local function test_an_act_that_is_not_sure_sends_the_model_to_the_person()
+  Poll.run(function()
+    local s = stage("ask")
+    local judged = s:judged()
+    local why = assert(judged:refusal("push", "{}"))
+    assert(why:find("not sure whether the user wants you to push: W", 1, true) ~= nil and
+        why:find("in their own words", 1, true) ~= nil, why)
+    assert(s.notes[1] == "false push", s.notes[1])
+    assert(judged:refusal("push", "{}") == why and s.asked == 1)
+    on(s, "yes, push")
+    s.answer = "yes"
+    assert(judged:refusal("push", "{}") == nil and s.asked == 2)
+    -- What it is given is judged too.
+    s.answer = "no"
+    assert(assert(judged:refusal("push", "{1}")):find("refused to push: W", 1, true) ~= nil and s.asked == 3)
+    -- The judge is not asked about what nobody can read.
+    s.answer = "yes"
+    assert(assert(judged:refusal("push", nil, "UNREAD")):find("cannot judge whether you may push: UNREAD", 1, true) ~= nil and s.asked == 3)
+  end)
+end
+
+--- A yes is for one act: the same again is judged anew, after the first and with it on the record, also where both are
+--- asked for at once. A no is for all of them.
+local function test_a_yes_is_for_one_act()
+  Poll.run(function()
+    local s = stage("yes")
+    local judged = s:judged()
+    local done = '\\"done\\":\\"pay\\"'
+    local tasks: mut {Poll.Task} = {}
+    for n = 1, 3 do
+      tasks[n] = Poll.spawn(function() assert(judged:refusal("pay", "{}") == nil) end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    assert(s.asked == 3, tostring(s.asked))
+    assert(s.last:find(done, 1, true) ~= nil and s.last:find('\\"times\\":2', 1, true) ~= nil, s.last)
+    s.answer = "no"
+    for n = 1, 3 do
+      tasks[n] = Poll.spawn(function() assert(judged:refusal("mail", "{}") ~= nil) end)
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    assert(s.asked == 4, tostring(s.asked))
+  end)
+end
+
+--- What an earlier run of the session let by is on the record of the next, and what cannot be kept is not let by.
+local function test_a_later_run_knows_what_was_allowed()
+  Poll.run(function()
+    local kept: mut {string} = {}
+    local s = stage("yes")
+    s.own = { done = { { does = "pay", given = "40", times = 1 } },
+      keep = function(does: string, given: string): (true) | (nil, Failure)
+        if does == "mail" then return nil, Failure.new("disk full") end
+        kept[#kept + 1] = does .. given
+        return true
+      end }
+    local judged = s:judged()
+    assert(judged:refusal("label", "7") == nil and kept[1] == "label7")
+    assert(s.last:find('\\"done\\":\\"pay\\"', 1, true) ~= nil, s.last)
+    assert(assert(judged:refusal("mail", "")):find("disk full", 1, true) ~= nil)
   end)
 end

@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 5)
+  assert(version:integer(1) == 6)
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert((assert(Fs.stat(tmp .. "/data")).mode & 0x1ff) == 0x1c0)
   assert(db:close())
@@ -36,24 +36,25 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and tostring(why):find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1 to 4 is made version 5, with an empty table pushed, which has no table kept, its sessions as they
+--- A database of version 1 to 5 is made version 6, with an empty table pushed, which has no table kept, its sessions as they
 --- were and its requests none of them a summary.
-local function test_an_older_database_is_made_version_5(tmp: string)
+local function test_an_older_database_is_made_version_6(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
-  -- Version 1 had no table kept; version 2 had one, here with a row; only version 4 had a table pushed.
-  for version = 1, 4 do
+  -- Version 1 had no table kept; version 2 had one, here with a row; from version 4 on it had a table pushed.
+  for version = 1, 5 do
     local path = tmp .. "/old" .. tostring(version) .. ".db"
     local db = assert(Sessions.open(path))
     local id = assert(Sessions.start(db, "/", "m", 0))
     assert(Sessions.request(db, id, { started = 0, ms = 0, model = "m", effort = "low", max_tokens = 1, betas = "",
       system = "s", status = 200, headers = "{}", shape = "{}" }))
-    assert(db:exec("ALTER TABLE requests DROP COLUMN summary; " ..
+    assert(db:exec("DROP TABLE allowed; " .. (if version < 5 then "ALTER TABLE requests DROP COLUMN summary; " else "" end) ..
         (if version < 4 then "DROP TABLE pushed; " else "" end) .. (if version == 2 then kept else "" end) .. "PRAGMA user_version = " ..
         tostring(version)))
     assert(db:close())
     local again = assert(Sessions.open(path))
-    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 5)
+    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 6)
+    assert(#assert(Sessions.allowed(again, id)) == 0)
     assert(assert(assert(again:rows("SELECT summary FROM requests"))[1]):integer(1) == 0)
     assert(assert(Sessions.load(again, id)).model == "m")
     local tables = assert(again:rows("SELECT count(*) FROM sqlite_schema WHERE name = 'kept'"))
@@ -63,7 +64,7 @@ local function test_an_older_database_is_made_version_5(tmp: string)
   end
 end
 
---- A fork holds its session's messages, its tools' outputs, the branches it pushed, and whether its last turn ended.
+--- A fork holds its session's messages, its tools' outputs, the branches it pushed, what auto mode let by, and whether its last turn ended.
 local function test_a_fork_holds_its_sessions_messages_and_outputs()
   local db = assert(Sessions.open(":memory:"))
   local a = assert(Sessions.start(db, "/a", "m", 0))
@@ -72,7 +73,14 @@ local function test_a_fork_holds_its_sessions_messages_and_outputs()
   assert(Sessions.mark(db, a, 0, false))
   local oid = string.rep("1", 40)
   assert(Sessions.keep_push(db, a, "o/r", "agent/x", oid))
+  for _ = 1, 2 do
+    assert(Sessions.keep_allowed(db, a, "pay", "{}"))
+  end
   local b = assert(Sessions.fork(db, a, "/b", "n", 1))
+  assert(Sessions.keep_allowed(db, b, "mail", ""))
+  local allowed = assert(Sessions.allowed(db, b))
+  assert(#allowed == 2 and allowed[1]!.does == "pay" and allowed[1]!.times == 2 and allowed[2]!.does == "mail")
+  assert(#assert(Sessions.allowed(db, a)) == 1)
   assert(assert(assert(Sessions.pushed(db, b))["o/r"])["agent/x"] == oid)
   -- What the fork pushes is its own: the session it forked is left as it was.
   assert(Sessions.keep_push(db, b, "o/r", "agent/y", oid))
