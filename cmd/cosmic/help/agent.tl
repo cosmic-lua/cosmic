@@ -125,7 +125,8 @@
 --- - `steer` goes to the model after the running tool, and skips the
 ---   calls after it.
 --- - `follow_up` runs after the turn.
---- - `abort` stops the turn at its next step.
+--- - `abort` stops the turn, a tool or a reply where it is. The words so
+---   far are kept, as a message.
 --- - `resume` finishes an unfinished turn.
 ---
 --- Between turns, `steer` and `follow_up` run as prompts.

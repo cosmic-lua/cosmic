@@ -53,6 +53,8 @@ b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
 .window { transition: background .8s, opacity .8s; } .painted .window:has(> .body > .term) { background: rgb(17 17 17 / .9); }
 /* Where windows lie over one another, their words do not mix. */
 .painted #desk:has(> .window ~ .window) .window:has(> .body > .term) { background: var(--paper); }
+/* The sky alone, for a moment (stars.js, `gaze`). */
+body:is(.gazing, .back):not(.measured) #desk .window { pointer-events: none; } body.gazing:not(.measured) #desk .window.window { opacity: 0; transition-duration: .7s; } .heaven { transform-origin: 0 0; }
 body.looking #desk .window.window.window { background: rgb(17 17 17 / .2); } .looking .window:not(.front) { opacity: .15; }
 .term .types { color: var(--link); cursor: pointer; } .term .types:hover { text-decoration: underline; }
 body.asking iframe { pointer-events: none; }
@@ -67,7 +69,8 @@ body.asking iframe { pointer-events: none; }
 #loading { position: absolute; inset: 0; top: calc(42% - 160px); text-align: center; color: var(--faint); pointer-events: none; opacity: 0; animation: appear 1.4s ease-out forwards; }
 .galaxy { position: relative; width: min(320px, 86vw); aspect-ratio: 1; margin: auto; transform: rotate(-18deg) scaleY(.5); background: radial-gradient(circle, rgb(255 227 184 / .5), rgb(151 196 255 / .14) 14%, rgb(151 196 255 / .05) 34%, transparent 62%); }
 .galaxy svg { position: absolute; inset: 0; width: 100%; height: 100%; animation: turn 34s linear infinite; } .galaxy svg:nth-child(1) { animation-duration: 13s; } .galaxy svg:nth-child(2) { animation-duration: 21s; }
-#loading p { margin: 0; opacity: 0; animation: appear 1s 10s forwards; } #loading p + p { animation-delay: 40s; }
+#loading p { margin: 0; opacity: 0; animation: appear 1s 14s forwards; } #loading p:nth-of-type(3) { animation-delay: 40s; }
+#loading .skip { display: none; } #loading.first .skip { display: block; animation: glance 5s 1.8s forwards; } @keyframes glance { 20%, 80% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes appear { to { opacity: 1; } } @keyframes turn { to { transform: rotate(-360deg); } }
 /* Its stars are drawn on the sky from the moment that they go; the light in its middle fades, and the windows come last. */
 .gone .galaxy svg, .gone p { visibility: hidden; } #loading.gone { opacity: 1; animation: none; } .gone .galaxy { animation: fade 1.6s ease-in-out forwards; } .hurry .gone .galaxy { animation-duration: .7s; }
@@ -158,6 +161,8 @@ iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light;
 .editor { position: relative; flex: 1; min-height: 0; }
 .editor > * { position: absolute; inset: 0; width: 100%; height: 100%; overflow-y: scroll; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 .colors { padding: 13px 16px; font: 14px/1.4 var(--mono); font-variant-ligatures: none; color: var(--ink); pointer-events: none; scrollbar-color: transparent transparent; }
+/* Each line of the text is a block of its own behind the field, and carries its number. */
+.numbered > * { padding-left: 46px; } .numbered .colors { counter-reset: line; } .numbered .colors > div { position: relative; } .numbered .colors > div::before { counter-increment: line; content: counter(line); position: absolute; top: 0; right: 100%; margin-right: 12px; white-space: pre; color: var(--faint); opacity: .7; }
 .editor .colored, .line .colored { color: transparent; }
 .h-comment { color: #8a8a8a; } .h-string { color: #97c4ff; } .h-number { color: #96d9f6; } .h-constant { color: #ffcc81; } .h-keyword { color: #b969f3; } .h-function { color: #ba8ffd; } .h-type { color: #e290f0; }
 .h-property { color: #ffa359; } .h-operator { color: #08c0ef; } .h-heading { color: #ffa359; font-weight: 600; } .h-strong { color: #ffcc81; font-weight: 600; } .h-emphasis { color: #b969f3; } .h-link { color: #ba8ffd; }
@@ -165,7 +170,7 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
 
 /* The keys that a phone's keyboard lacks, or hides: phone.js. */
 #keys { display: none; order: 1; position: relative; flex: none; overflow-x: auto; scrollbar-width: none; background: var(--bar); border-top: 1px solid var(--line); touch-action: pan-x; user-select: none; -webkit-user-select: none; }
-#keys button { flex: 1 0 auto; min-width: 26px; height: 40px; padding: 0 6px; border-radius: 0; font: 15px var(--mono); color: var(--soft); } #keys button[aria-pressed=true] { background: var(--pick); color: var(--ink); }
+#keys button { flex: 1 0 auto; min-width: 26px; height: 40px; padding: 0 6px; border-radius: 0; font: 15px var(--mono); color: var(--soft); } #keys .sign { display: none; } #desk:has(.window.front .editor) #keys .sign { display: block; } #keys button[aria-pressed=true] { background: var(--pick); color: var(--ink); }
 
 @media (hover: none) { button:not(.main):hover { background: none; } }
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
@@ -187,6 +192,6 @@ textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: non
   .term { overscroll-behavior: contain; -webkit-mask-image: linear-gradient(#0000, #000 16px); mask-image: linear-gradient(#0000, #000 16px); }
   /* A cursor that shows before the keyboard is open too. */
   .live input:placeholder-shown { background: linear-gradient(var(--blue), var(--blue)) 0 / .6em 100% no-repeat; }
-  .typing #desk:has(.window.front .term) #keys { display: flex; }
+  .typing #desk:has(.window.front :is(.term, .editor)) #keys { display: flex; } #desk:has(.window.front .editor) #keys button:not(.sign) { display: none; }
   button { padding: 9px 10px; } .talk .asks button { min-height: 44px; } .talk .asks :is(input, select, textarea), .tools input, textarea, .say textarea, .colors { font-size: 16px; } .line .colors { font-size: inherit; }
 }

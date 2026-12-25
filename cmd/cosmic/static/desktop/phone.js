@@ -10,6 +10,8 @@ const KEYBOARD_LEAST = 120;
 /** The row above the keyboard: what a button says, what it is called where that is no word, and the key it plays; one with
  *  no key types itself. */
 const KEYS = [['tab', '', 'Tab'], ['ctrl', '', 'Control'], ['↑', 'Line before', 'ArrowUp'], ['↓', 'Next line', 'ArrowDown'], ...[...'|/-~$>"*'].map(one => [one, ''])];
+/** The same for a program or a table in an editor: what a phone's keyboard has on its second page and its third. */
+const SIGNS = [...'"=(){}[]_,.:<>-#'];
 /** What iOS writes for quotes, two hyphens and three dots, and what was typed. */
 const PLAIN = {'\u201c': '"', '\u201d': '"', '\u2018': "'", '\u2019': "'", '\u2014': '--', '\u2013': '-', '\u2026': '...'}, FANCY = /[\u2018\u2019\u201c\u201d\u2013\u2014\u2026]/;
 
@@ -33,6 +35,10 @@ function keys(desk) {
     if (key === 'Control') control = button;
     row.append(button);
   }
+  for (const sign of SIGNS) row.append(Object.assign(document.createElement('button'), {textContent: sign, className: 'sign', onclick: () => {
+    // The one way to write in a field that the field can undo.
+    if (document.activeElement?.closest('.editor')) document.execCommand('insertText', false, sign);
+  }}));
   press(false);
   // The field keeps the keyboard.
   row.addEventListener('mousedown', event => event.preventDefault());
@@ -74,6 +80,8 @@ export function phone(desk) {
     // Not at other times: who has scrolled back reads there.
     const terminal = open && now !== last && document.activeElement?.closest('.term');
     if (terminal) terminal.scrollTop = terminal.scrollHeight;
+    const page = open && now !== last && document.activeElement?.closest('.editor');
+    if (page) requestAnimationFrame(() => page.dispatchEvent(new Event('fit')));
     last = now;
   };
   for (const what of ['resize', 'scroll']) seen.addEventListener(what, fit);

@@ -7,6 +7,7 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
 local Tls = require("cosmic.tls")
 local Worker = require("cosmic.agent.worker")
@@ -24,6 +25,9 @@ end
 local function in_child(word: string): integer
   if word == "sleep" then
     assert(Clock.sleep(Clock.seconds(100)))
+  elseif word == "get" then
+    local reply = assert(Http.get("http://localhost:49152/child", { timeout_ns = Clock.seconds(5) }))
+    print("child got " .. reply.body)
   elseif word == "long" then
     for _ = 1, 6 do
       print(string.rep("y", 49999))
@@ -137,9 +141,47 @@ local function files(): integer
   return 0
 end
 
+--- A web server, asked by a child, by this program and by the page itself.
+local function serve(): integer
+  local big = string.rep("z", 3000000)
+  local trouble: string? = nil
+  local held = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local _, taken = Net.listen(held.address)
+  local _, far = Net.listen(Net.tcp("192.0.2.1", 80))
+  local _, unix = Net.listen(Net.unix("/tmp/s.sock"))
+  print("taken " .. named(taken!.errno) .. ", elsewhere " .. named(far!.errno) .. ", unix " .. named(unix!.errno))
+  local _, late = held:accept(Clock.ms(10))
+  print("nobody came " .. late!.kind)
+  assert(held:close())
+  local _, gone = Net.connect(held.address, { timeout_ns = Clock.ms(200) })
+  print("closed " .. tostring(gone ~= nil))
+  assert(Server.serve({
+    listeners = { Net.tcp("127.0.0.1", 49152) },
+    -- So each connection comes while the one before it is kept, idle.
+    limits = { connections = 1 },
+    handle = function(req: Server.Request): Server.Reply
+      if req.path == "/big" then return { status = 200, body = big } end
+      return { status = 200, body = req.method .. " " .. req.path .. " from " .. tostring(req.peer!.host) }
+    end,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local ran = child("get", { timeout_ns = Clock.seconds(20) })
+        if ran.code ~= 0 then trouble = "with a child that failed" end
+        print("big " .. tostring(#assert(Http.get("http://127.0.0.1:49152/big", { timeout_ns = Clock.seconds(20) })).body))
+        print("the page is next")
+        assert(Clock.sleep(Clock.ms(300)))
+        server:stop()
+      end)
+    end,
+  }))
+  print("stopped " .. tostring(trouble))
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "files" then return files() end
+  if word == "serve" then return serve() end
   if word == "family" then return family() end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.
