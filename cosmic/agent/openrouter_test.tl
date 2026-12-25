@@ -166,7 +166,7 @@ local function test_a_stream_that_fails_says_so()
   -- Broken arguments end no request: the call keeps an empty input, and bad_calls says why, for the model.
   local told = assert(OpenRouter.provider.message(reading(bad)))
   local told_text = assert(Json.encode(told))
-  assert(has(told_text, '"input":{}') and has(told_text, '"bad_calls":{"c":"its arguments are not a JSON object'),
+  assert(has(told_text, '"input":{}') and has(told_text, '"bad_calls":{"c":"its input is not a JSON object'),
     told_text)
   local cut, cut_why = OpenRouter.provider.message(reading(chunk('{"choices":[{"delta":{"content":"x"}}]}')))
   assert(cut == nil and tostring(cut_why) == "the stream ended before its message did", cut_why)
