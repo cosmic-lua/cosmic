@@ -6,7 +6,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 
 const here = import.meta.dirname, tree = path.resolve(here, '../..'), cosmic = tree + '/bin/cosmic';
 const work = process.env.COSMIC_DESKTOP_WORK = fs.mkdtempSync(os.tmpdir() + '/cosmic-desktop-'), AT_ONCE = 4, MOST_MS = 280_000;
-const ALL = ['chat', 'ui', 'ahead', 'wall', 'asks', 'trust', 'trust-read', 'trust-lines', 'trust-left', 'project', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'phone', 'pictures', 'keys', 'wireguard',
+const ALL = ['chat', 'words', 'ui', 'ahead', 'wall', 'asks', 'trust', 'trust-read', 'trust-lines', 'trust-left', 'project', 'agent-run 1', 'agent-run 2', 'git', 'seal', 'offline', 'story', 'story-bad', 'phone', 'pictures', 'keys', 'wireguard',
   'passkey-forms', 'link', 'stall', 'highlight', 'look', 'picture', 'comment', 'hear'];
 const names = process.argv.length > 2 ? process.argv.slice(2) : ALL;
 
