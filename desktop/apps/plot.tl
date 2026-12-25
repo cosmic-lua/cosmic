@@ -51,9 +51,10 @@ local function read(path: string): Plot
     for i = 2, #rows do
       local value = tonumber((rows[i] or {})[c] or "")
       -- What is larger leaves no room to count with.
-      if value ~= nil and math.abs(value) < 1e300 then
+      if value ~= nil and math.abs(value + 0.0) < 1e300 then
         some = true
-        values[#values + 1] = value
+        -- An integer raises where it grows too large.
+        values[#values + 1] = value + 0.0
       else
         values[#values + 1] = NONE
       end
@@ -131,7 +132,10 @@ local function draw(pen: Ui.Pen, _: number)
     end
   end
   if least > most then return end
-  if least == most then least, most = least - 0.5, most + 0.5 end
+  if least == most then
+    local beside = math.max(0.5, math.abs(least) / 1000)
+    least, most = least - beside, most + beside
+  end
   local high = most - least
   local function y(value: number): number
     return HEAD + ((most - value) / high) * (TALL - HEAD - FOOT)

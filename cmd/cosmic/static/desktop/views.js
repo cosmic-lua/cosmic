@@ -57,19 +57,20 @@ const PARTS = {
       if (node.firstChild) node.firstChild.style.touchAction = node.does === undefined ? '' : 'none';
       if (!tell.gives || (node.by === tell && node.name === name)) return;
       node.ends?.();
-      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; node.by = tell; node.name = name; node.replaceChildren(page);
+      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), id = ++surfaces, waits = []; let was = 0; node.by = tell; node.name = name; node.replaceChildren(page);
       if (node.does !== undefined) page.style.touchAction = 'none';
       let canvas = page.transferControlToOffscreen();
       const sends = () => {
         if (!page.isConnected || node.does === undefined) { waits.length = 0; return; }
-        if (!node.tell.busy()) node.tell(node.does, 'pointer', waits.shift().join(' '));
+        if (!node.tell.busy()) node.tell(node.does, 'pointer', waits.shift().slice(0, 4).join(' '));
         if (waits.length) requestAnimationFrame(sends);
       };
       const tells = (event, wheel = 0) => {
         if (node.does === undefined || event.isPrimary === false) return;
-        const at = page.getBoundingClientRect(), down = event.buttons && event.type !== 'pointercancel' ? 1 : 0, last = waits.at(-1), now = [event.clientX - at.left, event.clientY - at.top, down, wheel];
-        // Moves that it has no time for are made one, and no press is lost.
-        if (last?.[2] === down) { now[3] += last[3]; waits[waits.length - 1] = now; } else if (waits.push(now) === 1) requestAnimationFrame(sends);
+        const at = page.getBoundingClientRect(), down = event.buttons && event.type !== 'pointercancel' ? 1 : 0, last = waits.at(-1), now = [event.clientX - at.left, event.clientY - at.top, down, wheel, down !== was];
+        was = down;
+        // Moves that it has no time for are made one, and where it was pressed or let go is kept.
+        if (last && !last[4] && !now[4]) { now[3] += last[3]; waits[waits.length - 1] = now; } else if (waits.push(now) === 1) requestAnimationFrame(sends);
       };
       page.onpointerdown = event => { if (node.does !== undefined) page.setPointerCapture(event.pointerId); tells(event); };
       page.onpointermove = page.onpointerup = page.onpointercancel = event => tells(event);
@@ -111,7 +112,7 @@ function fill(at, parts, tell, heard, room) {
     if (kids) fill(kids(node), part.kids, tell, heard, room);
     all.add(node);
   }
-  for (const node of [...at.children]) if (!all.has(node)) node.remove();
+  for (const node of [...at.children]) if (!all.has(node)) { for (const one of [node, ...node.querySelectorAll('.ui-surface')]) one.ends?.(); node.remove(); }
   let next = at.firstElementChild;
   // One that is where it was is not moved, and one that is keeps its caret where the browser can do that.
   for (const node of all) if (node === next) next = next.nextElementSibling; else if (node.parentNode === at && at.moveBefore) at.moveBefore(node, next); else at.insertBefore(node, next);

@@ -169,8 +169,9 @@ export class Kernel {
       },
     };
     // What it starts by itself, as an agent does its worker: held as it is.
+    const {COSMIC_WINDOW: _, ...theirs} = own;
     const children = new Runs(({argv: [, ...list]}, run) => {
-      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: {...own, COSMIC_WINDOW: ''}, out: (bytes, fd) => run.said(fd === 2 ? 'err' : 'out', {bytes})});
+      const child = this.start(list, {agent, inside: program.guarded, guarded: program.guarded, env: theirs, out: (bytes, fd) => run.said(fd === 2 ? 'err' : 'out', {bytes})});
       run.begun(child);
       return child.done;
     });

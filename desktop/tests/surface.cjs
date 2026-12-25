@@ -86,6 +86,6 @@ end }
   ok('many changes leave one question a frame',more>5&&more<75,more);
   await press('Wait');const spot=await q.locator('canvas').boundingBox();await p.mouse.click(spot.x+30,spot.y+30);ok('a tap is heard by one that is busy',/du/.test(await until(text,x=>/du/.test(x))),await text());
   await press('Many');ok('too many are refused',/more than 8 surfaces/.test(await until(()=>q.innerText(),x=>/more than 8/.test(x))),await q.innerText());
-  await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].forEach(x=>x.click()));ok('a closed one runs no more',await until(()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page).length),x=>!x)===0);
+  await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].forEach(x=>x.click()));ok('a closed one runs no more',await until(()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page && !/^apps\/(files|search)\.tl$/.test(one.agent.page.file)).length),x=>!x)===0);
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

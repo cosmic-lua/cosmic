@@ -6,7 +6,7 @@ const number = value => Number(value) || 0;
 /** What each word of a line draws with `pen` on `one`, a surface, which knows the colors of the desktop by name. */
 const DRAWS = {
   __proto__: null,
-  clear: (pen, one, color) => { pen.clearRect(0, 0, one.wide, one.tall); if (color) DRAWS.rect(pen, one, 0, 0, one.wide, one.tall, color); },
+  clear: (pen, one, color) => { pen.clearRect(0, 0, one.wide + 1, one.tall + 1); if (color) DRAWS.rect(pen, one, 0, 0, one.wide + 1, one.tall + 1, color); },
   rect: (pen, one, x, y, wide, tall, color) => { fills(pen, one, color); pen.fillRect(x, y, wide, tall); },
   circle: (pen, one, x, y, radius, color) => { fills(pen, one, color); pen.beginPath(); pen.arc(x, y, Math.max(0, number(radius)), 0, 7); pen.fill(); },
   line: (pen, one, points, color, wide) => { fills(pen, one, color); trace(pen, points); pen.strokeStyle = pen.fillStyle; pen.lineWidth = wide; pen.lineJoin = pen.lineCap = 'round'; pen.stroke(); },
@@ -31,9 +31,9 @@ export class Surfaces {
     const one = this.all.get(id) ?? (canvas && {pen: canvas.getContext('2d')});
     if (!one) return;
     if (gone) { one.pen.canvas.width = one.pen.canvas.height = 0; this.all.delete(id); return; }
-    // What was asked before was for another size.
-    this.all.set(id, Object.assign(one, how, {question: 0}));
-    this.ask(one);
+    this.all.set(id, one);
+    // What was asked is drawn at the size that it was asked for, and the next at this one, so a slow app is not asked again and again.
+    if (one.question) one.next = how; else this.ask(Object.assign(one, how));
   }
   /** Has the program draw `one` when the screen is next painted, once however often it is asked. */
   ask(one) {
@@ -47,7 +47,7 @@ export class Surfaces {
     let rest = '', ended = false;
     for (const [i, line] of lines.entries()) {
       // Only a line that may draw waits for its end.
-      if (this.passes || !(line.startsWith(MARKS) || (i === last && MARKS.startsWith(line)))) { rest += line; this.passes = i === last; if (i < last) { rest += '\n'; ended = true; } }
+      if (this.passes || !(line.startsWith(MARKS) || (i === last && MARKS.startsWith(line)))) { if (!this.passes) this.view = line[0] === '{'; rest += line; this.passes = i === last; if (i < last) { rest += '\n'; ended ||= this.view; } }
       else if (i < last) this.draw(line);
       else if ((this.left = line).length > LINE_MOST) throw new Error('what the app draws at once has more than 64 MB');
     }
@@ -66,7 +66,7 @@ export class Surfaces {
       // Said once, as it may come with each frame.
       const why = `it did not draw a ${what}: ${error.message}`.slice(0, 200); if (this.said.size < 20 && !this.said.has(why)) { this.said.add(why); this.say(why); }
     }
-    one.question = 0;
-    if (moves) this.ask(one);
+    const {next} = one; Object.assign(one, next, {question: 0, next: null});
+    if (moves || next) this.ask(one);
   }
 }

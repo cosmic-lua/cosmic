@@ -79,7 +79,8 @@ local class Pen
 
   --- A line `width` wide through `points`: x and y of the first, then of the second, and so on.
   function line(self, points: {number}, color: string, width?: number)
-    self:mark({ "line", points, String.as_utf8(color), width or 1 }, points)
+    local wide = width or 1
+    if wide - wide == 0 then self:mark({ "line", points, String.as_utf8(color), wide }, points) end
   end
 
   --- The shape with corners at `points`, filled.
