@@ -42,7 +42,6 @@ internal/build/paths.tl
 internal/build/retire.tl
 internal/build/seeded_boot.tl
 internal/build/vendor.tl
-internal/build/vendor_libs.tl
 internal/build/verify_codesign.tl
 internal/build/zig.tl
 internal/build/zig_fetch.tl

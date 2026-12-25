@@ -674,16 +674,6 @@ pub fn build(b: *std.Build) void {
     cores.dependOn(&wasm_core.step);
 
     const host_name = hostName(b);
-    // Every target's release vendor libraries, as a prerelease publishes them
-    // (internal/build/vendor_libs.tl packs them).
-    const vendor_libs_step = b.step("vendor-libs", "build every target's release vendor libraries into vendor-libs/");
-    // With the manifest of the patched trees they were compiled from, which
-    // their key is read from.
-    const vendor_manifest = b.addWriteFiles().add("vendor-libs-manifest.tsv", trees);
-    vendor_libs_step.dependOn(&b.addInstallFile(vendor_manifest, "vendor-libs-manifest.tsv").step);
-    // A bundle of the host's, unpacked and checked by bin/zig, which the
-    // host's release core links in place of compiling them.
-    const prebuilt_dir = b.option([]const u8, "vendor-libs", "a directory of the host's prebuilt release vendor libraries; bin/zig passes it");
     // What installs the host's release core, set below: hostTarget admits
     // only a host among `targets`.
     var host_core: *std.Build.Step = undefined;
@@ -703,18 +693,8 @@ pub fn build(b: *std.Build) void {
         if (std.mem.eql(u8, t.name, host_name)) boot.dependOn(&stub_out.step);
 
         const resolved = b.resolveTargetQuery(t.query);
-        const compiled = vendor_libs.releaseLibraries(b, trees, t.id);
-        for (compiled, vendor_library_names) |archive, name| {
-            const lib_out = b.addInstallFile(
-                archive,
-                b.fmt("vendor-libs/{s}/libcosmic-{s}.a", .{ t.name, name }),
-            );
-            vendor_libs_step.dependOn(&lib_out.step);
-        }
-        const vendor = vendorLinked(b, resolved, release_configuration, if (prebuilt_dir != null and std.mem.eql(u8, t.name, host_name))
-            prebuiltVendor(b, prebuilt_dir.?)
-        else
-            compiled);
+        const libraries = vendor_libs.vendorLibraries(b, release_configuration, resolved, vendor_sources);
+        const vendor = vendorLinked(b, resolved, release_configuration, vendor_libs.emitted(b, libraries));
         const exe = observedCore(b, mapper, cores, t, release_configuration, resolved, sources, vendor, null);
         const out = b.addInstallFile(
             exe.getEmittedBin(),
@@ -1375,19 +1355,6 @@ fn vendorLinked(
     out[0] = object;
     for (vendor_library_names, archives) |name, archive| {
         if (std.mem.eql(u8, name, "aws-lc-asm")) out[1] = archive;
-    }
-    return out;
-}
-
-/// The archives of [`vendor_library_names`] in `dir`, a directory of a
-/// bundle internal/build/vendor_libs.tl unpacked and checked: what the host's release
-/// core links in place of the libraries it would compile. `dir` is named by
-/// the bundle's sha256, so the option's value keys zig's configuration cache
-/// as the bundle's bytes do.
-fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
-    const out = b.allocator.alloc(std.Build.LazyPath, vendor_library_names.len) catch @panic("OOM");
-    for (vendor_library_names, out) |name, *path| {
-        path.* = .{ .cwd_relative = b.pathJoin(&.{ dir, b.fmt("libcosmic-{s}.a", .{name}) }) };
     }
     return out;
 }

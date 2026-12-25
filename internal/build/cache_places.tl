@@ -101,7 +101,7 @@ local zig_dirs <const>: {string} = { "^[bchopz]$", "^tmp$", "^args$", "^cosmic%-
 --- Every shared cache, by the module that writes it: [`internal.build.launcher`] (`cores`),
 --- [`internal.build.shared_compiles`] and [`internal.build.check_memo`] (`build`),
 --- [`internal.build.shared_verdicts`], [`internal.build.standalone`], [`cmd.cosmic.version`], internal/build/zig.tl,
---- [`internal.build.vendor`], [`internal.build.vendor_libs`], [`bin/cosmic-bootstrap`] and [`bin/cosmic`] (`outputs`).
+--- [`internal.build.vendor`], [`bin/cosmic-bootstrap`] and [`bin/cosmic`] (`outputs`).
 --- A new one is added here, or to `kept`, which [`internal.build.tree_checks.readers`]' `cache_names` holds the tree to.
 --- A database has SQLite's files and copies that were set aside beside it.
 local shared: {Shared} = {
@@ -119,7 +119,6 @@ local shared: {Shared} = {
   { name = "vendor", dirs = { "^git%-%x+$" }, files = { "%.tar%.%w+$", "%.tgz$", "%.zip$", "^LICENSE$", "^LICENSE%-MIT$",
     "^certdata%.txt$", "^onecrl%.json$", "^onecrl%.chain$", "^CaseFolding%.txt$", "^DerivedGeneralCategory%.txt$",
     "^Scripts%.txt$", "^urltestdata%.json$" } },
-  { name = "vendor-libs", files = { "^" .. ("%x"):rep(64) .. "%.tar%.zst$" }, dirs = { "^" .. ("%x"):rep(64) .. "$" } },
   { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = { "^outputs$" } },
 }
 

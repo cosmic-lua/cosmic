@@ -1,6 +1,7 @@
 --- `cosmic wireguard proxy [options] <file>`: brings up the WireGuard
 --- tunnel of a config file, as `wg-quick` takes one, in this process, and
---- serves a proxy into it on the loopback:
+--- serves a proxy into it on the loopback. `cosmic wireguard relay`, below,
+--- carries WireGuard for clients that have no UDP.
 ---
 ---     cosmic wireguard proxy home.conf
 ---     curl -x http://127.0.0.1:1080 http://nas/
@@ -52,15 +53,41 @@
 --- command line it refuses, 5 a config it refuses, a file that could not
 --- be read or that its group or others may read, an `Endpoint` whose name
 --- has no address, or a port that is taken.
+---
+--- `cosmic wireguard relay [options] <endpoint>...` carries WireGuard's
+--- datagrams for clients that have no UDP, such as a web page: they come
+--- over a WebSocket, and go on as UDP.
+---
+---     (umask 077; cosmic rand token > relay.token)
+---     cosmic wireguard relay --token-file relay.token --origin https://app.example.com 192.0.2.1:51820
+---
+--- It sends only to the endpoints on its command line, and only what has
+--- the form of a WireGuard message. An endpoint is a numeric address or a
+--- name with a port; a name is looked up as each client connects.
+---
+--- Each client gives the token in the file, at least 32 characters, and a
+--- web page's site must be named with `--origin`, which may come more than
+--- once. A client without the token is refused before it gets anything.
+--- The relay needs no key of the tunnel, and cannot read what it carries.
+---
+--- It listens on the loopback, in the clear. For clients elsewhere, put a
+--- server with a certificate in front that passes WebSockets on: a page
+--- served over `https://` opens only `wss://` URLs off its own machine. Off
+--- the loopback (`--listen`) the token crosses the network unencrypted.
+---
+--- It serves at most 64 clients at once, and one more gets 503. Its lines
+--- on standard error say who came, who went and why one was refused, and
+--- never show the token. Its exit codes are `proxy`'s.
 --- @public
 
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "a proxy into a WireGuard tunnel",
-  usage = "<proxy> ...",
+  about = "a proxy into a WireGuard tunnel, or a relay",
+  usage = "<proxy|relay> ...",
   examples = {
     { line = "proxy home.conf", about = "serve a proxy into the tunnel at 127.0.0.1:1080, with no WireGuard installed" },
+    { line = "relay --token-file relay.token 192.0.2.1:51820", about = "carry WireGuard over a WebSocket at 127.0.0.1:1081 to that endpoint" },
   },
   subcommands = {
     proxy = {
@@ -70,6 +97,15 @@ local command: Flags.Command = {
         ["--listen"] = { value = "host:port", about = "where the proxy listens", default = "127.0.0.1:1080" },
         ["--password-file"] = { value = "file",
           about = "a file holding the password every client gives; needed off the loopback" },
+      },
+    },
+    relay = {
+      about = "carry WireGuard between WebSocket clients that give a token and the UDP endpoints named",
+      usage = "[options] <endpoint>...",
+      spec = {
+        ["--listen"] = { value = "host:port", about = "where the relay listens", default = "127.0.0.1:1081" },
+        ["--token-file"] = { value = "file", about = "a file holding the token every client gives; needed" },
+        ["--origin"] = { value = "url", about = "a site whose pages may connect; may be repeated" },
       },
     },
   },

@@ -183,8 +183,7 @@ C core. `zig cc` cross-compiles all three targets from a Linux lane.
 `build.zig` owns the C build graph: release and checked cores, the two
 links that embed the coverage map, fixture programs, installation and
 the boot bridge. [`internal/build/vendor_libs.zig`]
-holds the vendored libraries' source lists, flags and targets, apart,
-since a prebuilt bundle's key hashes it and not `build.zig`.
+holds the vendored libraries' source lists, flags and targets.
 
 A fourth core is for WebAssembly: wasm32-wasi with wasm exceptions. Every
 portable program carries it, compressed, beside the other three, but no
