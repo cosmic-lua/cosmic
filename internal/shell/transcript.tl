@@ -15,7 +15,7 @@ local record Transcript
   FILES: string
 end
 
-Transcript.FILES = [[printf "one two\nthree four five\n\nOne\nten\t11\n" > a; printf "b 2\na 10\nc 1\na 9\n" > n; printf "x:y:z\n1:2:3\n" > c; mkdir d; echo in > d/f; echo sub > d/g.txt; seq 1 20 > s; ]]
+Transcript.FILES = [[printf "one two\nthree four five\n\nOne\nten\t11\n" > a; printf "b 2\na 10\nc 1\na 9\n" > n; printf "x:y:z\n1:2:3\n" > c; echo in > d/f; echo sub > d/g.txt; seq 1 20 > s; ]]
 
 --- What `text` prints and its status, run in `dir`.
 local function run(text: string, dir: string): string
@@ -49,6 +49,7 @@ function Transcript.play(text: string, setup: string): string
   local function finish()
     if command == nil then return end
     local dir = assert(Fs.mkdtemp("shell"))
+    if setup ~= "" then assert(Fs.mkdirs(dir .. "/d")) end
     local printed = run(setup .. command!, dir)
     out[#out + 1] = printed
     local _, _ = Fs.remove_tree(dir)
