@@ -125,7 +125,7 @@ export class Colors {
         if (!spans) { this.off = true; return this.finds ? undefined : this.plain(); }
         if (text === this.field.value) this.color(text, spans);
       }
-    } catch { this.plain(); } finally { this.asking = false; }
+    } catch { if (!this.finds) this.plain(); } finally { this.asking = false; }
   }
   color(text, spans) {
     if (text.length > PLAIN_FROM) return this.plain();
