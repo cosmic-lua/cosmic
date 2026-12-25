@@ -491,12 +491,21 @@ These flags change it:
   the commit messages and the names of the files, not what is in them.
   A push that adds more than 50 commits, or whose clone records no default
   branch of origin (`git remote set-head origin -a` does), it cannot
-  judge, and refuses. Where it is not sure, the model is told to end its turn and ask you:
-  say what you allow in your own words, as a bare yes does not tell the
-  judge what you mean. In a `chat` at a terminal, `/auto` turns auto mode
-  on or off (`/auto on`, `/auto off`).
+  judge. Where it is not sure, a `chat` at a terminal asks you about that
+  act. Elsewhere the model is told to end its turn and ask you: say what
+  you allow in your own words, as a bare yes does not tell the judge what
+  you mean. In a `chat` at a terminal, `/auto` turns auto mode on or off
+  (`/auto on`, `/auto off`).
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
-  say more.
+  say more. A snippet can also ask for a path as the session runs, with
+  `Host.request_access(path, "r")`: a `chat` at a terminal asks you, and
+  `--auto` asks the judge. The judge decides alone only on a path in your
+  home with no hidden directory in it, and on writing only where no git
+  repository is; the rest it leaves to you. After a yes the session
+  starts again with the path open, and goes on with the same turn: a
+  program that a snippet left running ends, and a `--budget` starts anew.
+  The path is closed when the run ends. The session has to be held in a
+  sandbox of its own, so not on macOS yet, nor under `rpc`.
 - `--uncap dir`: commands may make and change git repositories in this
   directory below the working one. Elsewhere there, a repository is read
   alone, and one a command makes (`git clone`, `cargo new`) is renamed

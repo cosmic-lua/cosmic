@@ -765,3 +765,39 @@ local function test_auto_mode_is_refused_where_no_host_is(tmp: string)
     assert(ran.code == 2 and ran.err:find("--auto judges", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   end
 end
+
+--- A path that auto mode opens to a session is open from the next tool call on, in the same turn: the session starts
+--- again with it, once for each request, and the model sees one conversation. One that it does not open stays closed.
+local function test_auto_mode_opens_a_path_to_a_session(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  for _, dir in ipairs({ "/home/data", "/home/.hidden", "/home/other" }) do
+    assert(Fs.mkdirs(base .. dir))
+    assert(Fs.write(base .. dir .. "/a.txt", "INSIDE"))
+  end
+  local steps: {string} = {
+    'local ok, why = pcall(Host.request_access, "../home/.hidden", "r")\nprint(ok, why)',
+    'Host.request_access("../home/data", "r")\nprint((require("cosmic.fs").read("../home/data/a.txt")))',
+    'local Fs = require("cosmic.fs")\nprint((Fs.read("../home/data/a.txt")), (Fs.write("../home/data/b.txt", "b")), (Fs.read("../home/other/a.txt")))',
+    'Host.request_access("../home/other", "rwc")\nHost.reply("ANSWER")',
+  }
+  local judges: mut {string} = {}
+  local seen: mut {string} = {}
+  local ran, _ = asked(tmp, { "ask", "--auto", "PERSON-WORDS" }, function(body: string): string
+    if body:find("You decide whether an act", 1, true) ~= nil then
+      judges[#judges + 1] = body
+      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "yes"}')))
+    end
+    seen[#seen + 1] = body
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(#seen), name = "run",
+      input = { code = steps[#seen] or "" } } }, stop_reason = "tool_use" }))
+  end)
+  assert(ran.code == 0 and #seen == 4 and ran.out:find("ANSWER", 1, true) ~= nil, tostring(ran.code) .. " " .. tostring(#seen) .. ": " .. ran.err)
+  assert(#judges == 2 and judges[1]:find("read the directory", 1, true) ~= nil and judges[1]:find("/home/data", 1, true) ~= nil and
+      judges[1]:find("PERSON-WORDS", 1, true) ~= nil, judges[1])
+  local second, third, fourth = seen[2], seen[3], seen[4]
+  assert(second:find("nobody is there to ask", 1, true) ~= nil, second)
+  assert(third:find("INSIDE", 1, true) == nil and third:find("PERSON-WORDS", 1, true) ~= nil, third)
+  assert(fourth:find("INSIDE\\tnil\\tnil", 1, true) ~= nil, fourth)
+  assert(not assert(Fs.status(base .. "/home/data/b.txt")).exists)
+  assert(select(2, ran.err:gsub("from here on", "")) == 0 and ran.err:find("going on with", 1, true) == nil, ran.err)
+end

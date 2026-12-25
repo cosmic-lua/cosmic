@@ -109,3 +109,19 @@ local function test_only_a_403_of_the_starters_relay_is_a_no()
   assert(table.concat(asked, "|") == "CONNECT a200:443 HTTP/1.1|CONNECT a502:443 HTTP/1.1|CONNECT a403:443 HTTP/1.1",
     table.concat(asked, "|"))
 end
+
+--- A yes to what the agent wants to do is for that one time: the next request is asked again.
+local function test_a_yes_to_one_act_is_for_one_time()
+  local asker = Ask.new()
+  Poll.run(function()
+    for _, line in ipairs({ "y", "n" }) do
+      local task = Poll.spawn(function()
+        assert(asker:once("the agent wants to read X", "W") == (line == "y"))
+      end)
+      wait_for(asker, "the agent wants to read X (auto mode is not sure: W). ")
+      assert(Clock.sleep(READ_NS))
+      assert(asker:answer(line))
+      assert(task:join())
+    end
+  end)
+end

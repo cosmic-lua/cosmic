@@ -94,6 +94,21 @@ local function test_each_output_is_kept_before_it_is_shown()
   assert(bare.text:find("kept as output", 1, true) == nil, bare.text:sub(-100))
 end
 
+--- A turn that is paused is left unfinished with its results kept, and goes on where it was, as often as it is paused.
+local function test_a_paused_turn_is_left_to_be_resumed()
+  local one: Json.Value = { content = { say_call("t1", "one") }, stop_reason = "tool_use" }
+  local s, a, db = kept({ one, one, one, one, one, one, one, text_reply("done") })
+  s.pausing = function(): boolean return true end
+  local ok, why = s:prompt("go")
+  for n = 1, 7 do
+    assert(not ok and s.paused and not s.stopped and s:unfinished() and #a.sent == n, tostring(why))
+    if n == 7 then s.pausing = nil end
+    ok, why = s:resume()
+  end
+  assert(ok == true and not s.paused and #a.sent == 8, tostring(why))
+  assert(#assert(Sessions.load(db, assert(s.id))).messages == 16)
+end
+
 local function test_the_user_stops_and_steers_a_turn()
   local two: Json.Value = { content = { say_call("t1", "one"), say_call("t2", "two") },
     stop_reason = "tool_use" }
