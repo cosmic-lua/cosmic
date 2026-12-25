@@ -1154,6 +1154,30 @@ local function test_a_full_server_waits_for_a_new_connections_first_byte()
   new_clients_of_a_full_server(Clock.ms(5))
 end
 
+--- A client of HTTP/1.1 over TLS, whose request comes after its handshake, is served though another waited meanwhile.
+local function test_a_full_server_reads_the_request_that_follows_a_handshake()
+  local _time <close> = HeldClock.hold()
+  local pair: Tls.Pair = TlsFixture.pair("a")
+  local said = assert(Server.serving({ limits = { connections = 1 }, idle_ns = Clock.seconds(60),
+    tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
+    handle = function(_req: Server.Request): Server.Reply
+      return { status = 200, body = "served" }
+    end,
+  }, function(address: Net.Address)
+    local tls = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "http/1.1" } }))
+    local first <close> = assert(Net.connect(address, { tls = tls, server_name = "localhost", timeout_ns = TIMEOUT }))
+    local shaken = Poll.spawn(function() assert(first:handshake()) end)
+    local waiting <close> = assert(Net.connect(address, { timeout_ns = TIMEOUT }))
+    assert(shaken:join(TIMEOUT))
+    assert(Clock.sleep(Clock.ms(20)))
+    assert(first:write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+    local got, _ = first:read()
+    assert(got is string and got:find("200 OK", 1, true) ~= nil, "the connection was closed unread")
+    local _, _ = waiting:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
 --- A body whose read raises.
 local class Breaking is Stream.Reader
   skip?: function(Breaking, integer): (true) | (nil, Failure)

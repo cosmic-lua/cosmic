@@ -1599,7 +1599,8 @@ local function make_room(s: Serving)
   end
   if oldest == nil then
     s.wanted = true
-    if settles < math.maxinteger and s.later == nil then
+    if settles < math.maxinteger then
+      if s.later ~= nil then return end
       s.later = Poll.spawn(function()
         local _, _ = Clock.sleep(settles - now)
         s.later = nil
@@ -1608,6 +1609,7 @@ local function make_room(s: Serving)
           make_room(s)
         end
       end)
+      return
     end
     -- An HTTP/2 connection busy with requests makes room once they
     -- end: it is told GOAWAY now.
@@ -1681,8 +1683,9 @@ local function serve_conn(s: Serving, conn: Net.Conn)
     if not wire.buffered(input) then
       if s.stopping then return end
       -- Room wanted after this connection's reply was framed: it has
-      -- nothing in flight now, and makes room.
-      if s.wanted then
+      -- nothing in flight now, and makes room. One that has only shaken
+      -- hands has its time to ask first.
+      if s.wanted and not first then
         s.wanted = false
         linger(conn)
         return
@@ -1866,7 +1869,7 @@ end
 --- flight then finishes, its reply carrying `Connection: close`. At
 --- `limits.connections`, with a client waiting, the connection idle
 --- longest closes at once to make room for it, but one that has sent
---- nothing yet has 250 ms to; where none is idle, the
+--- nothing yet has 250 ms to, from its handshake where it has one; where none is idle, the
 --- next reply sent says `Connection: close`.
 ---
 --- The server refuses for the handler what HTTP/1.1 (RFC 9112) says to:
