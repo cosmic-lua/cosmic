@@ -402,13 +402,7 @@ local class Command
     local why: Failure? = nil
     local quit: Flow.Quit? = nil
     for _ = 1, count do
-      local task = Poll.spawn(function()
-        local ok, trouble = pcall(body)
-        if ok then return end
-        quit = Flow.quit_of(trouble)
-        if quit == nil then error(trouble, 0) end
-      end)
-      tasks[#tasks + 1] = task
+      tasks[#tasks + 1] = Flow.spawn(body, function(by: Flow.Quit) quit = by end)
     end
     for _, task in ipairs(tasks) do
       local ok, trouble = task:join()
@@ -427,12 +421,7 @@ local class Command
   function limited(self, ns: integer, body: function(): integer): integer?
     local status: integer? = nil
     local quit: Flow.Quit? = nil
-    local task = Poll.spawn(function()
-      local ok, trouble = pcall(function() status = body() end)
-      if ok then return end
-      quit = Flow.quit_of(trouble)
-      if quit == nil then error(trouble, 0) end
-    end)
+    local task = Flow.spawn(function() status = body() end, function(by: Flow.Quit) quit = by end)
     -- The longest wait there is, of 24 days, is as good as one without an end.
     local ok, why = task:join(if ns > 2147483647000000 then nil else ns end)
     if ok ~= nil then
