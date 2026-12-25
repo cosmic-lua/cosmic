@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <string>
 
-extern "C" FILE *voice_model(void);
+extern "C" FILE *voice_model (void);
 
 // In place of std::ifstream.
 struct InFile {
@@ -53,12 +53,12 @@ struct NoFile {
 };
 
 namespace std {
-struct mutex { void lock() {} void unlock() {} bool try_lock() { return true; } };
-struct thread {
-  thread() {}
-  template <class F, class... A> explicit thread(F &&f, A &&...a) { std::invoke(std::forward<F>(f), std::forward<A>(a)...); }
-  bool joinable() const { return false; }
-  void join() {}
-  static unsigned hardware_concurrency() { return 1; }
-};
+  struct mutex { void lock() {} void unlock() {} bool try_lock() { return true; } };
+  struct thread {
+    thread() {}
+    template <class F, class... A> explicit thread(F &&f, A &&...a) { std::invoke(std::forward<F>(f), std::forward<A>(a)...); }
+    bool joinable() const { return false; }
+    void join() {}
+    static unsigned hardware_concurrency() { return 1; }
+  };
 }

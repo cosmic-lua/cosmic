@@ -49,6 +49,13 @@ async function page(event) {
   } catch (error) { if (!old) throw error; } finally { clearTimeout(timer); }
   return old;
 }
+/** The frame around a page that an agent drew. The page takes its rules from it, so with this one the browser connects it to nothing, by an
+ *  address of its own neither; the mark tells the frame that it has them. No meta element gives them, and the site's host sends no headers. */
+async function held(url) {
+  const answer = await caches.match(url) ?? await fetch(url);
+  if (!answer.ok) return answer;
+  return new Response((await answer.text()).replace('<meta charset="utf-8">', '$&<meta name="held">'), {headers: {'content-type': 'text/html', 'connection-allowlist': '(response-origin)'}});
+}
 async function file(event) {
   return await caches.match(event.request.url) ?? fetch(event.request);
 }
@@ -56,6 +63,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== location.origin) return;
   if (event.request.mode === 'navigate' && scenes.test(url.pathname)) event.respondWith(page(event));
+  else if (VERSION.test(url.pathname) && url.pathname.endsWith('/frame.html') && url.search === '?held') event.respondWith(held(url.origin + url.pathname));
   else if (VERSION.test(url.pathname)) event.respondWith(file(event));
 });
 // The first visit is over before this runs: the page asks it to keep what it has loaded. That page has the tab's store,

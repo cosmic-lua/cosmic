@@ -200,12 +200,18 @@ local function converse(shell: Shell, input: Flow.Input): integer
   -- What runs here may print any mark of a prompt, so a page is also told by a stream, which it opens once, for the shell:
   -- `A` and the status before a prompt, with `more` where what was typed is not whole yet and the quote that is open, if one is,
   -- `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does; `J` before that where a job
-  -- of an earlier line, or of its script, still runs.
+  -- of an earlier line, or of its script, still runs, and `K` before `A` or `L` where what ran left what a
+  -- later line may run.
   local told = if interactive then Programs.page("prompt:") else nil end
   local function tell(mark: string)
     if told == nil then return end
     told.output:write(mark .. "\n")
     told.output:flush()
+  end
+  local function tell_kept()
+    if not shell.kept then return end
+    shell.kept = false
+    tell("K")
   end
   while true do
     local line: string | false = false
@@ -216,6 +222,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
         shell:writes(1):flush()
         shell:writes(2):flush()
         local text = prompt(shell, entry ~= "")
+        tell_kept()
         tell("A " .. tostring(shell.status) .. (if entry ~= "" then " more" .. quote else "" end))
         -- A page is told where a prompt begins and ends, in the marks that terminals know (OSC 133).
         if Machine.in_page() then
@@ -254,6 +261,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
         wrong = read.why
         return
       end
+      tell_kept()
       if shell.session.beside > 0 then tell("J") end
       tell("L " .. (whole:gsub("\n", "\r")))
       list = read.list

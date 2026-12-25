@@ -28,6 +28,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   (kept for an app in the secret `reads`), and the two above; what goes wrong in it is told to the agent, which tries it with
   `script`. It has the look of the desktop, whose variables every page of a file can use. Any other page of a file asks once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
   or the last two starts did not last, and is there again at the start after.
+- No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
+  address. So a page with scripts lies in a frame that `sw.js` answers with `Connection-Allowlist`, which Chrome knows since
+  152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
+  holds the ways out; it needs Playwright's `chromium` channel, as its headless shell connects ahead for no page.
 - `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
   desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
@@ -84,5 +88,6 @@ token: those go by the browser. The config and the token lie with the node's key
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`tests/exit.cjs`]: tests/exit.cjs
-[`voice.js`]: ../cmd/cosmic/static/desktop/voice.js
+[`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
+[`voice.js`]: ../cmd/cosmic/static/desktop/voice.js

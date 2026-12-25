@@ -12,11 +12,6 @@ const HERE = '/home/tab';
 const PAGE = ['cosmic', 'desk', 'edit', 'files', 'guide', 'hint', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
 
 /** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
-/** A line that may leave something for a later one: a variable that is given what a command says, a function, what runs
- *  beside, a script or a file that is read into the shell. */
-const LASTS = /\$\(|`|\(\s*\)|[^&>|]&(?![&>])|(^|[\r;&|({!]|(^|\s)(then|else|do|command|builtin|time))\s*\.\s|(^|[\s;&|(])(source|eval|exec|alias|trap|read|mapfile|readarray)(\s|$)/;
-/** A line that may give a word a meaning, by which a later line does what it does not say. */
-const MEANS = /\(\s*\)|(^|[\r;&|({!]|(^|\s)(then|else|do|command|builtin|time))\s*\.\s|(^|[\s;&|(])(function|source|eval|alias)(\s|$)/;
 const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'terminal']);
 
 export class Shell {
@@ -50,16 +45,18 @@ export class Shell {
   }
   stop() { this.over = true; this.program?.kill(); }
   /** Takes note of a line that the shell is to run: whether it may run what an agent wrote, or reads it. That is over with
-   *  the line, but where it leaves something in this shell, or in a file that no other program sees (`beyond` in kernel.js), the shell stays so. */
+   *  the line, but where it left something in this shell (`kept`), or in a file that no other program sees (`beyond` in kernel.js), the shell stays so. */
   line(text) {
     const {program} = this;
     if (!program || this.agent) return;
     // A job of an earlier line, or of its script, may have read what an agent wrote, or read it later.
     const on = this.jobs && program.read, mixed = this.jobs && program.mixed; this.jobs = false;
-    program.now = null; program.means ||= MEANS.test(text.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""')); program.lasts = program.means || LASTS.test(text);
+    program.now = null;
     if (program.stays) return;
-    program.mixed = mixed || (this.kernel.names(text) && 'now'); program.read = on || null; program.now = program.read; program.stays = !!program.mixed && program.lasts;
+    program.mixed = mixed || (this.kernel.names(text) && 'now'); program.read = on || null; program.now = program.read;
   }
+  /** The line that ended left what a later one may run or give on without saying it: a function, or what it read. */
+  kept() { const {program} = this; if (program && !this.agent) program.stays ||= !!(program.mixed || program.read); }
   /** Ctrl-C. A shell that does not answer it is ended by the next. */
   interrupt() {
     const now = Date.now();
@@ -91,7 +88,7 @@ export class Shell {
         text += lines.decode(bytes, {stream: true});
         for (let cut; (cut = text.indexOf('\n')) >= 0;) {
           const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
-          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else if (mark === 'J') this.jobs = true; else { this.terminal.runs(rest.replaceAll('\r', '\n').trim()); this.line(rest); }
+          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else if (mark === 'J') this.jobs = true; else if (mark === 'K') this.kept(); else { this.terminal.runs(rest.replaceAll('\r', '\n').trim()); this.line(rest); }
         }
       }, () => {});
       return true;

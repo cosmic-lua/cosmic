@@ -29,6 +29,13 @@ let NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
 const FRESH = NAME === 'your-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
 /** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 const beside = name => new URL(name, import.meta.url).href;
+/** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
+const governed = () => !navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url) ? null
+  : Promise.race([navigator.serviceWorker.ready, new Promise(done => setTimeout(done, 4000))]);
+/** Whether the browser itself connects the page in `frame` to nothing, whatever its scripts do. No content policy covers all: a link may
+ *  connect ahead, and so does Chromium where a page is about to go. Since 152 it has rules for that, which `held` in sw.js gives. */
+const holds = () => /Chrom(?:e|ium)\/(\d+)/.exec(navigator.userAgent)?.[1] >= 152;
+const walled = frame => holds() && !!frame.contentDocument?.querySelector('meta[name=held]');
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 
 // --- cosmic, by requests and events -----------------------------------------------------------
@@ -571,9 +578,11 @@ function reopen() {
 /** Closes the windows of sites: the next network may be another's, and hears nothing of the sites of this one. */
 function leaveSites() {
   later.length = 0;
+  for (const w of windows.values()) w.forgets?.();
+  keeping_read = keeping_read.then(() => tab.secret('reads', '')).catch(error => note(error.message));
   skipped.splice(0, skipped.length, ...skipped.filter(one => !one.page || one.page.url.startsWith('tab:')));
   for (const w of [...windows.values()]) if (w.key.startsWith('site ') && (!w.past.length || !w.past.every(({url}) => url.startsWith('tab:')))) w.node.querySelector('.close').click();
-  return keepShape();
+  return Promise.all([keepShape(), keeping_read]);
 }
 let tries = 0;
 async function trying() {
@@ -684,7 +693,7 @@ const desk = {
   agents: agent => [...talks(), ...[...windows.values()].filter(w => w.terminal && [...agents.values()].some(one => one.terminal === w.terminal))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
-  components: async () => (await cosmic('components', {})).index,
+  holds, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
@@ -884,7 +893,8 @@ async function edit(path, draft, typing = false) {
   const {node, text, draw, reveal} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
-  const saved = save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
+  // A file that stays as it is keeps its mark: a press on Save says nothing of who wrote it.
+  const saved = save.onclick = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
   run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
   text.addEventListener('keydown', event => {
@@ -1196,18 +1206,18 @@ const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16, HAND_MS = 2000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
-/** Whether pages of files, and those that agents draw, are shown without their scripts and run no commands. All of them, as a
- *  file may lose the mark that says an agent wrote it. */
-const STILL = true;
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
-/** How many sources a page may follow, and the sites that the person lets each app read: {FILE: [ORIGIN…]}. An app whose file is
+/** How many sources a page may follow, how often one may be told no, and the sites that the person lets each app read:
+ *  {FILE: ['PRINT ORIGIN'…]}, for the page of that print alone (`print_of`). An app whose file is
  *  gone has none, whoever makes the file anew. */
-const LIVES_MOST = 8;
+const LIVES_MOST = 8, PAGE_NOES_MOST = 3;
+/** What a page that is shown is known by: a yes to it is none to the next page of its name. */
+const print_of = async page => page.print ??= [...new Uint8Array(await crypto.subtle.digest('SHA-256', page.bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('');
 const kept_reads = async () => { let kept = {}; try { kept = JSON.parse((await tab.secret('reads')).value || '{}'); } catch {} const there = new Set((await tab.files()).map(file => file.path)); return Object.fromEntries(Object.entries(kept).filter(([path]) => there.has(path))); };
 let keeping_read = Promise.resolve();
-const keep_read = (path, origin) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); kept[path] = [...new Set([...kept[path] ?? [], origin])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
+const keep_read = (path, print, origin, signal) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); if (signal.aborted) return; kept[path] = [...new Set([...(kept[path] ?? []).filter(one => one.startsWith(print)), `${print} ${origin}`])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
 /** An app that is removed leaves no yes to one of its name. */
 const unkept_read = path => { if (/^apps\//.test(path)) keeping_read = keeping_read.then(async () => { const kept = JSON.parse((await tab.secret('reads')).value || '{}'); if (kept[path] && !await kernel.bytes(path)) { delete kept[path]; await tab.secret('reads', JSON.stringify(kept)); } }).catch(error => note(error.message)); };
 const of_models = origin => models(plain(new URL(origin).hostname));
@@ -1276,7 +1286,7 @@ function browse(url, from, {agent, title, html} = {}) {
     return {type, body};
   };
   const sent = async what => {
-    if (STILL) throw new Error('pages run no scripts here for now');
+    if (w.runs_it === false) throw new Error('the scripts of this page do not run in this browser');
     if (tried) throw new Error('a script runs in that page already');
     const id = ++tries; let watch;
     try {
@@ -1300,34 +1310,35 @@ function browse(url, from, {agent, title, html} = {}) {
   const trusted = shown => [at(), ...shown.parts].every(path => /^(drawn|mine)$/.test(kernel.marks.get(path)));
   /** Asks for a page that no agent wrote, or a component in it, once while its window is open: for that page with those alone. */
   const allowed = async () => {
-    // Until no script of a page can tell a host what it read, by the name of a host that it connects to.
-    if (STILL) throw new Error('pages run no commands here for now');
+    if (!w.runs_it) throw new Error('the scripts of this page do not run in this browser');
     const shown = now, path = at(), same = () => { if (now !== shown || at() !== path) throw new Error('the page is another now'); };
     await kernel.saving; same();
     if (trusted(shown)) { w.trusts = true; return; }
-    const strange = shown.parts.filter(one => !/^(drawn|mine)$/.test(kernel.marks.get(one))), key = JSON.stringify([path, ...shown.made]);
+    const strange = shown.parts.filter(one => !/^(drawn|mine)$/.test(kernel.marks.get(one))), key = path + ' ' + await print_of(shown);
+    same();
     if (!may.has(key)) may.set(key, asker.ask(`Let the page ${named(w)}${strange.length ? `, with ${strange.map(one => JSON.stringify(one)).join(', ')},`.slice(0, 300) : ''} run commands here, and write to the agent?`, 'It reads and changes your files with them. It asks again before it reaches a host.', {about: w.node}));
     const yes = await may.get(key);
     if (yes === null) may.delete(key);
     if (!yes) throw new Error('the person did not let this page do that');
     same(); w.trusts = true;
     // An app of the person's is asked for once, until an agent changes it. Its components are asked for each time it opens.
-    if (w.app && !strange.length) kernel.mark(path, 'mine');
+    const file = w.app && !strange.length && await kernel.bytes(path);
+    if (file && decoder.decode(file) === shown.text) kernel.mark(path, 'mine');
   };
   /** Runs `line` for the page, with no more rights than an agent's programs have. */
   w.runs = async line => {
     await allowed();
     if (running.size >= RUNS_MOST) throw new Error('too many commands of this page run already');
-    hand().talk = windows.get('chat')?.seen ?? null;
+    const mine = hand(); mine.talk = windows.get('chat')?.seen ?? null;
     let program;
     try {
       let output = ''; const of = new TextDecoder();
-      program = kernel.start(['sh', '-c', line], {agent: helper, inside: true, env: {HOME: '/home/tab', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
+      program = kernel.start(['sh', '-c', line], {agent: mine, inside: true, env: {HOME: '/home/tab', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}, out: bytes => { if (output.length < BODY_MOST) output += of.decode(bytes, {stream: true}); }});
       running.add(program); program.end();
       const late = setTimeout(() => program.kill(124), RUN_MS), status = await program.done;
       clearTimeout(late); await kernel.saving;
       return {output, status};
-    } finally { running.delete(program); if (!running.size) helper.unwaits(); }
+    } finally { running.delete(program); if (!running.size) mine.unwaits(); }
   };
   /** Does `what` at the desktop for the page. What costs money needs a hand. */
   w.acts = async (what, args) => {
@@ -1340,7 +1351,7 @@ function browse(url, from, {agent, title, html} = {}) {
   };
   /** Keeps the page told of `source`, a file or an address, by `tell`: now, and as it changes. */
   const lives = new Map(), reads = new Map();
-  let asked_read = Promise.resolve();
+  let asked_read = Promise.resolve(), noes = 0, leaving_net = new AbortController();
   w.lives = async (id, source, every, tell) => {
     if (lives.size >= LIVES_MOST) throw new Error(`a page follows ${LIVES_MOST} sources at most`);
     const live = {look() {}}; lives.set(id, live);
@@ -1380,17 +1391,20 @@ function browse(url, from, {agent, title, html} = {}) {
       await live.look();
     } catch (error) { if (!gone()) { w.quits(id); throw error; } }
   };
+  /** The next network may be another's: what was let go for this one is not for that. */
+  w.forgets = () => { reads.clear(); leaving_net.abort(); leaving_net = new AbortController(); for (const [id, {timer}] of [...lives]) if (timer) w.quits(id); };
   w.quits = id => { clearInterval(lives.get(id)?.timer); lives.delete(id); };
   /** Asks whether the page may read the site `origin`, once while the window is open, and once for good for an app. */
   const readable = async origin => {
-    const path = at(), key = path + ' ' + origin;
+    const shown = now, path = at(), print = await print_of(shown), key = `${path} ${print} ${origin}`, {signal} = leaving_net, there = async () => at() === path && await print_of(now) === print && !signal.aborted;
     if (of_models(origin)) throw new Error('no page reaches the models');
-    if (w.app && (await kept_reads())[path]?.includes(origin)) return;
-    if (!reads.has(key)) reads.set(key, asked_read = asked_read.then(() => w.node.isConnected ? asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node}) : null));
+    if (w.app && (await kept_reads())[path]?.includes(`${print} ${origin}`)) return;
+    if (noes >= PAGE_NOES_MOST) throw new Error(`the person said no to this page ${PAGE_NOES_MOST} times, and is asked nothing more until it opens again`);
+    if (!reads.has(key)) reads.set(key, asked_read = asked_read.then(async () => w.node.isConnected && noes < PAGE_NOES_MOST && await there() ? asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node, signal: AbortSignal.any([shown.over.signal, signal])}) : null).then(yes => { if (yes === false) noes++; return yes; }));
     const yes = await reads.get(key);
     if (yes === null) reads.delete(key);
-    if (!yes || at() !== path) throw new Error(`the person did not let this page read ${origin}`);
-    if (w.app) await keep_read(path, origin);
+    if (!yes || !await there()) throw new Error(`the person did not let this page read ${origin}`);
+    if (w.app) await keep_read(path, print, origin, signal);
   };
   /** Takes the key `name` for the page, such as ctrl+j. */
   w.takes = async name => {
@@ -1426,22 +1440,31 @@ function browse(url, from, {agent, title, html} = {}) {
     if (mine !== turn) return;
     // Its components are put in as it is shown: the file keeps their tags.
     let wrong = [];
-    page.parts = []; page.made = [];
+    page.parts = [];
     if (plain.test(page.url) && /html/.test(page.type) && page.bytes.length < BODY_MOST) {
-      const text = decoder.decode(page.bytes);
-      if (/<c-/i.test(text)) { try { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; page.made = [html]; } catch (error) { wrong = [`its components: ${error.message}`]; } }
+      const text = page.text = decoder.decode(page.bytes);
+      if (/<c-/i.test(text)) { try { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; } catch (error) { wrong = [`its components: ${error.message}`]; } }
       if (mine !== turn) return;
     }
+    const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
+    const wired = site === null && !page.failed && /html/.test(page.type), other = !now || await print_of(page) !== await print_of(now);
+    // From here on nothing waits until the frame is another: the page before never acts as this one.
+    if (wired) await governed();
+    if (mine !== turn) return;
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
-    now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
+    now?.over.abort();
+    // What the person let the page before do is not for this one.
+    if (other) { helper?.end(); helper = null; }
+    page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
-    const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
-    fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html');
+    // One of an agent's lies in a frame that takes its connections from it: see `hold` there.
+    w.tools = wired; w.runs_it = null;
+    if (wired) fresh.src = beside('frame.html?held'); else { fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html'); }
     // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
-    const opened = new Map();
+    const opened = new Map(), heard = new Set();
     let asking = 0, leaving = false;
     fresh.over = () => { for (const id of [...lives.keys()]) w.quits(id); for (const {stream} of opened.values()) if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
     fresh.onload = () => {
@@ -1450,21 +1473,30 @@ function browse(url, from, {agent, title, html} = {}) {
       w.pressed = 0; hands.onmessage = () => { if (fresh === frame) w.pressed = Date.now(); };
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
-        const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.trusts = tools && trusted(page); port.postMessage({draw: {url: page.url, tools, stands: STILL && tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
-        else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
+        // Each is said once: a page that found its way to the port says no more by it.
+        if ((data.ready || data.still) && heard.has(data.ready ? 'ready' : 'still')) return;
+        if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
+        // A yes is for this text alone: the window may show another page next.
+        if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
+        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.trusts = wired && trusted(page); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        else if (wired && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.
           if (counts && !pressed(w)) await new Promise(done => setTimeout(done, 50));
           try { port.postMessage({id, ...(data.run !== undefined ? await w.runs(String(data.run)) : data.desk !== undefined ? {got: await w.acts(String(data.desk), JSON.parse(data.args))} : data.key !== undefined ? {name: await w.takes(String(data.key))} : await w.sends(String(data.send), pressed(w)))}); } catch (error) { port.postMessage({id, error: error.message}); }
         }
-        else if (tools && data.live !== undefined) {
+        else if (wired && data.live !== undefined) {
           const id = Number(data.live), tell = got => port.postMessage({lives: id, ...got});
           if (data.quit) w.quits(id); else w.lives(id, String(data.source), data.every, tell).catch(error => tell({text: null, error: error.message}));
         }
-        else if (data.problem) { if (tools && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
+        else if (data.problem) { if (wired && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
         else if (data.script) { if (tried?.id === data.script) tried.done(data); }
-        else if (data.still) { if (w.problems.length < 20) w.problems.push('its scripts do not run: a page runs none here for now, so draw what stands still'); w.body.append(el('p', 'The scripts of this page are off for now.', {className: 'soft still'})); }
+        else if (data.still && !w.runs_it) {
+          if (w.problems.length < 20) w.problems.push('its scripts do not run: this browser cannot stop them from sending what they read to other hosts, so draw what stands still');
+          const anyway = el('button', 'Run them anyway'), note = el('p', 'This browser cannot stop the scripts of a page from sending what they read to other hosts, so they are off. Chrome can, from version 152; if this is Chrome, load the desktop again. ', {className: 'soft still'});
+          anyway.onclick = event => { if (event.isTrusted) { w.let_run = new TextDecoder().decode(page.bytes); again.onclick(); } };
+          note.append(anyway); w.body.append(note);
+        }
         else if (data.measured) measured?.(data.measured.map(Number));
         else if (data.title && w.kind() !== 'drawing') w.title(String(data.title).slice(0, 200));
         else if (data.go) {
