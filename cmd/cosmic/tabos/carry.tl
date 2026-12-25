@@ -34,7 +34,7 @@ local LENGTH <const>, GROUP <const> = 25, 5
 local FILES_MOST <const>, MOST <const>, PIECE <const> = 200 * 1000 * 1000, 1 << 28, 1 << 20
 
 --- What of the keys comes along.
-local COMES <const> = "(name LIKE 'secret.%' AND name <> 'secret.reads') OR name IN ('wireguard.config', 'wireguard.relay', 'wireguard.token', 'tab.control', 'tab.key', 'tab.name')"
+local COMES <const> = "(name LIKE 'secret.%' AND name <> 'secret.hosts') OR name IN ('wireguard.config', 'wireguard.relay', 'wireguard.token', 'tab.control', 'tab.key', 'tab.name')"
 
 --- A new key, as a person keeps it: 125 bits in groups of 5 letters.
 function Carry.key(): (string) | (nil, Failure)

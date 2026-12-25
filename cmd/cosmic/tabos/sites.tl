@@ -24,7 +24,8 @@ local record Ask
   method: string
   headers: {string: string}
   body: string?
-  --- Where it comes from: the origin of the page that asks, "" for none (what is typed).
+  --- Where it comes from: the origin of the page that asks, "" for none (what is typed), or "agent" for an agent or a page of the
+  --- desktop's own. That one is led to no other site: each is let go by the person, so the page looks at where it leads.
   from: string
   --- Whether it asks for a page to show, and not for a part of the one that asks. A part comes from its own site alone.
   page: boolean
@@ -98,6 +99,12 @@ local function whole(ways: Tunnels.Ways, url: string): (Url.Parts, string) | (ni
     return again, full
   end
   return parts, url
+end
+
+--- Where `res`, which `url` answered, leads.
+local function leads(res: Http.Response, url: string): string?
+  local to = res.headers["location"]
+  return if to ~= nil and res.status >= 300 and res.status <= 399 then Url.resolve(url, to) else nil end
 end
 
 local class Sites
@@ -243,16 +250,23 @@ local class Sites
       if res == nil then return nil, failed end
       local set = res.headers["set-cookie"]
       if set ~= nil then self:take(parts, set, false) end
-      local to = res.headers["location"]
-      if to == nil or res.status < 300 or res.status > 399 then return res, url, parts, from end
+      local to = leads(res, url)
+      if to == nil then return res, url, parts, from end
+      if from == "agent" then
+        local next_parts, bad = whole(ways, to)
+        if next_parts == nil then
+          local _, _ = res:close()
+          return nil, bad
+        end
+        if origin_of(next_parts) ~= site then return res, url, parts, from end
+      end
       local _, _ = res:close()
       if res.status == 303 or (method == "POST" and (res.status == 301 or res.status == 302)) then
         if method ~= "HEAD" then method, body = "GET", nil end
       end
-      local next_url = Url.resolve(url, to)
       -- What another site led to stays led by another site.
-      if from ~= "" and not same then from = "null" end
-      url = next_url
+      if from ~= "" and from ~= "agent" and not same then from = "null" end
+      url = to
     end
     return nil, Failure.new("too many redirects")
   end
@@ -295,6 +309,11 @@ end
 local record Kept
   type Ask = Ask
   type Sites = Sites
+end
+
+--- Where `res`, which `url` answered, leads.
+function Kept.leads(res: Http.Response, url: string): string?
+  return leads(res, url)
 end
 
 --- The sites, with the cookies that `keys` holds.

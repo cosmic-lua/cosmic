@@ -54,6 +54,9 @@ assert(HttpServer.serve({
     if req.path == "/large" then
       return { status = 200, body = string.rep("0123456789abcdef", 65536 * 4) }
     end
+    if req.path == "/away" then
+      return { status = 302, headers = { location = "http://10.77.0.1/moved" }, body = "" }
+    end
     return { status = 200, headers = { ["content-type"] = "text/html" }, body = "<title>nas</title><p>hello from the far side, at " .. req.path .. "</p>" }
   end,
 }))
