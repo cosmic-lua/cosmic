@@ -12,6 +12,9 @@ local function test_a_pipe_hands_on_what_there_is_before_it_waits()
 $ mkfifo back; { echo one; read x < back; echo two $x; } | cat | grep o | while read l; do echo $l; [ "$l" = one ] && echo seen > back; done; rm back
 one
 two seen
+$ { sleep 0.1; echo hey; } | { awk 'BEGIN { print "S" > "kept"; printf "%d\\n", 1 / 0 }' 2> /dev/null; cat; echo $?; }; rm -f kept
+hey
+0
 ]==], "")
 end
 
