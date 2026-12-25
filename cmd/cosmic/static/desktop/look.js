@@ -13,11 +13,23 @@ function at_once(work) {
   document.body.classList.add('measured');
   try { return work(); } finally { document.body.offsetWidth; document.body.classList.remove('measured'); }
 }
-const bare = () => at_once(() => { sheet.disabled = off || asked.size > 0; });
+const bare = () => { at_once(() => { sheet.disabled = off || asked.size > 0; }); for (const tell of told) tell(); };
+/** What is called whenever the look may be another. */
+export const told = new Set();
 /** Has the style off while `who` asks. */
 export const covered = (who, is) => { asked[is ? 'add' : 'delete'](who); bare(); };
 /** The style that the desktop has of itself. */
 export const base = () => [...document.styleSheets].flatMap(({cssRules}) => [...cssRules].filter(rule => !(rule instanceof CSSFontFaceRule)).map(rule => rule.cssText)).join('\n');
+
+/** The variables that the desktop and a page of an agent's are drawn with, as they are now. What could end
+ *  a page's <style> is left out, a name too, as an escape in one is read as what it stands for. */
+export function variables() {
+  const names = new Set([...document.styleSheets, sheet].flatMap(one => [...one.cssRules]).filter(rule => rule.selectorText === ':root').flatMap(rule => [...rule.style]).filter(name => name.startsWith('--') && name !== '--roof'));
+  const now = getComputedStyle(document.documentElement);
+  // A value may hold a bracket or a quote that is not closed, which would take in what follows it.
+  const whole = one => { const sheet = new CSSStyleSheet(); sheet.replaceSync(`:root { ${one} --end: 1; }`); return sheet.cssRules[0]?.style.getPropertyValue('--end').trim() === '1'; };
+  return Object.fromEntries([...names].filter(name => /^--[\w-]+$/.test(name)).map(name => [name, now.getPropertyValue(name).trim()]).filter(([name, value]) => value && !value.includes('<') && whole(`${name}: ${value};`)));
+}
 
 /** How far apart two colors are to the eye, 1 to 21, or none where one of them is seen through. */
 function contrast(...colors) {
@@ -41,6 +53,9 @@ function seen(node) {
   return node.checkVisibility({opacityProperty: true, visibilityProperty: true}) && width > 60 && height > 20 && right > 30 && bottom > 10 && left < innerWidth - 30 && top < innerHeight - 10;
 }
 
+/** Which colors text has on which: also of what no window shows now, such as what the person says in a chat. */
+const PAIRS = [['--text', '--paper'], ['--ink', '--pick'], ['--text', '--field'], ['--link', '--paper'], ['--soft', '--bar']];
+
 /** Lays the style `css` over the desktop. `nodes` are windows that must stay seen: a style that hides one is not taken.
  *  Returns whether it is taken, and what is wrong with it. */
 export function dress(css, nodes) {
@@ -57,6 +72,13 @@ export function dress(css, nodes) {
   else for (const node of were) {
     const {color} = getComputedStyle(node.lastElementChild), {backgroundColor} = getComputedStyle(node), far = contrast(color, backgroundColor);
     if (far < 4.5) { problems.push(`text is hard to read: ${color} on ${backgroundColor} is ${far.toFixed(1)}:1, and 4.5:1 is the least`); break; }
+  }
+  if (!off) {
+    const now = getComputedStyle(document.documentElement);
+    for (const pair of PAIRS) {
+      const colors = pair.map(name => now.getPropertyValue(name).trim()), far = colors.every(color => CSS.supports('color', color)) ? contrast(...colors) : undefined;
+      if (far < 4.5) problems.push(`text is hard to read: ${pair[0]} on ${pair[1]} is ${far.toFixed(1)}:1, and 4.5:1 is the least`);
+    }
   }
   document.body.classList.remove('measured');
   bare();

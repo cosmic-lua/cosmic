@@ -190,6 +190,9 @@ local function test_the_run_tool_shows_what_a_snippet_printed_returned_and_was_r
   assert(not lines.is_error and lines.text == "Returned:\na b\nc", lines.text)
   local mixed = tools_run("run", { code = "local mixed: {string | integer} = { \"a\", 1 }\nreturn mixed\n" }, context)
   assert(not mixed.is_error and mixed.text == "Returned: [\"a\",1]", mixed.text)
+  local uncalled = tools_run("run", { code = "return function(_argv: {string}): integer print(1) return 0 end\n" }, context)
+  assert(not uncalled.is_error and uncalled.text:find("Returned: \"a function, which was not called", 1, true) == 1,
+    uncalled.text)
   local refused = tools_run("run", { code = "local n: string = 1\nreturn n\n" }, context)
   assert(refused.is_error and refused.text:find("did not run", 1, true) ~= nil and
       refused.text:find("run.tl:1:", 1, true) ~= nil, refused.text)

@@ -259,7 +259,7 @@ export class Kernel {
     if (theirs.length) { say(`what the person had stays in ${theirs.slice(0, 5).map(before).join(' ')}${theirs.length > 5 ? ` and ${theirs.length - 5} more` : ''}\n`); from.agent?.changed(theirs); }
   }
 
-  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream to a program that started it, `{to, asked, give}`: what that asks waits in `asked` until this has opened its end.
+  /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream of a program that started it.
    *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
    *  One that a program starts by itself has no `agent`, and is `guarded`, as what it starts is: no one is asked for it.
@@ -269,13 +269,15 @@ export class Kernel {
   start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
-    const missed = [], git = typed && !agent && !inside && words[0] === 'git';
+    const missed = [], unasked = [], git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, lost: new Set(), theirs: new Set(),
       words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && this.others().some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
       mark: () => program.give({mark: true}),
+      // What the agent asks of its worker, once that has opened its stream.
+      asks: null, asked: bytes => { if (program.asks) program.asks(bytes); else unasked.push(bytes); },
       end: () => program.input(new Uint8Array()),
       kill: (status = 130) => {
         if (over) return;
@@ -317,23 +319,22 @@ export class Kernel {
       }
       else if (kind === 'run') {
         const [number, list] = [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
-        const child = {early: [], print: null}, link = {to, asked: [], give: bytes => { link.asked.push(bytes); }};
-        child.program = this.start(JSON.parse(list), {parent: link, agent, inside: program.guarded, guarded: program.guarded, mixed: program.mixed, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
+        const child = {early: [], print: null};
+        child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.mixed, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
         child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
-        children.set(number, child);
-        // Its standard input has nothing: it opens the other end of this as `page:requests`.
         child.program.end();
-        on(bytes => link.give(bytes), () => child.program.kill());
+        children.set(number, child);
+        on(bytes => child.program.asked(bytes), () => child.program.kill());
         to({opened: true});
       } else if (kind === 'out' && children.has(rest)) {
         const child = children.get(rest);
         child.print = to; to({opened: true});
         for (const bytes of child.early.splice(0)) to({bytes});
         on(() => {}, () => { child.print = () => {}; });
-      } else if (kind === 'page' && parent) {
-        on(bytes => parent.to({bytes}), () => {}); to({opened: true});
-        for (const bytes of parent.asked.splice(0)) to({bytes});
-        parent.give = bytes => to({bytes});
+      } else if (kind === 'page' && parent && !program.asks) {
+        on(bytes => parent({bytes}), () => {}); to({opened: true});
+        program.asks = bytes => to({bytes});
+        for (const bytes of unasked.splice(0)) to({bytes});
       }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
