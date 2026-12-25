@@ -25,7 +25,12 @@ local function run(kept: mut {string: string}, words: {string}, typed?: string, 
     end,
     ping = function(_host: string): (number) | (nil, Failure) return 1.25 end,
     serve = function(_on: boolean): (true) | (nil, Failure) return true end,
-    tunneled = function(): boolean return false end }, { words = words, again = typed ~= nil, typed = typed or "", locked = kept["locked"] ~= nil })
+    tunneled = function(): boolean return false end,
+    sign_in = function(): (string) | (nil, Failure) return "https://openrouter.ai/auth?x" end,
+    signed_in = function(pasted: string): (string) | (nil, Failure)
+      if pasted == "no-code" then return nil, Failure.new("status 400") end
+      return if pasted == "a-code" then "sk-or-v1-9876543210" else pasted end
+    end }, { words = words, again = typed ~= nil, typed = typed or "", locked = kept["locked"] ~= nil })
   if got == nil then return why.message, nil end
   return got.text, got
 end
@@ -50,6 +55,14 @@ local function test_a_key_is_asked_for_and_kept()
   assert(run(kept, { "key", "openai", "--clear" }) == "Forgotten.\n" and kept["secret.openai"] == "")
   assert(run(kept, { "key", "--clear" }):find("the key is asked for", 1, true) ~= nil)
   assert(run(kept, { "key", "openai", "sk-0123456789" }):find("the key is asked for", 1, true) ~= nil)
+end
+
+local function test_openrouter_takes_a_code_of_its_page()
+  local kept: mut {string: string} = {}
+  local _, first = run(kept, { "key", "openrouter" })
+  assert(first ~= nil and first.link == "https://openrouter.ai/auth?x" and first.seal == true and first.begins == "sk-or-")
+  assert(run(kept, { "key", "openrouter" }, "no-code") == "status 400" and kept["secret.openrouter"] == nil)
+  assert(run(kept, { "key", "openrouter" }, "a-code"):find("^Kept in this tab") ~= nil and kept["secret.openrouter"] == "sk-or-v1-9876543210")
 end
 
 local function test_a_join_is_the_pages()

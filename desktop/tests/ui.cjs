@@ -5,7 +5,7 @@ const D='local d = require("mcp.desktop")\n';
   const t=await start(process.env.PROF||require('./lib.cjs').dir+'/ui'),{p,ctx,play,snippets,said}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const all=sel=>p.locator(sel).allInnerTexts(),wait=ms=>p.waitForTimeout(ms),term=()=>p.evaluate(()=>document.querySelector('.term').innerText);
-  const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say button[type=button]')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};
+  const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say .stop')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};
   const say=async(text,code)=>{if(code)snippets.push(D+code);await p.locator('.say textarea').first().fill(text);await p.keyboard.press('Enter');await wait(100);};
   const inner=async sel=>{for(let i=0;i<60;i++){for(const f of p.frames())try{if(await f.locator(sel).count())return f;}catch{}await wait(100);}throw new Error('no frame has '+sel);};
   const last=()=>said.at(-1);
@@ -91,7 +91,7 @@ const D='local d = require("mcp.desktop")\n';
   play.wait=4000;await say('long','print(1)');await wait(300);const id=await p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').id);await p.evaluate(()=>tab.front().input.focus());
   await t.type(`desk close windows=[${id}]`);await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});ok('to close a chat that works asks',/close/.test(await t.ask()),await t.ask());await p.click('#ask .no');await wait(300);play.wait=0;await rest();
   // After Stop a click goes to the chat again.
-  await say('wait on','print(#d.wait({what={"message"}, seconds=60}).events)');await wait(2500);await p.evaluate(()=>document.querySelector('.say button[type=button]').click());await rest();
+  await say('wait on','print(#d.wait({what={"message"}, seconds=60}).events)');await wait(2500);await p.evaluate(()=>document.querySelector('.say .stop').click());await rest();
   ok('nobody waits after Stop',!await p.evaluate(()=>tab.desk.events.waits('message')));
   await p.waitForTimeout(6500);await p.reload();await p.waitForSelector('.window.apps',{timeout:30000});
   f=await inner('#app');await wait(500);ok('it is there after a reload, with no question',/agents$/.test(await f.locator('#app').textContent())&&!await t.ask(),[await f.locator('#app').textContent(),await t.ask()]);

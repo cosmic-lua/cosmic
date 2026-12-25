@@ -91,7 +91,7 @@ export class Shell {
         text += lines.decode(bytes, {stream: true});
         for (let cut; (cut = text.indexOf('\n')) >= 0;) {
           const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
-          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else if (mark === 'J') this.jobs = true; else { this.terminal.idle = false; this.terminal.whole = rest.replaceAll('\r', '\n').trim(); this.line(rest); }
+          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else if (mark === 'J') this.jobs = true; else { this.terminal.runs(rest.replaceAll('\r', '\n').trim()); this.line(rest); }
         }
       }, () => {});
       return true;
@@ -113,7 +113,10 @@ export class Shell {
       this.exec(JSON.parse(rest.slice(cut + 1)), run).then(status => {
         run.over = true;
         for (const name of ['out', 'err']) this.said(run, name, {end: true});
-        to({bytes: encoder.encode(String(status))}); to({end: true});
+        // How much it read of its input, which one that was stopped does not say. Nor does a verb of the page's: it may ask for a key,
+        // and what was typed before the question goes to nothing else.
+        const read = run.program ? run.program.took : run.name === 'cosmic' ? undefined : 0;
+        to({bytes: encoder.encode(read === undefined ? String(status) : `${status} ${read}`)}); to({end: true});
       });
       return true;
     }
@@ -130,6 +133,7 @@ export class Shell {
 
   /** Runs what the shell asks for: its status. */
   async exec({argv: [name, ...words], cwd, env, tty}, run) {
+    run.name = name;
     delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
     const say = name => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) this.said(run, name, {bytes}); };
     const io = {out: say('out'), err: say(tty[1] && tty[2] ? 'out' : 'err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, begun: program => {
