@@ -104,6 +104,14 @@ pwd is a command of the shell itself: `cosmic help sh` describes the language
 ls: no option --nope
 usage: ls [-1aAdFhilnrRsStuxC] [FILE]...
 2
+$ seq 3 | less; less a | head -1; more d/f; hd d/f
+1
+2
+3
+one two
+in
+00000000  69 6e 0a                                          |in.|
+00000003
 $ (sleep 0.05; echo late) & echo first; wait; { sleep 5; echo no; } & kill $!; wait; echo $?
 first
 late

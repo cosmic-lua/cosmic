@@ -766,6 +766,12 @@ static bool tree_only (const char *name) {
   return strcmp(name, LUA_LOADLIBNAME) == 0 || strcmp(name, LUA_GNAME) == 0;
 }
 
+/* The coroutine the program's main function runs in, where it is not the
+ * main thread. */
+static lua_State *main_coroutine;
+
+void cosmic_surface_set_main (lua_State *L) { main_coroutine = L; }
+
 /* Whether the tree's own code asked for the module that the running
  * surface_require is to load: a chunk named with '@', as the store and
  * the compiler name theirs and surface_load never does, whose own
@@ -787,7 +793,7 @@ static bool asked_by_tree (lua_State *L) {
     if (!lua_getstack(L, level, &ar)) {
       bool main_thread = lua_pushthread(L) == 1;
       lua_pop(L, 1);
-      return main_thread;
+      return main_thread || L == main_coroutine;
     }
     if (!lua_getinfo(L, "S", &ar)) return false;
     if (strcmp(ar.what, "C") != 0) break;
