@@ -35,12 +35,17 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
   const had=said.length;await t.type('cat');await wait(500);await t.type('what is in this folder?');await wait(500);await input().press('Control+d');await t.idle();ok('a program has its lines',said.length===had&&(await text()).split('what is in this folder?').length===3,(await text()).slice(-300));
   // The rest of a line that goes on is the shell's, and so is one that Ctrl-C took back.
   await t.type('cat > note.txt <<EOF');await wait(400);ok('a text that goes on is no message',!await aims('please water the plants for me'));await t.type('please water the plants for me');await wait(200);await t.type('EOF');await t.idle();await wait(200);ok('and its lines are the shell\'s',said.length===had&&await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('note.txt')))==='please water the plants for me\n');
-  await p.evaluate(()=>{const {shell}=tab.front();shell.kept=shell.words_in;shell.words_in=async(...x)=>{await new Promise(done=>setTimeout(done,700));return shell.kept(...x);};});
+  await sh('touch stays.txt');await p.evaluate(()=>{const {shell}=tab.front();shell.kept=shell.words_in;shell.words_in=async(...x)=>{await new Promise(done=>setTimeout(done,700));return shell.kept(...x);};});
   await input().fill('touch taken.txt');await p.keyboard.press('Enter');await wait(100);await input().press('Control+c');await wait(1500);ok('Ctrl-C takes a line back that is not sent yet',!await p.evaluate(()=>tab.kernel.bytes('taken.txt').then(x=>!!x,()=>false)));
-  await p.evaluate(()=>{const {shell}=tab.front();shell.words_in=shell.kept;});await t.idle();
+  // Of two lines at once, neither is lost to the shell, and pasted words wait for Enter as one line.
+  const still=()=>p.evaluate(()=>tab.kernel.bytes('stays.txt').then(x=>!!x,()=>false));
+  await input().fill('explain what `rm stays.txt` does');await p.keyboard.press('Enter');await input().fill('thanks');await p.keyboard.press('Enter');await wait(2500);await rest();ok('two lines at once are both the agent\'s',await still()&&(/✦ thanks/.test(await text())||/thanks/.test(await term().locator('.talk').last().innerText())),(await text()).slice(-300));
+  await p.evaluate(()=>{const {shell}=tab.front();shell.words_in=shell.kept;});await t.idle();const sofar=said.length;
+  await input().evaluate(x=>{const data=new DataTransfer();data.setData('text','explain what `rm stays.txt` does\nand why, please\n');x.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true,bubbles:true}));});await wait(400);
+  ok('pasted words wait for Enter',await agents()&&/does and why, please$/.test(await input().inputValue())&&await still()&&said.length===sofar,await input().inputValue());await input().fill('');
   // Ctrl-C right after the words, before the turn has begun.
   await p.evaluate(()=>{const {talk}=tab.front(),{models}=talk.page;talk.page.was=models;talk.page.models=async()=>{await new Promise(done=>setTimeout(done,800));return models();};});
-  await input().fill('what is the time there');await wait(200);await p.keyboard.press('Enter');await wait(200);await input().press('Control+c');await wait(1500);ok('Ctrl-C stops a turn that has not begun',!await busy()&&/what is the time there\n[^]*Stopped/.test((await text()).slice(-200))&&said.length===had,(await text()).slice(-200));
+  await input().fill('what is the time there');await wait(200);await p.keyboard.press('Enter');await wait(200);await input().press('Control+c');await wait(1500);ok('Ctrl-C stops a turn that has not begun',!await busy()&&/what is the time there\n[^]*Stopped/.test((await text()).slice(-200))&&said.length===sofar,(await text()).slice(-200));
   await p.evaluate(()=>{const {page}=tab.front().talk;page.models=page.was;});
   // What prints beside the prompt leaves the sign, and a line typed ahead is looked at once the prompt is back.
   await sh('(sleep 1; echo late) &');await input().fill('what is in this folder?');await wait(1500);ok('the sign stays where a job prints',await agents()&&/✦/.test(await term().locator('.live').innerText()),await term().locator('.live').innerText());await input().fill('');
@@ -50,6 +55,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
   // It asks with buttons, at the prompt too.
   snippets.push('local d = require("mcp.desktop")\nd.ask({text="Which color?", choices={"Amber", "Deep blue"}, fields={{name="Size"}}})');await input().fill('make me a sky please');await p.keyboard.press('Enter');await rest();await wait(600);await shot('asks');
   await term().locator('.asks input').click();await p.keyboard.type('big');ok('a field keeps the keyboard',await term().locator('.asks input').inputValue()==='big');await term().locator('.asks button').nth(1).click();await rest();ok('its buttons answer',/Deep blue\nSize: big/.test(await text()),(await text()).slice(-400));
+  await sh('cat no-such.csv');await input().fill('why did that fail');await wait(200);await p.keyboard.press('Enter');await rest();ok('what ran since goes with the words',/no-such\.csv: No such file/.test(play.heard)&&/why did that fail/.test(play.heard)&&!/Which color/.test(play.heard),play.heard);
   ok('the model is told where it speaks',/at the prompt of terminal window/.test(t.system()));
   await sh('clear');ok('clear clears',await term().locator('.talk').count()===0);
   // The words are there after a reload, and the next line begins anew.

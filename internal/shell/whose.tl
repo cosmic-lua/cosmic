@@ -36,28 +36,31 @@ local ALONE <const> = set("hello hi hey thanks ok okay sure nope yeah yep great 
 --- What answers the agent, though the shell may have a command by that name.
 local ANSWERS <const>: {string: boolean} = { yes = true, no = true, ok = true, okay = true, sure = true, yep = true, nope = true, yeah = true, thanks = true, stop = true,
   ["go ahead"] = true, ["go on"] = true, ["do it"] = true, ["yes please"] = true, ["no thanks"] = true }
+--- What a person may write for `mv` and the like.
+local MOVES <const> = set("move remove delete rename copy")
 --- Words that begin a request, and are the names of common programs too.
 local PROGRAMS <const> = set("make convert compare test run start stop build use go check install")
 --- Commands that take any words.
-local TAKES <const> = set("echo printf export alias read readonly local unset expr let eval exec set command builtin return exit trap cosmic desk git hint repl edit seq xargs env nohup sudo")
+local TAKES <const> = set("echo printf export alias readonly local unset expr eval exec command builtin return exit trap cosmic desk git hint seq xargs env nohup sudo")
 --- Commands whose arguments are often plain words: one word of a sentence says little there.
 local NAMING <const> = set("grep egrep fgrep mkdir touch cp mv ln tr sed awk rmdir diff cmp")
 --- Programs of other machines, which a person may expect here.
 local ELSEWHERE <const> = set("npm npx yarn pnpm node deno bun pip pip3 python python3 ruby perl php java cargo rustc docker podman kubectl brew apt apt-get dnf yum pacman apk " ..
     "sudo systemctl service ssh scp rsync curl wget gcc clang cmake ninja nvim nano less emacs tmux screen htop zsh bash fish gh aws gcloud terraform psql mysql sqlite3 code")
 
---- Whether `a` is `b` with one letter more, less or other, or with two in each other's place.
-local function near(a: string, b: string): boolean
+--- Whether `a` is `b` with one letter more, less or other, or with two in each other's place; with `short`, also where
+--- that leaves little of them.
+local function near(a: string, b: string, short: boolean): boolean
   if #a > #b then a, b = b, a end
   if #b - #a > 1 or #b < 2 then return false end
   local at = 1
   while at <= #a and a:byte(at) == b:byte(at) do at = at + 1 end
-  if #a < #b then return #a > 2 and a:sub(at) == b:sub(at + 1) end
+  if #a < #b then return (short or #a > 2) and a:sub(at) == b:sub(at + 1) end
   if a:sub(at, at + 1) == b:sub(at, at + 1):reverse() and a:sub(at + 2) == b:sub(at + 2) then
     return true
   end
   -- Two words of two or three letters are near each other by chance.
-  return #a > 3 and a:sub(at + 1) == b:sub(at + 1)
+  return (short or #a > 3) and a:sub(at + 1) == b:sub(at + 1)
 end
 
 --- Whether `text` has what only a command has, with `strict` also what is rare in a sentence.
@@ -75,12 +78,12 @@ local function filed(word: string): boolean
 end
 
 --- Whether `first` may be a slip for a command of `names`, or of another machine.
-local function slip(first: string, names: {string: boolean}): boolean
+local function slip(first: string, names: {string: boolean}, short: boolean): boolean
   for name in pairs(names) do
-    if near(first, name) then return true end
+    if near(first, name, short) then return true end
   end
   for name in pairs(ELSEWHERE) do
-    if near(first, name) then return true end
+    if near(first, name, short) then return true end
   end
   return false
 end
@@ -93,7 +96,7 @@ function Whose.agents(line: string, place: Whose.Place): boolean
   local words: mut {string} = {}
   local joins, files = 0, 0
   for word in bare:gmatch("%S+") do
-    local plain = word:gsub("^[\"(]+", ""):gsub("[%.,!?:\")]+$", ""):lower()
+    local plain = word:gsub("^[\"(]+", ""):gsub("[%.,;!?:\")]+$", ""):lower()
     words[#words + 1] = plain
     if #words > 1 and JOINS[plain] == true and not place.file(word) then joins = joins + 1 end
     if #words > 1 and (filed(plain) or place.file(word)) then files = files + 1 end
@@ -101,12 +104,19 @@ function Whose.agents(line: string, place: Whose.Place): boolean
   local first = words[1]
   if first == nil then return false end
   local typed = bare:match("^%S+") or ""
+  -- An agent that lists what may be next is answered with a number.
+  if place.replies and bare:find("^%d%d?$") ~= nil then return true end
   if place.replies and ANSWERS[table.concat(words, " ")] == true then return true end
-  local known = place.names[typed] == true
-  if known or place.names[first] == true or PROGRAMS[first] == true then
-    if #words < 3 or (known and TAKES[typed] == true) then return false end
-    if words[3] == "in" and (typed == "for" or typed == "case" or typed == "select") then
+  local option = bare:find("%s%-%-?%a") ~= nil
+  local known = place.names[first] == true
+  if known or PROGRAMS[first] == true then
+    if #words < 3 or option or (known and TAKES[first] == true) then return false end
+    if words[3] == "in" and (first == "for" or first == "case" or first == "select") then
       return false
+    end
+    -- The shell would run what stands between the signs of a sentence that only speaks of it.
+    if joins > (if known then 1 else 0 end) and #words > 3 and bare:find("|", 1, true) == nil and bare:find("%s[=!%[%]]") == nil and NAMING[first] == nil and typed:find("[/=;&<>(]") == nil then
+      return true
     end
     -- A quote inside a word is an apostrophe. Any other opens a text.
     local prose = bare:gsub("(%a)'(%a)", "%1%2")
@@ -118,12 +128,18 @@ function Whose.agents(line: string, place: Whose.Place): boolean
     return false
   end
   if ELSEWHERE[first] == true or place.file(typed) then return false end
-  -- The shell has no such command, but it would run what stands in the line: explain what `rm x` does.
-  if #words > 1 and (BEGINS[first] == true or JOINS[first] == true) then return true end
+  local asks = bare:sub(-1) == "?"
+  if #words > 1 and (BEGINS[first] == true or JOINS[first] == true) then
+    if MOVES[first] == true and files == #words - 1 then return false end
+    if slip(first, place.names, true) then
+      return not option and (joins > 0 or asks or #words > 3)
+    end
+    -- The shell has no such command, but it would run what stands in the line: explain what `rm x` does.
+    return joins > 0 or asks or BEGINS[first] == true
+  end
   if syntax(bare, false) then return false end
   if #words == 1 and ALONE[first] == true then return true end
-  if slip(first, place.names) then return false end
-  local asks = bare:sub(-1) == "?"
+  if #first < 3 or slip(first, place.names, false) then return false end
   if #words < 3 then
     return files == 0 and (asks or (#first > 3 and (place.replies or joins > 0)))
   end

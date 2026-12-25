@@ -29,8 +29,8 @@ async function selected(page) {
   // Words of two messages, or of two windows, have no one place.
   if (!w || of(range.endContainer) !== within || !words.trim()) return null;
   const all = range.getClientRects(), at = all[all.length - 1] ?? range.getBoundingClientRect(), said = (from, more) => ({words, from, w, at, ...more});
-  if (within.matches('.talk *')) return said(within.matches('.mine') ? 'I wrote that' : 'you wrote that');
-  if (within.matches('.term')) return said(`in the terminal of window ${w.id}`, {words: page.bare(words)});
+  if (within.matches('.talk *') && !within.closest('.term')) return said(within.matches('.mine') ? 'I wrote that' : 'you wrote that');
+  if (within.closest('.term')) return said(`in the terminal of window ${w.id}`, {words: page.bare(words)});
   const path = JSON.stringify(w.key.replace(/^text /, ''));
   if (within.matches('.text')) { const before = range.cloneRange(); before.selectNodeContents(within); before.setEnd(range.startContainer, range.startOffset); const start = before.toString().length; return said(`${path}, ${lines(within.textContent, start, start + words.length)}`); }
   // Rendered: its line is known where the file has the words once.
