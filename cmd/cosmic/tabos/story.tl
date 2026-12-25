@@ -96,7 +96,6 @@ I saw a light in the south.
 
 {star}. That is a better name than the one that I had for it, which was a number.
 {word}
-
 I kept this place for some time. I drew the sky, and I left it with one star that had no name and one program that did not start, for want of a single letter. {mended}
 
 It is yours now. Change what you like. You will not break anything here that you cannot mend.
@@ -135,7 +134,7 @@ local STEPS <const>: {Step} = {
     when = function(now: Now): boolean
       return now.has["notes.tl"] == true and not (now.has["notes.db"] == true)
     end },
-  { name = "word", words = "You did all that they asked for, but one thing. Leave them a word, between quotes.", line = 'cosmic notes.tl "Its name is {star}"', by = { "^cosmic %S*notes%.tl%s+%S" },
+  { name = "word", words = "You did all that they asked for, but one thing. Leave them a word, between quotes.", line = 'cosmic notes.tl "Its name is {star}"', by = { "^cosmic notes%.tl%s+%S", "^cosmic %./notes%.tl%s+%S" },
     when = function(now: Now): boolean
       return now.told and now.has["notes.db"] == true and now.star ~= "" and now.star ~= "?"
     end,
@@ -243,7 +242,7 @@ local ASIDES <const>: {{string}} = {
   { "tunneled", "^cosmic wireguard up", "You are inside. `cosmic wireguard status`" },
   { "sends", "^cosmic key github$", "Your git can send now: `git push`, or `git pr`" },
   { "finished", "^cosmic %S*lost%.tl", "You finished what they began." },
-  { "thirteen", "%.night%-13", "That one was not in the notes." },
+  { "thirteen", "^cat %S*%.night%-13$", "That one was not in the notes." },
 }
 
 --- What answers someone who only tries a word that is no command.
@@ -255,12 +254,12 @@ local TRIED <const>: {string: string} = {
   sudo = "There is nobody above you here.",
 }
 
---- The note that `line` leaves with notes.tl, for a letter to quote, or "".
+--- The note that `line` leaves with notes.tl, for a letter to quote, or "". Only a line that is nothing but one plain
+--- note counts: what the shell would change, or what runs beside it, is not what the visitor wrote.
 local function noted(line: string): string
-  local text = line:match("^%s*cosmic %S*notes%.tl%s+(.-)%s*$") or ""
-  text = text:match('^"([^"]*)"$') or text:match("^'([^']*)'$") or text
-  text = text:gsub("%c", " ")
-  return if #text > 200 or utf8.len(text) == nil then "" else text end
+  local text = line:match("^%s*cosmic notes%.tl%s+(.-)%s*$") or line:match("^%s*cosmic %./notes%.tl%s+(.-)%s*$") or ""
+  local words = text:match('^"([^"\\$`%c]+)"$') or text:match("^'([^'%c]+)'$") or text:match("^[%w\128-\255][%w\128-\255 ,.:-]*$") or ""
+  return if #words > 200 or utf8.len(words) == nil then "" else words end
 end
 
 local QUERY <const> = 'cosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv'
@@ -502,7 +501,10 @@ local class Story
     elseif step.name == "reply" and not (self.seen["answered"] == true and now.has["reply.txt"] == true) then
       local mended = if self.seen["finished"] == true then "You mended both." elseif not (now.has["lost.tl"] == true) then "The star has its name now." else "The star has its name now. The letter is still yours to find, in lost.tl." end
       local ok, _ = self:put("reply.txt", (REPLY:gsub("{%l+}", { ["{mended}"] = mended, ["{word}"] = self:quoted(), ["{star}"] = called("{star}", now.star) })))
-      if ok ~= nil then self.seen["answered"] = true end
+      if ok ~= nil then
+        self.seen["answered"] = true
+        local _, _ = self.keys:write("secret.story.word", "")
+      end
     end
     -- What the next steps speak of comes with them. A file of that name that is the visitor's own stays.
     for path, body in pairs(Sequel) do
@@ -525,8 +527,9 @@ local class Story
     local follows = false
     local tried = if status == 127 then TRIED[(line:lower():gsub("[%p%s]+$", ""):gsub("^%s+", ""))] or (if line:find("^%s*sudo%s") ~= nil then TRIED["sudo"] else nil end) else nil end
     if tried ~= nil then said[1] = tried end
-    local note = if status == 0 and not (self.seen["answered"] == true) then noted(line) else "" end
-    if note ~= "" then
+    local note = if status == 0 and self.seen["told-notes"] == true and not (self.seen["answered"] == true) then noted(line) else "" end
+    local kept = self.keys:read("secret.story.word")
+    if note ~= "" and (kept == false or kept == "") then
       local _, _ = self.keys:write("secret.story.word", note)
     end
     for part in line:gmatch("[^;&|]+") do
@@ -680,12 +683,17 @@ local class Story
     local scene = SCENES[name] or PLAIN
     local list, why = self.files:list()
     local bad: Failure? = if list == nil then why else nil end
+    -- `rm *` leaves a file whose name begins with a dot, and is meant as all of them.
+    local bare = list ~= nil
+    for _, file in ipairs(list or {}) do
+      if file.path ~= ".night-13" then bare = false end
+    end
     local at_name = "at-" .. name
     local named = SCENES[name] ~= nil and not (self.seen[at_name] == true)
     for former, now_called in pairs(FORMER) do
       if now_called == name and self.seen["at-" .. former] == true then named = false end
     end
-    if (list ~= nil and #list == 0) or named then
+    if bare or named then
       local ok, trouble = self:bring()
       if ok == nil then bad = trouble end
     end

@@ -33,8 +33,8 @@ for(const line of ['cat > here.txt <<EOF',"It's here",'EOF'])await t.type(line);
 await t.type("cosmic notes.tl It's Ada");await shows('A quote in that line is open');await t.type('ls');await t.p.waitForTimeout(700);
 assert(!/It is written down/.test(await t.p.evaluate(()=>document.querySelector('.term').innerText)));await tap("'");await shows('It is written down in a database');
 // What is offered can be tapped inside of a program too.
-await tap('cosmic repl');await t.p.waitForTimeout(700);await tap('2.512 ^ (1.98 - 0.85)');await shows('2.83');await tap('exit()');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Someone has answered you'));
-await said('cat reply.txt','Ada. That is a better name');await shows('You wrote: "');await said('hello','Hello.');await shows('Would Ada look good with a ring');
+await t.type('cosmic notes.tl "Who are you?"');await t.idle();await tap('cosmic repl');await t.p.waitForTimeout(700);await tap('2.512 ^ (1.98 - 0.85)');await shows('2.83');await tap('exit()');await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Someone has answered you'));
+await said('cat reply.txt','Ada. That is a better name');await shows('You wrote: "Who are you?" That is a question for a lamp');await said('hello','Hello.');await shows('Would Ada look good with a ring');
 await t.run('edit sky.tl');const ring=t.p.locator('.window',{has:t.p.locator('[data-path="sky.tl"]')});await ring.locator('textarea').fill((await ring.locator('textarea').inputValue()).replace('boolean = false','boolean = true'));await ring.locator('button',{hasText:'Run'}).click();await shows('It suits Ada.');
 // Where a window closes, the terminal in front has the keyboard.
 await ring.locator('.close').click();assert(await t.p.evaluate(()=>document.querySelector('.term').contains(document.activeElement)));

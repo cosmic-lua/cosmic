@@ -187,16 +187,32 @@ local function test_an_end_with_stars_left_says_so()
 end
 
 local function test_the_letter_quotes_the_note()
-  for note, said in pairs({ ['"Who are you? {star} %1"'] = 'You wrote: "Who are you? {star} %1" That is a question for a lamp', ["Hello there"] = 'You wrote: "Hello there" I read it twice.' }) do
+  local LATER <const> = 'You wrote: "A later one"'
+  for note, said in pairs({ ['"key abc" && cosmic key github'] = "", ["Hi > out.txt"] = LATER, ["Hi\nexport TOKEN=abc"] = LATER, ['"for $USER"'] = LATER, ['"Who are you? {star} %1"'] = 'You wrote: "Who are you? {star} %1" That is a question for a lamp', ["Hello there"] = 'You wrote: "Hello there" I read it twice.' }) do
     local story, files = fresh("here story ls light edit check sql name notes told-notes")
     assert(files:write("stars.csv", NAMED, "text/csv"))
     assert(files:write("notes.db", "", "text/plain"))
     hint(story)
+    after(story, 'cosmic work/my-notes.tl "a password"')
     after(story, "cosmic notes.tl " .. note)
+    after(story, "cosmic notes.tl 'A later one'")
     after(story, "cosmic notes.tl")
     after(story, "cosmic repl")
-    has(assert(files:read("reply.txt")), said)
+    local letter = assert(files:read("reply.txt"))
+    assert(letter:find(said, 1, true) ~= nil, ("%q then %q"):format(note, letter))
+    assert(not letter:find("\n\n\n", 1, true) and not letter:find("password", 1, true) and not letter:find("abc", 1, true), letter)
   end
+end
+
+local function test_files_come_again_when_all_are_gone()
+  local story, files = sequel("", NAMED)
+  local _ = hint(story)
+  for _, file in ipairs(assert(files:list())) do
+    if file.path ~= ".night-13" then assert(files:remove(file.path)) end
+  end
+  assert(files:read(".night-13") ~= nil)
+  local _ = story:arrive("")
+  assert(files:read("sky.tl") ~= nil)
 end
 
 local function test_who_tries_a_word_is_answered()
@@ -206,6 +222,7 @@ local function test_who_tries_a_word_is_answered()
   assert(after(story, "hello", 0) == "" and after(story, "helo", 127) == "")
   has(hint(story), "blinks")
   assert(files:read(".night-13") ~= nil)
+  assert(after(story, "rm -i .night-13") == "")
   has(after(story, "cat .night-13"), "not in the notes")
 end
 
