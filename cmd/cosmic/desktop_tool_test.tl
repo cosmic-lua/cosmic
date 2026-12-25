@@ -51,6 +51,10 @@ local function test_the_page_is_in_the_program()
   assert(script.status == 200 and script.headers["content-type"]!:find("javascript", 1, true) ~= nil)
   assert(get("/fonts/IBMPlexMono-Regular.woff2").status == 200)
   assert(get("/host.mjs").body == assert(Fs.read("core/wasm/host.mjs")), "the page has the host of core/wasm, by a link")
+  -- The page of an agent runs its scripts in a frame that the browser connects to nothing, and in no other.
+  local held, plain = get("/frame.html?held"), get("/frame.html")
+  assert(held.headers["connection-allowlist"] == "(response-origin)" and held.body:find('<meta name="held">', 1, true) ~= nil)
+  assert(plain.headers["connection-allowlist"] == nil and plain.body:find('<meta name="held">', 1, true) == nil)
   assert(get("/core.wasm").body:sub(1, 4) == "\0asm")
   -- This cosmic carries nobody's desktop, and gives the page what one that does is made of.
   assert(page.body:find("data-carries", 1, true) == nil)
