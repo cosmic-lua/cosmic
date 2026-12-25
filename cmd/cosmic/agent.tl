@@ -78,9 +78,9 @@
 ---                                          carry "attachments", a list of
 ---                                          images and sounds, each a
 ---                                          file's bytes in base64)
----     {"type":"abort"}                     stops the turn at the next
----                                          step (SIGINT stops a tool or
----                                          a request at once)
+---     {"type":"abort"}                     stops the turn, a tool or a
+---                                          reply where it is, as SIGINT
+---                                          does; the words so far stay
 ---     {"type":"resume"}                    finishes an unfinished turn
 ---     {"type":"history"}                   tells the messages so far, each
 ---                                          a message event with
