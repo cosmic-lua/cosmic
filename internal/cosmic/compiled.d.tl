@@ -20,7 +20,7 @@ local record compiled
   call: function(fn: function(...: any): (any...), ...: any): any
   --- Loads the module `name` as `require` does, but its loader gets the elements of `words` as its `...`, in place of the
   --- name `require` hands a module, and may yield, as a program in a page does where it waits. True and the module's
-  --- value; false where nothing ran: one already loaded, one no database holds, or one the binary hands a raw module of
+  --- value; false where nothing ran: one already loaded, one no searcher finds, or one the binary hands a raw module of
   --- the core, which is what its `...` holds.
   run: function(name: string, words: {string}): (boolean, any)
 end

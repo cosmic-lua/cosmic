@@ -86,7 +86,7 @@ void cosmic_store_observe_all (const char *why);
 /* Loads the module named at 1 as `require` does, but its loader gets the
  * elements of the table at 2 as its `...`, in place of the name `require`
  * hands a module, and may yield. Returns true and the module's value, or
- * false where nothing ran: a module already loaded, one no database holds, or
+ * false where nothing ran: a module already loaded, one no searcher finds, or
  * one handed a raw value (`raw_modules`), which is what its `...` holds. */
 int cosmic_store_run (lua_State *L);
 
