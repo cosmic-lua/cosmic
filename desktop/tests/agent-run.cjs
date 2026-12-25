@@ -140,6 +140,8 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   t.reached.length=0;await t.type('cosmic agent ask --model x/y go');
   await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:20000});
   const box=await p.locator('#ask .yes').boundingBox();
+  // Whatever else the page has, and however high it stands, the question lies over it.
+  ok('nothing lies over it',await p.evaluate(({x,y})=>{const one=document.body.appendChild(document.createElement('div'));one.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#fff';const {left,top,width,height}=document.getElementById('ask').getBoundingClientRect(),met=[[x+9,y+9],[left+3,top+3],[left+width-3,top+height-3]].every(([x,y])=>document.elementFromPoint(x,y)?.closest('#ask'));one.remove();return met;},box));
   for(let i=0;i<14;i++){await p.mouse.click(box.x+9,box.y+9);await p.waitForTimeout(250);}
   ok('fast clicks answer nothing',t.reached.length===0&&!(await p.evaluate(()=>document.getElementById('ask').hidden)),t.reached);
   await p.click('#ask .no[aria-disabled=false]');await t.idle();

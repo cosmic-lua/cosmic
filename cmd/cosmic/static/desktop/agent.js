@@ -47,7 +47,7 @@ export class Asker {
     cancelAnimationFrame(this.watching);
     if (!this.waiting.length) return;
     const {node} = this;
-    if (node.parentNode !== document.body && !this.waiting[0].by?.talk?.takes(node, false)) document.body.append(node);
+    if (node.parentNode !== document.body && !this.waiting[0].by?.talk?.takes(node, false)) this.over();
     if (this.moved()) this.settle();
     this.watching = requestAnimationFrame(() => this.watch());
   }
@@ -60,9 +60,16 @@ export class Asker {
   /** Puts the question where it is asked: into the talk with the agent that asks, as long as it is seen whole there, or over
    *  the windows. */
   place() {
-    const one = this.waiting[0], {node} = this, talk = one?.by?.talk;
-    if (talk?.takes(node, true)) return;
+    const {node} = this;
+    node.popover = null;
+    if (!this.waiting[0]?.by?.talk?.takes(node, true)) this.over();
+  }
+  /** Puts it over all that the page has, by the browser's own top layer: no `z-index` reaches it there. */
+  over() {
+    const {node} = this;
     if (node.parentNode !== document.body) document.body.append(node);
+    node.popover = null;
+    if (this.waiting.length) { node.popover = 'manual'; node.showPopover(); }
   }
   show() {
     const one = this.waiting[0];
