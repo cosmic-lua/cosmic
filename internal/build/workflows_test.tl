@@ -3193,8 +3193,8 @@ local function test_only_the_train_holds_the_apps_key()
       table.concat(held, ", "))
   local deploy = job_of(assert(decoded_workflows()[DIR .. "/cloudflare.yml"]).jobs, "deploy")
   local TOKEN <const> = "%${{ secrets%.CLOUDFLARE_API_TOKEN }}"
-  local rest, uses = assert(Json.encode_any(deploy)):gsub(TOKEN, "")
-  assert(uses == 1 and not names_a_secret(rest), "cloudflare.yml's deploy reads more than Cloudflare's token, once")
+  local rest, times = assert(Json.encode_any(deploy)):gsub(TOKEN, "")
+  assert(times == 1 and not names_a_secret(rest), "cloudflare.yml's deploy reads more than Cloudflare's token, once")
   assert(assert(Json.encode_any((step_named(deploy.steps, "put it at Cloudflare")))):find(TOKEN) ~= nil,
     "cloudflare.yml gives the token to another step than the one that needs it")
   local train = job_of(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs, "train")
