@@ -1233,7 +1233,7 @@ export class Host {
         if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, flags}));
         if (node.kind === 'device') return u32(at, this.descriptor({kind: 'device', node, flags}));
         if (how & 8) node.bytes.resize(0);
-        u32(at, this.descriptor({kind: 'file', node, at: 0, flags, rights}));
+        u32(at, this.descriptor({kind: 'file', node, path, at: 0, flags, rights}));
       },
       path_filestat_get: (fd, follow, name, length, at) => { const node = this.found(this.path(fd, name, length, follow & 1)); this.stat(at, node.kind, node); },
       path_create_directory: (fd, name, length) => {

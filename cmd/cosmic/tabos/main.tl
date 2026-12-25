@@ -273,6 +273,9 @@ local class Desk
       signed_in = function(pasted: string): (string) | (nil, Failure)
         local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
         local pkce = self.pkce
+        if pkce == nil and pasted:sub(1, 3) ~= "sk-" then
+          return nil, Failure.new("another terminal signed in meanwhile: ask for a new code with `cosmic key openrouter`")
+        end
         local got, why = OpenRouterSignIn.key(pasted, if pkce ~= nil then pkce.verifier else "" end, { timeout_ns = Clock.seconds(30),
           request = function(method: string, url: string, how: HttpClient.RequestOptions): (HttpClient.Reply) | (nil, Failure)
             return self:browse(method, url, how)

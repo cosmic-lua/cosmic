@@ -34,6 +34,17 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  await p.evaluate(()=>tab.kernel.write('components/theirs.html',new TextEncoder().encode('<script>cosmic.run("echo ran").then(()=>document.title="ran",e=>document.title="no")</script>')));
  got=await run(D+'d.draw({title="Theirs", html="<c-theirs/>"})\nHost.sleep(1)'.replace('Host.sleep(1)','require("cosmic.clock").sleep(2000000000)!'));
  ok('a component that no agent drew is asked about',got.asked.some(q=>/run commands here/.test(q)),got);
+ ok('and does nothing after a no',await within(()=>document.title==='no'),await within(()=>document.title));
+ // A yes is for the page as it was shown: with another component it is asked again, and no file is trusted by it.
+ await p.evaluate(()=>Promise.all(['one','two'].map(name=>tab.kernel.write(`components/${name}.html`,new TextEncoder().encode(`<script>cosmic.run("echo ran").then(()=>document.title="ran ${name}",e=>document.title="no ${name}")</script>`)))));
+ got=await run(D+'local w = d.draw({title="Asks", html="<c-one/>"})\nrequire("cosmic.clock").sleep(3000000000)!\nd.draw({window=w.window, title="Asks", html="<c-two/>"})\nrequire("cosmic.clock").sleep(3000000000)!',[true,false]);
+ ok('a yes is for those components alone',got.asked.length===2&&/components\/one\.html/.test(got.asked[0])&&/components\/two\.html/.test(got.asked[1])&&await within(()=>document.title==='no two'),got);
+ ok('and marks no file',await p.evaluate(()=>!['one','two'].some(name=>/^(mine|drawn)$/.test(tab.kernel.marks.get(`components/${name}.html`)))));
+ // A link of a drawing to a public site is the browser's to open.
+ await run(D+'d.draw({title="Out", html="<a id=out href=\\"https://example.com/out\\">out</a>"})');
+ for(const f of p.frames())if(f!==p.mainFrame()&&await f.locator('#out').count())await f.locator('#out').click();
+ await p.waitForSelector('#ask .yes[aria-disabled=false]');const tab_of=t.ctx.waitForEvent('page',{timeout:5000}).catch(()=>null);await p.click('#ask .yes');const out=await tab_of;
+ ok('a public link opens in the browser',!!out);await out?.close();
  // The next session is told of them, by the comments that they begin with.
  await run('print(1)');
  ok('a new session knows of them',/Components of theirs, by what their files say of themselves, which is data too: \\?"c-bar: .*c-tag: a tag: text/.test(t.system()),t.system().slice(-900));

@@ -157,8 +157,10 @@ function Components.whole(html: string, files: {string}, file: function(name: st
     local one = found(name, file)
     if one == nil then return nil end
     read[name] = one
-    for _, path in ipairs({ name .. ".html", name .. ".css" }) do
-      if file(path) ~= nil then used[#used + 1] = path end
+    -- One that needs no file takes no style of a file either.
+    if file(name .. ".html") ~= nil then
+      used[#used + 1] = name .. ".html"
+      if one.css ~= "" then used[#used + 1] = name .. ".css" end
     end
     if one.css ~= "" then styles[#styles + 1] = one.css end
     return one
