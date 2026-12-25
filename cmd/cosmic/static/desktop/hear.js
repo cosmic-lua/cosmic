@@ -35,7 +35,7 @@ export class Ear {
   /** Ends what is being said, and waits until its words stand in the field: false where some did not come. */
   async ends() {
     const {live, over} = this;
-    this.failed = false;
+    this.failed = false; this.ending = true;
     // Nothing was said before the browser gave the microphone.
     if (this.state === 'asks') this.quits();
     if (this.state === 'rests') return true;
@@ -48,7 +48,7 @@ export class Ear {
   }
   /** Lets go of what is being said: no words of it come any more. */
   quits() { const {live, recorder} = this; this.live = this.recorder = this.turn = null; live?.abort(); if (recorder?.state === 'recording') recorder.stop(); if (this.state !== 'rests') this.shows('rests'); }
-  begin() { return hears ? this.listens() : this.records(); }
+  begin() { this.ending = false; return hears ? this.listens() : this.records(); }
   /** Has the browser hear, whose words come while they are said. It must start in the press itself. */
   listens() {
     const {text} = this, live = this.live = new hears(), before = text.value.slice(0, text.selectionStart), after = text.value.slice(text.selectionEnd), from = before && !/\s$/.test(before) ? before + ' ' : before;
@@ -72,6 +72,8 @@ export class Ear {
       if (error !== 'service-not-allowed') return this.told(`Apple did not write it down: ${error}`);
       hears = null;
       for (const one of ears) if (one.state === 'rests') one.shows('rests');
+      // Who ends it now does not speak any more.
+      if (this.ending) { this.failed = true; done(); return this.told('Apple does not write it down for this page. Speak again: another company writes it down then.'); }
       if (this.type) this.records().then(done, done); else { done(); this.told(`This browser does not write down speech: ${error}`); }
     };
     live.onend = () => { clearTimeout(late); if (this.live === live) { this.live = null; this.shows('rests'); } if (hears) done(); };

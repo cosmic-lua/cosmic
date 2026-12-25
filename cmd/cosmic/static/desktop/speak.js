@@ -17,9 +17,9 @@ export function speaks(desk, {hear, say}) {
   text.addEventListener('input', () => { why.textContent = ''; fit(); });
   ear.node.addEventListener('state', fit);
   // The browser takes the microphone only in the press itself.
-  open.onclick = () => { begun++; why.textContent = ''; said.showPopover(); ear.begin(); fit(); };
-  off.onclick = () => { text.value = ''; said.hidePopover(); };
-  said.addEventListener('beforetoggle', event => { if (event.newState === 'closed') ear.quits(); });
+  open.onclick = () => { begun++; why.textContent = ''; said.showPopover(); if (ear.state === 'rests') ear.begin(); fit(); };
+  off.onclick = () => { ear.quits(); text.value = ''; said.hidePopover(); };
+  said.addEventListener('beforetoggle', event => { if (event.newState === 'closed') ear.ends(); });
   send.onclick = async () => {
     const mine = begun;
     send.disabled = true;
