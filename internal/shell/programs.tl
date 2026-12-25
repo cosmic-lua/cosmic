@@ -415,6 +415,7 @@ function Programs.page(url: string): Programs.Served?
   if file == nil then return nil end
   return {
     input = Flow.input(function(): (string | false) | (nil, Failure)
+      Flow.rest()
       return Descriptor.read(file.fd)
     end),
     output = Flow.output(function(text: string): (true) | (nil, Failure)

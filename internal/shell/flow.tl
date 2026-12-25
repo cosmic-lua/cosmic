@@ -38,14 +38,28 @@ local function give_up(why: Failure): never
   quit(1, why.message)
 end
 
---- What a command writes. It holds a little of it until [`Output.flush`], which the shell calls when the command ends.
-local class Output
+local interface Holder
+  flush: function(Holder)
+end
+
+--- The outputs in which each task may hold something.
+local holding: mut {Coroutine: mut {Holder: boolean}} = setmetatable({}, { __mode = "k" })
+
+--- What a command writes. It holds a little of it until [`Output.flush`], which the shell calls when the command ends, or
+--- until its task waits for something to read ([`Flow.rest`]).
+local class Output is Holder
   put: function(string): (true) | (nil, Failure)
   mut held: mut {string}
   mut size: integer
 
   function write(self, text: string)
     if text == "" then return end
+    if self.size == 0 then
+      local task = coroutine.running()
+      local mine = holding[task] or {}
+      mine[self] = true
+      holding[task] = mine
+    end
     self.held[#self.held + 1] = text
     self.size = self.size + #text
     if self.size >= HELD then self:flush() end
@@ -208,6 +222,16 @@ local record Pipe
   to: Open
 end
 
+--- Hands on what the task that runs now has written and still holds, before it waits for more to read: so what comes out of
+--- `tail -f log | grep word` is there as soon as it can be.
+local function rest()
+  local task = coroutine.running()
+  local mine = holding[task]
+  if mine == nil then return end
+  holding[task] = nil
+  for output in pairs(mine) do output:flush() end
+end
+
 local record Flow
   type Pipe = Pipe
   type Quit = Quit
@@ -217,6 +241,7 @@ local record Flow
   quit: function(status: integer, why?: string): never
   leave: function(status: integer, why?: string): never
   give_up: function(Failure): never
+  rest: function()
 end
 
 --- What `trouble`, which a command raised, ended it with, or nil where it is an error.
@@ -239,6 +264,7 @@ end
 Flow.quit = quit
 Flow.leave = leave
 Flow.give_up = give_up
+Flow.rest = rest
 
 --- What Ctrl-C ends a command with.
 function Flow.stopped(): Flow.Quit
@@ -295,8 +321,12 @@ function Flow.pipe(): Flow.Pipe
   local function fill(): (string | false) | (nil, Failure)
     while size == 0 do
       if unwritten then return false end
-      local ok, why = come:wait()
-      if ok == nil then return nil, why end
+      rest()
+      -- The one that writes may have gone on meanwhile.
+      if size == 0 and not unwritten then
+        local ok, why = come:wait()
+        if ok == nil then return nil, why end
+      end
     end
     local text = table.concat(parts, "", first)
     parts, first, size = {}, 1, 0
