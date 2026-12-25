@@ -1297,7 +1297,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   if not result.broken then
     for _, w in ipairs(result.warnings) do
       -- Lax, an unused name is let pass; an unread value, the sign of a wrong name, is still told.
-      if options.lax ~= true or not w.code:find("^unused_") then
+      if (options.lax ~= true or not w.code:find("^unused_")) and (options.goes_on ~= true or w.code ~= "unread") then
         local line = ErrorRender.line(file, w)
         told[#told + 1] = { text = line, file = file, problem = w }
       end

@@ -46,21 +46,23 @@ local function declared(names: {string}, name: string): boolean
 end
 
 function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
+  local complain = bare.complainer("repl", io.err)
   local session, trouble = Repl.new()
   if session == nil then
-    io.err("cosmic: repl: " .. trouble)
+    complain(trouble)
     return 5
   end
   if file ~= nil then
     local text, why = Fs.read(file)
     if text == nil then
-      io.err("cosmic: repl: " .. tostring(why))
+      complain(tostring(why))
       return 5
     end
-    local answer = session:enter(text)
+    -- A script's first line is for the kernel; its number stays.
+    local answer = session:enter((text:gsub("^#!", "--")))
     if answer.outcome ~= "ran" then
       local words = if answer.outcome == "more" then "it is not whole" else answer.text end
-      io.err("cosmic: repl: " .. file .. ":" .. TerminalText.lines(words))
+      complain(file .. ": " .. words)
       return if answer.outcome == "raised" then 5 else 4 end
     end
   end
@@ -74,29 +76,35 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
     if said ~= "" then
       local wrote, lost = io.out(said)
       if not wrote then
-        io.err("cosmic: repl: " .. bare.lost(lost))
+        complain(bare.lost(lost))
         return 5
       end
       said = ""
     end
     local line: (string | false)?
     local why: Failure?
+    -- A line of a file or of a paste may be empty: only one that is typed gives an entry up.
+    local pasted = not prompt
     if read ~= nil then
       local typed, lost = read(ask)
       if typed ~= nil and typed.outcome == "interrupted" then
         entry = ""
         continue
       end
-      if typed ~= nil then line = if typed.outcome == "end" then false else typed.text end end
+      if typed ~= nil then
+        line = if typed.outcome == "end" then false else typed.text end
+        pasted = typed.pasted
+      end
       why = lost
     else
       line, why = io.lines:next()
     end
     if line == nil then
-      io.err("cosmic: repl: " .. tostring(why))
+      complain(tostring(why))
       return 5
     end
     if line == false then
+      if entry ~= "" then complain("the input ends inside an entry, which did not run") end
       return 0
     end
     local command = if entry == "" then line:match("^%s*:(%a*)%s*$") else nil end
@@ -109,7 +117,7 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
       said = table.concat(session:names(), " ") .. "\n"
     elseif command ~= nil then
       said = HELP
-    elseif entry ~= "" and line:find("%S") == nil then
+    elseif entry ~= "" and not pasted and line:find("%S") == nil then
       entry = ""
     else
       local text = entry .. line

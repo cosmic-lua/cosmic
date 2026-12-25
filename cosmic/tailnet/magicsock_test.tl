@@ -18,6 +18,7 @@ local Magicsock = require("cosmic.tailnet.magicsock")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
+local Stream = require("cosmic.stream")
 local Stun = require("cosmic.tailnet.stun")
 local Test = require("cosmic.test")
 local derp_fixture = require("internal.build.derp_fixture")
@@ -159,6 +160,60 @@ local function test_derp_then_direct_then_derp_again()
     for _, task in ipairs(runs) do
       assert(task:join(Clock.seconds(5)))
     end
+    stop_background()
+  end)
+end
+
+--- With a WebSocket two sockets reach each other through DERP alone, with
+--- no UDP bound, also after a change of the network.
+local function test_a_web_socket_needs_no_udp()
+  Poll.run(function()
+    local server = derp_fixture.start_derp(spawn)
+    local map = assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, 1) } })!))
+    local opened = 0
+    -- What a browser does: its handshake is over before the first byte of DERP.
+    local function web_socket(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
+      assert(url:find("^ws://") ~= nil and protocols[1] == "derp", url)
+      opened = opened + 1
+      local conn = assert(Net.connect(Net.tcp("127.0.0.1", server.port), { timeout_ns = Clock.seconds(5) }))
+      assert(conn:write("GET /derp HTTP/1.1\r\nHost: derp\r\nConnection: Upgrade\r\nUpgrade: DERP\r\n\r\n"))
+      local head = ""
+      while head:sub(-4) ~= "\r\n\r\n" do
+        local byte, why = conn:read(1)
+        if not (byte is string) then error(tostring(why)) end
+        head = head .. byte
+      end
+      return conn
+    end
+    local got: mut {string} = {}
+    local socks: mut {Magicsock.Socket} = {}
+    local nodes = { Key.generate("x25519"), Key.generate("x25519") }
+    for i = 1, 2 do
+      local sock = assert(Magicsock.new{ node = nodes[i]!, disco = Key.generate("x25519"), derp_http = true, clock = clock, seed = 1,
+        web_socket = web_socket, receive = function(data: string) got[#got + 1] = data end })
+      sock:set_derp_map(map)
+      sock:set_peers({ { public = nodes[3 - i]!.public.bytes, disco = "", endpoints = {}, home_derp = 900 } })
+      spawn(function() sock:run() end)
+      socks[i] = sock
+    end
+    local first, second = socks[1]!, socks[2]!
+    eventually(function(): boolean return first:home_derp() == 900 and second:home_derp() == 900 end, "a home with no STUN")
+    eventually(function(): boolean
+      return server.clients[nodes[1]!.public.bytes] ~= nil and server.clients[nodes[2]!.public.bytes] ~= nil
+    end, "both on DERP")
+    assert(first:send("one", nodes[2]!.public.bytes))
+    eventually(function(): boolean return got[1] == "one" end, "the first datagram")
+    assert(#first.udp == 0 and #first:endpoints() == 0)
+    now = now + Clock.minutes(5)
+    first:tick()
+    first:rebind()
+    eventually(function(): boolean
+      local _ = first:send("two", nodes[2]!.public.bytes)
+      return got[#got] == "two"
+    end, "a datagram after a rebind")
+    assert(#first.udp == 0 and opened >= 2)
+    first:close()
+    second:close()
     stop_background()
   end)
 end

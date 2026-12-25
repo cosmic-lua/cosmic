@@ -322,7 +322,7 @@ local record Options
   --- Opens a WebSocket that carries bytes, by its URL and the
   --- subprotocols to offer: control and DERP are then reached by it
   --- alone, and no UDP socket is bound. For a program in a browser.
-  --- `control_key` has to be given with it.
+  --- `control_key` has to be given with it: [`Tailnet.new`] raises.
   web_socket?: Exchange.WebSocketDial
   --- Makes the socket that carries WireGuard's datagrams:
   --- [`Magicsock.new`] where nil. A test gives a stand-in that hands
@@ -2987,6 +2987,9 @@ end
 function Tailnet.new(opts: Options): Node
   Poll.checked_ns(opts.followup_ns, "tailnet", "opts.followup_ns", 2)
   if opts.followup_ns == 0 then error("tailnet: opts.followup_ns must be at least 1", 2) end
+  if opts.web_socket ~= nil and opts.control_key == nil then
+    error("tailnet: opts.web_socket needs opts.control_key", 2)
+  end
   local state = opts.state
   local store: Store.State
   if state == nil then

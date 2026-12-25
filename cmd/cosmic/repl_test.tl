@@ -3,6 +3,7 @@
 
 local type _ = require("cosmic.json")
 local type _ = require("cosmic.fs")
+local type _ = require("cosmic.defer")
 local Repl = require("internal.build.repl")
 local Stream = require("cosmic.stream")
 local verb = require("cmd.cosmic.repl")
@@ -109,6 +110,81 @@ local function test_an_entry_goes_on()
   local out, err = talked("local s = [[a\nb]]\ns\nfor i = 1, 2 do\n\n1\n", true)
   same(err, "")
   same(out, "> | > \"a\\nb\"\n> | > 1\n> ")
+end
+
+local function test_a_name_is_stored_in_before_it_is_read()
+  local out, err = talked("local s = 1\ns = 2\ns\n")
+  same(err, "")
+  same(out, "2\n")
+end
+
+--- Two values of two types never share a name's place, in one entry or in two.
+local function test_a_name_declared_again_has_a_place_of_its_own()
+  local out, err = talked([[
+local x = 1 local function f(): integer return x end local x = "s"
+f() + 1
+x
+local x = { get = function(): string return x end } local y = x.get()
+y .. x.get()
+local x = 5
+local function g(): integer return x end x = 6 local x = "a" .. tostring(x)
+tostring(g()) .. x
+local x = function(x: integer): integer return x end
+x(3)
+local class A n: integer function one(self): integer return self.n end end local a: A = { n = 1 }
+local function h(): integer return a:one() end local class A s: string end
+h()
+local n = 1 local t = { n = 2, f = function(): integer return -n end } local n, m = #"four", (t.f())
+n + m
+local tostring = tostring
+tostring(1)
+]])
+  same(err, "")
+  same(out, '2\n"s"\n"ss"\n"6a6"\n3\n1\n3\n"1"\n')
+end
+
+local function test_a_name_of_the_session_is_not_closed()
+  local out, err = talked([[
+local d <close> = Defer.new(function() end)
+local n = 0
+do local d <close> = Defer.new(function() n = n + 1 end) end
+local f = function() local d <close> = Defer.new(function() n = n + 1 end) end
+f()
+n
+]])
+  same(out, "2\n")
+  matches(err, "never closed: write `do local d <close>")
+end
+
+--- An error names its line, whatever stands before it.
+local function test_an_error_in_a_later_piece_has_its_line()
+  local _, err = talked("do\nlocal _ = 1\nend local a = 1 local b = {\na,\n} local c = 2 error(\"here\")\n")
+  matches(err, "repl:5: here")
+end
+
+local function test_a_value_that_raises_as_it_is_shown_leaves_the_session()
+  local out, err = talked([[
+local class Bad
+  function __tostring(self): string error("no words") end
+end
+local b: Bad = {}
+b
+error(b)
+1
+]])
+  same(out, "1\n")
+  matches(err, "no words\n.*raises when it is shown")
+end
+
+local function test_an_empty_line_of_a_pipe_is_a_part_of_its_entry()
+  local out, err = talked("local function f(): integer\n  local x = 1\n\n  return x\nend\nf()\nfor i = 1, 3 do\nprint(i)\n")
+  same(out, "1\n")
+  matches(err, "the input ends inside an entry")
+end
+
+local function test_a_module_is_no_name_of_the_session()
+  local out, _ = talked("Json.encode({ 1 })\nlocal n = 1\n:names\n")
+  same(out, "\"[1]\"\nn\n")
 end
 
 local function test_a_type_and_a_kept_checker()

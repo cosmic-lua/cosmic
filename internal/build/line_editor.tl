@@ -83,6 +83,8 @@ end
 local record History
   lines: mut {string}
   mut ahead: string
+  --- Whether `ahead` begins inside a paste, which the terminal puts between two marks.
+  mut pasting?: boolean
 end
 
 --- The colors of a line's text, as escapes that move nothing.
@@ -162,6 +164,11 @@ local class Line
           at = at + (if broken ~= nil then #broken elseif keys:find("^[ -~]", at + 1) ~= nil then 2 else 1 end)
           continue
         end
+        if escape == "\27[200~" or escape == "\27[201~" then
+          self.history.pasting = escape == "\27[200~"
+          at = at + #escape
+          continue
+        end
         key = escape
       elseif c >= "\128" then
         local size = if c >= "\240" then 4 elseif c >= "\224" then 3 else 2 end
@@ -182,6 +189,15 @@ local class Line
         end
       end
       at = at + #key
+      -- A key that came alone was pressed: the program that ran, or the terminal, took the end of the paste.
+      if #key == #keys and key:find("^%c") ~= nil and key ~= "\r" and key ~= "\n" and key ~= "\t" then
+        self.history.pasting = false
+      end
+      -- What is pasted is text, whatever keys its bytes are.
+      if self.history.pasting == true and #key == 1 and key ~= "\r" and key ~= "\n" and key ~= "\t" then
+        continue
+      end
+      if self.history.pasting == true and c == "\27" then continue end
       if key == "\r" or key == "\n" then
         self.rest = keys:sub(if key == "\r" and keys:sub(at, at) == "\n" then at + 1 else at end)
         return "line"
@@ -236,6 +252,8 @@ local record LineEditor
     outcome: Outcome
     --- What was typed.
     text: string
+    --- Whether the end of the line was pasted, not typed.
+    pasted: boolean
   end
 
   --- The line and where its caret is.
@@ -285,11 +303,15 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
   if saved == nil then return nil, Failure.system(errno) end
   local raw, _, refused = sys.tcraw(input)
   if not raw then return nil, Failure.system(refused) end
-  local _ <close> = Defer.new(function() local _, _ = sys.tcsetattr(input, saved) end)
+  local _ <close> = Defer.new(function()
+    local _, _ = put(output, "\27[?2004l")
+    local _, _ = sys.tcsetattr(input, saved)
+  end)
   local state = LineEditor.new(prompt, paint, history)
   -- What was printed before may have left its last line with no end, which the first drawing would clear: these spaces go
   -- on to the next row then, and fill this one where it is empty.
-  local begun, broken = put(output, (" "):rep(columns_of(output)) .. "\r")
+  -- The terminal is asked to mark what is pasted.
+  local begun, broken = put(output, "\27[?2004h" .. (" "):rep(columns_of(output)) .. "\r")
   if begun == nil then return nil, broken end
   while true do
     local outcome = state:take(history.ahead)
@@ -306,12 +328,12 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
         lines[#lines + 1] = text
         if #lines > KEPT then table.remove(lines, 1) end
       end
-      return { outcome = outcome, text = text }
+      return { outcome = outcome, text = text, pasted = history.pasting == true }
     end
     local ready, late = Poll.readable(input)
     if ready == nil then return nil, late end
     local keys, _, failed = sys.read(input, 4096)
-    if keys == "" then return { outcome = "end", text = "" } end
+    if keys == "" then return { outcome = "end", text = "", pasted = false } end
     if keys ~= nil then
       history.ahead = history.ahead .. keys
     elseif failed ~= sys.EAGAIN and failed ~= sys.EINTR then

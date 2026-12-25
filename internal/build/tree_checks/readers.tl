@@ -419,6 +419,7 @@ local loaders: {string: string} = {
   ["internal/build/load_module.tl"] = "the named loader: the constant chunk `return require((...))`",
   ["internal/build/lua_tail.tl"] = "the Lua the compiler wrote, loaded in an environment of its own to dump its bytecode or to probe its locals",
   ["cmd/cosmic/sandbox.tl"] = "the script the checker compiled ([`internal.build.standalone`]'s `code`), as the main of a sealed program",
+  ["internal/build/repl.tl"] = "the constant chunks that give an entry of `cosmic repl` its globals, run it and read a table it gave",
   ["internal/build/standalone.tl"] = "the Lua the checker compiled from a file or a `-e` chunk, or kept from such a compile",
   ["internal/build/template_fixture.tl"] = "the Lua of a template a test compiled, loaded to render the test's page",
   ["internal/build/test_worker.tl"] = "the constant chunk that reads a value's metatable in the form the compiler writes",
