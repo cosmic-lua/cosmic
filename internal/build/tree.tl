@@ -7,7 +7,6 @@
 
 local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 
@@ -49,8 +48,10 @@ end
 function tree.own_tool(root: string, executable?: string): boolean?, string
   local running = executable
   if running == nil then
-    local found, trouble = Proc.executable()
+    -- A program in a page has no file it was started from, so it is in no build directory.
+    local found, trouble, errno = sys.executable()
     if found == nil then
+      if errno == sys.ENOSYS then return false, "" end
       return nil, tostring(trouble)
     end
     running = found

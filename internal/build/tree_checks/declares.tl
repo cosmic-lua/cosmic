@@ -111,7 +111,7 @@ local requirers: {string: Restriction} = {
       "literal name, `require(\"cosmic.fs\")`, or picks from a table of such requires",
   },
   ["internal.cosmic.compiled"] = {
-    files = { "internal.build.lua_tail", "cmd.cosmic.sandbox", "internal.build.standalone", "internal.build.test_worker", "internal.build.fact_hook_test",
+    files = { "internal.build.lua_tail", "cmd.cosmic.sandbox", "internal.build.repl", "internal.build.standalone", "internal.build.test_worker", "internal.build.fact_hook_test",
       "core.class_form_test", "core.surface_test", "lang.check_programs", "lang.codegen_test", "internal.build.lua_tail_test", "internal.build.pipeline_test",
       "cosmic.coverage_test", "internal.build.load_module", "internal.build.child_policy_database_fixture", "internal.build.coverage.syntax_lines_test",
       "test.coverage_cache_test", "test.coverage_name_test" },
@@ -122,7 +122,7 @@ local requirers: {string: Restriction} = {
   },
   ["internal.cosmic.globals"] = {
     files = { "cosmic.fuzz", "internal.build.load_module",
-      "cmd.cosmic.sandbox", "internal.build.sealed_worker_test", "internal.build.standalone",
+      "cmd.cosmic.sandbox", "internal.build.repl", "internal.build.sealed_worker_test", "internal.build.standalone",
       "internal.build.test_closure_diagnostic_test", "internal.build.test_closure_test", "internal.build.test_worker_test", "core.load_env_test", "core.surface_test",
       "cosmic.coverage_test", "cosmic.flags_test", "lang.stdlib_test", "test.coverage_cache_test" },
     why = "only the modules that run a program or a hook as a chunk of Lua text take the globals whole, as its " ..
