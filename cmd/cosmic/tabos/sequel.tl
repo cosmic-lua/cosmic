@@ -1,6 +1,9 @@
 --- The files of the second part of the story, which come once the letter was read: the lights that somebody sends, the
---- program that reads them, and the one that makes a postcard. desktop/runs.mjs reads them here too.
+--- program that reads them, a note that `ls -a` finds, and the program that makes a postcard. desktop/runs.mjs reads them here too.
 local SEQUEL <const>: {string: string} = {
+  [".night-13"] = [==[
+Night 13. I said that I had to go, and I am still here. I walked to the end of the file. There is a newline, and after it nothing, and then somebody writes another line.
+]==],
   ["signal.csv"] = [==[
 light,dark
 1,1
