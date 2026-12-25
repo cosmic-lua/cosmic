@@ -109,6 +109,25 @@ local function test_a_paused_turn_is_left_to_be_resumed()
   assert(#assert(Sessions.load(db, assert(s.id))).messages == 16)
 end
 
+--- The user's stop, and a spent budget, end the turn though it was to be paused.
+local function test_a_stop_and_a_budget_go_before_a_pause()
+  local one: Json.Value = { content = { say_call("t1", "one") }, stop_reason = "tool_use" }
+  local s, a = kept({ one, text_reply("never") })
+  local opened = false
+  s.pausing = function(): boolean
+    opened = true
+    return true
+  end
+  s.stopping = function(): boolean return #a.sent == 1 end
+  local ok, _ = s:prompt("go")
+  assert(not ok and s.stopped and not s.paused and not opened and not s:unfinished() and #a.sent == 1)
+  s, a = kept({ one, text_reply("never") })
+  s.pausing = function(): boolean return true end
+  s.budget = { turns = 1 }
+  ok, _ = s:prompt("go")
+  assert(not ok and s.spent and not s.paused and not s:unfinished() and #a.sent == 1)
+end
+
 local function test_the_user_stops_and_steers_a_turn()
   local two: Json.Value = { content = { say_call("t1", "one"), say_call("t2", "two") },
     stop_reason = "tool_use" }

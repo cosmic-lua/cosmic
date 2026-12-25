@@ -1763,6 +1763,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
   local cheaper = 0
   -- Whether the last request was sent once more, as its reply failed before any piece of it came.
   local sent_again = false
+  -- Whether the last reply's tool calls ran, and their results are kept.
+  local calls_ran = false
   s.affordable = nil
   learn_context(s)
   learn_read(s)
@@ -1772,6 +1774,14 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     if over ~= nil then
       s.spent = true
       return fail(s, over)
+    end
+    local pausing = s.pausing
+    if calls_ran and pausing ~= nil and pausing() then
+      s.paused = true
+      -- The resume that follows is no new try of a turn that failed.
+      local marked, mark_why = mark(s, s.restarts - 1, false)
+      if not marked then return nil, mark_why end
+      return nil, Failure.new("the turn is paused")
     end
     -- Why the budget is spent, where the summary to come spent it.
     local summary_over: string? = nil
@@ -2042,15 +2052,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           (if s.affordable == request.max_tokens then ", which a refusal for the credit left lowered to " ..
               tostring(s.affordable) else "" end))
     end
-    local pausing = s.pausing
-    if #results > 0 and pausing ~= nil and pausing() then
-      s.paused = true
-      -- The resume that follows is no new try of a turn that failed.
-      local marked, mark_why = mark(s, s.restarts - 1, false)
-      if not marked then return nil, mark_why end
-      return nil, Failure.new("the turn is paused")
-    end
-    if #results == 0 then
+    calls_ran = #results > 0
+    if not calls_ran then
       if stopped(s) then return stop(s) end
       -- What the user sent while the model wrote is the next of the turn.
       local more = steering(s)

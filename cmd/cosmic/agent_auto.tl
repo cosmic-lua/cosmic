@@ -76,13 +76,13 @@ end
 --- The judge of one session.
 local class Judged
   --- The conversation as it stands, nil and why where it cannot be read.
-  talk: function(): (Talk) | (nil, Failure)
+  mut talk: function(): (Talk) | (nil, Failure)
   --- Asks the person; nil where nobody is there.
   person?: Ask.Asker
   --- What a note begins with where the judge is not sure and `person` is nil.
   unsure_said: string
   --- Hears each answer of the judge once.
-  note: function(note: Note)
+  mut note: function(note: Note)
   --- What was answered at this place of the conversation, by the act.
   mut kept: mut {string: Kept}
   --- That place: how many messages there are. A tool call that runs adds none.
@@ -104,6 +104,11 @@ local class Judged
   keep: function(does: string, given: string): (true) | (nil, Failure)
   --- Held while one act is judged by [`Judged:refusal`], so that the next is judged with it.
   one: Poll.Lock
+
+  --- Goes on with a session that was started again: what was refused still counts.
+  function moves(self, talk: function(): (Talk) | (nil, Failure), note: function(note: Note))
+    self.talk, self.note, self.place = talk, note, -1
+  end
 
   --- What the judge says of `does` with `given` ([`Judge.Act`]), which the calls that run now would do: nil where the
   --- task that asks was cancelled. Where `each`, a yes is for this one time alone, and the next is judged anew. `unread`
@@ -262,9 +267,8 @@ local record Auto
     --- A path to open to its sandbox, and the letters; empty for a question.
     path: string
     letters: string
-    --- What it asks the person whether it may do, with what, and why the judge is not sure; empty for a path.
-    does: string
-    given: string
+    --- What it asks the person, and why the judge is not sure; empty for a path.
+    question: string
     why: string
   end
 
@@ -276,6 +280,8 @@ local record Auto
     mut auto: boolean
     --- What it asked to have opened and got no answer about, the first of it first.
     requests: mut {Auto.Request}
+    --- The numbers of those it waits for no more.
+    cancelled: mut {integer}
   end
 
   --- What a session let by, for its judge to weigh the next act with.
@@ -296,8 +302,8 @@ local record Auto
     said: function(): Said
     --- Sends the session a note.
     note: function(note: Note)
-    --- Answers its request `n`: `refused` says why it is not opened, nil that it is.
-    answer: function(n: integer, refused?: string)
+    --- Answers its request `n`: `refused` says why it is not opened, nil that it is, and `already` that it was before.
+    answer: function(n: integer, refused?: string, already?: boolean)
     --- Waits until it may have said something; false where the wait was cancelled.
     wait: function(): boolean
     --- Closes both pipes, once the session has ended or could not start.
@@ -315,8 +321,8 @@ local record Auto
     --- Asks to have `path` opened, and waits for the answer: why it is not; nil where it is, once the session starts
     --- again.
     request: function(path: string, letters: string): string?
-    --- Asks the person, by the starter's terminal, whether the session may do `does` ([`Judged.confirm`]).
-    confirm: function(does: string, given: string, why: string): boolean?
+    --- Asks the person `question` by the starter's terminal, and says why: nil where the wait was cancelled.
+    confirm: function(question: string, why: string): boolean?
     --- Whether something was opened: the session is to end, and is started again.
     opened: function(): boolean
   end
@@ -353,7 +359,7 @@ function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
     if not set then return nil, Failure.new("auto mode: " .. tostring(why)) end
   end
   local rest = ""
-  local said: Auto.Said = { auto = auto, requests = {} }
+  local said: Auto.Said = { auto = auto, requests = {}, cancelled = {} }
   return {
     fds = { [ID_FD] = up.writer, [NOTES_FD] = down.reader },
     said = function(): Auto.Said
@@ -371,10 +377,12 @@ function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
           local read, _ = Json.decode_object(line)
           local fields = read or {}
           local n = fields["n"]
-          if n is integer then
+          if n is integer and fields["cancelled"] == true then
+            said.cancelled[#said.cancelled + 1] = n
+          elseif n is integer then
             local request: Auto.Request = { n = n, path = Json.string_of(fields["path"]) or "",
-              letters = Json.string_of(fields["letters"]) or "", does = Json.string_of(fields["does"]) or "",
-              given = Json.string_of(fields["given"]) or "", why = Json.string_of(fields["why"]) or "" }
+              letters = Json.string_of(fields["letters"]) or "", question = Json.string_of(fields["question"]) or "",
+              why = Json.string_of(fields["why"]) or "" }
             said.requests[#said.requests + 1] = request
           end
         end
@@ -386,9 +394,10 @@ function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
       local text = assert(Json.encode({ does = note.does, allowed = note.allowed, why = note.why }))
       local _, _ = sys.write(down.writer, text .. "\n")
     end,
-    answer = function(n: integer, refused?: string)
+    answer = function(n: integer, refused?: string, already?: boolean)
       local fields: mut {string: Json.Value} = { n = n }
-      if refused ~= nil then fields["refused"] = refused end
+      if refused ~= nil then fields["refused"] = String.as_utf8(refused) end
+      if already == true then fields["already"] = true end
       local _, _ = sys.write(down.writer, assert(Json.encode(fields)) .. "\n")
     end,
     wait = function(): boolean
@@ -425,7 +434,9 @@ function Auto.held(): Auto.Held
       local n = fields["n"]
       if n is integer then
         answers[n] = Json.string_of(fields["refused"]) or ""
-        if fields["refused"] == nil and paths[n] == true then opened = true end
+        if fields["refused"] == nil and fields["already"] == nil and paths[n] == true then
+          opened = true
+        end
       else
         local note: Note = { does = Json.string_of(fields["does"]) or "", allowed = fields["allowed"] == true,
           why = Json.string_of(fields["why"]) or "" }
@@ -440,15 +451,21 @@ function Auto.held(): Auto.Held
     local n = asked
     if opens then paths[n] = true end
     fields["n"] = n
-    local text = assert(Json.encode(fields))
+    local text, bad = Json.encode(fields)
+    if text == nil then return "the request could not be sent: " .. tostring(bad) end
+    -- The starter's terminal shows no question that nobody waits for.
+    local function gone(): string?
+      local _, _ = sys.write(ID_FD, assert(Json.encode({ n = n, cancelled = true })) .. "\n")
+      return nil
+    end
     local sent, why = sys.write(ID_FD, text .. "\n")
     if sent ~= #text + 1 then return "the request could not be sent: " .. tostring(why) end
     while answers[n] == nil do
       -- Another request's wait may have read this one's answer.
       local ready, wait_why = Poll.readable(NOTES_FD, Clock.ms(200))
-      if ready == nil and wait_why.kind ~= "timeout" then return nil end
+      if ready == nil and wait_why.kind ~= "timeout" then return gone() end
       local here, _ = Clock.sleep(0)
-      if here == nil then return nil end
+      if here == nil then return gone() end
       take()
     end
     return answers[n]
@@ -458,8 +475,8 @@ function Auto.held(): Auto.Held
       local said = ask({ path = path, letters = letters }, true)
       return if said == nil then "stopped" elseif said == "" then nil else said end
     end,
-    confirm = function(does: string, given: string, why: string): boolean?
-      local said = ask({ does = does, given = given, why = why }, false)
+    confirm = function(question: string, why: string): boolean?
+      local said = ask({ question = question, why = why }, false)
       return if said == nil then nil else said == "" end
     end,
     opened = function(): boolean
