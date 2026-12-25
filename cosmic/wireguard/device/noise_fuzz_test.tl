@@ -1,11 +1,11 @@
---- A fuzz property for [`cosmic.tailnet.wireguard.noise`]: each kind of
+--- A fuzz property for [`cosmic.wireguard.device.noise`]: each kind of
 --- message is taken only while the bytes its keys cover are the ones that
 --- were sent, and one refused leaves the handshake as it was.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
 local Key = require("cosmic.key")
-local Noise = require("cosmic.tailnet.wireguard.noise")
+local Noise = require("cosmic.wireguard.device.noise")
 local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true }

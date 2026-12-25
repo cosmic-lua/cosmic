@@ -35,7 +35,7 @@ local Test = require("cosmic.test")
 local Time = require("cosmic.time")
 local Tls = require("cosmic.tls")
 local Web = require("cosmic.web")
-local Wireguard = require("cosmic.tailnet.wireguard")
+local Wireguard = require("cosmic.wireguard.device")
 local acme_fixture = require("internal.build.acme_fixture")
 local derp_fixture = require("internal.build.derp_fixture")
 

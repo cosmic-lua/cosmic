@@ -1,4 +1,4 @@
---- Proves [`cosmic.tailnet.wireguard.noise`] against vectors wireguard-go
+--- Proves [`cosmic.wireguard.device.noise`] against vectors wireguard-go
 --- (github.com/tailscale/wireguard-go v0.0.0-20261214192152-a5278373c5e5)
 --- emitted from its own noise-protocol.go and cookie.go, with fixed
 --- static keys: each side's messages, given the ephemeral keys, indices
@@ -9,7 +9,7 @@
 
 local Codec = require("cosmic.codec")
 local Key = require("cosmic.key")
-local Noise = require("cosmic.tailnet.wireguard.noise")
+local Noise = require("cosmic.wireguard.device.noise")
 
 local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
