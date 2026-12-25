@@ -70,7 +70,9 @@ OUT("hear") const char *hear(const float *pcm, int n) {
     if (quiet(pcm + at, size)) continue;
     transcribe_run_params run;
     transcribe_run_params_init(&run);
-    if (transcribe_run(session, pcm + at, size, &run) != TRANSCRIBE_OK) return nullptr;
+    transcribe_status how = transcribe_run(session, pcm + at, size, &run);
+    // Where it stopped before the end, as at a word that comes again and again, it has the words until then.
+    if (how != TRANSCRIBE_OK && how != TRANSCRIBE_ERR_OUTPUT_TRUNCATED && how != TRANSCRIBE_ERR_OUTPUT_REPETITION) return nullptr;
     const char *words = transcribe_full_text(session);
     if (*words && !said.empty()) said += ' ';
     said += words;

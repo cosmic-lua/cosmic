@@ -6,6 +6,9 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd); web=$here/../cmd/cosmic/static/desktop; out=$here/out; cd "$1"
 [ -f "$out/core.wasm" ] || { echo "programs.sh makes the programs first" >&2; exit 1; }
 # The names count too, since the parts of a program are told apart by theirs.
+# The page loads this one from there, and it is laid out before the page that names it: voice/trial.sh voice.
+voice=$(sed -n 's,.*use\.cosmic\.as/\(voice/[0-9a-f]*\.wasm\).*,\1,p' "$web/voice.js")
+[ -f "$voice" ] || { echo "$voice is not here: voice/build.sh and voice/trial.sh make it" >&2; exit 1; }
 version=$(for at in "$web" "$out"; do (cd "$at"; find . -type f ! -name '.*' | LC_ALL=C sort | xargs sha256sum); done | sha256sum | cut -c1-10)
 before=$(sed -n 's/.*src="\([0-9a-f]\{10\}\)\/app.js".*/\1/p' index.html 2>/dev/null || true)
 # The same version again leaves the one before as it is.

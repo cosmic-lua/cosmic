@@ -1078,12 +1078,12 @@ function chat(number = 1, name, model, starter) {
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   // By a company whose key is here, or else in this tab, where the person lets it load what that takes.
-  const hear = async (sound, type, loaded) => {
+  const hear = async (sound, type, loaded, signal) => {
     const {text} = await cosmic('hear', {body: to64(sound), type});
     if (text) return text;
-    if (!await voice.ready() && !await w.chat.offers(`No key of a company that writes down speech is here. This page can do it by itself, in English, and then what you say stays on this device. It loads ${voice.MB} MB for that, once.`, `Load ${voice.MB} MB`)) return null;
-    const words = await voice.hear(sound, loaded);
-    if (!words) throw new Error('No words were heard.');
+    if (!await voice.ready() && !await w.chat.offers(`No key of a company that writes down speech is here. This page can do it by itself, in English, and then the sound stays on this device. For that it loads ${voice.MB} MB, most of it from Hugging Face, and keeps it as long as the browser does.`, `Load ${voice.MB} MB`, signal)) return null;
+    const words = await voice.hear(sound, loaded, signal);
+    if (words === '') throw new Error('No words were heard.');
     return words;
   };
   w.chat = new Chat(w.body, {

@@ -31,5 +31,5 @@ ls voice.cpp $src/transcribe*.cpp $src/arch/moonshine/*.cpp $src/arch/moonshine_
   xargs -P 4 -I {} sh -c 'case {} in *.cpp) how="c++ -std=c++17 -fno-exceptions -include shim.h";; *) how="cc -std=gnu11 -D_GNU_SOURCE";; esac
     "$zig" $how $flags -c {} -o "$(echo {} | tr / _).o" 2> "$(echo {} | tr / _).log" || { echo "{} does not compile" >&2; cat "$(echo {} | tr / _).log" >&2; exit 255; }'
 "$zig" c++ -target wasm32-wasi -O3 -mexec-model=reactor $(ls *.o | LC_ALL=C sort) -o voice.wasm -s -Wl,--gc-sections -Wl,-z,stack-size=1048576 -lwasi-emulated-process-clocks -lwasi-emulated-signal -lwasi-emulated-mman
-sum=$(sha256sum voice.wasm | cut -c1-64); mkdir -p "$to"; cp voice.wasm "$to/$(echo "$sum" | cut -c1-10).wasm"
+sum=$(sha256sum voice.wasm | cut -c1-64); rm -rf "$to"; mkdir "$to"; cp voice.wasm "$to/$(echo "$sum" | cut -c1-10).wasm"
 echo "$sum $(wc -c < voice.wasm)"
