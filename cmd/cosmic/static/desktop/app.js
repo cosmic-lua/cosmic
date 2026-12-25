@@ -23,8 +23,14 @@ if (top !== self) { document.body.textContent = 'This page does not run in a fra
 const TAILSCALE = 'https://controlplane.tailscale.com';
 // Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
-/** What the page's address names, such as `your-database`: see cmd/cosmic/tabos/story.tl. */
-const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
+/** What the page's address names, such as `database`: see cmd/cosmic/tabos/story.tl. */
+const NAME = spoken(location.pathname);
+/** The name in the path `at`: `database` in /your/database and in the older /your-database, none in the plain address, null where nothing is. */
+function spoken(at) {
+  const found = /^\/(?:index|your(?:[-/](.*?)\/?)?)?$/.exec(at.replace(/\.html$/, ''));
+  return found && (found[1] ?? '').toLowerCase();
+}
+if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history.state, '', `/your/${NAME}${location.search}${location.hash}`);
 /** The first store, and any later one: see `stores`. */
 const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
 /** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
@@ -1626,6 +1632,8 @@ const lingered = new Promise(done => {
   for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { if (!heaven.opened()) hurry = true; done(); }, {once: true, capture: true});
 });
 async function land() {
+  // The site answers an address that it has no page for with this one.
+  if (NAME === null) return splash('Nothing is here', 'No page has this address.', 'To the desktop', () => location.assign('/'));
   // Loaded again, since the other tab may have moved the store to a newer version; but a link's key, which is held in
   // this page alone, would be lost.
   if (!await hold()) return splash('Open in another tab', 'This page is open in another tab. Close that tab, then try again here.', 'Try again', () => invited() ? begin() : location.reload());

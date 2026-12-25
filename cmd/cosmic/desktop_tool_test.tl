@@ -42,11 +42,13 @@ local function test_the_page_is_in_the_program()
     return assert(Http.get(at .. path, { headers = { Host = "localhost" }, timeout_ns = Clock.seconds(30) }))
   end
   -- A page at an address of numbers can have no passkey, so a browser is sent to the name.
-  local sent = assert(Http.get(at .. "/your-database", { follow = false, timeout_ns = Clock.seconds(30) }))
-  assert(sent.status == 307 and sent.headers["location"] == at:gsub("127.0.0.1", "localhost", 1) .. "/your-database")
+  local sent = assert(Http.get(at .. "/your/database?plain", { follow = false, timeout_ns = Clock.seconds(30) }))
+  assert(sent.status == 307 and sent.headers["location"] == at:gsub("127.0.0.1", "localhost", 1) .. "/your/database?plain")
   local page = get("/")
   assert(page.status == 200 and page.headers["content-type"]!:find("text/html", 1, true) ~= nil and page.body:find("app.js", 1, true) ~= nil)
-  assert(get("/your-database").body == page.body, "an address of the story is the page")
+  for _, path in ipairs({ "/your", "/your/", "/your/database", "/your/time-machine", "/your-database" }) do
+    assert(get(path).body == page.body, path)
+  end
   local script = get("/app.js")
   assert(script.status == 200 and script.headers["content-type"]!:find("javascript", 1, true) ~= nil)
   assert(get("/fonts/IBMPlexMono-Regular.woff2").status == 200)
@@ -59,7 +61,7 @@ local function test_the_page_is_in_the_program()
   -- This cosmic carries nobody's desktop, and gives the page what one that does is made of.
   assert(page.body:find("data-carries", 1, true) == nil)
   assert(get("/launcher.bin").body:sub(1, 9) == "#!/bin/sh")
-  for _, path in ipairs({ "/state.sealed", "/cosmic/99999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
+  for _, path in ipairs({ "/state.sealed", "/cosmic/99999.wasm", "/fonts/none.woff2", "/../cosmic.db", "/yours", "/elsewhere" }) do
     assert(get(path).status == 404, path)
   end
   local size = get("/cosmic/index.json").body:match('"size":(%d+)')
