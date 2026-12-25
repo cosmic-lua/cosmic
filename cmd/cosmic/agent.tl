@@ -784,7 +784,7 @@ local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function
   if not answers(r, got) then return nil end
   if r.io.env("COSMIC_AGENT_HELD") == "1" then
     if not judges(got) then return Ask.through end
-    -- Each connection is asked about, as the judge's yes holds for one piece of code alone.
+    -- Each connection is asked about, as the judge's yes ends with the calls that run.
     return function(host: string, port: integer): Child.Approval?
       return if Ask.through(host, port) ~= nil then "once" else nil end
     end
@@ -811,6 +811,9 @@ local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function
   return function(host: string, port: integer): Child.Approval? return asker:decide(host, port) end
 end
 
+--- How many of the judge's answers are shown after one tool call.
+local MOST_NOTES <const> = 10
+
 --- Has `s` show, after each tool call, what the judge answered meanwhile, and tell the model what was refused.
 local function notes_after(r: Run, s: Agent.Session)
   local notes = r.notes
@@ -820,7 +823,14 @@ local function notes_after(r: Run, s: Agent.Session)
     local made = if before ~= nil then before(call, result) else nil end
     if call.caller ~= "model" then return made end
     local refused: mut {string} = {}
-    for _, note in ipairs(notes()) do
+    local all = notes()
+    for at, note in ipairs(all) do
+      if at > MOST_NOTES then
+        local more = "Auto mode answered for " .. tostring(#all - MOST_NOTES) .. " more hosts."
+        r.io.err("cosmic: agent: " .. more)
+        refused[#refused + 1] = more
+        break
+      end
       local said = note.does .. ": " .. TerminalText.escape(note.why, { strict_utf8 = true })
       r.io.err("cosmic: agent: auto mode " .. (if note.allowed then "let it " else "refused to " end) .. said)
       if not note.allowed then refused[#refused + 1] = "Auto mode refused to " .. said end

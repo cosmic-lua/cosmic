@@ -94,6 +94,20 @@ local function test_a_connection_that_ends_leaves_the_question_to_the_next()
   end)
 end
 
+--- What the judge says while the person writes is no answer: it is asked anew, with what they wrote.
+local function test_an_answer_that_comes_late_is_asked_anew()
+  local s = stage("yes")
+  local judged = s:judged()
+  Poll.run(function()
+    local late = Poll.spawn(function() assert(judged:decide("a.test", 443) == nil) end)
+    assert(Clock.sleep(Clock.ms(1)))
+    on(s, "stop")
+    s.answer = "no"
+    assert(late:join())
+    assert(s.asked == 2 and #s.notes == 1, table.concat(s.notes, "\n"))
+  end)
+end
+
 --- The person is asked where the judge is not sure, and once it refused three times in a row; the person's answer holds
 --- for other code too.
 local function test_the_person_is_asked_where_the_judge_is_not_sure()
@@ -135,19 +149,23 @@ local function test_where_nobody_is_there()
   Poll.run(function()
     local s = stage("ask")
     local judged = s:judged()
-    for n = 1, 5 do
+    for n = 1, 25 do
       on(s)
       assert(judged:decide("n" .. tostring(n) .. ".test", 443) == nil)
     end
-    assert(s.asked == 3, tostring(s.asked))
+    assert(s.asked == 20 and #s.notes == 25, tostring(s.asked))
+    for _ = 1, 5 do
+      assert(judged:decide("n25.test", 443) == nil)
+    end
+    assert(#s.notes == 25, tostring(#s.notes))
     on(s, "go on")
     s.code, s.answer = "", "yes"
-    assert(judged:decide("a.test", 443) == nil and s.asked == 3)
+    assert(judged:decide("a.test", 443) == nil and s.asked == 20)
     on(s)
     s.code = "one"
     for n = 1, 30 do
       local _ = judged:decide("n" .. tostring(n) .. ".test", 443)
     end
-    assert(s.asked == 19, tostring(s.asked))
+    assert(s.asked == 36, tostring(s.asked))
   end)
 end

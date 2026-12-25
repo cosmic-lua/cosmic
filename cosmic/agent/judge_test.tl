@@ -47,6 +47,8 @@ local function test_the_record_holds_the_persons_words_alone()
   local record = assert(Judge.record_of(talk, { does = "go" }))
   assert(Judge.said(talk) == 2 and record:find("LIMIT", 1, true) ~= nil and record:find("Budget", 1, true) == nil and
       record:find("left_out", 1, true) == nil, record)
+  local long = assert(Judge.record_of({ { role = "user", content = ("x"):rep(9000) } }, { does = "go" }))
+  assert(long:find("the middle of the message before", 1, true) ~= nil)
   for _ = 1, 10 do
     talk[#talk + 1] = { role = "user", content = ("x"):rep(7000) }
   end

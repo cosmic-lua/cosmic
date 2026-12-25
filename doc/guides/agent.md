@@ -476,8 +476,9 @@ These flags change it:
 - `--auto`: auto mode. A small model, the judge, says whether the tools
   may connect to a host that no flag names. It reads what you wrote and
   the code that asks, and nothing that a tool said. What you pipe into
-  `ask` counts as your words. Its yes holds for that host while that
-  snippet runs, and its no gives the model a reason. Where it is not
+  `ask` counts as your words. Its yes holds for that host while the
+  calls of that reply run, and its no gives the model a reason. After 3
+  refusals in a row, or 20 in all, it is not asked again until you write. Where it is not
   sure, `chat` asks you, and the other commands refuse. It is a model,
   so it can be wrong: a snippet it lets by, or a program that an earlier
   one left running, can send that host anything the tools can read. Its

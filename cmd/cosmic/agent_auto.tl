@@ -25,8 +25,9 @@ local Poll = require("cosmic.poll")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
---- How many times in a row, and in all, the judge may refuse since the person last wrote, before the person decides
---- instead: an agent that is refused so often is on a way of its own.
+--- How many times in a row, and in all, the judge may refuse since the person last wrote. After that it is not asked:
+--- the person decides, and where nobody is there every host is refused. An agent that is refused so often is on a way of
+--- its own. Where nobody is there, an answer that is not sure counts among all.
 local REFUSED_IN_A_ROW <const> = 3
 local REFUSED_IN_ALL <const> = 20
 
@@ -71,6 +72,8 @@ local class Judged
   mut kept: mut {string: Kept}
   --- That place: how many messages there are. A tool call that runs adds none.
   mut place: integer
+  --- The reason that was last told there, by the target.
+  mut noted: mut {string: string}
   --- How often the judge was asked there.
   mut asked: integer
   --- How many messages the person had written, and what was refused since.
@@ -89,17 +92,17 @@ local class Judged
     local code = if talk ~= nil then Judge.running(talk.messages) else nil end
     local place = if talk ~= nil then #talk.messages else 0 end
     if place ~= self.place then
-      self.place, self.kept, self.asked = place, {}, 0
+      self.place, self.kept, self.noted, self.asked = place, {}, {}, 0
       local said = if talk ~= nil then Judge.said(talk.messages) else self.said end
       if said ~= self.said then self.said, self.in_a_row, self.in_all = said, 0, 0 end
     end
     local kept = self.kept
     local found = kept[target]
-    while found ~= nil and found.answer == nil do
+    if found ~= nil and found.answer == nil then
       local woken, _ = found.told:wait()
       if not woken then return nil end
       -- One whose connection ended before the judge answered is asked anew.
-      if found.answer == nil then found = kept[target] end
+      if found.answer == nil then return self:decide(host, port) end
     end
     if found == nil then
       local fresh: Kept = { why = "", told = Poll.notifier() }
@@ -124,17 +127,25 @@ local class Judged
         -- Cancelled, as the connection ended: what the judge said then is no answer.
         local here, _ = Clock.sleep(0)
         if here == nil then return nil end
+        -- The conversation went on meanwhile, as a program that an earlier call left running may connect at any time: the
+        -- judge did not see all of it.
+        local now, _ = self.talk()
+        if now == nil or #now.messages ~= place then return self:decide(host, port) end
       end
       if verdict.answer == "yes" then
         self.in_a_row = 0
-      elseif verdict.answer == "no" or (person == nil and verdict.usage ~= nil) then
+      elseif verdict.answer == "no" then
         self.in_a_row = self.in_a_row + 1
+        self.in_all = self.in_all + 1
+      elseif person == nil and verdict.usage ~= nil then
         self.in_all = self.in_all + 1
       end
       fresh.why, fresh.answer = String.as_utf8(String.cut(verdict.why, MOST_WHY)), verdict.answer
       -- What a fault left open may be answered the next time.
       if verdict.answer == "ask" and verdict.usage == nil then kept[target] = nil end
-      if verdict.answer ~= "ask" or person == nil then
+      -- Each is told once, however often a program tries again.
+      if (verdict.answer ~= "ask" or person == nil) and self.noted[target] ~= fresh.why then
+        self.noted[target] = fresh.why
         self.note({ does = act.does, allowed = verdict.answer == "yes",
           why = (if verdict.answer == "ask" then "not sure, and nobody to ask: " else "" end) .. fresh.why })
       end
@@ -181,7 +192,7 @@ local NOTES_FD <const> = 202
 
 --- The judge of a session whose conversation is `talk`'s: `note` hears its answers, `person` is asked where it is not sure.
 function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker): Judged
-  return { talk = talk, note = note, person = person, kept = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
+  return { talk = talk, note = note, person = person, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
 end
 
 --- Makes the pipes for a session about to be started held.
