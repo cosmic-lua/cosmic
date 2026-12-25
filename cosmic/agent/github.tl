@@ -10,6 +10,9 @@
 ---     GITHUB_APP_CLIENT_ID   a GitHub App's client ID, with
 ---     GITHUB_APP_KEY_FILE    the App's private key (the PEM GitHub gives)
 ---
+--- Or a person signs in by the code of an App ([`cosmic.agent.github_sign_in`]), and `cosmic agent` uses the token as one of
+--- GITHUB_TOKEN; its reach is what the App is installed on and the person may write.
+---
 --- An App's installation token is narrowed to the origin repository, with Contents and Pull requests to write, and
 --- made again before its hour ends. Every branch pushed starts with COSMIC_AGENT_BRANCH_PREFIX (`agent/` where it
 --- is not set), which ends with `/`, and is not the origin's default branch. A branch is made new, or moved forward

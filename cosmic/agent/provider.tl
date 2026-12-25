@@ -71,6 +71,8 @@ local record Provider
     tokens?: integer
     --- The least prompt that has higher prices, for all of it; nil where one price holds.
     price_step?: integer
+    --- True for a model that is known to take no images.
+    no_images?: boolean
   end
 
   --- The provider's name, as `--provider` says it.
