@@ -12,19 +12,25 @@
 ---     for name, key in pairs(assert(Keys.unset(path, Env.get))) do print(name, #key) end
 
 local Auth = require("cosmic.agent.auth")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local sys = require("cosmic.sys")
 
 local record Keys
   --- The variable that stands for each provider's key.
   VARIABLES: {string: string}
   --- The providers, in the order one is picked in.
   PROVIDERS: {string}
+  --- What the sign-in to GitHub is kept as ([`cosmic.agent.github_sign_in`]), which is no provider.
+  GITHUB: string
 end
 
 Keys.PROVIDERS = { "anthropic", "openai", "openrouter" }
-Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", openrouter = "OPENROUTER_API_KEY" }
+Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", openrouter = "OPENROUTER_API_KEY",
+  github = "GITHUB_TOKEN" }
+Keys.GITHUB = "github"
 
 --- Where the keys are, in the user's configuration directory as `env` reads it; nil where it names no home.
 function Keys.path(env: function(string): string?): string?
@@ -52,7 +58,7 @@ function Keys.read(path: string): (mut {string: string}) | (nil, Failure)
   if text == nil then return nil, read_why end
   local held, bad = Json.decode_object(text)
   if held == nil then return nil, Failure.within(bad, path) end
-  for _, provider in ipairs(Keys.PROVIDERS) do
+  for provider, _ in pairs(Keys.VARIABLES) do
     local key = held[provider]
     if key is string and key ~= "" then keys[provider] = key end
   end
@@ -71,13 +77,29 @@ function Keys.fault(provider: string, key: string): string?
   return nil
 end
 
---- Keeps `key` as `provider`'s in the file `path`, or with none forgets the one there.
-function Keys.keep(path: string, provider: string, key?: string): (true) | (nil, Failure)
-  local keys, why = Keys.read(path)
-  if keys == nil then return nil, why end
-  if key ~= nil then keys[provider] = key else keys[provider] = nil end
+--- How long a change waits for another process's: one that asks GitHub takes some seconds.
+local LOCK_MS <const> = 30000
+
+--- Keeps as `provider`'s in the file `path` what `change` makes of the one kept now, and forgets it where that is "", which
+--- stands for none. No other process changes the file meanwhile: a lock beside it is held.
+function Keys.change(path: string, provider: string, change: function(kept: string): (string) | (nil, Failure)):
+    (true) | (nil, Failure)
   local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, made_why end
+  local fd, no_lock, lock_errno = sys.open(path .. ".lock", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
+  if fd == nil then return nil, Failure.of_errno(lock_errno, no_lock, path .. ".lock") end
+  local _lock <close> = Defer.new(function() local _, _ = sys.close(fd) end)
+  local locked, busy, busy_errno = sys.flock(fd, "exclusive", LOCK_MS)
+  if not locked then
+    return nil, Failure.of_errno(busy_errno, "another process changes the keys: " .. tostring(busy), path .. ".lock")
+  end
+  local keys, why = Keys.read(path)
+  if keys == nil then return nil, why end
+  local had = keys[provider] or ""
+  local key, refused = change(had)
+  if key == nil then return nil, refused end
+  if key == had then return true end
+  if key ~= "" then keys[provider] = key else keys[provider] = nil end
   local rows: mut {string: Json.Value} = {}
   for name, held in pairs(keys) do
     rows[name] = held
@@ -89,14 +111,23 @@ function Keys.keep(path: string, provider: string, key?: string): (true) | (nil,
   return Fs.save(real or path, text .. "\n", 0x180)
 end
 
---- The variables that stand for the keys in the file `path`, where `env` holds no credential of their provider.
+--- Keeps `key` as `provider`'s in the file `path`, or with none forgets the one there.
+function Keys.keep(path: string, provider: string, key?: string): (true) | (nil, Failure)
+  return Keys.change(path, provider, function(_: string): (string) | (nil, Failure)
+    return key or ""
+  end)
+end
+
+--- The variables that stand for the keys in the file `path`, where `env` holds no credential of their provider. What the
+--- one of GitHub's holds is what was kept, which [`GithubSignIn.fresh`] makes a token of.
 function Keys.unset(path: string, env: function(string): string?): ({string: string}) | (nil, Failure)
   local keys, why = Keys.read(path)
   if keys == nil then return nil, why end
   local out: mut {string: string} = {}
   for provider, key in pairs(keys) do
     local name = assert(Keys.VARIABLES[provider])
-    local signed = if provider == "anthropic" then Auth.from(env, "") ~= nil else (env(name) or "") ~= "" end
+    local signed = if provider == "anthropic" then Auth.from(env, "") ~= nil else (env(name) or "") ~= "" or
+        (provider == Keys.GITHUB and (env("GITHUB_APP_CLIENT_ID") or "") ~= "") end
     if not signed then out[name] = key end
   end
   return out
