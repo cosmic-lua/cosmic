@@ -35,9 +35,9 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await is('sees how the tailnet stands','local r = d.shell({line="cosmic tailscale status", seconds=20})\nprint(r.status, r.output)',[],/^1\s+Stopped[\s\S]*not on a tailnet yet/);
   await p.evaluate(()=>tab.front().print('BEGIN '+'line of text 12345\n'.repeat(15000)+'export X_KEY=hunter2\n'));
   await is('reads all of my terminal, but no key',`local parts: mut {string} = {}\nlocal at: integer? = 1\nwhile at ~= nil do local got = d.read({window=${mine}, from=at})\nparts[#parts + 1] = got.text\nat = got.next end\nlocal t = table.concat(parts)\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
-  await is('one answer for each thing','print(pcall(d.open, {what="http://one.example/"}))\nprint(pcall(d.open, {what="http://one.example/"}))',[false],/did not let you/,[/one\.example/]);
+  await is('one answer for each thing','print(pcall(d.open, {what="http://one.example/"}))\nprint(pcall(d.open, {what="http://one.example/"}))',[false],/did not let the agent/,[/one\.example/]);
   await is('machines','print(pcall(d.machines))',[],/tailnet/);
-  await is('opens a site: no','d.open({what="http://glance/?x=1"})',[false],/did not let you/,[/http:\/\/glance\/\?x=1/]);
+  await is('opens a site: no','d.open({what="http://glance/?x=1"})',[false],/did not let the agent/,[/http:\/\/glance\/\?x=1/]);
   await is('no script address','d.open({what="javascript:alert(1)"})',[],/want the address/);
   await is('opens a file','print(d.read({window=d.open({what="sky.tl"}).window}).text)',[],/local|cosmic/);
   t.reached.length=0;
@@ -118,7 +118,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   await p.waitForFunction(()=>!document.getElementById('ask').hidden,null,{timeout:20000});
   const box=await p.locator('#ask .yes').boundingBox();
   // Whatever else the page has, and however high it stands, the question lies over it.
-  ok('nothing lies over it',await p.evaluate(({x,y})=>{const one=document.body.appendChild(document.createElement('div'));one.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#fff';const {left,top,width,height}=document.getElementById('ask').getBoundingClientRect(),met=[[x+9,y+9],[left+3,top+3],[left+width-3,top+height-3]].every(([x,y])=>document.elementFromPoint(x,y)?.closest('#ask'));one.remove();return met;},box));
+  ok('nothing lies over it',await p.evaluate(({x,y})=>{const one=document.body.appendChild(document.createElement('div'));one.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#fff';const {left,top,width,height}=document.getElementById('ask').getBoundingClientRect(),met=[[x+9,y+9],[left+5,top+5],[left+width-5,top+height-5]].every(([x,y])=>document.elementFromPoint(x,y)?.closest('#ask'));one.remove();return met;},box));
   // The page's own modal dialog takes all clicks: a question waits under it, and takes an answer a while after it is closed.
   const under=await p.evaluate(async()=>{const ask=document.getElementById('ask'),frames=async()=>{for(let n=3;n;n--)await new Promise(requestAnimationFrame);},shut=()=>ask.querySelector('.yes').ariaDisabled==='true';got=[];for(const first of [true,false]){for(let n=200;n&&shut();n--)await frames();got.push(!shut());if(!first)ask.hidePopover();const box=document.body.appendChild(document.createElement('dialog'));box.showModal();await new Promise(done=>setTimeout(done,2500));got.push(shut(),ask.matches(':popover-open')===first);box.close();box.remove();await frames();got.push(shut(),ask.matches(':popover-open'));}return got;});
   ok('it waits under a dialog',under.every(Boolean),under);

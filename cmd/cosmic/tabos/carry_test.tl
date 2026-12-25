@@ -19,7 +19,7 @@ local function test_all_comes_along_but_what_names_the_machine(tmp: string)
   local keys, files = assert(Home.open(from))
   local comes = { ["secret.openrouter"] = "a key", ["secret.notes"] = '{"a":"b"}', ["wireguard.config"] = "a tunnel", ["tab.control"] = "https://control.example",
     ["tab.name"] = "a-tab-of-mine" }
-  local stays = { ["_machinekey"] = "privkey:1", ["cookies"] = "[]", ["secret.reads"] = "{}", ["wireguard.on"] = "yes", ["tab.exit"] = "gopeer", ["tab.serve"] = "on", ["profile-1"] = "node" }
+  local stays = { ["_machinekey"] = "privkey:1", ["cookies"] = "[]", ["secret.hosts"] = "[]", ["wireguard.on"] = "yes", ["tab.exit"] = "gopeer", ["tab.serve"] = "on", ["profile-1"] = "node" }
   assert(keys:write_all(comes))
   assert(keys:write_all(stays))
   assert(files:write("run.sh", "\0\xff", "text/plain", 493))

@@ -91,7 +91,7 @@ for _, w in ipairs(d.look().windows) do if w.kind == "chat" then id = w.window e
 d.arrange({windows={{window=id, x=0, y=0, width=280, height=160, front=true}}})
 print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   ok('a question that would not be seen whole there lies over the windows',!q.within,q);
-  await p.click('#ask .no');await rest();ok('no',/did not let you/.test(last()),last());
+  await p.click('#ask .no');await rest();ok('no',/did not let the agent/.test(last()),last());
   await p.evaluate(()=>{const {style}=document.querySelector('.talk').closest('.window');Object.assign(style,{left:'900px',top:'20px',width:'400px',height:'600px'});});
 
   play.wait=6000;await say('slow','print("never")');await p.waitForTimeout(600);await p.click('.say .stop');
@@ -136,7 +136,7 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   await p.click('.window .fresh');await p.waitForTimeout(500);ok('New begins another',!(await all('.mine')).length&&/Say what you want/.test(await talk()),await talk());
   await say('fresh','print("f")');await rest();ok('which answers',(await all('.mine')).join()==='fresh',await talk());
   await p.setViewportSize({width:390,height:780});await p.waitForTimeout(400);
-  await say('phone','print(pcall(d.open, {what="http://glance/"}))');q=await asked();ok('a phone: a question is a message',q.within,q);
+  await say('phone','print(pcall(d.open, {what="http://four/"}))');q=await asked();ok('a phone: a question is a message',q.within,q);
   await p.screenshot({path:require('./lib.cjs').dir+'/phone-chat.png'});await p.click('#ask .yes');await rest();
   // No key; then one, and a first message, twice by a finger that shakes; and one more in the same session.
   await p.setViewportSize({width:1360,height:860});await t.type('cosmic key openrouter --clear');await p.waitForTimeout(800);await t.idle();

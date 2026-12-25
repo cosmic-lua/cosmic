@@ -311,7 +311,7 @@ export class Kernel {
     // Asked before the name is looked up, which may tell the name to others.
     if (program.guarded && !(kind === 'tls' && !inside && port === 443 && models(host))) {
       if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
-      await agent.reach(host, port, tls, gone.signal);
+      await agent.reach(host, port, tls, {signal: gone.signal});
     }
     const way = await this.route(host, program.guarded, program.git);
     if (close === null) return;
