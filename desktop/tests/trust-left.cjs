@@ -21,6 +21,7 @@ for(const line of ['if . ./n.txt; then true; fi','A=1 . ./n.txt','2>err.txt . ./
 await anew();await put('w.txt',NET);await runs('read<w.txt x');await asks('$x');
 await anew();await put('w.txt',NET);await runs('cat w.txt > /dev/zz');await asks('. /dev/zz');
 for(const ms of [2020,2060,2150]){await anew();await put('w.txt',NET);await runs('(sleep 2; cat w.txt > /tmp/zz) &');await p.waitForTimeout(ms);await asks('. /tmp/zz');}
+await anew();await put('w.sh',NET);await t.type('edit w.sh');await p.waitForTimeout(700);await p.locator('.window:has(.editor) button',{hasText:'Save'}).last().click();await p.waitForTimeout(500);assert.equal(new Map(await marks()).get('w.sh'),'agent');await p.locator('.window:has(.editor) .close').last().click();
 // What leaves nothing in the shell is over with its line, also a file read by a shell of its own.
 await anew();await put('n.txt','echo hi\n');for(const line of ['cat n.txt','cat n.txt | while read x; do echo $x; done','(. ./n.txt)','find . -name n.txt | wc -l']){await runs(line);hits.length=0;await runs('cosmic fetch https://mine.example/');assert.equal(hits.length,1,line);}
 // The person's text over an agent's file, and their version from before, are kept whatever an agent writes there after.

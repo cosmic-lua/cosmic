@@ -270,7 +270,7 @@ export class Agent {
       desk.did(this, `opened ${what}`, w);
       return placed(w);
     }
-    let path = what.replace(/^(\.?\/)+/, '');
+    let path = what.replace(/^(\/home\/tab\/|(\.?\/)+)/, '');
     if (!/^\w+:/.test(what)) {
       const files = await desk.files();
       if (!files.includes(path) && files.includes(`apps/${path}.html`)) path = `apps/${path}.html`;
