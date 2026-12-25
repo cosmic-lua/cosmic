@@ -34,7 +34,7 @@ function spoken(at) {
 }
 if (location.pathname.startsWith('/your-') && NAME) history.replaceState(history.state, '', `/your/${NAME}${location.search}${location.hash}`);
 /** The first store, and any later one: see `stores`. */
-const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/, LOCKS = /^lock\d*$/;
+const BASE = 'tab-os', STORE = /^tab-os(?:-(\d+))?$/;
 /** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
 const governed = () => !navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url) ? null
   : Promise.race([navigator.serviceWorker.ready, new Promise(done => setTimeout(done, 4000))]);
@@ -62,25 +62,21 @@ function halt() {
   asked.clear(); kernel.cut();
 }
 
-// The store in use: the directory `pool`, whose files `key` opens, and `lock`, how that key lies beside them: as it is, or sealed by a
-// passkey. A store from before a key was made for each has neither.
+// The store in use: the directory `pool`, the key of its files, and that key sealed by a passkey, or null. A store from before each had
+// a key has none, and `why` says why it still has not.
 /** Whether this is the loopback, where a test drives the page. */
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
-const keep = {pool: null, lock: null, key: undefined};
+const keep = {pool: null, lock: null, key: undefined, why: ''};
 /** The stores there are, the one to use first: the newest whole one. */
 async function stores() {
   const root = await navigator.storage.getDirectory(), all = [];
-  const text = (at, name) => at.getFileHandle(name).then(file => file.getFile()).then(file => file.text(), () => null);
-  // A change of the lock writes a file of a later number, and then takes the one before away: one half written is passed over.
-  const locked = async at => {
-    const found = [];
-    for await (const [name] of at.entries()) if (LOCKS.test(name)) found.push(name);
-    for (const name of found.sort((a, b) => b.slice(4) - a.slice(4))) try { const lock = JSON.parse(await text(at, name)); if (lock) return {lock, more: found.length > 1}; } catch { /* the one before */ }
-    return {lock: null};
-  };
+  // One that is there and cannot be read is no reason to take the store for less than it is.
+  const text = (at, name) => at.getFileHandle(name).then(file => file.getFile()).then(file => file.text(), error => { if (error.name === 'NotFoundError') return ''; throw error; });
+  // One half written is none: the other is there then.
+  const locked = async at => { try { return JSON.parse(await text(at, 'lock')); } catch (error) { if (error instanceof SyntaxError) return null; throw error; } };
   for await (const [name, at] of root.entries()) {
     const [, made] = STORE.exec(name) ?? [];
-    if (at.kind === 'directory' && (made || name === BASE)) all.push({name, made: Number(made ?? 0), whole: !made || await text(at, 'whole') === 'yes', ...await locked(at)});
+    if (at.kind === 'directory' && (made || name === BASE)) all.push({name, made: Number(made ?? 0), whole: !made || await text(at, 'whole') === 'yes', lock: await locked(at), key: await text(at, 'key')});
   }
   return all.sort((a, b) => b.whole - a.whole || b.made - a.made);
 }
@@ -90,7 +86,7 @@ let looking = null;
 const on = {
   ready() { started(); },
   /** The store could not be made: the one from before goes on. */
-  unmade({from, why}) { Object.assign(keep, {pool: from, key: undefined, lock: null}); note('The files are not encrypted: ' + why); },
+  unmade({from, why}) { Object.assign(keep, {pool: from, key: undefined, why}); note('The files are not encrypted: ' + why); },
   login({url}) {
     link = url; who('waits for your approval');
     if (waiting) return waiting.login(url);
@@ -199,14 +195,14 @@ const tab = {
     return got;
   },
   cancel: () => cosmic('wireguard cancel').catch(() => {}),
-  locked: () => !!keep.lock?.sealed,
+  locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
-  unsealed: () => !!self.PublicKeyCredential && !tab.locked() && !open_said,
+  unsealed: () => !!self.PublicKeyCredential && !!keep.key && !tab.locked() && !open_said,
   async leave_open() { open_said = true; await word('open', true); },
   unask() { Lock.over.abort(new Error('stopped')); Lock.over = new AbortController(); },
   async lock() {
     if (tab.locked()) throw new Error('this tab is locked with a passkey already');
-    if (!keep.key) throw new Error('the files of this tab are not encrypted yet, as there was no room for that: remove some, and load the page again');
+    if (!keep.key) throw new Error(`the files of this tab have no key yet: ${keep.why}. Load the page again, which tries it once more`);
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
     const {signal} = Lock.over, lock = await Lock.make(signal);
     signal.throwIfAborted();
@@ -214,7 +210,8 @@ const tab = {
   },
   async unlock() {
     if (!tab.locked()) throw new Error('this tab has no lock');
-    await relock({key: to64(await Lock.open())});
+    keep.key = await Lock.open();
+    await relock(null);
   },
   /** Saves a cosmic with the desktop in it. */
   download: async () => {
@@ -227,7 +224,7 @@ const tab = {
   // The programs' own home, of names with a dot, is not shown.
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => new Uint8Array(await (await cosmic('read', {path})).blob.arrayBuffer()),
-  busy, write: (path, bytes) => kernel.write(path, bytes),
+  write: (path, bytes) => kernel.write(path, bytes),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
@@ -375,9 +372,18 @@ async function change(work) {
   // One whose window was closed may still write what it was to keep.
   try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest && !one.shell).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); ready_soon(); }
 }
+/** Says in the bar whether there is a lock. */
 const shows_lock = () => { $('mode').textContent = tab.locked() ? 'locked by passkey' : ''; };
-/** Has `lock` keep the store's key from now on. */
-async function relock(lock) { await cosmic('relock', {pool: keep.pool, lock}); keep.lock = lock; shows_lock(); }
+let turning = Promise.resolve();
+/** Has `lock` hold the store's key from now on, or null, for the key as it is. One change at a time. */
+const relock = lock => turning = turning.catch(() => {}).then(async () => {
+  if (!lock === !keep.lock) throw new Error('another terminal changed the lock');
+  const {left} = await cosmic('relock', {pool: keep.pool, ...(lock ? {name: 'lock', text: JSON.stringify(lock), other: 'key'} : {name: 'key', text: to64(keep.key), other: 'lock'})});
+  // The lock holds as soon as it is written, and until it is gone.
+  if (!lock && left) throw new Error('the lock is still there: ' + left);
+  keep.lock = lock; shows_lock();
+  if (left) throw new Error(`this tab is locked now, but the open key could not be erased (${left}): load the page again, which tries it once more`);
+});
 /** Removes the stores but `but`, each whole or not at all, and what another version of the page kept, where nothing holds it. */
 async function clear(but) {
   const root = await navigator.storage.getDirectory(), names = [];
@@ -1679,28 +1685,32 @@ async function land() {
   const [first] = await stores(), store = first?.whole ? first : null;
   // What was left where a store was made, or erased, and that was cut off.
   await clear(store?.name);
-  if (!store?.lock) {
+  if (!store?.lock && !store?.key) {
     // There is none yet, or one from before a store had a key: its files go to one that has.
     const key = crypto.getRandomValues(new Uint8Array(32));
-    Object.assign(keep, {pool: `${BASE}-${Math.max(Date.now(), 1 + (store?.made ?? 0))}`, key, lock: {key: to64(key)}});
+    Object.assign(keep, {pool: `${BASE}-${Math.max(Date.now(), 1 + (store?.made ?? 0))}`, key});
     await desktop({from: store?.name});
     return clear(keep.pool);
   }
   Object.assign(keep, {pool: store.name, lock: store.lock});
-  // A change of the lock was cut off: the key may lie open in the one before.
-  const ends = () => store.more ? relock(keep.lock) : null;
   if (tab.locked()) {
+    // A change of the lock was cut off: the key still lies open beside it.
+    if (store.key) await new Promise((done, fail) => {
+      const one = new Worker(beside('worker.js'), {type: 'module'}), ends = error => { one.terminate(); if (error) fail(new Error(error)); else done(); };
+      one.onmessage = ({data}) => ends(data.error ?? data.value.left); one.onerror = event => ends(event.message || 'the worker did not start');
+      one.postMessage({do: 'relock', pool: keep.pool, other: 'key'});
+    }).catch(error => note('The open key could not be erased: ' + error.message));
     await lingered; who('locked');
     return splash('This tab is locked', '', 'Unlock with your passkey', async () => {
       $('note').textContent = ''; $('act').disabled = true;
-      try { keep.key = await Lock.open(); await desktop(); await ends(); } catch (error) {
+      try { keep.key = await Lock.open(); await desktop(); } catch (error) {
         if (worker) return note(error.message);
         $('note').textContent = error.name === 'NotAllowedError' ? 'The passkey was not given.' : error.message || 'This passkey does not open the store.';
       } finally { $('act').disabled = false; }
     }, true);
   }
-  keep.key = from64(keep.lock.key);
-  await desktop(); await ends();
+  keep.key = from64(store.key);
+  await desktop();
 }
 /** What names the desktop in the cosmic that serves this page, or undefined. */
 const carried = () => document.documentElement.dataset.carries;
