@@ -154,6 +154,10 @@ body.asking #comment { display: none; } #comment { position: fixed; z-index: 214
 .term a { color: var(--link); text-underline-offset: 2px; } .term .typed { color: var(--ink); } .term .bad { color: var(--bad); } .term .soft { color: var(--soft); } .term .hello { color: var(--soft); } .term .hint { color: var(--faint); font-style: italic; }
 .term img { max-width: 100%; height: auto; vertical-align: bottom; }
 .term .dense { display: block; line-height: 1.3; }
+/* What is out of sight is not laid out: a print, or another width, then costs the same however much there is. */
+.term > :first-child, .part { display: block; } .part:not(:last-child) { content-visibility: auto; overflow-clip-margin: 4px; }
+.talk > :is(.mine, .theirs:not(.asks, .live)) { content-visibility: auto; contain-intrinsic-size: auto 120px; overflow-clip-margin: 4px; }
+.whole, .whole * { content-visibility: visible !important; }
 /* A talk with the agent at the prompt (prompt.js): what it says stands among what the shell printed, as words. */
 .term .talk { flex: none; display: flex; overflow: visible; margin: 4px 0 12px; padding: 0 0 0 14px; border-left: 2px solid var(--star); font: 15px/1.45 var(--sans); white-space: normal; cursor: auto; }
 .term .talk.asked > .mine:first-child:not(.unsaid) { display: none; } .term .talk .mine { align-self: start; } .term .talk .theirs:not(.asks) { max-width: 100%; padding: 0; border-radius: 0; background: none; color: var(--text); } .term .talk .stop { align-self: start; }

@@ -1,6 +1,7 @@
 // A talk with the agent at the prompt of a terminal: plain words go to it, and commands to the shell (internal/shell/whose.tl
 // says which is which). What it says stands below the line that asked, as a part of the terminal, and not as a program's output.
 import {Chat} from './chat.js';
+import {said} from './sight.js';
 
 const el = (name, className) => { const node = document.createElement(name); node.className = className; return node; };
 /** What a talk weighs in the text that a terminal keeps, in characters. */
@@ -23,7 +24,7 @@ export class Talk extends Chat {
   /** Whether what it said is the last that the terminal shows, so that a word alone may answer it. */
   spoke() { return this.last() === this.log && !!this.log.querySelector('.theirs'); }
   /** The last that the terminal shows but for hints, which come by themselves. */
-  last() { let node = this.terminal.out.lastChild; while (node?.classList?.contains('hint')) node = node.previousSibling; return node; }
+  last() { for (const node of this.terminal.printed()) if (!node.classList.contains('hint')) return node; return null; }
   /** Takes `line`, which stands above what follows where no turn runs. */
   async takes(line, since = '') {
     this.since = [this.since, since].filter(Boolean).join('\n').slice(-3000);
@@ -54,5 +55,5 @@ export class Talk extends Chat {
   /** There is a key where words come here at all. One that went since is asked for at the prompt. */
   keyless() { this.on = false; this.note('There is no key for a model any more: cosmic key openrouter'); }
   /** What a program sees of it, or a page that is loaded again: the words, without what it did. */
-  static words(node) { return [...node.children].filter(one => one.matches('.mine, .theirs, .aside') && !(node.classList.contains('asked') && one === node.firstChild)).map(one => one.innerText || one.textContent).join('\n') + '\n'; }
+  static words(node) { return said(node, [...node.children].filter(one => one.matches('.mine, .theirs, .aside') && !(node.classList.contains('asked') && one === node.firstChild))) + '\n'; }
 }
