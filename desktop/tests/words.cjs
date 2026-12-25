@@ -1,0 +1,59 @@
+// The prompt that takes words for the agent too, at /your-prompt. Needs `node desktop/serve.mjs`.
+process.env.URL??='http://localhost:8090/your-prompt';
+const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
+(async()=>{
+  const phone=!!process.env.PHONE,opt=phone?{viewport:{width:402,height:812},isMobile:true,hasTouch:true}:{};let n=0,p;
+  const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
+  const wait=ms=>p.waitForTimeout(ms),term=()=>p.locator('.term').first(),input=()=>term().locator('.live input'),text=()=>term().innerText();
+  const agents=()=>term().locator('.live').evaluate(x=>x.classList.contains('agents')),shot=async name=>{if(process.env.SHOTS)await p.screenshot({path:`${process.env.SHOTS}/${name}${phone?'-phone':''}.png`});};
+  const aims=async line=>{await input().fill('');await input().pressSequentially(line);await wait(250);const got=await agents();await input().fill('');return got;};
+  if(!phone){
+    const dir=L.dir+'/words-none';fs.rmSync(dir,{recursive:true,force:true});const t=await L.open(dir);p=t.p;const asked=[];await t.ctx.route(u=>!/^(localhost|127\.0\.0\.1)$/.test(u.hostname),r=>{asked.push(r.request().url());return r.abort();});
+    await t.idle();await wait(1500);ok('with no key, all is the shell\'s',!await aims('what is in this folder?'));
+    await t.run('what is in this folder?');await wait(700);ok('words are not found, and a key would help',/not found/.test(await text())&&/With a key/.test(await text()),(await text()).slice(-400));
+    await t.run('foo');await t.run('how are you');await wait(500);ok('which is said once',(await text()).split('With a key').length===2);ok('and nothing is sent',!asked.length,asked);await t.ctx.close();
+  }
+  const t=await start(L.dir+'/words'+(phone?'-phone':''),opt);p=t.p;const {play,snippets,said}=t,sh=async line=>{await t.type(line);await wait(300);await t.idle();await wait(100);};
+  const busy=()=>p.evaluate(()=>[...tab.windows?.values?.()??[]].some(w=>w.chat?.busy)||!![...document.querySelectorAll('.term .talk .stop')].find(x=>!x.hidden)),rest=async()=>{await wait(300);for(let i=0;await busy();i++){if(i>300)throw new Error('still busy');await wait(100);}await wait(250);};
+  await wait(500);ok('it says what the prompt takes now',/You can use plain words here now/.test(await text()),(await text()).slice(-300));
+  ok('words are the agent\'s',await aims('what is in this folder?'));ok('a command is not',!await aims('ls -la'));ok('nor a slip',!await aims('gti status'));
+  await input().pressSequentially('make a list of my files');await wait(250);ok('a star stands at the prompt',/✦/.test(await term().locator('.live').innerText()));await shot('typed');
+  snippets.push('print(require("cosmic.fs").exists("stars.csv"))');play.reply='You have **stars.csv**.\n\nShall I open it?';await p.keyboard.press('Enter');await wait(100);await shot('works');await rest();
+  ok('the answer stands in the terminal',await term().locator('.talk .theirs strong').innerText()==='stars.csv',await text());ok('the line stands once, above it',(await text()).split('make a list of my files').length===2&&/✦ make a list of my files\n[^]*You have/.test(await text()),await text());await shot('answer');
+  ok('the shell ran none of it',!/not found/.test((await text()).split('plain words here now')[1]));
+  ok('a word alone answers',await aims('yes'));
+  await sh('ls');ok('a command runs as before',/stars\.csv/.test((await text()).split('Shall I open it?')[1]),await text());ok('and yes is a command again',!await aims('yes'));
+  const sent=said.length;await sh('gti status');ok('a slip costs nothing',said.length===sent&&/gti/.test(await text()));
+  // Shift-Enter, and a tap on the sign, send it to the other.
+  await input().fill('ls');await wait(200);await p.keyboard.press('Shift+Enter');await rest();ok('Shift-Enter sends a command to the agent',said.length===sent+1);
+  await input().fill('what now then');await wait(200);await term().locator('.live > span').first().click();ok('a tap on the sign turns it',!await agents());await p.keyboard.press('Enter');await t.idle();await wait(200);ok('and the shell has it',/what: /.test((await text()).slice(-300))&&said.length===sent+1,(await text()).slice(-300));
+  // While it works: the shell is free, words go into the turn, and Ctrl-C stops it.
+  play.wait=2500;await input().fill('do the long thing');await p.keyboard.press('Enter');await wait(600);await sh('echo beside');ok('the shell runs beside it',/beside/.test(await text())&&await busy());
+  await input().fill('and be quick please');await wait(200);await p.keyboard.press('Enter');await wait(200);ok('words go into the turn',await term().locator('.talk').last().locator('.mine').count()===2,await term().locator('.talk').last().innerText());
+  await input().press('Control+c');await wait(300);play.wait=0;await rest();ok('Ctrl-C stops it',/Stopped/.test(await text()),(await text()).slice(-300));await sh('echo after');ok('and the shell lives on',/\nafter/.test(await text())&&!/began again/.test(await text()));
+  // A line for a program, and what a tapped line says, never goes there.
+  const had=said.length;await t.type('cat');await wait(500);await t.type('what is in this folder?');await wait(500);await input().press('Control+d');await t.idle();ok('a program has its lines',said.length===had&&(await text()).split('what is in this folder?').length===3,(await text()).slice(-300));
+  // The rest of a line that goes on is the shell's, and so is one that Ctrl-C took back.
+  await t.type('cat > note.txt <<EOF');await wait(400);ok('a text that goes on is no message',!await aims('please water the plants for me'));await t.type('please water the plants for me');await wait(200);await t.type('EOF');await t.idle();await wait(200);ok('and its lines are the shell\'s',said.length===had&&await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('note.txt')))==='please water the plants for me\n');
+  await p.evaluate(()=>{const {shell}=tab.front();shell.kept=shell.words_in;shell.words_in=async(...x)=>{await new Promise(done=>setTimeout(done,700));return shell.kept(...x);};});
+  await input().fill('touch taken.txt');await p.keyboard.press('Enter');await wait(100);await input().press('Control+c');await wait(1500);ok('Ctrl-C takes a line back that is not sent yet',!await p.evaluate(()=>tab.kernel.bytes('taken.txt').then(x=>!!x,()=>false)));
+  await p.evaluate(()=>{const {shell}=tab.front();shell.words_in=shell.kept;});await t.idle();
+  // Ctrl-C right after the words, before the turn has begun.
+  await p.evaluate(()=>{const {talk}=tab.front(),{models}=talk.page;talk.page.was=models;talk.page.models=async()=>{await new Promise(done=>setTimeout(done,800));return models();};});
+  await input().fill('what is the time there');await wait(200);await p.keyboard.press('Enter');await wait(200);await input().press('Control+c');await wait(1500);ok('Ctrl-C stops a turn that has not begun',!await busy()&&/what is the time there\n[^]*Stopped/.test((await text()).slice(-200))&&said.length===had,(await text()).slice(-200));
+  await p.evaluate(()=>{const {page}=tab.front().talk;page.models=page.was;});
+  // What prints beside the prompt leaves the sign, and a line typed ahead is looked at once the prompt is back.
+  await sh('(sleep 1; echo late) &');await input().fill('what is in this folder?');await wait(1500);ok('the sign stays where a job prints',await agents()&&/✦/.test(await term().locator('.live').innerText()),await term().locator('.live').innerText());await input().fill('');
+  await t.type('sleep 1');await input().fill('what is in this folder?');await wait(200);ok('no sign while a command runs',!await agents());await wait(1500);ok('and one after it',await agents());await input().fill('');
+  // Much output does not push out a talk that is not over.
+  play.wait=2500;await input().fill('do the long thing');await wait(200);await p.keyboard.press('Enter');await wait(400);await sh('seq 1 90000');play.wait=0;await rest();ok('much output leaves the talk',/You have/.test(await term().locator('.talk').last().innerText().catch(()=>'')));
+  // It asks with buttons, at the prompt too.
+  snippets.push('local d = require("mcp.desktop")\nd.ask({text="Which color?", choices={"Amber", "Deep blue"}, fields={{name="Size"}}})');await input().fill('make me a sky please');await p.keyboard.press('Enter');await rest();await wait(600);await shot('asks');
+  await term().locator('.asks input').click();await p.keyboard.type('big');ok('a field keeps the keyboard',await term().locator('.asks input').inputValue()==='big');await term().locator('.asks button').nth(1).click();await rest();ok('its buttons answer',/Deep blue\nSize: big/.test(await text()),(await text()).slice(-400));
+  ok('the model is told where it speaks',/at the prompt of terminal window/.test(t.system()));
+  await sh('clear');ok('clear clears',await term().locator('.talk').count()===0);
+  // The words are there after a reload, and the next line begins anew.
+  await input().fill('what is a star');await p.keyboard.press('Enter');await rest();await p.evaluate(()=>tab.kernel.saving);await wait(6000);await p.reload();await p.waitForSelector('.term');await t.idle();await wait(1500);ok('the words are there after a reload',/what is a star\n[^]*You have stars\.csv/.test(await text()),await text());
+  await input().fill('who are you then');await p.keyboard.press('Enter');await rest();ok('and it goes on',await term().locator('.talk .theirs').count()===1);
+  console.log(n+' checks');await t.ctx.close();process.exit();
+})().catch(e=>{console.log('ERROR',e.message);process.exit(1);});

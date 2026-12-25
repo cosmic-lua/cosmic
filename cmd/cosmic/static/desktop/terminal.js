@@ -2,6 +2,7 @@
 import {from64} from './kernel.js';
 import {raster} from './drop.js';
 import {Colors} from './highlight.js';
+import {Talk} from './prompt.js';
 const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
 const el = (name, className) => Object.assign(document.createElement(name), {className});
 
@@ -21,7 +22,7 @@ export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(----
 
 export class Terminal {
   constructor(body, {close}) {
-    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: []});
+    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, other: false, holds: false, goes_on: false, breaks: 0});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
@@ -30,17 +31,19 @@ export class Terminal {
     const line = el('span', 'line'), back = el('span', 'colors');
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);
     this.go = Object.assign(el('button', 'enter'), {type: 'button', textContent: '↵', ariaLabel: 'Enter this line', hidden: true, onclick: event => { event.stopPropagation(); this.send(); this.input.focus({preventScroll: true}); }});
-    this.live.append(this.prompt, line, this.go); this.live.addEventListener('input', () => { this.go.hidden = true; }); this.node.append(this.out, this.live); body.append(this.node);
+    this.live.append(this.prompt, line, this.go); this.live.addEventListener('input', () => { this.go.hidden = true; this.aim(); });
+    this.prompt.onclick = event => { if (!this.live.classList.contains('aims')) return; event.stopPropagation(); this.other = !this.other; this.mark(); this.input.focus({preventScroll: true}); }; this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
     this.node.onclick = event => {
+      if (event.target.closest('.talk')) return;
       const line = event.target.closest('.types')?.textContent;
       if (line === undefined || !this.writes() || this.asking || this.quiet || !getSelection().isCollapsed) return;
       // What is being typed stays.
       if (this.input.value && this.input.value !== this.offered) return;
-      this.input.value = this.offered = line; this.hues.draw(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
+      this.input.value = this.offered = line; this.hues.draw(); this.aim(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
     };
-    this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
-    this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
+    this.node.onmouseup = event => { if (!event.target.closest('.talk') && getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
+    this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) { this.hues.draw(); this.aim(); } };
     this.open.onpaste = this.secret.onpaste = event => {
       const text = event.clipboardData.getData('text');
       if (!text.includes('\n')) return;
@@ -88,7 +91,7 @@ export class Terminal {
     // A line with no end is the prompt of what comes next.
     const cut = text.lastIndexOf('\n') + 1;
     if (cut) { this.put(this.tail + text.slice(0, cut), kind); this.tail = text.slice(cut); } else this.tail += text;
-    this.prompt.textContent = this.tail.replace(/\x1b\[[\d;]*m/g, ''); this.prompt.className = kind;
+    this.prompt.textContent = this.tail.replace(/\x1b\[[\d;]*m/g, ''); this.prompt.className = kind; if (this.talk) this.mark();
   }
   /** Takes one escape of the kitty graphics protocol: a PNG in base64, in parts, to be shown `c` columns wide or `r` rows
    *  high. That is what `cosmic image` prints; nothing else of the protocol is known here. */
@@ -120,7 +123,7 @@ export class Terminal {
   /** Adds `node` to what was printed, and drops the oldest where that is too much: `cost` is in characters, or what a picture weighs as them. */
   add(node, cost) {
     node.cost = cost; this.out.append(node);
-    for (this.size += cost; this.size > PRINTED_MOST && this.out.childNodes.length > 1;) { this.size -= this.out.firstChild.cost ?? 0; this.out.firstChild.remove(); }
+    for (this.size += cost; this.size > PRINTED_MOST;) { const first = this.talk?.holds() && this.out.firstChild === this.talk.log ? this.out.childNodes[1] : this.out.firstChild; if (!first || first === this.out.lastChild) break; this.size -= first.cost ?? 0; first.remove(); }
   }
   /** Puts `text` before the line being typed, in the colors its own escapes ask for. */
   put(text, kind) {
@@ -155,7 +158,7 @@ export class Terminal {
   /** What it shows, for `back`, but for a key that a line held: the last of the text with its colors, and of the lines typed. */
   kept(most = 40_000) {
     const all = [], text = [];
-    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const part = node.textContent.slice(-left); left -= part.length; all.push([node.className, part]); }
+    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const talk = node.classList?.contains('talk'), part = (talk ? Talk.words(node) : node.textContent).slice(-left); left -= part.length; all.push([talk ? 'said' : node.className, part]); }
     // A key and its name may be in two colors, so a line is masked as a whole, and one that holds a key loses its colors.
     const put = (name, part) => { if (text.at(-1)?.[0] === name) text.at(-1)[1] += part; else if (part) text.push([name, part]); };
     let line = [];
@@ -169,7 +172,9 @@ export class Terminal {
     this.past = past.map(String); this.at = this.past.length; this.down();
   }
   /** The shell is to prompt, after a line that ended with `status`, or for the rest of one in which `quote` is open. */
-  rest(status, quote = '') {
+  rest(status, quote) {
+    // `quote` is there, though it may be empty, where the line goes on.
+    this.goes_on = quote !== undefined;
     this.shown = false;
     this.colors = []; this.drawing = null; this.named?.('');
     this.status = status; this.tap = null;
@@ -184,7 +189,7 @@ export class Terminal {
     this.warned = !!quote;
   }
   /** The shell waits for a line. */
-  ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }
+  ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); this.prompted?.(); this.aim(); }
   /** The shell runs `whole`, which stands at the prompt, also where it was typed while something else ran. */
   runs(whole) {
     if (!this.shown) this.put(`${this.tail}${whole}\n`, 'typed'), this.tail = this.prompt.textContent = '', this.ran_line = whole;
@@ -202,7 +207,7 @@ export class Terminal {
   name(files) {
     const {input} = this, at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
     const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/^-/, './-').replace(/[^\w.\/@%+=:,\u0080-\uffff-]|\s/g, '\\$&')).join(' ') + ' ';
-    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus();
+    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus(); this.aim();
   }
   /** How many columns and rows show: a letter of the font is 0.6 of its size wide. */
   cells() {
@@ -210,7 +215,7 @@ export class Terminal {
     return {columns: Math.max(1, Math.floor((clientWidth - 32) / (size * .6))), rows: Math.max(1, Math.floor((clientHeight - 29) / (size * 1.4)))};
   }
   /** What it shows, but for a line being typed. */
-  text() { return this.out.textContent + this.prompt.textContent; }
+  text() { return [...this.out.childNodes].map(node => node.classList?.contains('talk') ? Talk.words(node) : node.textContent).join('') + this.tail.replace(/\x1b\[[\d;]*m/g, ''); }
   /** Enters `line`, for the program that runs or for the shell, and waits `ms` for the prompt: what was printed, and the status. */
   async watched(line, ms, signal) {
     this.watching = true;
@@ -234,7 +239,7 @@ export class Terminal {
     return {output, ended, status: this.status};
   }
   down() { this.node.scrollTop = this.node.scrollHeight; }
-  clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; }
+  clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; if (this.talk?.holds()) this.add(this.talk.log, this.talk.log.cost); }
 
   /** Reads one line, asked for by `question`; `hidden` shows none of it. */
   ask(question, hidden = false) {
@@ -254,9 +259,9 @@ export class Terminal {
     was.remove(); this.hues.draw();
   }
   /** Gives the lines typed to `program` until it is null. */
-  attach(program) { this.program = program; this.next(); }
+  attach(program) { this.breaks++; this.program = program; this.next(); }
 
-  next() { while (this.queue.length && (this.asking || (!this.quiet && (this.program || this.idle)))) this.enter(this.queue.shift()); }
+  next() { while (this.queue.length && !this.holds && (this.asking || (!this.quiet && (this.program || this.idle)))) this.enter(this.queue.shift()); }
   enter(line) {
     const hidden = this.asking?.hidden;
     // A line that holds a key is one text, which `kept` can mask.
@@ -272,9 +277,56 @@ export class Terminal {
     if (this.idle) { this.idle = false; this.ran_line = line; }
     this.program?.input(encoder.encode(line + '\n'));
   }
-  /** Enters the line that stands at the prompt. */
-  send() {
+  /** Whether a line typed now may be the agent's: at the prompt of the shell, and nowhere else. */
+  open_to_words() { return !!this.talk?.on && this.idle && !this.goes_on && !this.asking && !this.quiet && !this.queue.length && !this.holds; }
+  /** Finds out whose the line at the prompt is, and shows it before it is entered. */
+  aim() {
+    if (!this.talk) return;
+    const line = this.input.value;
+    if (!line.trim()) this.other = false;
+    if (!this.open_to_words() || !line.trim() || line === this.offered) this.aimed = {line: null, agent: false};
+    else if (this.aimed.line !== line) this.whose(line).then(() => { if (this.input.value === line) this.mark(); });
+    this.mark();
+  }
+  /** Whether `line` is the agent's, or null where the shell does not say. */
+  async whose(line) {
+    if (this.aimed.line === line) return this.aimed.agent;
+    const agent = await Promise.race([this.shell.words_in(line, this.talk.spoke()), new Promise(done => setTimeout(done, 1500, null))]).catch(() => null);
+    if (agent !== null && (this.input.value === line || this.holds)) this.aimed = {line, agent};
+    return agent;
+  }
+  /** Shows where the line goes: the shell's own sign, or a star for the agent. */
+  mark() {
+    const {value} = this.input, may = this.open_to_words() && !!value.trim() && value !== this.offered, agent = may && this.aimed.agent !== this.other, text = this.tail.replace(/\x1b\[[\d;]*m/g, '');
+    this.live.classList.toggle('aims', may); this.live.classList.toggle('agents', agent);
+    this.open.ariaLabel = agent ? 'Message to the agent' : 'Command line';
+    this.prompt.title = may ? `This goes to the ${agent ? 'agent' : 'shell'}. Shift-Enter, or a click here, sends it to the ${agent ? 'shell' : 'agent'}.` : '';
+    if (!agent) this.prompt.textContent = text; else this.prompt.replaceChildren(text.replace(/\S? ?$/, ''), Object.assign(el('span', 'star'), {textContent: '✦'}), ' ');
+  }
+  /** Sends `line` to whom it is for; `other`, to the other one. */
+  async sends(line, other) {
+    const {talk, breaks} = this;
+    this.holds = true;
+    let agent = null;
+    try { agent = await this.whose(line); } finally { this.holds = false; }
+    this.aimed = {line: null, agent: false};
+    // Ctrl-C came first, or the shell is another.
+    if (this.breaks !== breaks) { this.mark(); return this.next(); }
+    if (agent === null || agent === other || !this.open_to_words()) { this.queue.unshift(line); this.mark(); return this.next(); }
+    // It is being stopped, and takes nothing: the line stays.
+    if (talk.stopped) { this.input.value ||= line; this.aim(); return this.next(); }
+    // What is said while it works stands in its part, above.
+    if (!talk.works()) this.put(`${this.tail.replace(/\S? ?$/, '')}✦ ${line}\n`, 'typed');
+    if (line !== this.past.at(-1)) this.past.push(line);
+    this.at = this.past.length; this.mark(); this.down();
+    talk.takes(line).catch(error => talk.note(error.message));
+    this.next();
+  }
+  /** Enters the line that stands at the prompt; with `other`, for the one that it is not shown for. */
+  send(other = false) {
     const {input} = this, line = input.value; input.value = ''; this.go.hidden = true;
+    if (input === this.open && line.trim() && line !== this.offered && this.open_to_words()) { other = other !== this.other; this.other = false; this.hues.draw(); return void this.sends(line, other); }
+    this.offered = null;
     this.typed = input === this.secret ? null : {line, parts: this.hues.parts(line)}; this.hues.draw();
     this.queue.push(line); this.next();
     if (this.queue.length) this.down();
@@ -283,9 +335,11 @@ export class Terminal {
     if (event.key !== 'Shift') this.go.hidden = true;
     const {input} = this, take = () => event.preventDefault();
     if (event.key === 'Enter' && !event.isComposing) {
-      take(); this.send();
+      take(); this.send(event.shiftKey);
     } else if (event.ctrlKey && event.key === 'c' && getSelection().isCollapsed && input.selectionStart === input.selectionEnd) {
       take();
+      this.breaks++;
+      if (this.talk?.works() && this.idle && !input.value && !this.holds) return this.talk.stop();
       this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
       this.asking = null; this.quiet = false; this.field();
       this.idle = false; this.shell.interrupt();
@@ -306,5 +360,6 @@ export class Terminal {
     for (const one of all) while (!one.startsWith(same)) same = same.slice(0, -1);
     if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !/[/ ]$/.test(same) ? ' ' : '');
     else if (all.length > 1) { this.put(`${this.tail}${line}\n${all.join('  ')}\n`, ''); this.down(); }
+    this.aim();
   }
 }

@@ -7,6 +7,7 @@ import {LOOK, PLAIN, base, covered, dress, told, variables} from './look.js';
 import {Agent, Asker, kept_from_agents, named, plainly} from './agent.js';
 import {Shell} from './shell.js';
 import {Chat} from './chat.js';
+import {Talk} from './prompt.js';
 import {Terminal, bare} from './terminal.js';
 import {COSMIC, TAB, Unloaded, early, rest} from './parts.js';
 import {sky} from './stars.js';
@@ -25,6 +26,8 @@ const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb
 let NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
 /** Whether this is the address that begins anew in each tab of the browser, with a store of its own: to see the first minutes again, or to
  *  show them, with nothing of the other store read or changed. */
+/** Whether this is the address of a trial: a prompt that takes words for the agent too (prompt.js). */
+const WORDS = NAME === 'your-prompt';
 const FRESH = NAME === 'your-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
 /** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 const beside = name => new URL(name, import.meta.url).href;
@@ -516,7 +519,7 @@ function shape() {
     const {left, top, width, height} = w.node.style, one = {key: w.key, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.app) one.app = w.file; else if (w.past?.length) one.page = w.past.at(-1);
-    if (w.chat) one.name = w.name;
+    if (w.chat && !w.terminal) one.name = w.name;
     // A part of one would be saved over the whole.
     if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= 1 << 20) one.draft = value; }
     return one;
@@ -602,7 +605,7 @@ async function back() {
   if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
   top ??= windows.get('terminal 1');
   if ((await tab.files()).some(file => file.path === LOOK)) await dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message));
-  front(top); (top.chat?.text ?? (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
+  front(top); ((!top.terminal && top.chat?.text) || (top.terminal ?? windows.get('terminal 1').terminal).input).focus();
 }
 
 // --- the agents of the terminals ----------------------------------------------------------------
@@ -680,7 +683,7 @@ const desk = {
     const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : null);
     w.chat.say(from ? `From ${from}:\n\n${text}` : text, true).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
-  agents: agent => [...talks(), ...[...windows.values()].filter(w => w.terminal && [...agents.values()].some(one => one.terminal === w.terminal))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
+  agents: agent => [...talks(), ...[...windows.values()].filter(w => w.terminal && !w.chat && [...agents.values()].some(one => one.terminal === w.terminal))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   components: async () => (await cosmic('components', {})).index,
@@ -710,7 +713,7 @@ async function unused_chat() {
 /** Agents that work at a time, and the messages that they write to one another while the person says nothing. */
 const AGENTS_MOST = 6, UNASKED_MOST = 40;
 let unasked = 0;
-const state_of = w => asker.waiting.some(({by}) => by && (w.chat ? by.talk?.w === w : by.terminal === w.terminal)) ? 'asks' : w.chat ? w.chat.busy ? 'working' : w.chat.question ? 'asks' : 'idle' : [...agents.values()].some(agent => agent.terminal === w.terminal) ? 'working' : 'over';
+const state_of = w => asker.waiting.some(({by}) => by && ((w.chat && by.talk?.w === w) || (w.terminal && by.terminal === w.terminal))) ? 'asks' : w.chat && (w.chat.busy || ![...agents.values()].some(agent => w.terminal && agent.terminal === w.terminal)) ? w.chat.busy ? 'working' : w.chat.question ? 'asks' : 'idle' : [...agents.values()].some(agent => agent.terminal === w.terminal) ? 'working' : 'over';
 /** Tells of each agent whose state is another. */
 function states() {
   for (const w of windows.values()) if (w.chat || (w.terminal && (w.state || [...agents.values()].some(agent => agent.terminal === w.terminal)))) {
@@ -920,11 +923,27 @@ function shellWindow(another = false, was, agent = null) {
     w.node.querySelector('.close').remove(); w.main = true; w.node.classList.add('first');
   }
   if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(scene.motd, 'hello');
-  w.gone = () => shell.stop();
+  w.gone = () => { if (w.chat) { document.body.append(asker.node); w.chat.shut(); } shell.stop(); };
+  if (WORDS && !agent) worded(w, terminals);
   shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(scene.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
   // What the person types goes on where it went.
   if (!agent) terminal.input.focus();
   return w;
+}
+/** Gives the terminal of `w` a talk with the agent, for the lines that are words. */
+function worded(w, number) {
+  const {terminal} = w, {ended} = terminal;
+  w.sessions = `${SESSIONS}/prompt-${number}`;
+  w.chat = new Talk(terminal, talked(w, {}));
+  w.seen.at_prompt = true;
+  // Once for a visitor each: that words need a key, and what the prompt takes once there is one.
+  const once = async (name, text) => { if ((await tab.secret(name)).value) return; await tab.secret(name, 'yes'); terminal.say(text, 'hint'); };
+  const tell = () => once('prompt.keyed', `\nYou can use plain words here now. $ is the shell, and ✦ is the agent. ${PHONE.matches ? 'A tap on that sign' : 'Shift-Enter'} sends a line to the other one.\n\n`);
+  terminal.prompted = () => { cosmic('hello').then(({models}) => { w.chat.on = models.length > 0; terminal.aim(); if (w.chat.on) return tell(); }).catch(error => note(error.message)); };
+  terminal.ended = (line, status) => {
+    ended(line, status);
+    if (Number(status) === 127 && !w.chat.on) terminal.shell.words_in(line, false).then(words => { if (words) return once('prompt.keyless', '\nThose are words, not a command. With a key, something here can answer them: \x1b]8;;type:\x07cosmic key openrouter\x1b]8;;\x07\n\n'); }).catch(error => note(error.message));
+  };
 }
 // --- the story, which cosmic tells (cmd/cosmic/tabos/story.tl), and the sky ------------------------------
 /** What the page showed first, and whether its visitor goes on without a passkey. */
@@ -1042,18 +1061,10 @@ async function guide(part) {
 commenting({
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare, front,
   // The talk where the words are, that of the agent whose window it is, or the one in front.
-  chat: w => w.chat ? w : [w.agent?.talk?.w, ...desk.windows().filter(one => one.chat)].find(one => one?.node.isConnected),
+  chat: w => [w, w.agent?.talk?.w, ...desk.windows()].find(one => one?.chat && !one.terminal && one.node.isConnected),
 });
-/** The talk with the agent: chat.js. */
-function chat(number = 1, name, model, starter) {
-  // Each but the first has sessions of its own, as two programs cannot write the same.
-  const key = number === 1 ? 'chat' : 'chat ' + number, held = number === 1 ? 'chat' : 'chat-' + number, titled = name ?? (number === 1 ? 'Chat' : `Chat ${number}`);
-  // One that an agent starts takes neither the keyboard nor, on a phone, the place of the window in use.
-  if (starter) still.add(key);
-  const w = show(key, titled, 380, number === 1 ? 560 : 440, number === 1);
-  if (w.chat) { w.chat.text.focus(); return w; }
-  if (starter) { w.starter = starter; w.node.style.zIndex = ++height; }
-  w.name = titled; w.sessions = number === 1 ? SESSIONS : `${SESSIONS}/${held}`; if (number === 1) aside(w);
+/** What the page does for the talk of `w`: `number` and `held`, the name it is kept by, are those of a chat, and `titled` its title. */
+function talked(w, {number, held, titled}) {
   const seen = {
     w, node: w.node, window: w.id, changed: names => w.chat.changed(names), did: (text, about) => w.chat.did(text, about),
     /** Takes the question `node` in, and says whether it is seen whole. */
@@ -1061,15 +1072,15 @@ function chat(number = 1, name, model, starter) {
       if (!w.node.isConnected || !w.chat.busy) return false;
       if (forward) { if (!w.node.classList.contains('front')) front(w); if (node.parentNode !== w.chat.log) w.chat.add(node); w.chat.down(); }
       const words = node.querySelector('.text');
-      const at = node.getBoundingClientRect(), log = w.chat.log.getBoundingClientRect(), desk = $('desk').getBoundingClientRect();
+      const at = node.getBoundingClientRect(), log = (w.terminal?.node ?? w.chat.log).getBoundingClientRect(), desk = $('desk').getBoundingClientRect();
       return at.height > 0 && words.scrollHeight <= words.clientHeight + 1 && getComputedStyle(node).visibility === 'visible' && [log, desk].every(room => at.left >= room.left - 1 && at.right <= room.right + 1 && at.top >= room.top - 1 && at.bottom <= room.bottom + 1);
     },
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
-  w.chat = new Chat(w.body, {
-    models: async () => (await cosmic('hello')).models, hear: async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text, key: name => type(`cosmic key ${name}`), front, working, title: model => w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
-    undo: path => kernel.undo(path), remember: id => tab.secret(held, String(id)).catch(error => note(error.message)),
-    asked: text => tab.secret(held + '.asks', text).catch(error => note(error.message)), question: async () => { try { return JSON.parse((await tab.secret(held + '.asks')).value || 'null'); } catch { return null; } },
+  return {
+    models: async () => (await cosmic('hello')).models, hear: async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text, key: name => type(`cosmic key ${name}`), front, working, title: model => titled && w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
+    undo: path => kernel.undo(path), remember: id => { if (held) tab.secret(held, String(id)).catch(error => note(error.message)); },
+    asked: text => { if (held) tab.secret(held + '.asks', text).catch(error => note(error.message)); }, question: async () => { if (!held) return null; try { return JSON.parse((await tab.secret(held + '.asks')).value || 'null'); } catch { return null; } },
     elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
@@ -1080,7 +1091,19 @@ function chat(number = 1, name, model, starter) {
       agent.begin(program);
       return {agent, program};
     },
-  });
+  };
+}
+/** The talk with the agent: chat.js. */
+function chat(number = 1, name, model, starter) {
+  // Each but the first has sessions of its own, as two programs cannot write the same.
+  const key = number === 1 ? 'chat' : 'chat ' + number, held = number === 1 ? 'chat' : 'chat-' + number, titled = name ?? (number === 1 ? 'Chat' : `Chat ${number}`);
+  // One that an agent starts takes neither the keyboard nor, on a phone, the place of the window in use.
+  if (starter) still.add(key);
+  const w = show(key, titled, 380, number === 1 ? 560 : 440, number === 1);
+  if (w.chat) { w.chat.text.focus(); return w; }
+  if (starter) { w.starter = starter; w.node.style.zIndex = ++height; }
+  w.name = titled; w.sessions = number === 1 ? SESSIONS : `${SESSIONS}/${held}`; if (number === 1) aside(w);
+  w.chat = new Chat(w.body, talked(w, {number, held, titled}));
   if (model) w.chat.model = model;
   const fresh = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { w.title(titled); w.chat.fresh(); }});
   w.node.querySelector('.close').before(fresh);

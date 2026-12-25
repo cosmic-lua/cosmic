@@ -68,9 +68,14 @@ export class Shell {
   }
   /** How the word at the end of `line` may go on: `{from, words}`, or null. */
   complete(line) {
+    return this.asks({line});
+  }
+  /** Whether `line` is words for an agent, and no command; `replies` where one spoke last. */
+  async words_in(line, replies) { return (await this.asks({line, whose: true, replies}))?.agent === true; }
+  asks(what) {
     if (!this.words) return null;
     const id = ++this.asked;
-    this.words(encoder.encode(JSON.stringify({id, line}) + '\n'));
+    this.words(encoder.encode(JSON.stringify({id, ...what}) + '\n'));
     return new Promise(done => { this.answers.set(id, done); });
   }
 
