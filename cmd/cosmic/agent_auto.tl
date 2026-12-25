@@ -241,6 +241,14 @@ local record Auto
   type Note = Note
   type Talk = Talk
 
+  --- What a held session said of itself.
+  record Said
+    --- Its id, once it said it.
+    mut id?: integer
+    --- Whether auto mode is on.
+    mut auto: boolean
+  end
+
   --- What a session let by, for its judge to weigh the next act with.
   record Own
     --- All of it so far ([`Sessions.allowed`]).
@@ -253,8 +261,8 @@ local record Auto
   record Pipes
     --- The descriptors the session is started with, by their numbers there.
     fds: {integer: integer}
-    --- The id of the session, once it said it: nil until then.
-    session: function(): integer?
+    --- What the session said up to now.
+    said: function(): Said
     --- Sends the session a note.
     note: function(note: Note)
     --- Closes both pipes, once the session has ended or could not start.
@@ -265,12 +273,14 @@ local record Auto
   record Held
     --- Says which session this is.
     say: function(id: integer)
+    --- Says that auto mode is on or off.
+    auto: function(on: boolean)
     --- The notes since the last call.
     notes: function(): {Note}
   end
 end
 
---- The numbers in a held session of the pipe it says its id by, and of the one its notes come by: beside
+--- The numbers in a held session of the pipe it says its id by, and whether auto mode is on, and of the one its notes come by: beside
 --- [`Auth.KEYS_FD`], above what a run opens itself.
 local ID_FD <const> = 201
 local NOTES_FD <const> = 202
@@ -284,8 +294,8 @@ function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note
     keep = if own ~= nil then own.keep else function(_: string, _: string): (true) | (nil, Failure) return true end end }
 end
 
---- Makes the pipes for a session about to be started held.
-function Auto.pipes(): (Auto.Pipes) | (nil, Failure)
+--- Makes the pipes for a session about to be started held, auto mode on or not.
+function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
   local up, up_why = sys.pipe()
   if up == nil then return nil, Failure.new("auto mode: " .. tostring(up_why)) end
   local down, down_why = sys.pipe()
@@ -299,17 +309,25 @@ function Auto.pipes(): (Auto.Pipes) | (nil, Failure)
     local set, why = sys.set_nonblocking(fd, true)
     if not set then return nil, Failure.new("auto mode: " .. tostring(why)) end
   end
-  local said = ""
-  local id: integer? = nil
+  local rest = ""
+  local said: Auto.Said = { auto = auto }
   return {
     fds = { [ID_FD] = up.writer, [NOTES_FD] = down.reader },
-    session = function(): integer?
-      if id == nil then
-        local chunk, _, _ = sys.read(up.reader, 64)
-        said = said .. (chunk or "")
-        id = math.tointeger(tonumber(said:match("^(%d+)\n") or ""))
+    said = function(): Auto.Said
+      while true do
+        local chunk, _ = sys.read(up.reader, 4096)
+        if chunk == nil or chunk == "" then break end
+        rest = rest .. chunk
       end
-      return id
+      for line in rest:gmatch("([^\n]*)\n") do
+        if line == "on" or line == "off" then
+          said.auto = line == "on"
+        elseif said.id == nil then
+          said.id = math.tointeger(tonumber(line))
+        end
+      end
+      rest = rest:match("[^\n]*$") or ""
+      return said
     end,
     note = function(note: Note)
       local text = assert(Json.encode({ does = note.does, allowed = note.allowed, why = note.why }))
@@ -329,7 +347,9 @@ function Auto.held(): Auto.Held
   return {
     say = function(id: integer)
       local _, _ = sys.write(ID_FD, tostring(id) .. "\n")
-      local _, _ = sys.close(ID_FD)
+    end,
+    auto = function(on: boolean)
+      local _, _ = sys.write(ID_FD, (if on then "on" else "off" end) .. "\n")
     end,
     notes = function(): {Note}
       while true do

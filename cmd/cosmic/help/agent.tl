@@ -29,7 +29,8 @@
 ---   providers take no audio here.
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
----   for the turn to end. A failed turn does not end the chat.
+---   for the turn to end. `/auto` turns auto mode (`--auto`) on or
+---   off. A failed turn does not end the chat.
 ---   A line that names a PNG, JPEG, GIF or WebP file sends the picture with
 ---   it, and waits for the turn to end: drop the file on the terminal to
 ---   write its name (`what is wrong in shot.png?`).
