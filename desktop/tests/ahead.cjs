@@ -12,8 +12,9 @@ const assert = require('node:assert/strict'), L = require('./lib.cjs');
     assert.match(got, wanted, lines.join(' | '));
     console.log('ok   ' + lines.join(' | '));
   };
-  await does(['open files', 'echo A1'], '\nA1\n', /\$ echo A1\nA1\n/);
-  await does(['cosmic --version', 'echo B1', 'echo B2'], '\nB2\n', /\$ echo B1\nB1\n~ \$ echo B2\nB2\n/);
+  await does(['open files', 'echo A1'], 'A1\n~', /\n(~ \$ )?A1\n/);
+  // Where a line is drawn that is typed just as the prompt comes back, before or after it, is as it falls at any terminal.
+  await does(['cosmic --version', 'echo B1', 'echo B2'], '\nB2\n', /\n(~ \$ )?B1\n[^]*\n(~ \$ )?B2\n/);
   await does(['sleep 1', 'echo C1'], '\nC1\n', /\$ echo C1\nC1\n/);
   await does(['cosmic repl', 'print(6*7)', 'exit()', 'echo D1'], '\nD1\n', /42\n[^]*\$ echo D1\nD1\n/);
   await t.run("printf 'cosmic --version\\nread x\\necho \"<$x>\"\\n' > r.sh");

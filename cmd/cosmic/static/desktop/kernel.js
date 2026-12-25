@@ -28,9 +28,9 @@ const joined = parts => {
   return all;
 };
 
-/** Where the version of a file that the person had is kept, once an agent changes it. */
 /** The file of the tab's own cosmic, for the programs. */
 export const COSMIC = '/cosmic.db';
+/** Where the version of a file that the person had is kept, once an agent changes it. */
 export const before = path => '.old/' + path;
 /** Whether the directory `at` is in a clone of cosmic, one of the `files`. */
 function cosmics(at, files) {

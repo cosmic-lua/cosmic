@@ -7,7 +7,6 @@ const send = message => self.postMessage(message);
 let next = 0, agent = false, host, database;
 
 function remote(url, stream, held = false, named = true) {
-  // What the shell starts reads the files as the shell left them.
   const id = ++next;
   streams.set(id, stream);
   send({open: id, url, held, named});
