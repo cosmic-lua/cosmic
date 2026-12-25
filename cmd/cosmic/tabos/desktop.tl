@@ -90,6 +90,19 @@ local record Open
   height?: integer
 end
 
+local record Named
+  --- the app's name, as `open` takes it: "files", or NAME of apps/NAME.tl or apps/NAME.html
+  name: string
+end
+
+local record Source
+  --- the file that it has, or is to have, on the desktop
+  file: string
+  text: string
+  --- whether it is the desktop's own, and there is no such file yet: write one, and it takes the place of this
+  built_in: boolean
+end
+
 local record Draw
   title: string
   --- true keeps it for good, as the file apps/TITLE.html, which opens again with the desktop
@@ -363,6 +376,8 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
     asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
       "Opens a window, or brings the one there is to the front: what is \"terminal\", \"files\", \"machines\", \"guide\", \"log\", the path of a file " ..
         "or the address of a site. For a site the person is asked first."),
+    asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
+      "The source of an app, also of a window that is one of the desktop's own, such as \"files\". Write it changed to its file, and that takes its place."),
     asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
       "Shows a page that you write, with its scripts and styles in it: a chart, a table, a small tool. `problems` is empty where all is well: script errors, and what " ..
         "does not fit; mend them. The page has the colors and letters of the desktop from the start, also as the variables that style names below, so use " ..
@@ -372,8 +387,8 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "markup with {{slot}} and {{body}}, and its style as components/NAME.css; each page with <c-NAME slot=\"…\"> shows it. " ..
         "app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal; to change one, draw its " ..
         "title anew with app = true, and do not close it. A window has another number after the page is loaded again, so look() before you use an old one. " ..
-        "An app of lists, fields and buttons needs no page: the file apps/NAME.tl, Teal alone with require(\"cosmic.ui\") (`cosmic docs cosmic.ui`), which " ..
-        "d.open({what = \"NAME\"}) starts, with what is wrong in its problems, and which starts anew as the file changes. " ..
+        "An app of lists, fields and buttons needs no page: the file apps/NAME.tl (Fs.mkdirs(\"apps\") first), Teal alone with require(\"cosmic.ui\") (`cosmic docs cosmic.ui`), which " ..
+        "d.open({what = \"NAME\"}) starts, with what is wrong in its problems, and which starts anew as the file changes. `cosmic docs desktop-apps` is the guide, and `cosmic check FILE` checks one. " ..
         "In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk(\"look\", {}) makes any of these " ..
         "calls but wait, ask, script and picture; cosmic.on(kind, event => …) hears what wait gives; cosmic.key(\"ctrl+j\", () => …) takes a key; and " ..
         "cosmic.send(value) is a \"message\" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the " ..

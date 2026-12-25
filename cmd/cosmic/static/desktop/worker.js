@@ -1,6 +1,13 @@
 // Runs cosmic, away from the page's own thread, and passes its lines both ways.
 import {Host, PartedBytes, PrivateFiles} from './host.mjs';
 
+/** Takes the file `path` out of the program's memory. */
+function taken(path) {
+  const {bytes} = host.nodes.get(path) ?? {};
+  if (!bytes) throw new Error('no such file: ' + path);
+  host.nodes.delete(path);
+  return new Blob([bytes.bytes.subarray(0, bytes.size)], {type: 'application/octet-stream'});
+}
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 let stream, left = '';
 const waiting = [];
@@ -16,7 +23,12 @@ function page(_url, opened) {
   return {
     write(bytes) {
       left += lines.decode(bytes, {stream: true});
-      for (let at; (at = left.indexOf('\n')) >= 0; left = left.slice(at + 1)) say(JSON.parse(left.slice(0, at)));
+      for (let at; (at = left.indexOf('\n')) >= 0; left = left.slice(at + 1)) {
+        const said = JSON.parse(left.slice(0, at));
+        // What it has for the page is a file, and the page gets a Blob.
+        if (said.value?.file) said.value.blob = taken(said.value.file);
+        say(said);
+      }
     },
     close() {},
   };
@@ -42,8 +54,9 @@ async function move({from, from_key, pool, key, lock}, module) {
   }
 }
 
-/** Puts `bytes`, or a whole database that came in parts, in the program's memory as the file `path`. */
+/** Puts `bytes`, those of a Blob, or a whole database that came in parts, in the program's memory as the file `path`. */
 function give(path, bytes) {
+  if (bytes instanceof Blob) bytes = new Uint8Array(new FileReaderSync().readAsArrayBuffer(bytes));
   if (bytes.index) {
     const parted = new PartedBytes(bytes.index, bytes.parts, text => say({event: 'log', text}));
     parted.read(bytes = new Uint8Array(parted.size), 0);
@@ -52,20 +65,11 @@ function give(path, bytes) {
   Object.assign(made, {bytes, size: bytes.length});
   host.nodes.set(path, host.node('file', made, host.store(path).store));
 }
-/** Takes such a file out of it. */
-function take({id, path}) {
-  const node = host.nodes.get(path);
-  if (!node) return say({id, error: 'no such file: ' + path});
-  host.nodes.delete(path);
-  say({id, ok: true, value: new Blob([node.bytes.bytes.subarray(0, node.bytes.size)], {type: 'application/octet-stream'})});
-}
-
 let begin, database, host;
 const begun = new Promise(done => { begin = done; });
 self.onmessage = ({data}) => {
   if (data.start || data.move) return begin(data);
   if (data.blob) return database?.take(data.part, data.blob);
-  if (data.do === 'take') return take(data);
   const {give: files, ...ask} = data;
   try { for (const [path, bytes] of Object.entries(files ?? {})) give(path, bytes); } catch (error) { return say({id: data.id, error: String(error?.message ?? error)}); }
   let line;

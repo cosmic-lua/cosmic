@@ -187,7 +187,7 @@ export class Agent {
   /** `by_hand`: the person clicked for it. */
   async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args, by_hand);
   }
@@ -202,6 +202,8 @@ export class Agent {
     this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
+  /** The source of an app. */
+  app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }
   async machines() {
     this.desk.did(this, 'read the list of machines');
     return {machines: await this.desk.machines()};
