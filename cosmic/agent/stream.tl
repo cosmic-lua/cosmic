@@ -40,6 +40,54 @@ local function copy(v?: Json.Value): mut {string: Json.Value}
   return out
 end
 
+--- Reads the events of a provider's stream until `act`, told of each as the JSON object it holds, answers true: whether
+--- the reply is whole, as `act` or a `[DONE]` says, or false where the stream ended first; nil and why where it fails,
+--- holds no event, or `act` says so.
+function Stream.events(read: Stream.Read, act: function(event: {string: Json.Value}): (boolean) | (nil, Failure)):
+    (boolean) | (nil, Failure)
+  local started, whole = false, false
+  local ok, why = Sse.read(read, function(event: Sse.Received): (boolean) | (nil, Failure)
+    if event.data:match("^%s*%[DONE%]%s*$") ~= nil then
+      whole = true
+      return false
+    end
+    local object, bad = Json.decode_object(event.data, { null_value = Json.null })
+    if object == nil then return nil, Failure.within(bad, "a streamed event is not JSON") end
+    started = true
+    local ended, act_why = act(object)
+    if ended == nil then return nil, act_why end
+    whole = ended
+    return not ended
+  end, { partial = true, max_bytes = 64 * 1024 * 1024 })
+  if ok == nil then return nil, why end
+  if not started then return nil, Failure.new("the stream ended before its message began") end
+  return whole
+end
+
+--- What an error object says, as the provider wrote it: its code or its type, and its message.
+function Stream.said(e?: Json.Value): string
+  local err = Json.object_of(e) or {}
+  local message, code, kind = err["message"], err["code"], err["type"]
+  local named = if code is string or code is number then tostring(code) elseif kind is string then kind else nil end
+  return (if named ~= nil then named .. ": " else "" end) .. (if message is string then message else "an error" end)
+end
+
+--- The input of a tool's call that a stream gave as the text `json`, blank for none. Nil and why where that is
+--- no JSON object (cut off by max_tokens, say): the why goes in the message's `bad_calls`, so the model is told and sends
+--- the call again.
+function Stream.input(json: string): ({string: Json.Value}) | (nil, Failure)
+  local none: {string: Json.Value} = {}
+  if json:match("^%s*$") ~= nil then return none end
+  local input, bad = Json.decode_object(json, { null_value = Json.null })
+  if input ~= nil then return input end
+  return nil, Failure.new("its input is not a JSON object (" .. tostring(bad) .. "): " .. json:sub(1, 200))
+end
+
+--- A count of tokens a reply gives, held to 0 to 2^53, so that counts add up to an integer.
+function Stream.count(v?: Json.Value): integer
+  return math.max(0, math.min(Json.integer_of(v) or 0, 1 << 53))
+end
+
 --- The message streamed by `read`, or nil and why. `delta` is told of
 --- each piece of content ([`Stream.Piece`]) as it comes, the first of them first.
 function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
@@ -52,10 +100,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
   local last = -1
   local started, stopped = false, false
 
-  --- Acts on one event's data: nil and why where the stream says it failed.
-  local function act(data: string): (true) | (nil, Failure)
-    local event, bad = Json.decode_object(data, { null_value = Json.null })
-    if event == nil then return nil, Failure.within(bad, "a streamed event is not JSON") end
+  local read_on, why = Stream.events(read, function(event: {string: Json.Value}): (boolean) | (nil, Failure)
     local kind = event["type"]
     local at = event["index"]
     local index = Json.integer_of(at) or -1
@@ -101,19 +146,12 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
       local block = blocks[index]
       -- A call with no input streams none: the start's input stands.
       if json ~= nil and block ~= nil and not json:match("^%s*$") then
-        local input, input_bad = Json.decode_object(json, { null_value = Json.null })
+        local input, wrong = Stream.input(json)
+        block["input"] = input or {}
         if input == nil then
-          -- The call goes to the model as one not run, so it can send it again: a turn is not lost to it.
           local id = block["id"]
-          if id is string then
-            broken[id] = "its input is not a JSON object (" .. tostring(input_bad) .. "): " .. json:sub(1, 200)
-            local none: {string: Json.Value} = {}
-            block["input"] = none
-          else
-            return nil, Failure.within(input_bad, "a tool call's streamed input is not a JSON object")
-          end
-        else
-          block["input"] = input
+          if not (id is string) then return nil, Failure.within(wrong, "a tool call with no id") end
+          broken[id] = tostring(wrong)
         end
         partial[index] = nil
       end
@@ -128,21 +166,11 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
     elseif kind == "message_stop" then
       stopped = true
     elseif kind == "error" then
-      local e = copy(event["error"])
-      local said = e["message"]
-      local named = e["type"]
-      return nil, Failure.new("the stream failed: " .. (if named is string then named .. ": " else "" end) ..
-          (if said is string then said else data end))
+      return nil, Failure.new("the stream failed: " .. Stream.said(event["error"]))
     end
-    return true
-  end
-
-  local ok, why = Sse.read(read, function(event: Sse.Received): (boolean) | (nil, Failure)
-    local fine, act_why = act(event.data)
-    if not fine then return nil, act_why end
-    return not stopped
-  end, { partial = true, max_bytes = 64 * 1024 * 1024 })
-  if ok == nil then return nil, why end
+    return stopped
+  end)
+  if read_on == nil then return nil, why end
   if not started then return nil, Failure.new("the stream ended before its message began") end
   if not stopped then return nil, Failure.new("the stream ended before its message did") end
   local content: mut {Json.Value} = {}
