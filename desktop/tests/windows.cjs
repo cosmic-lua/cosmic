@@ -18,11 +18,22 @@ await run(`echo place 40 50 500 300 > /dev/windows/${one}/ctl`);const {x,y,width
 // `run` asks for the terminal in front, which puts it there, so this line is waited for by its words.
 await p.locator('.live input').first().focus();await t.type(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl; echo fronted`);await p.waitForFunction(()=>/^fronted$/m.test(document.querySelector('.term').innerText));
 assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\nfronted$`,'m'));await t.idle();
-for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/whole pixels/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${one}/body`,/only read here/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
+for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/whole pixels/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${main}/body`,/a terminal is only read here/],[`echo save > /dev/windows/${main}/ctl`,/only an editor is saved/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
 await run(`echo 'local Fs, Proc, Child = require("cosmic.fs"), require("cosmic.proc"), require("cosmic.child") local word = ... if word == "in" then local f = Fs.open_write("/dev/windows/${two}/ctl")! f:write("place 60 70 400 300")! f:close()! print(Fs.read("/dev/windows/${two}/body")!) else local argv, env, fds = Proc.relaunch_command({ "in" }) local ran = Child.run(argv!, { env = env, fds = fds, timeout_ns = 9000000000 })! print(ran.code) end' > child.tl`);
 const childs=await run('cosmic run child.tl');assert.match(childs,/^hello from two[^]*\n0$/,childs);assert.equal((await row(two)).x,60);
+// The text of an editor is another, in parts as they are written, kept by `save`, and Undo brings the old one back.
+const area=p.locator('textarea[data-path="two.txt"]');
+await run(`(echo 'né w'; echo more) > /dev/windows/${two}/body`);assert.equal(await area.inputValue(),'né w\nmore\n');assert.equal(await run('cat two.txt'),'hello from two.txt');
+assert(await p.evaluate(()=>document.activeElement.closest('.term')),'the caret stays in the terminal');
+assert.equal(await run(`tr a-z A-Z < /dev/windows/${two}/body > /dev/windows/${two}/body; echo save > /dev/windows/${two}/ctl; cat two.txt`),'Né W\nMORE');
+await run(`: > /dev/windows/${two}/body`);assert.equal(await area.inputValue(),'');
+await area.focus();for(let i=0;i<9&&await area.inputValue()!=='hello from two.txt\n';i++)await p.keyboard.press('ControlOrMeta+z');assert.equal(await area.inputValue(),'hello from two.txt\n');
+await run(`echo save > /dev/windows/${two}/ctl`);
+// A drawing is drawn once all of it is there.
+const drawn=await p.evaluate(async()=>{const agent=tab.kernel.hand();try{return (await agent.act('draw',{title:'Sums',html:'<p>one</p>'})).window;}finally{agent.end();}});
+await run(`(echo '<h1>Sums</h1>'; echo '<p>two</p>') > /dev/windows/${drawn}/body; cat /dev/windows/${drawn}/body`).then(said=>assert.match(said,/# Sums\s+two/));await run(`echo close > /dev/windows/${drawn}/ctl`);
 // Both ways at once is refused, and leaves the shell be; a page is read as its text.
 assert.match(await run(`cat <> /dev/windows/${two}/ctl || echo failed`),/not both[^]*failed$/);
 await run(`echo '<h1>Orders</h1><p>17 are <b>open</b></p>' > page.html`);await run('open page.html');const page=(await ids()).at(-1);assert.match(await run(`cat /dev/windows/${page}/body`),/# Orders\s+17 are \*\*open\*\*/);await run(`echo close > /dev/windows/${page}/ctl`);

@@ -187,7 +187,7 @@ export class Agent {
   /** `by_hand`: the person clicked for it. */
   async act(what, args, by_hand = false) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
+    const does = {look: 1, read: 1, app: 1, script: 1, machines: 1, open: 1, draw: 1, picture: 1, ask: 1, arrange: 1, write: 1, save: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args, by_hand);
   }
@@ -202,6 +202,20 @@ export class Agent {
     // A program of the desktop's own, as the search, reads for the person.
     if (!this.own) this.desk.did(this, `read “${name}”`);
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
+  }
+  /** Puts `text` in an editor, after the text there with `more`, which the person can undo, or draws it in a drawing. */
+  async write({window, text, more = false}) {
+    const w = this.window(window);
+    if (!w.writes) return this.draw({window, title: w.name ?? w.heading(), html: text});
+    w.writes(text, more);
+    if (!more) this.desk.did(this, `wrote in “${w.heading()}”`, w);
+  }
+  /** Keeps the text of an editor in its file. */
+  async save({window}) {
+    const w = this.window(window);
+    if (!w.saves) throw new Error('only an editor is saved');
+    if (!await w.saves()) throw new Error(w.heading());
+    this.desk.did(this, `saved “${w.heading()}”`, w);
   }
   /** The source of an app. */
   app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }

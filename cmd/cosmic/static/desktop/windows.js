@@ -1,8 +1,9 @@
 // The windows as files, for whatever reads and writes files: /dev/windows/N holds
 //
-//   ctl    read: a line of JSON, as `look` gives for the window (agent.js); write: front, close or place X Y WIDTH HEIGHT, whole
-//          lines at a time
-//   body   read: the text that the window holds
+//   ctl    read: a line of JSON, as `look` gives for the window (agent.js); write: front, save, close or place X Y WIDTH HEIGHT,
+//          whole lines at a time
+//   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
+//          closed. An editor keeps it in its file by `save`.
 //
 // They have no more rights than the calls of the same names, which do the work.
 const encoder = new TextEncoder(), decoder = new TextDecoder(), LOADS_MOST_MS = 3000;
@@ -12,9 +13,10 @@ const whole = word => { if (!/^-?\d+$/.test(word)) throw new Error('want place X
 async function does(hand, window, line) {
   const [word, ...rest] = line.trim().split(/\s+/);
   if (word === 'front' && !rest.length) await hand.act('arrange', {windows: [{window, front: true}]});
+  else if (word === 'save' && !rest.length) await hand.act('save', {window});
   else if (word === 'close' && !rest.length) await hand.act('close', {windows: [window]});
   else if (word === 'place' && rest.length === 4) { const [x, y, width, height] = rest.map(whole); await hand.act('arrange', {windows: [{window, x, y, width, height}]}); }
-  else throw new Error(`no such line, "${line.slice(0, 100)}": want front, close or place X Y WIDTH HEIGHT`);
+  else throw new Error(`no such line, "${line.slice(0, 100)}": want front, save, close or place X Y WIDTH HEIGHT`);
 }
 
 async function reads(hand, cosmic, window, name) {
@@ -27,20 +29,48 @@ async function reads(hand, cosmic, window, name) {
   return JSON.stringify(row) + '\n';
 }
 
-/** Answers one opening of the file `rest`, as `3/ctl?r`, by `hand`. `cosmic` asks the tab's own program. */
-export function windowed(rest, hand, cosmic, to, on) {
+/** What is still being done to each window: whoever opens one of its files next finds it done. */
+const doing = new Map();
+function after(window, work) {
+  const last = (doing.get(window) ?? Promise.resolve()).then(work), over = last.catch(() => {});
+  doing.set(window, over);
+  over.then(() => { if (doing.get(window) === over) doing.delete(window); });
+  return last;
+}
+
+/** Takes what is written to the body of `window`, of the kind `kind`: `write(bytes)`, and `close()` at its end. */
+function takes(hand, window, kind) {
+  const page = kind === 'drawing', words = new TextDecoder('utf-8', {ignoreBOM: true});
+  let text = '', wrote = false;
+  const put = part => { const more = wrote; wrote = true; return hand.act('write', {window, text: part, more}); };
+  return {
+    async write(bytes) { const part = words.decode(bytes, {stream: true}); if (page) text += part; else if (part) await put(part); },
+    // A page is drawn whole. An editor into which nothing went is empty now, as a file is.
+    async close() { if (page) await put(text + words.decode()); else { const rest = words.decode(); if (rest || !wrote) await put(rest); } },
+  };
+}
+
+/** Answers one opening of the file `rest`, as `3/ctl?r`, by `hand`. `cosmic` asks the tab's own program, and `say` prints what
+ *  failed once the file is closed. */
+export function windowed(rest, hand, cosmic, to, on, say) {
   const [, id, name, how] = /^(\d+)\/(ctl|body)\?(r?w?)$/.exec(rest), window = Number(id), fail = error => to({why: error.message});
-  let turn = Promise.resolve();
-  on(bytes => {
-    turn = turn.then(async () => {
-      for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
-      to({done: true});
-    }).catch(fail);
-  }, () => {});
   if (how === 'rw') return fail(new Error('open it to read or to write, not both'));
-  if (how === 'w' && name === 'body') return fail(new Error('the text of a window is only read here'));
-  if (how === 'w') return to({opened: true});
-  // The program stands still until this ends, and a site may load for long.
-  const late = setTimeout(() => fail(new Error('the window still loads')), LOADS_MOST_MS);
-  reads(hand, cosmic, window, name).then(said => { to({opened: true}); to({bytes: encoder.encode(said)}); to({end: true}); }, fail).finally(() => clearTimeout(late));
+  if (how === 'r') {
+    on(() => {}, () => {});
+    // The program stands still until this ends, and a site may load for long.
+    const late = setTimeout(() => fail(new Error('the window still loads')), LOADS_MOST_MS);
+    return void after(window, () => {}).then(() => reads(hand, cosmic, window, name)).then(said => { to({opened: true}); to({bytes: encoder.encode(said)}); to({end: true}); }, fail).finally(() => clearTimeout(late));
+  }
+  const kind = hand.act('look').then(({windows}) => windows.find(row => row.window === window)?.kind);
+  let body, failed = false;
+  on(bytes => {
+    after(window, async () => {
+      if (body) await body.write(bytes); else for (const line of decoder.decode(bytes).split('\n')) if (line.trim()) await does(hand, window, line);
+      to({done: true});
+    }).catch(error => { failed = true; fail(error); });
+  }, () => { if (body && !failed) after(window, () => body.close()).catch(error => say(`/dev/windows/${id}/body: ${error.message}\n`)); });
+  kind.then(kind => {
+    if (name === 'body') { if (!/^(editor|drawing)$/.test(kind)) throw new Error(`the text of ${kind ? `a ${kind}` : 'a closed window'} is only read here`); body = takes(hand, window, kind); }
+    to({opened: true});
+  }).catch(fail);
 }

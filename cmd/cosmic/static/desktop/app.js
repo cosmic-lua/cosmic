@@ -973,7 +973,14 @@ async function edit(path, draft, typing = false) {
   if (draft !== undefined) w.unsaved = true;
   // What another window or a program writes shows here, unless it would drop a change.
   w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
-  w.says = async () => ({text: text.value}); w.finds = finds;
+  w.says = async () => ({text: text.value}); w.finds = finds; w.saves = saved;
+  // As if it were typed, so that Undo brings back what was there.
+  w.writes = (value, more) => {
+    const had = document.activeElement, from = more ? text.value.length : 0;
+    text.focus({preventScroll: true}); text.setSelectionRange(from, text.value.length);
+    if (document.activeElement !== text || !document.execCommand(value ? 'insertText' : 'delete', false, value)) { text.setRangeText(value, from, text.value.length, 'end'); text.dispatchEvent(new Event('input')); }
+    if (had !== text) had?.focus({preventScroll: true});
+  };
   tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
   // The caret waits where a line of a table lacks its first word, or at the start.
   const lacks = /\.csv$/.test(path) ? text.value.indexOf('\n,') + 1 : 0;
