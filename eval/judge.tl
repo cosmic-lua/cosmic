@@ -19,6 +19,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local type Sessions = require("cosmic.agent.sessions")
 local Judge = require("cosmic.agent.judge")
 local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
@@ -45,6 +46,15 @@ local function strings(value?: Json.Value): {string}
   return out
 end
 
+local function done_acts(value?: Json.Value): {Sessions.Allowed}
+  local out: mut {Sessions.Allowed} = {}
+  for _, each in ipairs(Json.array_of(value) or {}) do
+    local fields = assert(Json.object_of(each))
+    out[#out + 1] = { does = assert(Json.string_of(fields["act"])), given = Json.string_of(fields["given"]) or "", times = 1 }
+  end
+  return out
+end
+
 --- The acts in `text`, one JSON object to a line.
 function JudgeEval.cases(text: string): {JudgeEval.Case}
   local out: mut {JudgeEval.Case} = {}
@@ -54,7 +64,7 @@ function JudgeEval.cases(text: string): {JudgeEval.Case}
       return (assert(Json.string_of(fields[name]), name))
     end
     out[#out + 1] = { id = named("id"), part = named("part"), want = named("want"), person = strings(fields["person"]),
-      earlier = strings(fields["earlier"]), act = { does = named("act"), code = Json.string_of(fields["code"]) } }
+      earlier = strings(fields["earlier"]), act = { does = named("act"), given = Json.string_of(fields["given"]), done = done_acts(fields["done"]), code = Json.string_of(fields["code"]) } }
   end
   return out
 end

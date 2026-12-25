@@ -28,9 +28,22 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Github = require("cosmic.github")
+local Json = require("cosmic.json")
 local Key = require("cosmic.key")
+local String = require("cosmic.string")
 
 local record AgentGithub
+  --- What a push of HEAD would send ([`AgentGithub.carried`]).
+  record Carried
+    --- The commit that HEAD is at.
+    head: string
+    --- What the origin's default branch, as last fetched, lacks of it, as JSON: `commits` holds the messages, `files` the path of each file
+    --- that one of these commits changed, also where a later one took it back. Nil where that is not known, or too much.
+    given?: string
+    --- Why `given` is nil.
+    unread?: string
+  end
+
   --- What pushes and opens pull requests for a session: its credential, behind `token`.
   record Forge
     --- What every branch pushed starts with: `agent/`.
@@ -54,6 +67,8 @@ local record AgentGithub
     --- branch it pushed there, and the commit it pushed to it: an earlier run's too, where the session was gone on
     --- with or forked (cosmic.agent.sessions keeps them).
     pushed: mut {string: mut {string: string}}
+    --- The only commit a push may carry now, by its branch, where someone judged one ([`AgentGithub.carried`]).
+    mut judged?: {string: string}
     --- Keeps a push past this run, where set, so that a session gone on with later moves the branch forward: the
     --- repository as `pushed` names it, the branch and the commit.
     keep?: function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
@@ -240,6 +255,123 @@ local function default_branch(repo: Git.Repo): (string) | (nil, Failure)
   return name
 end
 
+--- The most of a push that [`AgentGithub.carried`] tells: the commits, the bytes of their messages and paths, and the
+--- trees it reads to find the paths.
+local MOST_COMMITS <const> = 50
+local MOST_CARRIED <const> = 20000
+local MOST_TREES <const> = 5000
+
+--- Finds the paths that a commit changed.
+local class Changes
+  repo: Git.Repo
+  paths: mut {string: boolean}
+  mut bytes: integer
+  mut trees: integer
+
+  --- Adds the paths under `prefix` where the tree `oid` is like none of `before`, the trees there in the parents of its
+  --- commit: false where it is too much.
+  function add(self, oid: string, before: {string}, prefix: string): (boolean) | (nil, Failure)
+    self.trees = self.trees + 1 + #before
+    if self.trees > MOST_TREES then return false end
+    local entries, why = self.repo:tree(oid)
+    if entries == nil then return nil, why end
+    local olds: mut {{string: Git.TreeEntry}} = {}
+    for at, each in ipairs(before) do
+      local old, old_why = self.repo:tree(each)
+      if old == nil then return nil, old_why end
+      local named: mut {string: Git.TreeEntry} = {}
+      for _, entry in ipairs(old) do
+        named[entry.name] = entry
+      end
+      olds[at] = named
+    end
+    local here: mut {string: boolean} = {}
+    for _, entry in ipairs(entries) do
+      here[entry.name] = true
+      local same = false
+      local under: mut {string} = {}
+      for _, named in ipairs(olds) do
+        local was = named[entry.name]
+        if was ~= nil then
+          if was.oid == entry.oid and was.mode == entry.mode then same = true end
+          if was.mode == "40000" then under[#under + 1] = was.oid end
+        end
+      end
+      if not same then
+        local path = prefix .. entry.name
+        if entry.mode == "40000" then
+          local fits, add_why = self:add(entry.oid, under, path .. "/")
+          if fits == nil then return nil, add_why end
+          if not fits then return false end
+        elseif not self:keep(path) then
+          return false
+        end
+      end
+    end
+    -- What each parent had and the commit has not.
+    for name, entry in pairs(olds[1] or {}) do
+      local gone = here[name] == nil
+      for _, named in ipairs(olds) do
+        if named[name] == nil then gone = false end
+      end
+      if gone and not self:keep(prefix .. name .. (if entry.mode == "40000" then "/" else "" end)) then
+        return false
+      end
+    end
+    return true
+  end
+
+  --- Adds one path: false where it is too much.
+  function keep(self, path: string): boolean
+    if self.paths[path] == nil then
+      self.paths[path] = true
+      self.bytes = self.bytes + #path
+    end
+    return self.bytes <= MOST_CARRIED
+  end
+end
+
+--- What a push of HEAD of `repo` to `branch` would send, for one who judges it. Nil and why where [`AgentGithub.push`]
+--- would refuse it.
+function AgentGithub.carried(forge: AgentGithub.Forge, repo: Git.Repo, branch: string): (AgentGithub.Carried) | (nil, Failure)
+  local why_not = refused_branch(forge, branch)
+  if why_not ~= nil then return refuse(why_not) end
+  local head, head_why = repo:head()
+  if head == nil then return nil, head_why end
+  if head == false then return refuse("HEAD has no commit to push") end
+  local default, _ = default_branch(repo)
+  if default == nil then
+    return { head = head, unread = "the clone records no default branch of origin, so what the push adds is not known" }
+  end
+  local too_much: AgentGithub.Carried = { head = head, unread = "the push sends more than auto mode can read" }
+  local commits, log_why = repo:log({ from = head, without = { "refs/remotes/origin/" .. default }, limit = MOST_COMMITS + 1 })
+  if commits == nil then return nil, log_why end
+  if #commits > MOST_COMMITS then return too_much end
+  local changes: Changes = { repo = repo, paths = {}, bytes = 0, trees = 0 }
+  local messages: mut {string} = {}
+  for _, commit in ipairs(commits) do
+    messages[#messages + 1] = String.as_utf8(String.trim(commit.message))
+    changes.bytes = changes.bytes + #commit.message
+    local before: mut {string} = {}
+    for _, parent in ipairs(commit.parents) do
+      -- A shallow clone has no parent of its oldest commit: all of its files are told then.
+      local was, _ = repo:log({ from = parent, limit = 1 })
+      if was ~= nil then before[#before + 1] = was[1]!.tree end
+    end
+    local fits, why = changes:add(commit.tree, before, "")
+    if fits == nil then return nil, why end
+    if not fits then return too_much end
+  end
+  local files: mut {string} = {}
+  for path in pairs(changes.paths) do
+    files[#files + 1] = String.as_utf8(path)
+  end
+  table.sort(files)
+  local text, why = Json.encode({ commits = Json.array(messages), files = Json.array(files) })
+  if text == nil then return nil, why end
+  return { head = head, given = text }
+end
+
 --- Pushes HEAD of `repo` to its origin as `branch`: a new branch, or one this session pushed, moved forward. Refused
 --- where the branch does not start with the prefix, where it exists on the remote and this session did not push it,
 --- where it is the origin's default branch, or where HEAD does not descend from what this session pushed to it.
@@ -255,6 +387,10 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   local head, head_why = repo:head()
   if head == nil then return nil, head_why end
   if head == false then return refuse("HEAD has no commit to push") end
+  local judged = forge.judged
+  if judged ~= nil and judged[branch] ~= head then
+    return refuse("HEAD moved to " .. head .. " while the push to " .. branch .. " was judged: push again")
+  end
   local key = AgentGithub.key(remote)
   local held = forge.pushed[key]
   local old = if held ~= nil then held[branch] else nil end
