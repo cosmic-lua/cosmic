@@ -5,6 +5,8 @@ import {IOS, PHONE} from './phone.js';
 
 /** What of the browser hears, or null. An installed page of an older iOS has one that refuses: from then on it is null too. */
 let hears = IOS ? self.SpeechRecognition ?? self.webkitSpeechRecognition ?? null : null;
+/** All microphones of the page. */
+const ears = new Set();
 const MOST_MS = 120_000, LEAST_MS = 300, LAST_MS = 1500, TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
 const SHAPE = 'M9 1.5a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0V4A2.5 2.5 0 0 1 9 1.5zM3.5 9a5.5 5.5 0 0 0 11 0M9 14.5V19M6 19h6';
 
@@ -16,7 +18,7 @@ export class Ear {
     if (!this.type && !hears) return;
     this.node = document.createElement('button');
     Object.assign(this.node, {type: 'button', className: 'ear', onclick: () => { if (this.state === 'rests') this.begin(); else if (this.state === 'hears') this.ends(); }});
-    this.shows('rests');
+    ears.add(this); this.shows('rests');
   }
   /** Who writes it down. */
   get by() { return hears ? 'Apple' : 'OpenRouter or OpenAI, whose key is here,'; }
@@ -30,15 +32,19 @@ export class Ear {
     else { const from = Date.now(), tick = () => { const s = Math.floor((Date.now() - from) / 1000); node.textContent = `■ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }; tick(); this.clock = setInterval(tick, 250); }
     node.dispatchEvent(new Event('state'));
   }
-  /** Ends what is being said, and waits until its words stand in the field. */
+  /** Ends what is being said, and waits until its words stand in the field: false where some did not come. */
   async ends() {
     const {live, over} = this;
-    if (this.state === 'rests') return;
-    if (!live) { this.recorder?.stop(); return over; }
+    this.failed = false;
+    // Nothing was said before the browser gave the microphone.
+    if (this.state === 'asks') this.quits();
+    if (this.state === 'rests') return true;
+    if (!live) { this.recorder?.stop(); await over; return !this.failed && !this.gone; }
     live.stop();
     // Safari does not always tell of the end.
     await Promise.race([over, new Promise(done => setTimeout(done, LAST_MS))]);
     if (this.live === live) this.quits();
+    return !this.failed && !this.gone;
   }
   /** Lets go of what is being said: no words of it come any more. */
   quits() { const {live, recorder} = this; this.live = this.recorder = this.turn = null; live?.abort(); if (recorder?.state === 'recording') recorder.stop(); if (this.state !== 'rests') this.shows('rests'); }
@@ -61,10 +67,11 @@ export class Ear {
       if (this.live !== live) return;
       if (/^(no-speech|aborted)$/.test(error)) return;
       this.live = null; this.shows('rests');
-      if (error !== 'service-not-allowed') done();
+      if (error !== 'service-not-allowed') { this.failed = true; done(); }
       if (error === 'not-allowed') return this.told('This page may not hear you: allow the microphone and speech recognition for it in Settings.');
       if (error !== 'service-not-allowed') return this.told(`Apple did not write it down: ${error}`);
       hears = null;
+      for (const one of ears) if (one.state === 'rests') one.shows('rests');
       if (this.type) this.records().then(done, done); else { done(); this.told(`This browser does not write down speech: ${error}`); }
     };
     live.onend = () => { clearTimeout(late); if (this.live === live) { this.live = null; this.shows('rests'); } if (hears) done(); };
@@ -97,7 +104,7 @@ export class Ear {
       this.recorder = null;
       if (Date.now() - from < LEAST_MS) return this.shows('rests'), done();
       this.shows('writes');
-      try { const words = await this.hear(new Uint8Array(await new Blob(parts).arrayBuffer()), recorder.mimeType); if (this.turn === turn) this.write(words); } catch (error) { if (!this.gone && this.turn === turn) this.told(error.message); }
+      try { const words = await this.hear(new Uint8Array(await new Blob(parts).arrayBuffer()), recorder.mimeType); if (this.turn === turn) this.write(words); } catch (error) { if (!this.gone && this.turn === turn) { this.failed = true; this.told(error.message); } }
       if (this.turn === turn) this.shows('rests');
       done();
     };
@@ -113,5 +120,5 @@ export class Ear {
     // On a phone they are read before the keyboard covers half of the screen.
     if (!PHONE.matches) text.focus();
   }
-  drop() { this.gone = true; clearInterval(this.clock); this.live?.abort(); if (this.recorder) this.recorder.stop(); }
+  drop() { this.gone = true; ears.delete(this); clearInterval(this.clock); this.live?.abort(); if (this.recorder) this.recorder.stop(); }
 }

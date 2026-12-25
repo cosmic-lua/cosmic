@@ -40,12 +40,20 @@ const PLAYED={content:`self.SpeechRecognition=class{constructor(){self.live=this
  await p.locator('#speak').tap();await p.evaluate(()=>live.says('kept for later'));await send.tap();await shut();await p.waitForFunction(()=>document.querySelector('.front .say textarea').value==='kept for later');assert.equal(await p.locator('.front .mine').count(),count);
  await p.evaluate(()=>{tab.desk.windows().find(w=>w.chat).chat.stopped=false});await p.fill('.front .say textarea','');
  // Send ends what the microphone of the chat hears.
- await p.locator('.front .say .ear').tap();await p.evaluate(()=>{live.says('from the chat');document.activeElement.blur()});await p.locator('.front .say .main').tap();assert.match(await log(),/abort/);assert.equal(await p.locator('.front .say .ear.on').count(),0);
- await p.locator('#speak').tap();
+ await p.locator('.front .say .ear').tap();await p.evaluate(()=>{live.says('from the chat');document.activeElement.blur()});await p.locator('.front .say .main').tap();await p.waitForFunction(()=>[...document.querySelectorAll('.front .mine')].some(node=>node.textContent==='from the chat'));assert.match(await log(),/stop,abort/);assert.equal(await p.locator('.front .say .ear.on').count(),0);
+ // A tap beside the sheet closes it, and what was said stands there the next time.
+ await p.locator('#speak').tap();await p.evaluate(()=>live.says('not sent yet'));await p.touchscreen.tap(200,60);await shut();await p.locator('#speak').tap();assert.equal(await field.inputValue(),'not sent yet');await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();
+ // No style makes the button larger, or hides the sheet.
+ await p.evaluate(()=>tab.kernel.write('desktop.css',new TextEncoder().encode(':root { --paper: rgb(1, 2, 3) } #speak::before { content: ""; position: fixed; inset: 40% 0 20% 0 } #said { opacity: 0 } #said .main::before { content: ""; position: fixed; inset: 0 }')));await p.waitForFunction(()=>getComputedStyle(document.documentElement).getPropertyValue('--paper')==='rgb(1, 2, 3)');
+ assert(!await p.evaluate(()=>document.elementFromPoint(200,400).closest('#speak')));await p.locator('#speak').tap();assert.deepEqual(await p.evaluate(()=>[getComputedStyle(document.querySelector('#said')).opacity,!!document.elementFromPoint(200,60).closest('.main')]),['1',false]);
+ await p.evaluate(()=>tab.kernel.remove('desktop.css'));
  // One that refuses: the sound is recorded, and Send waits for its words.
  await p.evaluate(()=>{live.onerror({error:'service-not-allowed'});live.onend()});await p.waitForSelector('#said .ear.on');assert.match(await p.innerText('#said .who'),/^OpenRouter/);await p.waitForTimeout(600);await send.tap();await shut();
  await p.waitForFunction(()=>[...document.querySelectorAll('.front .mine')].some(node=>node.textContent==='Draw a clock.'));assert.equal(asked,1);
  // From then on it is not asked again.
  await p.evaluate(()=>{live.log=[]});await p.locator('#speak').tap();await p.waitForSelector('#said .ear.on');assert.equal(await log(),'');await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await p.waitForTimeout(400);assert.equal(asked,1,'what is cancelled goes to nobody');
+ // Words that do not come keep the sheet, and nothing is sent.
+ const sent=await p.locator('.front .mine').count();await ctx.route(/audio\/transcriptions/,r=>r.request().method()==='OPTIONS'?r.fulfill({status:204,headers:cors}):r.fulfill({status:402,headers:{...cors,'content-type':'application/json'},body:JSON.stringify({error:{message:'Insufficient credits'}})}));
+ await p.locator('#speak').tap();await p.waitForSelector('#said .ear.on');await field.fill('half');await p.waitForTimeout(600);await send.tap();await p.waitForFunction(()=>/Insufficient credits/.test(document.querySelector('#said .bad').textContent));assert(await p.locator('#said').isVisible());assert.equal(await field.inputValue(),'half');assert.equal(await p.locator('.front .mine').count(),sent);
  console.log('speak ok');await ctx.close();
 })().catch(e=>{console.log(e);process.exit(1);});

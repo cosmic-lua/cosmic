@@ -1,5 +1,5 @@
 // Speech for the agent on a phone: a button in the bar of every window. What is heard stands on a sheet, where the person reads and
-// corrects it, and it goes nowhere until they send it.
+// corrects it, and it goes nowhere until they send it. A sheet that is closed in another way than by Cancel keeps it for the next time.
 import {Ear} from './hear.js';
 import {sheet} from './phone.js';
 
@@ -17,18 +17,18 @@ export function speaks(desk, {hear, say}) {
   text.addEventListener('input', () => { why.textContent = ''; fit(); });
   ear.node.addEventListener('state', fit);
   // The browser takes the microphone only in the press itself.
-  open.onclick = () => { begun++; text.value = why.textContent = ''; said.showPopover(); ear.begin(); fit(); };
-  off.onclick = () => said.hidePopover();
+  open.onclick = () => { begun++; why.textContent = ''; said.showPopover(); ear.begin(); fit(); };
+  off.onclick = () => { text.value = ''; said.hidePopover(); };
   said.addEventListener('beforetoggle', event => { if (event.newState === 'closed') ear.quits(); });
   send.onclick = async () => {
     const mine = begun;
     send.disabled = true;
-    await ear.ends();
+    const heard = await ear.ends();
     if (mine !== begun) return;
     const words = text.value.replace(/\s+/g, ' ').trim(), there = said.matches(':popover-open');
     fit();
-    if (!there || !words) return;
-    said.hidePopover(); say(words);
+    if (!heard || !there || !words) return;
+    text.value = ''; said.hidePopover(); say(words);
   };
   desk.after(open, said);
 }
