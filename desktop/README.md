@@ -11,6 +11,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet.
 - [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
   has too. A question of the page lies in it as long as it is seen whole there.
+  `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
+  the question is kept, as the secret `chat.asks`, until they say something.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop: all that is on it, with no question. It must ask before it
   opens a site, reaches a host, changes the settings of a git repository that no agent made, or closes what would be lost. A
   file of the person's that it changes stays as it was in `.old/`, and the chat has an Undo. The secret `touched` says which
@@ -22,7 +24,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
   `cosmic.on` hear of it.
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
-  the agent, `cosmic.key(name, does)`, and the two above; what goes wrong in it is told to the agent, which tries it with
+  the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it read
+  (kept for an app in the secret `reads`), and the two above; what goes wrong in it is told to the agent, which tries it with
   `script`. It has the look of the desktop, whose variables every page of a file can use. Any other page of a file asks once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
   or the last two starts did not last, and is there again at the start after.
 - `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
