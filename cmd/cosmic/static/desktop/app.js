@@ -1276,6 +1276,7 @@ function browse(url, from, {agent, title, html} = {}) {
     return {type, body};
   };
   const sent = async what => {
+    if (w.runs_it === false) throw new Error('the scripts of this page do not run in this browser');
     if (tried) throw new Error('a script runs in that page already');
     const id = ++tries; let watch;
     try {
@@ -1432,7 +1433,7 @@ function browse(url, from, {agent, title, html} = {}) {
     page.parts = [];
     if (plain.test(page.url) && /html/.test(page.type) && page.bytes.length < BODY_MOST) {
       const text = page.text = decoder.decode(page.bytes);
-      if (/<c-/i.test(text)) { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; }
+      if (/<c-/i.test(text)) { try { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; } catch (error) { wrong = [`its components: ${error.message}`]; } }
       if (mine !== turn) return;
     }
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
@@ -1450,7 +1451,7 @@ function browse(url, from, {agent, title, html} = {}) {
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
     // One of an agent's lies in a frame that takes its connections from it: see `hold` there.
-    w.tools = wired;
+    w.tools = wired; w.runs_it = null;
     if (wired) fresh.src = beside('frame.html?held'); else { fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html'); }
     // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
     const opened = new Map(), heard = new Set();

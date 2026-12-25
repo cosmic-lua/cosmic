@@ -502,7 +502,7 @@ local function diff(command: Command): integer
       local function head(mark: string, name: string, label: string?): string
         if label ~= nil then return mark .. " " .. label .. "\n" end
         local at = command:stat(name)
-        local time = if at == nil then "1970-01-01 00:00:00.000000000 +0000" else When.format(at.mtime * 1000000000 + at.mtime_ns, "%Y-%m-%d %H:%M:%S.%N %z", When.zone(command.host:get("TZ"))) end
+        local time = if at == nil then "1970-01-01 00:00:00.000000000 +0000" else When.format(When.of(at, "m"), "%Y-%m-%d %H:%M:%S.%N %z", When.zone(command.host:get("TZ"))) end
         return mark .. " " .. name .. "\t" .. time .. "\n"
       end
       command.out:write(head("---", first, labels[1]) .. head("+++", second, labels[2]))

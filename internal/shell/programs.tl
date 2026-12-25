@@ -71,14 +71,6 @@ local function feed(open: Flow.Open?, write: function(string): (true) | (nil, Fa
   end
 end
 
---- Starts a task of `body` that a [`Flow.Quit`] ends.
-local function task(body: function()): Poll.Task
-  return Poll.spawn(function()
-    local ok, trouble = pcall(body)
-    if not ok and Flow.quit_of(trouble) == nil then error(trouble, 0) end
-  end)
-end
-
 --- Waits for `tasks`, or ends them and the command where it is stopped first.
 local function join(tasks: {Poll.Task})
   for _, one in ipairs(tasks) do
@@ -135,7 +127,7 @@ local function start_in_page(launch: Shells.Launch): integer?
   local err <close> = Page.open("err:" .. id)!
   -- What the program was given, of which it may read less.
   local given: mut {string} = {}
-  local feeding = task(function()
+  local feeding = Flow.spawn(function()
     feed(launch.streams[0], function(text: string): (true) | (nil, Failure)
       given[#given + 1] = text
       return Descriptor.write(into.fd, text)
@@ -145,12 +137,12 @@ local function start_in_page(launch: Shells.Launch): integer?
   -- What is typed after a program is stopped is the shell's again.
   local _ <close> = Defer.new(function() feeding:cancel() end)
   join({
-    task(function()
+    Flow.spawn(function()
       pump(function(): (string | false) | (nil, Failure) return Descriptor.read(out.fd) end, output_of(launch, 1), function()
         local _, _ = out:close()
       end)
     end),
-    task(function()
+    Flow.spawn(function()
       pump(function(): (string | false) | (nil, Failure) return Descriptor.read(err.fd) end, output_of(launch, 2), function()
         local _, _ = err:close()
       end)
@@ -235,7 +227,7 @@ local class Passage
     self.inputs[input] = reader
     local _, _, _ = sys.set_nonblocking(writer, true)
     local unsent = ""
-    local feeding = task(function()
+    local feeding = Flow.spawn(function()
       while true do
         local text = input:read()
         if text == false then break end
@@ -275,7 +267,7 @@ local class Passage
     local _, _, _ = sys.set_nonblocking(reader, true)
     self.given[#self.given + 1] = writer
     self.outputs[output] = writer
-    local pumping = task(function()
+    local pumping = Flow.spawn(function()
       pump(function(): (string | false) | (nil, Failure) return Descriptor.read(reader) end, output, function()
         local _, _, _ = sys.close(reader)
       end)

@@ -62,6 +62,10 @@ await draw('twice',`<body><script>let n=0;class X extends HTMLLinkElement{}try{c
 if(!only&&process.env.EXPECT!=='leaks'){await p.evaluate(()=>Object.defineProperty(navigator,'userAgent',{value:'other',configurable:true}));
 await draw('still',`<!doctype html><title>x</title><style>b{color:rgb(1,2,3)} i{background:url(${O})}</style><body><script>document.body.append('ran');location.href='${O}'</script><h1>Title</h1><b onclick="1">bold</b><a href="${O}">away</a>`);
 assert.match(await p.frames().at(-1).content(),/Title/);assert(!/ran/.test(await p.frames().at(-1).content()));
+// A name in the page hides nothing of it, and no script that an agent sends runs, whatever came of the page.
+if(!only&&process.env.EXPECT!=='leaks'){await p.evaluate(()=>tab.desk.draw(null,'wall','<form><input name=attributes><input name=childNodes><input name=nodeType><input name=localName><b>in a form</b></form><img name=documentElement><img name=title><img name=body>',null,false));await p.waitForTimeout(700);
+assert.match(await p.frames().at(-1).content(),/<form>|<div>.*in a form/s);
+for(const what of [w=>w.tries('return 42'),w=>w.pictured()])assert.match(await p.evaluate(`(${what})([...tab.desk.windows()].find(w=>w.tries&&w.kind()==='drawing')).then(got=>'ran '+JSON.stringify(got),error=>error.message)`),/do not run in this browser/);}
 await draw('let',`<body><script>document.body.append('it ran')</script>`);await p.locator('.still button').last().click();await p.waitForTimeout(900);assert.match(await p.frames().at(-1).locator('body').innerText(),/it ran/);}
 console.log('leaks',JSON.stringify(leaks));if(process.env.EXPECT!=='leaks')assert.deepEqual(leaks,[]);
 console.log('PASS');await t.ctx.close();process.exit(0)})().catch(e=>{console.log(e);process.exit(1)});

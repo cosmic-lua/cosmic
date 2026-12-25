@@ -5,6 +5,7 @@ local Builtins = require("internal.shell.builtins")
 local Clock = require("cosmic.clock")
 local Complete = require("internal.shell.complete")
 local Defer = require("cosmic.defer")
+local Descriptor = require("internal.shell.descriptor")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
@@ -84,20 +85,11 @@ local function standard(fd: integer): Flow.Open
     end
   end
   local function put(text: string): (true) | (nil, Failure)
-    local at = 1
-    while at <= #text do
-      local sent, _, errno = sys.write(fd, text, at)
-      if sent ~= nil then
-        at = at + sent
-        paced(sent)
-      elseif errno == sys.EAGAIN then
-        local ready, late = Poll.writable(fd)
-        if ready == nil then return nil, late end
-      elseif errno ~= sys.EINTR then
-        return nil, Failure.system(errno)
-      end
-    end
-    return true
+    local before = 1
+    return Descriptor.write(fd, text, function(at: integer)
+      paced(at - before)
+      before = at
+    end)
   end
   if fd == 0 then return Flow.reader(Flow.input(fill), fd) end
   return Flow.writer(Flow.output(put), fd)
@@ -170,12 +162,7 @@ end
 --- Runs `body` as the task that Ctrl-C ends. It returns whether it was ended so, and why the shell is to end, where it is.
 local function attended(shell: Shell, body: function()): boolean, Flow.Quit?
   local quit: Flow.Quit? = nil
-  local task = Poll.spawn(function()
-    local ok, trouble = pcall(body)
-    if ok then return end
-    quit = Flow.quit_of(trouble)
-    if quit == nil then error(trouble, 0) end
-  end)
+  local task = Flow.spawn(body, function(by: Flow.Quit) quit = by end)
   shell.tasks[1] = task
   local ok = task:join()
   while #shell.tasks > 0 do table.remove(shell.tasks) end
@@ -325,10 +312,7 @@ local function attend_page(shell: Shell): {Poll.Task}
   local function serve(url: string, body: function(Programs.Served))
     local served = Programs.page(url)
     if served == nil then return end
-    local task = Poll.spawn(function()
-      local ok, trouble = pcall(function() body(served) end)
-      if not ok and Flow.quit_of(trouble) == nil then error(trouble, 0) end
-    end)
+    local task = Flow.spawn(function() body(served) end)
     tasks[#tasks + 1] = task
   end
   serve("interrupt:", function(served: Programs.Served)
