@@ -31,9 +31,6 @@ local function prefixes_of(texts: {string}): {Ip.Prefix}
   return out
 end
 
---- What reaches a tailnet's machines alone: Tailscale's own ranges.
-local TAILNET <const> = prefixes_of({ "100.64.0.0/10", "fd7a:115c:a1e0::/48" })
-
 --- Whether one of `prefixes` holds the address `bytes`.
 local function holds(prefixes: {Ip.Prefix}, bytes: string): boolean
   for _, prefix in ipairs(prefixes) do
@@ -400,7 +397,7 @@ local class Ways
   function own(self, host: string): boolean
     if self.node == nil and self.away == nil then return false end
     local bytes = Packet.address(host)
-    if bytes ~= nil then return holds(TAILNET, bytes) end
+    if bytes ~= nil then return Ip.tailscale(bytes) end
     -- One label may be a machine's name, which only the node can tell.
     if self.node == nil and not bare(host):find(".", 1, true) then return true end
     return within(host, "ts.net") or within(host, self.tailnet)

@@ -301,6 +301,11 @@ local MOST_COMMITS <const> = 50
 local MOST_CARRIED <const> = 20000
 local MOST_TREES <const> = 5000
 
+--- Whether `mode` is a directory's: git takes one with zeros before it too.
+local function is_tree(mode: string): boolean
+  return mode:find("^0*40000$") ~= nil
+end
+
 --- Finds the paths that a commit changed.
 local class Changes
   repo: Git.Repo
@@ -334,12 +339,12 @@ local class Changes
         local was = named[entry.name]
         if was ~= nil then
           if was.oid == entry.oid and was.mode == entry.mode then same = true end
-          if was.mode == "40000" then under[#under + 1] = was.oid end
+          if is_tree(was.mode) then under[#under + 1] = was.oid end
         end
       end
       if not same then
         local path = prefix .. entry.name
-        if entry.mode == "40000" then
+        if is_tree(entry.mode) then
           local fits, add_why = self:add(entry.oid, under, path .. "/")
           if fits == nil then return nil, add_why end
           if not fits then return false end
@@ -354,7 +359,7 @@ local class Changes
       for _, named in ipairs(olds) do
         if named[name] == nil then gone = false end
       end
-      if gone and not self:keep(prefix .. name .. (if entry.mode == "40000" then "/" else "" end)) then
+      if gone and not self:keep(prefix .. name .. (if is_tree(entry.mode) then "/" else "" end)) then
         return false
       end
     end
@@ -384,8 +389,9 @@ local function told(repo: Git.Repo, head: string, haves: {string}): (AgentGithub
     messages[#messages + 1] = String.as_utf8(String.trim(commit.message))
     changes.bytes = changes.bytes + #commit.message
     local before: mut {string} = {}
-    for _, parent in ipairs(commit.parents) do
-      -- A shallow clone has no parent of its oldest commit: all of its files are told then.
+    -- All files are told of a commit at which the history ends, as the pack holds them all, and where a parent is not here.
+    local none: {string} = {}
+    for _, parent in ipairs(if repo:cut(commit.oid) then none else commit.parents end) do
       local was, _ = repo:log({ from = parent, limit = 1 })
       if was ~= nil then before[#before + 1] = was[1]!.tree end
     end

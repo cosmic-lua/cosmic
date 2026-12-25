@@ -5,11 +5,13 @@ local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
 local AgentGithub = require("cosmic.agent.github")
 local Codec = require("cosmic.codec")
+local Compress = require("cosmic.compress")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Github = require("cosmic.github")
+local Hash = require("cosmic.hash")
 local GithubFixture = require("internal.build.github_fixture")
 local Key = require("cosmic.key")
 local Sessions = require("cosmic.agent.sessions")
@@ -183,7 +185,8 @@ local function test_a_judged_push_carries_what_was_judged(tmp: string)
   local origin = advertised({ { "refs/heads/main", base }, { "refs/tags/unknown", THIRD } })
   assert(Fs.write(dir .. "/.git/shallow", head .. "\n"))
   local cut = assert(carried(scripted(forge, { origin }), repo, "agent/x"))
-  assert(cut.head == head and cut.given ~= sends.given)
+  assert(cut.head == head and cut.given == '{"commits":["change sub/deep/x.env\\n\\nmore"],"files":["sub/deep/a.txt"]}',
+    tostring(cut.given))
   assert(Fs.remove(dir .. "/.git/shallow"))
   forge.judged = { ["agent/x"] = cut }
   pushed, push_why = push(scripted(forge, { origin, reported("refs/heads/agent/x") }), repo, "agent/x")
@@ -197,6 +200,25 @@ local function test_a_judged_push_carries_what_was_judged(tmp: string)
   end
   sends = assert(carried(forge, repo, "agent/x"))
   assert(sends.given == nil and assert(sends.unread):find("more than auto mode can read", 1, true) ~= nil)
+end
+
+--- A directory whose mode is written with a zero before it, as git reads it too, hides nothing of what is in it.
+local function test_an_odd_directory_mode_hides_no_file(tmp: string)
+  local repo = scratch(tmp, ORIGIN)
+  local function put(kind: string, body: string): string
+    local bytes = kind .. " " .. tostring(#body) .. "\0" .. body
+    local oid = Codec.hex(Hash.digest("unsafe-sha1", bytes))
+    assert(Fs.mkdirs(repo.gitdir .. "/objects/" .. oid:sub(1, 2)))
+    assert(Fs.write(repo.gitdir .. "/objects/" .. oid:sub(1, 2) .. "/" .. oid:sub(3), assert(Compress.encode("zlib", bytes))))
+    return oid
+  end
+  local function raw(oid: string): string return assert(Codec.unhex(oid)) end
+  local inner = put("tree", "100644 secret.env\0" .. raw(put("blob", "secret")))
+  local who = "A <a@example.com> 0 +0000"
+  local head = put("commit", "tree " .. put("tree", "040000 docs\0" .. raw(inner)) .. "\nauthor " .. who .. "\ncommitter " .. who .. "\n\nodd\n")
+  assert(Fs.write(repo.gitdir .. "/HEAD", head .. "\n"))
+  local sends = assert(carried(forge_of({ advertised({}) }), repo, "agent/x"))
+  assert(sends.given == '{"commits":["odd"],"files":["docs/secret.env"]}', tostring(sends.given or sends.unread))
 end
 
 --- An annotated tag of the origin says that it holds the commit that the tag names.

@@ -146,6 +146,7 @@ local function test_a_reply_that_is_cut_off_or_broken_says_so()
       '"error":{"code":"server_error","message":"broke"},' .. USAGE .. '}}'))))
   assert(failed["failed"] == "the stream failed: server_error: broke" and assert(Json.object_of(failed["usage"]))["output_tokens"] == 7)
   for wire, says in pairs({ [event('{"type":"error","code":"rate_limit_exceeded","message":"slow"}')] = "rate_limit_exceeded: slow",
+      [event('{"type":"error","code":null,"message":"slow"}')] = "the stream failed: slow",
       [REPLY] = "ended before its message did", [""] = "ended before its message began", [event("{")] = "is not JSON" }) do
     local none, why = OpenAI.provider.message(reading(wire))
     assert(none == nil and has(tostring(why), says), tostring(why))

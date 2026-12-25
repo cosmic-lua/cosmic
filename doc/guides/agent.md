@@ -500,9 +500,9 @@ These flags change it:
   world (`openWorldHint` false). Without `--auto` these are made with
   no question. Its yes is for one of them, made once. Of a push it reads
   the commit messages and the names of the files, not what is in them.
-  A push that adds more than 50 commits it cannot judge. What it adds is
-  what the origin lacks and this clone knows of, so run `git fetch` where
-  others pushed since. Where it is not sure, a `chat` at a terminal asks you about that
+  A push that adds more than 50 commits it cannot judge. Commits
+  that the origin has only under refs that this clone never fetched
+  count too, so run `git fetch` first where others pushed. Where it is not sure, a `chat` at a terminal asks you about that
   act. Elsewhere the model is told to end its turn and ask you: say what
   you allow in your own words, as a bare yes does not tell the judge what
   you mean. In a `chat` at a terminal, `/auto` turns auto mode on or off

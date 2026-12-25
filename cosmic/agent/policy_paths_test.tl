@@ -407,10 +407,17 @@ local function test_a_directory_not_named_as_a_repository_is_left_out()
   assert(not allows(forged(data .. "/modules/x"), data .. "/modules/x/HEAD", "r"))
   assert(allows(forged(data .. "/.git/modules/x"), data .. "/.git/modules/x/HEAD", "rwc"))
   assert(allows(forged(data .. "/.git/worktrees/w/modules/x"), data .. "/.git/worktrees/w/modules/x/HEAD", "rwc"))
+  assert(allows(forged(data .. "/x.git/worktrees/w/modules/x"), data .. "/x.git/worktrees/w/modules/x/HEAD", "rwc"))
+  -- As git sparse-checkout leaves a submodule.
+  local sparse = data .. "/.git/modules/x"
+  local _ = forged(sparse)
+  assert(Fs.rename(sparse .. "/config", sparse .. "/config.worktree"))
+  assert(Fs.write(sparse .. "/config", "[extensions]\n\tworktreeConfig = true\n"))
+  assert(allows(assert(Policy.of(work, { mode = "write", network = false, grants = {} })), sparse .. "/HEAD", "rwc"))
   -- The start says so, unless the person grants it.
   local _ = forged(data)
   local told = Policy.left_out(work, { mode = "write", network = false, grants = {} })
-  assert(#told == 1 and told[1]!:find("--grant " .. data .. ":rwc", 1, true) ~= nil, tostring(told[1]))
+  assert(#told == 1 and told[1]!:find("--grant " .. data .. ":rwxc", 1, true) ~= nil, tostring(told[1]))
   assert(#Policy.left_out(work, { mode = "write", network = false, grants = { { path = data, letters = "rwc" } } }) == 0)
   -- A FIFO there does not hold the start.
   assert(Fs.remove(work .. "/.git"))

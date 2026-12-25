@@ -1979,7 +1979,8 @@ local function policy(r: Run, got: Flags.Parsed): integer
     lines[#lines + 1] = line
   end
   for _, line in ipairs(left_out(r, got)) do
-    lines[#lines + 1] = line
+    -- A command may have named what the line names.
+    lines[#lines + 1] = TerminalText.escape(line, { strict_utf8 = true })
   end
   return printed(r, table.concat(lines, "\n"))
 end

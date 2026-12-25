@@ -142,6 +142,8 @@ print(pcall(d.open, {what="http://three/"}))`);q=await asked();
   await p.setViewportSize({width:1360,height:860});await t.type('cosmic key openrouter --clear');await p.waitForTimeout(800);await t.idle();
   await p.evaluate(()=>tab.kernel.live.forEach(x=>x.agent&&x.kill()));await p.click('.window .fresh');await p.waitForTimeout(600);
   ok('asks for a key',/Sign in with OpenRouter/.test(await talk()),await talk());
+  const colors=await p.locator('.talk .links .main').evaluate(node=>{const {color,backgroundColor}=getComputedStyle(node);return [color,backgroundColor];});
+  ok('its words are dark on blue',colors.join()==='rgb(10, 10, 10),rgb(0, 159, 255)',colors);
   await t.type('cosmic key openrouter');await p.waitForTimeout(300);await t.type('sk-or-v1-0123456789abcdef');await p.waitForTimeout(600);await t.idle();
   play.wait=700;snippets.push('print("1")');await p.fill('.say textarea','with a key');await p.locator('.say .main').dblclick();await p.waitForTimeout(500);await say('steered');await rest();play.wait=0;
   const agents=()=>p.evaluate(()=>[...tab.kernel.live].filter(x=>x.agent&&!x.inside).length);

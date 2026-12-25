@@ -109,7 +109,7 @@
 --- trust, or run with --sandbox read. In a git worktree, whose .git is a
 --- file ("gitdir: path"), or a submodule, the git directories it names are
 --- granted as the working directory is, where they are named as git names
---- them (.git, name.git, .bare, or within .git) and name the worktree back;
+--- them (.git, name.git, .bare, or within one) and name the worktree back;
 --- one with another name needs --grant.
 ---
 --- The program that runs the agent is read and run: where the working
@@ -348,13 +348,15 @@ local function whole_from(root: string, path: string): string
   return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
 end
 
---- Whether the directory `dir` is named as one that git keeps a repository in: `.git`, `project.git` or `.bare`, or one
---- that git keeps within `.git`, as a submodule's. A command that could write a directory for one run can make it look
+--- Whether the directory `dir` is named as one that git keeps a repository in: `.git`, `project.git` or `.bare`, or
+--- lies within one, as a submodule's. A command that could write a directory for one run can make it look
 --- like the repository of the working directory, which every later run is granted. So one with another name, which may
 --- hold anything of the person's, is granted only where the person names it.
 local function named_as_git(dir: string): boolean
-  local name = Fs.basename(dir):lower()
-  return name:sub(-4) == ".git" or name == ".bare" or dir:find("/.git/", 1, true) ~= nil
+  for name in dir:lower():gmatch("[^/]+") do
+    if name:sub(-4) == ".git" or name == ".bare" then return true end
+  end
+  return false
 end
 
 --- Where the git worktree checked out at `root` keeps its repository, where that is outside `root` ([`Git.outside`]) and
@@ -599,7 +601,8 @@ function Policy.left_out(cwd: string, config: Policy.Config): {string}
     end
     if not granted then
       out[#out + 1] = "the repository of this worktree is left out: " .. shared .. " is not named as git names one " ..
-        "(.git, name.git or .bare); if it is yours, add --grant " .. shared .. ":rwc"
+        "(.git, name.git or .bare); if that directory is this project's git repository, add --grant " .. shared ..
+        (if config.mode == "read" then ":rx" else ":rwxc" end)
     end
   end
   local cert_file = config.cert_file or ""

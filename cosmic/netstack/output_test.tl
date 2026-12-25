@@ -1,12 +1,11 @@
---- [`Netstack.Options.output_parts`]: a stack hands out each packet as
---- its head and the rest, which joined are the packet `output` would
---- have had.
+--- [`Netstack.Options.output`]: a stack hands out each packet as its head
+--- and a range of the rest, which joined are the packet.
 
 local Clock = require("cosmic.clock")
 local Netstack = require("cosmic.netstack")
+local NetstackFixture = require("internal.build.netstack_fixture")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
-local Test = require("cosmic.test")
 
 local WAIT <const> = Clock.seconds(10)
 
@@ -15,7 +14,7 @@ local function test_a_stream_sent_in_parts_arrives_exact()
   local split, whole, inside = 0, 0, 0
   a = assert(Netstack.new({
     addresses = { "100.64.0.1" },
-    output_parts = function(head: string, rest: string, first: integer, last: integer)
+    output = function(head: string, rest: string, first: integer, last: integer)
       if last < first then whole = whole + 1 else split = split + 1 end
       -- Data past a write's first segment is a range of the write.
       if first > 1 and #rest > 2 * (last - first + 1) then inside = inside + 1 end
@@ -26,7 +25,7 @@ local function test_a_stream_sent_in_parts_arrives_exact()
   }))
   b = assert(Netstack.new({
     addresses = { "100.64.0.2" },
-    output = function(packet: string) assert(a):input(packet) end,
+    output = NetstackFixture.whole(function(packet: string) assert(a):input(packet) end),
   }))
   local data = string.rep("0123456789abcdef", 16 * 1024)
   local got: mut {string} = {}
@@ -51,13 +50,4 @@ local function test_a_stream_sent_in_parts_arrives_exact()
   assert(table.concat(got) == data, "the stream arrives exact")
   assert(split > 0 and whole > 0, "data segments come apart, the handshake whole")
   assert(inside > split // 2, "most segments are ranges of a write, not cut from it: " .. tostring(inside) .. " of " .. tostring(split))
-end
-
-local function test_a_stack_takes_output_or_output_parts_not_both()
-  Test.raises(function()
-    local _, _ = Netstack.new({
-      addresses = { "100.64.0.1" }, output = function(_: string) end,
-      output_parts = function(_: string, _: string, _: integer, _: integer) end,
-    })
-  end, "not both")
 end

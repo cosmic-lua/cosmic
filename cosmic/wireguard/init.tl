@@ -486,7 +486,7 @@ function Wireguard.new(config: Wireguard.Config, opts?: Options): (Tunnel) | (ni
   end
   local stack, bad = Netstack.new({
     addresses = config.addresses, mtu = mtu, keepalive_ns = opts.keepalive_ns,
-    output_parts = function(head: string, rest: string, first: integer, last: integer)
+    output = function(head: string, rest: string, first: integer, last: integer)
       -- Before the tunnel is up, a handshake would go nowhere, and the next waits its turn.
       if made!.ready then local _ = device:send(head, rest, first, last) end
     end,
