@@ -48,8 +48,6 @@
         TARGET: "${{ matrix.target }}",
         COSMIC_CI_REQUIRE_SANDBOX: "1",
         COSMIC_CI_DECLARED_KEYS: "0",
-        # As ci.yml's: the vendor libraries from source.
-        COSMIC_VENDOR_LIBS: "0",
         COSMIC_CI_NAMED_TESTS: "${{ needs.choose.outputs.tests }}",
       },
       steps: [

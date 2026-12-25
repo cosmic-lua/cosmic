@@ -624,6 +624,9 @@ $ mkfifo p; { read x < p; echo "ran on"; } & sleep .1; kill $!; wait $!; echo $?
 143
 124
 ok
+$ mkfifo p; { exec 4> p; sleep .1; } & cat p; { echo hi; sleep .1; } > p & cat p; cat p & sleep .1; : <> p; wait; echo ok
+hi
+ok
 $ mkfifo p q; { exec 3< p 6> q; read l <&3; echo got $l >&6; } & exec 4> p 5< q; echo hi >&4; read r <&5; echo $r
 got hi
 $ (ulimit -S -n 200; ulimit -S -n; (ulimit -S -n)); [ "$(ulimit -S -n)" = 200 ] || echo as it was

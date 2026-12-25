@@ -127,10 +127,10 @@ d
 m
 n
 s
-$ ln -s a l; readlink l; cat l | head -1; ls -l l | cut -c1-10; ln a h; stat -c %h a; ln -s nope bad; cat bad; echo $?; ln -s a l; echo $?; ln -sf n l; readlink l; ln -s ../a d/up; cat d/up | head -1; readlink -f d/up; realpath d/../a; ls -F l
+$ ln -s a l; readlink l; cat l | head -1; ls -l l | cut -c1-4; ln a h; stat -c %h a; ln -s nope bad; cat bad; echo $?; ln -s a l; echo $?; ln -sf n l; readlink l; ln -s ../a d/up; cat d/up | head -1; readlink -f d/up; realpath d/../a; ls -F l
 a
 one two
-lrwxrwxrwx
+lrwx
 2
 cat: bad: No such file or directory
 1

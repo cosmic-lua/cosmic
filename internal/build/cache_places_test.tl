@@ -37,7 +37,7 @@ local function cached(w: World, name: string)
   local holds: {string:string} = {
     cores = "core-1-1-10-" .. ("a"):rep(64), build = "cache.db", verdicts = "verdicts.db",
     standalone = ("a"):rep(64) .. ".lua", version = "digests", zig = "0.17.1-x86_64-linux-3581863e3cbcfd0f/zig",
-    ["zig-global"] = "h/x", ["zig-project"] = "z/x", vendor = "lua-5.5.0.tar.gz", ["vendor-libs"] = ("a"):rep(64) .. ".tar.zst",
+    ["zig-global"] = "h/x", ["zig-project"] = "z/x", vendor = "lua-5.5.0.tar.gz",
     bootstrap = "cosmic-" .. ("a"):rep(64),
   }
   local path = w.cosmic .. "/" .. name .. "/" .. assert(holds[name], "a new shared cache needs a file here: " .. name)
@@ -184,7 +184,7 @@ local function test_a_directory_that_only_has_a_cache_s_name_stays(tmp: string)
   local w = world(tmp)
   assert(Fs.mkdirs(w.cosmic .. "/vendor/lua"))
   assert(Fs.write(w.cosmic .. "/vendor/lua/lapi.c", "source"))
-  for _, name in ipairs({ "build", "verdicts", "zig", "zig-global", "standalone", "bootstrap", "cores", "vendor-libs", "version" }) do
+  for _, name in ipairs({ "build", "verdicts", "zig", "zig-global", "standalone", "bootstrap", "cores", "version" }) do
     filled(w.cosmic .. "/" .. name)
   end
   local removed, troubles = clean(w)

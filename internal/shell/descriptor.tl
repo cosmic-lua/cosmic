@@ -7,15 +7,16 @@ local sys = require("cosmic.sys")
 local record Descriptor
 end
 
---- The next bytes of `fd`, or false at its end.
-function Descriptor.read(fd: integer): (string | false) | (nil, Failure)
+--- The next bytes of `fd`, or false at its end. Where `pause` is given, it looks again after each wait of that many
+--- nanoseconds.
+function Descriptor.read(fd: integer, pause?: integer): (string | false) | (nil, Failure)
   while true do
     local data, why, errno = sys.read(fd, 65536)
     if data == "" then return false end
     if data ~= nil then return data end
     if errno ~= sys.EAGAIN then return nil, Failure.of_errno(errno, why) end
-    local ok, late = Poll.readable(fd)
-    if ok == nil then return nil, late end
+    local ok, late = Poll.readable(fd, pause)
+    if ok == nil and (pause == nil or late.kind ~= "timeout") then return nil, late end
   end
 end
 

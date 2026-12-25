@@ -10,7 +10,8 @@
 --- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
 --- file it could not read or refuses, or a tunnel or a port that did not
 --- come up. Complaints go to standard error as `cosmic: wireguard: ...`.
---- Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`. `cosmic wireguard relay`
+--- is [`cmd.cosmic.wireguard_relay`]'s, with the same exit codes.
 
 local Verb = require("cmd.cosmic.help.wireguard")
 local type Failure = require("cosmic.failure")
@@ -21,6 +22,7 @@ local Proxy = require("cosmic.tailnet.proxy")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local TerminalText = require("internal.build.terminal_text")
 local Wireguard = require("cosmic.wireguard")
+local WireguardRelay = require("cmd.cosmic.wireguard_relay")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -46,6 +48,8 @@ local record verb
     --- Runs the plan until it stops, saying why on `err` where it failed:
     --- the exit code.
     serve: function(plan: verb.Plan, err: function(line: string)): integer
+    --- As `serve`, for a relay's plan.
+    relay: function(plan: WireguardRelay.Plan, err: function(line: string)): integer
   end
 end
 
@@ -111,6 +115,9 @@ local standard: verb.Io = {
   serve = function(plan: verb.Plan, err: function(line: string)): integer
     return verb.serve(plan, err)
   end,
+  relay = function(plan: WireguardRelay.Plan, err: function(line: string)): integer
+    return WireguardRelay.serve(plan, err)
+  end,
 }
 
 --- Runs the line Flags.dispatch read (`read`): the exit code, as the module's header says.
@@ -119,8 +126,14 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local function err(said: string) to.err(TerminalText.lines(said)) end
   local complain = bare.complainer("wireguard", err)
   local parsed = read.line
+  local word = read.path[1]!
   local function refuse(why: string): integer
-    return Flags.refuser(Verb, "cosmic wireguard", complain)(why, "proxy")
+    return Flags.refuser(Verb, "cosmic wireguard", complain)(why, word)
+  end
+  if word == "relay" then
+    return WireguardRelay.run(parsed, to.read, function(plan: WireguardRelay.Plan): integer
+      return to.relay(plan, err)
+    end, refuse, complain)
   end
   local path = parsed.words[1]
   if path == nil or #parsed.words > 1 then return refuse("proxy takes one config file") end
@@ -155,7 +168,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return to.serve({ config = config, at = at, password = password }, err)
 end
 
---- `cosmic wireguard proxy ...`: the exit code, as the module's header
+--- `cosmic wireguard ...`: the exit code, as the module's header
 --- says. `argv` is the command line, `wireguard` at slot 1. `io` is what it
 --- reads and runs; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
@@ -171,10 +184,10 @@ end
 verb.spec = {
   name = "wireguard",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.wireguard_test" },
+  tests = { "cmd.cosmic.wireguard_test", "cmd.cosmic.wireguard_relay_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`wireguard` serves its proxy until stopped: it exits 0 on a stop, 2 when it refuses the command line, 5 when it refuses the config, a file could not be read or its group or others may read it, or the tunnel or the port did not come up.",
+  exits = "`wireguard` serves its proxy or relay until stopped: it exits 0 on a stop, 2 when it refuses the command line, 5 when it refuses the config or the token, a file could not be read or its group or others may read it, or the tunnel or the port did not come up.",
   passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/wireguard_test.tl)",
 }
 

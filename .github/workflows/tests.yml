@@ -52,8 +52,6 @@
         # As ci.yml's: a Linux leg fails where a test's sandbox does not hold.
         COSMIC_CI_REQUIRE_SANDBOX: "${{ inputs.platform != 'macos-aarch64' && '1' || '0' }}",
         COSMIC_CI_DECLARED_KEYS: "${{ inputs.platform != 'macos-aarch64' && '0' || '1' }}",
-        # As ci.yml's: the vendor libraries from source.
-        COSMIC_VENDOR_LIBS: "0",
         # Read by the driver and never part of a script.
         COSMIC_CI_TEST_WORDS: "${{ inputs.tests }}",
       },

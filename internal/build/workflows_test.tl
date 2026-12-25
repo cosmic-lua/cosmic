@@ -16,7 +16,6 @@ local flow = require("internal.build.flow")
 local String = require("cosmic.string")
 local Jobs = require("ci.jobs")
 local TrainSuites = require("ci.train_suites")
-local VendorLibs = require("internal.build.vendor_libs")
 
 --- The workflows and actions, and the programs and pins they name.
 Test.policy{
@@ -24,6 +23,7 @@ Test.policy{
     { path = ".github/", letters = "r" },
     { path = "bin/cosmic-bootstrap", letters = "r" },
     { path = "bin/zig.pin", letters = "r" },
+    { path = "internal/build/vendor_libs.zig", letters = "r" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
@@ -1911,12 +1911,14 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'internal/build/zig.tl'" }) do
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
   end
-  -- What a prebuilt library's key reads under core/ is what the vendored libraries compile from there.
-  for _, path in ipairs(VendorLibs.core) do
-    local dir = path:match("^(core/[^/]+/)")
-    local wanted = "'" .. (if dir ~= nil then dir .. "**" else path end) .. "'"
+  -- Each path under core/ that the vendored libraries compile from: a file, or a directory, whose name has no dot.
+  local count = 0
+  for path in assert(Fs.read("internal/build/vendor_libs.zig")):gmatch('"(core/[^"]*)"') do
+    local wanted = "'" .. (if path:find(".", 1, true) == nil then path .. "/**" else path end) .. "'"
+    count = count + 1
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
   end
+  assert(count > 0, "internal/build/vendor_libs.zig names no path under core/")
   assert(not assert(vendor):find("internal/build/patch.tl", 1, true),
     "the vendor part hashes the applier, whose edits write the same trees: " .. assert(vendor))
 end
@@ -2102,8 +2104,6 @@ local function test_a_search_tests_as_the_leg_does()
   assert(map_of(at.env)["TARGET"] == map_of(platform.env)["TARGET"], "find.yml names another TARGET")
   assert(map_of(at.env)["COSMIC_WORKER"] == map_of(job_of(ci_workflow().jobs, "checked").env)["COSMIC_WORKER"],
     "find.yml names another COSMIC_WORKER")
-  local key <const> = "COSMIC_VENDOR_LIBS"
-  assert(map_of(at.env)[key] == map_of(ci_workflow().env)[key], "find.yml names another " .. key)
   step_running(at.steps, "cosmic-ci platform boot")
   step_running(at.steps, "cosmic-ci platform named-suite")
   assert(map_of(at.env)["COSMIC_CI_NAMED_TESTS"] == "${{ needs.choose.outputs.tests }}")
@@ -2140,7 +2140,6 @@ local function test_a_manual_test_run_is_each_leg()
     assert(here(shell) == (if leg["image"] == "" then "sh" else "leg-shell {0}" end), name .. ": another shell")
   end
   assert(count == #options, "tests.yml offers a platform ci.yml has no leg of")
-  assert(map_of(job.env)["COSMIC_VENDOR_LIBS"] == map_of(ci_workflow().env)["COSMIC_VENDOR_LIBS"])
   assert(map_of(job.env)["COSMIC_WORKER"] == "${{ inputs.platform }}" and param(setup, "leg") == "${{ inputs.platform }}",
     "tests.yml's leg is not its platform")
   assert(map_of(job.env)["COSMIC_CI_TEST_WORDS"] == "${{ inputs.tests }}", "tests.yml runs other tests than it is given")
@@ -2941,39 +2940,15 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   assert(#needs == 1 and needs[1] == "next", "prerelease.yml's publish does not follow next")
   local _, ids = text:gsub("needs%.next%.outputs%.run_id }}", "")
   local _, shas = text:gsub("needs%.next%.outputs%.head_sha }}", "")
-  -- The publish job reads the run in its three downloads of the products
-  -- and its one of the vendor library bundles, and the commit in its
-  -- concurrency group, its checkout, its stage, its publish and its
-  -- vendor libraries' publish.
-  assert(ids == 4 and shas == 5, "prerelease.yml's publish reads other than the run next names: " ..
+  -- The publish job reads the run in its three downloads of the products,
+  -- and the commit in its concurrency group, its checkout, its stage and
+  -- its publish.
+  assert(ids == 3 and shas == 4, "prerelease.yml's publish reads other than the run next names: " ..
       tostring(ids) .. " ids, " .. tostring(shas) .. " commits")
   -- The step that stages holds no token, so `next`, which does, names the release.
   local stage_step = step_named(publish_job.steps, "verify and stage the tested product")
   assert(map_of(stage_step.env)["RELEASE_NAME"] == "${{ needs.next.outputs.release }}" and
       map_of(stage_step.env)["GH_TOKEN"] == nil, "prerelease.yml's stage does not take the release's name from next")
-  -- The vendor library bundles are published from the artifact a full
-  -- run's linux-x86_64 leg uploads, and neither the pack nor the
-  -- download can fail the run or the prerelease.
-  local pack: Step? = nil
-  local upload: Step? = nil
-  for _, step in ipairs(job_of(ci_workflow().jobs, "platform").steps) do
-    if step.id == "vendor-libs" then pack = step end
-    if step.name == "upload the vendor library bundles" then upload = step end
-  end
-  assert(pack ~= nil and upload ~= nil, "ci.yml packs or uploads no vendor library bundles")
-  assert(pack["continue-on-error"] == true, "a failed vendor libraries' pack fails ci.yml's run")
-  assert((pack["if"] or ""):find("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", 1,
-    true) ~= nil and (pack["if"] or ""):find("matrix.leg == 'linux-x86_64'", 1, true) ~= nil,
-    "ci.yml packs the vendor libraries other than in a full run's linux-x86_64 leg")
-  assert((upload.with or {})["name"] == "vendor-libs", "ci.yml uploads the bundles under another name")
-  local downloads = 0
-  for _, step in ipairs(publish_job.steps) do
-    if (step.with or {})["name"] == "vendor-libs" then
-      downloads = downloads + 1
-      assert(step["continue-on-error"] == true, "a failed download of the vendor libraries fails the publish")
-    end
-  end
-  assert(downloads == 1, "prerelease.yml downloads the vendor libraries " .. tostring(downloads) .. " times")
   for name in pairs(jobs) do
     assert(name == "jobs" or name == "platform" or name == "checked" or name == "carry" or
         name == "carry-core" or name == "ci",
