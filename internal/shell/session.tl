@@ -202,6 +202,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
   local entry = ""
   -- The line that a here-document of `entry` waits for, and those it has had; joined once it is there.
   local until_line: string? = nil
+  local quote = ""
   local waits: mut {string} = {}
   local interactive = shell.interactive
   if interactive and Machine.in_page() then
@@ -210,7 +211,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
     if text ~= nil then shell:writes(1):write(text) end
   end
   -- What runs here may print any mark of a prompt, so a page is also told by a stream, which no program can write:
-  -- `A` and the status before a prompt, with `more` where what was typed is not whole yet, `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does.
+  -- `A` and the status before a prompt, with `more` where what was typed is not whole yet and the quote that is open, if one is, `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does.
   local told = if interactive then Programs.page("prompt:") else nil end
   local function tell(mark: string)
     if told == nil then return end
@@ -226,7 +227,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
         shell:writes(1):flush()
         shell:writes(2):flush()
         local text = prompt(shell, entry ~= "")
-        tell("A " .. tostring(shell.status) .. (if entry ~= "" then " more" else "" end))
+        tell("A " .. tostring(shell.status) .. (if entry ~= "" then " more" .. quote else "" end))
         -- A page is told where a prompt begins and ends, in the marks that terminals know (OSC 133).
         if Machine.in_page() then
           text = "\27]133;A;" .. tostring(shell.status) .. "\7" .. text .. "\27]133;B\7"
@@ -255,6 +256,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
       local read = Syntax.read(entry, shell.aliases)
       if read.more then
         until_line = read.until_line
+        quote = (read.why or ""):match("the (['\"]) that closes the quotes$") or ""
         return
       end
       local whole = entry

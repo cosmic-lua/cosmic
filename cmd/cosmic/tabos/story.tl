@@ -122,7 +122,9 @@ local STEPS <const>: {Step} = {
     line = "edit sky.tl", by = { DRAW }, when = function(now: Now): boolean
       return now.ring ~= "" and now.star ~= "" and now.star ~= "?"
     end,
-    did = function(now: Now): boolean return now.ring == "true" end, after = "It suits {star}.", shows = "star" },
+    did = function(now: Now): boolean
+      return now.ring == "true" and now.star ~= "" and now.star ~= "?"
+    end, after = "It suits {star}.", shows = "star" },
   { name = "lock", words = "All of this is yours to keep. A passkey can lock it, so that only you open it again. That can wait: `hint` goes on.", line = "cosmic lock",
     by = { "^cosmic lock%s*$" }, when = function(now: Now): boolean return not now.locked end },
   { name = "docs", words = "What else could you draw? How to do it is written down, as all is that cosmic can do.", line = "cosmic docs Svg", by = { "^cosmic docs" } },
@@ -606,7 +608,9 @@ local class Story
     local ok, bad = self:save()
     if ok == nil then return nil, bad end
     local wrote = Json.array(self.wrote)
-    if shows == "" then return { say = say, lit = self:lit(), wrote = wrote } end
+    if shows == "" then
+      return { say = say, lit = self:lit(), wrote = wrote, named = now.star ~= "" and now.star ~= "?" }
+    end
     return { say = say, lit = self:lit(), wrote = wrote, shows = shows, star = if shows == "star" then self:where(now.star) else Json.array({}) end }
   end
 end

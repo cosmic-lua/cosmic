@@ -757,7 +757,7 @@ function show(key, title, wide, tall, right = false) {
       if (event.target.closest('button')) return;
       if (!PHONE.matches) w.terminal?.input.focus({preventScroll: true}); else if (!node.classList.contains('front')) front(w);
     };
-    head.lastElementChild.onclick = () => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) { front(next); if (!PHONE.matches) next.terminal?.input.focus({preventScroll: true}); } };
+    head.lastElementChild.onclick = event => { if (w.unsaved && !w.sure) { w.sure = true; return w.title(title + ' is not saved. Close it again to drop the change.'); } w.gone?.(); asker.forget(node); node.remove(); windows.delete(key); events.tell('closed', {window: w.id, title: w.name ?? w.heading()}); const next = [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (next) { front(next); if ((event.isTrusted || shutting) && !PHONE.matches && !next.agent) next.terminal?.input.focus({preventScroll: true}); } };
     head.ondblclick = event => { if (!event.target.closest('button') && !PHONE.matches) node.classList.toggle('wide'); };
     head.onpointerdown = event => {
       if (event.target.closest('button') || node.classList.contains('wide') || PHONE.matches) return;
@@ -776,7 +776,8 @@ function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('ag
 /** Marks `w` as `agent`'s, unless the person had it open. */
 const shown = (w, agent) => 'agent' in w ? w : marked(w, agent);
 /** Closes the window in front, but for the terminal that is always there. */
-function shut() { [...windows.values()].sort((a, b) => b.node.classList.contains('front') - a.node.classList.contains('front') || b.node.style.zIndex - a.node.style.zIndex)[0]?.node.querySelector('.close')?.click(); }
+let shutting = false;
+function shut() { shutting = true; try { [...windows.values()].sort((a, b) => b.node.classList.contains('front') - a.node.classList.contains('front') || b.node.style.zIndex - a.node.style.zIndex)[0]?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
 // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
 addEventListener('keydown', event => {
   if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
@@ -933,10 +934,10 @@ async function story(about, more) {
 async function goes_on(path) {
   const w = [...windows.values()].filter(w => w.terminal?.idle && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
   if (path !== 'stars.csv' || !w) return;
-  const {say} = await story('saved'); if (!say) return;
+  const {touched} = hands, {say, named} = await story('saved'); if (!say) return;
   w.terminal.say(say, 'hint');
   // On a phone the terminal is folded away, and the way on with it.
-  if (PHONE.matches) front(w);
+  if (PHONE.matches && named && hands.touched === touched) front(w);
 }
 const word = async (name, on) => (await cosmic('story', {about: 'word', name, on})).is;
 /** Says what follows from a line that a terminal ran. Where that changed the sky, the windows go for a moment first. */

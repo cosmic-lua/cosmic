@@ -113,6 +113,14 @@ local function test_a_sample_that_is_as_it_came_makes_way()
   assert(files:read("notes.tl") == "print(1)\n" and files:read("stars.csv") == "mine\n")
 end
 
+local function test_a_ring_before_the_star_has_a_name_is_no_step()
+  local story, files = fresh()
+  assert(story:act({ about = "arrive", name = "" }))
+  assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("RING <const>: boolean = false", "RING <const>: boolean = true")), "text/plain"))
+  assert(not after(story, "cosmic sky.tl"):find("It suits", 1, true))
+  assert(not (story.seen["ring"] == true))
+end
+
 local function test_a_sky_that_knows_of_no_ring_is_not_asked_for_one()
   local story, files = fresh("here story ls light edit check sql name notes word repl reply")
   assert(files:write("sky.tl", "print(1)\n", "text/plain"))
