@@ -15,7 +15,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {Host, PartedBytes, PrivateFiles} from './host.mjs';
+import {Host, PartedBytes, Policy, PrivateFiles} from './host.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
 const module = await WebAssembly.compile(readFileSync(core));
@@ -401,6 +401,64 @@ stopped nil
 `]);
     assert.match(page, /^HTTP\/1\.1 200 OK\r\n[^]*GET \/page from 127\.0\.0\.1$/);
     assert(ended, 'the server closed what the page asked by');
+    const [, held] = await run({PWD: '/data'}, undefined, ['held'], host => {
+      host.schemes.tcp = Object.assign((_, stream, held) => { assert(held); stream.opened(); return {write() {}, close() {}}; }, {direct: true});
+    });
+    assert.equal(held, `  read allowed
+  write EACCES
+  make EACCES
+  read what is not granted EACCES
+  read it by a link EACCES
+  its own file allowed
+  make in out allowed
+  write under the cap EACCES
+  move the cap EACCES
+  move out of out EACCES
+  remove EACCES
+  list what is not granted EACCES
+  change a mode EPERM
+  signal its parent EPERM
+  variables given nil
+  connect echo.example:7 allowed
+  connect echo.example:8 EACCES
+  connect ECHO.example:7 allowed
+  connect 127.0.0.1:49152 EACCES
+  listen EACCES
+  start a child EACCES
+held exit 0
+  change a mode allowed
+  read allowed
+  write EACCES
+  make EACCES
+  read what is not granted EACCES
+  read it by a link EACCES
+  its own file allowed
+  make in out allowed
+  write under the cap EACCES
+  move the cap EACCES
+  move out of out EACCES
+  remove EACCES
+  list what is not granted EACCES
+  change a mode allowed
+  signal its parent EPERM
+  variables given nil
+  connect echo.example:7 allowed
+  connect echo.example:8 EACCES
+  connect ECHO.example:7 allowed
+  connect 127.0.0.1:49152 EACCES
+  listen EACCES
+  start a child allowed
+held with more exit 0
+child: start: sandbox: isolate needs namespaces, which a web page has none of
+child: start: sandbox: limits.open_files is not held in a web page, which limits nothing that one program uses
+child: start: sandbox: calls "jit" does not exist in a web page
+child: start: sandbox: credential needs the network relay, which cannot run in a web page
+child: start: sandbox: grant "/tmp/held-in/nothing": it is not there, and must be when the program starts
+child: start: sandbox: grant "/tmp/held-in/out/link": reached through the link "/tmp/held-in/out/link", which leads out of a grant that gives w or c ("/tmp/held-in/out"): a program a sandbox held there may have put it there; grant the real path
+child: start: sandbox: the program /bin/page is not granted x: grant it, { path = "/bin/page", letters = "rx" }, or add the "programs" profile for the host's own programs
+child: start: sandbox: the cap of /bin/page leaves no x on the program /bin/page
+sandbox: restrict: a web page holds a child to a policy, not the running program: start one with Child.start
+`);
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
@@ -415,6 +473,77 @@ function hides() {
   const said = [], host = new Host({schemes: {wss: (_, stream) => { stream.fail('refused'); return {}; }}, out: (_, bytes) => said.push(bytes)});
   host.openUrl('wss://relay.example/?a=b#plain,token.secret');
   assert.equal(Buffer.concat(said).toString(), 'wss://relay.example/?a=b: refused\n');
+}
+
+/** A policy reads a host as the browser does, and leaves out what it does not know. */
+function policies() {
+  const reaches = (connect, url, direct = true) => {
+    const at = [], scheme = url.slice(0, url.indexOf(':')), policy = new Policy(JSON.stringify({connect}));
+    const host = new Host({policy, schemes: {[scheme]: Object.assign((to, _, held) => { at.push(to, held); return {}; }, {direct})}});
+    try { host.openUrl(url); } catch (error) { return error.errno; }
+    return at;
+  };
+  assert.deepEqual(reaches(['a.example:443'], 'tls:A.example.:443'), ['tls:a.example:443', true]);
+  assert.deepEqual(reaches(['*:*'], 'wss://a.example/x?y=z#one,two'), ['wss://a.example/x?y=z#one,two', true]);
+  assert.deepEqual(reaches(['[::1]:80'], 'tcp:[0:0::1]:80'), ['tcp:[::1]:80', true]);
+  assert.deepEqual(reaches(['100.101.1.2:*'], 'tcp:0x64.0x65.1.2:22'), ['tcp:100.101.1.2:22', true]);
+  for (const url of ['tls:a.example:80', 'tls:b.a.example:443', 'tls:b.example:443', 'ws://a.example', 'tcp:a.example:443:443', 'tls:a.example:443/', 'tls:a.example:443@b.example:443',
+    'tls:b.example/@a.example:443', 'wss://me@a.example', 'unix:/a.example:443', 'run:1:a', 'listen:127.0.0.1:80:1', 'a.example:443', ''])
+    assert.equal(reaches(['a.example:443'], url), 2, url);
+  for (const url of ['tcp:127.0.0.1:80', 'tcp:0x7f000001:80', 'tcp:localhost:80', 'tcp:a.localhost:80', 'tcp:localhost.:80', 'tcp:localhost..:80', 'ws://localhost../', 'tcp:[::1]:80', 'tcp:2130706433:80', 'tcp:192.0.2.1:80', 'ws://[::1]/']) assert.equal(reaches(['*:*'], url), 2, url);
+  assert.equal(reaches(['a.example:443'], 'tls:a.example:443', false), 2, 'a scheme that may lead elsewhere');
+  for (const wrong of ['', 'null', '{"more":[]}', '{"calls":["jit"]}', '{"paths":[{"path":"x","letters":"r"}]}', '{"paths":[{"path":"/x","letters":"u"}]}', '{"caps":[{"path":"/x"}]}',
+    ...['/x/', '/x//y', '/x/./y', '/x/../y', '/..', '//x'].map(path => JSON.stringify({caps: [{path, letters: 'r'}]}))])
+    assert.throws(() => new Policy(wrong), Error, wrong);
+  const one = new Policy('{"paths":[{"path":"/a","letters":"rwc"},{"path":"/a/b","letters":"x"}],"caps":[{"path":"/a/c/d","letters":"r"}]}');
+  assert(one.gives('/a', 'rw') && one.gives('/a/b/e', 'rwxc') && !one.gives('/ab', 'r') && !one.gives('/a/c/d/e', 'w') && one.gives('/a/c/e', 'w'));
+  assert(new Policy('{"paths":[{"path":"/","letters":"r"},{"path":"/.a/..b","letters":"r"}]}').gives('/x', 'r'));
+  assert(one.changes('/a/f') && !one.changes('/a') && !one.changes('/a/c') && !one.changes('/a/c/d') && one.changes('/a/b') && one.changes('/a/b/e'));
+}
+
+/** Calls that no libc makes: each is refused, or does no more than it may. */
+async function calls() {
+  const box = new Host({files: {'/secret': new Uint8Array(4)}, policy: new Policy('{"paths":[{"path":"/data/box","letters":"rwc"},{"path":"/up","letters":"rwc"}]}')});
+  const pool = await PrivateFiles.open('calls', {});
+  box.mount('/data/box', pool);
+  box.parents('/up/a/mount/');
+  box.mount('/up/a/mount', {list: () => []});
+  box.memory = {buffer: new ArrayBuffer(1 << 16)};
+  const calls = box.calls(), view = new DataView(box.memory.buffer);
+  const put = (text, at) => { new Uint8Array(box.memory.buffer).set(Buffer.from(text), at); return Buffer.byteLength(text); };
+  const open = (path, how, rights) => {
+    const errno = calls.path_open(box.root, 1, 0, put(path, 0), how, rights, 0n, 0, 4096);
+    return errno ? -errno : view.getUint32(4096, true);
+  };
+  assert.equal(open('secret', 0, 2n), -2);
+  const mine = open('data/box/mine', 1, (1n << 29n) - 1n);
+  view.setUint32(8192, 100, true);
+  view.setUint32(8196, 8, true);
+  for (const at of [-8192n, -1n, 1n << 60n]) {
+    assert.equal(calls.fd_pwrite(mine, 8192, 1, at, 4096), 28);
+    assert.equal(calls.fd_pread(mine, 8192, 1, at, 4096), 28);
+    assert.equal(calls.fd_filestat_set_size(mine, at), 28);
+    assert.equal(calls.fd_allocate(mine, at, 1n), 28);
+    assert.equal(calls.fd_allocate(mine, 1n, at), 28);
+  }
+  assert.equal(calls.fd_pwrite(mine, 8192, 1, 0n, 4096), 0);
+  const none = open('secret', 0, 0n);
+  assert.equal(open(`dev/process/lock:${none}:r:0:0`, 0, 2n), -2);
+  assert.equal(open(`dev/process/flock:${none}:w:0:0`, 0, 2n), -2);
+  assert(open(`dev/process/lock:${mine}:w:0:0`, 0, 2n) > 0);
+  const reads = open('data/box/mine', 0, 2n);
+  assert.equal(open(`dev/process/lock:${reads}:w:0:0`, 0, 2n), -8);
+  assert(open(`dev/process/flock:${reads}:w:0:0`, 0, 2n) > 0);
+  assert.equal(open('dev/process/kill:1:x', 0, 2n), -28);
+  assert.equal(calls.fd_readdir(open('data/box', 0, 0n), 8192, 100, -1n, 4096), 28);
+  assert(open('dev/process/making:x', 0, 2n) > 0);
+  assert(open('data/box/odd', 1, 64n) > 0);
+  assert.equal(box.nodes.get('/data/box/odd').mode, 0);
+  assert.equal(calls.path_rename(box.root, 0, put('up/a', 0), box.root, 100, put('up/b', 100)), 28);
+  box.lock(box.nodes.get('/secret'), box.pid, 'w', 0, 1);
+  box.over({code: 0, signal: -1});
+  assert.deepEqual(box.nodes.get('/secret').locks, [], 'a lock ends with its process');
+  pool.close();
 }
 
 /** A built program waits, reads a stream and keeps its files from one run to the next. */
@@ -438,6 +567,8 @@ await tampering();
 mounts();
 marks();
 hides();
+policies();
+await calls();
 await kept();
 if (program) {
   await programs();
