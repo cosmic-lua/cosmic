@@ -18,3 +18,14 @@ local function test_run_returns_and_refuses_as_require_does()
   local found, why = pcall(LoadModule.run, "no.such.module", { "a" })
   assert(not found and tostring(why):find("no module 'no.such.module' in the store", 1, true) ~= nil, tostring(why))
 end
+
+--- A program's top level may yield, as one in a page does where it waits, and what it returns is kept as `require` keeps it.
+local function test_the_top_level_of_a_module_that_run_loads_may_yield()
+  local running = coroutine.create(function(): any
+    return LoadModule.run("internal.build.load_module_fixture", { "word" })
+  end)
+  local _, yielded = coroutine.resume(running)
+  assert(yielded == "word", tostring(yielded))
+  local _, value = coroutine.resume(running)
+  assert(coroutine.status(running) == "dead" and require("internal.build.load_module_fixture") == value, tostring(value))
+end
