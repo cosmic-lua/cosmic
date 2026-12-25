@@ -205,7 +205,9 @@ wait in the main function and in its own tasks; in another coroutine, or
 under a call of C, it raises. A host with none of this calls `_start`, where
 a wait blocks. [`core/wasm/host.mjs`] is the host for a web worker and for Node. A
 program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
-built in), and `PrivateFiles` keeps files in the browser's private storage.
+built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
+or `tls:<host>:<port>`, where they would dial: the page says where it leads,
+and the TLS is the page's. `PrivateFiles` keeps files in the browser's private storage.
 A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
 lays its database out in parts, the pages a start reads first, and
 `PartedBytes` loads each part when SQLite reads a page of it.
