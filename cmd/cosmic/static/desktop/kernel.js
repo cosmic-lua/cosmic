@@ -230,7 +230,7 @@ export class Kernel {
     // What it wrote or moved to where no other program sees it is there still, and may come back.
     if (away && from.shell && !from.inside) {
       const left = from.now ?? gone.find(path => this.suspect(path));
-      if (left || this.mixes(from)) from.beyond = from.lasts = from.stays = true;
+      if (left || this.mixes(from)) from.beyond = from.stays = true;
       if (left) this.reads(from, left);
     }
     // As it is now: the shell's next line may be another's.
@@ -440,7 +440,7 @@ export class Kernel {
   /** Notes that `program`, or one that it started, read `path`, which may be an agent's. `git` runs nothing that it reads. */
   reads(program, path) {
     if (program.guarded || program.words[0] === 'git') return;
-    program.read ??= path; program.now ??= path; program.stays ||= !!program.lasts;
+    program.read ??= path; program.now ??= path;
     program.noted?.(path);
   }
   /** Whether `program`, of the person's, may do what an agent wrote. */
