@@ -1,10 +1,11 @@
 // Runs one cosmic program of the terminal, as a process of its own: an instance with its own memory and a copy of the
 // tab's files. It ends when this worker does. The page opens its streams and keeps what it changes.
 import {BlobBytes, Host, PartedBytes} from './host.mjs';
+import {Surfaces} from './surface.js';
 
 const streams = new Map(), kept = new Map(), encoder = new TextEncoder();
 const send = message => self.postMessage(message);
-let next = 0, agent = false, host, database;
+let next = 0, agent = false, host, database, surfaces = null;
 
 function remote(url, stream, held = false, named = true) {
   // What the shell starts reads the files as the shell left them.
@@ -90,6 +91,7 @@ function changes() {
 self.onmessage = async ({data}) => {
   if (data.mark) return host.stdin.mark();
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
+  if (data.surface !== undefined) return surfaces?.take(data);
   if (data.blob) return database.take(data.part, data.blob);
   if (data.changes) {
     // What goes makes room for what comes, as a file may take the name of a folder.
@@ -111,9 +113,12 @@ self.onmessage = async ({data}) => {
   // These lead to the host and port that they name, which a policy may hold a program to.
   for (const name of ['tcp', 'tls', 'ws', 'wss']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   agent = words[0] === 'agent';
+  // A window draws here, with no way by the page.
+  if (env.COSMIC_WINDOW) surfaces = new Surfaces(line => host.stdin.push(encoder.encode(line + '\n')), text => send({out: encoder.encode(text + '\n'), fd: 2}));
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
   const at = {'/cosmic.db': database, ...given};
   host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => {
+    if (surfaces && fd === 1 && !(bytes = surfaces.takes(bytes))) return;
     // A shell that asks for the next line is done with the files of the last.
     // So is an agent once its turn ends, after which its program may be let go.
     // And a worker of an agent's, with each answer.

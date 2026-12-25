@@ -401,6 +401,8 @@ local record Replace
   theirs: boolean
   --- What the folder is called that gets the files of the one that does not go on, with no `/`: a number follows where there is such a folder.
   folder: string
+  --- Called with what was put aside as the keys change: where it fails, they do not.
+  done: function(aside: Aside): (true) | (nil, Failure)
 end
 
 --- Brings together the desktop in the directory `dir`, which `keys` and `files` have open, and the one in the database `path`, which
@@ -474,18 +476,17 @@ function Carry.replace(keys: Home.Keys, files: Home.Files, dir: string, path: st
   if done == nil then return nil, why2 end
   local ok, why5 = keys.db:run("ATTACH DATABASE ?1 AS state", { path })
   if ok == nil then return nil, why5 end
-  local more = 0
-  local services: mut {string} = {}
+  local put_aside: Aside? = nil
   done, why2 = keys.db:transact(function(): (true) | (nil, Failure)
     local count, gave = keyed(keys, how.theirs)
     if count == nil then return nil, gave end
-    more = count
-    services = table.move(gave, 1, #gave, 1, {})
-    return true
+    local aside: Aside = { folder = folder, paths = paths, services = gave, same = how.theirs and count == 0 and #paths == 0 }
+    put_aside = aside
+    return how.done(aside)
   end)
   local _, _ = keys.db:exec("DETACH DATABASE state")
   if done == nil then return nil, why2 end
-  return { folder = folder, paths = paths, services = services, same = how.theirs and more == 0 and #paths == 0 }
+  return put_aside!
 end
 
 --- Copies the rest of `from` to `into`, and to `hasher`.

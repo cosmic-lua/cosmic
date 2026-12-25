@@ -766,6 +766,87 @@ local function test_a_device_that_was_long_away_follows(tmp: string)
   end)
 end
 
+local function away(it: Server, on: Stored.Store, always: boolean)
+  it.says = answer(503, { why = "away" })
+  assert(Stored.save(on, always) == nil)
+  it.says = nil
+end
+
+local function test_a_save_that_never_came_asks_nothing(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.files:write("a.txt", "one"))
+    end)
+    assert(Stored.settle(mac, true, "before"))
+    assert(Stored.settle(phone, true, "before"))
+    assert(not assert(Stored.save(mac, false)).saved)
+    away(it, mac, true)
+    assert(phone.files:write("a.txt", "two"))
+    assert(assert(Stored.save(phone, false)).saved)
+    local news = assert(Stored.look(mac))
+    local aside = assert(Stored.settle(mac, true, "before"))
+    assert(not news.changed and not news.apart and #aside.paths == 0)
+  end)
+end
+
+local function test_what_is_as_it_once_was_is_a_change_too(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.keys:write("secret.github", "K1"))
+    end)
+    assert(Stored.settle(mac, true, "before"))
+    assert(Stored.save(mac, true))
+    assert(mac.keys:write("secret.github", "K2"))
+    assert(assert(Stored.save(mac, false)).saved)
+    assert(Stored.settle(phone, true, "before"))
+    assert(mac.keys:write("secret.github", "K1"))
+    away(it, mac, false)
+    for i = 1, 2 do
+      assert(phone.files:write("p.txt", "p" .. tostring(i)))
+      assert(assert(Stored.save(phone, false)).saved)
+    end
+    local news = assert(Stored.look(mac))
+    assert(Stored.settle(mac, true, "before"))
+    assert(news.changed and mac:kept("secret.github") == "K1")
+  end)
+end
+
+local function test_a_door_to_a_lost_desktop_goes(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = device(it, tmp, "mac"), device(it, tmp, "phone")
+    assert(Stored.begin(mac, INVITE, ONE))
+    for name, box in pairs(it.boxes) do
+      if box.kind == "desk" then it.boxes[name] = nil end
+    end
+    assert(Stored.begin(phone, INVITE, ONE))
+    assert(phone:on())
+  end)
+end
+
+local function test_what_was_put_aside_is_told_after_a_cut(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.keys:write("secret.github", "old"))
+    end)
+    assert(Stored.settle(mac, true, "before"))
+    assert(phone.keys:write("secret.github", "P"))
+    assert(phone.files:write("x.txt", "x"))
+    assert(Stored.save(phone, false))
+    assert(mac.keys:write("secret.github", "M"))
+    assert(mac.files:write("m.txt", "m"))
+    assert(mac.keys.db:exec("CREATE TRIGGER cut BEFORE INSERT ON keep WHEN NEW.name = 'store.said' BEGIN SELECT RAISE(ABORT, 'cut'); END"))
+    assert(Stored.settle(mac, true, "before") == nil)
+    assert(mac.keys.db:exec("DROP TRIGGER cut"))
+    assert(Stored.settle(mac, true, "again"))
+    assert(mac:kept("secret.github") == "P" and mac:kept("secret.github.other") == "M")
+    assert(assert(Stored.said(mac, true)):find("--other", 1, true) ~= nil)
+  end)
+end
+
 local function test_a_save_goes_on_and_waits_as_it_is_told(tmp: string)
   Poll.run(function()
     local it = server()

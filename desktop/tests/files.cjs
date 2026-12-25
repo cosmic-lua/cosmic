@@ -59,7 +59,7 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   ok('nothing done meanwhile is lost',had.length===6&&/^kept aaaaaa/.test(await two.locator('.body').textContent()),[had,await two.locator('.body').textContent()]);await two.locator('.close').click();await wait(300);
   // Of two changes at once the last one stays, and one program runs.
   for(const title of ['A','B','C'])await put('apps/files.tl',was.replace('title = "Files"',`title = "${title}"`));await until(()=>window(/^C$/).count(),x=>x===1);await wait(2500);
-  ok('one program is left',await p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page).length)===1&&await window(/^C$/).count()===1);
+  ok('one program is left',await p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page?.file==='apps/files.tl').length)===1&&await window(/^C$/).count()===1);
   // A folder that another program removed is not brought back by the window's, and one that it left empty stays.
   // The last line does both in one program: a file becomes a folder, and a folder a file.
   const SWAP=`cosmic -e 'local Fs = require("cosmic.fs") Fs.remove("swap")! Fs.mkdirs("swap")! Fs.remove_tree("turn")! Fs.write("turn", "z")!'`;

@@ -107,6 +107,8 @@ local class Desk
   mut stored?: Stored.Store
   mut unsaved: string
   mut split: boolean
+  --- Whether the store could not be asked for that, or not be followed: the next save asks again, also where nothing changed here.
+  mut unsure: boolean
 
   --- A string that the store holds by `name`, "" for none.
   function kept(self, name: string): string
@@ -237,7 +239,20 @@ local class Desk
   function save(self)
     if self.split or self:kept("store.on") == "" then return end
     local Store = require("cmd.cosmic.tabos.store")
+    local newer: Stored.Save? = nil
     local saved, why = Store.save(self:store(), false)
+    if saved ~= nil then newer = saved.newer end
+    if saved ~= nil and newer == nil and self.unsure then
+      local news, bad = Store.look(self:store())
+      if news == nil then
+        if self.unsaved == "" then
+          self:event("log", { text = "The store does not answer: " .. bad.message })
+        end
+        self.unsaved = bad.message
+        return
+      end
+      newer = news.newer
+    end
     if saved == nil then
       if self.unsaved == "" then
         self:event("log", { text = "The desktop was not saved in the store: " .. why.message })
@@ -245,8 +260,7 @@ local class Desk
       self.unsaved = why.message
       return
     end
-    self.unsaved = ""
-    local newer = saved.newer
+    self.unsaved, self.unsure = "", false
     if newer ~= nil and not self.split then
       self.split = true
       self:event("store", {})
@@ -269,7 +283,7 @@ local class Desk
       local news, why = Store.look(self:store())
       if news == nil then
         -- The next save finds it again, and has the page ask.
-        self.split = false
+        self.split, self.unsure = false, true
         return nil, why
       end
       local said, why2 = Store.said(self:store(), false)
@@ -296,7 +310,7 @@ local class Desk
     end
     local theirs = ask["theirs"] == true
     local aside, why = Store.settle(self:store(), theirs, (if theirs then "before-" else "elsewhere-" end) .. (Json.string_of(ask["stamp"]) or ""))
-    self.split = false
+    self.split, self.unsure = false, aside == nil
     if aside == nil then return nil, why end
     local said, why2 = Store.said(self:store(), ask["reload"] == true)
     if said == nil then return nil, why2 end
@@ -1179,7 +1193,7 @@ return function(_argv: {string}): integer
       if say ~= nil then say("tunnel", {}) end
     end)
     local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
-      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false }
+      agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run"), stored = nil, unsaved = "", split = false, unsure = false }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then
