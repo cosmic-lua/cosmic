@@ -12,9 +12,6 @@
 --- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere;
 --- - `ws:` and `wss:` URLs, a WebSocket of the browser's, whose subprotocols stand after a `#`.
 ---
---- And a program has the page start another ([`Pages.run`]), as a shell does each command and an agent its worker:
---- `exec:<id>:<json>` starts it and gives its status, and `in:<id>`, `out:<id>` and `err:<id>` are its streams.
----
 --- A host that is an IPv6 address is in brackets. The page makes a connection as it likes and may ask the person first, so it is
 --- the page that holds a host to an address. A stream stays open until it is
 --- closed or the program ends.
@@ -128,30 +125,8 @@ local class PageStream is Connection.Carrier
   end
 end
 
---- A program that the page runs for this one, as an instance of its own.
-local class Run
-  --- Its status once it has ended, and after a space how many bytes it read of its input, where it ended by itself.
-  --- Closing it ends the program.
-  status: PageStream
-  input: PageStream
-  output: PageStream
-  errors: PageStream
-
-  --- Ends the program, and closes its streams.
-  function close(self)
-    for _, one in ipairs({ self.status, self.input, self.output, self.errors }) do
-      local _, _ = one:close()
-    end
-  end
-
-  function __close(self)
-    self:close()
-  end
-end
-
 local record Pages
   type PageStream = PageStream
-  type Run = Run
 
   --- Opens a WebSocket to a `wss://` or `ws://` URL, offering `protocols`, as a stream of bytes: what each binary message
   --- holds, in order, with no mark of where one ends. It is open once this returns, and has `within_ns` to become so. Nil
@@ -218,29 +193,6 @@ function Pages.accept(address: raw_socket.Address, timeout_ns?: integer): (Conne
   if stream == nil then return nil, why end
   -- Whoever connects is in this page, and has no port of its own.
   return Connection.over(stream, address, timeout_ns, { kind = "tcp", host = "127.0.0.1", port = 0 }, stream.fd)
-end
-
---- How many programs this one started.
-local started = 0
-
---- Has the page start what `asked` names, a JSON object: `argv`, whose first word is the program's name, and for a
---- terminal's shell `cwd`, `env` and `tty`, three booleans, whether each standard stream is the terminal's. What any other
---- program starts has its directory and environment, whatever it gives. The program has a copy of the files that the page
---- keeps in step. So the page can end it as it computes, and tells what it does from what this program does.
-function Pages.run(asked: string): (Run) | (nil, Failure)
-  started = started + 1
-  local opened: mut {PageStream} = {}
-  for _, kind in ipairs({ "exec", "in", "out", "err" }) do
-    local stream, why = Pages.open(kind .. ":" .. tostring(started) .. (if kind == "exec" then ":" .. asked else "" end))
-    if stream == nil then
-      for _, one in ipairs(opened) do
-        local _, _ = one:close()
-      end
-      return nil, why
-    end
-    opened[#opened + 1] = stream
-  end
-  return { status = opened[1]!, input = opened[2]!, output = opened[3]!, errors = opened[4]! }
 end
 
 return Pages
