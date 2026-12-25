@@ -1,10 +1,12 @@
 --- `cosmic agent worker` as the run tool drives it ([`cosmic.agent.worker`]): one process that checks and runs one
 --- snippet after another, and responds to each on its own.
 local AgentMcp = require("cosmic.agent.mcp")
+local type Attachment = require("cosmic.agent.attachment")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Host = require("cosmic.agent.host")
+local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Store = require("cosmic.store")
 local Sessions = require("cosmic.agent.sessions")
@@ -907,6 +909,48 @@ end
 --- Outside a worker no agent replies to a call.
 local function test_a_call_outside_a_worker_raises()
   Test.raises(function() Host.history("SELECT 1") end, "no agent answers here")
+end
+
+--- Images that a snippet shows come with its result, a large one made smaller, whatever became of the snippet; one that the
+--- model cannot be shown, a fifth, and what is no image raise.
+local function test_a_snippet_shows_images()
+  local dir = assert(Fs.mkdtemp("agent-worker-show-"))
+  local w = set_of_worker()
+  -- Noise, which no PNG makes small: 1.9 MB.
+  local wide, state = 800, 1
+  local bytes: mut {string} = {}
+  for i = 1, wide * wide * 4 do
+    state = ((state * 1103515245) + 12345) & 0x7fffffff
+    bytes[i] = if i % 4 == 0 then "\255" else string.char((state >> 16) & 0xff) end
+  end
+  local noise = assert(Image.encode({ width = wide, height = wide, rgba = table.concat(bytes) }))
+  local dot = assert(Image.encode({ width = 1, height = 1, rgba = "\255\0\0\255" }))
+  assert(#noise > 1000000)
+  assert(Fs.write(dir .. "/noise.png", noise))
+  assert(Fs.write(dir .. "/dot.png", dot))
+  local context: Tools.Context = { cwd = dir, worker = w }
+  local result = tools_run("run", { code = "Host.show(Fs.read(\"dot.png\")!)\nHost.show(Fs.read(\"noise.png\")!)\nprint(\"two\")\nerror(\"late\")\n" }, context)
+  local images = result.images or {}
+  assert(result.is_error and #images == 2 and images[1]!.data == dot, result.text)
+  local small = assert(Image.info(images[2]!.data))
+  assert(small.format == "jpeg" and #images[2]!.data <= 380 * 1024, tostring(#images[2]!.data))
+  local replied = tools_run("run", { code = "local reply: Host.Result = { text = \"\", content = { { type = \"text\", text = \"x\" }, " ..
+      "{ type = \"image\", data = require(\"cosmic.codec\").base64(Fs.read(\"dot.png\")!) } } }\nHost.show(reply)\n" },
+    { cwd = dir, worker = w })
+  assert(not replied.is_error and #(replied.images or {}) == 1, replied.text)
+  local function refused(code: string, says: string, unseen?: string)
+    local got = tools_run("run", { code = code }, { cwd = dir, worker = w, unseen = function(_: {Attachment.Item}): string?
+      return unseen
+    end })
+    assert(got.is_error and got.text:find(says, 1, true) ~= nil and got.text:find("run.tl:1: ", 1, true) ~= nil, got.text)
+  end
+  refused("for _ = 1, 5 do Host.show(Fs.read(\"dot.png\")!) end\n", "at most 4 images")
+  refused("Host.show(\"words\")\n", "host: show: ")
+  -- One that is cut short would have the API refuse the session from then on.
+  refused("Host.show(Fs.read(\"noise.png\")!:sub(1, 5000))\n", "host: show: ")
+  refused("Host.show({ text = \"x\", content = {} })\n", "holds no image")
+  refused("Host.show(Fs.read(\"dot.png\")!)\n", "takes no images", "the model x/y takes no images")
+  worker_close(w)
 end
 
 --- An MCP server of the agent, over stdio: a snippet names it, lists its tools and calls one, through the agent.

@@ -11,9 +11,10 @@ const PLAYED={
 };
 (async()=>{
  fs.rmSync(L.dir+'/keys',{recursive:true,force:true});
- const t=await L.open(L.dir+'/keys'),seen=[];
+ const t=await L.open(L.dir+'/keys'),seen=[],traded=[];
  await t.ctx.route(u=>!/^(localhost|127\.0\.0\.1)$/.test(u.hostname),async r=>{
   const q=r.request(),u=new URL(q.url());if(q.method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
+  if(u.pathname==='/api/v1/auth/keys'){traded.push([JSON.parse(q.postData()),q.headers().authorization]);const good=JSON.parse(q.postData()).code==='the-code';return r.fulfill({status:good?200:400,headers:{...cors,'content-type':'application/json'},body:good?JSON.stringify({key:KEYS.openrouter}):'{"error":{"message":"Invalid code"}}'});}
   const h=q.headers();const size=(q.postDataBuffer()??'').length;seen.push({host:u.hostname,path:u.pathname,key:h['x-api-key']??h.authorization,direct:h['anthropic-dangerous-direct-browser-access'],model:q.method()==='POST'?JSON.parse(q.postData()||'{}').model:null,...(size>65536?{size}:{})});
   return r.fulfill(q.method()==='POST'&&PLAYED[u.hostname]?{status:200,headers:{...cors,'content-type':'text/event-stream'},body:PLAYED[u.hostname]()}:{status:404,headers:cors,body:'{}'});
  });
@@ -22,6 +23,15 @@ const PLAYED={
  try{
   await t.idle();await t.p.waitForTimeout(2500);await t.idle();
   has(await t.run('cosmic agent ask hi'),'no key for a model');
+  // OpenRouter gives a key for a code of its page: the chat's button begins that.
+  await t.type('open chat');await t.p.locator('.talk button.main').click();await t.p.waitForFunction(()=>[...tab.desk.windows()].some(w=>w.terminal?.asking));
+  const page=new URL(await t.p.locator('.term a').last().getAttribute('href'));assert(page.origin+page.pathname==='https://openrouter.ai/auth'&&page.searchParams.get('code_challenge_method')==='S256');
+  await t.type('OTHER_KEY=abc');await t.idle();assert.equal(traded.length,0);has(await t.text(),'neither a code nor a key');
+  has(await keep('cosmic key openrouter','bad-code'),'Invalid code');assert.match(await t.run('cosmic key'),/openrouter: none/);
+  has(await keep('cosmic key openrouter','the-code'),'for openrouter.ai');assert.equal(traded.at(-1)[1],undefined);
+  const made=new URL(await t.p.locator('.term a').last().getAttribute('href')).searchParams.get('code_challenge'),hash=require('crypto').createHash('sha256').update(traded.at(-1)[0].code_verifier).digest('base64url');assert.equal(made,hash);
+  assert.match(await t.run('cosmic key'),/openrouter: kept/);assert(!(await t.text()).includes(KEYS.openrouter));await t.run('cosmic key openrouter --clear');
+  await t.p.evaluate(()=>tab.desk.windows().find(w=>w.key==='chat').shut());
   has(await keep('cosmic key openai',KEYS.anthropic),'that is no OpenAI key');
   has(await keep('cosmic agent key openai',KEYS.openai),'for api.openai.com');
   let said=await t.run('cosmic agent ask hi');has(said,'by openai');has(said,'gpt-6.2-sol answers, by openai');
