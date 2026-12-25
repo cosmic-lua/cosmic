@@ -189,7 +189,7 @@ local class Shell
   mut vars: mut {string: Variable}
   mut functions: mut {string: Syntax.Node}
   aliases: mut {string: string}
-  --- Letters of `set`, each true where it is on; "pipefail" by its name.
+  --- Letters of `set`, each true where it is on; "pipefail" and "nowords" by their names.
   mut options: mut {string: boolean}
   mut args: {string}
   mut name: string

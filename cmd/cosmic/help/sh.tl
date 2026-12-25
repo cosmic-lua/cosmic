@@ -10,7 +10,7 @@ local command: Flags.Command = {
     ["-c"] = { value = "commands", about = "run these commands; the words after are `$0`, `$1` and on" },
     ["-i"] = { about = "prompt, though the input is no terminal" },
     ["-s"] = { about = "read the commands from the input; every word after is an argument" },
-    ["-o"] = { value = "option", about = "an option of `set -o`, as `pipefail`" },
+    ["-o"] = { value = "option", about = "an option of `set -o`, as `pipefail`; `nowords` keeps the prompt from an agent" },
     ["-e"] = { about = "end at the first command that fails, as `set -e`" },
     ["-u"] = { about = "refuse a variable that is not set, as `set -u`" },
     ["-x"] = { about = "print each command before it runs, as `set -x`" },

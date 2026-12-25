@@ -159,3 +159,30 @@ local function test_a_colored_prompt_is_as_wide_as_its_text()
   local shown = state:drawn(80)
   assert(shown:sub(-5) == "\r\27[4C", ("%q"):format(shown))
 end
+
+--- A prompt of two readers: the sign says whose the line is as it stands, and Ctrl-T gives it to the other one until it is empty.
+local function test_the_sign_says_whose_the_line_is()
+  local other: LineEditor.Other = { sign = "* ", takes = function(text: string): boolean
+    return text:find("^say ") ~= nil
+  end }
+  local state = LineEditor.new("~ $ ", plain, { lines = { "say it", "ls" }, ahead = "" }, nil, other)
+  local function shows(keys: string, want: string)
+    assert(state:take(keys) == "more")
+    local shown = state:drawn(80)
+    assert(shown:find("\27[J" .. want, 1, true) ~= nil and (state.words ~= nil) == (want:find("* ", 1, true) ~= nil), ("%q"):format(shown))
+  end
+  shows("say", "~ $ say")
+  shows(" it", "~ * say it")
+  shows("\20", "~ $ say it")
+  shows(" | head", "~ $ say it | head")
+  shows("\20", "~ * say it | head")
+  shows("\21", "~ $ ")
+  shows("ls", "~ $ ls")
+  shows("\20", "~ * ls")
+  shows("\21ls", "~ $ ls")
+  shows("\20", "~ * ls")
+  shows("\27[A", "~ $ ls")
+  shows("\27[A", "~ * say it")
+  local alone = new()
+  assert(alone:take("a\20b") == "more" and alone.left == "ab")
+end
