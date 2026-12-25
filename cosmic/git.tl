@@ -1012,6 +1012,13 @@ local function expand_home(path: string): string
   return path
 end
 
+--- The path of the user's file `name` in git's own configuration directory, nil where the environment names none.
+local function user_file(name: string): string?
+  local xdg, home = Env.get("XDG_CONFIG_HOME"), Env.get("HOME")
+  if xdg ~= nil and xdg ~= "" then return xdg .. "/git/" .. name end
+  return if home ~= nil then home .. "/.config/git/" .. name else nil end
+end
+
 --- Whether the `includeIf` condition `cond` holds for `from`.
 local function include_holds(cond: string, from: ConfigSource): boolean
   local kind, pattern = cond:match("^([%w/]+):(.*)$")
@@ -1722,6 +1729,15 @@ local function racy_in(e: Entry, index: Index): boolean
   return e.mtime > index.mtime or (e.mtime == index.mtime and e.mtime_ns >= index.mtime_ns)
 end
 
+--- The entry of `path` for a file whose stat data is `st`, of no stage and with no flag set.
+local function entry_of(path: string, st: sys.Stat, mode: integer, oid: string): Entry
+  return {
+    ctime = st.ctime, ctime_ns = st.ctime_ns, mtime = st.mtime, mtime_ns = st.mtime_ns,
+    dev = st.dev, ino = st.ino, mode = mode, uid = st.uid, gid = st.gid, size = st.size,
+    oid = oid, flags = 0, xflags = 0, path = path,
+  }
+end
+
 --- What one index file holds, as it stands in the file.
 local record IndexFile
   version: integer
@@ -2295,6 +2311,19 @@ end
 
 local function drop_lock(lock: string)
   local _, _ = Fs.remove(lock)
+end
+
+--- Writes the index of `entries` to its held lock `lock`; see [`index_bytes`].
+local function write_index(lock: string, entries: {Entry}, smudged: {string:boolean}, version: integer,
+                           extensions: string): (true) | (nil, Failure)
+  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
+  if fd == nil then return nil, Failure.system(errno, lock) end
+  local file = Fs.from_fd(fd)
+  local ok, trouble = file:write(index_bytes(entries, smudged, version, extensions))
+  local closed, ctrouble = file:close()
+  if not ok then return nil, trouble end
+  if not closed then return nil, ctrouble end
+  return true
 end
 
 --- `value` as a config file's value, quoted: nil where one line cannot hold it.
@@ -4077,11 +4106,8 @@ local class Repository is Git.Repo
   function files(self, spec: string): ({string:Git.TreeEntry}) | (nil, Failure)
     local oid, trouble = self:commit_at(spec)
     if oid == nil then return nil, trouble end
-    local commit, ctrouble = self:commit_info(oid)
-    if commit == nil then return nil, ctrouble end
-    local found: mut {string:Recorded} = {}
-    local ok, ftrouble = self:flatten(commit.tree, "", found)
-    if not ok then return nil, ftrouble end
+    local found, ftrouble = self:recorded_at(oid)
+    if found == nil then return nil, ftrouble end
     local out: mut {string:Git.TreeEntry} = {}
     for path, recorded in pairs(found) do
       out[path] = { mode = mode_text(recorded.mode), name = path, oid = Codec.hex(recorded.oid) }
@@ -4092,6 +4118,17 @@ local class Repository is Git.Repo
   ----------------------------------------------------------------
   -- trees, the index and the worktree
   ----------------------------------------------------------------
+
+  --- What the tree of the commit `oid` records, by path: nothing for false, a HEAD with no commit yet.
+  function recorded_at(self, oid: string | false): ({string:Recorded}) | (nil, Failure)
+    local into: mut {string:Recorded} = {}
+    if oid == false then return into end
+    local commit, trouble = self:commit_info(oid)
+    if commit == nil then return nil, trouble end
+    local ok, ftrouble = self:flatten(commit.tree, "", into)
+    if not ok then return nil, ftrouble end
+    return into
+  end
 
   --- Every blob, link and submodule under a tree, by path. `depth` is how
   --- many directories the tree is in: one deeper than git goes by default
@@ -4197,12 +4234,7 @@ local class Repository is Git.Repo
   function attr_bases(self, cache: AttrCache): AttrFile, AttrFile
     local users, info = cache.global, cache.info
     if users == nil or info == nil then
-      local file = config_get(self.config, "core.attributesfile")
-      if file == nil then
-        local xdg = Env.get("XDG_CONFIG_HOME")
-        local home = Env.get("HOME")
-        file = if xdg ~= nil and xdg ~= "" then xdg .. "/git/attributes" elseif home ~= nil then home .. "/.config/git/attributes" else nil end
-      end
+      local file = config_get(self.config, "core.attributesfile") or user_file("attributes")
       local text: string? = nil
       if file ~= nil then
         local got, _ = Fs.read(expand_home(file), MAX_RULES + 1)
@@ -4365,11 +4397,8 @@ local class Repository is Git.Repo
     -- tick is caught where the new index is written in that tick too; one in the same tick as the lstat with the index
     -- written in a later tick is missed, as git misses it.
     if now.oid == e.oid then
-      fresh[#fresh + 1] = {
-        ctime = st.ctime, ctime_ns = st.ctime_ns, mtime = st.mtime, mtime_ns = st.mtime_ns,
-        dev = st.dev, ino = st.ino, mode = e.mode, uid = st.uid, gid = st.gid, size = st.size,
-        oid = e.oid, flags = e.flags, xflags = e.xflags, path = e.path,
-      }
+      local entry: Entry = { ...entry_of(e.path, st, e.mode, e.oid), flags = e.flags, xflags = e.xflags }
+      fresh[#fresh + 1] = entry
       return false
     end
     if seen.blob ~= nil and not is_link then
@@ -4390,13 +4419,8 @@ local class Repository is Git.Repo
     if ref == nil then return nil, rtrouble end
     local head, htrouble = self:head()
     if head == nil then return nil, htrouble end
-    local recorded: mut {string:Recorded} = {}
-    if head ~= false then
-      local c, ctrouble = self:commit_info(head)
-      if c == nil then return nil, ctrouble end
-      local ok, ftrouble = self:flatten(c.tree, "", recorded)
-      if not ok then return nil, ftrouble end
-    end
+    local recorded, ctrouble = self:recorded_at(head)
+    if recorded == nil then return nil, ctrouble end
     local index, itrouble = read_index(self:index_path(), self.gitdir)
     if index == nil then return nil, itrouble end
     local staged: mut {Git.Change} = {}
@@ -4469,18 +4493,10 @@ local class Repository is Git.Repo
       entries[#entries + 1] = now or e
     end
     local smudged = carried_racy(carried, index)
-    local fd, _, _ = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
-    if fd == nil then
-      drop_lock(lock)
-      return
-    end
     -- Only stat data changes, which no extension kept holds.
     local kept = extension("TREE", index.cache_tree) .. extension("REUC", index.resolve_undo) ..
       extension("UNTR", index.untracked_cache)
-    local file = Fs.from_fd(fd)
-    local ok, _ = file:write(index_bytes(entries, smudged, index.version, kept))
-    local closed, _ = file:close()
-    if ok and closed then
+    if (write_index(lock, entries, smudged, index.version, kept)) then
       local _, _ = commit_lock(lock, true)
     else
       drop_lock(lock)
@@ -4489,10 +4505,33 @@ local class Repository is Git.Repo
 
   --- The worktree's untracked files, as `git status -uall` lists them.
   function untracked(self, index: Index): ({string}) | (nil, Failure)
+    local base: Ignores = { rules = {}, size = 0 }
+    local excludes = config_get(self.config, "core.excludesfile") or user_file("ignore")
+    for _, file in ipairs({ if excludes ~= nil then expand_home(excludes) else "" end, self.commondir .. "/info/exclude" }) do
+      if file ~= "" then
+        local text, _ = Fs.read(file, MAX_RULES + 1)
+        if text ~= nil then
+          local more, mtrouble = more_ignores(base, text, "", file)
+          if more == nil then return nil, mtrouble end
+          base = more
+        end
+      end
+    end
+    return self:others(index, base, config_bool(self.config, "core.ignorecase", false), false)
+  end
+
+  function ignored(self): ({string}) | (nil, Failure)
+    local index, trouble = read_index(self:index_path(), self.gitdir)
+    if index == nil then return nil, trouble end
+    return self:others(index, { rules = {}, size = 0 }, config_bool(self.local_config, "core.ignorecase", false), true)
+  end
+
+  --- What of the worktree is not in `index`, sorted: where `ignored`, what `base` and the .gitignore files exclude, a
+  --- directory whole as `dir/`; else the files they do not, with a nested repository as `dir/`.
+  function others(self, index: Index, base: Ignores, fold: boolean, ignored: boolean): ({string}) | (nil, Failure)
     local tracked: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
     local gitlinks: mut {string:boolean} = {}
-    local fold = config_bool(self.config, "core.ignorecase", false)
     -- Under ignorecase git finds a tracked path whatever its case: the sets are keyed by the folded name.
     local function key(path: string): string
       return if fold then path:lower() else path end
@@ -4507,24 +4546,6 @@ local class Repository is Git.Repo
         if slash == nil then break end
         tracked_dirs[epath:sub(1, slash - 1)] = true
         at = slash
-      end
-    end
-    local base: Ignores = { rules = {}, size = 0 }
-    local excludes = config_get(self.config, "core.excludesfile")
-    if excludes == nil then
-      local xdg = Env.get("XDG_CONFIG_HOME")
-      local home = Env.get("HOME")
-      excludes = if xdg ~= nil and xdg ~= "" then xdg .. "/git/ignore" elseif home ~= nil then home .. "/.config/git/ignore" else nil end
-    end
-    local user_file = if excludes ~= nil then expand_home(excludes) else "" end
-    for _, file in ipairs({ user_file, self.commondir .. "/info/exclude" }) do
-      if file ~= "" then
-        local text, _ = Fs.read(file, MAX_RULES + 1)
-        if text ~= nil then
-          local more, mtrouble = more_ignores(base, text, "", file)
-          if more == nil then return nil, mtrouble end
-          base = more
-        end
       end
     end
     local found: mut {string} = {}
@@ -4540,102 +4561,30 @@ local class Repository is Git.Repo
         if dir == "" then return nil, Failure.system(lerrno, full) end
         return true
       end
-      local names: mut {string} = {}
-      for name in pairs(kinds) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
-      for _, name in ipairs(names) do
+      for name, kind in pairs(kinds) do
         local path = dir .. name
-        local kind = kinds[name]!
-        if name ~= ".git" then
-          if kind == "dir" then
-            if gitlinks[key(path)] == nil and not is_ignored(rules, path, true, fold) then
-              if tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
-                -- In a tracked file's place it is that file's change of type.
-                if tracked[key(path)] ~= nil and submodule_head(full .. "/" .. name) ~= nil then
-                  continue
-                end
-                found[#found + 1] = path .. "/"
-              else
-                local ok, wtrouble = walk(path .. "/", rules)
-                if not ok then return nil, wtrouble end
-              end
-            end
-          elseif tracked[key(path)] == nil and not is_ignored(rules, path, false, fold) then
+        local own = key(path)
+        if name == ".git" or gitlinks[own] ~= nil then
+          -- The repository's own files, and a submodule's.
+        elseif kind ~= "dir" then
+          if tracked[own] == nil and is_ignored(rules, path, false, fold) == ignored then
             found[#found + 1] = path
           end
+        elseif (not ignored or tracked_dirs[own] == nil) and is_ignored(rules, path, true, fold) then
+          if ignored then found[#found + 1] = path .. "/" end
+        elseif tracked_dirs[own] == nil and holds_repository(full .. "/" .. name) then
+          -- A nested repository is not this one's to read. In a tracked file's place it is that file's change of type.
+          if not ignored and (tracked[own] == nil or submodule_head(full .. "/" .. name) == nil) then
+            found[#found + 1] = path .. "/"
+          end
+        else
+          local ok, wtrouble = walk(path .. "/", rules)
+          if not ok then return nil, wtrouble end
         end
       end
       return true
     end
     local ok, trouble = walk("", base)
-    if not ok then return nil, trouble end
-    table.sort(found)
-    return found
-  end
-
-  function ignored(self): ({string}) | (nil, Failure)
-    local index, itrouble = read_index(self:index_path(), self.gitdir)
-    if index == nil then return nil, itrouble end
-    local tracked: mut {string:boolean} = {}
-    local tracked_dirs: mut {string:boolean} = {}
-    local gitlinks: mut {string:boolean} = {}
-    local fold = config_bool(self.local_config, "core.ignorecase", false)
-    -- Under ignorecase git finds a tracked path whatever its case: the sets are keyed by the folded name.
-    local function key(path: string): string
-      return if fold then path:lower() else path end
-    end
-    for _, e in ipairs(index.entries) do
-      local epath = key(e.path)
-      tracked[epath] = true
-      if e.mode == 0xE000 then gitlinks[epath] = true end
-      local at = 0
-      while true do
-        local slash = epath:find("/", at + 1, true)
-        if slash == nil then break end
-        tracked_dirs[epath:sub(1, slash - 1)] = true
-        at = slash
-      end
-    end
-    local found: mut {string} = {}
-    local function walk(dir: string, above: Ignores): (true) | (nil, Failure)
-      local full = if dir == "" then self.worktree else self.worktree .. "/" .. dir:sub(1, -2) end
-      local rules, rtrouble = ignores_of(self.worktree, dir, above)
-      if rules == nil then return nil, rtrouble end
-      local kinds, _, lerrno = sys.readdir(full)
-      if kinds == nil then
-        if dir == "" then return nil, Failure.system(lerrno, full) end
-        return true
-      end
-      local names: mut {string} = {}
-      for name in pairs(kinds) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
-      for _, name in ipairs(names) do
-        local path = dir .. name
-        local kind = kinds[name]!
-        if name ~= ".git" then
-          if kind == "dir" then
-            if gitlinks[key(path)] == nil then
-              if tracked_dirs[key(path)] == nil and is_ignored(rules, path, true, fold) then
-                found[#found + 1] = path .. "/"
-              elseif tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
-                -- A nested repository is not this one's to read.
-              else
-                local ok, wtrouble = walk(path .. "/", rules)
-                if not ok then return nil, wtrouble end
-              end
-            end
-          elseif tracked[key(path)] == nil and is_ignored(rules, path, false, fold) then
-            found[#found + 1] = path
-          end
-        end
-      end
-      return true
-    end
-    local ok, trouble = walk("", { rules = {}, size = 0 })
     if not ok then return nil, trouble end
     table.sort(found)
     return found
@@ -4682,15 +4631,10 @@ local class Repository is Git.Repo
       ordered[#ordered + 1] = path
     end
     table.sort(ordered)
-    local recorded: mut {string:Recorded} = {}
     local head, htrouble = self:head()
     if head == nil then return nil, htrouble end
-    if head ~= false then
-      local c, ctrouble = self:commit_info(head)
-      if c == nil then return nil, ctrouble end
-      local ok, ftrouble = self:flatten(c.tree, "", recorded)
-      if not ok then return nil, ftrouble end
-    end
+    local recorded, ctrouble = self:recorded_at(head)
+    if recorded == nil then return nil, ctrouble end
     local function abbrev(r: Recorded?): string
       if r == nil then return "0000000" end
       return Codec.hex(r.oid):sub(1, 7)
@@ -4897,11 +4841,7 @@ local class Repository is Git.Repo
         end
         local oid, wtrouble = self:write_object("blob", blob, batch)
         if oid == nil then return nil, wtrouble end
-        put[path] = {
-          ctime = st.ctime, ctime_ns = st.ctime_ns, mtime = st.mtime, mtime_ns = st.mtime_ns,
-          dev = st.dev, ino = st.ino, mode = now.mode, uid = st.uid, gid = st.gid, size = st.size,
-          oid = now.oid, flags = 0, xflags = 0, path = path,
-        }
+        put[path] = entry_of(path, st, now.mode, now.oid)
       elseif st ~= nil and st.kind == "dir" and indexed(path) and (old == nil or old.mode ~= 0xE000) and
           not holds_repository(self.worktree .. "/" .. path) then
         -- A directory where the index has a file: the file is gone, and the files beneath are paths of their own.
@@ -4956,14 +4896,7 @@ local class Repository is Git.Repo
     local kept = extension("TREE", if tree ~= nil then cache_tree_without(tree, drop) else nil end) ..
       extension("REUC", if written == nil then index.resolve_undo else nil end) ..
       extension("UNTR", if same_paths then index.untracked_cache else nil end)
-    local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
-    if fd == nil then return nil, Failure.system(errno, lock) end
-    local file = Fs.from_fd(fd)
-    local ok, wtrouble = file:write(index_bytes(entries, smudged, index.version, kept))
-    local closed, ctrouble = file:close()
-    if not ok then return nil, wtrouble end
-    if not closed then return nil, ctrouble end
-    return true
+    return write_index(lock, entries, smudged, index.version, kept)
   end
 
   function write_tree(self): (string) | (nil, Failure)
@@ -7574,12 +7507,8 @@ local class Repository is Git.Repo
             now.size == was.size and now.mode == was.mode and now.mtime == was.mtime and
             now.mtime_ns == was.mtime_ns then
           local e = new[of]!
-          entries[of] = {
-            ctime = now.ctime, ctime_ns = now.ctime_ns, mtime = now.mtime, mtime_ns = now.mtime_ns,
-            dev = now.dev, ino = now.ino, uid = now.uid, gid = now.gid, size = now.size,
-            mode = if e.mode == "120000" then 0xA000 elseif e.mode == "100755" then 0x81ED else 0x81A4 end,
-            oid = raw_of(e.oid), flags = 0, xflags = 0, path = of,
-          }
+          local mode = if e.mode == "120000" then 0xA000 elseif e.mode == "100755" then 0x81ED else 0x81A4 end
+          entries[of] = entry_of(of, now, mode, raw_of(e.oid))
         end
       end
     end
@@ -8414,12 +8343,10 @@ end
 --- is there or not.
 local function user_config_files(): {string}
   local home = Env.get("HOME")
-  local xdg = Env.get("XDG_CONFIG_HOME")
-  if xdg == nil or xdg == "" then xdg = home and (home .. "/.config") end
   local global_file = Env.get("GIT_CONFIG_GLOBAL")
   local files: mut {string} = {}
   for _, file in ipairs(if global_file ~= nil then { global_file } else {
-      (xdg and (xdg .. "/git/config")) or "", (home and (home .. "/.gitconfig")) or "" } end) do
+      user_file("config") or "", (home and (home .. "/.gitconfig")) or "" } end) do
     if file ~= "" then files[#files + 1] = file end
   end
   return files
