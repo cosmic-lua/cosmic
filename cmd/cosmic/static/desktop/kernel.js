@@ -85,10 +85,12 @@ export class Kernel {
     if (from?.inside) await this.keep(path, from);
     // What the person changes is theirs again, which is noted before it is so; what a program of theirs wrote that may run an
     // agent's code is in doubt.
-    if (from?.inside) { this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent'); const base = base_of(path); if (base !== null) this.mark(base + '.git', 'holds'); }
+    if (from?.inside) { this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent'); this.trusted?.clear(); const base = base_of(path); if (base !== null) this.mark(base + '.git', 'holds'); }
     else if (doubt) this.mark(path, 'doubt');
     else if (this.marks.has(path) && !(this.marks.get(path) === 'mine' && !from)) { this.mark(path, null); await this.store(); }
     await this.cosmic('write', {path, body: to64(bytes), mode});
+    // What was asked meanwhile was about what was there before.
+    if (from?.inside) this.trusted?.clear();
     this.told(path, bytes, from, mode);
   }
   async drop(path, from) {
@@ -123,7 +125,7 @@ export class Kernel {
       if (held) await this.cosmic('write', {path: version(path, i), body: to64(held)});
     }
     await this.cosmic('write', {path: old, body: to64(now)});
-    this.mark(old, null); this.told(old, now);
+    this.mark(old, this.marks.get(path) === 'doubt' ? 'doubt' : null); this.told(old, now);
     if (!REFS.test(path)) from.theirs?.add(path);
   }
   /** Writes `path` as a page that an agent drew: whether that changed a file of the person's. */
@@ -156,7 +158,7 @@ export class Kernel {
   mark(path, who) {
     if ((this.marks.get(path) ?? null) === who || path.endsWith('/')) return;
     if (who) this.marks.set(path, who); else this.marks.delete(path);
-    // An answer about what may run holds until an agent writes something else to run.
+    // An answer about what may run holds until an agent writes something else (`put`), or has it back here.
     if (this.agents(path) && runs(path)) this.trusted?.clear();
     if (this.known) this.marking ??= setTimeout(() => this.store(), 200);
   }
@@ -205,6 +207,10 @@ export class Kernel {
       const likes = from.inside ? new Set() : await this.likes(put, from);
       if (from.inside) from.here = new Set((await this.cosmic('files')).files.map(({path}) => path));
       else if (!mixed) {
+        // What `git` puts there is another file. Another program, as `fix` or a shell's `sed -i`, may have changed the agent's own.
+        // One that it takes away meanwhile may be what it puts elsewhere.
+        const theirs = path => this.agents(path) || this.marks.get(path) === 'doubt', moved = gone.some(theirs);
+        if (from.words?.[0] !== 'git') for (const [path] of put) if (moved || theirs(path)) likes.add(path);
         const marked = put.filter(([path]) => this.marks.has(path) && !likes.has(path));
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
