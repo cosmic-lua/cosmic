@@ -98,7 +98,7 @@
   const measure = () => setTimeout(() => { const {scrollWidth, scrollHeight} = document.documentElement; port.postMessage({measured: [scrollWidth, scrollHeight, innerWidth, innerHeight]}); }, 100);
 
   /** The variables of the desktop's look, for any style of the page's to win over, and for a page of an agent's: `var(--paper)` is there what it is on the desktop. */
-  const worn = variables => `@layer cosmic { :where(:root) { ${variables} } }`;
+  const worn = variables => `@layer cosmic { :where(:root) { ${Object.entries(variables).map(([name, value]) => `${name}: ${value};`).join(' ')} } }`;
   const DRESS = '@layer cosmic { :where(:root) { color-scheme: dark; background: var(--paper); color: var(--text); } :where(body) { font: 15px/1.45 var(--sans); } :where(h1, h2, h3, strong) { color: var(--ink); } :where(a) { color: var(--link); } :where(pre, code) { font-family: var(--mono); } :where(button, input, select, textarea) { font: inherit; } }';
   /** Runs `js`, the body of an async function, for the agent that tries its page. */
   async function script(id, js) {

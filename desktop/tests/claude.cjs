@@ -28,7 +28,7 @@ function object(text){
  for(let at=text.search(/\{\s*"(code|text)"/),end=at;at>=0&&(end=text.indexOf('}',end+1))>0;)try{return JSON.parse(text.slice(at,end+1));}catch{}
  const call=/<(?:\w+:)?parameter name="code">([\s\S]*?)<\/(?:\w+:)?parameter>/.exec(text)??/```(?:teal|lua|tl)\s*\n([\s\S]*?)```/.exec(text);
  if(call)return {code:call[1].replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&')};
- return /^\s*(local \w+|--|print\(|for \w+)/.test(text)?{code:text}:{text};
+ return /^\s*(local \w+|--|print\(|for \w+)/.test(text)?{code:text.replace(/\n\s*(<\/[\w:]+>|```)[\s\S]*$/,'')}:{text};
 }
 async function answers(r){
  const q=r.request(),u=new URL(q.url());

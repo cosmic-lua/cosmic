@@ -28,7 +28,7 @@ export function variables() {
   const now = getComputedStyle(document.documentElement);
   // A value may hold a bracket or a quote that is not closed, which would take in what follows it.
   const whole = one => { const sheet = new CSSStyleSheet(); sheet.replaceSync(`:root { ${one} --end: 1; }`); return sheet.cssRules[0]?.style.getPropertyValue('--end').trim() === '1'; };
-  return [...names].filter(name => /^--[\w-]+$/.test(name)).map(name => [name, now.getPropertyValue(name).trim()]).filter(([, value]) => value && !value.includes('<')).map(([name, value]) => `${name}: ${value};`).filter(whole).join(' ');
+  return Object.fromEntries([...names].filter(name => /^--[\w-]+$/.test(name)).map(name => [name, now.getPropertyValue(name).trim()]).filter(([name, value]) => value && !value.includes('<') && whole(`${name}: ${value};`)));
 }
 
 /** How far apart two colors are to the eye, 1 to 21, or none where one of them is seen through. */
@@ -53,6 +53,9 @@ function seen(node) {
   return node.checkVisibility({opacityProperty: true, visibilityProperty: true}) && width > 60 && height > 20 && right > 30 && bottom > 10 && left < innerWidth - 30 && top < innerHeight - 10;
 }
 
+/** Which colors text has on which: also of what no window shows now, such as what the person says in a chat. */
+const PAIRS = [['--text', '--paper'], ['--ink', '--pick'], ['--text', '--field'], ['--link', '--paper'], ['--soft', '--bar']];
+
 /** Lays the style `css` over the desktop. `nodes` are windows that must stay seen: a style that hides one is not taken.
  *  Returns whether it is taken, and what is wrong with it. */
 export function dress(css, nodes) {
@@ -69,6 +72,13 @@ export function dress(css, nodes) {
   else for (const node of were) {
     const {color} = getComputedStyle(node.lastElementChild), {backgroundColor} = getComputedStyle(node), far = contrast(color, backgroundColor);
     if (far < 4.5) { problems.push(`text is hard to read: ${color} on ${backgroundColor} is ${far.toFixed(1)}:1, and 4.5:1 is the least`); break; }
+  }
+  if (!off) {
+    const now = getComputedStyle(document.documentElement);
+    for (const pair of PAIRS) {
+      const colors = pair.map(name => now.getPropertyValue(name).trim()), far = colors.every(color => CSS.supports('color', color)) ? contrast(...colors) : undefined;
+      if (far < 4.5) problems.push(`text is hard to read: ${pair[0]} on ${pair[1]} is ${far.toFixed(1)}:1, and 4.5:1 is the least`);
+    }
   }
   document.body.classList.remove('measured');
   bare();

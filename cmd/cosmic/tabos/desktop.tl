@@ -157,8 +157,8 @@ end
 local record Look
   --- desktop.css: "" while nothing is changed
   css: string
-  --- the variables of :root, with their values now
-  variables: string
+  --- the variables of :root by name, such as ["--paper"], with their values now
+  variables: {string: string}
   --- the desktop's own style, where no css is given
   base?: string
   --- what is wrong with it, such as text that is hard to read; mend it
