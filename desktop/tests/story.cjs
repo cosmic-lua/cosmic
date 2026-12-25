@@ -3,6 +3,8 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');(async()=
 const t=await L.open(d,{viewport:{width:1280,height:800}});t.p.setDefaultTimeout(6000);await t.idle();
 const said=async(line,part)=>{const was=(await t.text()).length;await t.type(line);await t.p.waitForFunction(([was,part])=>[...document.querySelectorAll('.term')].at(-1).innerText.slice(was).includes(part),[was,part],{timeout:6000}).catch(()=>{throw new Error(`${line}: no ${part}`)});await t.p.waitForTimeout(100);};
 const lit=()=>t.p.evaluate(()=>document.querySelectorAll('img.heaven').length);
+// The last picture goes while the next comes.
+const one=()=>t.p.waitForFunction(()=>document.querySelectorAll('img.heaven').length===1);
 assert.equal(await lit(),0,'it begins in the dark');
 await said('ls','One of these makes light');
 // The line is written at the prompt by a click, and entered by the visitor.
@@ -29,12 +31,12 @@ await said('cat reply.txt','Ada. That is a better name');
 await t.type('cosmic lock');await t.p.waitForTimeout(500);const live=await t.p.evaluate(()=>tab.front().idle);if(!live)await t.p.keyboard.press('Control+c');
 await t.p.waitForFunction(()=>document.querySelector('.term').innerText.includes('Would Ada look good with a ring'),null,{timeout:6000});
 // It is there after a reload, and nothing is said again.
-await t.p.reload();await t.idle();await t.p.waitForSelector('img.heaven');assert.equal(await lit(),1);
+await t.p.reload();await t.idle();await t.p.waitForSelector('img.heaven');await one();
 // Nothing in the file runs or is asked for, and one that is damaged changes nothing.
 const asked=[];t.p.on('request',q=>asked.push(q.url()));
 await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="52" onload="parent.pwned=1"><script>parent.pwned=1;fetch("http://localhost:8090/evil")</script><image href="http://localhost:8090/evil.png" width="9" height="9"/><foreignObject width="9" height="9"><iframe xmlns="http://www.w3.org/1999/xhtml" src="http://localhost:8090/evil"/></foreignObject><rect width="96" height="52" fill="navy"/></svg>')));
-await t.p.waitForTimeout(1500);assert.equal(await t.p.evaluate(()=>self.pwned),undefined);assert(!asked.some(url=>/evil/.test(url)),asked.join(' '));assert.equal(await lit(),1);
-await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg')));await t.p.waitForTimeout(500);assert.equal(await lit(),1);
+await t.p.waitForTimeout(1500);assert.equal(await t.p.evaluate(()=>self.pwned),undefined);assert(!asked.some(url=>/evil/.test(url)),asked.join(' '));await one();
+await t.p.evaluate(()=>tab.kernel.write('sky.svg',new TextEncoder().encode('<svg')));await t.p.waitForTimeout(500);await one();
 await t.run('rm sky.svg');await t.p.waitForFunction(()=>!document.querySelector('img.heaven'),null,{timeout:4000});
 // A fresh start has files of its own, for as long as the browser's tab is there, and changes nothing of these.
 await t.run('echo mine > mine.txt');const other=await t.ctx.newPage();other.setDefaultTimeout(6000);const ls=async()=>{await other.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle);return other.evaluate(async()=>(await tab.cosmic('files')).files.map(file=>file.path).filter(path=>!path.startsWith('.')).sort().join(' '))};
