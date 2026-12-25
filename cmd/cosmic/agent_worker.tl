@@ -49,6 +49,7 @@ local McpModule = require("cosmic.agent.mcp_module")
 local Nearby = require("internal.build.chunk_requires")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
 local Sandbox = require("cosmic.sandbox")
@@ -245,6 +246,11 @@ local function line_of(channel: Channel): string?
       local line = channel.pending:sub(1, nl - 1)
       channel.pending = channel.pending:sub(nl + 1)
       return line
+    end
+    if Pages.here() then
+      -- A page's stream has nothing to give until the page has had its thread back.
+      local ready, _ = Poll.readable(channel.input)
+      if not ready then return nil end
     end
     local chunk, _ = Fs.from_fd(channel.input):read(65536)
     if chunk == nil or chunk == false then return nil end
@@ -887,28 +893,70 @@ local function capture_on(output: integer, null: integer): Capture
   }
 end
 
+--- A capture in a page, whose worker has an instance of its own: what a snippet prints goes to the agent as it is, and the
+--- requests and the answers have streams of their own.
+local function capture_in_page(): Capture
+  return {
+    run = function(_self: Capture, id: integer, f: function(): Answer): Answer
+      local _, _ = Fs.stderr:write(Worker.mark("start", id))
+      local answer = f()
+      local _, _ = Fs.stderr:write(Worker.mark("end", id))
+      return answer
+    end,
+  }
+end
+
+--- What the worker reads its requests from and writes its answers to, and the capture of what a snippet prints.
+local record Ends
+  input: integer
+  out: integer
+  capture: Capture
+end
+
+local function ends_in_page(): Ends?, string
+  local answers, why = Pages.open("page:answers")
+  if answers == nil then return nil, tostring(why) end
+  -- The page has not opened it yet, and an answer written before it has would be lost, and end the worker.
+  local ready, late = Poll.writable(answers.fd)
+  if not ready then return nil, tostring(late) end
+  return { input = 0, out = answers.fd, capture = capture_in_page() }, ""
+end
+
+--- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
+--- snippet's output on a copy of standard error ([`Worker.mark`]); descriptors 0, 1 and 2 are /dev/null, but 1
+--- and 2 while a snippet runs.
+local function ends_of_copies(): Ends?, string
+  local input, input_why = sys.dup(0)
+  local out, out_why = sys.dup(1)
+  local output, output_why = sys.dup(2)
+  local null, null_why = sys.open("/dev/null", sys.O_RDWR)
+  if input == nil or out == nil or output == nil or null == nil then
+    return nil, (input_why or "") .. (out_why or "") .. (output_why or "") .. (null_why or "")
+  end
+  local _, _ = sys.dup2(null, 0)
+  local _, _ = sys.dup2(null, 1)
+  local _, _ = sys.dup2(null, 2)
+  return { input = input, out = out, capture = capture_on(output, null) }, ""
+end
+
+--- [`Ends`] where this worker runs.
+local function ends_of(): Ends?, string
+  if Pages.here() then return ends_in_page() end
+  return ends_of_copies()
+end
+
 function worker.main(given?: {string}): integer
   local options, why = Pipeline.alone()
   if options == nil then
     local _, _ = Fs.stderr:write("cosmic: agent worker: " .. why .. "\n")
     return 5
   end
-  -- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
-  -- snippet's output on a copy of standard error ([`Worker.mark`]); descriptors 0, 1 and 2 are /dev/null, but 1
-  -- and 2 while a snippet runs.
-  local input, input_why = sys.dup(0)
-  local out, out_why = sys.dup(1)
-  local output, output_why = sys.dup(2)
-  local null, null_why = sys.open("/dev/null", sys.O_RDWR)
-  if input == nil or out == nil or output == nil or null == nil then
-    local _, _ = Fs.stderr:write("cosmic: agent worker: " .. (input_why or "") .. (out_why or "") ..
-        (output_why or "") .. (null_why or "") .. "\n")
+  local ends, ends_why = ends_of()
+  if ends == nil then
+    local _, _ = Fs.stderr:write("cosmic: agent worker: " .. ends_why .. "\n")
     return 5
   end
-  local _, _ = sys.dup2(null, 0)
-  local _, _ = sys.dup2(null, 1)
-  local _, _ = sys.dup2(null, 2)
-  local capture = capture_on(output, null)
+  local input, out, capture = ends.input, ends.out, ends.capture
   -- The checker reads an MCP server's module where the binary has none of its name.
   local modules: Modules = { teal = {}, values = {} }
   local standard = options.standard or Pipeline.carried()

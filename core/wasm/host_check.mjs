@@ -287,9 +287,26 @@ const tls = (url, stream) => {
     if (asked.endsWith('\r\n\r\nsent')) stream.push(Buffer.from(`HTTP/1.1 200 OK\r\nContent-Length: ${url.length}\r\n\r\n${url}`));
   }, close() {}};
 };
+/** The worker of an agent, as a page runs one: it answers each request on the stream it is asked by, and prints on another. */
+function worker() {
+  const prints = new Map();
+  return {run: (url, stream) => {
+    const [, id, words] = /^run:(\d+):(.*)$/.exec(url);
+    stream.opened();
+    return {write: bytes => {
+      const asked = JSON.parse(Buffer.from(bytes).toString()), mark = kind => `\0\0cosmic agent worker: ${kind} ${asked.id}\0\0`;
+      prints.get(id).push(Buffer.from(`${mark('start')}${words} ${asked.code}${mark('end')}`));
+      stream.push(Buffer.from(JSON.stringify({id: asked.id, ok: true}) + '\n'));
+    }, close() {}};
+  }, out: (url, stream) => {
+    prints.set(url.slice(4), stream); stream.opened();
+    return {write() {}, close() {}};
+  }};
+}
 /** The host of cmd/page, given `more` options, with all that program asks for. */
 function hosted(said, {env, ...more}) {
-  const host = new Host({schemes: {echo, tcp, tls}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
+  const {run, out} = worker();
+  const host = new Host({schemes: {echo, tcp, tls, run, out}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
     out: (fd, bytes) => fd === 1 && said.push(bytes), ...more});
   setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
   return host;
@@ -298,7 +315,8 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
   'refused Connection refused true\nsilent timeout\n' +
   'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
-  `proxy GET /x HTTP/1.1\nvisits ${visit}\n`;
+  'proxy GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["agent","worker","--modules","none"] print(${i})\n`).join('') +
+  `held worker: a program in a page has no sandbox to hold it with\nvisits ${visit}\n`;
 
 /** A program laid out in parts runs on the bare core, in the directory PWD names. */
 async function parts() {
