@@ -4,7 +4,7 @@
 // can cover or draw.
 import {KINDS} from './events.js';
 import {covered} from './look.js';
-import {models} from './kernel.js';
+import {models, place} from './kernel.js';
 import {bare} from './terminal.js';
 
 const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000, HTML_MOST = 4 << 20;
@@ -140,11 +140,12 @@ export class Agent {
     if (yes === null) throw new Error('the person has not answered: say what you need, and ask again later');
     if (!yes) throw new Error(refused);
   }
-  /** Resolves where a program of the agent may connect to `host`. */
-  async reach(host, signal) {
+  /** Resolves where a program of the agent may connect to `host`, at `port` alone, by TLS where `tls` is set. */
+  async reach(host, port, tls, signal) {
     host = host.toLowerCase().replace(/\.$/, '');
     if (models(host)) throw new Error('what an agent starts does not reach the models');
-    await this.must('host ' + host, `Let the agent connect to ${host}?`, 'It can send there what it has read. A machine of your tailnet takes it for you.', `the person did not let the agent connect to ${host}`, {signal});
+    const site = place(host, port);
+    await this.must(`host ${site} ${tls}`, `Let the agent connect to ${site}?`, `It can send there what it has read. A machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'}`, `the person did not let the agent connect to ${site}`, {signal});
   }
   /** Those of the files `names`, which no agent made, that the person does not let the agent change. */
   async kept(names) {

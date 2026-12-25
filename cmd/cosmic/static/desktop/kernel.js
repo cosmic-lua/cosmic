@@ -367,7 +367,7 @@ export class Kernel {
       const fail = why => to({why}), url = String(data.url), [kind] = url.split(':', 1), rest = url.slice(kind.length + 1);
       const on = (write, close) => { writers.set(id, write); closers.set(id, close); };
       if (serve?.(kind, rest, to, on)) return;
-      if (kind === 'tcp' || kind === 'tls') this.connect(kind, rest, program, to, on).catch(error => fail(error.message));
+      if (kind === 'tcp' || kind === 'tls') this.connect(kind, rest, program, to, on, data.held).catch(error => fail(error.message));
       else if (kind === 'unix' && rest === DESKTOP && (agent || !program.guarded)) {
         // A program of the person's does there what an agent may.
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; hand.allow = () => this.wary(program, 'write to an agent, which costs money', hand.over.signal); program.done.then(() => hand.end()); }
@@ -477,9 +477,10 @@ export class Kernel {
     } else if (await said.get(what) !== true) throw new Error('not done: an agent changed what this may run, and you did not say yes');
   }
 
-  /** Opens a program's connection. An agent has the models alone, and what it started has nothing, until the person says
+  /** Opens a program's connection. One that is `held` to it, by a policy of its own, is led to no other host.
+   * An agent has the models alone, and what it started has nothing, until the person says
    *  yes to a host: a machine of the tailnet would take it for the person, and any other could be told what it read. */
-  async connect(kind, rest, program, to, on) {
+  async connect(kind, rest, program, to, on, held = false) {
     const early = [], {agent, inside} = program, gone = new AbortController();
     let write = bytes => early.push(bytes), close = () => { close = null; gone.abort(); };
     on(bytes => write(bytes), () => close?.());
@@ -488,13 +489,13 @@ export class Kernel {
     // Asked before the name is looked up, which may tell the name to others.
     if (program.guarded && !(tls && !inside && port === 443 && models(host))) {
       if (!agent) throw new Error('an agent that a program starts reaches the models alone; one that you start in a terminal can ask you for more');
-      await agent.reach(host, gone.signal);
+      await agent.reach(host, port, tls, gone.signal);
     }
-    if (!program.guarded) await this.wary(program, `connect to ${host}`, gone.signal);
+    if (!program.guarded) await this.wary(program, `connect to ${place(host, port)}`, gone.signal);
     const way = await this.route(host, program.guarded, program.git);
     if (close === null) return;
     const then = (writes, closes) => { write = writes; close = closes; };
-    if (tls && way === 'browser') this.browser({host, port, agent: program.guarded, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
+    if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
@@ -567,6 +568,8 @@ export class Kernel {
   }
 }
 
+/** How a person is told of `host` at `port`: as an address has it, where the port of https goes unsaid. */
+export const place = (host, port) => (host.includes(':') ? `[${host}]` : host) + (port === 443 ? '' : `:${port}`);
 /** `host` as the browser reads it, so that what is checked is what is reached: 0x64.0x65.1.2 is 100.101.1.2. */
 export function plain(host) {
   host = host.replace(/^\[|\]$/g, '');

@@ -41,6 +41,8 @@ const PART=process.env.PART??'';
   ok('nothing left the tab',t.reached.length===0,t.reached);
   await is('the network by its terminal: no','local r = d.shell({line="cosmic fetch https://example.org/"})\nprint(r.status, r.output)',[false],/[1-9]/,[/connect to example\.org/]);
   ok('nothing left the tab by its terminal',t.reached.length===0,t.reached);
+  // A yes is for one port.
+  await is('a yes to a host','local Http = require("cosmic.http")\nfor _, url in ipairs({"https://ports.example/", "https://ports.example/again", "https://ports.example:8443/", "http://ports.example/"}) do local got, why = Http.request("GET", url, {timeout_ns=9000000000})\nprint(got ~= nil, why) end',[true,false,false],/true[^]*true[^]*false[^]*false/,[/connect to ports\.example\?/,/connect to ports\.example:8443\?/,/connect to ports\.example:80\?/]);
   await is('no dot-names','local Fs = require("cosmic.fs")\nFs.mkdirs(".config")\nprint(Fs.write(".config/x", "1"))',[],/./);
   ok('no dot-file is kept',!(await p.evaluate(async()=>(await tab.desk.files()).join(' '))).includes('.config/x'));
   // A drawing that goes to a site by itself asks the person.

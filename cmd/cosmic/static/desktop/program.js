@@ -17,12 +17,12 @@ const send = message => {
 };
 let next = 0, host, database;
 
-function remote(url, stream) {
+function remote(url, stream, held = false) {
   // What the shell starts reads the files as the shell left them.
   if (/exec:/.test(url)) changes();
   const id = ++next;
   streams.set(id, stream);
-  send({open: id, url});
+  send({open: id, url, held});
   return {
     // Whoever is told that a file is written finds it.
     write(bytes) { if (/\b(page|unix|run):/.test(url) || (/\bprompt:/.test(url) && bytes[0] === 65)) changes(); send({write: id, bytes: bytes.slice()}); },
@@ -97,6 +97,8 @@ self.onmessage = async ({data}) => {
   }
   const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal} = data, schemes = {};
   for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
+  // These lead to the host and port that they name, which a policy may hold a program to.
+  for (const name of ['tcp', 'tls']) schemes[name] = Object.assign((...how) => remote(...how), {direct: true});
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
   const at = {'/cosmic.db': database, ...given};
   for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
