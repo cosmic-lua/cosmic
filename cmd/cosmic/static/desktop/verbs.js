@@ -37,7 +37,7 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     // Each of these may ask for a secret, also where it fails before it does.
-    if (/^(key|lock|unlock|erase|wireguard)$/.test(verb ?? '')) io.asks?.();
+    if (/^(key|lock|unlock|erase|wireguard)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
     if (this.agent && /^(tailscale|wireguard|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
     // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
     const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
