@@ -3332,6 +3332,40 @@ local function walked_before(a: Queued, b: Queued): boolean
   return a.turn < b.turn
 end
 
+--- Commits that wait to be walked, newest first.
+local class CommitQueue
+  mut heap: mut {integer:Queued}
+  mut size: integer
+  mut turns: integer
+
+  function put(self, commit: Git.Commit)
+    self.size = self.size + 1
+    self.turns = self.turns + 1
+    Heap.push(self.heap, self.size, { commit = commit, turn = self.turns }, walked_before)
+  end
+
+  --- Takes the next one out: the queue holds one or more.
+  function take(self): Git.Commit
+    local first = Heap.pop(self.heap, self.size, walked_before).commit
+    self.size = self.size - 1
+    return first
+  end
+end
+
+--- The bits [`Repository.paint`] gives a commit: reached from its first side, from its second, and from a commit that
+--- both reach.
+local FIRST <const> = 1
+local SECOND <const> = 2
+local STALE <const> = 4
+
+--- What [`Repository.paint`] found.
+local record Painted
+  --- The bits of each commit met.
+  bits: {string:integer}
+  --- Each of them that was read.
+  commits: {string:Git.Commit}
+end
+
 local class Repository is Git.Repo
   gitdir: string
   commondir: string
@@ -3883,41 +3917,44 @@ local class Repository is Git.Repo
     return made
   end
 
+  --- The commit `spec` names, as `rev` reads it, tags peeled.
+  function commit_at(self, spec: string): (string) | (nil, Failure)
+    local oid, trouble = self:rev(spec)
+    if oid == nil then return nil, trouble end
+    return self:peel(oid)
+  end
+
   function log(self, opts?: Git.LogOptions): ({Git.Commit}) | (nil, Failure)
-    local from = (opts and opts.from) or "HEAD"
     local limit = (opts and opts.limit) or math.maxinteger
-    local start, trouble = self:rev(from)
+    local start, trouble = self:commit_at((opts and opts.from) or "HEAD")
     if start == nil then return nil, trouble end
-    local peeled, ptrouble = self:peel(start)
-    if peeled == nil then return nil, ptrouble end
     local only: {string:boolean}? = nil
     local without = if opts ~= nil then opts.without else nil end
     if without ~= nil then
       local haves: mut {string} = {}
       for _, each in ipairs(without) do
-        local oid, rtrouble = self:rev(each)
-        if oid == nil then return nil, rtrouble end
-        local have, htrouble = self:peel(oid)
+        local have, htrouble = self:commit_at(each)
         if have == nil then return nil, htrouble end
         haves[#haves + 1] = have
       end
-      local fresh, ntrouble = self:new_commits({ peeled }, haves)
+      local fresh, ntrouble = self:new_commits({ start }, haves)
       if fresh == nil then return nil, ntrouble end
       local kept: mut {string:boolean} = {}
       for _, each in ipairs(fresh) do
         kept[each.oid] = true
       end
-      if kept[peeled] == nil then return {} end
+      if kept[start] == nil then return {} end
       only = kept
     end
     local shallow = self:shallow_set()
-    local seen: mut {string:boolean} = { [peeled] = true }
-    local first, ftrouble = self:commit_info(peeled)
+    local seen: mut {string:boolean} = { [start] = true }
+    local first, ftrouble = self:commit_info(start)
     if first == nil then return nil, ftrouble end
-    local queue: mut {Git.Commit} = { first }
+    local queue: CommitQueue = { heap = {}, size = 0, turns = 0 }
+    queue:put(first)
     local out: mut {Git.Commit} = {}
-    while #queue > 0 and #out < limit do
-      local c = table.remove(queue, 1)!
+    while queue.size > 0 and #out < limit do
+      local c = queue:take()
       out[#out + 1] = c
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
@@ -3925,9 +3962,7 @@ local class Repository is Git.Repo
             seen[parent] = true
             local pc, pctrouble = self:commit_info(parent)
             if pc == nil then return nil, pctrouble end
-            local i = #queue + 1
-            while i > 1 and queue[i - 1]!.committer.time < pc.committer.time do i = i - 1 end
-            table.insert(queue, i, pc)
+            queue:put(pc)
           end
         end
       end
@@ -3935,114 +3970,99 @@ local class Repository is Git.Repo
     return out
   end
 
-  function merge_base(self, a: string, b: string): (string | false) | (nil, Failure)
-    local ra, ta = self:rev(a)
-    if ra == nil then return nil, ta end
-    local rb, tb = self:rev(b)
-    if rb == nil then return nil, tb end
-    local pa, pta = self:peel(ra)
-    if pa == nil then return nil, pta end
-    local pb, ptb = self:peel(rb)
-    if pb == nil then return nil, ptb end
-    if pa == pb then return pa end
-    local shallow = self:shallow_set()
-    -- git's paint_down_to_common: each commit carries the sides it was reached from (1: a, 2: b); one both sides
-    -- reach is a result and goes stale, so what lies under it is painted stale in turn, and the walk stops once
-    -- only stale commits are left. With clock skew a result may come after a commit that is one of its ancestors,
-    -- so the results are then thinned of any that another result reaches.
-    local flags: mut {string:integer} = { [pa] = 1, [pb] = 2 }
-    local known: mut {string:Git.Commit} = {}
+  --- Walks the history of the commits `first` and `second`, newest first by committer time, as git's
+  --- paint_down_to_common does: each commit gets the bits of the sides it is reached from, and what lies under one
+  --- both sides reach is stale. It stops once no commit whose bits `open` takes waits. History ends at the commits
+  --- `cuts`. Where a commit cannot be read, `absent` is given its name and bits: true ends the history there, false is a
+  --- Failure.
+  function paint(self, first: {string}, second: {string}, cuts: {string:boolean}, open: function(bits: integer): boolean,
+                 absent: function(oid: string, bits: integer): boolean): (Painted) | (nil, Failure)
+    local bits: mut {string:integer} = {}
+    local commits: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
-    local queue: mut {Git.Commit} = {}
-    local function enqueue(oid: string): (true) | (nil, Failure)
-      local c = known[oid]
-      if c == nil then
-        local read, trouble = self:commit_info(oid)
-        if read == nil then return nil, trouble end
-        known[oid] = read
-        c = read
+    local queue: CommitQueue = { heap = {}, size = 0, turns = 0 }
+    -- How many commits that `open` takes wait.
+    local waiting = 0
+    local function reach(oid: string, from: integer): (true) | (nil, Failure)
+      local had = bits[oid] or 0
+      local now = had | from
+      if now == had then return true end
+      bits[oid] = now
+      if queued[oid] == true then
+        if open(had) then waiting = waiting - 1 end
+      else
+        local c = commits[oid]
+        if c == nil then
+          local read, trouble = self:commit_info(oid)
+          if read == nil then
+            if absent(oid, now) then return true end
+            return nil, trouble
+          end
+          commits[oid] = read
+          c = read
+        end
+        queue:put(c)
+        queued[oid] = true
       end
-      local i = #queue + 1
-      while i > 1 and queue[i - 1]!.committer.time < c.committer.time do i = i - 1 end
-      table.insert(queue, i, c)
-      queued[oid] = true
+      if open(now) then waiting = waiting + 1 end
       return true
     end
-    local started, strouble = enqueue(pa)
-    if started == nil then return nil, strouble end
-    local also, atrouble = enqueue(pb)
-    if also == nil then return nil, atrouble end
-    local STALE = 4
-    local results: mut {string:boolean} = {}
-    local function live(): boolean
-      for _, q in ipairs(queue) do
-        if ((flags[q.oid] or 0) & STALE) == 0 then return true end
+    for side, oids in ipairs({ first, second }) do
+      for _, oid in ipairs(oids) do
+        local ok, trouble = reach(oid, side)
+        if not ok then return nil, trouble end
       end
-      return false
     end
-    while live() do
-      local c = table.remove(queue, 1)!
+    while waiting > 0 do
+      local c = queue:take()
       queued[c.oid] = nil
-      local f = (flags[c.oid] or 0) & 7
-      if (f & 3) == 3 then
-        results[c.oid] = true
-        f = f | STALE
+      local own = bits[c.oid]!
+      if open(own) then waiting = waiting - 1 end
+      if cuts[c.oid] == nil then
+        local both = (own & (FIRST | SECOND)) == (FIRST | SECOND)
+        for _, parent in ipairs(c.parents) do
+          local ok, trouble = reach(parent, if both then own | STALE else own end)
+          if not ok then return nil, trouble end
+        end
       end
+    end
+    return { bits = bits, commits = commits }
+  end
+
+  function merge_base(self, a: string, b: string): (string | false) | (nil, Failure)
+    local pa, ta = self:commit_at(a)
+    if pa == nil then return nil, ta end
+    local pb, tb = self:commit_at(b)
+    if pb == nil then return nil, tb end
+    if pa == pb then return pa end
+    local shallow = self:shallow_set()
+    local painted, trouble = self:paint({ pa }, { pb }, shallow,
+      function(bits: integer): boolean return (bits & STALE) == 0 end,
+      function(_: string, _: integer): boolean return false end)
+    if painted == nil then return nil, trouble end
+    local found: mut {Git.Commit} = {}
+    for oid, bits in pairs(painted.bits) do
+      if bits == (FIRST | SECOND) then found[#found + 1] = painted.commits[oid]! end
+    end
+    -- With clock skew one of them may be an ancestor of another: only those that none of the others reaches are best.
+    local beneath: mut {string:boolean} = {}
+    local pending: mut {Git.Commit} = if #found > 1 then table.move(found, 1, #found, 1, {}) else {} end
+    while #pending > 0 do
+      local c = table.remove(pending)!
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
-          local had = flags[parent] or 0
-          if (had & f) ~= f then
-            flags[parent] = had | f
-            if queued[parent] == nil then
-              local ok, etrouble = enqueue(parent)
-              if ok == nil then return nil, etrouble end
-            end
+          if beneath[parent] == nil then
+            beneath[parent] = true
+            local pc, ptrouble = self:commit_info(parent)
+            if pc == nil then return nil, ptrouble end
+            pending[#pending + 1] = pc
           end
         end
       end
     end
     local best: Git.Commit? = nil
-    local alive: mut {Git.Commit} = {}
-    for oid in pairs(results) do
-      if (flags[oid]! & STALE) == 0 and known[oid] ~= nil then
-        alive[#alive + 1] = known[oid]!
-      end
-    end
-    -- A result another result reaches is no best base.
-    local function reaches(from: string, target: string): (boolean) | (nil, Failure)
-      local seen: mut {string:boolean} = { [from] = true }
-      local todo: mut {string} = { from }
-      while #todo > 0 do
-        local oid = table.remove(todo)!
-        if oid == target then return true end
-        if shallow[oid] == nil then
-          local c, trouble = self:commit_info(oid)
-          if c == nil then return nil, trouble end
-          for _, parent in ipairs(c.parents) do
-            if seen[parent] == nil then
-              seen[parent] = true
-              todo[#todo + 1] = parent
-            end
-          end
-        end
-      end
-      return false
-    end
-    for _, c in ipairs(alive) do
-      local covered = false
-      if #alive > 1 then
-        for _, other in ipairs(alive) do
-          if other.oid ~= c.oid then
-            local got, rtrouble = reaches(other.oid, c.oid)
-            if got == nil then return nil, rtrouble end
-            if got then
-              covered = true
-              break
-            end
-          end
-        end
-      end
-      if not covered and (best == nil or c.committer.time > best.committer.time or
+    for _, c in ipairs(found) do
+      if beneath[c.oid] == nil and (best == nil or c.committer.time > best.committer.time or
           (c.committer.time == best.committer.time and c.oid < best.oid)) then best = c end
     end
     if best == nil then return false end
@@ -4055,11 +4075,9 @@ local class Repository is Git.Repo
   end
 
   function files(self, spec: string): ({string:Git.TreeEntry}) | (nil, Failure)
-    local oid, trouble = self:rev(spec)
+    local oid, trouble = self:commit_at(spec)
     if oid == nil then return nil, trouble end
-    local peeled, ptrouble = self:peel(oid)
-    if peeled == nil then return nil, ptrouble end
-    local commit, ctrouble = self:commit_info(peeled)
+    local commit, ctrouble = self:commit_info(oid)
     if commit == nil then return nil, ctrouble end
     local found: mut {string:Recorded} = {}
     local ok, ftrouble = self:flatten(commit.tree, "", found)
@@ -5453,75 +5471,18 @@ local class Repository is Git.Repo
   --- history left out; without it, that is a Failure.
   function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean},
                        lost?: mut {string:boolean}): ({Git.Commit}) | (nil, Failure)
-    local shallow = cuts or self:shallow_set()
-    -- 1: reached from a tip; 2: reached from a have.
-    local flags: mut {string:integer} = {}
-    local known: mut {string:Git.Commit} = {}
-    local queued: mut {string:boolean} = {}
-    -- A heap, as a store may have a ref at each of many thousand commits.
-    local queue: mut {integer:Queued} = {}
-    local size, turns = 0, 0
-    local function enqueue(oid: string): (true) | (nil, Failure)
-      local c = known[oid]
-      if c == nil then
-        local read, trouble = self:commit_info(oid)
-        if read == nil then return nil, trouble end
-        known[oid] = read
-        c = read
-      end
-      size = size + 1
-      turns = turns + 1
-      Heap.push(queue, size, { commit = c, turn = turns }, walked_before)
-      queued[oid] = true
-      return true
-    end
-    local function seed(oids: {string}, bit: integer): (true) | (nil, Failure)
-      for _, oid in ipairs(oids) do
-        flags[oid] = (flags[oid] or 0) | bit
-        if queued[oid] == nil then
-          local ok, trouble = enqueue(oid)
-          if ok == nil then return nil, trouble end
-        end
-      end
-      return true
-    end
-    local seeded, strouble = seed(tips, 1)
-    if seeded == nil then return nil, strouble end
-    local also, atrouble = seed(haves, 2)
-    if also == nil then return nil, atrouble end
-    local interesting = 0
-    for oid in pairs(queued) do
-      if flags[oid] == 1 then interesting = interesting + 1 end
-    end
-    while interesting > 0 do
-      local c = Heap.pop(queue, size, walked_before).commit
-      size = size - 1
-      queued[c.oid] = nil
-      local f = flags[c.oid]!
-      if f == 1 then interesting = interesting - 1 end
-      if shallow[c.oid] == nil then
-        for _, parent in ipairs(c.parents) do
-          local had = flags[parent] or 0
-          if (had | f) ~= had then
-            if had == 1 and queued[parent] == true then interesting = interesting - 1 end
-            flags[parent] = had | f
-            if queued[parent] == nil then
-              local ok, trouble = enqueue(parent)
-              -- History the haves reach that cannot be read ends there, as in git.
-              if ok == nil and (f & 2) == 0 then
-                if lost == nil then return nil, trouble end
-                lost[parent] = true
-              end
-            end
-            if (had | f) == 1 and known[parent] ~= nil then interesting = interesting + 1 end
-          end
-        end
-      end
-    end
+    local painted, trouble = self:paint(tips, haves, cuts or self:shallow_set(),
+      function(bits: integer): boolean return bits == FIRST end,
+      function(oid: string, bits: integer): boolean
+        -- History the haves reach that cannot be read ends there, as in git.
+        if (bits & SECOND) ~= 0 then return true end
+        if lost ~= nil then lost[oid] = true end
+        return lost ~= nil
+      end)
+    if painted == nil then return nil, trouble end
     local out: mut {Git.Commit} = {}
-    for oid, f in pairs(flags) do
-      local c = known[oid]
-      if f == 1 and c ~= nil then out[#out + 1] = c end
+    for oid, c in pairs(painted.commits) do
+      if painted.bits[oid] == FIRST then out[#out + 1] = c end
     end
     table.sort(out, function(a: Git.Commit, b: Git.Commit): boolean return a.oid < b.oid end)
     return out
