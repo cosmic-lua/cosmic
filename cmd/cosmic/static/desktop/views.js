@@ -10,7 +10,7 @@ const LINE_MOST = 4 << 20, KEYS_MOST = 100, ERROR_MOST = 4000, END_MS = 2000, FI
 const SURFACES_MOST = 8, SIDE_MOST = 2048, WIDE_MOST = 4096, PIXELS_MOST = 8e6;
 let surfaces = 0;
 /** The keys that an app hears, and when the last of all was pressed. */
-const HEARD = /^(.|[\u{10000}-\u{10ffff}]|Arrow\w+|Enter|Escape|Backspace|Delete|Home|End|Page\w+)$/u;
+const HEARD = /^(.|Arrow\w+|Enter|Escape|Backspace|Delete|Home|End|Page\w+)$/u;
 let typed_at = 0;
 addEventListener('keydown', () => { typed_at = performance.now(); }, true);
 /** The colors of the desktop that a surface knows by name. */
@@ -35,7 +35,7 @@ const field = tag => ({
 const box = tag => ({make: () => el(tag), set() {}, kids: node => node});
 const PARTS = {
   text: {make: () => el('p'), set: (node, {text}) => { node.textContent = words(text); }},
-  button: {make: does => { const node = el('button'); node.clicked = false; node.onclick = event => { node.clicked = event.detail > 0; does('press', ''); }; node.onblur = () => { node.clicked = false; }; node.onkeydown = event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }; return node; }, set: (node, {text, on, off}) => { node.textContent = words(text); node.classList.toggle('main', on === true); node.disabled = off === true; }},
+  button: {make: does => { const node = el('button'); let held = false; node.onclick = event => { node.clicked = event.detail > 0; if (node.clicked || !held) does('press', ''); }; node.onfocus = node.onblur = () => { node.clicked = false; }; node.onkeydown = event => { held = event.repeat; }; return node; }, set: (node, {text, on, off}) => { node.textContent = words(text); node.classList.toggle('main', on === true); node.disabled = off === true; }},
   field: field('input'), long: field('textarea'),
   check: {
     make: does => { const tick = Object.assign(el('input'), {type: 'checkbox'}); tick.onchange = () => does('change', tick.checked ? 'yes' : ''); return el('label', tick, el('span')); },
@@ -178,7 +178,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
       title = w.name = plainly(words(now.title)).slice(0, 100) || title; w.title(title);
       if (!top.isConnected) w.body.replaceChildren(top); else if (fresh) bar.remove();
       // Whoever typed `open NAME` plays with the next key.
-      if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term')) top.focus({preventScroll: true});
+      if (now.keys === true && !one.keys && !w.opener && typed_at < made && w.node.classList.contains('front') && document.activeElement?.closest('.term') && !document.activeElement.value) top.focus({preventScroll: true});
       one.keys = now.keys === true;
       // Nobody sees it in a tab that is hidden, and one that is still at work is told no more.
       if (now.every && one.timer === null) one.timer = setInterval(() => { if (!document.hidden && !one.owed) one.send({tick: true}); }, Math.min(Math.max(1, Number(now.every) || 60) * 1000, 2 ** 31 - 1));
@@ -249,7 +249,7 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     const {key, repeat, target} = event;
     if (!live?.keys || !HEARD.test(key) || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || target.closest?.('input, textarea, select') || document.querySelector('dialog:modal')) return false;
     // A button that was reached by keys is pressed by them, and one that was clicked is not.
-    if ((key === 'Enter' || key === ' ') && target.closest?.('button')?.clicked === false) return false;
+    if ((key === 'Enter' || key === ' ') && target.closest?.('button') && !target.clicked) return false;
     if (live.owed < (repeat ? 1 : KEYS_MOST)) live.send({key});
     return true;
   };

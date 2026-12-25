@@ -278,8 +278,8 @@ Ui.IN_WINDOW = "COSMIC_WINDOW"
 --- Where the desktop answers a program ([`Ui.desk`]).
 local DESKTOP <const> = "/run/desktop.sock"
 
---- How long it may take, in nanoseconds: a call may wait 100 seconds for the person or for what happens.
-local ANSWER_NS <const> = 180 * 1000000000
+--- How long it may take, in nanoseconds: a call may wait 100 seconds for each question to the person, or for what happens.
+local ANSWER_NS <const> = 600 * 1000000000
 
 --- The longest line that an app hears, which holds the text of one field.
 local LINE_MOST <const> = 8 << 20
@@ -612,7 +612,7 @@ end
 
 --- Asks the desktop itself to do `what`, one of the calls that an agent has there, with `args`, and returns its answer:
 --- `Ui.desk("look")` has the windows, and `Ui.desk("close", { windows = Json.array({ 3 }) })` closes one. `cosmic docs desktop-apps` lists
---- them. "agent" and "tell" cost money: each press of a button, or of Enter in a field, pays for one of them in the 5 seconds
+--- them. "agent" and "tell" cost money: each press of a button, or of Enter in a field, pays for one of them at most, in the 5 seconds
 --- after it. Nil and a [`Failure`] where the
 --- desktop refused it, or there is none.
 function Ui.desk(what: string, args?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)

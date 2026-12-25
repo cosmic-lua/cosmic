@@ -87,10 +87,10 @@ end })
   await p.keyboard.press(' ');ok('a key after a click on a button is no press of it',await heard(x=>x.length>15)==='ArrowLeft,a, , ,',await keys.innerText());
   ok('the browser has the other keys',await p.evaluate(()=>['F5','Shift','Tab'].every(key=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})))));
   await keys.locator('button',{hasText:'Start'}).focus();await p.evaluate(()=>{document.activeElement.blur();});await keys.locator('.ui-field input').click();await p.keyboard.press('Tab');await p.keyboard.down('Enter');await p.keyboard.down('Enter');await p.keyboard.down('Enter');await p.keyboard.up('Enter');
-  ok('a key that is held on a button is one press',/^started \/ .*presses/.test(await soft(x=>/ \/ /.test(x)))&&(await wait(500),await p.evaluate(()=>tab.desk.agents({}).filter(one=>one.state!=='idle'||one.text).length))===2,await p.evaluate(()=>tab.desk.agents({})));
+  await keys.locator('.close').focus();ok('the window has the keys of its own buttons',await keys.locator('.close').evaluate(x=>x.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))));ok('a key that is held on a button is one press',/^started \/ .*presses/.test(await soft(x=>/ \/ /.test(x)))&&(await wait(500),await p.evaluate(()=>tab.desk.agents({}).filter(one=>one.state!=='idle'||one.text).length))===2,await p.evaluate(()=>tab.desk.agents({})));
   await keys.locator('header h2').click();await p.locator('.term').first().locator('.live input').evaluate(x=>x.focus());await p.keyboard.type('x');await wait(300);ok('a key elsewhere is not its',await heard(()=>true)==='ArrowLeft,a, , ,',await keys.innerText());
   await p.keyboard.press('Backspace');await keys.locator('.close').click();
-  await open('keys');await p.keyboard.type('ls');await soft(x=>x);await wait(300);ok('who types on keeps the caret',await p.locator('.term').first().locator('.live input').inputValue()==='ls');
+  await open('keys');await p.keyboard.type('ls');await soft(x=>x);await wait(300);ok('who types on keeps the caret',await p.locator('.term').first().locator('.live input').evaluate(x=>x===document.activeElement)&&await p.locator('.term').first().locator('.live input').inputValue()==='ls');
   for(let i=0;i<2;i++)await p.keyboard.press('Backspace');await keys.locator('.close').click();
 
   // What an app may not: hosts, and parts that are none.
