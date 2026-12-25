@@ -15,7 +15,9 @@ const row=async id=>JSON.parse((await run(`cat /dev/windows/${id}/ctl | tr -d '\
 assert.equal((await row(one)).title,'one.txt');
 // What is written is done once the write is.
 await run(`echo place 40 50 500 300 > /dev/windows/${one}/ctl`);const {x,y,width,height}=await row(one);assert.deepEqual([x,y,width,height],[40,50,500,300]);
-assert.equal((await run(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl`)),`/dev/windows/${one}/ctl`);
+// `run` asks for the terminal in front, which puts it there, so this line is waited for by its words.
+await p.locator('.live input').first().focus();await t.type(`echo front > /dev/windows/${one}/ctl; grep -l '"front":true' /dev/windows/*/ctl; echo fronted`);await p.waitForFunction(()=>/^fronted$/m.test(document.querySelector('.term').innerText));
+assert.match(await t.text(),new RegExp(`^/dev/windows/${one}/ctl\nfronted$`,'m'));await t.idle();
 for(const [line,why] of [[`echo nonsense > /dev/windows/${one}/ctl`,/no such line, "nonsense"/],[`echo place 1 2 3 x > /dev/windows/${one}/ctl`,/whole pixels/],[`echo close > /dev/windows/${main}/ctl`,/the first terminal stays/],[`echo x > /dev/windows/${one}/body`,/only read here/],['cat /dev/windows/99/ctl',/No such file/]]){const said=await run(line+' || echo failed');assert.match(said,why,line);assert.match(said,/failed$/,line);}
 // In a program of its own, and in a child that shares its worker.
 assert.match(await run(`cosmic -e 'print(require("cosmic.fs").read("/dev/windows/${two}/body"))'`),/^hello from two/);
