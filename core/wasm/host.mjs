@@ -9,13 +9,15 @@
 //
 // A program opens `/dev/url/<url>` as a stream: `ws:` and `wss:` are a
 // WebSocket, with its subprotocols after a `#`, and `schemes` adds others.
+// Programs listen at ports of the host's own loopback, which `connect` reaches too.
 
-const E = {OK: 0, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
+const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
 const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
 const KIND = {device: 2, dir: 3, file: 4, stream: 6, link: 7};
 const LINKS_MOST = 40;
+const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
 const POLL_IN = 1, POLL_OUT = 2;
 const UNREAD_MOST = 64 << 20, UNSENT_MOST = 1 << 20, PIPE_MOST = 1 << 16;
 const encoder = new TextEncoder(), decoder = new TextDecoder(), strict = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -70,6 +72,7 @@ class Stream {
       if (part.length === first.length) this.chunks.shift(); else this.chunks[0] = first.subarray(part.length);
     }
     this.unread -= at;
+    this.handler?.taken?.();
     return at;
   }
   write(bytes) {
@@ -79,6 +82,19 @@ class Stream {
     return bytes.length;
   }
   close() { this.ended = true; this.chunks = []; this.unread = 0; this.handler?.close(); }
+}
+
+/** A port that a program listens at: its connections wait here until the program takes them. */
+class Listener {
+  constructor(shared, port, most) { Object.assign(this, {shared, port, most, kind: 'stream', waiting: []}); }
+  readable() { return this.waiting.length > 0; }
+  writable() { return false; }
+  read(into) { return encoder.encodeInto(String(this.port), into).written; }
+  write() { refuse(E.BADF); }
+  close() {
+    this.shared.ports.delete(this.port);
+    for (const stream of this.waiting) stream.close();
+  }
 }
 
 function joined(parts) {
@@ -140,7 +156,7 @@ class PipeEnd {
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
  *  others wait. */
 class Processes {
-  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Map(), mounts: [], inodes: 1, pipe: null, lives: new Set()}); }
+  constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Map(), mounts: [], inodes: 1, pipe: null, ports: new Map(), lives: new Set()}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
   /** What `pid` names of `parent`'s children: one, a group for a number below -1, any for -1. */
   of(parent, pid) {
@@ -1053,8 +1069,42 @@ export class Host {
   }
   unused(node) { if (node.dropped && node.users === 0 && node.bytes) node.store.release?.(node.bytes); }
 
+  /** Listens at the port that `words`, `<host>:<port>:<most>`, names, 0 for a free one. */
+  listen(words) {
+    const [, host, asked, most] = /^(.*):(\d+):(\d+)$/.exec(words) ?? refuse(E.INVAL), {ports} = this.shared;
+    if (!/^[\d.]+$|^\[[\da-f:.]+\]$/i.test(host)) refuse(E.INVAL);
+    if (!LOOPBACK.test(host) && host !== '0.0.0.0' && host !== '[::]') refuse(E.ADDRNOTAVAIL);
+    let port = Number(asked);
+    if (port === 0) for (port = 49152; ports.has(port); ) port++;
+    if (ports.has(port)) refuse(E.ADDRINUSE);
+    const listener = new Listener(this.shared, port, Number(most));
+    ports.set(port, listener);
+    return listener;
+  }
+  /** Connects the page to the program that listens at `port`. What the program writes comes to `far`, `{push(bytes), end(),
+   *  unread?}`, and what comes back is `{write(bytes), close(), unsent()}`. Throws where none listens. */
+  connect(port, far) {
+    const listener = this.shared.ports.get(port);
+    if (!listener || listener.waiting.length >= listener.most) refuse(E.CONNREFUSED);
+    const near = new Stream(this), taken = () => this.shared.changed();
+    near.handler = {write: bytes => far.push(bytes), close: () => far.end(), unsent: () => far.unread ?? 0, taken};
+    near.url = `127.0.0.1:${port}`;
+    near.opened();
+    listener.waiting.push(near);
+    this.shared.changed();
+    return {write: bytes => near.push(bytes), close: () => near.end(), unsent: () => near.unread, taken};
+  }
   openUrl(url) {
-    const stream = new Stream(this), scheme = url.slice(0, url.indexOf(':'));
+    const stream = new Stream(this), scheme = url.slice(0, url.indexOf(':')), rest = url.slice(scheme.length + 1);
+    if (scheme === 'listen') return this.listen(rest);
+    if (scheme === 'accept') return this.shared.ports.get(Number(rest))?.waiting.shift() ?? refuse(E.AGAIN);
+    const [, host, port] = (scheme === 'tcp' && /^(.*):(\d+)$/.exec(rest)) || [];
+    if (host && LOOPBACK.test(host) && this.shared.ports.has(Number(port))) {
+      stream.url = url;
+      stream.handler = this.connect(Number(port), stream);
+      stream.opened();
+      return stream;
+    }
     const handler = Object.hasOwn(this.schemes, scheme) ? this.schemes[scheme] : refuse(E.NOENT);
     // What it is named by where it fails: a WebSocket's subprotocols, after the `#`, may hold a token.
     stream.url = url.split('#', 1)[0];

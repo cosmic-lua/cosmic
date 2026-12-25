@@ -161,8 +161,9 @@ end
 local class SocketListener
   --- Where it listens.
   address: raw_socket.Address
-  --- Internal: the socket, its descriptor and whether it is open. No caller reads or writes them.
-  socket: raw_socket.Socket
+  --- Internal: the socket, its descriptor and whether it is open. No caller reads or writes them. A listener in a web page
+  --- has no socket.
+  socket?: raw_socket.Socket
   --- Internal: see `socket`.
   fd: integer
   --- Internal: see `socket`.
@@ -195,9 +196,15 @@ local class SocketListener
     while true do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if not self.open then return nil, Failure.closed("net: the listener is closed") end
-      local connection, why, errno = raw.accept(fd)
-      if connection ~= nil then return Connection.new(connection, self.limit) end
-      if errno ~= raw.EAGAIN then return nil, refusal(errno, said(why, errno)) end
+      if self.socket == nil then
+        local connection, trouble = Pages.accept(self.address, self.limit)
+        if connection ~= nil then return connection end
+        if trouble.errno ~= raw.EAGAIN then return nil, trouble end
+      else
+        local connection, why, errno = raw.accept(fd)
+        if connection ~= nil then return Connection.new(connection, self.limit) end
+        if errno ~= raw.EAGAIN then return nil, refusal(errno, said(why, errno)) end
+      end
       local ready, waiting = waited(fd, false, timeout_ns)
       if not ready then return nil, waiting end
     end
@@ -210,7 +217,13 @@ local class SocketListener
     if not self.open then return true end
     self.open = false
     Poll.closing(self.fd)
-    local ok, why, errno = self.socket:close()
+    local socket = self.socket
+    if socket == nil then
+      local ok, why, errno = sys.close(self.fd)
+      if not ok then return nil, refusal(errno, named(self.address) .. ": " .. why) end
+      return true
+    end
+    local ok, why, errno = socket:close()
     if not ok then return nil, refusal(errno, named(self.address) .. ": " .. why) end
     return true
   end
@@ -859,7 +872,8 @@ function Net.loopback(address: Net.Address | string): boolean
 end
 
 --- A listener and its descriptor, which [`Net.serve`] waits on itself
---- so as to take a connection only while under its limit.
+--- so as to take a connection only while under its limit; -1 for one whose
+--- `accept` it calls instead.
 local record Opened
   listener: Net.Listener
   fd: integer
@@ -1175,6 +1189,12 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   local field, wanted = listen_trouble(opts)
   if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
   local keepalive = keepalive_seconds(opts.keepalive_ns, "keepalive_ns", level + 1)
+  if address.kind == "tcp" and Pages.here() then
+    local host = assert(address.host)
+    local fd, port = Pages.listen(host, assert(address.port), backlog)
+    if fd == nil then return nil, port end
+    return { listener = { address = Net.tcp(host, port), socket = nil, fd = fd, open = true, limit = opts.timeout_ns }, fd = -1 }
+  end
   local replace = opts.stale == "replace"
   local lock <close>: DirectoryLock = { fd = -1 }
   local path = address.path
@@ -1209,7 +1229,9 @@ end
 --- where the path is already there -- a socket file left behind by a
 --- listener that did not close included -- rather than take the name
 --- from whatever holds it. A TCP one fails "Address in use" at a port
---- another listens at; its `address` names the port it has.
+--- another listens at; its `address` names the port it has. In a web page
+--- a TCP one listens at the loopback alone, for the other programs of the
+--- page and for the page itself, and there is no unix one.
 --- A unix path too long to bind whole is bound from its directory,
 --- and raises where the process cannot return to its working directory
 --- after. With `opts.stale` "replace", a socket file at which no server
