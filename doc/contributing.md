@@ -67,9 +67,10 @@ and, by what it changes:
   `bin/zig build boot -Dboot-cores=all` first, so that the tests that need
   every core (`all_cores`) run, and `ci/run-local boot assemble portable`,
   some 30 minutes: no pull request and no train runs the portable suite.
-- what macOS may handle otherwise (the sandbox, the launcher, vendored C, the
-  zig pin, code that names macOS): a run of CI there before it lands, since no
-  pull request and no train runs macOS ([`doc/landing.md`]).
+- what macOS may handle otherwise (the launcher, vendored C, the zig pin, code
+  that names macOS): a run of CI there before it lands, since no train runs
+  macOS, and a pull request only for changes to how a program starts, spawns
+  or is sandboxed ([`doc/landing.md`]).
 
 no other change needs [`ci/run-local`]. the rest of what it runs (55 minutes
 in all) a pull request's CI or its train runs too on linux-x86_64, and only

@@ -5,7 +5,7 @@ const D='local d = require("mcp.desktop")\n';
   const phone=!!process.env.PHONE,t=await start(process.env.PROF||require('./lib.cjs').dir+'/asks'+(phone?'-phone':''),phone?{viewport:{width:402,height:812},isMobile:true,hasTouch:true}:{}),{p,ctx,play,snippets,said,reached}=t;let n=0;
   const ok=(name,cond,seen)=>{n++;console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
   const all=sel=>p.locator(sel).allInnerTexts(),wait=ms=>p.waitForTimeout(ms),last=()=>said.at(-1);
-  const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say button[type=button]')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};
+  const busy=()=>p.evaluate(()=>[...document.querySelectorAll('.say .stop')].some(b=>!b.hidden)),rest=async()=>{await wait(200);for(let i=0;await busy();i++){if(i>250)throw new Error('still busy');await wait(100);}await wait(150);};
   const say=async(text,code)=>{if(code)snippets.push(D+code);if(phone)await p.evaluate(()=>tab.open('chat'));await p.locator('.say textarea').first().fill(text);await p.keyboard.press('Enter');await wait(100);};
   const mine=async()=>(await all('.talk .mine')).at(-1);
   const inner=async sel=>{for(let i=0;i<60;i++){for(const f of p.frames())try{if(await f.locator(sel).count())return f;}catch{}await wait(100);}throw new Error('no frame has '+sel);};

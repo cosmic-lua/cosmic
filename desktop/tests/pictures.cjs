@@ -42,5 +42,5 @@ const SVG='<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><scrip
  // Pictures of few bytes and many pixels do not pile up.
  await p.evaluate(b=>{for(let i=0;i<200;i++)tab.front().print('\x1b_Ga=T,f=100;'+b+'\x1b\\')},(()=>{const b=Buffer.from(png(1,1));b.writeUInt32BE(8000,16);b.writeUInt32BE(8000,20);return b.toString('base64')})());assert(await p.locator('.term img').count()<20);
  // While the key is asked for, a drop writes nothing in its field.
- await t.type('cat e.txt; cosmic key openrouter');await soon(()=>tab.front().asking);assert((await t.text()).includes('OpenRouter key (sk-or'));await give('drop','.term',[['k.png',pic]]);await p.waitForTimeout(500);assert.equal(await line(),'');
+ await t.type('cat e.txt; cosmic key openrouter');await soon(()=>tab.front().asking);assert((await t.text()).includes('Code, or a key (sk-or'));await give('drop','.term',[['k.png',pic]]);await p.waitForTimeout(500);assert.equal(await line(),'');
  await p.screenshot({path:L.dir+'/i3.png'});await t.ctx.close();console.log('PASS')})().catch(e=>{console.log(e);process.exit(1)});

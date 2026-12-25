@@ -148,6 +148,7 @@ local function open(w: World, numbers: {integer}, ...: string)
     local head = "aa" .. tostring(number)
     w.get["commits/" .. head .. "/check-runs?check_name=gate&filter=latest&per_page=100"] =
       CHECK:format("success", "github-actions")
+    w.get["commits/" .. head .. "/check-runs?check_name=macos&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["pulls/" .. tostring(number)] = pull(number)
     w.git["rev-parse refs/train/" .. tostring(number)] = head .. "\n"
     w.git["merge-base " .. MAIN .. " " .. head] = "base\n"
@@ -612,6 +613,31 @@ local function test_the_newest_gate_decides()
     open(w, { 1 })
     w.get["commits/aa1/check-runs?check_name=gate&filter=latest&per_page=100"] = tostring(case[1])
     assert((step(w):find("holds 1: #1", 1, true) ~= nil) == case[2], "case " .. tostring(i))
+  end
+end
+
+--- A head with a check of macOS boards once the newest passed; one that was cancelled, or still runs, did not.
+local function test_a_check_of_macos_must_have_passed()
+  local one <const> = '{"status":"%s","conclusion":%s,"started_at":"2026-12-22T0%d:00:00Z","app":{"slug":"github-actions"}}'
+  local passed, failed = one:format("completed", '"success"', 1), one:format("completed", '"failure"', 1)
+  local cases: {{string|boolean}} = {
+    { "", true },
+    { passed, true },
+    { failed, false },
+    { failed .. "," .. one:format("completed", '"success"', 2), true },
+    { passed .. "," .. one:format("completed", '"cancelled"', 2), false },
+    { passed .. "," .. one:format("in_progress", "null", 2), false },
+    { passed .. "," .. one:format("completed", '"skipped"', 2), true },
+    { failed:gsub("github%-actions", "another-app"), true },
+  }
+  for i, case in ipairs(cases) do
+    local w = world()
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    open(w, { 1 })
+    w.get["commits/aa1/check-runs?check_name=macos&filter=latest&per_page=100"] = '{"check_runs":[' .. tostring(case[1]) .. "]}"
+    local said = step(w)
+    assert((said:find("holds 1: #1", 1, true) ~= nil) == case[2], "case " .. tostring(i))
+    assert((said:find("its macOS check has not passed", 1, true) == nil) == case[2], "case " .. tostring(i) .. ": " .. said)
   end
 end
 

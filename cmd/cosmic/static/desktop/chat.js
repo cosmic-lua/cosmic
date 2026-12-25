@@ -1,9 +1,12 @@
 // A talk with the agent, as messages: a face of `cosmic agent rpc`, whose sessions are those of `cosmic agent chat`. What the
 // agent does shows on the desktop; the talk has one quiet line for it, which opens to what was run.
+import {quoted} from './comment.js';
+import {Ear} from './hear.js';
+
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6;
+const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTES_MOST = 6;
 
 /** The words of a message, as the model's API takes one. */
 const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
@@ -16,16 +19,30 @@ export class Chat {
   constructor(body, page, id) {
     Object.assign(this, {page, id, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
     this.log = el('div', 'talk'); this.log.role = 'log';
-    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', '', 'Stop');
+    this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
     this.text.dataset.path = 'chat.txt';
-    this.form.append(this.text, this.halt, this.go); body.append(this.log, this.form);
+    this.quotes = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
+    this.ear = new Ear(this.text, page.hear, why => { this.note(why); this.down(); });
+    this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.halt, this.go); body.append(this.log, this.quoting, this.form);
     this.form.onsubmit = event => { event.preventDefault(); this.say(this.text.value); };
     this.text.oninput = () => this.fit();
     this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
     this.halt.onclick = () => this.stop();
   }
   fit() { this.text.style.height = 'auto'; this.text.style.height = this.text.scrollHeight + 'px'; }
+  /** Holds the words `quote`, from comment.js, for the message that the person writes next. */
+  quote(quote) { this.quotes.push(quote); this.quotes.splice(0, this.quotes.length - QUOTES_MOST); this.shows(); this.text.focus(); }
+  shows() {
+    this.quoting.hidden = !this.quotes.length;
+    this.quoting.replaceChildren(...this.quotes.map(one => {
+      const row = el('p'), off = el('button', '', '×');
+      off.type = 'button'; off.ariaLabel = 'Leave these words out'; off.onclick = () => { this.quotes.splice(this.quotes.indexOf(one), 1); this.shows(); this.text.focus(); };
+      row.append(el('span', '', one.words.replace(/\s+/g, ' ').trim().slice(0, 200)), off);
+      return row;
+    }));
+    this.text.placeholder = this.quotes.length ? 'Your remark' : 'Message';
+  }
   /** Adds `node`, and keeps the end in sight for whoever reads there. */
   add(node, before = null) {
     const {log} = this, end = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
@@ -91,9 +108,11 @@ export class Chat {
   }
   keyless() {
     this.log.replaceChildren();
-    this.note('The agent needs a key of one of these companies. A plan of Claude or ChatGPT is no key.');
-    const row = this.add(el('p', 'links'));
-    for (const [name, says] of [['anthropic', 'Anthropic'], ['openai', 'OpenAI'], ['openrouter', 'OpenRouter']]) { const button = el('button', '', says); button.onclick = () => this.page.key(name); row.append(button); }
+    const ask = names => { const row = this.add(el('p', 'links')); for (const [name, says, kind] of names) { const button = el('button', kind, says); button.onclick = () => this.page.key(name); row.append(button); } };
+    this.note('The agent asks a model of a company, which you pay. OpenRouter has the models of all, and needs no key to copy.');
+    ask([['openrouter', 'Sign in with OpenRouter', 'main']]);
+    this.note('Or bring a key of your own. A plan of Claude or ChatGPT is no key.');
+    ask([['anthropic', 'Anthropic'], ['openai', 'OpenAI']]);
   }
   /** Whether a program is there that takes messages: one is started where there is none. With `show`, what was said comes first. */
   started(show = false) {
@@ -157,7 +176,8 @@ export class Chat {
     if (!length) { this.text.value ||= text; return this.keyless(); }
     if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page); }
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
-    this.unasks();
+    if (!page) this.unasks();
+    if (!page && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
     if (!steers) this.work();
@@ -172,7 +192,7 @@ export class Chat {
   work() {
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], windows: new Set(), files: new Set(), ran: 0};
+    line.append(says); this.turn = {line, says, did: [], titles: [], windows: new Set(), files: new Set(), ran: 0};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -206,8 +226,8 @@ export class Chat {
     const {turn} = this;
     this.turn = null; this.page.working();
     if (!turn) return;
-    const {line, says, did, windows, files} = turn, ran = turn.ran;
-    if (!did.length && !ran) line.remove(); else says.textContent = did.length ? did.slice(-3).join(' · ') + (did.length > 3 ? ` · ${did.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
+    const {line, says, did, titles, windows, files} = turn, ran = turn.ran, told = did.length ? did : titles;
+    if (!did.length && !ran) line.remove(); else says.textContent = told.length ? told.slice(-3).join(' · ') + (told.length > 3 ? ` · ${told.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
     // What was done stands above what the agent says of it.
     const last = line.previousElementSibling;
     if (line.isConnected && last?.classList.contains('theirs')) last.before(line);
@@ -241,7 +261,7 @@ export class Chat {
     this.drop(); if (empty) this.id = null; this.open();
   }
   fresh() { this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
-  shut() { this.closed = true; this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
+  shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {
     if (event.type === 'message') return this.message(event.message, event.past);
@@ -270,8 +290,11 @@ export class Chat {
       for (const {id, input} of blocks_of(content, 'tool_use')) {
         if (!turn || past) continue;
         const code = el('pre', '', typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2));
-        turn.line.append(code); turn.ran++; this.calls.set(id, code);
-        if (!turn.did.length) turn.says.textContent = 'Working…';
+        const title = typeof input?.title === 'string' ? input.title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MOST) : '';
+        // Each run stands under what the agent says it is for.
+        if (title) { const run = el('details', 'run'); run.append(el('summary', '', title), code); turn.line.append(run); turn.titles.push(title); } else turn.line.append(code);
+        turn.ran++; this.calls.set(id, code);
+        if (title || !turn.did.length) turn.says.textContent = title ? title + '…' : 'Working…';
       }
       return;
     }

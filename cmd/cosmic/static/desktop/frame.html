@@ -123,6 +123,51 @@
     } catch (error) { port.postMessage({script: id, error: `${error?.name ?? 'Error'}: ${error?.message ?? error}`}); }
   }
 
+  /** A picture of what the page shows now, for the agent that wrote it: the page's own copy, drawn by the browser as an image. */
+  const PICTURE_MOST = 360_000;
+  async function picture(id) {
+    try {
+      const root = document.documentElement, {clientWidth: width, clientHeight: height} = root, copy = root.cloneNode(true);
+      const [from, to] = [root, copy].map(node => [...node.querySelectorAll('*')]);
+      const drawn = (node, wide, high) => { const canvas = document.createElement('canvas'); canvas.width = wide; canvas.height = high; canvas.getContext('2d').drawImage(node, 0, 0, wide, high); return canvas.toDataURL(); };
+      // What a page holds beside its markup: what is drawn, typed, chosen and scrolled to.
+      const as_image = (i, src) => { const image = document.createElement('img'), {width, height} = getComputedStyle(from[i]); for (const {name, value} of from[i].attributes) if (!/^(src|srcset|width|height)$/.test(name)) image.setAttribute(name, value); image.src = src; image.style.width = width; image.style.height = height; to[i].replaceWith(image); };
+      from.forEach((node, i) => {
+        const twin = to[i];
+        try {
+          if (node instanceof HTMLCanvasElement) { if (node.width && node.height) as_image(i, node.toDataURL()); }
+          else if (node instanceof HTMLImageElement) { if (/^blob:/.test(node.currentSrc) && node.naturalWidth) as_image(i, drawn(node, node.naturalWidth, node.naturalHeight)); }
+          else if (node instanceof HTMLVideoElement) { if (node.videoWidth) as_image(i, drawn(node, node.videoWidth, node.videoHeight)); }
+          else if (node instanceof HTMLInputElement) { if (/^(checkbox|radio)$/.test(node.type)) twin.toggleAttribute('checked', node.checked); else twin.setAttribute('value', node.value); }
+          else if (node instanceof HTMLTextAreaElement) twin.textContent = node.value;
+          else if (node instanceof HTMLOptionElement) twin.toggleAttribute('selected', node.selected);
+        } catch { /* It stays out of the picture. */ }
+        if (node !== document.body && (node.scrollTop || node.scrollLeft)) for (const child of twin.children) child.style.translate = `${-node.scrollLeft}px ${-node.scrollTop}px`;
+      });
+      for (const gone of copy.querySelectorAll('script, noscript, template')) gone.remove();
+      const {scrollX, scrollY} = window, body = copy.querySelector('body'), of = node => getComputedStyle(node).backgroundColor, none = 'rgba(0, 0, 0, 0)';
+      // Not `translate`, which would take what is fixed with it.
+      copy.style.cssText += `; display: block; position: relative; left: ${-scrollX}px; top: ${-scrollY}px; width: ${width}px; min-height: ${height}px;`;
+      if (body) body.style.minHeight = getComputedStyle(document.body).minHeight;
+      // No text of the page's may end the image's markup: the serializer writes it as XML, where a control character has no place.
+      const markup = new XMLSerializer().serializeToString(copy).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '');
+      const image = new Image();
+      image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${markup}</foreignObject></svg>`);
+      await image.decode();
+      let url;
+      for (const scale of [1, .75, .5]) {
+        const canvas = document.createElement('canvas'), sheet = canvas.getContext('2d');
+        canvas.width = Math.max(1, width * scale); canvas.height = Math.max(1, height * scale);
+        sheet.fillStyle = [document.body, root].map(node => node ? of(node) : none).find(one => one !== none) ?? '#fff';
+        sheet.fillRect(0, 0, canvas.width, canvas.height); sheet.drawImage(image, 0, 0, canvas.width, canvas.height);
+        url = [canvas.toDataURL('image/png'), canvas.toDataURL('image/jpeg', .85)].find(one => one.length <= PICTURE_MOST);
+        if (url) break;
+      }
+      if (!url) throw new Error('the picture is too large');
+      port.postMessage({script: id, value: url, text: ''});
+    } catch (error) { port.postMessage({script: id, error: `this browser drew no picture of the page (${error?.message || error}): go by its text`}); }
+  }
+
   async function draw({url, type, bytes, cookies, tools, look}) {
     const text = () => new TextDecoder().decode(bytes);
     let page;
@@ -358,7 +403,7 @@
     port.onmessage = ({data}) => {
       if (data.draw) { agents = data.draw.tools; drawn = draw(data.draw).catch(error => port.postMessage({failed: String(error)})); return; }
       if (data.measure) return void measure();
-      if (data.script) { if (agents) drawn.then(() => script(data.script, data.js)); return; }
+      if (data.script) { if (agents) drawn.then(() => data.picture ? picture(data.script) : script(data.script, data.js)); return; }
       if (data.look) { drawn.then(() => { const node = document.getElementById('cosmic-look'); if (node) node.textContent = worn(data.look); }); return; }
       if (data.event || data.pressed) { for (const does of data.pressed ? [keys.get(data.pressed)] : ons.filter(([kind]) => kind === data.event.what).map(([, does]) => does)) try { does?.(data.event); } catch (error) { console.error(error); } return; }
       if (data.lives) { try { lives.get(data.lives)?.(data); } catch (error) { console.error(error); } return; }
