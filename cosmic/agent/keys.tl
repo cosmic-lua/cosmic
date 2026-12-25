@@ -21,10 +21,14 @@ local record Keys
   VARIABLES: {string: string}
   --- The providers, in the order one is picked in.
   PROVIDERS: {string}
+  --- What the sign-in to GitHub is kept as ([`cosmic.agent.github_sign_in`]), which is no provider.
+  GITHUB: string
 end
 
 Keys.PROVIDERS = { "anthropic", "openai", "openrouter" }
-Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", openrouter = "OPENROUTER_API_KEY" }
+Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", openrouter = "OPENROUTER_API_KEY",
+  github = "GITHUB_TOKEN" }
+Keys.GITHUB = "github"
 
 --- Where the keys are, in the user's configuration directory as `env` reads it; nil where it names no home.
 function Keys.path(env: function(string): string?): string?
@@ -52,7 +56,7 @@ function Keys.read(path: string): (mut {string: string}) | (nil, Failure)
   if text == nil then return nil, read_why end
   local held, bad = Json.decode_object(text)
   if held == nil then return nil, Failure.within(bad, path) end
-  for _, provider in ipairs(Keys.PROVIDERS) do
+  for provider, _ in pairs(Keys.VARIABLES) do
     local key = held[provider]
     if key is string and key ~= "" then keys[provider] = key end
   end
@@ -89,14 +93,16 @@ function Keys.keep(path: string, provider: string, key?: string): (true) | (nil,
   return Fs.save(real or path, text .. "\n", 0x180)
 end
 
---- The variables that stand for the keys in the file `path`, where `env` holds no credential of their provider.
+--- The variables that stand for the keys in the file `path`, where `env` holds no credential of their provider. What the
+--- one of GitHub's holds is what was kept, which [`GithubSignIn.fresh`] makes a token of.
 function Keys.unset(path: string, env: function(string): string?): ({string: string}) | (nil, Failure)
   local keys, why = Keys.read(path)
   if keys == nil then return nil, why end
   local out: mut {string: string} = {}
   for provider, key in pairs(keys) do
     local name = assert(Keys.VARIABLES[provider])
-    local signed = if provider == "anthropic" then Auth.from(env, "") ~= nil else (env(name) or "") ~= "" end
+    local signed = if provider == "anthropic" then Auth.from(env, "") ~= nil else (env(name) or "") ~= "" or
+        (provider == Keys.GITHUB and (env("GITHUB_APP_CLIENT_ID") or "") ~= "") end
     if not signed then out[name] = key end
   end
   return out
