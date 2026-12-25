@@ -6,8 +6,9 @@
 --- keeps the lines of the source, so the Lua of the new entry is the tail of the chunk's, and that tail alone runs.
 ---
 --- A local at the top of an entry must outlive it, so its `local` is taken from the Lua, which makes the name a global of
---- the chunk; the chunk's globals are the session's cells ([`SCOPE`]), each a value under its name. A name declared again
---- gets a new cell: a function of an earlier entry goes on with the cell it was checked with, whose type is the old one.
+--- the chunk; the chunk's globals are the session's cells ([`SCOPE`]), each a value under its name. As a local does, a
+--- name declared again gets a new cell from there on, and a function written before goes on with the cell it was checked
+--- with, whose type is the old one. So an entry runs in pieces, a scope for each declaration ([`pieces`]).
 ---
 ---     local session = Repl.new()
 ---     print(session:enter("local x = 20").text)         -- ""
@@ -46,23 +47,24 @@ end
 --- A chunk, as it is loaded.
 local type Chunk = function(...: any): any...
 
---- How the names of a chunk reach the session. `cells` holds a one-slot table for each name; the `declared` names are given new
---- cells, which start with what the name held before, as `local x = x + 1` reads the old `x`. A module of the working
---- directory runs at its first `require`, in Lua alone, so it may wait where the program may.
+--- How the names of a chunk reach the session: fills `cells`, which holds a one-slot table for each name, and makes `env`, the
+--- chunk's globals, read and write them. The `declared` names get new cells, and the others keep those of `old`. `all` are
+--- the cells of each scope of the entry, which share a name that none declares. A module of the working directory runs at
+--- its first `require`, in Lua alone, so it may wait where the program may.
 local SCOPE <const> = [[
-local old, declared, globals, nearby, loaded, load_module = ...
-local cells = {}
+local cells, env, old, declared, all, globals, nearby, loaded = ...
 for name, cell in pairs(old) do cells[name] = cell end
-for name in pairs(declared) do cells[name] = { old[name] and old[name][1] } end
+for _, name in ipairs(declared) do cells[name] = {} end
+all[#all + 1] = cells
 local function require(name)
   if loaded[name] ~= nil then return loaded[name] end
-  if nearby[name] == nil then return load_module(name) end
+  if nearby[name] == nil then return globals.require(name) end
   local value = nearby[name](name)
   if value == nil then value = true end
   loaded[name] = value
   return value
 end
-local env = setmetatable({}, {
+setmetatable(env, {
   __index = function(_, name)
     local cell = cells[name]
     if cell ~= nil then return cell[1] end
@@ -71,73 +73,169 @@ local env = setmetatable({}, {
   end,
   __newindex = function(_, name, value)
     local cell = cells[name]
-    if cell == nil then cell = {} cells[name] = cell end
+    if cell == nil then
+      cell = {}
+      for _, each in ipairs(all) do each[name] = each[name] or cell end
+    end
     cell[1] = value
   end,
 })
-return cells, env
 ]]
 
---- What [`SCOPE`] is.
-local type Scope = function(old: {string: any}, declared: {string: boolean}, globals: {string: any},
-  nearby: {string: Chunk}, loaded: mut {string: any}, load_module: any): {string: any}, mut {string: any}
+--- What came of a chunk that ran.
+local record Ran
+  --- Whether it returned.
+  mut ok: boolean
+  --- How many values it returned, some of which may be nil.
+  mut count: integer
+  --- They, or the error alone.
+  mut values: {any}
+end
 
---- `chunk` run with `xpcall`: whether it returned, then what it returned, or the error, as a table, and how many.
+--- Runs `chunk` with `xpcall` and says in `ran` what came of it.
 local RUN <const> = [[
-local chunk, handler = ...
-local function packed(ok, ...) return ok, { ... }, select("#", ...) end
-return packed(xpcall(chunk, handler))
+local ran, chunk, handler = ...
+local function keep(ok, ...) ran.ok, ran.count, ran.values = ok, select("#", ...), { ... } end
+keep(xpcall(chunk, handler))
 ]]
 
---- What [`RUN`] is.
-local type Run = function(chunk: Chunk, handler: function(raised: any): string): boolean, {any}, integer
+--- A piece, loaded: what runs, and the names that take what it returns, in `env`.
+local record Step
+  chunk: Chunk
+  names: {string}
+  env: mut {string: any}
+end
 
---- The Lua of an entry with the `local` of its own top level taken out, and the names it declares there.
-local function opened(lua: string): string, {string: boolean}
-  local names: mut {string: boolean} = {}
-  local tokens = Lexer.lex(lua, "=repl").tokens
-  local count = Lexer.count(tokens)
-  local out: mut {string} = {}
-  local from = 1
+--- Fills `keys` and `fields` with those of `value`, a table: Teal types no table whose keys are of any type.
+local FIELDS <const> = [[
+local value, keys, fields = ...
+for key, field in next, value do keys[#keys + 1], fields[#fields + 1] = key, field end
+]]
+
+--- `raised`, an error, as its text.
+local function said(raised: any): string
+  local ok, text = pcall(tostring, raised)
+  return if ok then text else "an error that raises when it is shown" end
+end
+
+--- A part of an entry that runs in one scope.
+local record Piece
+  --- The names it declares, each in a new cell, before it runs, or after it where `gives`.
+  names: {string}
+  --- Whether its text returns the values of the names, which are read in the scope before.
+  gives: boolean
+  --- Its Lua, on the lines it has in the entry.
+  text: string
+end
+
+--- The words that open what `end` or `until` closes. The `do` of a loop does.
+local OPENS: {string: boolean} = { ["function"] = true, ["do"] = true, ["if"] = true, ["repeat"] = true }
+--- What an expression goes on from into its next operand, and what stands before one. `@` is the compiler's own, for
+--- metatables ([`internal.cosmic.compiled`]).
+local BETWEEN: {string: boolean} = { ["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true, ["%"] = true,
+  ["^"] = true, ["&"] = true, ["|"] = true, ["~"] = true, ["<<"] = true, [">>"] = true, [".."] = true, ["<"] = true,
+  [">"] = true, ["<="] = true, [">="] = true, ["=="] = true, ["~="] = true, ["and"] = true, ["or"] = true, [","] = true,
+  ["."] = true, [":"] = true, ["@"] = true }
+local BEFORE: {string: boolean} = { ["not"] = true, ["-"] = true, ["#"] = true, ["~"] = true, ["@"] = true }
+local BRACKETS: {string: boolean} = { ["("] = true, ["["] = true, ["{"] = true }
+
+--- The token after what the opening token `at` begins: a bracket, or the `function` of a value.
+local function past(tokens: Lexer.Tokens, at: integer): integer
   local depth = 0
-  local i = 1
-  while i <= count do
-    local word = Lexer.text(tokens, i)
-    local plain = Lexer.kind(tokens, i) ~= "string"
-    if plain and (word == "function" or word == "do" or word == "if" or word == "repeat") then
-      depth = depth + 1
-    elseif plain and (word == "end" or word == "until") then
-      depth = depth - 1
-    elseif plain and word == "local" and depth == 0 then
-      out[#out + 1] = lua:sub(from, Lexer.offset(tokens, i) - 1)
-      from = Lexer.offset(tokens, i) + Lexer.length(tokens, i)
-      if Lexer.text(tokens, i + 1) == "function" then
-        names[Lexer.text(tokens, i + 2)] = true
-      else
-        local at = i + 1
-        while true do
-          names[Lexer.text(tokens, at)] = true
-          at = at + 1
-          -- An attribute (`<const>`) is the checker's, which has judged it.
-          if Lexer.text(tokens, at) == "<" then
-            out[#out + 1] = lua:sub(from, Lexer.offset(tokens, at) - 1)
-            from = Lexer.offset(tokens, at + 2) + Lexer.length(tokens, at + 2)
-            at = at + 3
-          end
-          if Lexer.text(tokens, at) ~= "," then break end
-          at = at + 1
-        end
-        if Lexer.text(tokens, at) ~= "=" then
-          out[#out + 1] = lua:sub(from, Lexer.offset(tokens, at - 1) + Lexer.length(tokens, at - 1) - 1) .. " = nil"
-          from = Lexer.offset(tokens, at - 1) + Lexer.length(tokens, at - 1)
-        end
-        i = at - 1
+  for i = at, Lexer.count(tokens) do
+    if Lexer.kind(tokens, i) ~= "string" then
+      local word = Lexer.text(tokens, i)
+      if OPENS[word] == true or BRACKETS[word] == true then
+        depth = depth + 1
+      elseif word == "end" or word == "until" or word == ")" or word == "]" or word == "}" then
+        depth = depth - 1
+        if depth == 0 then return i + 1 end
       end
     end
+  end
+  return Lexer.count(tokens)
+end
+
+--- The token after the list of expressions, of Lua that is whole, which begins at token `at`.
+local function after(tokens: Lexer.Tokens, at: integer): integer
+  local i = at
+  while true do
+    -- An operand.
+    while Lexer.kind(tokens, i) ~= "string" and BEFORE[Lexer.text(tokens, i)] == true do
+      i = i + 1
+    end
+    local plain = Lexer.kind(tokens, i) ~= "string"
+    i = if plain and (Lexer.text(tokens, i) == "function" or BRACKETS[Lexer.text(tokens, i)] == true) then past(tokens, i) else i + 1 end
+    -- What it is called with and indexed by.
+    while Lexer.kind(tokens, i) == "string" or BRACKETS[Lexer.text(tokens, i)] == true do
+      i = if Lexer.kind(tokens, i) == "string" then i + 1 else past(tokens, i) end
+    end
+    if BETWEEN[Lexer.text(tokens, i)] ~= true then return i end
     i = i + 1
   end
-  out[#out + 1] = lua:sub(from)
-  return table.concat(out), names
+end
+
+--- The Lua of an entry in the pieces it runs in, or nil and why it cannot run.
+local function pieces(lua: string): {Piece}?, string
+  local out: mut {Piece} = {}
+  local tokens = Lexer.lex(lua, "=repl").tokens
+  local count = Lexer.count(tokens)
+  --- The Lua from token `first` to before `last`, on its lines.
+  local function text(first: integer, last: integer): string
+    local from = Lexer.offset(tokens, first)
+    local to = if last > count then #lua else Lexer.offset(tokens, last) - 1 end
+    local _, lines = lua:sub(1, from - 1):gsub("\n", "")
+    return ("\n"):rep(lines) .. lua:sub(from, to)
+  end
+  -- The names in scope from token `from` on, where the piece begins that is not written yet.
+  local names: mut {string} = {}
+  local from = 1
+  local i = 1
+  while i < count do
+    local word = if Lexer.kind(tokens, i) ~= "string" then Lexer.text(tokens, i) else "" end
+    if OPENS[word] == true or BRACKETS[word] == true then
+      i = past(tokens, i)
+    elseif word ~= "local" then
+      i = i + 1
+    else
+      if from < i or #names > 0 then
+        out[#out + 1] = { names = names, gives = false, text = text(from, i) }
+      end
+      names = {}
+      if Lexer.text(tokens, i + 1) == "function" then
+        names[1] = Lexer.text(tokens, i + 2)
+        from = i + 1
+        i = past(tokens, from)
+      else
+        local at = i
+        repeat
+          local name = Lexer.text(tokens, at + 1)
+          names[#names + 1] = name
+          at = at + 2
+          if Lexer.text(tokens, at) == "<" then
+            if Lexer.text(tokens, at + 1) == "close" then
+              return nil, "a name of the session is never closed: write `do local " .. name ..
+                " <close> = ... end`, with what uses it inside"
+            end
+            at = at + 3
+          end
+        until Lexer.text(tokens, at) ~= ","
+        if Lexer.text(tokens, at) == "=" then
+          local stop = after(tokens, at + 1)
+          -- The word takes the place of the `=`, so that the values stay on their lines.
+          out[#out + 1] = { names = names, gives = true, text = (text(at, stop):gsub("=", "return ", 1)) }
+          names = {}
+          at = stop
+        end
+        i = at
+        from = at
+      end
+    end
+  end
+  if from < count or #names > 0 then
+    out[#out + 1] = { names = names, gives = false, text = text(from, count) }
+  end
+  return out, ""
 end
 
 --- The lines of `text` from line `first` on, and those before it.
@@ -160,12 +258,6 @@ local function key_shown(key: any): string
     return if key:find("^[%a_][%w_]*$") ~= nil then key else "[" .. string.format("%q", key) .. "]" end
   end
   return "[" .. tostring(key) .. "]"
-end
-
---- `value` as a table, or nil.
-local function fields_of(value: any): {any: any}? -- declared: key_type
-  if value is {any: any} then return value end -- declared: key_type
-  return nil
 end
 
 --- `parts`, the short items of a list put together into rows, so that a long list of numbers is no column of them.
@@ -192,8 +284,7 @@ local function shown(value: any, indent: string, within: {any}): string
   if value is string then return (string.format("%q", value):gsub("\\\n", "\\n")) end
   -- A value of a class that says how it reads, as a Failure does, is shown so.
   local own = tostring(value)
-  local fields = fields_of(value)
-  if fields == nil or own:find("^table: ") == nil then return own end
+  if type(value) ~= "table" or own:find("^table: ") == nil then return own end
   if #within >= MOST_DEPTH then return "{ ... }" end
   local inside: mut {any} = { value }
   for _, outer in ipairs(within) do
@@ -210,9 +301,12 @@ local function shown(value: any, indent: string, within: {any}): string
     end
   end
   local named: mut {{string}} = {}
-  for key, held in pairs(fields) do
+  local keys: mut {any} = {}
+  local fields: mut {any} = {}
+  assert(load(FIELDS, "=repl_fields", "t"))(value, keys, fields)
+  for slot, key in ipairs(keys) do
     if not (key is integer and key >= 1 and key <= listed) then
-      local pair = { key_shown(key), if #named < MOST_ITEMS then shown(held, indent .. "  ", inside) else "" end }
+      local pair = { key_shown(key), if #named < MOST_ITEMS then shown(fields[slot], indent .. "  ", inside) else "" end }
       named[#named + 1] = pair
     end
   end
@@ -293,6 +387,8 @@ local class Session
   --- The modules of the working directory the checker read, and those that ran.
   found: mut {string: Pipeline.Nearby}
   loaded: mut {string: any}
+  --- The names it has only from a module that an entry named and nothing required.
+  modules: mut {string: boolean}
 
   --- Checks and runs `entry`: an expression, whose values it shows, or statements.
   function enter(self, entry: string): Repl.Answer
@@ -323,23 +419,61 @@ local class Session
     -- The modules the entry named and nothing requires: from now on the session requires them.
     local implied = before:match("^[^\n]*")
     if implied ~= nil and implied:find("%S") == nil then implied = "" end
-    local lua, declared = opened((implied or "") .. " " .. tail)
+    local parts, trouble = pieces(tail)
+    if parts == nil then return { outcome = "refused", text = trouble } end
+    local first = assert(pieces(implied or ""))
     local nearby: mut {string: Chunk} = {}
     local globals = Globals.table()
-    local scope = assert(load(SCOPE, "=repl_scope", "t", globals)) as Scope -- checked: cast_refused
-    local cells, env = scope(self.cells, declared, globals, nearby, self.loaded, globals["require"])
+    local scope = assert(load(SCOPE, "=repl_scope", "t", globals))
+    local all: mut {{string: any}} = {}
+    --- The globals of a scope over `old`, with the names `declared`, and its cells.
+    local function scoped(old: {string: any}, declared: {string}, among: mut {{string: any}}): mut {string: any}, {string: any}
+      local cells: mut {string: any} = {}
+      local env: mut {string: any} = {}
+      scope(cells, env, old, declared, among, globals, nearby, self.loaded)
+      return env, cells
+    end
+    -- A module has no name of the session.
+    local apart = scoped({}, {}, {})
     for name, near in pairs(made.nearby or {}) do
-      local chunk, why = Compiled.load(near, "@" .. self.found[name]!.file, env)
+      local chunk, why = Compiled.load(near, "@" .. self.found[name]!.file, apart)
       if chunk == nil then return { outcome = "refused", text = tostring(why) } end
       nearby[name] = chunk
     end
-    local chunk, why = Compiled.load(lua, "@repl", env)
-    if chunk == nil then return { outcome = "refused", text = tostring(why) } end
-    local run = assert(load(RUN, "=repl_run", "t", globals)) as Run -- checked: cast_refused
-    local ok, values, count = run(chunk, function(raised: any): string
-      return tostring(raised)
-    end)
-    if not ok then return { outcome = "raised", text = tostring(values[1]) } end
+    local env, cells = scoped(self.cells, {}, all)
+    -- All is loaded before anything runs.
+    local steps: mut {Step} = {}
+    for _, list in ipairs({ first, parts }) do
+      for _, piece in ipairs(list) do
+        local outer = env
+        if #piece.names > 0 then env, cells = scoped(cells, piece.names, all) end
+        local chunk, why = Compiled.load(piece.text, "@repl", if piece.gives then outer else env end)
+        if chunk == nil then return { outcome = "refused", text = tostring(why) } end
+        steps[#steps + 1] = { chunk = chunk, names = if piece.gives then piece.names else {} end, env = env }
+      end
+    end
+    local run = assert(load(RUN, "=repl_run", "t", globals))
+    local ran: Ran = { ok = true, count = 0, values = {} }
+    for _, step in ipairs(steps) do
+      run(ran, step.chunk, function(raised: any): string
+        return said(raised)
+      end)
+      if not ran.ok then return { outcome = "raised", text = said(ran.values[1]) } end
+      for slot, name in ipairs(step.names) do
+        step.env[name] = ran.values[slot]
+      end
+      if #step.names > 0 then ran = { ok = true, count = 0, values = {} } end
+    end
+    for _, piece in ipairs(first) do
+      for _, name in ipairs(piece.names) do
+        self.modules[name] = true
+      end
+    end
+    for _, piece in ipairs(parts) do
+      for _, name in ipairs(piece.names) do
+        self.modules[name] = nil
+      end
+    end
     self.cells = cells
     if lead == "" then
       self.text = self.text .. (implied or "") .. " " .. entry .. "\n"
@@ -348,14 +482,16 @@ local class Session
     end
     local _, lines = self.text:gsub("\n", "")
     self.lines = lines
-    return { outcome = "ran", text = Repl.shown(values, count) }
+    -- A class may raise as it says how it reads.
+    local ok, text = pcall(Repl.shown, ran.values, ran.count)
+    return if ok then { outcome = "ran", text = text } else { outcome = "raised", text = said(text) } end
   end
 
   --- The names the session declared, sorted.
   function names(self): {string}
     local names: mut {string} = {}
     for name in pairs(self.cells) do
-      names[#names + 1] = name
+      if self.modules[name] == nil then names[#names + 1] = name end
     end
     table.sort(names)
     return names
@@ -376,7 +512,8 @@ function Repl.new(): Session?, string
     end }
   local cells: {string: any} = {}
   local loaded: mut {string: any} = {}
-  local session: Session = { text = "\n", lines = 1, cells = cells, found = found, loaded = loaded,
+  local modules: mut {string: boolean} = {}
+  local session: Session = { modules = modules, text = "\n", lines = 1, cells = cells, found = found, loaded = loaded,
     checker = Pipeline.kept_alone("repl", options, nil, false, false) }
   return session, ""
 end

@@ -65,8 +65,8 @@ const D='local d = require("mcp.desktop")\n';
   await f.evaluate(()=>0).catch(()=>{});f=await inner('#app');await p.evaluate(()=>{for(const w of document.querySelectorAll('.window.apps'))w.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));});await f.evaluate(()=>{});await p.mouse.move(5,5);await f.focus('#go');await p.keyboard.press('Control+j');await wait(200);ok('a key in the page itself',(await f.locator('#log').textContent()).split('KEY').length===3,await f.locator('#log').textContent());
   await say('bad','print(pcall(d.agent, {say=" "}))\nprint(#d.agents().agents)');await rest();ok('one that says nothing leaves no chat',await chats()===many,await chats());
   // What a terminal says in the sessions of the chat is there after the chat goes on.
-  await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent ask --model x/y between');await p.waitForFunction(()=>[...tab.kernel.live].filter(x=>!x.shell).length===0||![...tab.kernel.live].some(x=>x.words?.includes('ask')),null,{timeout:20000});
-  await say('after','print(1)');await rest();await t.type('cosmic agent sessions');await wait(2500);
+  await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent ask --model x/y between');await wait(700);await t.idle();
+  await say('after','print(1)');await rest();await p.evaluate(()=>tab.front().input.focus());await t.type('cosmic agent sessions');await wait(500);await t.idle();
   {const all=(await term()).split('agent sessions').at(-1);ok('chat and terminal lose nothing of each other',/between/.test(all)&&/x\/y\s+[23]\d\s.*one2/.test(all),all.slice(-900));}
   // What is unsent is not lost without a word.
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});await p.evaluate(()=>tab.front().input.focus());
