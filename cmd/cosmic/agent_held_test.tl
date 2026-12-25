@@ -846,7 +846,7 @@ local function test_a_chat_asks_about_a_path_on_its_terminal(tmp: string)
   searchable.share(base .. "/work")
   searchable.share(base .. "/home")
   local steps: {string} = {
-    'Host.request_access("../home/d\u{E4}ta", "r")\nprint("OPENED")',
+    'Host.request_access("../home/d\u{E4}ta", "r")\nHost.request_access("../home/d\u{E4}ta/a.txt", "r")\nprint("OPENED")',
     'print(pcall(Host.request_access, "../home/d\u{E4}ta/a.txt", "r"))\nprint((require("cosmic.fs").read("../home/d\u{E4}ta/a.txt")))',
     'Host.request_access("../home/d\u{E4}ta/a.txt", "w")',
     'print((require("cosmic.fs").read("../home/d\u{E4}ta/a.txt")))\nfor _ = 1, 2 do print(pcall(Host.request_access, "../home/other", "r")) end',

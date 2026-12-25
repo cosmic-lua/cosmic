@@ -2166,10 +2166,14 @@ local MOST_REFUSED <const> = 3
 local function opened_line(openings: Openings, tell: function(line: string)): {string}
   local first = openings.first
   local out: mut {string} = { first[1] or "agent", first[2] or "ask" }
+  local kept: mut {string} = {}
   for _, grant in ipairs(openings.opened) do
-    local there, _ = Fs.status(grant:match("^(.*):[rwxc]+$") or grant)
-    if there ~= nil and there.exists then
+    local path = grant:match("^(.*):[rwxc]+$") or grant
+    local real, _ = Fs.absolute(path)
+    -- A link in its place would be refused, and the session with it.
+    if real == path then
       out[#out + 1] = "--grant=" .. grant
+      kept[#kept + 1] = grant
     else
       tell("cosmic: agent: the session goes on without " .. grant .. ", which is gone")
     end
@@ -2177,6 +2181,7 @@ local function opened_line(openings: Openings, tell: function(line: string)): {s
   for at = 3, #first do
     out[#out + 1] = first[at]
   end
+  openings.opened = kept
   return out
 end
 
@@ -2193,6 +2198,22 @@ local function covered(config: Policy.Config, path: string): string?
   return if nearest == "" then nil else held end
 end
 
+--- The command line `got` with `more` grants.
+local function with_grants(got: Flags.Parsed, more: {string}): Flags.Parsed
+  local grants: mut {string} = {}
+  for _, list in ipairs({ got.all["--grant"] or {}, more }) do
+    for _, each in ipairs(list) do
+      grants[#grants + 1] = each
+    end
+  end
+  local all: mut {string: mut {string}} = {}
+  for name, values in pairs(got.all) do
+    all[name] = values
+  end
+  all["--grant"] = grants
+  return { ...got, all = all }
+end
+
 --- Decides on `request` of a session that runs held in `here`, by the judge where there is one, and by the person: why the
 --- path stays closed; nil where it is opened, and whether it was already. One that is new is put in `granted`.
 local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.Request, granted: mut {string},
@@ -2204,18 +2225,19 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
   end
   local now, now_why = config_of(r, got, here)
   if now == nil then return now_why, false end
+  -- With what this start of the session was granted, and does not have yet.
+  local soon, soon_why = config_of(r, with_grants(got, granted), here)
+  if soon == nil then return soon_why, false end
   local real, _ = Fs.absolute(request.path)
-  local open = if real ~= nil then covered(now, real) else nil end
-  if open ~= nil and request.letters:find("[^" .. open .. "]") == nil and request.letters ~= "" then
-    return nil, true
+  local open = if real ~= nil then covered(soon, real) else nil end
+  local function gives(held?: string): boolean
+    return held ~= nil and request.letters ~= "" and request.letters:find("[^" .. held .. "]") == nil
   end
+  if gives(open) then return nil, real ~= nil and gives(covered(now, real)) end
   -- A grant below another takes its place there, so it gives what that one gave too.
   local wanted, why = AgentGrant.wanted(request.path, request.letters .. (open or ""), here, r.io.env("HOME"), r.io.env("PATH"))
   if wanted == nil then return tostring(why), false end
   local grant = wanted.path .. ":" .. wanted.letters
-  for _, each in ipairs(granted) do
-    if each == grant then return nil, false end
-  end
   local refused_before = openings.refused[grant]
   if refused_before ~= nil then
     return refused_before .. " Do not ask again before the user writes", false
@@ -2227,18 +2249,12 @@ local function granting(r: Run, got: Flags.Parsed, here: string, request: Auto.R
     return "this run opened " .. tostring(MOST_GRANTED) .. " paths, and opens no more", false
   end
   -- What a start with it would refuse is refused before anyone is asked.
-  local grants: mut {string} = {}
-  for _, list in ipairs({ got.all["--grant"] or {}, granted, { grant } }) do
-    for _, each in ipairs(list) do
-      grants[#grants + 1] = each
-    end
+  local more: mut {string} = {}
+  for _, each in ipairs(granted) do
+    more[#more + 1] = each
   end
-  local all: mut {string: mut {string}} = {}
-  for name, values in pairs(got.all) do
-    all[name] = values
-  end
-  all["--grant"] = grants
-  local config, config_why = config_of(r, { ...got, all = all }, here)
+  more[#more + 1] = grant
+  local config, config_why = config_of(r, with_grants(got, more), here)
   if config == nil then return config_why, false end
   local held_to, held_why = tools_policy(here, config)
   if held_to == nil then return tostring(held_why), false end
@@ -2946,8 +2962,12 @@ local function run_all(read: verb_spec.Read, io?: verb.Io): integer
       local without = table.concat(from.granted, ", ");
       (io or standard).err("cosmic: agent: the session does not start with " .. without .. ": it goes on without")
       local kept: mut {string} = {}
-      for at, grant in ipairs(from.openings.opened) do
-        if at <= #from.openings.opened - #from.granted then kept[#kept + 1] = grant end
+      for _, grant in ipairs(from.openings.opened) do
+        local new = false
+        for _, each in ipairs(from.granted) do
+          if each == grant then new = true end
+        end
+        if not new then kept[#kept + 1] = grant end
       end
       from.openings.opened = kept
       for _, grant in ipairs(from.granted) do

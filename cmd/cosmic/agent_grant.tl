@@ -55,18 +55,69 @@ local function in_repository(path: string): boolean
   return #held.found > 0 or #held.unlisted > 0 or #held.out > 0
 end
 
---- Whether `path` holds a directory of `programs`, a PATH, or lies in one, or a link in one leads to it or below it.
+--- How many links on the way to a place are followed.
+local MOST_LINKS <const> = 40
+
+--- Each place that `path`, an absolute one, leads by: every link on its way, and last where it ends, there or not.
+local function places_of(path: string): {string}
+  local out: mut {string} = {}
+  local at = ""
+  local left: mut {string} = {}
+  local function push(text: string)
+    local parts: mut {string} = {}
+    for part in text:gmatch("[^/]+") do
+      parts[#parts + 1] = part
+    end
+    -- The next one is the last of `left`.
+    for n = #parts, 1, -1 do
+      local part = parts[n]!
+      left[#left + 1] = part
+    end
+  end
+  push(path)
+  while #left > 0 and #out < MOST_LINKS do
+    local part = table.remove(left)!
+    if part == ".." then
+      at = if at == "" then "" else Fs.dirname(at) end
+      if at == "/" then at = "" end
+    elseif part ~= "." then
+      local here = at .. "/" .. part
+      local target, _ = sys.readlink(here)
+      if target == nil then
+        at = here
+      else
+        out[#out + 1] = here
+        if target:sub(1, 1) == "/" then at = "" end
+        push(target)
+      end
+    end
+  end
+  out[#out + 1] = if at == "" then "/" else at end
+  return out
+end
+
+--- Whether who may write in `path` may change what `programs`, a PATH, runs: a directory of it, or a link in one, lies there
+--- or leads by there, also where it is not there yet.
 local function holds_programs(path: string, programs: string): boolean
+  local function leads_by(place: string): boolean
+    for _, each in ipairs(places_of(place)) do
+      if Fs.within(each, path) then return true end
+    end
+    return false
+  end
   for entry in programs:gmatch("[^:]+") do
-    local real, _ = Fs.absolute(entry)
-    if real ~= nil and (Fs.within(real, path) or Fs.within(path, real)) then return true end
-    local names, _ = sys.readdir(real or entry)
-    -- One that is not there runs nothing; one that cannot be read may hold a link.
-    if names == nil and real ~= nil then return true end
-    for name, kind in pairs(names or {}) do
-      if kind ~= "dir" and kind ~= "file" then
-        local target, _ = Fs.absolute(entry .. "/" .. name)
-        if target ~= nil and Fs.within(target, path) then return true end
+    if entry:sub(1, 1) == "/" then
+      if leads_by(entry) then return true end
+      local places = places_of(entry)
+      local real = places[#places] or entry
+      if Fs.within(path, real) then return true end
+      local names, _ = sys.readdir(real)
+      if names == nil then
+        local there, _ = Fs.status(real)
+        if there == nil or there.exists then return true end
+      end
+      for name, kind in pairs(names or {}) do
+        if kind ~= "dir" and kind ~= "file" and leads_by(real .. "/" .. name) then return true end
       end
     end
   end
