@@ -2,7 +2,8 @@
 // text in color. A key is shown at once, in the color of what it was typed in; then cosmic (cosmic/highlight.tl) reads the
 // text, and only the lines that it colors otherwise are written again.
 const PLAIN_FROM = 400_000, encoder = new TextEncoder();
-const el = (name, className) => Object.assign(document.createElement(name), {className});
+/** A new node of the class `className`. */
+export const el = (name, className) => Object.assign(document.createElement(name), {className});
 
 /** The lines of `text`, each as [[part, kind], …], from cosmic's `spans`: [offset, length, kind, …], in bytes, from 1. */
 function lines(text, spans) {

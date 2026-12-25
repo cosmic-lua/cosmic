@@ -73,14 +73,15 @@ export class Verbs {
     // Here the page keeps the keys, as no program in the tab is to read one.
     if (verb === 'agent' && rest[0] === 'key') return this.asked(rest, io);
     if (verb === 'key') return this.asked(words, io);
-    if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
+    const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '');
+    if (works && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
     if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
     // An agent's sandbox here is the instance its snippets run in.
-    if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
+    if (works && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
     this.terminal.named?.(['cosmic', ...words].join(' '));
     // The window of the chat has the same sessions, and one program at a time has a session.
-    const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? ''), goes_on = verb === 'agent' && (rest[0] === 'resume' || rest.some(word => /^--(continue|session)(=|$)/.test(word)));
+    const goes_on = verb === 'agent' && (rest[0] === 'resume' || rest.some(word => /^--(continue|session)(=|$)/.test(word)));
     const usual = '/home/tab/.local/share', given = new URL(io.env.XDG_DATA_HOME || (io.env.HOME ?? '/home/tab') + '/.local/share', 'file:///').pathname.replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
     let sessions = given;
     // One program at a time writes the sessions: where another does, a new one has its own.
