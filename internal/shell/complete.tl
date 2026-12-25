@@ -60,7 +60,7 @@ function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
     local bare = typed:gsub("\\(.)", "%1"):gsub("['\"]", "")
     if first and bare:find("/", 1, true) == nil then
       local function offer(name: string)
-        if name:sub(1, #bare) == bare then found[name .. " "] = true end
+        if name:sub(1, #bare) == bare then found[Syntax.quote(name) .. " "] = true end
       end
       for name in pairs(shell.builtins) do
         offer(name)

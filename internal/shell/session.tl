@@ -20,6 +20,7 @@ local Programs = require("internal.shell.programs")
 local Shells = require("internal.shell.shell")
 local Signal = require("cosmic.signal")
 local Syntax = require("internal.shell.syntax")
+local TerminalText = require("internal.build.terminal_text")
 local sys = require("cosmic.sys")
 
 local type Shell = Shells.Shell
@@ -147,7 +148,7 @@ end
 local function prompt(shell: Shell, more: boolean): string
   if more then return shell:get("PS2") or "> " end
   local home = shell:get("HOME") or ""
-  local cwd = shell.cwd
+  local cwd = TerminalText.escape(shell.cwd, { strict_utf8 = true })
   if home ~= "" and home ~= "/" and (cwd == home or cwd:sub(1, #home + 1) == home .. "/") then
     cwd = "~" .. cwd:sub(#home + 1)
   end
@@ -228,7 +229,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
           shell:writes(2):flush()
         end
         local read, why = require("internal.build.line_editor").read(0, 2, last or "", plain, keys, finish)
-        if read == nil then Flow.leave(1, why.message) end
+        if read == nil then Flow.give_up(why) end
         dropped = read.outcome == "interrupted"
         line = if read.outcome == "line" then read.text else false end
       elseif interactive then
@@ -272,8 +273,10 @@ local function converse(shell: Shell, input: Flow.Input): integer
       list = read.list
     end)
     if stopped or dropped or (quit ~= nil and quit.status == 130) then
-      if not interactive then return 130 end
+      if not interactive or shell.session.ended then return 130 end
       if not dropped then newline(shell) end
+      -- The editor took the key, and no signal came of it.
+      if dropped and shell.traps["INT"] ~= nil then shell.caught[#shell.caught + 1] = "INT" end
       entry, waits, until_line = "", {}, nil
       shell.status = 130
     elseif quit ~= nil then

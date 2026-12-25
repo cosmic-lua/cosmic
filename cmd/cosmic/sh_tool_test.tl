@@ -57,7 +57,7 @@ local function test_a_terminal_has_the_keys_of_a_line_editor()
     { after = "% ", keys = "\27[A\27[A\r" },
     { after = "\n\27[?2004labc\r\n", keys = "" },
     { after = "% ", keys = "dropped\3" },
-    { after = "^C\r\n", keys = "" },
+    { after = "^C", keys = "" },
     { after = "% ", keys = "echo =$?=\r" },
     { after = "\n\27[?2004l=130=\r\n", keys = "" },
     -- A program has the terminal as it is without the editor: it echoes, and gives a line at its end.
@@ -83,5 +83,42 @@ local function test_a_signal_at_the_prompt_puts_the_terminal_back()
   assert(sys.kill(on.child.pid, sys.SIGHUP))
   assert(assert(on.child:wait()).signal == sys.SIGHUP)
   assert(termios.same(assert(sys.tcgetattr(on.master)), fresh, system), "the terminal was not put back")
+  assert(sys.close(on.master))
+end
+
+--- What ends a line and a program at the terminal leaves the shell at its prompt: Ctrl-C while a program runs, and a
+--- signal sent to the shell. Both run the trap that there is.
+local function test_an_interrupt_leaves_the_prompt()
+  local on = start(Fs.temp_dir())
+  for _ = 1, 5 do
+    typed(on.master, { { after = "% ", keys = "/bin/sh -c 'echo on; exec sleep 9'\r" }, { after = "\27[?2004lon\r\n", keys = "\3" } })
+  end
+  typed(on.master, { { after = "% ", keys = "typed" }, { after = "% typed", keys = "" } })
+  assert(sys.kill(on.child.pid, sys.SIGINT))
+  typed(on.master, {
+    { after = "% ", keys = "trap 'echo caught' INT\r" },
+    { after = "\27[?2004l", keys = "" },
+    { after = "% ", keys = "x\3" },
+    { after = "^C", keys = "" },
+    { after = "% ", keys = "echo next\r" },
+    { after = "caught\r\n", keys = "" },
+    { after = "% ", keys = "exit 3\r" },
+  })
+  assert(assert(on.child:wait()).code == 3)
+  assert(sys.close(on.master))
+end
+
+--- What is typed ahead of a command is the command's, and what a job writes beside the prompt begins each row.
+local function test_a_command_has_what_was_typed_ahead()
+  local on = start(Fs.temp_dir())
+  typed(on.master, {
+    { after = "% ", keys = "/bin/sh -c 'read v; echo =$v='\rone\r" },
+    { after = "=one=\r\n", keys = "" },
+    { after = "% ", keys = "read v; echo =$v=\rtwo\r" },
+    { after = "=two=\r\n", keys = "" },
+    { after = "% ", keys = "(sleep 0.2; echo a; echo b) &\r" },
+    { after = "a\r\nb\r\n", keys = "exit\r" },
+  })
+  assert(assert(on.child:wait()).code == 0)
   assert(sys.close(on.master))
 end

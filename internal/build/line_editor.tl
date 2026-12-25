@@ -2,8 +2,9 @@
 --- typed before, Tab, and Ctrl-A, B, C, D, E, F, K, L, N, P, U and W.
 ---
 --- [`LineEditor.State`] is the line and its keys, and asks nothing of the system; [`LineEditor.read`] is the terminal
---- around it. The terminal is raw only while a line is read, so what runs between two lines has it as it was. A raw
---- terminal makes no signal of a key: Ctrl-C gives the line up, and Ctrl-Z does nothing.
+--- around it. The terminal is raw only while a line is read, so what runs between two lines has it as it was, and what is
+--- typed ahead of it. A raw terminal makes no signal of a key: Ctrl-C gives the line up, and Ctrl-Z does nothing. It goes
+--- on to do what it did at the ends of lines, for what runs beside the line writes them.
 
 local Defer = require("cosmic.defer")
 local Descriptor = require("internal.shell.descriptor")
@@ -16,7 +17,7 @@ local sys = require("cosmic.sys")
 
 --- One character at the start of a text, or at its end.
 local FIRST <const> = "^[^\128-\191][\128-\191]*"
-local LAST <const> = "[^\128-\191][\128-\191]*$"
+local LAST <const> = "[^\128-\191]?[\128-\191]*$"
 
 --- How many lines a history keeps.
 local KEPT <const> = 1000
@@ -72,6 +73,22 @@ local function ends_at(text: string, columns: integer): integer, integer
   return row, taken
 end
 
+--- `text` as it is shown: a tab as two spaces, and what the terminal would act on, or is no character, escaped. The
+--- joiners of emoji and of words stay.
+local function visible(text: string): string
+  if text:find("[\0-\31\127-\255]") == nil then return text end
+  text = text:gsub("\t", "  ")
+  local out: mut {string} = {}
+  local at = 1
+  while true do
+    local from, to = text:find("\226\128[\140\141]", at)
+    out[#out + 1] = TerminalText.escape(text:sub(at, (from or 0) - 1), { strict_utf8 = true })
+    if from == nil then return table.concat(out) end
+    out[#out + 1] = text:sub(from, to)
+    at = from + 3
+  end
+end
+
 --- `prompt` without the escapes in it, which move nothing: its colors, and what it tells the terminal of itself.
 local function bare(prompt: string): string
   return (prompt:gsub("\27%[[0-?]*[ -/]*[@-~]", ""):gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\7\27]*\27\\", ""))
@@ -94,7 +111,7 @@ local function in_columns(words: {string}, columns: integer): string
   local widest = 0
   for i, word in ipairs(words) do
     if i > SHOWN then break end
-    cells[i] = TerminalText.lines(word):gsub("%s+$", "")
+    cells[i] = TerminalText.escape(word, { strict_utf8 = true }):gsub("%s+$", "")
     widest = math.max(widest, utf8.len(cells[i]!) or #cells[i]!)
   end
   local across = math.max(1, columns // (widest + 2))
@@ -124,7 +141,7 @@ local enum Outcome
   "end"
 end
 
---- What outlives a line: those before it, and the keys that came after its Enter.
+--- What outlives a line: those before it, and the keys read past its end.
 local record History
   lines: mut {string}
   mut ahead: string
@@ -196,14 +213,15 @@ local class Line
     end
     local up = if self.clear then "\27[H\27[2J" elseif self.row > 0 then ("\27[%dA"):format(self.row) else "" end
     self.clear = false
-    local before = bare(self.prompt) .. self.left
+    local left, right = visible(self.left), visible(self.right)
+    local before = visible(bare(self.prompt)) .. left
     local row, column = ends_at(before, columns)
-    local last, taken = ends_at(before .. self.right, columns)
+    local last, taken = ends_at(before .. right, columns)
     -- A terminal waits at the end of a full row: a caret there goes on to the next.
     if column == columns then
       row, column = row + 1, 0
     end
-    local text = up .. "\r\27[J" .. self.prompt .. self.paint(self.left .. self.right)
+    local text = up .. "\r\27[J" .. self.prompt .. self.paint(left .. right)
     if taken == columns then
       text = text .. "\r\n"
       last = last + 1
@@ -273,7 +291,7 @@ local class Line
       end
       if self.history.pasting == true and c == "\27" then continue end
       if key == "\r" or key == "\n" then
-        self.rest = keys:sub(if key == "\r" and keys:sub(at, at) == "\n" then at + 1 else at end)
+        self.rest = keys:sub(at)
         return "line"
       elseif key == "\3" then
         self.rest = keys:sub(at)
@@ -309,7 +327,9 @@ local class Line
         self.left = self.left:gsub("[^%s]*%s*$", "")
       elseif key == "\t" then
         local finish = self.finish
-        if finish ~= nil and self.history.pasting ~= true then
+        if self.history.pasting == true then
+          self.left = self.left .. "\t"
+        elseif finish ~= nil then
           self:go_on(finish)
         else
           self.left = self.left .. "  "
@@ -370,11 +390,31 @@ local function columns_of(fd: integer): integer
   return if size ~= nil and size.columns > 0 then size.columns else 80 end
 end
 
+--- The keys that the terminal `input` has, at least one, or "" at its end. They are read one byte at a time, up to one that
+--- may end the line: what comes after it stays in the terminal, for what the line runs.
+local function pressed(input: integer): (string) | (nil, Failure)
+  local out: mut {string} = {}
+  while true do
+    local ready, late = Poll.readable(input, if #out > 0 then 0 else nil end)
+    if ready == nil then
+      if late.kind == "timeout" then return table.concat(out) end
+      return nil, late
+    end
+    local key, _, errno = sys.read(input, 1)
+    if key ~= nil then
+      out[#out + 1] = key
+      if key == "" or key:find("[\r\n\3\4]") ~= nil then return table.concat(out) end
+    elseif errno ~= sys.EAGAIN and errno ~= sys.EINTR then
+      return nil, Failure.system(errno)
+    end
+  end
+end
+
 function LineEditor.read(input: integer, output: integer, prompt: string, paint: LineEditor.Paint,
                          history: LineEditor.History, finish?: LineEditor.Finish): (LineEditor.Answer) | (nil, Failure)
   local saved, _, errno = sys.tcgetattr(input)
   if saved == nil then return nil, Failure.system(errno) end
-  local raw, _, refused = sys.tcraw(input)
+  local raw, _, refused = sys.tcraw(input, true)
   if not raw then return nil, Failure.system(refused) end
   local _ <close> = Defer.new(function()
     local _, _ = Descriptor.write(output, "\27[?2004l")
@@ -403,15 +443,10 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
       end
       return { outcome = outcome, text = text, pasted = history.pasting == true }
     end
-    local ready, late = Poll.readable(input)
-    if ready == nil then return nil, late end
-    local keys, _, failed = sys.read(input, 4096)
+    local keys, lost_keys = pressed(input)
+    if keys == nil then return nil, lost_keys end
     if keys == "" then return { outcome = "end", text = "", pasted = false } end
-    if keys ~= nil then
-      history.ahead = history.ahead .. keys
-    elseif failed ~= sys.EAGAIN and failed ~= sys.EINTR then
-      return nil, Failure.system(failed)
-    end
+    history.ahead = history.ahead .. keys
   end
 end
 
