@@ -739,10 +739,10 @@ local function test_a_chat_turns_auto_mode_on_and_off(tmp: string)
     local code = 'local _, why = require("cosmic.http").get("https://auto.invalid/", { timeout_ns = 20000000000 })\nprint(why)'
     return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(turns), name = "run", input = { code = code } } },
       stop_reason = "tool_use" }))
-  end, nil, "/auto\nfirst\n/auto maybe\n/auto on\nsecond\n")
+  end, nil, "/auto\nfirst\n/auto off please\n/auto on\nsecond\n")
   assert(ran.code == 0 and turns == 4 and judges == 1, tostring(turns) .. " " .. tostring(judges) .. ": " .. ran.err)
   assert(ran.out:find("asked 0", 1, true) ~= nil and ran.out:find("asked 1", 1, true) ~= nil, ran.out)
-  local off, bad, on = ran.err:find("auto mode is off", 1, true), ran.err:find("/auto takes on or off", 1, true), ran.err:find("auto mode is on", 1, true)
+  local off, bad, on = ran.err:find("auto mode is off: each new host stays closed", 1, true), ran.err:find("/auto takes on or off", 1, true), ran.err:find("auto mode is on", 1, true)
   assert(off ~= nil and bad ~= nil and on ~= nil and off < bad and bad < on, ran.err)
 end
 

@@ -35,7 +35,12 @@ local function test_a_running_program_is_reached_at_its_socket(tmp: string)
         return { at = count }
       end }),
     McpServer.structured_tool(Shape.record_of("Step"), Shape.record_of("Place"), {
-      name = "where", description = "Says where it is.", annotations = { readOnlyHint = true },
+      name = "where", description = "Says where it is.", annotations = { readOnlyHint = true, openWorldHint = false },
+      call = function(_: Step, _: McpServer.Call): (Place) | (nil, Failure)
+        return { at = count }
+      end }),
+    McpServer.structured_tool(Shape.record_of("Step"), Shape.record_of("Place"), {
+      name = "fetch", description = "Reads a page.", annotations = { readOnlyHint = true },
       call = function(_: Step, _: McpServer.Call): (Place) | (nil, Failure)
         return { at = count }
       end }) } }
@@ -57,10 +62,10 @@ local function test_a_running_program_is_reached_at_its_socket(tmp: string)
         Poll.spawn(function() local _, _ = server:serve_stdio(conn, conn) end)
       end
     end)
-    assert(#assert(AgentMcp.tools(set, "player")) == 2)
+    assert(#assert(AgentMcp.tools(set, "player")) == 3)
     -- Which tool only reads is the server's own word; one that says nothing, is not there, or cannot be asked does not.
     assert(AgentMcp.only_reads(set, "player", "where") and not AgentMcp.only_reads(set, "player", "step") and
-        not AgentMcp.only_reads(set, "player", "none") and not AgentMcp.only_reads(set, "planted", "where"))
+        not AgentMcp.only_reads(set, "player", "none") and not AgentMcp.only_reads(set, "player", "fetch") and not AgentMcp.only_reads(set, "planted", "where"))
     for want = 1, 2 do
       local gave = assert(AgentMcp.call(set, "player", "step", { by = 1 }))
       assert(assert(Json.object_of(gave["structuredContent"]))["at"] == want)

@@ -123,6 +123,7 @@ local Grant = require("cosmic.relay.grant")
 local sys = require("cosmic.sys")
 local Hash = require("cosmic.hash")
 local Worker = require("cosmic.agent.worker")
+local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local Number = require("cosmic.number")
 local String = require("cosmic.string")
@@ -825,12 +826,22 @@ local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function
   end
 end
 
+--- An act of a snippet that a judge is asked about.
+local record Meant
+  --- What it does, and with what ([`Judge.Act`]).
+  does: string
+  given?: string
+  --- The commit that a push would send.
+  head?: string
+end
+
 --- What a snippet's call of the agent would change outside its sandbox, for the judge; nil for one that changes nothing
 --- there.
-local function act_of(s: Agent.Session, call: Agent.Call): Judge.Act?
+local function act_of(s: Agent.Session, call: Agent.Call): Meant?
   local input = call.input
   local function named(field: string): string
-    return Json.quote(Json.string_of(input[field]) or "")
+    local name = Json.string_of(input[field]) or ""
+    return Json.quote(String.cut(name, 200)) .. (if #name > 200 then " (cut)" else "" end)
   end
   if call.name == "git.push" or call.name == "github.pr" then
     local forge = s.github
@@ -841,7 +852,11 @@ local function act_of(s: Agent.Session, call: Agent.Call): Judge.Act?
       if origin ~= nil then where = where .. ", " .. AgentGithub.key(origin) end
     end
     if call.name == "git.push" then
-      return { does = "push HEAD to the branch " .. named("branch") .. " of " .. where }
+      local repo, _ = Git.open(s.cwd, { plain = true })
+      local found = if repo ~= nil then AgentGithub.carried(repo) else nil end
+      local does = "push HEAD to the branch " .. named("branch") .. " of " .. where
+      if found == nil then return { does = does } end
+      return { does = does, given = found.given, head = found.head }
     end
     return { does = "open a pull request on " .. where, given = Json.encode(input) }
   end
@@ -859,11 +874,28 @@ end
 local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Backend)
   local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
     return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
-  end, function(note: Auto.Note) told(r, note) end)
+  end, function(note: Auto.Note) told(r, note) end, nil, "not sure, so the agent is to ask you: ")
   s.before = function(call: Agent.Call): string?
-    local act = if call.caller == "code" and auto_on(r, got) then act_of(s, call) else nil end
+    if call.caller ~= "code" then return nil end
+    if not auto_on(r, got) then
+      local forge = s.github
+      if forge ~= nil then forge.judged = nil end
+      return nil
+    end
+    local act = act_of(s, call)
     if act == nil then return nil end
-    return judged:refusal(act.does, act.given)
+    local refused = judged:refusal(act.does, act.given)
+    local forge = s.github
+    if call.name == "git.push" and forge ~= nil then
+      -- A yes is for the commit that was judged, not for one that HEAD moved to while the judge thought.
+      local allowed: mut {string: string} = {}
+      local head = act.head
+      if refused == nil and head ~= nil then
+        allowed[Json.string_of(call.input["branch"]) or ""] = head
+      end
+      forge.judged = allowed
+    end
+    return refused
   end
 end
 
@@ -1391,15 +1423,17 @@ local function pictures_in(r: Run, line: string): {Attachment.Item}
   return items
 end
 
---- Does `line` where it is `/auto`, `/auto on` or `/auto off`: whether it was.
+--- Does `line` where it is `/auto`, `/auto on` or `/auto off`: whether it was. `/auto` with other words is told so, and
+--- never sent to the model.
 local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
-  local word = line:match("^/auto%s*$") or line:match("^/auto%s+(%S+)%s*$")
-  if word == nil then return false end
+  local rest = line:match("^/auto$") or line:match("^/auto%s+(.*)$")
+  if rest == nil then return false end
+  local word = if rest == "/auto" then "" else String.trim(rest) end
   if not answers(r, got) then
     r.io.err("cosmic: agent: auto mode judges the hosts that the sandbox refuses, and this chat has none to judge")
     return true
   end
-  if word ~= "on" and word ~= "off" and line:match("^/auto%s*$") == nil then
+  if word ~= "on" and word ~= "off" and word ~= "" then
     r.io.err("cosmic: agent: /auto takes on or off, or nothing to switch it")
     return true
   end
@@ -1407,8 +1441,10 @@ local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
   r.auto = on
   local tell = r.tell_auto
   if tell ~= nil then tell(on) end
-  r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model answers for you, and asks you where it is not sure"
-    else "off: you are asked" end))
+  local unasked = "pushes, pull requests and MCP calls are made with no question"
+  r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model judges each new host, push, pull request and MCP call"
+    elseif asks(r, got) then "off: you are asked about each new host, and " .. unasked
+    else "off: each new host stays closed, and " .. unasked end))
   return true
 end
 
