@@ -3,7 +3,8 @@ import {from64} from './kernel.js';
 import {raster} from './drop.js';
 import {Colors, el} from './highlight.js';
 import {Talk} from './prompt.js';
-const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
+import {ends} from './sight.js';
+const PRINTED_MOST = 400_000, PART = 3000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
 
 /** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
 const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
@@ -26,6 +27,11 @@ const holds_key = text => {
   return /\S{200,}/.test(text) || bare(said) !== said || /\b(password|passphrase|passcode|pass|secret|token|key)\b[^.?!]{0,20}?\s(?=[^\s/.]*\d)(?=[^\s/.]*[a-z])[^\s/.]{6,}/i.test(text);
 };
 
+const lines_in = node => node.textContent.split('\n').length - 1;
+/** Says how high `part`, which has `more` lines now, is until it was in sight once. */
+const sized = (part, more) => { part.lines += more; part.style.containIntrinsicBlockSize = `auto ${part.lines * 1.4}em`; };
+const words_of = node => node.classList.contains('talk') ? Talk.words(node) : node.textContent;
+
 export class Terminal {
   constructor(body) {
     Object.assign(this, {past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
@@ -40,6 +46,7 @@ export class Terminal {
     this.live.append(this.prompt, line, this.go); this.live.addEventListener('input', () => { this.go.hidden = true; this.aim(); });
     this.prompt.onclick = event => { if (!this.live.classList.contains('aims')) return; event.stopPropagation(); this.to = this.live.classList.contains('agents') ? 'shell' : 'agent'; this.mark(); this.input.focus({preventScroll: true}); }; this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
+    this.end = ends(this.node); this.end.watch(this.out);
     this.node.onclick = event => {
       if (event.target.closest('.talk')) return;
       const line = event.target.closest('.types')?.textContent;
@@ -128,10 +135,22 @@ export class Terminal {
     this.tail = ''; this.prompt.textContent = '';
     this.add(image, 100 + text.length / 100 + width * height / 1000);
   }
-  /** Adds `node` to what was printed, and drops the oldest where that is too much: `cost` is in characters, or what a picture weighs as them. */
+  /** Adds `node` to what was printed, and drops the oldest where that is too much: `cost` is in characters, or what a picture weighs as them.
+   *  The lines stand in parts, of which the browser lays out those in sight alone (style.css): a line in a full terminal then costs nothing. */
   add(node, cost) {
-    node.cost = cost; this.out.append(node);
-    for (this.size += cost; this.size > PRINTED_MOST;) { const first = this.talk?.holds() && this.out.firstChild === this.talk.log ? this.out.childNodes[1] : this.out.firstChild; if (!first || first === this.out.lastChild) break; this.size -= first.cost ?? 0; first.remove(); }
+    const {out, talk} = this, is_part = one => !!one?.classList.contains('part');
+    let part = out.lastChild;
+    node.cost = cost;
+    if (node.classList.contains('talk')) out.append(node); else {
+      if (!is_part(part) || (part.holds >= PART && part.lastChild.textContent.endsWith('\n'))) { part = Object.assign(el('span', 'part'), {holds: 0, lines: 0}); out.append(part); }
+      part.append(node); part.holds += cost; sized(part, lines_in(node));
+    }
+    for (this.size += cost; this.size > PRINTED_MOST;) {
+      const first = talk?.holds() && out.firstChild === talk.log ? out.childNodes[1] : out.firstChild, oldest = is_part(first) ? first.firstChild : first;
+      if (!oldest || oldest === node) break;
+      this.size -= oldest.cost ?? 0; oldest.remove();
+      if (is_part(first)) if (first.firstChild) sized(first, -lines_in(oldest)); else first.remove();
+    }
   }
   /** Puts `text` before the line being typed, in the colors its own escapes ask for. */
   put(text, kind) {
@@ -144,8 +163,11 @@ export class Terminal {
     for (const [i, part] of text.split(/\x1b\[([\d;]*)m/).entries()) {
       if (i % 2) { this.colored(part); continue; }
       if (!part) continue;
-      const node = el('span', [kind, ...this.colors].join(' ') + (/[█▀▄]{4}/.test(part) ? ' dense' : ''));
-      node.textContent = part; this.add(node, part.length);
+      for (let at = 0, end; at < part.length; at = end) {
+        end = part.indexOf('\n', at + PART) + 1 || part.length;
+        const text = part.slice(at, end);
+        this.add(Object.assign(el('span', [kind, ...this.colors].join(' ') + (/[█▀▄]{4}/.test(text) ? ' dense' : '')), {textContent: text}), text.length);
+      }
     }
   }
   /** Prints what the tab has to say while a line is being typed. */
@@ -163,10 +185,16 @@ export class Terminal {
     }
     this.colors = [...colors];
   }
+  /** What was printed, the last first: the pieces of text, and the talks. */
+  *printed() {
+    for (let one = this.out.lastChild; one; one = one.previousSibling)
+      if (one.classList.contains('talk')) yield one; else for (let node = one.lastChild; node; node = node.previousSibling) yield node;
+  }
   /** What it shows, for `back`, but for a key that a line held: the last of the text with its colors, and of the lines typed. */
   kept(most = 40_000) {
     const all = [], text = [];
-    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const talk = node.classList?.contains('talk'), part = (talk ? Talk.words(node) : node.textContent).slice(-left); left -= part.length; all.push([talk ? 'said' : node.className, part]); }
+    let left = most;
+    for (const node of this.printed()) { if (left <= 0) break; const part = words_of(node).slice(-left); left -= part.length; all.push([node.classList.contains('talk') ? 'said' : node.className, part]); }
     // A key and its name may be in two colors, so a line is masked as a whole, and one that holds a key loses its colors.
     const put = (name, part) => { if (text.at(-1)?.[0] === name) text.at(-1)[1] += part; else if (part) text.push([name, part]); };
     let line = [];
@@ -208,7 +236,7 @@ export class Terminal {
   link(url) {
     if (!/^https?:\/\//.test(url)) return;
     this.put(this.tail, ''); this.tail = ''; this.prompt.textContent = '';
-    this.out.append(Object.assign(el('a'), {href: url, textContent: url, target: '_blank', rel: 'noopener noreferrer'}));
+    this.add(Object.assign(el('a'), {href: url, textContent: url, target: '_blank', rel: 'noopener noreferrer'}), url.length);
     this.down();
   }
   /** Puts the names of `files` in the line being typed, written as a shell reads them. */
@@ -223,7 +251,7 @@ export class Terminal {
     return {columns: Math.max(1, Math.floor((clientWidth - 32) / (size * .6))), rows: Math.max(1, Math.floor((clientHeight - 29) / (size * 1.4)))};
   }
   /** What it shows, but for a line being typed. */
-  text() { return [...this.out.childNodes].map(node => node.classList?.contains('talk') ? Talk.words(node) : node.textContent).join('') + this.tail.replace(/\x1b\[[\d;]*m/g, ''); }
+  text() { return [...this.printed()].reverse().map(words_of).join('') + this.tail.replace(/\x1b\[[\d;]*m/g, ''); }
   /** Enters `line`, for the program that runs or for the shell, and waits `ms` for the prompt: what was printed, and the status. */
   async watched(line, ms, signal) {
     this.watching = true;
@@ -246,7 +274,7 @@ export class Terminal {
     stop();
     return {output, ended, status: this.status};
   }
-  down() { this.node.scrollTop = this.node.scrollHeight; }
+  down() { this.end.down(); }
   clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; if (this.talk?.holds()) this.add(this.talk.log, this.talk.log.cost); }
 
   /** Reads one line, asked for by `question`; `hidden` shows none of it. */
@@ -344,8 +372,8 @@ export class Terminal {
   /** The end of what it showed since the agent last heard of it, with no key in it. */
   since(most = 3000) {
     let text = '';
-    for (let node = this.out.lastChild; node && node !== this.talk.log && node !== this.told && text.length < 2 * most; node = node.previousSibling) text = (node.classList?.contains('talk') ? Talk.words(node) : node.textContent).slice(-2 * most) + text;
-    this.told = this.out.lastChild;
+    for (const node of this.printed()) { if (node === this.talk.log || node === this.told || text.length >= 2 * most) break; text = words_of(node).slice(-2 * most) + text; }
+    this.told = this.printed().next().value;
     // A line that is cut may be the end of a key. A long word is no word, and slow to look for keys in.
     if (text.length > most) text = text.slice(-most).replace(/^[^\n]*\n?/, '');
     return bare(text.replace(/\S{200,}/g, '…')).replace(/((?:authorization|passw(?:or)?d|secret|token|api[-_ ]?key)["']?\s*[:=]).*/gi, '$1 …').replace(/\b(sshpass|redis-cli|mysql|psql)\b.*/g, '$1 …').trim();

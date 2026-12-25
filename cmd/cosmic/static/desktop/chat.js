@@ -2,6 +2,7 @@
 // agent does shows on the desktop; the talk has one quiet line for it, which opens to what was run.
 import {quoted} from './comment.js';
 import {Ear} from './hear.js';
+import {ends} from './sight.js';
 import {bare} from './terminal.js';
 
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
@@ -19,7 +20,7 @@ export class Chat {
    *  same session may run in a terminal. */
   constructor(body, page) {
     Object.assign(this, {page, id: null, agent: null, program: null, busy: false, sent: [], calls: new Map(), live: null, turn: null, starting: null, epoch: 0});
-    this.log = el('div', 'talk'); this.log.role = 'log';
+    this.log = el('div', 'talk'); this.log.role = 'log'; this.end = ends(this.log);
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', 'stop', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
     this.text.dataset.path = 'chat.txt';
@@ -47,10 +48,12 @@ export class Chat {
   /** Adds `node`, and keeps the end in sight for whoever reads there. */
   add(node, before = null) {
     const {log} = this, end = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    // What the person opens, as the line of a turn, moves nothing.
+    if (node.localName !== 'details') this.end.watch(node);
     log.insertBefore(node, before); if (end) this.down();
     return node;
   }
-  down() { this.log.scrollTop = this.log.scrollHeight; }
+  down() { this.end.down(); }
   /** Shows a question of the agent's, {text, choices, fields}, whose answer is said as the person's. It is kept, as the page may
    *  go before they answer, and goes with the next thing that they say. */
   asks(question, kept = false) {
