@@ -8,12 +8,12 @@ const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
  *  It stands on nothing outside of it, as its text also goes into the frame of a page (frame.html), which has no other code of ours.
  *  `moved()` is called once it has scrolled. */
 export function finder(root, says, moved = () => {}) {
-  const MOST = 10_000, AGAIN_MS = 200, BLOCK = /^(address|article|aside|blockquote|br|button|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|td|th|tr|ul)$/;
+  const MOST = 50_000, AGAIN_MS = 200, BLOCK = /^(address|article|aside|blockquote|br|button|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|td|th|tr|ul)$/;
   const NOT = 'script, style, template, noscript, textarea, select, option, iframe, svg, #ask, [hidden]', APART = '\0';
-  let query = '', marks = [], now = -1, waits = null;
+  let query = '', marks = [], places = [], now = -1, waits = null;
   const paint = (name, ranges) => { if (self.CSS?.highlights) { if (ranges.length) CSS.highlights.set(name, new Highlight(...ranges)); else CSS.highlights.delete(name); } };
   /** Whether the person could come to see what is in `node`, by a scroll or by a press on a summary. */
-  const seen = node => !node.checkVisibility || node.checkVisibility() || !!node.closest('details:not([open])');
+  const seen = node => !node.checkVisibility || node.checkVisibility({visibilityProperty: true}) || !!node.closest('details:not([open])');
   /** The text of all, and where each piece of it stands. */
   const read = () => {
     const walk = document.createTreeWalker(root, 5, node => node.nodeType === 3 ? 1 : node.matches(NOT) ? 2 : 1), pieces = [], blocks = new Map();
@@ -66,8 +66,8 @@ export function finder(root, says, moved = () => {}) {
   const tell = () => { paint('found', marks); paint('found-now', marks.slice(now, now + 1)); says({count: marks.length, now: now + 1, more: marks.length === MOST}); };
   const look = () => {
     clearTimeout(waits); waits = null;
-    const was = marks[now], {text, pieces} = query.trim() ? read() : {text: '', pieces: []};
-    marks = [];
+    const was = marks[now], was_at = places[now], {text, pieces} = query.trim() ? read() : {text: '', pieces: []};
+    marks = []; places = [];
     let at = 0, from = null;
     // A space of the page may be the end of a line in its source.
     const what = new RegExp(query.trim().split(/\s+/).map(word => word.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+'), 'giu'), shown = new Map();
@@ -76,10 +76,12 @@ export function finder(root, says, moved = () => {}) {
       const [node, start] = place(index), [last, end] = place(index + length - 1), parent = node.parentElement ?? root;
       if (!shown.has(parent)) shown.set(parent, seen(parent));
       if (!shown.get(parent)) continue;
+      places.push(index);
       if (marks.push(new StaticRange({startContainer: node, startOffset: start, endContainer: last, endOffset: end + 1})) === MOST) break;
     }
-    // The one that was shown stays so, or the next one after it.
-    if (was) { const piece = pieces.findIndex(({node}) => node === was.startContainer), order = new Map(pieces.map(({node}, i) => [node, i])); if (piece >= 0) from = marks.findIndex(mark => { const i = order.get(mark.startContainer); return i > piece || (i === piece && mark.startOffset >= was.startOffset); }); }
+    // The one that was shown stays so, or the next one after it. Text before it may have come or gone; where its own did, it is
+    // looked for at the same distance from the start.
+    if (was) { const piece = pieces.find(({node}) => node === was.startContainer), least = piece ? piece.from + was.startOffset : was_at; from = places.findIndex(place => place >= least); }
     now = from === null ? near() : from < 0 ? marks.length - 1 : from;
     tell();
   };
@@ -95,18 +97,25 @@ export function finder(root, says, moved = () => {}) {
 }
 
 /** The bar in which the person says what to find. `front()` gives the window in front, whose `finds(says)` looks in it in a way of
- *  its own, and may give null where nothing can be found; `finder` looks in all others. */
+ *  its own, and may give null where nothing can be found; `finder` looks in all others. A page in a frame (`w.framed`) looks by itself,
+ *  so its scripts can learn the words: it gets those alone that the person types, or enters, while it is there. */
 export function finding(front) {
   const el = (name, more) => Object.assign(document.createElement(name), more);
   const bar = el('search', {className: 'find'}), field = el('input', {type: 'text', placeholder: 'Find', ariaLabel: 'Find in this window', spellcheck: false, autocapitalize: 'off', autocomplete: 'off', enterKeyHint: 'search'});
   const count = el('span', {className: 'count'}), before = el('button', {textContent: '↑', ariaLabel: 'The one before'}), next = el('button', {textContent: '↓', ariaLabel: 'The next one'}), done = el('button', {textContent: '×', ariaLabel: 'Close'});
   field.setAttribute('autocorrect', 'off'); count.setAttribute('role', 'status'); bar.append(field, count, before, next, done);
-  let at = null, looks = null, back = null;
-  const says = ({count: all, now, more}) => { count.textContent = !field.value.trim() ? '' : all ? `${now} of ${all}${more ? '+' : ''}` : 'None'; before.disabled = next.disabled = !all; };
+  // `held`: the words in the field are not looked for before Enter.
+  let at = null, looks = null, back = null, held = false;
+  const look = () => { held = false; looks?.look(field.value); };
+  const says = ({count: all, now, more, other}) => {
+    // The frame shows another page.
+    if (other) { held = true; count.textContent = ''; return; }
+    count.textContent = !field.value.trim() ? '' : all ? `${now} of ${all}${more ? '+' : ''}` : 'None'; before.disabled = next.disabled = !all;
+  };
   const close = () => {
     if (!at) return;
     const {w} = at, had = bar.contains(document.activeElement);
-    looks?.drop(); bar.remove(); at = looks = null;
+    looks?.drop(had); bar.remove(); at = looks = null;
     // The keys go where they went before.
     if (had) (back?.isConnected ? back : w.terminal?.input)?.focus({preventScroll: true});
   };
@@ -114,26 +123,28 @@ export function finding(front) {
     if (at?.w !== w) {
       const {activeElement} = document;
       close();
-      back = activeElement; at = {w}; looks = w.finds ? w.finds(says) : finder(w.body, says);
+      back = activeElement; at = {w}; held = false; looks = w.finds ? w.finds(says) : finder(w.body, says);
       w.node.append(bar);
+      if (w.framed) field.value = '';
     }
     if (text !== undefined) field.value = text;
     if (!PHONE.matches || text === undefined) { field.focus({preventScroll: true}); field.select(); }
     says({count: 0, now: 0});
-    if (looks) looks.look(field.value); else { count.textContent = 'This page cannot be searched'; }
+    if (looks && w.framed && text) { held = true; count.textContent = 'Enter finds it'; } else if (looks) { if (!held) look(); } else { count.textContent = 'This page cannot be searched'; }
   };
-  field.oninput = () => looks?.look(field.value);
-  before.onclick = () => looks?.go(-1); next.onclick = () => looks?.go(1); done.onclick = close;
+  const go = step => { if (held) look(); else looks?.go(step); };
+  field.oninput = look;
+  before.onclick = () => go(-1); next.onclick = () => go(1); done.onclick = close;
   bar.onkeydown = event => {
-    if (event.key === 'Enter' && event.target === field && !event.isComposing) { event.preventDefault(); looks?.go(event.shiftKey ? -1 : 1); }
+    if (event.key === 'Enter' && event.target === field && !event.isComposing) { event.preventDefault(); go(event.shiftKey ? -1 : 1); }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
   };
   addEventListener('keydown', event => {
     // On a Mac, Ctrl-F is a step of the caret.
     if (event.altKey || !(MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
-    const key = event.key.toLowerCase(), w = front();
+    const key = (/^[a-z]$/i.test(event.key) ? event.key : event.code.replace(/^Key/, '')).toLowerCase(), w = front();
     if (key === 'f' && !event.shiftKey && w) { event.preventDefault(); event.stopPropagation(); open(w); }
-    if (key === 'g' && at) { event.preventDefault(); event.stopPropagation(); looks?.go(event.shiftKey ? -1 : 1); }
+    if (key === 'g' && at) { event.preventDefault(); event.stopPropagation(); go(event.shiftKey ? -1 : 1); }
   }, true);
   return {open, /** Tells it that the window `w` is closed. */ gone: w => { if (at?.w === w) close(); }};
 }

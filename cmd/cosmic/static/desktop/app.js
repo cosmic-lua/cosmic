@@ -1333,13 +1333,14 @@ function browse(url, from, {agent, title, html} = {}) {
   w.hears = event => { if (event.what === 'file') for (const live of lives.values()) if (live.path === event.path) live.look(); if (w.tools && w.trusts) port_now?.postMessage({event}); };
   w.dressed = () => { if (w.tools) port_now?.postMessage({look: variables()}); };
   w.keys = new Set(); w.presses = name => port_now?.postMessage({pressed: name});
-  // A frame looks in its page itself, and is asked anew once it shows another.
+  // A frame looks in its page itself. Another page in it gets no words that the person typed for the one before.
   let finds_in = null;
+  w.framed = true;
   w.finds = says => {
     if (w.tools && w.runs_it === false) return null;
     const sent = find => port_now?.postMessage({find});
-    finds_in = {says, again: () => { if (finds_in?.text) sent({text: finds_in.text}); }};
-    return {look: text => { finds_in.text = text; sent({text}); }, go: step => sent({step}), drop: () => { finds_in = null; sent({}); }};
+    finds_in = says;
+    return {look: text => sent({text}), go: step => sent({step}), drop: () => { finds_in = null; sent({}); }};
   };
   /** What is wrong with the drawing: what its scripts raised, and what does not fit. */
   w.check = async () => {
@@ -1557,9 +1558,10 @@ function browse(url, from, {agent, title, html} = {}) {
         if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.trusts = wired && trusted(page); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.again(); }
-        else if (data.finds) { if (w.node.classList.contains('front')) seeks.open(w); }
-        else if (data.found) finds_in?.says({count: Number(data.found.count) || 0, now: Number(data.found.now) || 0, more: data.found.more === true});
+        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.trusts = wired && trusted(page); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies, finder: String(finder)}}); finds_in?.({other: true}); }
+        // A page that takes the keyboard by this has it already.
+        else if (data.finds) { if (document.activeElement === fresh && w.node.classList.contains('front')) seeks.open(w); }
+        else if (data.found) finds_in?.({count: Number(data.found.count) || 0, now: Number(data.found.now) || 0, more: data.found.more === true});
         else if (wired && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.

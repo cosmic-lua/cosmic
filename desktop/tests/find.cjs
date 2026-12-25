@@ -22,4 +22,13 @@ await t.type('open z.html');await p.waitForSelector('iframe');await p.waitForTim
 await finds('three','1 of 2');await p.keyboard.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='2 of 2');await finds('one two three','1 of 1');await p.keyboard.press('Escape');
 const box=await p.locator('iframe').boundingBox();await p.mouse.click(box.x+200,box.y+120);await p.keyboard.press('Control+f');await bar.waitFor({timeout:3000});
 await p.locator('.window.front .close').click();assert.equal(await p.locator('.find').count(),0,'the bar goes with its window');
+// A page learns no words but those that are typed for it, and takes no keys by the bar; the caret of an editor stays where the person put it.
+await p.evaluate(()=>tab.kernel.write('spy.html',new TextEncoder().encode('<p>needle</p><script>const {exec}=RegExp.prototype,all=[];const {matchAll}=String.prototype;String.prototype.matchAll=function(what){all.push(what.source);document.title=all.join();return matchAll.call(this,what);}</script>')));
+const spied=async()=>p.frames().at(-1).evaluate(()=>document.title);
+await p.locator('.window.first h2').click();await p.keyboard.press('Control+f');await bar.fill('private words');await p.keyboard.press('Escape');
+await t.type('open spy.html');await p.waitForSelector('iframe');await p.waitForTimeout(1500);await p.locator('.window:has(iframe) .seek').click();await p.waitForTimeout(300);assert.equal(await bar.inputValue(),'');assert.equal(await spied(),'');
+await finds('needle','1 of 1');assert.equal(await spied(),'needle');await p.getByRole('button',{name:'Load again'}).click();await p.waitForTimeout(1500);assert.equal(await spied(),'','another page is told nothing');
+await bar.press('Enter');await p.waitForFunction(()=>document.querySelector('.find .count').textContent==='1 of 1');await p.keyboard.press('Escape');await p.locator('.window.front .close').click();
+await t.type('edit y.txt');const text=p.locator('.editor textarea').last();await text.waitFor();await p.waitForTimeout(600);await text.click();await p.keyboard.press('Control+f');await finds('two','1 of 2');await text.click();await p.keyboard.press('Control+End');await p.keyboard.type('more');await p.locator('.find button').last().click();await p.keyboard.type('!');
+assert.equal(await text.inputValue(),'one two\nthree two\nmore!');
 await t.ctx.close();})().catch(error=>{console.log(error);process.exit(1);});

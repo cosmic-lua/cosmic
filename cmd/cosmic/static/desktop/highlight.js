@@ -164,13 +164,17 @@ export function editor(value, read) {
     const line = text.value.slice(0, text.selectionStart).split('\n').length - 1, at = colors.nodes[line]?.offsetTop ?? text.scrollHeight * line / text.value.split('\n').length;
     if (at < text.scrollTop || at > text.scrollTop + text.clientHeight - 60) text.scrollTop = Math.max(0, at - text.clientHeight / 3);
   };
-  /** Looks for words in the text, as `finder` of find.js does, which lies behind the field. The last one shown is chosen in it. */
+  /** Looks for words in the text, as `finder` of find.js does, which lies behind the field. The last one shown is chosen in it, unless
+   *  the person went on in the text meanwhile. */
   const finds = says => {
     colors.found(true);
-    const looks = finder(back, says, () => { text.scrollTop = back.scrollTop; });
-    return {...looks, drop() {
+    let went = false;
+    const goes = () => { went = true; }, looks = finder(back, says, () => { text.scrollTop = back.scrollTop; });
+    text.addEventListener('focus', goes);
+    return {look(words) { went = false; looks.look(words); }, go(step) { went = false; looks.go(step); }, drop(had) {
       const mark = looks.drop();
-      if (mark?.startContainer.isConnected) text.setSelectionRange(colors.place(mark.startContainer, mark.startOffset), colors.place(mark.endContainer, mark.endOffset));
+      text.removeEventListener('focus', goes);
+      if (had && !went && mark?.startContainer.isConnected) text.setSelectionRange(colors.place(mark.startContainer, mark.startOffset), colors.place(mark.endContainer, mark.endOffset));
       colors.found(false);
     }};
   };

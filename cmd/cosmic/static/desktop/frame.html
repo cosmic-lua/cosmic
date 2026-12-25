@@ -254,13 +254,13 @@
   /** Cmd-F, or Ctrl-F, as the desktop hears no key that is pressed in the page. */
   function finds() {
     const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform), sheet = new CSSStyleSheet();
-    addEventListener('keydown', event => { if (event.isTrusted && !event.defaultPrevented && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) { event.preventDefault(); say({finds: true}); } });
+    addEventListener('keydown', event => { if (event.isTrusted && !event.defaultPrevented && !event.altKey && !event.shiftKey && (/^[a-z]$/i.test(event.key) ? /f/i.test(event.key) : event.code === 'KeyF') && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) { event.preventDefault(); say({finds: true}); } });
     sheet.replaceSync('::highlight(found) { background: #ffde80; color: #111; } ::highlight(found-now) { background: #ff9632; color: #111; }');
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   }
 
   async function draw({url, type, bytes, cookies, tools, look, stands, finder}) {
-    looks_in = new Function('return ' + finder)();
+    looks_in = new Function('"use strict"; return ' + finder)();
     if (stands) return still(new TextDecoder().decode(bytes), look);
     const text = () => new TextDecoder().decode(bytes);
     let page;

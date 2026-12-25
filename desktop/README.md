@@ -98,8 +98,6 @@ token: those go by the browser. The config and the token lie with the node's key
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
 [`apps/files.tl`]: apps/files.tl
-[`find.js`]: ../cmd/cosmic/static/desktop/find.js
-[`tests/find.cjs`]: tests/find.cjs
 [`apps/tasks.tl`]: apps/tasks.tl
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
@@ -110,6 +108,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
+[`find.js`]: ../cmd/cosmic/static/desktop/find.js
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
@@ -120,6 +119,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/apps.cjs`]: tests/apps.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
+[`tests/find.cjs`]: tests/find.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js
