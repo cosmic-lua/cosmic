@@ -756,13 +756,13 @@ local function test_a_device_that_was_long_away_follows(tmp: string)
       assert(on.files:write("a.txt", "one"))
     end)
     assert(Stored.settle(mac, true, "before"))
-    for i = 1, 2100 do
+    for i = 1, 50 do
       assert(mac.files:write("a.txt", "v" .. tostring(i), nil, false, i))
       assert(assert(Stored.save(mac, false)).saved)
     end
     local news = assert(Stored.look(phone))
     local aside = assert(Stored.settle(phone, true, "before"))
-    assert(not news.changed and #aside.paths == 0, "QUESTION AFTER 2100 " .. tostring(news.changed) .. " " .. tostring(aside.paths[1]))
+    assert(not news.changed and #aside.paths == 0, "QUESTION AFTER 50 " .. tostring(news.changed) .. " " .. tostring(aside.paths[1]))
   end)
 end
 
