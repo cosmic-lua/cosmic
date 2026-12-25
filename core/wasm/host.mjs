@@ -240,7 +240,8 @@ class Processes {
 
 /** The bytes of a file in memory. */
 class MemoryBytes {
-  constructor(bytes = new Uint8Array()) { this.bytes = bytes; this.size = bytes.length; }
+  /** `changes`: how often they were written or cut. */
+  constructor(bytes = new Uint8Array()) { this.bytes = bytes; this.size = bytes.length; this.changes = 0; }
   read(into, at) {
     const part = this.bytes.subarray(at, Math.min(at + into.length, this.size));
     into.set(part);
@@ -249,6 +250,7 @@ class MemoryBytes {
   write(from, at) {
     this.room(at + from.length);
     this.bytes.set(from, at);
+    this.changes++;
     this.size = Math.max(this.size, at + from.length);
     return from.length;
   }
@@ -260,6 +262,7 @@ class MemoryBytes {
   }
   resize(size) {
     this.room(size);
+    this.changes++;
     if (size < this.size) this.bytes.fill(0, size, this.size);
     this.size = size;
   }
