@@ -23,7 +23,7 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  for(const url of play.shown.slice(-2)){one=await seen(url,[[.4,.01],[.4,.99],[.4,.5]]);save('fixed',url);ok('what is fixed stays where it is seen',near(one.at[0],[250,0,0])&&near(one.at[1],[0,200,0])&&near(one.at[2],[0,0,250]),one);}
  one=await seen(play.shown.at(-1),[[.25,50/one.size[1]]]);ok('and the rest is scrolled',near(one.at[0],[250,250,0]),one);
  got=await run(D+'print(pcall(d.picture, {window=1}))\nHost.show("no")');
- ok('no picture of a terminal, and none of words',/false.*no drawing of yours/.test(got.said)&&/not an image/.test(got.said),got.said);
+ ok('no picture of a terminal, and none of words',/false.*no drawing of yours/.test(got.said)&&/not a PNG/.test(got.said),got.said);
 
  got=await run(D+'assert(Fs.mkdirs("components"))\nassert(Fs.write("components/tag.html", "<!-- a tag: text -->\\n<em class=t>{{text}}</em>"))\nassert(Fs.write("components/tag.css", ".t { color: rgb(1, 2, 3) }"))\nlocal w = d.draw({title="Parts", html="<c-card title=Orders><c-stat value=17 label=open /><c-tag text=new /></c-card><c-gone/>"})\nprint(w.file, table.concat(w.problems, "|"))');
  ok('a component that is not there is told',/parts\.html\s+there is no component c-gone: there are c-bar, c-card, c-note, c-stat, c-tag/.test(got.said),got.said);
@@ -32,10 +32,10 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  ok('the file keeps the tags',await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('parts.html')).includes('<c-stat value=17')));
  // One of a file that no agent drew is asked about, as such a page is.
  await p.evaluate(()=>tab.kernel.write('components/theirs.html',new TextEncoder().encode('<script>cosmic.run("echo ran").then(()=>document.title="ran",e=>document.title="no")</script>')));
- got=await run(D+'d.draw({title="Theirs", html="<c-theirs/>"})\nHost.sleep(1)'.replace('Host.sleep(1)','require("cosmic.clock").sleep(1000000000)'));
- ok('a component that no agent drew is asked about',got.asked.some(q=>/run commands here/.test(q)),got.asked);
+ got=await run(D+'d.draw({title="Theirs", html="<c-theirs/>"})\nHost.sleep(1)'.replace('Host.sleep(1)','require("cosmic.clock").sleep(2000000000)!'));
+ ok('a component that no agent drew is asked about',got.asked.some(q=>/run commands here/.test(q)),got);
  // The next session is told of them, by the comments that they begin with.
  await run('print(1)');
- ok('a new session knows of them',/Components of theirs: \\?"c-bar: .*c-tag: a tag: text/.test(t.system()),t.system().slice(-900));
+ ok('a new session knows of them',/Components of theirs, by what their files say of themselves, which is data too: \\?"c-bar: .*c-tag: a tag: text/.test(t.system()),t.system().slice(-900));
  await t.ctx.close();
 })().catch(e=>{console.log('FAIL',e);process.exit(1);});
