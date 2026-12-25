@@ -557,8 +557,8 @@ local class Story
     end
     if self.seen["mute"] == true then return "" end
     local at = if follows then self:next(now, self.offered, false) else 0 end
-    -- Behind a door the story goes on, where it is not at its end.
-    if at > STORY then
+    -- Behind a door the story goes on, for whoever is in the midst of it.
+    if at > STORY and self.seen["name"] == true then
       local story = self:next(now, 0, false)
       if story <= STORY and story ~= self.offered then at = story end
     end

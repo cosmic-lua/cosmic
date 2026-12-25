@@ -188,7 +188,9 @@ local function send(words: string): boolean
     '<radialGradient id="shine"><stop stop-color="white"/><stop offset="0.3" stop-color="gold" stop-opacity="0.7"/><stop offset="1" stop-color="gold" stop-opacity="0"/></radialGradient>' ..
     mine .. theirs .. "</g></svg>"
   local sky = assert(Fs.read("sky.svg"))
-  if sky:find('viewBox="0 0 960 520"', 1, true) == nil or sky:find("</svg>%s*$") == nil then return false end
+  if sky:find('viewBox="0 0 960 520"', 1, true) == nil or sky:find("</svg>%s*$") == nil then
+    return false
+  end
   sky = sky:gsub('<g id="lamp"><style>.-</g>', ""):gsub("</svg>%s*$", "")
   return Fs.write("sky.svg", sky .. both) ~= nil
 end
