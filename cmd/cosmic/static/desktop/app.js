@@ -577,9 +577,11 @@ function reopen() {
 /** Closes the windows of sites: the next network may be another's, and hears nothing of the sites of this one. */
 function leaveSites() {
   later.length = 0;
+  for (const w of windows.values()) w.forgets?.();
+  keeping_read = keeping_read.then(() => tab.secret('reads', '')).catch(error => note(error.message));
   skipped.splice(0, skipped.length, ...skipped.filter(one => !one.page || one.page.url.startsWith('tab:')));
   for (const w of [...windows.values()]) if (w.key.startsWith('site ') && (!w.past.length || !w.past.every(({url}) => url.startsWith('tab:')))) w.node.querySelector('.close').click();
-  return keepShape();
+  return Promise.all([keepShape(), keeping_read]);
 }
 let tries = 0;
 async function trying() {
@@ -1196,12 +1198,15 @@ let sites = 0;
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
-/** How many sources a page may follow, and the sites that the person lets each app read: {FILE: [ORIGIN…]}. An app whose file is
+/** How many sources a page may follow, how often one may be told no, and the sites that the person lets each app read:
+ *  {FILE: ['PRINT ORIGIN'…]}, for the page of that print alone (`print_of`). An app whose file is
  *  gone has none, whoever makes the file anew. */
-const LIVES_MOST = 8;
+const LIVES_MOST = 8, PAGE_NOES_MOST = 3;
+/** What a page that is shown is known by: a yes to it is none to the next page of its name. */
+const print_of = async page => page.print ??= [...new Uint8Array(await crypto.subtle.digest('SHA-256', page.bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('');
 const kept_reads = async () => { let kept = {}; try { kept = JSON.parse((await tab.secret('reads')).value || '{}'); } catch {} const there = new Set((await tab.files()).map(file => file.path)); return Object.fromEntries(Object.entries(kept).filter(([path]) => there.has(path))); };
 let keeping_read = Promise.resolve();
-const keep_read = (path, origin) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); kept[path] = [...new Set([...kept[path] ?? [], origin])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
+const keep_read = (path, print, origin) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); kept[path] = [...new Set([...(kept[path] ?? []).filter(one => one.startsWith(print)), `${print} ${origin}`])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
 /** An app that is removed leaves no yes to one of its name. */
 const unkept_read = path => { if (/^apps\//.test(path)) keeping_read = keeping_read.then(async () => { const kept = JSON.parse((await tab.secret('reads')).value || '{}'); if (kept[path] && !await kernel.bytes(path)) { delete kept[path]; await tab.secret('reads', JSON.stringify(kept)); } }).catch(error => note(error.message)); };
 const of_models = origin => models(plain(new URL(origin).hostname));
@@ -1297,14 +1302,16 @@ function browse(url, from, {agent, title, html} = {}) {
     const shown = now, path = at(), same = () => { if (now !== shown || at() !== path) throw new Error('the page is another now'); };
     await kernel.saving; same();
     if (trusted(shown)) { w.trusts = true; return; }
-    const strange = shown.parts.filter(one => !/^(drawn|mine)$/.test(kernel.marks.get(one))), key = JSON.stringify([path, ...shown.made]);
+    const strange = shown.parts.filter(one => !/^(drawn|mine)$/.test(kernel.marks.get(one))), key = path + ' ' + await print_of(shown);
+    same();
     if (!may.has(key)) may.set(key, asker.ask(`Let the page ${named(w)}${strange.length ? `, with ${strange.map(one => JSON.stringify(one)).join(', ')},`.slice(0, 300) : ''} run commands here, and write to the agent?`, 'It reads and changes your files with them. It asks again before it reaches a host.', {about: w.node}));
     const yes = await may.get(key);
     if (yes === null) may.delete(key);
     if (!yes) throw new Error('the person did not let this page do that');
     same(); w.trusts = true;
     // An app of the person's is asked for once, until an agent changes it. Its components are asked for each time it opens.
-    if (w.app && !strange.length) kernel.mark(path, 'mine');
+    const file = w.app && !strange.length && await kernel.bytes(path);
+    if (file && decoder.decode(file) === shown.text) kernel.mark(path, 'mine');
   };
   /** Runs `line` for the page, with no more rights than an agent's programs have. */
   w.runs = async line => {
@@ -1332,7 +1339,7 @@ function browse(url, from, {agent, title, html} = {}) {
   };
   /** Keeps the page told of `source`, a file or an address, by `tell`: now, and as it changes. */
   const lives = new Map(), reads = new Map();
-  let asked_read = Promise.resolve();
+  let asked_read = Promise.resolve(), noes = 0;
   w.lives = async (id, source, every, tell) => {
     if (lives.size >= LIVES_MOST) throw new Error(`a page follows ${LIVES_MOST} sources at most`);
     const live = {look() {}}; lives.set(id, live);
@@ -1372,17 +1379,20 @@ function browse(url, from, {agent, title, html} = {}) {
       await live.look();
     } catch (error) { if (!gone()) { w.quits(id); throw error; } }
   };
+  /** The next network may be another's: what was let go for this one is not for that. */
+  w.forgets = () => { reads.clear(); for (const [id, {timer}] of [...lives]) if (timer) w.quits(id); };
   w.quits = id => { clearInterval(lives.get(id)?.timer); lives.delete(id); };
   /** Asks whether the page may read the site `origin`, once while the window is open, and once for good for an app. */
   const readable = async origin => {
-    const path = at(), key = path + ' ' + origin;
+    const shown = now, path = at(), print = await print_of(shown), key = `${path} ${print} ${origin}`, there = async () => at() === path && await print_of(now) === print;
     if (of_models(origin)) throw new Error('no page reaches the models');
-    if (w.app && (await kept_reads())[path]?.includes(origin)) return;
-    if (!reads.has(key)) reads.set(key, asked_read = asked_read.then(() => w.node.isConnected ? asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node}) : null));
+    if (w.app && (await kept_reads())[path]?.includes(`${print} ${origin}`)) return;
+    if (noes >= PAGE_NOES_MOST) throw new Error(`the person said no to this page ${PAGE_NOES_MOST} times, and is asked nothing more until it opens again`);
+    if (!reads.has(key)) reads.set(key, asked_read = asked_read.then(async () => w.node.isConnected && noes < PAGE_NOES_MOST && await there() ? asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node, signal: shown.over.signal}) : null).then(yes => { if (yes === false) noes++; return yes; }));
     const yes = await reads.get(key);
     if (yes === null) reads.delete(key);
-    if (!yes || at() !== path) throw new Error(`the person did not let this page read ${origin}`);
-    if (w.app) await keep_read(path, origin);
+    if (!yes || !await there()) throw new Error(`the person did not let this page read ${origin}`);
+    if (w.app) await keep_read(path, print, origin);
   };
   /** Takes the key `name` for the page, such as ctrl+j. */
   w.takes = async name => {
@@ -1418,15 +1428,15 @@ function browse(url, from, {agent, title, html} = {}) {
     if (mine !== turn) return;
     // Its components are put in as it is shown: the file keeps their tags.
     let wrong = [];
-    page.parts = []; page.made = [];
+    page.parts = [];
     if (plain.test(page.url) && /html/.test(page.type) && page.bytes.length < BODY_MOST) {
-      const text = decoder.decode(page.bytes);
-      if (/<c-/i.test(text)) { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; page.made = [html]; }
+      const text = page.text = decoder.decode(page.bytes);
+      if (/<c-/i.test(text)) { const {html, problems, used} = await cosmic('components', {html: text}); page.bytes = encoder.encode(html); wrong = problems; page.parts = used; }
       if (mine !== turn) return;
     }
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
-    now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
+    now?.over.abort(); page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
