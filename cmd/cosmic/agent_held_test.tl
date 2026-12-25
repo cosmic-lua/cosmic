@@ -530,7 +530,7 @@ end
 --- What a held `ask` of `args` sent its API, which replies by `reply` (a turn that ends, where nil), and how it ended.
 --- Skips the test where this host cannot hold the session.
 local function asked(tmp: string, args: {string}, reply?: function(body: string): string,
-                     extra?: {string: string}): (Ran, {string})
+                     extra?: {string: string}, input?: string): (Ran, {string})
   local bodies: mut {string} = {}
   local ran: Ran? = nil
   local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
@@ -544,7 +544,7 @@ local function asked(tmp: string, args: {string}, reply?: function(body: string)
     for name, value in pairs(extra or {}) do
       env[name] = value
     end
-    ran = agent(tmp, args, env)
+    ran = agent(tmp, args, env, input)
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local result = assert(ran)
@@ -722,6 +722,28 @@ local function test_auto_mode_judges_a_push_and_a_tool_call(tmp: string)
     'local ok, why = Host.call("mcp.call", { server = "mail", tool = "send", arguments = { to = "GIVEN" } })\nprint(ok, why)')
   assert(#judges == 1 and judges[1]:find("the MCP server", 1, true) ~= nil and judges[1]:find("GIVEN", 1, true) ~= nil, judges[1])
   assert(read:find("Blocked: auto mode refused to call the tool", 1, true) ~= nil, read)
+end
+
+--- `/auto` in a chat reaches the judge outside the session: off, it is not asked and a host stays closed; on, it answers.
+local function test_a_chat_turns_auto_mode_on_and_off(tmp: string)
+  local judges, turns = 0, 0
+  local ran, _ = asked(tmp, { "chat", "--auto" }, function(body: string): string
+    if body:find("You decide whether an act", 1, true) ~= nil then
+      judges = judges + 1
+      return assert(Json.encode(agent_fixture.text_reply('{"why": "JUDGE-WHY", "answer": "yes"}')))
+    end
+    turns = turns + 1
+    if turns % 2 == 0 then
+      return assert(Json.encode(agent_fixture.text_reply("asked " .. tostring(judges))))
+    end
+    local code = 'local _, why = require("cosmic.http").get("https://auto.invalid/", { timeout_ns = 20000000000 })\nprint(why)'
+    return assert(Json.encode({ content = { { type = "tool_use", id = "t" .. tostring(turns), name = "run", input = { code = code } } },
+      stop_reason = "tool_use" }))
+  end, nil, "/auto\nfirst\n/auto maybe\n/auto on\nsecond\n")
+  assert(ran.code == 0 and turns == 4 and judges == 1, tostring(turns) .. " " .. tostring(judges) .. ": " .. ran.err)
+  assert(ran.out:find("asked 0", 1, true) ~= nil and ran.out:find("asked 1", 1, true) ~= nil, ran.out)
+  local off, bad, on = ran.err:find("auto mode is off", 1, true), ran.err:find("/auto takes on or off", 1, true), ran.err:find("auto mode is on", 1, true)
+  assert(off ~= nil and bad ~= nil and on ~= nil and off < bad and bad < on, ran.err)
 end
 
 --- Auto mode has nothing to judge where every host is open.

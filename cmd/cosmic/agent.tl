@@ -357,9 +357,13 @@ local record Run
   mut mark_lock?: integer
   --- The questions a chat asks itself, where its session runs unheld ([`Ask`]).
   mut asker?: Ask.Asker
-  --- With `--auto`: what the judge answered since the last call.
+  --- Whether auto mode is on, once `/auto` said it; nil where `--auto` alone says it.
+  mut auto?: boolean
+  --- Tells the starter of a held session that auto mode is on or off.
+  mut tell_auto?: function(on: boolean)
+  --- What the judge answered since the last call.
   mut notes?: function(): {Auto.Note}
-  --- With `--auto`, where the session runs unheld: the session, once it is there.
+  --- Where the session runs unheld: the session, once it is there.
   mut judged?: Agent.Session
 end
 
@@ -372,6 +376,12 @@ end
 --- Whether a judge says, in the person's place, if a command may connect to a host that no grant names ([`Auto`]).
 local function judges(got: Flags.Parsed): boolean
   return got.set["--auto"] == true
+end
+
+--- Whether auto mode is on now: `/auto` turns it on and off in a chat.
+local function auto_on(r: Run, got: Flags.Parsed): boolean
+  local said = r.auto
+  return if said ~= nil then said else judges(got) end
 end
 
 --- Whether something answers for a host that a command is refused: the person, a judge, or both.
@@ -790,32 +800,29 @@ end
 local function ask_connect_of(r: Run, got: Flags.Parsed, on: Backend): (function(host: string, port: integer): Child.Approval?)?
   if not answers(r, got) then return nil end
   if r.io.env("COSMIC_AGENT_HELD") == "1" then
-    if not judges(got) then return Ask.through end
-    -- Each connection is asked about, as the judge's yes ends with the calls that run.
     return function(host: string, port: integer): Child.Approval?
-      return if Ask.through(host, port) ~= nil then "once" else nil end
+      local said = Ask.through(host, port)
+      -- The judge's yes ends with the calls that run, so each connection is asked about.
+      return if said ~= nil and auto_on(r, got) then "once" else said end
     end
   end
   local asker: Ask.Asker? = if asks(r, got) then Ask.new(r.io.err) else nil end
   r.asker = asker
-  if judges(got) then
-    local notes: mut {Auto.Note} = {}
-    r.notes = function(): {Auto.Note}
-      local out = notes
-      notes = {}
-      return out
-    end
-    local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
-      local s = r.judged
-      if s == nil then return nil, Failure.new("the session has not begun") end
-      return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
-    end, function(note: Auto.Note) notes[#notes + 1] = note end, asker)
-    return function(host: string, port: integer): Child.Approval?
-      return judged:decide(host, port)
-    end
+  local notes: mut {Auto.Note} = {}
+  r.notes = function(): {Auto.Note}
+    local out = notes
+    notes = {}
+    return out
   end
-  if asker == nil then return nil end
-  return function(host: string, port: integer): Child.Approval? return asker:decide(host, port) end
+  local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
+    local s = r.judged
+    if s == nil then return nil, Failure.new("the session has not begun") end
+    return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
+  end, function(note: Auto.Note) notes[#notes + 1] = note end, asker)
+  return function(host: string, port: integer): Child.Approval?
+    if auto_on(r, got) then return judged:decide(host, port) end
+    return if asker ~= nil then asker:decide(host, port) else nil end
+  end
 end
 
 --- What a snippet's call of the agent would change outside its sandbox, for the judge; nil for one that changes nothing
@@ -847,13 +854,14 @@ local function act_of(s: Agent.Session, call: Agent.Call): Judge.Act?
     given = Json.encode(if arguments == nil then Json.null else arguments end) }
 end
 
---- Has the judge say of each call by which a snippet changes something elsewhere whether it may be made.
-local function judge_calls(r: Run, s: Agent.Session, on: Backend)
+--- Has the judge say, while auto mode is on, of each call by which a snippet changes something elsewhere whether it may
+--- be made.
+local function judge_calls(r: Run, got: Flags.Parsed, s: Agent.Session, on: Backend)
   local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
     return { messages = s.messages, judge = { ...judge_on(on), send = r.io.send } }
   end, function(note: Auto.Note) told(r, note) end)
   s.before = function(call: Agent.Call): string?
-    local act = if call.caller == "code" then act_of(s, call) else nil end
+    local act = if call.caller == "code" and auto_on(r, got) then act_of(s, call) else nil end
     if act == nil then return nil end
     return judged:refusal(act.does, act.given)
   end
@@ -1045,15 +1053,16 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
   end
   sweep_after(r, got, s)
-  if judges(got) then
+  if answers(r, got) then
     r.judged = s
     if r.io.env("COSMIC_AGENT_HELD") == "1" then
       local starter = Auto.held()
       starter.say(assert(id))
       r.notes = starter.notes
+      r.tell_auto = starter.auto
     end
     notes_after(r, s)
-    judge_calls(r, s, chosen)
+    judge_calls(r, got, s, chosen)
   end
   local settled, settle_why = s:settle()
   if not settled then
@@ -1382,6 +1391,27 @@ local function pictures_in(r: Run, line: string): {Attachment.Item}
   return items
 end
 
+--- Does `line` where it is `/auto`, `/auto on` or `/auto off`: whether it was.
+local function switches_auto(r: Run, got: Flags.Parsed, line: string): boolean
+  local word = line:match("^/auto%s*$") or line:match("^/auto%s+(%S+)%s*$")
+  if word == nil then return false end
+  if not answers(r, got) then
+    r.io.err("cosmic: agent: auto mode judges the hosts that the sandbox refuses, and this chat has none to judge")
+    return true
+  end
+  if word ~= "on" and word ~= "off" and line:match("^/auto%s*$") == nil then
+    r.io.err("cosmic: agent: /auto takes on or off, or nothing to switch it")
+    return true
+  end
+  local on = if word == "on" then true elseif word == "off" then false else not auto_on(r, got) end
+  r.auto = on
+  local tell = r.tell_auto
+  if tell ~= nil then tell(on) end
+  r.io.err("cosmic: agent: auto mode is " .. (if on then "on: a small model answers for you, and asks you where it is not sure"
+    else "off: you are asked" end))
+  return true
+end
+
 local function chat(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
@@ -1404,6 +1434,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
         if line == nil then return false end
         local asker = r.asker
         if asker == nil or not asker:answer(line) then
+          if switches_auto(r, got, line) then continue end
           if line == "/exit" then
             later[#later + 1] = line
           elseif line:sub(1, 7) == "/later " then
@@ -1432,6 +1463,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
         if asker ~= nil and line ~= nil and asker:answer(line) then continue end
       end
       if line == nil or line == "/exit" then return bare.ok end
+      if switches_auto(r, got, line) then continue end
       if not line:match("^%s*$") then
         local pictures = pictures_in(r, line)
         local ok, trouble = turn(r, s, events, prompting(line, pictures), poll, steers)
@@ -1985,43 +2017,36 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   if answers(r, got) then
     -- Asked here and not in the session, which is held so that it cannot reach a host by itself.
     local asker: Ask.Asker? = if asks(r, got) then Ask.new() else nil end
-    local judged: Auto.Judged? = nil
-    local pipes: Auto.Pipes? = nil
-    if judges(got) then
-      local made, made_why = Auto.pipes()
-      if made == nil then
-        handed.release()
-        r.complain("the session's sandbox: " .. tostring(made_why))
-        return bare.undone
-      end
-      pipes = made
-      local last: Auto.Talk? = nil
-      judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
-        local talk, why = talk_of(r, got, made.session(), last)
-        last = talk
-        if talk == nil then return nil, why end
-        return talk
-      end, made.note, asker)
+    local pipes, pipes_why = Auto.pipes(judges(got))
+    if pipes == nil then
+      handed.release()
+      r.complain("the session's sandbox: " .. tostring(pipes_why))
+      return bare.undone
     end
+    local last: Auto.Talk? = nil
+    local judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
+      local talk, why = talk_of(r, got, pipes.said().id, last)
+      last = talk
+      if talk == nil then return nil, why end
+      return talk
+    end, pipes.note, asker)
     local fds: mut {integer: integer} = {}
     for number, fd in pairs(handed.fds) do
       fds[number] = fd
     end
-    if pipes ~= nil then
-      for number, fd in pairs(pipes.fds) do
-        fds[number] = fd
-      end
+    for number, fd in pairs(pipes.fds) do
+      fds[number] = fd
     end
     Poll.run(function()
       ended, trouble = HeldRun.run(command, { ...start, fds = fds,
         ask_connect = function(host: string, port: integer): Child.Approval?
-          if judged ~= nil then return judged:decide(host, port) end
+          if pipes.said().auto then return judged:decide(host, port) end
           return if asker ~= nil then asker:decide(host, port) else nil end
         end },
         if asker == nil then nil else { open = function(): string? return asker:open() end,
           answer = function(line: string): boolean return asker:answer(line) end } end)
     end)
-    if pipes ~= nil then pipes.release() end
+    pipes.release()
   else
     ended, trouble = HeldRun.run(command, start)
   end

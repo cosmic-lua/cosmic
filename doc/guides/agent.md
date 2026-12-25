@@ -487,7 +487,9 @@ These flags change it:
   push, a pull request, and a call of an MCP tool that its server does
   not mark as one that only reads. Without `--auto` these are made with
   no question. Where it is not sure of one, the model is told to end its
-  turn and ask you: what you write next is judged with it.
+  turn and ask you: what you write next is judged with it. In a `chat`
+  at a terminal, `/auto` turns auto mode on or off (`/auto on`,
+  `/auto off`).
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
   say more.
 - `--uncap dir`: commands may make and change git repositories in this

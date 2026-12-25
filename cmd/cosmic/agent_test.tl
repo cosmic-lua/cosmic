@@ -249,6 +249,9 @@ local function test_ask_and_chat()
   assert(r.code == 0 and r.out == "one\nthree" and r.err:find("HTTP 500") ~= nil, r.out .. r.err)
   assert(#a.sent == 3)
   assert(cli({ "chat", "words" }, KEYED, {}).code == Flags.REFUSED)
+  -- With no sandbox there is nothing that auto mode could judge.
+  r, a = cli({ "chat" }, KEYED, {}, { "/auto", "/exit" })
+  assert(r.code == 0 and #a.sent == 0 and r.err:find("this chat has none to judge", 1, true) ~= nil, r.err)
   assert(cli({ "chat" }, {}, {}).code == Flags.UNDONE)
 end
 
