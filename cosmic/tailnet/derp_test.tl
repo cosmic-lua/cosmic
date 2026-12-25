@@ -614,6 +614,12 @@ local function test_connect_over_a_web_socket()
     end }))
   assert(client.server_key == SERVER_PUBLIC)
   assert(taken(sent):byte(1) == DerpWire.CLIENT_INFO)
+  local node: DerpMap.Node = assert(DerpMap.decode([[{"Regions":{"1":{"RegionID":1,"RegionCode":"a","Nodes":[
+    {"Name":"1a","RegionID":1,"HostName":"derp.example","CertName":"other.example"}]}}}]])).regions![1]!.nodes[1]!
+  local pinned, why = Derp.connect(node, CLIENT, { web_socket = function(): (Stream.Duplex) | (nil, Failure)
+    error("opened")
+  end })
+  assert(pinned == nil and why.message:find("another certificate name", 1, true) ~= nil, tostring(why))
 end
 
 --- A node is dialed in the clear with `http`, at the addresses it gives
