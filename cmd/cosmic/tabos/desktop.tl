@@ -416,21 +416,21 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "--line --edge (surfaces) --ink --text --soft --faint --blue --link --bad --pick --star --glow --ember --sans --mono; .window, .window > header, .term, " ..
         ".talk, body are its parts; without css nothing changes, and base is the desktop's own style, which is long."),
     asks(ask, "shell", Shape.record_of("Shell"), Shape.record_of("Ran"),
-      "Runs a line in a terminal of yours that the person sees. Use it to show work or start a program; for data, a snippet is shorter."),
+      "Runs a line in a terminal of yours that the person sees: `help` lists the commands, `cosmic help` those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
     asks(ask, "machines", nothing, Shape.record_of("Machines"),
       "The machines of the person's tailnet."),
   }
 end
 
 --- What `schema` holds, in few letters: `{title, window: integer, file?}`, where a name alone is a string. A record that `told`
---- knows is there by the name of the tool that told it whole, which `by` is.
-local function brief(schema: Object, told: mut {string: string}, by: string): string
+--- knows is there by the place that told it whole; `at` is this one's.
+local function brief(schema: Object, told: mut {string: string}, at: string): string
   local item = Json.object_of(schema["items"])
-  if item ~= nil then return "{" .. brief(item, told, by) .. "}" end
+  if item ~= nil then return "{" .. brief(item, told, at .. "[1]") .. "}" end
   local held = Json.object_of(schema["properties"])
   if held == nil then
     local value = Json.object_of(schema["additionalProperties"])
-    return if value ~= nil then "{string: " .. brief(value, told, by) .. "}" else Json.string_of(schema["type"]) or "any" end
+    return if value ~= nil then "{string: " .. brief(value, told, at) .. "}" else Json.string_of(schema["type"]) or "any" end
   end
   local needed: mut {string: boolean} = {}
   for _, name in ipairs(Json.array_of(schema["required"]) or {}) do
@@ -447,11 +447,11 @@ local function brief(schema: Object, told: mut {string: string}, by: string): st
   end)
   local known = table.concat(names, " ")
   local first = told[known]
-  if #names > 4 and first ~= nil then return "{as in " .. first .. "}" end
-  told[known] = by
+  if #names > 4 and first ~= nil then return "{as " .. first .. "}" end
+  told[known] = at
   local parts: mut {string} = {}
   for i, name in ipairs(names) do
-    local is = brief(Json.object_of(held[name]) or {}, told, by)
+    local is = brief(Json.object_of(held[name]) or {}, told, at .. "." .. name)
     parts[i] = name .. (if needed[name] == true then "" else "?" end) .. (if is == "string" then "" else ": " .. is end)
   end
   return "{" .. table.concat(parts, ", ") .. "}"
@@ -474,9 +474,9 @@ function DesktopServer.calls(): string
     return nil, Failure.new("no page")
   end)) do
     local tool = spec.tool
-    local takes, gives = brief(tool.inputSchema, told, tool.name), tool.outputSchema
+    local takes, gives = brief(tool.inputSchema, told, "what d." .. tool.name .. " takes"), tool.outputSchema
     out[i] = "d." .. tool.name .. "(" .. (if takes == "{}" then "" else takes end) .. ")" ..
-      (if gives ~= nil then ": " .. brief(gives, told, tool.name) else "" end) .. " " .. (tool.description or "")
+      (if gives ~= nil then ": " .. brief(gives, told, "d." .. tool.name .. "()") else "" end) .. " " .. (tool.description or "")
   end
   return "Its calls, after local d = require(\"mcp.desktop\"), where a name with no type is a string:\n" .. table.concat(out, "\n")
 end

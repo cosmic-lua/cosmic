@@ -24,5 +24,5 @@ end
 
 local function test_a_window_is_told_whole_once()
   assert(told("look"):find("yours: boolean", 1, true) ~= nil, told("look"))
-  same(told("open"):match("%): (.*)$"), "{as in look}")
+  same(told("open"):match("%): (.*)$"), "{as d.look().windows[1]}")
 end

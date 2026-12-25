@@ -22,7 +22,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   for themselves, and the chat has an Undo. What the person runs
   in a terminal acts for the person, also where an agent wrote it, as in any other system.
   [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
-  and the files' names.
+  and the files' names, and the calls, which are written there once, as types with their descriptions.
 - All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in [`agent.js`]): an agent as
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, a drawing as `cosmic.desk(call, args)`, and a program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
