@@ -19,7 +19,8 @@ class Run {
 }
 
 export class Runs {
-  /** `start({argv, cwd, env, tty}, run)` does what is asked, and gives its status. */
+  /** `start({argv, cwd, env, tty}, run)` does what is asked, and gives its status. What a program starts by itself (kernel.js)
+   *  has the directory and the environment of that program, whatever is asked. */
   constructor(start) { Object.assign(this, {start, all: new Map()}); }
   /** Answers a stream that the program opens: whether it is one of these. */
   serve(kind, rest, to, on) {
@@ -46,5 +47,5 @@ export class Runs {
     return true;
   }
   /** Ends all of them. */
-  stop() { for (const run of this.all.values()) run.end(); }
+  stop() { for (const run of this.all.values()) run.end(); this.all.clear(); }
 }

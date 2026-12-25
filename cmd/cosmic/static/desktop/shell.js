@@ -35,7 +35,7 @@ export class Shell {
       let waits;
       Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => { clearTimeout(late); waits?.remove(); });
       const status = await program.done;
-      this.runs.stop(); this.runs.all.clear();
+      this.runs.stop();
       for (const answer of this.answers.values()) answer(null);
       this.answers.clear(); terminal.idle = false; terminal.attach(null);
       if (this.over) return;

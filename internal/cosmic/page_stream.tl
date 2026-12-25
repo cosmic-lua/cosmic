@@ -209,9 +209,10 @@ end
 --- How many programs this one started.
 local started = 0
 
---- Has the page start what `asked` names, a JSON object: `argv`, whose first word is the program's name, and where they are
---- given `cwd`, `env` and `tty`, three booleans, whether each standard stream is the terminal's. It has a copy of the files
---- that the page keeps in step. So the page can end it as it computes, and tells what it does from what this program does.
+--- Has the page start what `asked` names, a JSON object: `argv`, whose first word is the program's name, and for a
+--- terminal's shell `cwd`, `env` and `tty`, three booleans, whether each standard stream is the terminal's. What any other
+--- program starts has its directory and environment, whatever it gives. The program has a copy of the files that the page
+--- keeps in step. So the page can end it as it computes, and tells what it does from what this program does.
 function Pages.run(asked: string): (Run) | (nil, Failure)
   started = started + 1
   local opened: mut {PageStream} = {}
