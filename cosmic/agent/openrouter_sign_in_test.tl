@@ -38,4 +38,21 @@ local function test_a_code_is_traded_for_a_key()
   refused(400, '{"error":{"message":"Invalid code","code":400}}', "status 400: Invalid code")
   refused(502, "<html>", "status 502")
   refused(200, '{"user_id":"u"}', "holds no key")
+  refused(400, '{"error":{"message":"no code the-code"}}', "status 400")
+  refused(400, '{"error":{"message":"bad the-verifier"}}', "status 400")
+end
+
+--- A key that is pasted in place of a code is itself, and what is neither is refused; neither goes to OpenRouter.
+local function test_only_a_code_is_sent()
+  local function pasted(text: string): (string) | (nil, Failure)
+    return OpenRouterSignIn.key(text, "the-verifier", { timeout_ns = Clock.seconds(1),
+      request = function(_: string, _: string, _: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+        error("sent")
+      end })
+  end
+  assert(assert(pasted(" sk-or-v1-abc\n")) == "sk-or-v1-abc")
+  for _, text in ipairs({ "", " ", "OPENROUTER_API_KEY=sk-or-v1-abc", "'sk-or-v1-abc'", '"quoted"', "two words" }) do
+    local key, why = pasted(text)
+    assert(key == nil and tostring(why):find("neither a code nor a key", 1, true) ~= nil, tostring(why))
+  end
 end

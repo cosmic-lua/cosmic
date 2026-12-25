@@ -15,6 +15,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Oauth = require("cosmic.oauth")
+local String = require("cosmic.string")
 local Url = require("cosmic.url")
 
 local record OpenRouterSignIn
@@ -41,8 +42,15 @@ function OpenRouterSignIn.url(challenge: string, label: string): string
   })
 end
 
---- The API key that `code` stands for, where `verifier` is the one that the page's challenge was made from.
-function OpenRouterSignIn.key(code: string, verifier: string, opts: OpenRouterSignIn.Options): (string) | (nil, Failure)
+--- The API key that the person's `pasted` stands for: a code is traded for one, where `verifier` is the one that the
+--- page's challenge was made from, and a key (it begins with `sk-`) is itself. What can be neither, such as a line of an
+--- .env file, is refused and sent nowhere.
+function OpenRouterSignIn.key(pasted: string, verifier: string, opts: OpenRouterSignIn.Options): (string) | (nil, Failure)
+  local code = String.trim(pasted)
+  if code:sub(1, 3) == "sk-" then return code end
+  if code == "" or code:find("[%s%c\"']") ~= nil or code:find("sk-", 1, true) ~= nil then
+    return refuse("this is neither a code nor a key alone")
+  end
   local send: Oauth.Request = opts.request or Http.request
   local body, bad = Json.encode({ code = code, code_verifier = verifier, code_challenge_method = "S256" })
   if body == nil then return nil, bad end
@@ -53,6 +61,10 @@ function OpenRouterSignIn.key(code: string, verifier: string, opts: OpenRouterSi
   if got.status ~= 200 then
     local fault = if object ~= nil then Json.object_of(object["error"]) else nil end
     local said = if fault ~= nil then Json.string_of(fault["message"]) else nil end
+    -- What repeats the code or the verifier is left out.
+    if said ~= nil and (said:find(code, 1, true) ~= nil or said:find(verifier, 1, true) ~= nil) then
+      said = nil
+    end
     return refuse("POST " .. PATH .. ": status " .. tostring(got.status) .. (if said ~= nil then ": " .. said:sub(1, 200) else "" end))
   end
   local key = if object ~= nil then Json.string_of(object["key"]) else nil end

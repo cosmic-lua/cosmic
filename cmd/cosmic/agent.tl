@@ -2781,7 +2781,7 @@ local function key(r: Run, got: Flags.Parsed): integer
       return bare.undone
     end
     local trimmed = String.trim(given)
-    if pkce ~= nil and trimmed ~= "" and trimmed:sub(1, 3) ~= "sk-" then
+    if pkce ~= nil and trimmed ~= "" then
       local traded, why = OpenRouterSignIn.key(trimmed, pkce.verifier, { timeout_ns = Clock.seconds(30) })
       if traded == nil then
         r.complain("key: " .. tostring(why) .. "; nothing is kept")
