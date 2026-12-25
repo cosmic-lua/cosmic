@@ -76,7 +76,7 @@ local STEPS <const>: {Step} = {
     end,
     did = function(now: Now): boolean return now.star ~= "" and now.star ~= "?" end, after = "There you are." },
   { name = "lock", words = "This is your place now. Your passkey can lock it, so that only you can open it again. That can wait, too: `hint` goes on.", line = "cosmic lock",
-    by = { "^cosmic lock" }, when = function(now: Now): boolean return not now.locked end },
+    by = { "^cosmic lock%s*$" }, when = function(now: Now): boolean return not now.locked end },
   { name = "repl", words = 'It talks back. Try 6 * 7, or ("star"):rep(3). exit() brings you back here.', line = "cosmic repl", by = { "^cosmic repl", "^repl" } },
   { name = "docs", words = "Everything is written down somewhere.", line = "cosmic docs Svg.circle", by = { "^cosmic docs" } },
   { name = "guide", words = "All of this is one file, and it runs on your computer, too.", line = "guide home", by = { "^guide" } },

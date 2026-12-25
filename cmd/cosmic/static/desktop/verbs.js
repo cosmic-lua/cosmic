@@ -1,6 +1,26 @@
 // What the word `cosmic` does in a terminal: a few verbs are the tab's own work, whose words its program reads and says
 // (cmd/cosmic/tabos/commands.tl), the lock is the page's, and every other is cosmic itself, a program of its own.
 
+/** The help of the verbs that only this page has. */
+const OWN = {
+  lock: `usage: cosmic lock
+
+Encrypts the files and keys that this tab keeps. They are in this browser, on this computer.
+Your browser makes a passkey, which opens them each time the page loads.
+Without the passkey, nobody can open them again: not you, either.
+
+\`cosmic unlock\` takes the lock off.
+`,
+  unlock: `usage: cosmic unlock
+
+Takes the lock of \`cosmic lock\` off. The files and keys stay, and are no longer encrypted.
+`,
+  erase: `usage: cosmic erase
+
+Erases the files and keys that this tab keeps, after it has asked you.
+`,
+};
+
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
   constructor(terminal, kernel, tab, agent, mixed) { Object.assign(this, {terminal, kernel, tab, agent, mixed, stop: null}); }
@@ -17,6 +37,10 @@ export class Verbs {
   async run(words, io) {
     const {tab} = this, [verb, ...rest] = words;
     if (this.agent && /^(tailscale|wireguard|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
+    const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
+    if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
+    if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
     if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|down|logout|serve)$/.test(rest[0])) || /^(un)?lock$/.test(verb))) await this.kernel.wary({mixed: this.mixed()}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.asked(words, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.asked(words, io);
