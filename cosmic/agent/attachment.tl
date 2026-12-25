@@ -229,8 +229,8 @@ function Attachment.block(item: Attachment.Item): Json.Value
 end
 
 --- Calls `each` with each content block of the conversation's `messages` (the Messages API's form), and with each
---- block inside a `tool_result`'s content, until `each` returns true: true where it did. A tool result holds text
---- alone today, but one that holds an image (an MCP server's, say) is counted as it comes.
+--- block inside a `tool_result`'s content, until `each` returns true: true where it did. A tool result holds
+--- the images that a snippet showed ([`Host.show`]).
 local function blocks(messages: {Json.Value}, each: function(block: {string: Json.Value}): boolean): boolean
   local function walk(content?: Json.Value): boolean
     for _, b in ipairs(Json.array_of(content) or {}) do
