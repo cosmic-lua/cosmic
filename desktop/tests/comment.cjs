@@ -13,7 +13,7 @@ const {start}=require('./agent.cjs');
  play.reply='The sky is blue. The sea is green.';await p.fill('.say textarea','hi');await p.keyboard.press('Enter');await p.waitForFunction(()=>/sea is green/.test(document.querySelector('.talk').innerText)&&document.querySelector('.say .stop').hidden,null,{timeout:20000});await wait(500);
  ok('it can be selected',await select('.talk .theirs','sea is green'));await comment('no, blue');
  ok('words of an answer',await mine()==='> sea is green\n(you wrote that)\n\nno, blue',await mine());
- await t.type('open plan.md');await t.type('open list.txt');await wait(1000);
+ await t.type('open plan.md');await t.idle();await t.type('open list.txt');await wait(1000);
  await select('.window .page h1 ~ ul','that');await comment();
  const both=async()=>p.evaluate(()=>{const e=[...document.querySelectorAll('pre.text')].at(-1).firstChild;getSelection().setBaseAndExtent(e,8,e,13);});
  await both();await comment('swap these');

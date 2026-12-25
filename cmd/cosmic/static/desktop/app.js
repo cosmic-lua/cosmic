@@ -228,7 +228,7 @@ events.heard = event => { for (const w of windows.values()) w.hears?.(event); };
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
 kernel.asks = (text, why, more) => asker.ask(text, why, more);
-kernel.changed = path => { if (!kept_from_agents(path)) events.tell('file', {path}); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = path => { unkept_read(path); if (!kept_from_agents(path)) events.tell('file', {path}); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -1147,6 +1147,8 @@ const LIVES_MOST = 8;
 const kept_reads = async () => { let kept = {}; try { kept = JSON.parse((await tab.secret('reads')).value || '{}'); } catch {} const there = new Set((await tab.files()).map(file => file.path)); return Object.fromEntries(Object.entries(kept).filter(([path]) => there.has(path))); };
 let keeping_read = Promise.resolve();
 const keep_read = (path, origin) => keeping_read = keeping_read.then(async () => { const kept = await kept_reads(); kept[path] = [...new Set([...kept[path] ?? [], origin])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));
+/** An app that is removed leaves no yes to one of its name. */
+const unkept_read = path => { if (/^apps\//.test(path)) keeping_read = keeping_read.then(async () => { const kept = JSON.parse((await tab.secret('reads')).value || '{}'); if (kept[path] && !await kernel.bytes(path)) { delete kept[path]; await tab.secret('reads', JSON.stringify(kept)); } }).catch(error => note(error.message)); };
 const of_models = origin => models(plain(new URL(origin).hostname));
 /** What the site at `url` answers to a page that follows it: as a part of that site alone, so a redirect leads to no other. */
 async function part(url) {
@@ -1157,13 +1159,9 @@ async function part(url) {
     if (text.length > BODY_MOST) throw new Error('the answer has more than 4 MB');
     return text;
   }
-  let from = url.origin, to = url.href, got;
-  try { got = await read(to, {from}); } catch (error) {
-    // A machine has its whole name in its certificate, by which the node calls it.
-    const [, whole] = /another site: (https:\/\/\S+)$/.exec(error.message) ?? [];
-    if (!whole || url.hostname.includes('.') || !new URL(whole).hostname.startsWith(url.hostname + '.') || new URL(whole).port !== url.port) throw error;
-    from = whole; to = whole + url.pathname + url.search; got = await read(to, {from});
-  }
+  // A machine has its whole name in its certificate, by which the node calls it.
+  const {peers = [], services = []} = url.protocol === 'https:' && !url.hostname.includes('.') ? await cosmic('status').catch(() => ({})) : {}, dns = [...services, ...peers].map(one => one.dns?.replace(/\.$/, '').toLowerCase()).find(dns => dns?.split('.')[0] === url.hostname);
+  const from = dns ? `https://${dns}${url.port ? ':' + url.port : ''}` : url.origin, got = await read(from + url.pathname + url.search, {from});
   if (got.status < 200 || got.status > 299) throw new Error(`${url.host} answered ${got.status}`);
   if (got.bytes.length > BODY_MOST) throw new Error('the answer has more than 4 MB');
   return decoder.decode(got.bytes);
@@ -1276,6 +1274,7 @@ function browse(url, from, {agent, title, html} = {}) {
   };
   /** Keeps the page told of `source`, a file or an address, by `tell`: now, and as it changes. */
   const lives = new Map(), reads = new Map();
+  let asked_read = Promise.resolve();
   w.lives = async (id, source, every, tell) => {
     if (lives.size >= LIVES_MOST) throw new Error(`a page follows ${LIVES_MOST} sources at most`);
     const live = {look() {}}; lives.set(id, live);
@@ -1287,6 +1286,7 @@ function browse(url, from, {agent, title, html} = {}) {
       if (site && (url.username || url.password || url.href.length > 1000)) throw new Error('want the address of a site, with no password in it');
       if (!site && (/^\w+:/.test(source) || kept_from_agents(path))) throw new Error('want the path of a file of the desktop, or an address http://…');
       if (site) await readable(url.origin);
+      if (gone()) return;
       let was, looking = false, again = false;
       live.look = async () => {
         if (looking) { again = true; return; }
@@ -1310,7 +1310,7 @@ function browse(url, from, {agent, title, html} = {}) {
         const ms = Math.max(5, Math.min(86_400, Number(every) || 60)) * 1000;
         let last = Date.now();
         live.timer = setInterval(() => { if (!document.hidden && Date.now() - last >= ms) { last = Date.now(); live.look(); } }, 1000);
-      } else { await kernel.saving; live.path = path; }
+      } else { await kernel.saving; if (gone()) return; live.path = path; }
       await live.look();
     } catch (error) { if (!gone()) { w.quits(id); throw error; } }
   };
@@ -1320,7 +1320,7 @@ function browse(url, from, {agent, title, html} = {}) {
     const path = at(), key = path + ' ' + origin;
     if (of_models(origin)) throw new Error('no page reaches the models');
     if (w.app && (await kept_reads())[path]?.includes(origin)) return;
-    if (!reads.has(key)) reads.set(key, asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node}));
+    if (!reads.has(key)) reads.set(key, asked_read = asked_read.then(() => w.node.isConnected ? asker.ask(`Let the page ${named(w)} read ${origin} ?`, `It reads there again and again while it is open${w.app ? ', also after today' : ''}. The site takes that for yours, and the address can tell it what the page knows.`, {about: w.node}) : null));
     const yes = await reads.get(key);
     if (yes === null) reads.delete(key);
     if (!yes || at() !== path) throw new Error(`the person did not let this page read ${origin}`);

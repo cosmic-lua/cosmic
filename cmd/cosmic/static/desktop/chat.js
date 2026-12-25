@@ -53,7 +53,7 @@ export class Chat {
   /** Shows a question of the agent's, {text, choices, fields}, whose answer is said as the person's. It is kept, as the page may
    *  go before they answer, and goes with the next thing that they say. */
   asks(question, kept = false) {
-    this.unasks();
+    this.leaves();
     const card = el('form', 'theirs asks'), values = [], since = performance.now(), buttons = el('p', 'choices');
     card.append(el('p', '', question.text));
     for (const {name, kind = 'text', options, value = ''} of question.fields) {
@@ -76,18 +76,20 @@ export class Chat {
       card.sends = true;
       this.say(text).catch(error => this.note(error.message)).finally(() => { card.sends = false; });
     };
-    this.question = card; this.add(card); this.down();
-    if (!kept) this.page.asked(JSON.stringify({id: this.id, question}));
+    // Enter in a field picks no choice.
+    card.onkeydown = event => { if (event.key === 'Enter' && event.target.localName === 'input' && question.choices.length > 1) event.preventDefault(); };
+    this.question = card; this.kept = true; this.add(card); this.down();
+    if (!kept) this.page.asked(JSON.stringify({id: this.id, after: this.last_mine(), question}));
     this.page.working();
   }
-  /** The question is answered, or gone: its words stay. */
-  unasks() {
+  last_mine() { return [...this.log.querySelectorAll('.mine')].at(-1)?.textContent ?? ''; }
+  /** The question goes: its words stay. */
+  leaves() {
     const {question} = this;
-    if (!question) return;
-    this.question = null; question.classList.remove('asks');
-    question.replaceWith(el('div', 'theirs', question.firstChild.textContent));
-    this.page.asked(''); this.page.working();
+    this.question = null; question?.replaceWith(el('div', 'theirs', question.firstChild.textContent));
   }
+  /** The question is answered, also one that is kept and not shown yet. */
+  unasks() { this.leaves(); if (this.kept !== false) { this.kept = false; this.page.asked(''); } }
   note(text) { return this.add(el('p', 'aside', text)); }
 
   /** Shows what was said, or asks for what is missing. */
@@ -102,8 +104,9 @@ export class Chat {
     this.later = this.page.elsewhere();
     if (this.id !== 0 && !this.later) await this.started(true);
     this.doze();
-    const kept = mine === this.epoch && this.id && !this.question && !this.sent.length ? await this.page.question() : null;
-    if (kept?.id === this.id && mine === this.epoch && !this.question && !this.sent.length) this.asks(kept.question, true);
+    const kept = mine === this.epoch && this.id && this.kept !== false ? await this.page.question() : null;
+    // A terminal may have gone on with the session since.
+    if (kept?.id === this.id && mine === this.epoch && this.kept !== false && !this.question && (this.sent.length || this.last_mine().includes(kept.after))) this.asks(kept.question, true);
     if (mine === this.epoch && !this.log.childElementCount) this.note('Say what you want. It sees this desktop, and does things on it.');
   }
   keyless() {
@@ -260,7 +263,7 @@ export class Chat {
     if (!same && !empty) return;
     this.drop(); if (empty) this.id = null; this.open();
   }
-  fresh() { this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
+  fresh() { this.unasks(); this.drop(); this.rest(); this.id = 0; this.page.remember(0); this.open(); this.text.focus(); }
   shut() { this.closed = true; this.ear.drop(); this.drop(); this.busy = false; clearTimeout(this.stopping); clearTimeout(this.dozing); }
 
   heard(event) {

@@ -25,7 +25,8 @@ const D='local d = require("mcp.desktop")\n';
   ok('the buttons go, the words stay',await p.locator('.asks').count()===0&&(await all('.talk .theirs')).includes('Which color?'),await all('.talk .theirs'));
   await say('form','d.ask({text="A table for the evening", choices={"Book it", "Cancel"}, fields={{name="Name", value="Will"}, {name="Guests", kind="number", value="2"}, {name="Where", options={"Inside", "Garden"}, value="Garden"}, {name="Notes", kind="long"}, {name="Quiet", kind="yes", value="yes"}}})');await rest();
   if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/form.png'});
-  await wait(500);await p.locator('.asks textarea').fill('By the window');await p.locator('.asks input[type=number]').fill('3');snippets.push('print("got")');await p.locator('.asks button').first().click();await rest();
+  await wait(700);await p.locator('.asks input').first().press('Enter');await wait(200);ok('Enter in a field picks nothing',await p.locator('.asks').count()===1);
+  await p.locator('.asks textarea').fill('By the window');await p.locator('.asks input[type=number]').fill('3');snippets.push('print("got")');await p.locator('.asks button').first().click();await rest();
   ok('a form comes as lines',await mine()==='Book it\nName: Will\nGuests: 3\nWhere: Garden\nNotes: By the window\nQuiet: yes',await mine());
   await say('again','d.ask({text="One?", choices={"a"}})\nd.ask({text="Two?", choices={"b"}})');await rest();ok('one question at a time',(await all('.asks button')).join()==='b');
   await say('words','print(1)');await rest();ok('words answer it too',await p.locator('.asks').count()===0);
@@ -48,5 +49,11 @@ const D='local d = require("mcp.desktop")\n';
   // Another file of that name has no yes, and a drawing that is told no reads nothing.
   await say('other','d.draw({title="Other", html="<p id=o></p><script>cosmic.live(\'https://other.example/\', (text, {error}) => o.textContent = text ?? error)</script>"})');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:15000});await p.click('#ask .no');await rest();f=await inner('#o');
   ok('a no is a no',await shows(f,'#o',/did not let this page read/)&&!reached.some(x=>/other.example/.test(x)),reached);
+  // The yes goes with the app; and one that comes after the page let go of the site reads nothing.
+  await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].forEach(x=>x.click()));await p.evaluate(()=>tab.open('terminal'));if(phone)await p.evaluate(()=>tab.open('chat'));
+  await say('anew','assert(require("cosmic.fs").remove("apps/live.html"))');await rest();await wait(500);const had=reached.filter(x=>/data.example/.test(x)).length;
+  await say('made',`d.draw({title="Live", app=true, html="<p id=site2></p><script>const stop = cosmic.live(\'https://data.example/new\', text => site2.textContent = text, {every: 5}); setTimeout(stop, 300)</script>"})`);await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000}).catch(()=>{});
+  ok('another app of its name asks anew',/read https:\/\/data.example/.test(await t.ask()??''),await t.ask());await p.click('#ask .yes');await rest();await wait(6500);
+  ok('what it let go of is not read',reached.filter(x=>/data.example/.test(x)).length===had,reached);
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.message);process.exit(1);});

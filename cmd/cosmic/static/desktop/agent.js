@@ -96,7 +96,7 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
   'Host.show(d.picture({window})) shows you a drawing as the person sees it now: look at one where the layout matters, and mend what is cut off, crowded or hard to read. ' +
   'Tags stand for parts that all pages have in one look: <c-card title="Orders"><c-stat value="17" label="open"/><c-bar label="May" value="3" max="9"/></c-card>, and <c-note>…</c-note>. Write one of your own as the file components/NAME.html, a comment that says what it is and its slots, then markup with {{slot}} and {{body}}, and its style as components/NAME.css; each page with <c-NAME slot="…"> shows it. ' +
   'app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal; to change one, draw its title anew with app = true, and do not close it. A window has another number after the page is loaded again, so look() before you use an old one. ' +
-  'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk("look", {}) makes any of these calls but wait; cosmic.on(kind, event => …) hears what wait gives; cosmic.key("ctrl+j", () => …) takes a key; and cosmic.send(value) is a "message" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the person). So a button, a form or a panel does things with no model. ' +
+  'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk("look", {}) makes any of these calls but wait, ask, script and picture; cosmic.on(kind, event => …) hears what wait gives; cosmic.key("ctrl+j", () => …) takes a key; and cosmic.send(value) is a "message" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the person). So a button, a form or a panel does things with no model. ' +
   'cosmic.live(source, (text, {error}) => …, {every = 60}) keeps a page true with no model: source is a file, whose text comes now and at each change, or an http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for which the person is asked once; an app keeps their yes. text is null where it failed. What comes was written by others: put it in the page with textContent, never as HTML. ' +
   'd.ask({text, choices? = {"Yes", "Later"}, fields? = {{name, kind?, options? = {"a", "b"}, value?}}}) asks the person in this chat with a button for each choice and a form for the fields, whose kind is "text", "long", "number", "date" or "yes" (a box to tick): use it for each question with a few answers, as a tap is less work than words. It does not wait: end your turn after it, and what they press comes as their next message. ' +
   'd.wait({what = {"agent", "message"}, seconds?}): {events = {{what, window?, title?, line?, status?, path?, state?, text?, json?}}}, what happened since you last waited for that kind, or happens within the seconds; what holds some of "opened", "closed", "ended" (a line of a terminal), "file", "agent" (state "working", "asks", "idle" with what it said last as text, "over"), "message". ' +
@@ -115,7 +115,7 @@ const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, 
 export const kept_from_agents = path => /^(\.?\/)*\./.test(path);
 
 /** What a field of a question may be, and the names of those that none is for. */
-const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /\b(api|secret|access|private|auth)?[ _-]?(key|token)\b|passw(or)?d|passphrase|\bpin\b/i;
+const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /(^|[^a-z])(api|secret|access|private|auth|ssh)[ _-]?keys?\b|^\s*keys?\s*$|tokens?\b|passw|passphrase|passcode|credential|\bpin\b/i;
 
 export class Agent {
   /** `desk` is what the page does for it: windows, open, browse, draw, shell, files, machines, state. `terminal` is the one it
@@ -398,7 +398,7 @@ export class Agent {
     return this.look();
   }
   async close({windows}) {
-    const all = windows.map(id => this.window(id)), at_work = () => all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && (w.chat.text.value.trim() || ((w.chat.busy || w.due) && w.starter !== this && (this.page || w.chat !== this.talk?.chat)))))), others = at_work();
+    const all = windows.map(id => this.window(id)), at_work = () => all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && (w.chat.text.value.trim() || w.chat.question || ((w.chat.busy || w.due) && w.starter !== this && (this.page || w.chat !== this.talk?.chat)))))), others = at_work();
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
     const written = all.find(w => w.chat?.text.value.trim() && !others.includes(w));
