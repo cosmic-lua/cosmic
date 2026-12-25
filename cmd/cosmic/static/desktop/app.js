@@ -14,6 +14,7 @@ import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 import {commenting} from './comment.js';
 import {editor} from './highlight.js';
+import {question, runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 
 const $ = id => document.getElementById(id);
@@ -215,7 +216,8 @@ const tab = {
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
-    if (there.has(path)) await view(path); else if (there.has(app_file(path))) await opened(app_file(path)); else browse(what);
+    const app = [app_file(path), app_file(path, 'tl')].find(file => there.has(file));
+    if (there.has(path)) await view(path); else if (app) await opened(app); else browse(what);
   },
   /** Whether messages may come to the terminals; `on` sets it. */
   messages: async on => !await word('mute', on === undefined ? undefined : !on),
@@ -241,7 +243,7 @@ events.heard = event => { for (const w of windows.values()) w.hears?.(event); };
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
 kernel.asks = (text, why, more) => asker.ask(text, why, more);
-kernel.changed = path => { unkept_read(path); if (!kept_from_agents(path)) events.tell('file', {path}); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { unkept_read(path); if (!kept_from_agents(path)) { events.tell('file', {path}); for (const w of windows.values()) w.follows?.(path, from); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -340,11 +342,11 @@ function start(key) {
     }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
 }
-let changing = false;
+let changing = null;
 function busy() {
   if (talks().some(w => w.chat.busy)) throw new Error('an agent works in a chat: stop it first');
   for (const w of talks()) w.chat.leave();
-  for (const {words, shell} of kernel.live) if (!shell) throw new Error(`\`cosmic ${words[0] ?? ''}\` runs in another terminal: end it first`);
+  for (const {words, shell, agent} of kernel.live) if (!shell && !agent?.page?.rest) throw new Error(`\`cosmic ${words[0] ?? ''}\` runs in another terminal: end it first`);
   // The terminal that asks is one that is not at its prompt.
   if ([...windows.values()].filter(w => w.terminal && !w.terminal.idle).length > 1) throw new Error('something runs in another terminal: end it first');
 }
@@ -352,8 +354,10 @@ function busy() {
 async function change(work) {
   if (changing) throw new Error('another terminal changes the lock, or downloads');
   busy();
-  changing = true;
-  try { return await work(); } finally { changing = false; }
+  let over; changing = new Promise(done => { over = done; });
+  const apps = [...windows.values()].filter(w => w.rest);
+  // One whose window was closed may still write what it was to keep.
+  try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = null; over(); for (const w of apps) if (w.node.isConnected) w.draws(); }
 }
 /** Moves everything to a new store with another key, or with none, then erases the old one. */
 async function move(from_key, key, lock) {
@@ -704,7 +708,8 @@ const desk = {
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   holds, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
-  view,
+  /** An app that an agent opens is one that it made, as one that it draws is. What acts for the person or for a page (`hand`) says no such thing. */
+  view: (path, agent) => { if (!agent.quiet && is_app(path) && path.endsWith('.tl') && kernel.agents(path)) kernel.mark(path, 'drawn'); return view(path, agent); },
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -869,7 +874,7 @@ function files() {
 /** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
  *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
 async function view(path, agent) {
-  if (app_file(path.replace(/^apps\/|\.html$/g, '')) === path) return opened(path);
+  if (is_app(path)) return opened(path);
   const {body, type: kind} = await cosmic('read', {path}), bytes = from64(body), type = raster(bytes) ?? (/^image\/svg/.test(kind) ? 'image/svg+xml' : null);
   if (type) {
     const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${body}`});
@@ -1137,7 +1142,7 @@ function chat(number = 1, name, model, starter) {
   return w;
 }
 /** The file of the app `name`: a page that stays, as `draw` with `app` keeps one or the person writes it. */
-const app_file = name => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `apps/${name}.html` : null;
+const app_file = (name, kind = 'html') => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `apps/${name}.${kind}` : null, is_app = path => /^apps\/[\p{L}\p{N}_\-]+\.(html|tl)$/u.test(path);
 function as_app(w) { w.app = true; w.node.classList.remove('agents'); w.node.classList.add('apps'); return w; }
 /** Opens the app that is the file `file`, or brings it to the front. */
 async function opened(file) {
@@ -1145,8 +1150,20 @@ async function opened(file) {
   if (there) { front(there); return there; }
   const bytes = await kernel.bytes(file);
   if (!bytes) throw new Error(`there is no app ${file}`);
-  const html = decoder.decode(bytes), leaf = file.replace(/^apps\/|\.html$/g, '');
-  return as_app(Object.assign(browse('', undefined, {title: /<title>([^<]{1,60})<\/title>/i.exec(html)?.[1].trim() || leaf[0].toUpperCase() + leaf.slice(1).replaceAll('-', ' '), html}), {file, html}));
+  // Another may have opened it meanwhile.
+  if ([...windows.values()].some(w => w.file === file)) return opened(file);
+  const html = decoder.decode(bytes), leaf = file.replace(/^apps\/|\.\w+$/g, ''), name = leaf[0].toUpperCase() + leaf.slice(1).replaceAll('-', ' ');
+  if (file.endsWith('.tl')) return teal(file, name, html);
+  return as_app(Object.assign(browse('', undefined, {title: /<title>([^<]{1,60})<\/title>/i.exec(html)?.[1].trim() || name, html}), {file, html}));
+}
+/** The app that is the program `file`: see views.js. */
+function teal(file, name, text) {
+  const w = as_app(Object.assign(show('app ' + file, name, 460, 520), {file, name, html: text}));
+  runs_app(w, kernel, {note,
+    hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null}),
+    // A program of the person's would have more rights than it has here, so it is asked for only where the file may be another's.
+    may: async signal => { await changing; await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
+  return w;
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */
 function linked(page, go) {
