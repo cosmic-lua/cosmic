@@ -210,7 +210,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
     if text ~= nil then shell:writes(1):write(text) end
   end
   -- What runs here may print any mark of a prompt, so a page is also told by a stream, which no program can write:
-  -- `A` and the status before a prompt, `B` after it, and `L` and the line once one is read, before it runs.
+  -- `A` and the status before a prompt, `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does.
   local told = if interactive then Programs.page("prompt:") else nil end
   local function tell(mark: string)
     if told == nil then return end
@@ -245,7 +245,6 @@ local function converse(shell: Shell, input: Flow.Input): integer
         if entry ~= "" then wrong = Syntax.read(entry, shell.aliases).why end
         return
       end
-      tell("L " .. typed)
       if interactive and typed:find("%S") ~= nil then
         shell.session.history[#shell.session.history + 1] = typed
       end
@@ -258,11 +257,13 @@ local function converse(shell: Shell, input: Flow.Input): integer
         until_line = read.until_line
         return
       end
+      local whole = entry
       entry = ""
       if read.list == nil then
         wrong = read.why
         return
       end
+      tell("L " .. (whole:gsub("\n", "\r")))
       list = read.list
     end)
     if stopped or (quit ~= nil and quit.status == 130) then
