@@ -37,7 +37,7 @@ const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : 
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
 
 /** Whether `path` is a file of this program alone, which the page never sees, and which files it had there so far. */
-const beyond = path => outside(path) === null && !path.startsWith('/dev/') && path !== '/cosmic.db', held = new Map();
+const beyond = path => outside(path) === null && path !== '/cosmic.db', held = new Map();
 let away = false;
 
 const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };

@@ -37,6 +37,8 @@ const SHOWS = new Set(['show', 'diff', 'log', 'blame', 'grep', 'cat-file', 'arch
 /** The commands that run what a file holds, and what is no program. */
 const RUNNERS = new Set(['repl', 'run', 'sh', 'test', 'build', '-e']), DATA = /\.(html?|css|md|txt|json|csv|tsv|svg|png|jpe?g|gif|webp|pdf|db|sqlite)$/i;
 /** Whether what is in `path` may be a program. */
+/** Whether a shell would read the name `path` as more than one word. */
+const odd = path => /[\s'"`$;&|()<>\\]/.test(path);
 const runs = path => !DATA.test(path) && !/(^|\/)\.git\//.test(path);
 const MARKS_MOST = 20_000, VERSIONS = 5;
 /** Where the version of a file that the person had is kept, once an agent changes it. */
@@ -230,7 +232,7 @@ export class Kernel {
     // What it wrote or moved to where no other program sees it is there still, and may come back.
     if (away && from.shell && !from.inside) {
       const left = from.now ?? gone.find(path => this.suspect(path));
-      if (left || this.mixes(from)) from.beyond = from.lasts = from.stays = true;
+      if (left || this.mixes(from)) from.beyond = from.stays = true;
       if (left) this.reads(from, left);
     }
     // As it is now: the shell's next line may be another's.
@@ -244,7 +246,9 @@ export class Kernel {
         // One that it takes away meanwhile may be what it puts elsewhere.
         // And what is new may be made of the agent's file that it read, as an archive is and what comes out of one.
         const leaf = path => path.split('/').at(-1), moved = gone.filter(path => this.suspect(path)), some = moved.some(runs), leaves = new Set(moved.map(leaf));
-        if (!git) for (const [path, bytes] of put) if (!likes.has(path) && (some || leaves.has(leaf(path)) || this.suspect(path) || (read && (from.shell || RUNNERS.has(from.words[0]) || from.made.has(path) || !this.files.has(path)) && !this.owned(path, bytes)))) likes.set(path, false);
+        // A list of files says what an agent named them.
+        const named = this.others().map(leaf).filter(odd), lists = bytes => { if (!named.length || bytes.length > 1 << 20) return false; const text = new TextDecoder().decode(bytes); return named.some(name => text.includes(name)); };
+        if (!git) for (const [path, bytes] of put) if (!likes.has(path) && (lists(bytes) || some || leaves.has(leaf(path)) || this.suspect(path) || (read && (from.shell || RUNNERS.has(from.words[0]) || from.made.has(path) || !this.files.has(path)) && !this.owned(path, bytes)))) likes.set(path, false);
         const marked = put.filter(([path]) => this.marks.has(path) && !likes.has(path));
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
@@ -441,7 +445,7 @@ export class Kernel {
   /** Notes that `program`, or one that it started, read `path`, which may be an agent's. `git` runs nothing that it reads. */
   reads(program, path) {
     if (program.guarded || program.words[0] === 'git') return;
-    program.read ??= path; program.now ??= path; program.stays ||= !!program.lasts;
+    program.read ??= path; program.now ??= path;
     program.noted?.(path);
   }
   /** Whether `program`, of the person's, may do what an agent wrote. */
@@ -452,8 +456,10 @@ export class Kernel {
    *  the line runs a script or says its words in another way. */
   names(line) {
     const all = this.others(), words = new Set(line.split(/[^\w.\-]+/)), script = /(^|[\r;&|({!]|(^|\s)(if|then|elif|else|do|while|until|time|command))\s*\.\s|(^|[\s;&|(])(sh|source|eval|exec|cosmic\s+(sh|run|test|build|repl|-e))\s|\.\//.test(line);
-    // A name with such signs is run where the line gives it to a shell.
-    if (/(^|[\s;&|(\/])(sh|eval|source|xargs)(\s|$)/.test(line) && /[*?]|(^|[\s;&|(`])(ls|find|for|git|tar|unzip)\s/.test(line) && all.some(path => /[$`;&|\n\r]/.test(path))) return true;
+    // A name with such signs is run where the line gives it to a shell, or says it as a command.
+    const says = /(^|[;&|({!)\r\n`]|(^|\s)(do|then|else|elif|if|while|until|time|command|env|nohup))[ \t]*(?:\w+=[^\s;&|]*[ \t]+)*(["']?\$|\.\s|`)/.exec(line)?.[4];
+    if (all.some(odd) && (/[$`]$/.test(says ?? '') || /(^|[\s;&|(])eval(?![\w-])/.test(line)
+      || ((says || /(^|[\s;&|(\/])(sh|source|xargs)(?![\w./-])/.test(line)) && /[*?]|(^|[\s;&|(`])(ls|find|for|git|tar|unzip)(?![\w-])/.test(line)))) return true;
     return all.some(path => { const leaf = path.split('/').at(-1); return words.has(leaf) || (/[^\w.\-]/.test(leaf) && line.includes(leaf)); })
       || (script && all.length > 0 && /[*?[$`\\]/.test(line)) || (all.some(runs) && (script || /[*?[$`\\]|\.(sh|tl|lua)\b/.test(line)));
   }

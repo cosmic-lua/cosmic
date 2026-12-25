@@ -7,5 +7,7 @@ http.createServer((q, r) => {
   const name = /^\/(an?|your)-[a-z-]+$/.test(q.url) ? 'index.html' : path.normalize(new URL(q.url, 'http://x').pathname).replace(/\/$/, '/index.html');
   const file = roots.map(root => path.join(root, name)).find((file, i) => file.startsWith(roots[i]) && fs.statSync(file, {throwIfNoEntry: false})?.isFile());
   if (!file) return r.writeHead(404).end();
+  // As the service worker does (`held` in sw.js), which works on a laid out site alone.
+  if (q.url.endsWith('/frame.html?held')) return r.writeHead(200, {'Content-Type': 'text/html', ...(process.env.UNHELD ? {} : {'Connection-Allowlist': '(response-origin)'})}).end(fs.readFileSync(file, 'utf8').replace('<meta charset="utf-8">', process.env.UNHELD ? '$&' : '$&<meta name="held">'));
   r.writeHead(200, {'Content-Type': types[path.extname(file).slice(1)] ?? 'application/octet-stream'}); fs.createReadStream(file).pipe(r);
 }).listen(Number(process.argv[3] ?? 8090), '127.0.0.1', () => console.log('up'));

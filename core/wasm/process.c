@@ -4,8 +4,9 @@
  * an import of our own would shut the module out of every other host, so each
  * is a file the host has at /dev/process/: a host with none refuses with
  * ENOSYS. A child runs while its parent waits, so no signal reaches one in
- * the middle of its work, and it runs in this program's own user, with
- * nothing to hold it: a sandbox, credentials and a terminal are refused. */
+ * the middle of its work, and it runs in this program's own user. The host
+ * holds it to a sandbox's `page`; any other sandbox, credentials and a
+ * terminal are refused. */
 
 #include "compat.h"
 
@@ -128,6 +129,8 @@ int cosmic_wasm_lock (int fd, char kind, int file, long long start, long long le
  * the host's file is opened, as a raise would leave it open. */
 struct program {
   const char *path, *cwd;
+  /* What holds the child, or NULL. */
+  const char *policy;
   char fds[1024];
   /* The stack's slots of the words and of the environment, which is nil for
    * this process's own. */
@@ -146,7 +149,7 @@ static bool put_program (lua_State *L, int fd, const struct program *program) {
   snprintf(words, sizeof words, "%zu", count);
   char here[PATH_MAX];
   if (getcwd(here, sizeof here) == NULL) strcpy(here, "/");
-  bool whole = put(fd, program->path) && put(fd, here) && put(fd, program->cwd) && put(fd, program->fds) && put(fd, words);
+  bool whole = (program->policy == NULL || put(fd, program->policy)) && put(fd, program->path) && put(fd, here) && put(fd, program->cwd) && put(fd, program->fds) && put(fd, words);
   for (size_t i = 1; whole && i <= count; i++) {
     lua_rawgeti(L, program->argv, (lua_Integer)i);
     whole = put(fd, lua_tostring(L, -1));
@@ -218,7 +221,7 @@ static void add_descriptor (lua_State *L, struct program *program, lua_Integer c
 int cosmic_sys_spawn (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_settop(L, 1);
-  static const char *const refused[] = { "sandbox", "credentials", "terminal" };
+  static const char *const refused[] = { "credentials", "terminal" };
   for (size_t i = 0; i < sizeof refused / sizeof *refused; i++) {
     bool asked = lua_getfield(L, 1, refused[i]) != LUA_TNIL && lua_toboolean(L, -1);
     lua_pop(L, 1);
@@ -226,6 +229,18 @@ int cosmic_sys_spawn (lua_State *L) {
   }
   cosmic_files_shared();
   struct program program = { .cwd = "", .argv = 2, .env = 3 };
+  if (lua_getfield(L, 1, "sandbox") != LUA_TNIL) {
+    luaL_checktype(L, -1, LUA_TTABLE);
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0) {
+      if (lua_type(L, -2) != LUA_TSTRING || strcmp(lua_tostring(L, -2), "page") != 0) return cosmic_fail(L, ENOSYS);
+      program.policy = plain(L, -1, 1, "sandbox: page");
+      lua_pop(L, 1);
+    }
+    /* The options hold the text for as long as the call runs. */
+    if (program.policy == NULL) return cosmic_fail(L, ENOSYS);
+  }
+  lua_settop(L, 1);
   lua_getfield(L, 1, "argv");
   lua_getfield(L, 1, "environment");
   lua_getfield(L, 1, "path");
@@ -250,7 +265,7 @@ int cosmic_sys_spawn (lua_State *L) {
   lua_getfield(L, 1, "process_group");
   lua_getfield(L, 1, "ends_with_parent");
   char what[32], text[32];
-  snprintf(what, sizeof what, "spawn:%d:%d", lua_toboolean(L, -2), lua_toboolean(L, -1));
+  snprintf(what, sizeof what, "%s:%d:%d", program.policy == NULL ? "spawn" : "hold", lua_toboolean(L, -2), lua_toboolean(L, -1));
   /* What the child writes to a stream of ours comes after what we wrote. */
   fflush(NULL);
   if (hand(L, what, &program, text, sizeof text) <= 0) return cosmic_fail(L, errno == 0 ? EIO : errno);

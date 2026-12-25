@@ -2,6 +2,7 @@
 // agent does shows on the desktop; the talk has one quiet line for it, which opens to what was run.
 import {quoted} from './comment.js';
 import {Ear} from './hear.js';
+import {bare} from './terminal.js';
 
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
@@ -72,7 +73,9 @@ export class Chat {
       event.preventDefault();
       // It may have come up under a finger that meant something else.
       if (!event.isTrusted || performance.now() - since < 500 || card.sends) return;
-      const text = [...(question.choices.length ? [event.submitter?.value ?? question.choices[0]] : []), ...values.map(value => value())].join('\n');
+      const said = values.map(value => value()).join('\n'), text = [...(question.choices.length ? [event.submitter?.value ?? question.choices[0]] : []), ...(said ? [said] : [])].join('\n');
+      // The agent must see no key: what looks like one goes with a second press alone.
+      if (question.fields.length && bare(said) !== said && card.warned !== said) { card.warned = said; if (!card.querySelector('.bad')) card.append(el('p', 'bad', 'This may be a key or a password, which the agent would see and send to its model. It is not sent yet. If it is none, press again.')); return; }
       card.sends = true;
       this.say(text).catch(error => this.note(error.message)).finally(() => { card.sends = false; });
     };
