@@ -16,7 +16,7 @@ const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.ope
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers. */
-const DESKTOP = '/run/desktop.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
+const DESKTOP = '/run/desktop.sock', TAILSCALED = '/var/run/tailscale/tailscaled.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
 const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
@@ -395,7 +395,8 @@ export class Kernel {
         if (!agent && !program.hand) { const hand = program.hand = this.hand(); hand.from = `a program, “cosmic ${words.join(' ').slice(0, 100)}”`; hand.allow = () => this.wary(program, 'write to an agent, which costs money', hand.over.signal); program.done.then(() => hand.end()); }
         this.desktop(agent ?? program.hand, to, on);
       }
-      else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
+      else if (kind === 'unix' && rest === TAILSCALED) this.tailscaled(program.guarded, to, on);
+      else fail(kind === 'unix' ? 'this tab has no such service' : 'nothing answers here');
     };
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready()]).then(async ([files, {env: held}]) => {
       if (over) return;
@@ -519,6 +520,19 @@ export class Kernel {
       }, made.close);
     } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
+  }
+
+  /** One request to the tab's node, as tailscaled takes it at its socket, and the answer. */
+  tailscaled(agent, to, on) {
+    let request = '';
+    on(bytes => {
+      if (request === null) return;
+      request += decoder.decode(bytes);
+      if (!request.includes('\r\n\r\n')) return;
+      this.cosmic('localapi', {request, agent}).then(({reply}) => { to({bytes: encoder.encode(reply)}); to({end: true}); }, error => to({why: error.message}));
+      request = null;
+    }, () => {});
+    to({opened: true});
   }
 
   /** A connection by the tab's node, to a machine of the tailnet, or through the WireGuard tunnel or the exit node, which speaks TLS there where `tls` is set. */
