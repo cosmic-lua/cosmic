@@ -1026,7 +1026,8 @@ parse_base_inner = function(first: integer, t: string, k: Lexer.Kind): Ast.Type
     advance()
     if S.text ~= "{" then
       report("mut_needs_collection", S.pos, "`mut` applies to an array or a map type, found " .. shown(S.pos) .. " after it",
-        "write `mut {T}` or `mut {K: V}`; a field that is reassigned is `mut name: T`")
+        "write `mut {T}` or `mut {K: V}`; a field that is reassigned is `mut name: T`, and a local needs no " ..
+          "`mut` for that: `local name: T`")
       local other = parse_base()
       return { kind = "TypeMut", id = 0, first = first, last = end_of(), inner = other }
     end
