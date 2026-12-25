@@ -51,19 +51,21 @@ local class Pen
   width: number
   --- How high it is.
   height: number
-  --- Whether [`Pen:shade`] draws here. It is true until the desktop knows better.
+  --- Whether [`Pen:shade`] draws here: false where the browser has no WebGPU or the computer no graphics card for it. It may turn
+  --- false later.
   gpu: boolean
-  --- The bytes that the desktop has of the last `shade`, or "".
+  --- The bytes that the graphics card has of the last `shade`, or "". It is the desktop's own: leave it as it is.
   mut held: string
   --- What was drawn, as the desktop takes it.
   marks: mut {{Json.Value}}
 
-  --- Draws `mark`, unless one of `numbers` is none, or without end.
-  function mark(self, mark: {Json.Value}, numbers: {number})
+  --- Draws `mark`, unless one of `numbers` is none, or without end, and says whether it did.
+  function mark(self, mark: {Json.Value}, numbers: {number}): boolean
     for _, value in ipairs(numbers) do
-      if not (value - value == 0) then return end
+      if not (value - value == 0) then return false end
     end
     self.marks[#self.marks + 1] = mark
+    return true
   end
 
   --- Fills the whole surface with `color`, or makes it clear.
@@ -107,16 +109,22 @@ local class Pen
   end
 
   --- Fills the surface with what the graphics card makes of `shader`, text in WGSL with a function
-  --- `fn color(at: vec2f) -> vec4f`: the red, green, blue and how much it covers, from 0 to 1, of the place `at`, in pixels from
-  --- the top left corner. It may read `surface.size`, `values[i]`, the numbers of `values`, and `data[i]`, a `u32` of each four bytes of
-  --- `data`, which go to the card only where they are others than before. Where `gpu` is false it draws nothing: draw in another
-  --- way there. What is wrong in it is told as the errors of the app are, with its line.
+  --- `fn color(at: vec2f) -> vec4f`: the red, green and blue, and how much it covers, from 0 to 1, of the place `at`, in pixels from
+  --- the top left corner. It may read `surface.size`, `values[i]`, the numbers of `values`, and `data[i]`, a `u32` of each four bytes
+  --- of `data`. It has no names of its own such as `Surface`, `surface_corner`, `surface_color` or `clamp`.
+  ---
+  --- What changes from one drawing to the next goes in `values`: a shader is made ready once, and an app may have 64. `data` goes to
+  --- the card only where it is other than before. Where `gpu` is false nothing is drawn: draw in another way there. What is wrong in
+  --- a shader is told as the errors of the app are, with its line. One that takes more than a second for a frame is not drawn again,
+  --- as all windows wait for the card meanwhile.
   function shade(self, shader: string, values?: {number}, data?: string)
+    if not self.gpu then return end
     local given = values or {}
     local now = data or ""
     local bytes = if now == "" then "" elseif now == self.held then "=" else Codec.base64(now) end
-    self.held = now
-    self:mark({ "shade", String.as_utf8(shader), Json.array(given), bytes }, given)
+    if self:mark({ "shade", String.as_utf8(shader), Json.array(given), bytes }, given) then
+      self.held = now
+    end
   end
 end
 
@@ -152,7 +160,7 @@ local record Ui
     on?: boolean
     --- whether a button cannot be pressed
     off?: boolean
-    --- how full a meter is, from 0 to 1
+    --- how full a meter is, or where a slider stands, from 0 to 1
     part?: number
     --- how high it is
     height?: integer
@@ -253,7 +261,7 @@ local record Ui
     --- the surfaces of the last view, by name
     mut surfaces: {string: Node}
     --- the bytes that the desktop has for the shader of each surface
-    held: mut {string: string}
+    mut held: {string: string}
   end
 
   --- The variable by which the desktop tells a program that it has a window.
@@ -357,9 +365,14 @@ function Ui.table(heads: {string}, rows: {{Ui.Node}}): Ui.Node
   return { kind = "table", kids = lines }
 end
 
+--- `part`, no less than 0 and no more than 1.
+local function within(part: number): number
+  return math.max(0, math.min(1, if part ~= part then 0 else part end))
+end
+
 --- A bar that is full where `part` is 1 and empty where it is 0, with `label` before it.
 function Ui.meter(label: string, part: number): Ui.Node
-  return { kind = "meter", text = label, part = math.max(0, math.min(1, if part ~= part then 0 else part end)) }
+  return { kind = "meter", text = label, part = within(part) }
 end
 
 --- A picture made with [`cosmic.svg`], such as a chart, for which `about` stands where it is not seen.
@@ -372,7 +385,7 @@ function Ui.slider(label: string, value: number, change: function(value: number)
   return {
     kind = "slider",
     text = label,
-    part = value,
+    part = within(value),
     does = function(_: string, now: string) change(tonumber(now) or 0) end,
   }
 end
@@ -535,7 +548,11 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     local node = window.surfaces[surface]
     local draw = if node ~= nil then node.draw else nil end
     if draw ~= nil then draw(pen, heard.seconds or 0) end
-    window.held[surface] = pen.held
+    local held: mut {string: string} = { [surface] = pen.held }
+    for name, bytes in pairs(window.held) do
+      if name ~= surface and window.surfaces[name] ~= nil then held[name] = bytes end
+    end
+    window.held = held
     return Json.encode({ question = heard.question or 0, marks = Json.array(marks), moves = node ~= nil and node.moves == true })
   end
   local app = window.app
