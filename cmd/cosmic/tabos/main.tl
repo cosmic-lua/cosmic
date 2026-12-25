@@ -5,8 +5,10 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Home = require("cmd.cosmic.tabos.home")
 local HttpClient = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -31,6 +33,8 @@ local Ways = require("cmd.cosmic.tabos.ways")
 
 local type Ask = {string: Json.Value}
 
+--- The directory of the store.
+local DATA <const> = Env.get("TAB_DATA") or "/data"
 local WAIT <const> = Clock.seconds(20)
 local MOST <const> = 24 * 1024 * 1024
 
@@ -81,7 +85,7 @@ local class Desk
   browser: boolean
   keys: Home.Keys
   files: Home.Files
-  story: Story.Story
+  mut story: Story.Story
   mut sites: Sites.Sites
   --- The answers that are read as they come, by number.
   streams: mut {integer: HttpClient.Response}
@@ -706,6 +710,64 @@ local class Desk
     return true
   end
 
+  --- Makes a cosmic with all that is kept here in it, `cosmic` in the directory `work`, where the page put its `launcher` and its
+  --- database `cosmic.db`: the key that opens it.
+  function download(self, work: string): (Ask) | (nil, Failure)
+    -- Opened when one is asked for, as the desktop's server is.
+    local Carry = require("cmd.cosmic.tabos.carry")
+    local _ <close> = Defer.new(function()
+      for _, name in ipairs({ "launcher", "cosmic.db" }) do
+        local _, _ = Fs.remove(work .. "/" .. name)
+      end
+    end)
+    local key, why = Carry.key()
+    if key == nil then return nil, why end
+    local sealed, why2 = Carry.sealed(DATA, work, key)
+    if sealed == nil then return nil, why2 end
+    local ok, why3 = Carry.program(work .. "/launcher", work .. "/cosmic.db", sealed, work .. "/cosmic")
+    if ok == nil then
+      local _, _ = Fs.remove(work .. "/cosmic")
+      return nil, why3
+    end
+    return { key = key }
+  end
+
+  --- Whether nothing is kept here yet, once what did not come whole is gone.
+  function empty(self): (boolean) | (nil, Failure)
+    local settled, why0 = Home.settle(self.keys, self.files)
+    if settled == nil then return nil, why0 end
+    for _, one in ipairs({ { db = self.keys.db, name = "keep" }, { db = self.files.db, name = "file" } }) do
+      local rows, why = one.db:rows("SELECT 1 FROM " .. one.name .. " LIMIT 1")
+      if rows == nil then return nil, why end
+      if #rows > 0 then return false end
+    end
+    return true
+  end
+
+  --- Opens with `key` the desktop in the file `state.sealed` of the directory `work`, which `name` names, where nothing is kept
+  --- yet. With no name it only tries the key.
+  function unpack(self, work: string, key: string, name?: string): (Ask) | (nil, Failure)
+    local Carry = require("cmd.cosmic.tabos.carry")
+    local path = work .. "/state.sealed"
+    local sealed, why = Fs.read(path)
+    if sealed == nil then return nil, why end
+    local _, _ = Fs.remove(path)
+    local empty, why2 = self:empty()
+    if empty == nil then return nil, why2 end
+    if not empty then return nil, Failure.new("this browser has a desktop here already") end
+    local ok, why3: true?, Failure? = nil, nil
+    if name == nil then
+      ok, why3 = Carry.opens(sealed, key)
+    else
+      ok, why3 = Carry.open(sealed, key, name, DATA, work)
+    end
+    if ok == nil then return nil, why3 end
+    if name == nil then return {} end
+    self.story = Story.open(self.keys, self.files)
+    self:event("files", {})
+    return {}
+  end
+
   --- Does what `ask` asks.
   function act(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["do"]
@@ -754,6 +816,20 @@ local class Desk
         return {}
       end
       return { value = words((self.keys:read("secret." .. name))) }
+    elseif what == "download" then
+      local work = ask["work"]
+      if not (work is string) then return nil, Failure.new("download takes a directory") end
+      return self:download(work)
+    elseif what == "empty" then
+      local empty, why = self:empty()
+      if empty == nil then return nil, why end
+      return { empty = empty }
+    elseif what == "unpack" then
+      local work, key, name = ask["work"], ask["key"], ask["name"]
+      if not (work is string) or not (key is string) or not (name is string or name == nil) then
+        return nil, Failure.new("unpack takes a directory, a key and maybe a name")
+      end
+      return self:unpack(work, key, name)
     elseif what == "story" then
       return self.story:act(ask)
     elseif what == "remove" then
@@ -932,7 +1008,7 @@ local class Desk
 end
 
 return function(_argv: {string}): integer
-  local keys, files = Home.open(Env.get("TAB_DATA") or "/data")
+  local keys, files = Home.open(DATA)
   local page, browser = Pipes.page()
   if keys == nil then
     local _, _ = page:write(assert(Json.encode({ event = "broken", why = files.message })) .. "\n")
