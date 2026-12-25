@@ -61,6 +61,14 @@ export function write(node, line) {
   node.replaceChildren(...line.map(([part, kind]) => kind ? Object.assign(el('span', 'h-' + kind), {textContent: part}) : part));
 }
 
+/** Shows `text`, a file that nobody types in, in `node`, in the colors that `read` asks cosmic for. It is there at once, plain. */
+export async function colored(node, text, read) {
+  node.textContent = text;
+  if (text.length > PLAIN_FROM) return;
+  const spans = await read(text);
+  if (spans) write(node, lines(text, spans).flatMap((line, i) => i ? [['\n', ''], ...line] : line));
+}
+
 /** Keeps the colored text of `field`, a textarea or an input, in `back`. `read(text)` asks cosmic for the spans, null where
  *  it does not read this language: the field then shows its own text. */
 export class Colors {
