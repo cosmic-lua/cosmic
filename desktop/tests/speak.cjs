@@ -26,8 +26,24 @@ const PLAYED={content:`self.SpeechRecognition=class{constructor(){self.live=this
  // One that is cancelled is over.
  await p.locator('#speak').tap();await p.evaluate(()=>live.says('never mind'));await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();assert.match(await log(),/abort/);await p.evaluate(()=>live.says('never mind this'));
  await p.locator('#speak').tap();assert.equal(await field.inputValue(),'');
+ // Words of one that was cancelled are not sent by the next press, though the first Send waits for them still.
+ const count=await p.locator('.front .mine').count();
+ await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();await p.locator('#speak').tap();await p.evaluate(()=>live.says('the first'));
+ await p.evaluate(()=>{document.querySelector('#said .main').click();document.querySelector('#said .do button').click();document.querySelector('#speak').click()});await p.evaluate(()=>live.says('half of the'));await p.waitForTimeout(2000);
+ assert.equal(await field.inputValue(),'half of the');assert.equal(await p.locator('.front .mine').count(),count);
+ // Another fault is told, and Apple still hears the next: the sound goes to no other company for it.
+ assert.match(await p.innerText('#said .who'),/^Apple writes/);await p.evaluate(()=>{live.onerror({error:'network'});live.onend()});assert.match(await p.innerText('#said .bad'),/network/);assert.equal(await field.inputValue(),'half of the');assert.equal(await p.locator('#said .ear.on').count(),0);
+ // Another window takes no keyboard from who corrects the words there.
+ await field.fill('mine');await field.focus();await p.evaluate(()=>{document.body.classList.add('typing');tab.open('files');});await p.waitForFunction(()=>document.querySelector('.front h2').textContent==='Files');assert.equal(await p.evaluate(()=>!!document.activeElement.closest('#said')),true);await p.evaluate(()=>{document.body.classList.remove('typing');[...document.querySelectorAll('.window.front .close')].at(-1).click()});
+ // A chat that cannot take the words now keeps them.
+ await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await shut();await p.evaluate(()=>{tab.open('chat')});await p.waitForSelector('.front .say textarea');await p.evaluate(()=>{document.activeElement.blur();tab.desk.windows().find(w=>w.chat).chat.stopped=true});
+ await p.locator('#speak').tap();await p.evaluate(()=>live.says('kept for later'));await send.tap();await shut();await p.waitForFunction(()=>document.querySelector('.front .say textarea').value==='kept for later');assert.equal(await p.locator('.front .mine').count(),count);
+ await p.evaluate(()=>{tab.desk.windows().find(w=>w.chat).chat.stopped=false});await p.fill('.front .say textarea','');
+ // Send ends what the microphone of the chat hears.
+ await p.locator('.front .say .ear').tap();await p.evaluate(()=>{live.says('from the chat');document.activeElement.blur()});await p.locator('.front .say .main').tap();assert.match(await log(),/abort/);assert.equal(await p.locator('.front .say .ear.on').count(),0);
+ await p.locator('#speak').tap();
  // One that refuses: the sound is recorded, and Send waits for its words.
- await p.evaluate(()=>{live.onerror({error:'service-not-allowed'});live.onend()});await p.waitForSelector('#said .ear.on');await p.waitForTimeout(600);await send.tap();await shut();
+ await p.evaluate(()=>{live.onerror({error:'service-not-allowed'});live.onend()});await p.waitForSelector('#said .ear.on');assert.match(await p.innerText('#said .who'),/^OpenRouter/);await p.waitForTimeout(600);await send.tap();await shut();
  await p.waitForFunction(()=>[...document.querySelectorAll('.front .mine')].some(node=>node.textContent==='Draw a clock.'));assert.equal(asked,1);
  // From then on it is not asked again.
  await p.evaluate(()=>{live.log=[]});await p.locator('#speak').tap();await p.waitForSelector('#said .ear.on');assert.equal(await log(),'');await p.locator('#said').getByRole('button',{name:'Cancel'}).tap();await p.waitForTimeout(400);assert.equal(asked,1,'what is cancelled goes to nobody');

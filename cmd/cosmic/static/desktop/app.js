@@ -769,7 +769,7 @@ let agent_count = 0;
 const look = async () => decoder.decode(await kernel.bytes(LOOK) ?? new Uint8Array());
 /** Lays the person's style over the desktop, where there is one. */
 async function dressed(css) {
-  return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node).concat($('all')));
+  return dress(css ?? await look(), [...windows.values()].filter(w => w.main || w.chat).map(w => w.node).concat($('all'), $('speak') ?? []));
 }
 const desk = {
   hosts,

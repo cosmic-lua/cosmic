@@ -1,6 +1,6 @@
 // The microphone of a talk: one press begins, the next ends, and the words go into the message, where the person reads them
 // before they send it. On an iPhone the browser itself hears, as Apple does for every app, and the words come while they are said. Elsewhere,
-// or where it does not, the sound goes to the company that writes it down (cmd/cosmic/tabos/hear.tl). It is kept nowhere.
+// or on an iPhone that does not let this page have that, the sound goes to the company that writes it down (cmd/cosmic/tabos/hear.tl). It is kept nowhere.
 import {IOS, PHONE} from './phone.js';
 
 /** What of the browser hears, or null. An installed page of an older iOS has one that refuses: from then on it is null too. */
@@ -18,14 +18,17 @@ export class Ear {
     Object.assign(this.node, {type: 'button', className: 'ear', onclick: () => { if (this.state === 'rests') this.begin(); else if (this.state === 'hears') this.ends(); }});
     this.shows('rests');
   }
+  /** Who writes it down. */
+  get by() { return hears ? 'Apple' : 'OpenRouter or OpenAI, whose key is here,'; }
   shows(state) {
     const {node} = this, svg = (name, all) => { const one = document.createElementNS('http://www.w3.org/2000/svg', name); for (const key in all) one.setAttribute(key, all[key]); return one; };
     this.state = state; clearInterval(this.clock);
     node.classList.toggle('on', state === 'hears'); node.disabled = state === 'asks' || state === 'writes';
-    node.ariaLabel = node.title = state === 'hears' ? 'Stop, and write down what was said' : hears ? 'Speak: Apple writes it down' : 'Speak: OpenRouter or OpenAI writes it down, whose key is here';
+    node.ariaLabel = node.title = state === 'hears' ? 'Stop, and write down what was said' : `Speak: ${this.by} writes it down`;
     if (state === 'rests' || state === 'asks') { const image = svg('svg', {viewBox: '0 0 18 21', 'aria-hidden': 'true'}); image.append(svg('path', {d: SHAPE})); node.replaceChildren(image); }
     else if (state === 'writes') node.textContent = '…';
     else { const from = Date.now(), tick = () => { const s = Math.floor((Date.now() - from) / 1000); node.textContent = `■ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }; tick(); this.clock = setInterval(tick, 250); }
+    node.dispatchEvent(new Event('state'));
   }
   /** Ends what is being said, and waits until its words stand in the field. */
   async ends() {
@@ -58,9 +61,11 @@ export class Ear {
       if (this.live !== live) return;
       if (/^(no-speech|aborted)$/.test(error)) return;
       this.live = null; this.shows('rests');
+      if (error !== 'service-not-allowed') done();
       if (error === 'not-allowed') return this.told('This page may not hear you: allow the microphone and speech recognition for it in Settings.');
+      if (error !== 'service-not-allowed') return this.told(`Apple did not write it down: ${error}`);
       hears = null;
-      if (this.type) this.records().then(done, done); else this.told(`This browser does not write down speech: ${error}`);
+      if (this.type) this.records().then(done, done); else { done(); this.told(`This browser does not write down speech: ${error}`); }
     };
     live.onend = () => { clearTimeout(late); if (this.live === live) { this.live = null; this.shows('rests'); } if (hears) done(); };
     const late = setTimeout(() => live.stop(), MOST_MS);

@@ -27,7 +27,7 @@ export class Chat {
     this.quotes = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
     this.ear = new Ear(this.text, page.hear, why => { this.note(why); this.down(); });
     this.form.append(this.text, ...(this.ear.node ? [this.ear.node] : []), this.halt, this.go); body.append(this.log, this.quoting, this.form);
-    this.form.onsubmit = event => { event.preventDefault(); this.say(this.text.value); };
+    this.form.onsubmit = event => { event.preventDefault(); this.ear.quits(); this.say(this.text.value); };
     this.text.oninput = () => this.fit();
     this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
     this.halt.onclick = () => this.stop();
@@ -175,8 +175,12 @@ export class Chat {
    *  wait for the next message, and answers no question. */
   async say(text, page = false, alone = page) {
     if (this.closed) throw new Error('that chat is closed');
-    if (!text.trim() || this.stopped) return;
-    if (this.page.elsewhere()) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
+    if (!text.trim()) return;
+    // What it cannot take now stays, to be sent later: words that were spoken stand nowhere else.
+    const no = this.stopped || this.page.elsewhere();
+    if (no && !page && !this.text.value.includes(text)) { this.text.value = [this.text.value, text].filter(Boolean).join(' '); this.fit(); }
+    if (this.stopped) return;
+    if (no) return void this.note('This talk goes on in a terminal now. End it there, with /exit, and write here again.');
     if (this.text.value === text) { this.text.value = ''; this.fit(); }
     // One that comes back with the page learns its session first.
     await this.opening;

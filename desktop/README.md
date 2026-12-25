@@ -73,8 +73,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
 - [`comment.js`] offers a button for words that the person selects in a window, but for a frame's: they stand above
   the message field of the chat with where they are from, and go with the next message. `LINE | comment WORDS` sends what a line prints.
-- [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
-  key that the tab holds, and the words come into the message field, to be read before they are sent.
+- [`hear.js`] takes what the person says after a press on the microphone. On an iPhone the browser's own recognition hears it, by Apple,
+  and the words come while they are said. Elsewhere, and where an iPhone does not let the page have that, a recording goes to
+  OpenRouter or OpenAI, by the key that the tab holds. The words come into the message field, to be read before they are sent.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
