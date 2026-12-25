@@ -126,6 +126,7 @@ local Control = require("cosmic.tailnet.control")
 local type ControlMap = require("cosmic.tailnet.control_map")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Env = require("cosmic.env")
+local type Exchange = require("cosmic.tailnet.exchange")
 local Exit = require("cosmic.tailnet.exit")
 local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
@@ -318,6 +319,11 @@ local record Options
   --- or delay its packets (WireGuard still seals what they carry). The
   --- node logs a warning when the variable turns it on.
   derp_http?: boolean
+  --- Opens a WebSocket that carries bytes, by its URL and the
+  --- subprotocols to offer: control and DERP are then reached by it
+  --- alone, and no UDP socket is bound. For a program in a browser.
+  --- `control_key` has to be given with it.
+  web_socket?: Exchange.WebSocketDial
   --- Makes the socket that carries WireGuard's datagrams:
   --- [`Magicsock.new`] where nil. A test gives a stand-in that hands
   --- datagrams straight to another node, or binds magicsock on loopback.
@@ -952,7 +958,7 @@ local class Node is WebTailnet.Node
   --- Internal: what [`Control.connect`] takes for this node, each
   --- attempt limited to `timeout_ns` (nil for the default).
   function control_options(self, timeout_ns?: integer): Control.Options
-    return { url = self.control_url, machine = self.machine!, control_key = self.options.control_key,
+    return { url = self.control_url, machine = self.machine!, control_key = self.options.control_key, web_socket = self.options.web_socket,
       cleartext_fallback = self.options.control_cleartext_fallback, timeout_ns = timeout_ns }
   end
 
@@ -1724,7 +1730,7 @@ local class Node is WebTailnet.Node
       end
     end
     local sock, why2 = self.make_sock({
-      node = self.node_key!, disco = self.disco!, port = self.options.port, derp_http = derp_http,
+      node = self.node_key!, disco = self.disco!, port = self.options.port, derp_http = derp_http, web_socket = self.options.web_socket,
       receive = function(datagram: string, endpoint: string, _public?: string)
         device:receive(datagram, endpoint)
       end,

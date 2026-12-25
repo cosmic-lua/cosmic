@@ -83,6 +83,35 @@ local class Capture is Stream.Writer
   end
 end
 
+--- A Duplex of a Reader and a Writer.
+local class Joined is Stream.Duplex
+  from: Stream.Reader
+  to: Stream.Writer
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    return self.from:read(max_bytes)
+  end
+
+  function write(self, data: string): (true) | (nil, Failure)
+    return self.to:write(data)
+  end
+
+  function set_timeout(self, _timeout_ns: integer?)
+  end
+
+  function shutdown(self, _how: Stream.Shutdown): (true) | (nil, Failure)
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
 local function capture(): Capture
   return { parts = {} }
 end
@@ -570,6 +599,21 @@ local function test_connect_asks_for_the_urls_path_and_query()
       Key.generate("x25519")))
     assert(server.head:find("GET /derp?probe=1 HTTP/1.1\r\nHost: 127.0.0.1:" .. tostring(port) .. "\r", 1, true) == 1, server.head)
   end)
+end
+
+--- A WebSocket's handshake is the upgrade: the server's key comes first
+--- and the login is the first the client writes.
+local function test_connect_over_a_web_socket()
+  local sent = capture()
+  local from = Stream.from_string(server_key_frame(), 7)
+  local client <close> = assert(Derp.connect("https://derp.example/derp", CLIENT, {
+    web_socket = function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
+      assert(url == "wss://derp.example/derp" and #protocols == 1 and protocols[1] == "derp", url)
+      local both: Joined = { from = from, to = sent, skip = nil }
+      return both
+    end }))
+  assert(client.server_key == SERVER_PUBLIC)
+  assert(taken(sent):byte(1) == DerpWire.CLIENT_INFO)
 end
 
 --- A node is dialed in the clear with `http`, at the addresses it gives
