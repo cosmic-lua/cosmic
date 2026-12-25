@@ -285,9 +285,9 @@ cosmic test --list internal/build/declared_key_test.tl internal/build/shared_ver
   on a core built with AddressSanitizer.
 
 the tests that apply a Seatbelt profile run only on macOS, which no
-train tests. CI's daily run holds main to them, on the verdicts that
-stand. a change to the sandbox asks for a macOS run before it lands
-([`doc/landing.md`]).
+train tests. a pull request that changes the sandbox runs them before it
+lands, and CI's daily run holds main to them, on the verdicts that
+stand ([`doc/landing.md`]).
 
 [`.github/workflows/fuzz.yml`]: ../.github/workflows/fuzz.yml
 [`bin/zig.pin`]: ../bin/zig.pin

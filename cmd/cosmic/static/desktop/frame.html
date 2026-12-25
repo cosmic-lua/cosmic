@@ -117,7 +117,55 @@
     } catch (error) { port.postMessage({script: id, error: `${error?.name ?? 'Error'}: ${error?.message ?? error}`}); }
   }
 
-  async function draw({url, type, bytes, cookies, tools, look}) {
+  // A page of a file or of an agent's, without its scripts: no policy of a browser stops a script from making a connection whose host
+  // name tells what it read. It is made of what is known to load nothing, and stands in a frame of its own that may run none.
+  const KNOWN = new Set(('html head body title style div span p br hr wbr h1 h2 h3 h4 h5 h6 header footer main nav section article aside address blockquote pre code kbd samp var b strong i em u s small sub sup mark abbr cite q dfn time data del ins bdi bdo ruby rt rp '
+    + 'ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th figure figcaption img details summary button input label select option optgroup textarea progress meter fieldset legend output a').split(' '));
+  const SHAPES = new Set('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern marker filter feBlend feColorMatrix feComponentTransfer feComposite feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset feTurbulence'.split(' '));
+  const HTML_NS = 'http://www.w3.org/1999/xhtml', SVG_NS = 'http://www.w3.org/2000/svg';
+  const SAYS = new Set('id class style title alt lang dir role hidden open width height colspan rowspan span scope align valign type value placeholder name for min max step checked disabled readonly selected multiple size rows cols start reversed datetime high low optimum tabindex'.split(' '));
+  const still_css = text => text.replace(/@import[^;]*;?/gi, '').replace(/url\(\s*(?!['"]?(#|data:))[^)]*\)/gi, 'none');
+  /** A copy of `node` in `to`, with only what is known, or null. `gone.scripts` is set where a script was left out. */
+  function known(node, to, gone) {
+    if (node.nodeType === 3) return to.createTextNode(node.data);
+    if (node.nodeType !== 1) return null;
+    const {namespaceURI: space, localName: name} = node, svg = space === SVG_NS;
+    for (const {name} of node.attributes) if (/^on/i.test(name)) gone.scripts = true;
+    if (!svg && space !== HTML_NS) return null;
+    if (name === 'script') { gone.scripts = true; return null; }
+    if (svg ? !SHAPES.has(name) : /^(link|meta|base|template|noscript|iframe|frame|frameset|object|embed|param|applet|xmp|plaintext|noembed|noframes|portal|fencedframe|audio|video|source|track|picture|canvas|slot)$/.test(name)) return null;
+    const made = to.createElementNS(space, svg || KNOWN.has(name) ? name : 'div');
+    for (const {name: said, value} of node.attributes) {
+      if (/^(href|xlink:href)$/.test(said)) { if (svg && value.startsWith('#')) made.setAttribute('href', value); }
+      else if (said === 'src') { if (name === 'img' && /^data:image\//i.test(value)) made.setAttribute('src', value); }
+      else if (said === 'style') made.setAttribute('style', still_css(value));
+      else if (SAYS.has(said) || /^(aria|data)-[\w-]+$/.test(said) || (svg && /^[a-zA-Z][\w-]*$/.test(said) && !/^on|^(is|src|from|to|values|ping|target|action)$/i.test(said))) made.setAttribute(said, svg && /url\(/i.test(value) ? still_css(value) : value);
+    }
+    if (!svg && name === 'style') { made.textContent = still_css(node.textContent); return made; }
+    for (const child of node.childNodes) { const kept = known(child, to, gone); if (kept) made.append(kept); }
+    return made;
+  }
+  const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
+  function still(text, look) {
+    const gone = {scripts: false}, read = text => new DOMParser().parseFromString(text, 'text/html');
+    const clean = page => { const to = document.implementation.createHTMLDocument(''); to.replaceChild(known(page.documentElement, to, gone), to.documentElement); return to.documentElement.outerHTML; };
+    // What reads in another way the second time is no page, but a trick: its text is shown.
+    let made = clean(read(text)); const again = clean(read(made));
+    if (clean(read(again)) !== again) { const page = document.implementation.createHTMLDocument(''), pre = page.createElement('pre'); pre.textContent = text; page.body.append(pre); made = page.documentElement.outerHTML; } else made = again;
+    const inner = document.createElement('iframe'), show = variables => {
+      const rules = look ? `<style>${worn(variables).replace(/</g, '')}</style>${look.dress ? `<style>${DRESS}</style>` : ''}` : '';
+      inner.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${POLICY}">${rules}${made}`;
+    };
+    inner.setAttribute('sandbox', ''); inner.referrerPolicy = 'no-referrer'; inner.style.cssText = 'position: fixed; inset: 0; width: 100%; height: 100%; border: 0;';
+    show(look?.variables); worn_still = show;
+    document.body.append(inner);
+    if (gone.scripts) port.postMessage({still: true});
+    port.postMessage({title: read(made).title});
+  }
+  let worn_still = null;
+
+  async function draw({url, type, bytes, cookies, tools, look, stands}) {
+    if (stands) return still(new TextDecoder().decode(bytes), look);
     const text = () => new TextDecoder().decode(bytes);
     let page;
     if (/^text\/html|xhtml/.test(type)) {
@@ -352,7 +400,9 @@
     port.onmessage = ({data}) => {
       if (data.draw) { agents = data.draw.tools; drawn = draw(data.draw).catch(error => port.postMessage({failed: String(error)})); return; }
       if (data.measure) return void measure();
+      if (data.script && worn_still) return port.postMessage({script: data.script, error: 'pages run no scripts here for now'});
       if (data.script) { if (agents) drawn.then(() => script(data.script, data.js)); return; }
+      if (data.look && worn_still) return worn_still(data.look);
       if (data.look) { drawn.then(() => { const node = document.getElementById('cosmic-look'); if (node) node.textContent = worn(data.look); }); return; }
       if (data.event || data.pressed) { for (const does of data.pressed ? [keys.get(data.pressed)] : ons.filter(([kind]) => kind === data.event.what).map(([, does]) => does)) try { does?.(data.event); } catch (error) { console.error(error); } return; }
       if (data.stream) return streams.get(data.stream)?.(data);

@@ -90,7 +90,7 @@ end
 local class SocketConn is Duplex
   --- Internal: the socket, its descriptor and whether it is open. No caller
   --- reads or writes them. A connection over a `carrier` has no socket, and
-  --- its descriptor is -1.
+  --- its descriptor is -1, or in a web page the carrier's, which can be waited on.
   socket?: raw_socket.Socket
   --- Internal: see `socket`.
   fd: integer
@@ -969,7 +969,7 @@ local record Connection
   --- one dialed), and `timeout_ns` the carrier's own: how
   --- [`cosmic.netstack`] gives its connections as [`Net.Conn`]s. Its
   --- `peer` is the one given, where the carrier's is only who passed it on.
-  over: function(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer, peer?: raw_socket.Address): Conn
+  over: function(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer, peer?: raw_socket.Address, fd?: integer): Conn
 
   --- The connection over the accepted `socket`, as [`new`]'s, through
   --- a TLS session of `config`, the server's side; nil and why where
@@ -1006,9 +1006,9 @@ function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?,
 end
 
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer,
-                         peer?: raw_socket.Address): SocketConn
+                         peer?: raw_socket.Address, fd?: integer): SocketConn
   local conn: SocketConn = {
-    socket = nil, fd = -1, unanswered = false, dialed = nil, open = true, limit = timeout_ns, read_failure = nil, write_failure = nil, skip = nil, session = nil, secured_info = nil, shaken = false,
+    socket = nil, fd = fd or -1, unanswered = false, dialed = nil, open = true, limit = timeout_ns, read_failure = nil, write_failure = nil, skip = nil, session = nil, secured_info = nil, shaken = false,
     listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE),
     named_peer = peer, named_at = nil, whois = nil }
   return conn
