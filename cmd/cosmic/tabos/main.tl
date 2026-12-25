@@ -629,8 +629,8 @@ local class Desk
     return {}
   end
 
-  function keep(self, path: string, body: string): (true) | (nil, Failure)
-    local ok, why = self.files:write(path, body, TYPES[path:match("%.(%w+)$") or ""] or "application/octet-stream")
+  function keep(self, path: string, body: string, mode?: integer): (true) | (nil, Failure)
+    local ok, why = self.files:write(path, body, TYPES[path:match("%.(%w+)$") or ""] or "application/octet-stream", mode)
     if ok == nil then return nil, why end
     self:event("files", {})
     return true
@@ -799,7 +799,10 @@ local class Desk
       if list == nil then return nil, why end
       local out: mut {Json.Value} = {}
       for _, f in ipairs(list) do
-        out[#out + 1] = { path = f.path, type = f.type, size = f.size, at = f.at }
+        local one: mut {string: Json.Value} = { path = f.path, type = f.type, size = f.size, at = f.at }
+        local mode = f.mode
+        if mode ~= nil then one["mode"] = mode end
+        out[#out + 1] = one
       end
       return { files = Json.array(out) }
     elseif what == "read" then
@@ -815,7 +818,8 @@ local class Desk
       end
       local bytes, why = Codec.unbase64(body)
       if bytes == nil then return nil, why end
-      local ok, why2 = self:keep(path, bytes)
+      local mode = ask["mode"]
+      local ok, why2 = self:keep(path, bytes, if mode is integer then mode else nil end)
       if ok == nil then return nil, why2 end
       return {}
     end

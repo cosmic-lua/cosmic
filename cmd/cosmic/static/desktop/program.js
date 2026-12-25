@@ -2,7 +2,7 @@
 // tab's files. It ends when this worker does. The page opens its streams and keeps what it changes.
 import {Host, PartedBytes} from './host.mjs';
 
-const streams = new Map(), kept = new Map(), encoder = new TextEncoder();
+const streams = new Map(), kept = new Map(), modes = new Map(), encoder = new TextEncoder();
 const send = message => self.postMessage(message);
 let next = 0, host, database;
 
@@ -30,14 +30,14 @@ const NONE = new Uint8Array(), contents = node => node.bytes.bytes.subarray(0, n
 const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 /** Takes a file that another program wrote, or removed, but leaves one that this program has open or has changed. */
-function take(name, bytes) {
+function take(name, bytes, mode) {
   const path = inside(name).replace(/\/$/, ''), node = host.nodes.get(path), was = kept.get(name);
   if (name.endsWith('/')) { if (bytes) { host.parents(path + '/'); kept.set(name, NONE); } else kept.delete(name); return; }
   if (node && (node.kind !== 'file' || node.users > 0 || !was || !same(contents(node), was))) return;
   if (!bytes) { if (node) host.nodes.delete(path); kept.delete(name); return; }
   const {store} = host.store(path), fresh = store.create();
   fresh.write(bytes, 0);
-  host.parents(path); host.nodes.set(path, host.node('file', fresh, store)); kept.set(name, bytes);
+  host.parents(path); host.nodes.set(path, host.node('file', fresh, store, mode ?? node?.mode)); kept.set(name, bytes); modes.set(name, host.nodes.get(path).mode);
 }
 
 /** Tells the page what the program changed since the last time. */
@@ -52,10 +52,11 @@ function changes() {
     if (!name) continue;
     seen.add(name);
     const bytes = empty ? NONE : contents(node), was = kept.get(name);
-    if (was && same(was, bytes)) continue;
+    if (was && same(was, bytes) && (empty || modes.get(name) === node.mode)) continue;
     const now = bytes.slice();
     kept.set(name, now);
-    put.push([name, now]);
+    modes.set(name, node.mode);
+    put.push(empty ? [name, now] : [name, now, node.mode]);
   }
   for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); gone.push(name); }
   if (put.length || gone.length) send({put, gone});
@@ -65,7 +66,7 @@ self.onmessage = async ({data}) => {
   if (data.mark) return host.stdin.mark();
   if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
   if (data.blob) return database.take(data.part, data.blob);
-  if (data.changes) { for (const [name, bytes] of data.changes) take(name, bytes); return; }
+  if (data.changes) { for (const change of data.changes) take(...change); return; }
   if (data.stream) {
     const stream = streams.get(data.stream);
     if (data.opened) stream?.opened();
@@ -85,7 +86,7 @@ self.onmessage = async ({data}) => {
     send({out: bytes.slice(), fd});
   }});
   host.parents(HERE); host.parents(HOME);
-  for (const [name] of files) if (name.endsWith('/')) host.parents(inside(name));
+  for (const [name, , mode] of files) if (name.endsWith('/')) host.parents(inside(name)); else { const node = host.nodes.get(inside(name)); node.mode = mode ?? node.mode; modes.set(name, node.mode); }
   host.stdin.opened();
   const timer = setInterval(changes, 1000);
   let status;

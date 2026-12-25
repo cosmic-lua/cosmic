@@ -215,12 +215,9 @@ local READ_MS <const> = 1000
 --- The longest line typed at a question; what is past it is dropped.
 local MOST_ANSWER <const> = 4096
 
---- `text` with "?" for each control that a terminal could act on, and for every byte past ASCII where not all of it is
---- UTF-8: the names in a question are told apart.
+--- `text` with "?" for each byte that a terminal could act on.
 local function plain(text: string): string
-  local shown = text:gsub("[%z\1-\31\127]", "?")
-  if utf8.len(shown) == nil then return (shown:gsub("[\128-\255]", "?")) end
-  return (shown:gsub("\xC2[\x80-\x9F]", "?"))
+  return (text:gsub("[%z\1-\31\127-\255]", "?"))
 end
 
 --- `line` without its last character, every byte of it, and how many there were (0 or 1).

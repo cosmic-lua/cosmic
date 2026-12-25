@@ -34,9 +34,6 @@ Tools a snippet of run calls with Host.use(name, input), which answers the tool'
 - To share committed work, Host.git_push("{{.}}name") pushes HEAD to a new branch of the origin, and Host.github_pr({branch = "{{.}}name", title = "...", body = "..."}) -> {number, url} opens a draft pull request of it; a branch starts with {{.}}
 {{- end}}
 - Tools may run in a sandbox: where one is refused (a read-only file system, a path not there, no network), say so rather than working around it.
-{{- if .requests}}
-- Where the task needs a file outside the working directory that is closed, Host.request_access(path, "r") asks for it ("rwc" to change it); it is open from the next tool call on
-{{- end}}
 {{- if .commands}}
 - Check a change with the project's own checks and tests (Host.bash) before calling it done, and say what you ran.
 {{- else}}

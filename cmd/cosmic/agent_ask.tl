@@ -32,14 +32,10 @@ local MOST_HEAD <const> = 16 * 1024
 --- The most of the judge's reason that a question shows, in bytes: the host stays in sight.
 local MOST_WHY <const> = 200
 
---- A target asked about, or a file or directory, and how many wait for its answer.
+--- A target asked about, and how many connections wait for its answer.
 local record Question
   target: string
-  --- What it asks to do: `a command wants to connect to a.test:443`.
-  does: string
-  --- What a yes is for: `Allow it in this chat?`.
-  ends: string
-  --- Why it is the person's to answer: what the judge of auto mode ([`cmd.cosmic.agent_auto`]) said, say.
+  --- Why the judge of auto mode ([`cmd.cosmic.agent_auto`]) left it to the person; nil where none was asked.
   why?: string
   mut waiting: integer
   --- Wakes them.
@@ -54,8 +50,6 @@ local class Asker
   queue: mut {Question}
   --- When the open question was shown ([`Clock.monotonic_ns`]).
   mut since: integer
-  --- How many questions were for one time alone.
-  mut times: integer
   --- Shows a question, where nothing else shows the open one; nil where the terminal's relay does.
   show?: function(text: string)
 
@@ -63,30 +57,12 @@ local class Asker
   --- where the target was not answered yet. A wait that is cancelled takes its question back. `why` is shown with it.
   function decide(self, host: string, port: integer, why?: string): Child.Approval?
     local target = Ip.authority(host, port)
-    local said = self:ask(target, "a command wants to connect to " .. target, "Allow it in this chat?",
-      if why ~= nil then "auto mode is not sure: " .. why else nil end)
-    return if said == true then "run" else nil end
-  end
-
-  --- Whether the agent may do what `does` says, asked for this time alone, `ends` the question itself; nil where the wait
-  --- was cancelled.
-  function once(self, does: string, ends: string, why?: string): boolean?
-    self.times = self.times + 1
-    -- No other's answer is this one's.
-    local target = "\0" .. tostring(self.times)
-    local said = self:ask(target, does, ends, why)
-    self.answers[target] = nil
-    return said
-  end
-
-  --- What the person answers, or did, about `target`: nil where the wait was cancelled.
-  function ask(self, target: string, does: string, ends: string, why?: string): boolean?
     if self.answers[target] == nil then
       local found: Question? = nil
       for _, question in ipairs(self.queue) do
         if question.target == target then found = question end
       end
-      local question: Question = found or { target = target, does = does, ends = ends, why = why, waiting = 0, told = Poll.notifier() }
+      local question: Question = found or { target = target, why = why, waiting = 0, told = Poll.notifier() }
       question.waiting = question.waiting + 1
       if found == nil then
         self.queue[#self.queue + 1] = question
@@ -99,7 +75,7 @@ local class Asker
       question.waiting = question.waiting - 1
       if question.waiting == 0 and self.answers[target] == nil then self:drop(question) end
     end
-    return self.answers[target]
+    return if self.answers[target] == true then "run" else nil end
   end
 
   --- The open question's text, nil where none is open.
@@ -107,8 +83,8 @@ local class Asker
     local first = self.queue[1]
     if first == nil then return nil end
     local why = first.why
-    local reason = if why ~= nil then " (" .. TerminalText.escape(String.cut(why, MOST_WHY), { strict_utf8 = true }) .. ")" else "" end
-    return "cosmic: agent: " .. first.does .. reason .. ". " .. first.ends .. " [y/n] "
+    local reason = if why ~= nil then " (auto mode is not sure: " .. TerminalText.escape(String.cut(why, MOST_WHY), { strict_utf8 = true }) .. ")" else "" end
+    return "cosmic: agent: a command wants to connect to " .. first.target .. reason .. ". Allow it in this chat? [y/n] "
   end
 
   --- Takes `line` as the answer to the open question: false where none is open, or `line` is neither yes nor no, or
@@ -151,7 +127,7 @@ end
 
 --- The questions of a chat, none asked yet. `show` prints a question where the caller has no terminal relay to.
 function Ask.new(show?: function(text: string)): Asker
-  return { answers = {}, queue = {}, since = 0, times = 0, show = show }
+  return { answers = {}, queue = {}, since = 0, show = show }
 end
 
 --- Whether the relay that a held session reaches the network by lets it connect to `host` at `port`, which is asked by

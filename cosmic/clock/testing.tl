@@ -47,9 +47,6 @@ local MS <const> = 1000000
 --- on without it: the host may deliver what a loopback socket was sent a
 --- moment after the send returns.
 local SETTLE_MS <const> = 1
---- The same before the clock goes on by `LONG_MS` or more. That is the limit of a wait for a peer rather than a pause, and
---- a loaded macOS has taken more than 1 ms to deliver what the peer had sent: the wait then timed out for no reason.
-local LONG_SETTLE_MS <const>, LONG_MS <const> = 50, 5000
 
 --- The host's own calls, which a hold puts others in the place of.
 local host_clock <const>, host_sleep <const> = sys.clock_gettime, sys.nanosleep
@@ -114,7 +111,7 @@ local function wait_for(hold: Hold, ms: integer, look: function(ms: integer): ({
                         none: function(found: {integer}): boolean): ({integer}) | (nil, string, integer)
   -- With no limit, only a descriptor ends it.
   if ms <= 0 or follow(hold) then return look(ms) end
-  for _, settle in ipairs({ 0, if ms < LONG_MS then SETTLE_MS else LONG_SETTLE_MS end }) do
+  for _, settle in ipairs({ 0, SETTLE_MS }) do
     local found, why, errno = look(settle)
     if found == nil then return nil, why, errno end
     if not none(found) then return found end

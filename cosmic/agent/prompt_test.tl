@@ -129,9 +129,6 @@ local function test_the_prompt_names_the_tools_offered_and_whether_programs_run(
   local github = Prompt.build("/w", {}, { github = "bot/" })
   assert(github:find('Host.git_push("bot/name") pushes HEAD to a new branch of the origin', 1, true) ~= nil, github)
   assert(quiet:find("git_push", 1, true) == nil and quiet:find("github_pr", 1, true) == nil, quiet)
-  -- Where somebody can open a path, how a snippet asks for it.
-  local requests = Prompt.build("/w", {}, { requests = true })
-  assert(requests:find('Host.request_access(path, "r")', 1, true) ~= nil and quiet:find("request_access", 1, true) == nil, requests)
 end
 
 -- The whole prompt, byte for byte: the template's trim markers decide each

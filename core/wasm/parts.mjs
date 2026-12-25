@@ -10,7 +10,6 @@
 // export `files` too, the texts in the directory the program runs in (its `env`'s PWD, or /work), `env`, and `schemes`, the
 // names of those the page has, each a stream here that says nothing. Without RUNS the program runs once with no words,
 // until it waits.
-import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -103,8 +102,7 @@ for (const [at, words] of runs.entries()) {
   console.log(`${words.join(' ')}: ${first.size - before} pages more`);
   if (at < starts) start = Math.ceil(first.size / PER);
 }
-const index = {size: database.length, page: PAGE, per: PER, start, first: [...first],
-  sha256: createHash('sha256').update(database).digest('hex')};
+const index = {size: database.length, page: PAGE, per: PER, start, first: [...first]};
 
 const places = partPlaces(index), laid = Buffer.alloc(database.length);
 places.forEach((place, page) => database.copy(laid, place * PAGE, page * PAGE, (page + 1) * PAGE));
