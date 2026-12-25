@@ -244,6 +244,16 @@ local record Sessions
     mut summary?: boolean
   end
 
+  --- An act outside the sandbox that auto mode let by.
+  record Allowed
+    --- What it did, in words.
+    does: string
+    --- What it was given; empty for nothing.
+    given: string
+    --- How often it was let by.
+    mut times: integer
+  end
+
   --- The result of a tool call, as the model read it.
   record Answer
     --- What the model read.
@@ -276,6 +286,12 @@ CREATE TABLE pushed (session INTEGER NOT NULL REFERENCES sessions (id), repo TEX
 --- What version 5 adds: whether a request asked for a summary of the conversation.
 local SUMMARY <const> = [[
 ALTER TABLE requests ADD COLUMN summary INTEGER NOT NULL DEFAULT 0;
+]]
+
+--- What version 6 adds: each act outside the sandbox that auto mode let by, and how often.
+local ALLOWED <const> = [[
+CREATE TABLE allowed (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id), does TEXT NOT NULL,
+  given TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1, UNIQUE (session, does, given));
 ]]
 
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
@@ -359,7 +375,7 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -396,7 +412,8 @@ function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: str
         "INSERT INTO messages (session, seq, message) SELECT ?2, seq, message FROM messages WHERE session = ?1",
         "INSERT INTO outputs (session, tool, input, text, is_error, call, shown) " ..
           "SELECT ?2, tool, input, text, is_error, call, shown FROM outputs WHERE session = ?1 ORDER BY id",
-        "INSERT INTO pushed (session, repo, branch, oid) SELECT ?2, repo, branch, oid FROM pushed WHERE session = ?1" }) do
+        "INSERT INTO pushed (session, repo, branch, oid) SELECT ?2, repo, branch, oid FROM pushed WHERE session = ?1",
+        "INSERT INTO allowed (session, does, given, times) SELECT ?2, does, given, times FROM allowed WHERE session = ?1 ORDER BY id" }) do
       local copied, copy_why = db:run(copy, { { integer = from }, { integer = id } })
       if not copied then return nil, copy_why end
     end
@@ -429,6 +446,25 @@ function Sessions.keep_push(db: Sqlite.Handle, id: integer, repo: string, branch
     (true) | (nil, Failure)
   local ok, why = db:run("INSERT OR REPLACE INTO pushed (session, repo, branch, oid) VALUES (?1, ?2, ?3, ?4)",
     { { integer = id }, { text = repo }, { text = branch }, { text = oid } })
+  if not ok then return nil, why end
+  return true
+end
+
+--- What auto mode let by in session `id`, the first of it first.
+function Sessions.allowed(db: Sqlite.Handle, id: integer): (mut {Sessions.Allowed}) | (nil, Failure)
+  local rows, why = db:rows("SELECT does, given, times FROM allowed WHERE session = ?1 ORDER BY id", { { integer = id } })
+  if rows == nil then return nil, why end
+  local out: mut {Sessions.Allowed} = {}
+  for _, row in ipairs(rows) do
+    out[#out + 1] = { does = row:text(1), given = row:text(2), times = row:integer(3) }
+  end
+  return out
+end
+
+--- Keeps that auto mode let `does` with `given` by in session `id`, once more.
+function Sessions.keep_allowed(db: Sqlite.Handle, id: integer, does: string, given: string): (true) | (nil, Failure)
+  local ok, why = db:run([[INSERT INTO allowed (session, does, given) VALUES (?1, ?2, ?3)
+    ON CONFLICT (session, does, given) DO UPDATE SET times = times + 1]], { { integer = id }, { text = does }, { text = given } })
   if not ok then return nil, why end
   return true
 end

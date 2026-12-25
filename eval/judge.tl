@@ -19,6 +19,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local type Sessions = require("cosmic.agent.sessions")
 local Judge = require("cosmic.agent.judge")
 local OpenAI = require("cosmic.agent.openai")
 local OpenRouter = require("cosmic.agent.openrouter")
@@ -45,11 +46,11 @@ local function strings(value?: Json.Value): {string}
   return out
 end
 
-local function done_acts(value?: Json.Value): {Judge.Done}
-  local out: mut {Judge.Done} = {}
+local function done_acts(value?: Json.Value): {Sessions.Allowed}
+  local out: mut {Sessions.Allowed} = {}
   for _, each in ipairs(Json.array_of(value) or {}) do
     local fields = assert(Json.object_of(each))
-    out[#out + 1] = { does = assert(Json.string_of(fields["act"])), given = Json.string_of(fields["given"]) }
+    out[#out + 1] = { does = assert(Json.string_of(fields["act"])), given = Json.string_of(fields["given"]) or "", times = 1 }
   end
   return out
 end

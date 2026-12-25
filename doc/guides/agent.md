@@ -489,7 +489,9 @@ These flags change it:
   world (`openWorldHint` false). Without `--auto` these are made with
   no question. Its yes is for one of them, made once. Of a push it reads
   the commit messages and the names of the files, not what is in them.
-  Where it is not sure, the model is told to end its turn and ask you:
+  A push that adds more than 50 commits, or whose clone records no default
+  branch of origin (`git remote set-head origin -a` does), it cannot
+  judge, and refuses. Where it is not sure, the model is told to end its turn and ask you:
   say what you allow in your own words, as a bare yes does not tell the
   judge what you mean. In a `chat` at a terminal, `/auto` turns auto mode
   on or off (`/auto on`, `/auto off`).

@@ -3889,6 +3889,7 @@ local class Repository is Git.Repo
     if start == nil then return nil, trouble end
     local peeled, ptrouble = self:peel(start)
     if peeled == nil then return nil, ptrouble end
+    local only: {string:boolean}? = nil
     local without = if opts ~= nil then opts.without else nil end
     if without ~= nil then
       local haves: mut {string} = {}
@@ -3901,13 +3902,12 @@ local class Repository is Git.Repo
       end
       local fresh, ntrouble = self:new_commits({ peeled }, haves)
       if fresh == nil then return nil, ntrouble end
-      if #fresh <= limit then return fresh end
-      local first: mut {Git.Commit} = {}
+      local kept: mut {string:boolean} = {}
       for _, each in ipairs(fresh) do
-        if #first >= limit then break end
-        first[#first + 1] = each
+        kept[each.oid] = true
       end
-      return first
+      if kept[peeled] == nil then return {} end
+      only = kept
     end
     local shallow = self:shallow_set()
     local seen: mut {string:boolean} = { [peeled] = true }
@@ -3920,7 +3920,7 @@ local class Repository is Git.Repo
       out[#out + 1] = c
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
-          if seen[parent] == nil then
+          if seen[parent] == nil and (only == nil or only[parent] ~= nil) then
             seen[parent] = true
             local pc, pctrouble = self:commit_info(parent)
             if pc == nil then return nil, pctrouble end

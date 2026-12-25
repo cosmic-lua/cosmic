@@ -21,6 +21,8 @@ local class Stage
   --- What the judge was sent last.
   mut last: string
   notes: mut {string}
+  --- What an earlier run let by, and keeps.
+  mut own?: Auto.Own
 
   function judged(self, person?: Ask.Asker): Auto.Judged
     return Auto.new(function(): (Auto.Talk) | (nil, Failure)
@@ -46,12 +48,12 @@ local class Stage
     end, function(note: Auto.Note)
       local said = tostring(note.allowed) .. " " .. note.does
       self.notes[#self.notes + 1] = said
-    end, person)
+    end, person, self.own)
   end
 end
 
 local function stage(answer: string): Stage
-  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, last = "", notes = {} }
+  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, last = "", notes = {}, own = nil }
 end
 
 --- Goes on to the next message, of the person where `text` is given, else with a tool's result.
@@ -192,7 +194,7 @@ local function test_an_act_that_is_not_sure_sends_the_model_to_the_person()
     assert(assert(judged:refusal("push", "{1}")):find("refused to push: W", 1, true) ~= nil and s.asked == 3)
     -- The judge is not asked about what nobody can read.
     s.answer = "yes"
-    assert(assert(judged:refusal("push", nil, "UNREAD")):find("push: UNREAD", 1, true) ~= nil and s.asked == 3)
+    assert(assert(judged:refusal("push", nil, "UNREAD")):find("cannot judge whether you may push: UNREAD", 1, true) ~= nil and s.asked == 3)
   end)
 end
 
@@ -211,8 +213,7 @@ local function test_a_yes_is_for_one_act()
       assert(task:join())
     end
     assert(s.asked == 3, tostring(s.asked))
-    local _, times = s.last:gsub(done, "")
-    assert(times == 2, s.last)
+    assert(s.last:find(done, 1, true) ~= nil and s.last:find('\\"times\\":2', 1, true) ~= nil, s.last)
     s.answer = "no"
     for n = 1, 3 do
       tasks[n] = Poll.spawn(function() assert(judged:refusal("mail", "{}") ~= nil) end)
@@ -221,5 +222,23 @@ local function test_a_yes_is_for_one_act()
       assert(task:join())
     end
     assert(s.asked == 4, tostring(s.asked))
+  end)
+end
+
+--- What an earlier run of the session let by is on the record of the next, and what cannot be kept is not let by.
+local function test_a_later_run_knows_what_was_allowed()
+  Poll.run(function()
+    local kept: mut {string} = {}
+    local s = stage("yes")
+    s.own = { done = { { does = "pay", given = "40", times = 1 } },
+      keep = function(does: string, given: string): (true) | (nil, Failure)
+        if does == "mail" then return nil, Failure.new("disk full") end
+        kept[#kept + 1] = does .. given
+        return true
+      end }
+    local judged = s:judged()
+    assert(judged:refusal("label", "7") == nil and kept[1] == "label7")
+    assert(s.last:find('\\"done\\":\\"pay\\"', 1, true) ~= nil, s.last)
+    assert(assert(judged:refusal("mail", "")):find("disk full", 1, true) ~= nil)
   end)
 end

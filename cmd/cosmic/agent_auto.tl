@@ -26,6 +26,7 @@ local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local Judge = require("cosmic.agent.judge")
 local Poll = require("cosmic.poll")
+local type Sessions = require("cosmic.agent.sessions")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -38,8 +39,9 @@ local REFUSED_IN_ALL <const> = 20
 --- How many times the judge is asked while the same tool calls run.
 local ASKED_AT_ONCE <const> = 64
 
---- How many acts that were allowed are told to the judge, and how many bytes of what each was given.
-local MOST_DONE <const> = 20
+--- How many different acts are allowed in one session, as the judge reads them all, and how many bytes of what each was
+--- given it reads.
+local MOST_DONE <const> = 200
 local MOST_DONE_GIVEN <const> = 500
 
 --- The most of the judge's reason that is kept, in bytes.
@@ -90,8 +92,10 @@ local class Judged
   mut said: integer
   mut in_a_row: integer
   mut in_all: integer
-  --- What [`Judged:refusal`] let by, the newest [`MOST_DONE`] of it.
-  done: mut {Judge.Done}
+  --- What [`Judged:refusal`] let by in the session, also in an earlier run of it.
+  done: mut {Sessions.Allowed}
+  --- Keeps one more of it for a later run.
+  keep: function(does: string, given: string): (true) | (nil, Failure)
   --- Held while one act is judged by [`Judged:refusal`], so that the next is judged with it.
   one: Poll.Lock
 
@@ -198,18 +202,33 @@ local class Judged
     local taken, _ = self.one:acquire()
     if taken == nil then return "stopped" end
     local _ <close> = Defer.new(function() self.one:release() end)
+    if #self.done >= MOST_DONE then
+      unread = "it allowed too much in this session to weigh one act more"
+    end
     local found = self:judge(does, given, true, unread)
     if found == nil then return "stopped" end
     if found.answer == "yes" then
-      local short = if given ~= nil then String.as_utf8(String.cut(given, MOST_DONE_GIVEN)) else nil end
-      local now: Judge.Done = { does = does, given = if given ~= nil and short ~= nil and #given > MOST_DONE_GIVEN then short .. " (cut)" else short end }
-      self.done[#self.done + 1] = now
-      if #self.done > MOST_DONE then table.remove(self.done, 1) end
+      -- Kept before it is made: what a run that ends here made unkept, the next would take for not made.
+      local kept = String.as_utf8(String.cut(given or "", MOST_DONE_GIVEN))
+      if #(given or "") > MOST_DONE_GIVEN then kept = kept .. " (cut)" end
+      local written, why = self.keep(does, kept)
+      if written == nil then return "auto mode cannot keep what it allowed: " .. tostring(why) end
+      for _, each in ipairs(self.done) do
+        if each.does == does and each.given == kept then
+          each.times = each.times + 1
+          return nil
+        end
+      end
+      self.done[#self.done + 1] = { does = does, given = kept, times = 1 }
       return nil
     end
     if found.answer == "no" then
       return "auto mode refused to " .. does .. ": " .. found.why .. " Do it another way within what the user asked for, or " ..
         "tell them what you need."
+    end
+    if unread ~= nil then
+      return "auto mode cannot judge whether you may " .. does .. ": " .. unread .. ". Do not try it again: tell the user, who can " ..
+        "do it themselves, or let you do it without auto mode."
     end
     return "auto mode is not sure whether the user wants you to " .. does .. ": " .. found.why .. " Do not try it again now: " ..
       "end your turn, tell the user what you would do and with what, and ask them to say in their own words that you may: " ..
@@ -228,6 +247,14 @@ local record Auto
     mut id?: integer
     --- Whether auto mode is on.
     mut auto: boolean
+  end
+
+  --- What a session let by, for its judge to weigh the next act with.
+  record Own
+    --- All of it so far ([`Sessions.allowed`]).
+    done: mut {Sessions.Allowed}
+    --- Keeps one more ([`Sessions.keep_allowed`]).
+    keep: function(does: string, given: string): (true) | (nil, Failure)
   end
 
   --- The two pipes between a held session and its starter.
@@ -259,10 +286,12 @@ local ID_FD <const> = 201
 local NOTES_FD <const> = 202
 
 --- The judge of a session whose conversation is `talk`'s: `note` hears its answers, `person` is asked where it is not
---- sure. `unsure_said` begins the note of such an answer where there is no `person`.
-function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker,
-                  unsure_said?: string): Judged
-  return { talk = talk, note = note, person = person, unsure_said = unsure_said or "not sure, and nobody to ask: ", done = {}, one = Poll.lock("auto mode judges in a task"), kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
+--- sure. `own` is for a judge of what the session itself does ([`Judged:refusal`]).
+function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker, own?: Auto.Own): Judged
+  return { talk = talk, note = note, person = person, kept = {}, noted = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0,
+    unsure_said = if own ~= nil then "not sure, so the agent is to ask you: " else "not sure, and nobody to ask: " end,
+    done = if own ~= nil then own.done else {} end, one = Poll.lock("auto mode judges in a task"),
+    keep = if own ~= nil then own.keep else function(_: string, _: string): (true) | (nil, Failure) return true end end }
 end
 
 --- Makes the pipes for a session about to be started held, auto mode on or not.
