@@ -11,6 +11,11 @@ end
 local GROUPS <const>: {{load: function(): Commands.Applets, names: string}} = {
   { load = function(): Commands.Applets return require("internal.shell.commands_text") end,
     names = "cat head tail wc cut tr sort uniq grep egrep fgrep tee seq paste comm join nl fold expand unexpand base64 base32 strings column tac rev shuf yes" },
+  { load = function(): Commands.Applets return require("internal.shell.commands_files") end,
+    names = "ls cp mv rm mkdir rmdir touch ln chmod chown chgrp stat mktemp basename dirname realpath readlink truncate install du tree mkfifo unlink" },
+  { load = function(): Commands.Applets return require("internal.shell.commands_find") end, names = "find" },
+  { load = function(): Commands.Applets return require("internal.shell.commands_sed") end, names = "sed" },
+  { load = function(): Commands.Applets return require("internal.shell.commands_awk") end, names = "awk" },
   { load = function(): Commands.Applets return require("internal.shell.commands_system") end,
     names = "env printenv sleep usleep date cal expr xargs timeout watch nohup sh uname arch hostname whoami id groups nproc tty ps uptime free sync clear reset" },
 }

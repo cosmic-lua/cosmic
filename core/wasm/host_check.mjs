@@ -239,6 +239,13 @@ function mounts() {
   assert.throws(() => host.mount('/', {list: () => []}), /directory of their own/);
 }
 
+/** What is said of a stream that failed names its address, and not a WebSocket's subprotocols, where a token is. */
+function hides() {
+  const said = [], host = new Host({schemes: {wss: (_, stream) => { stream.fail('refused'); return {}; }}, out: (_, bytes) => said.push(bytes)});
+  host.openUrl('wss://relay.example/?a=b#plain,token.secret');
+  assert.equal(Buffer.concat(said).toString(), 'wss://relay.example/?a=b: refused\n');
+}
+
 /** A built program waits, reads a stream and keeps its files from one run to the next. */
 async function programs() {
   const compiled = await WebAssembly.compile(readFileSync(program));
@@ -293,6 +300,7 @@ await agrees('sealed', sealed);
 await refusals();
 await tampering();
 mounts();
+hides();
 if (program) await programs();
 for (let seed = 1; seed <= Number(runs); seed++) {
   try { await stops(seed); } catch (error) {

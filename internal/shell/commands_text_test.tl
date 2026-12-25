@@ -348,6 +348,17 @@ end
 
 local function test_edges_of_the_text_commands()
   Transcript.holds([==[
+$ cat a >> a; echo $?; cat a > g; cat g; sort -o out nope; ls out
+cat: a: input file is output file
+1
+one two
+three four five
+
+One
+ten	11
+sort: nope: No such file or directory
+ls: out: No such file or directory
+[1]
 $ cut -c5-2 a; cut -d '' -f1 a; printf 'a\nb\n' > f; paste f f; paste -s f f; paste - - < s | head -2
 cut: the range 5-2 goes down
 cut: -d takes one character
@@ -368,6 +379,14 @@ a
 a
 a +x b
 1:0:foo bar foo-x foo_y
+$ mkdir -p r/e; echo foo > r/a.c; echo foo > r/b.h; echo foo > r/e/c.c; printf 'foo\0' > r/bin; grep -r --include='*.c' foo r | sort; grep -rh --exclude='*.c' --exclude-dir=e -I foo r; ln -s .. r/e/up; grep -Rl foo r | sort
+r/a.c:foo
+r/e/c.c:foo
+foo
+r/a.c
+r/b.h
+r/bin
+r/e/c.c
 $ printf 'caf\351 x\n' | tr '\351' e; printf 'h\303\251llo\377\n' | tr -cd a-z; echo; printf 'aabb\n' | tr -s ab; printf 'h\303\251\n' | tr -c 'a-z\n' _
 cafe x
 hllo
