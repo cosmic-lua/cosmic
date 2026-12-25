@@ -318,11 +318,7 @@ local class Desk
     local Commands = require("cmd.cosmic.tabos.commands")
     local me, _ = self:status()
     if me ~= nil then
-      local rows: mut {Json.Value} = {}
-      for _, one in ipairs(Commands.rows(me)) do
-        rows[#rows + 1] = one
-      end
-      return { on = true, rows = Json.array(rows), exit = "" }
+      return { on = true, rows = Json.array(Commands.rows(me)), exit = "" }
     end
     return { on = false, rows = Json.array({}), exit = self:way_out() }
   end
@@ -783,7 +779,7 @@ local class Desk
       for _, one in ipairs(Ways.COMPANIES) do
         if self:kept("secret." .. one.id) ~= "" then models[#models + 1] = one.id end
       end
-      return { control = self:kept("tab.control"), name = self:kept("tab.name"), control_key = self:kept("tab.key"), up = self.up, down = self:kept("tab.down") ~= "", exit = self:way_out(),
+      return { control = self:kept("tab.control"), name = self:kept("tab.name"), control_key = self:kept("tab.key"), up = self.up, down = self:kept("tab.down") ~= "",
         models = Json.array(models), tunnel = { wanted = self.tunnel:wanted(), up = self.tunnel.tunnel ~= nil, all = self.tunnel:carries_all() } }
     elseif what == "down" then
       return self:down(ask["again"] == true)

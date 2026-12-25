@@ -212,7 +212,7 @@ const tab = {
   // The programs' own home, of names with a dot, is not shown.
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => from64((await cosmic('read', {path})).body),
-  busy, write: (path, bytes) => kernel.write(path, bytes), remove: path => kernel.remove(path),
+  busy, write: (path, bytes) => kernel.write(path, bytes),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
     const there = await names();
@@ -806,16 +806,17 @@ function show(key, title, wide, tall, right = false) {
 function marked(w, agent) { w.agent = agent ?? null; w.node.classList.toggle('agents', !!agent); return w; }
 /** Marks `w` as `agent`'s, unless the person had it open. */
 const shown = (w, agent) => 'agent' in w ? w : marked(w, agent);
-/** Closes the window in front, but for the terminal that is always there. */
 let shutting = false;
+/** Closes the window in front, but for the terminal that is always there. */
 function shut() { shutting = true; try { (stack().find(w => w.node.classList.contains('front')) ?? stack()[0])?.node.querySelector('.close')?.click(); } finally { shutting = false; } }
 // A tab of a browser never gets this key. The page in a window of its own does, and in full screen where it may ask.
 addEventListener('keydown', event => {
   if (event.key?.toLowerCase() !== 'w' || event.altKey || !(event.metaKey || (event.ctrlKey && !event.target.closest?.('.term')))) return;
   event.preventDefault(); if (!event.repeat) shut();
 });
+const PRESS_MS = 5000, PAYS = /^(agent|tell)$/;
 /** Whether the person pressed something in the page of `w` just now, as frame.html tells. */
-const PRESS_MS = 5000, PAYS = /^(agent|tell)$/, pressed = w => !w.trying?.() && Date.now() - w.pressed < PRESS_MS;
+const pressed = w => !w.trying?.() && Date.now() - w.pressed < PRESS_MS;
 // The keys that the pages of agents took.
 addEventListener('keydown', event => {
   if (!event.ctrlKey && !event.altKey && !event.metaKey) return;
@@ -932,7 +933,7 @@ function shellWindow(another = false, was, agent = null) {
   const last = stack().find(w => w.terminal && !w.agent);
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
   const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480);
-  const terminal = w.terminal = new Terminal(w.body, {close: () => w.node.querySelector('.close').click()}); terminal.window = w.id;
+  const terminal = w.terminal = new Terminal(w.body); terminal.window = w.id;
   const shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
   marked(w, agent); w.says = async () => ({text: terminal.text()});
   terminal.shell = shell;
@@ -1214,12 +1215,12 @@ let sites = 0;
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
-/** How many sources a page may follow, how often one may be told no, and the sites that the person lets each app read:
- *  {FILE: ['PRINT ORIGIN'…]}, for the page of that print alone (`print_of`). An app whose file is
- *  gone has none, whoever makes the file anew. */
+/** How many sources a page may follow, and how often one may be told no. */
 const LIVES_MOST = 8, PAGE_NOES_MOST = 3;
 /** What a page that is shown is known by: a yes to it is none to the next page of its name. */
 const print_of = async page => page.print ??= [...new Uint8Array(await crypto.subtle.digest('SHA-256', page.bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+/** The sites that the person lets each app read: {FILE: ['PRINT ORIGIN'…]}, for the page of that print alone (`print_of`). An app
+ *  whose file is gone has none, whoever makes the file anew. */
 const kept_reads = async () => { let kept = {}; try { kept = JSON.parse((await tab.secret('reads')).value || '{}'); } catch {} const there = new Set((await tab.files()).map(file => file.path)); return Object.fromEntries(Object.entries(kept).filter(([path]) => there.has(path))); };
 let keeping_read = Promise.resolve();
 const keep_read = (path, print, origin, signal) => keeping_read = keeping_read.then(async () => { if (!await kernel.bytes(path)) return; const kept = await kept_reads(); if (signal.aborted) return; kept[path] = [...new Set([...(kept[path] ?? []).filter(one => one.startsWith(print)), `${print} ${origin}`])]; await tab.secret('reads', JSON.stringify(kept)); }).catch(error => note(error.message));

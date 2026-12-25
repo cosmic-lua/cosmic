@@ -77,8 +77,8 @@ local record Step
   --- Said once it is done.
   after?: string
   --- The windows go for a moment, so that the sky is seen: "sky", "star" for the one with the visitor's name, or "both" for that and Wren's.
-  --- How long the sky is shown, in milliseconds, where that is not the page's own time.
   shows?: string
+  --- How long the sky is shown, in milliseconds, where that is not the page's own time.
   lasts?: integer
 end
 
@@ -745,7 +745,7 @@ local class Story
     local ok, trouble = self:save()
     if ok == nil then bad = trouble end
     local motd = if scene.first == "sql" and (now == nil or now.star ~= "?") then TABLES else scene.motd end
-    return { name = name, title = scene.title, motd = motd, back = back, help = HELP, lit = self:lit(), of = STARS, why = if bad ~= nil then bad.message else "" end }
+    return { name = name, title = scene.title, motd = motd, back = back, help = HELP, lit = self:lit(), why = if bad ~= nil then bad.message else "" end }
   end
 
   --- Writes the samples that are not here.
