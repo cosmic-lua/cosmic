@@ -1,0 +1,378 @@
+--- A program with a window on the desktop that `cosmic desktop` serves, written in Teal alone: it says what its window
+--- shows, as data, and what each part of it does. The desktop draws it, in the look of all its windows.
+---
+---     local Ui = require("cosmic.ui")
+---     local count = 0
+---     Ui.run({
+---       title = "Counter",
+---       draw = function(): Ui.Node
+---         return Ui.row({
+---           Ui.text(tostring(count)),
+---           Ui.button("One more", function() count = count + 1 end),
+---         })
+---       end,
+---     })
+---
+--- As the file `apps/counter.tl` of the desktop it is the app `counter`: `open counter` starts it, and a change to the file
+--- starts it anew. It runs as long as its window is open, so what it knows is in its variables, and what is to last is in
+--- files.
+---
+--- `draw` is called at the start and after each thing that happened: a button that was pressed, a text that was typed
+--- ([`Ui.App`] has the others). It returns the whole window each time, and the desktop changes what is another: a field
+--- keeps its caret. So a function that a part has changes the program's own state, and nothing in the window.
+---
+--- The parts are those of this module. None takes markup, a style or a script, so a text from anywhere is shown as text.
+--- A picture is an SVG ([`Ui.picture`]), in which the desktop runs nothing.
+---
+--- What goes between the two is a line of JSON each way, on the program's input and output: [`Ui.Window`] has them.
+
+local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Shape = require("cosmic.shape")
+local Stream = require("cosmic.stream")
+local String = require("cosmic.string")
+local Svg = require("cosmic.svg")
+
+local record Ui
+  --- How a text looks: "title" is large, "strong" stands out, "soft" stands back, "bad" says that something is wrong,
+  --- "code" has letters of one width, "done" is struck through.
+  enum Tone
+    "title"
+    "strong"
+    "soft"
+    "bad"
+    "code"
+    "done"
+  end
+
+  --- A part of a window, made by the functions of this module.
+  record Node
+    --- what it is, as the desktop knows it
+    kind: string
+    --- what tells it from the others beside it: see [`Ui.keyed`]
+    mut key?: string
+    --- its words, or what names it
+    text?: string
+    --- how its words look
+    tone?: Tone
+    --- what a field holds or a choice has now, or the text of a picture
+    value?: string
+    --- what stands in a field while it is empty
+    hint?: string
+    --- what a choice is of
+    options?: {string}
+    --- whether a box has its tick, or a button stands out
+    on?: boolean
+    --- whether a button cannot be pressed
+    off?: boolean
+    --- how full a meter is, from 0 to 1
+    part?: number
+    --- the parts in it
+    kids?: {Node}
+    --- what it does at `event`, with the value that it has then
+    does?: function(event: string, value: string)
+  end
+
+  record ButtonOptions
+    --- whether it is the one that is pressed most: it stands out
+    main?: boolean
+    --- whether it cannot be pressed now
+    off?: boolean
+  end
+
+  record FieldOptions
+    --- what stands before it
+    label?: string
+    --- what stands in it while it is empty
+    hint?: string
+    --- whether it takes several lines
+    long?: boolean
+    --- called with the text at each change
+    change?: function(text: string)
+    --- called with the text as Enter is pressed; a `long` one has a new line instead
+    enter?: function(text: string)
+  end
+
+  --- What [`Ui.run`] takes.
+  record App
+    --- the window's title
+    title: string
+    --- what the window shows now
+    draw: function(): Node
+    --- called with the path of a file of the desktop that something else changed, made or removed, before `draw`
+    changed?: function(path: string)
+    --- called each `every` seconds, before `draw`, while the desktop is seen
+    tick?: function()
+    --- how many seconds lie between two calls of `tick`: 60 without it, 1 at least
+    every?: integer
+  end
+
+  --- What an app has to say and to hear, a line at a time, for a test of one: [`Ui.run`] does this with its input and
+  --- output.
+  ---
+  --- A line that it hears is an object: `{"files": ["notes.md"]}` for changes, `{"tick": true}`, `{}` to have it draw, or
+  --- `{"view": 3, "node": 7, "event": "press", "value": "", "count": 12}` for what the person did to the part 7 of the
+  --- view 3. `event` is "press", "change" or "enter", and `count` numbers what they did.
+  ---
+  --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "root": {…}}`, a tree of parts with the
+  --- fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it heard.
+  record Window
+    --- whose window it is
+    app: App
+    --- the `count` of the last that it heard
+    mut count: integer
+    --- the number of the last view
+    mut view: integer
+    --- what the parts of the last views do, by the view and the part
+    acts: mut {integer: {function(string, string)}}
+  end
+
+  --- The variable by which the desktop tells a program that it has a window.
+  IN_WINDOW: string
+end
+
+Ui.IN_WINDOW = "COSMIC_WINDOW"
+
+--- How many views back what the person did may be of: they press what they see, while the next view is on its way.
+local VIEWS_KEPT <const> = 8
+
+--- The longest line that an app hears, which holds the text of one field.
+local LINE_MOST <const> = 8 << 20
+
+--- Words, on lines of their own where they have some.
+function Ui.text(text: string, tone?: Ui.Tone): Ui.Node
+  return { kind = "text", text = text, tone = tone }
+end
+
+--- A button that says `label` and calls `press`.
+function Ui.button(label: string, press: function(), opts?: Ui.ButtonOptions): Ui.Node
+  local options: Ui.ButtonOptions = opts or {}
+  return {
+    kind = "button",
+    text = label,
+    on = options.main,
+    off = options.off,
+    does = function(_: string, _: string) press() end,
+  }
+end
+
+--- A field that holds `value`, to be typed in. What is typed stays only where `change` or `enter` has the next `draw` give it as
+--- `value`: a field that is to be empty after Enter is given "" then.
+function Ui.field(value: string, opts: Ui.FieldOptions): Ui.Node
+  local change, enter = opts.change, opts.enter
+  return {
+    kind = if opts.long == true then "long" else "field" end,
+    text = opts.label,
+    hint = opts.hint,
+    value = value,
+    does = function(event: string, text: string)
+      if event == "change" and change ~= nil then change(text) end
+      if event == "enter" and enter ~= nil then enter(text) end
+    end,
+  }
+end
+
+--- A box with a tick in it where `on` is true. A press calls `change` with whether there is one now.
+function Ui.check(label: string, on: boolean, change: function(on: boolean), tone?: Ui.Tone): Ui.Node
+  return {
+    kind = "check",
+    text = label,
+    tone = tone,
+    on = on,
+    does = function(_: string, value: string) change(value == "yes") end,
+  }
+end
+
+--- One of `options`, `value` now. Another one calls `change` with it.
+function Ui.choice(options: {string}, value: string, change: function(value: string), label?: string): Ui.Node
+  return {
+    kind = "choice",
+    text = label,
+    options = options,
+    value = value,
+    does = function(_: string, chosen: string) change(chosen) end,
+  }
+end
+
+--- Parts side by side, on more lines where there is no room. A field or a check among them takes the room that is left.
+function Ui.row(parts: {Ui.Node}): Ui.Node
+  return { kind = "row", kids = parts }
+end
+
+--- Parts one below the other.
+function Ui.column(parts: {Ui.Node}): Ui.Node
+  return { kind = "column", kids = parts }
+end
+
+--- Parts one below the other in a box, with a title where `title` is not "".
+function Ui.card(title: string, parts: {Ui.Node}): Ui.Node
+  local kids: mut {Ui.Node} = {}
+  if title ~= "" then kids[1] = Ui.text(title, "strong") end
+  for _, part in ipairs(parts) do
+    kids[#kids + 1] = part
+  end
+  return { kind = "card", kids = kids }
+end
+
+--- A table with the names `heads` over its columns, a part for each place of each row.
+function Ui.table(heads: {string}, rows: {{Ui.Node}}): Ui.Node
+  local names: mut {Ui.Node} = {}
+  for i, name in ipairs(heads) do
+    names[i] = { kind = "head", text = name }
+  end
+  local lines: mut {Ui.Node} = { { kind = "line", kids = names } }
+  for _, row in ipairs(rows) do
+    local cells: mut {Ui.Node} = {}
+    for i, part in ipairs(row) do
+      cells[i] = { kind = "cell", kids = { part } }
+    end
+    lines[#lines + 1] = { kind = "line", kids = cells }
+  end
+  return { kind = "table", kids = lines }
+end
+
+--- A bar that is full where `part` is 1 and empty where it is 0, with `label` before it.
+function Ui.meter(label: string, part: number): Ui.Node
+  return { kind = "meter", text = label, part = math.max(0, math.min(1, if part ~= part then 0 else part end)) }
+end
+
+--- A picture made with [`cosmic.svg`], such as a chart, for which `about` stands where it is not seen.
+function Ui.picture(picture: Svg.Node, about: string): Ui.Node
+  return { kind = "picture", text = about, value = Svg.render(picture) }
+end
+
+--- `node`, known by `key` among the parts beside it. Give the parts of a list keys of their own where some come and go:
+--- a caret or a tick then stays with its part, and not with its place.
+function Ui.keyed(key: string, node: Ui.Node): Ui.Node
+  node.key = key
+  return node
+end
+
+--- A part as a view has it.
+local record Drawn
+  kind: string
+  key?: string
+  text?: string
+  tone?: Ui.Tone
+  value?: string
+  hint?: string
+  options?: {string}
+  on?: boolean
+  off?: boolean
+  part?: number
+  kids?: {Drawn}
+  id?: integer
+end
+
+local record View
+  view: integer
+  count: integer
+  title: string
+  every?: integer
+  root: Drawn
+end
+
+--- What an app hears.
+local record Heard
+  files?: {string}
+  tick?: boolean
+  view?: integer
+  node?: integer
+  event?: string
+  value?: string
+  count?: integer
+end
+
+--- `text` as JSON takes it: a file or a program may have given bytes that are no text.
+local function words(text?: string): string?
+  return if text ~= nil then String.as_utf8(text) else nil end
+end
+
+--- `f` of each of `list`.
+local function mapped<A is Some, B is Some>(list: {A}, f: function(A): B): {B}
+  local out: mut {B} = {}
+  for _, one in ipairs(list) do
+    out[#out + 1] = f(one)
+  end
+  return out
+end
+
+--- `node` as a view has it. What it does goes to `acts`, and its place there stands for it.
+local function drawn(node: Ui.Node, acts: mut {function(string, string)}): Drawn
+  local options, does, kids = node.options, node.does, node.kids
+  if does ~= nil then acts[#acts + 1] = does end
+  local id = if does ~= nil then #acts else nil end
+  return {
+    kind = node.kind,
+    key = words(node.key),
+    text = words(node.text),
+    tone = node.tone,
+    value = words(node.value),
+    hint = words(node.hint),
+    options = if options ~= nil then mapped(options, String.as_utf8) else nil end,
+    on = node.on,
+    off = node.off,
+    part = node.part,
+    kids = if kids ~= nil then mapped(kids, function(kid: Ui.Node): Drawn return drawn(kid, acts) end) else nil end,
+    id = id,
+  }
+end
+
+--- The window of `app`, for a test. [`Ui.hear`] tells it what happens.
+function Ui.window(app: Ui.App): Ui.Window
+  return { app = app, count = 0, view = 0, acts = {} }
+end
+
+--- Has the app of `window` do what `line` says, and returns the view that it draws then, one line of JSON. Nil and a [`Failure`]
+--- where `line` is no such line. What the app itwindow raises goes through.
+function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
+  local object, why = Json.decode_object(line)
+  if object == nil then return nil, why end
+  local heard, wrong = Shape.record_of("Heard"):into(object)
+  if heard == nil then return nil, wrong end
+  local app = window.app
+  local changed, tick = app.changed, app.tick
+  if changed ~= nil then
+    for _, file in ipairs(heard.files or {}) do
+      changed(file)
+    end
+  end
+  if heard.tick == true and tick ~= nil then tick() end
+  window.count = heard.count or window.count
+  local view, node, event = heard.view, heard.node, heard.event
+  if view ~= nil and node ~= nil and event ~= nil then
+    -- A part of a view from long ago is there no more.
+    local acts = window.acts[view]
+    local does = if acts ~= nil then acts[node] else nil end
+    if does ~= nil then does(event, heard.value or "") end
+  end
+  local acts: mut {function(string, string)} = {}
+  local root = drawn(app.draw(), acts)
+  window.view = window.view + 1
+  window.acts[window.view] = acts
+  window.acts[window.view - VIEWS_KEPT] = nil
+  local now: View = {
+    view = window.view,
+    count = window.count,
+    title = String.as_utf8(app.title),
+    every = if tick ~= nil then math.max(1, app.every or 60) else nil end,
+    root = root,
+  }
+  return Json.encode_any(now)
+end
+
+--- Runs `app` until its window is closed: the last statement of its file. Raises where it is started elsewhere than on
+--- the desktop, or cannot go on.
+function Ui.run(app: Ui.App)
+  if Env.get(Ui.IN_WINDOW) == nil then
+    error("ui: this program has a window on the desktop: keep it as apps/NAME.tl there, and type `open NAME`", 2)
+  end
+  local window = Ui.window(app)
+  for line in Stream.lines(Stream.from_fd(Fs.stdin.fd), LINE_MOST):each() do
+    Fs.stdout:write(Ui.hear(window, line)! .. "\n")!
+  end
+end
+
+return Ui

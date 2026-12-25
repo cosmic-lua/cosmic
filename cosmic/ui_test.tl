@@ -1,0 +1,203 @@
+--- Tests of [`cosmic.ui`]: what an app says of its window, and what it does with what it hears.
+
+local Json = require("cosmic.json")
+local Svg = require("cosmic.svg")
+local Test = require("cosmic.test")
+local Ui = require("cosmic.ui")
+
+local record Part
+  kind: string
+  key?: string
+  text?: string
+  tone?: string
+  value?: string
+  hint?: string
+  options: {string}
+  on?: boolean
+  off?: boolean
+  part?: number
+  kids: {Part}
+  id?: integer
+end
+
+local record View
+  view: integer
+  count: integer
+  title: string
+  every?: integer
+  root: Part
+end
+
+--- A part of a view, as it was read.
+local function part_of(value?: Json.Value): Part
+  local fields = Json.object_of(value)!
+  local own: mut {Part} = {}
+  local options: mut {string} = {}
+  for _, kid in ipairs(Json.array_of(fields["kids"]) or {}) do
+    own[#own + 1] = part_of(kid)
+  end
+  for _, option in ipairs(Json.array_of(fields["options"]) or {}) do
+    options[#options + 1] = Json.string_of(option)!
+  end
+  return {
+    kind = Json.string_of(fields["kind"])!,
+    key = Json.string_of(fields["key"]),
+    text = Json.string_of(fields["text"]),
+    tone = Json.string_of(fields["tone"]),
+    value = Json.string_of(fields["value"]),
+    hint = Json.string_of(fields["hint"]),
+    options = options,
+    on = Json.boolean_of(fields["on"]),
+    off = Json.boolean_of(fields["off"]),
+    part = Json.number_of(fields["part"]),
+    id = Json.integer_of(fields["id"]),
+    kids = own,
+  }
+end
+
+--- What `window` says to `line`.
+local function heard(window: Ui.Window, line: string): View
+  local fields = Json.decode_object(Ui.hear(window, line)!)!
+  return {
+    view = Json.integer_of(fields["view"])!,
+    count = Json.integer_of(fields["count"])!,
+    title = Json.string_of(fields["title"])!,
+    every = Json.integer_of(fields["every"]),
+    root = part_of(fields["root"]),
+  }
+end
+
+--- An app that draws `draw`.
+local function drawing(draw: function(): Ui.Node): Ui.Window
+  return Ui.window({ title = "Test", draw = draw })
+end
+
+local function test_a_button_changes_what_is_drawn_next()
+  local count = 0
+  local window = drawing(function(): Ui.Node
+    return Ui.row({ Ui.text(tostring(count)), Ui.button("More", function() count = count + 1 end, { main = true }) })
+  end)
+  local first = heard(window, "{}")
+  assert(first.view == 1 and first.count == 0 and first.title == "Test" and first.every == nil)
+  local parts = first.root.kids
+  assert(first.root.kind == "row" and #parts == 2)
+  assert(parts[1]!.text == "0" and parts[1]!.id == nil)
+  assert(parts[2]!.kind == "button" and parts[2]!.on == true and parts[2]!.id == 1)
+  local second = heard(window, '{"view": 1, "node": 1, "event": "press", "count": 5}')
+  assert(second.view == 2 and second.count == 5 and second.root.kids[1]!.text == "1")
+  -- What is drawn for another reason says still what it heard last.
+  assert(heard(window, '{"files": ["a"]}').count == 5)
+end
+
+local function test_a_press_is_of_the_view_that_was_seen()
+  local names: mut {string} = { "one", "two" }
+  local pressed = ""
+  local window = drawing(function(): Ui.Node
+    local all: mut {Ui.Node} = {}
+    for _, name in ipairs(names) do
+      all[#all + 1] = Ui.button(name, function() pressed = name end)
+    end
+    return Ui.column(all)
+  end)
+  heard(window, "{}")
+  -- The list is another before the press on "two" comes.
+  table.remove(names, 1)
+  heard(window, "{}")
+  heard(window, '{"view": 1, "node": 2, "event": "press"}')
+  assert(pressed == "two", pressed)
+  pressed = ""
+  heard(window, '{"view": 1, "node": 9, "event": "press"}')
+  for _ = 1, 8 do
+    heard(window, "{}")
+  end
+  heard(window, '{"view": 1, "node": 2, "event": "press"}')
+  assert(pressed == "", "a press of a view that is long gone does nothing")
+end
+
+local function test_fields_tell_their_text()
+  local text, on, choice, entered = "", false, "a", ""
+  local window = drawing(function(): Ui.Node
+    return Ui.card("", {
+      Ui.field(text, {
+        label = "Name",
+        hint = "yours",
+        change = function(now: string) text = now end,
+        enter = function(now: string) entered = now end,
+      }),
+      Ui.check("On", on, function(now: boolean) on = now end, "done"),
+      Ui.choice({ "a", "b" }, choice, function(now: string) choice = now end, "Which"),
+      Ui.field("", { long = true }),
+    })
+  end)
+  local parts = heard(window, "{}").root.kids
+  assert(#parts == 4, "a card with no title has none")
+  assert(parts[1]!.kind == "field" and parts[1]!.text == "Name" and parts[1]!.hint == "yours" and parts[1]!.value == "")
+  assert(parts[2]!.kind == "check" and parts[2]!.on == false and parts[2]!.tone == "done")
+  assert(parts[3]!.options[2] == "b" and parts[3]!.value == "a")
+  assert(parts[4]!.kind == "long")
+  heard(window, '{"view": 1, "node": 1, "event": "change", "value": "Ada"}')
+  heard(window, '{"view": 1, "node": 1, "event": "enter", "value": "Ada!"}')
+  heard(window, '{"view": 1, "node": 2, "event": "change", "value": "yes"}')
+  -- One with nothing to do does nothing.
+  heard(window, '{"view": 1, "node": 4, "event": "enter", "value": "x"}')
+  parts = heard(window, '{"view": 1, "node": 3, "event": "change", "value": "b"}').root.kids
+  assert(parts[1]!.value == "Ada" and entered == "Ada!" and parts[2]!.on == true and parts[3]!.value == "b")
+  heard(window, '{"view": 1, "node": 2, "event": "change", "value": ""}')
+  assert(on == false)
+end
+
+local function test_files_and_time_come_before_the_view()
+  local seen: mut {string} = {}
+  local app: Ui.App = {
+    title = "Test",
+    draw = function(): Ui.Node return Ui.text(table.concat(seen, " ")) end,
+    changed = function(path: string) seen[#seen + 1] = path end,
+    tick = function() seen[#seen + 1] = "tick" end,
+  }
+  local window = Ui.window(app)
+  local view = heard(window, '{"files": ["a.md", "b.md"]}')
+  assert(view.root.text == "a.md b.md" and view.every == 60)
+  assert(heard(window, '{"tick": true}').root.text == "a.md b.md tick")
+  local often: Ui.App = { title = "Test", draw = app.draw, tick = app.tick, every = 0 }
+  assert(heard(Ui.window(often), "{}").every == 1)
+end
+
+local function test_the_other_parts()
+  local window = drawing(function(): Ui.Node
+    return Ui.column({
+      Ui.keyed("k", Ui.meter("Half", 0.5)),
+      Ui.meter("Too much", 7),
+      Ui.meter("None", 0 / 0),
+      Ui.table({ "Name" }, { { Ui.text("a") }, { Ui.text("b", "code") } }),
+      Ui.picture(Svg.svg(2, 2, nil, Svg.rect(0, 0, 2, 2)), "a square"),
+      Ui.card("Title", { Ui.text("in it") }),
+    })
+  end)
+  local parts = heard(window, "{}").root.kids
+  assert(parts[1]!.key == "k" and parts[1]!.part == 0.5 and parts[2]!.part == 1 and parts[3]!.part == 0)
+  local lines = parts[4]!.kids
+  assert(#lines == 3 and lines[1]!.kids[1]!.kind == "head" and lines[1]!.kids[1]!.text == "Name")
+  assert(lines[3]!.kids[1]!.kids[1]!.tone == "code")
+  assert(parts[5]!.text == "a square" and parts[5]!.value!:find("^<svg") ~= nil)
+  assert(parts[6]!.kids[1]!.text == "Title" and #parts[6]!.kids == 2)
+end
+
+local function test_bytes_that_are_no_text_are_shown_all_the_same()
+  local window = drawing(function(): Ui.Node return Ui.text("a\xffb") end)
+  assert(heard(window, "{}").root.text == "a\u{FFFD}b")
+end
+
+local function test_a_line_that_is_none_is_refused()
+  local window = drawing(function(): Ui.Node return Ui.text("") end)
+  for _, line in ipairs({ "", "[]", "{", '{"view": "1"}', '{"files": [1]}' }) do
+    local view, why = Ui.hear(window, line)
+    assert(view == nil and why.message ~= "", line)
+  end
+  assert(window.view == 0)
+end
+
+local function test_a_program_with_no_window_says_where_it_has_one()
+  Test.raises(function()
+    Ui.run({ title = "Test", draw = function(): Ui.Node return Ui.text("") end })
+  end, "open NAME")
+end

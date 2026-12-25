@@ -169,6 +169,18 @@ iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light;
 .h-property { color: #ffa359; } .h-operator { color: #08c0ef; } .h-heading { color: #ffa359; font-weight: 600; } .h-strong { color: #ffcc81; font-weight: 600; } .h-emphasis { color: #b969f3; } .h-link { color: #ba8ffd; }
 textarea { flex: 1; border: 0; padding: 13px 16px; resize: none; background: none; color: var(--ink); outline: none; caret-color: var(--blue); }
 
+/* The parts of an app that is Teal alone: views.js. */
+.app { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; } .app .ui { margin: 0; }
+.ui-column, .ui-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; } .ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; } .ui-row > :is(.ui-field, .ui-long, .ui-check, .ui-meter, .ui-column, .ui-card) { flex: 1 1 8em; }
+.ui-card { padding: 12px 14px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; }
+.ui-text { white-space: pre-wrap; overflow-wrap: anywhere; } .ui-text:empty { display: none; }
+.ui[data-tone=title] { font-size: 22px; line-height: 1.3; color: var(--ink); } .ui[data-tone=strong] { font-weight: 600; color: var(--ink); } .ui[data-tone=soft] { color: var(--soft); } .ui[data-tone=bad] { color: var(--bad); } .ui[data-tone=code] { font-family: var(--mono); } .ui[data-tone=done] > span { color: var(--soft); text-decoration: line-through; }
+.ui:is(label) { display: flex; align-items: center; gap: 8px; min-width: 0; } .ui:is(label) > span:empty { display: none; } .ui-check > span { min-width: 0; overflow-wrap: anywhere; } .ui-check input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--blue); }
+.ui:is(.ui-field, .ui-long) > :last-child, .ui-choice select { box-sizing: border-box; min-width: 0; padding: 7px 10px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--edge); border-radius: 6px; } .ui:is(.ui-field, .ui-long) > :last-child { flex: 1; width: 100%; } .ui.ui-long { flex-direction: column; align-items: stretch; } .ui-long textarea { flex: none; min-height: 7em; resize: vertical; }
+.ui-meter progress { flex: 1; min-width: 4em; height: 10px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: var(--field); } .ui-meter progress::-webkit-progress-bar { background: var(--field); } .ui-meter progress::-webkit-progress-value { background: var(--blue); } .ui-meter progress::-moz-progress-bar { background: var(--blue); } .ui-meter > span { color: var(--soft); font-variant-numeric: tabular-nums; }
+.ui-table { border-collapse: collapse; width: 100%; } .ui-table :is(th, td) { padding: 6px 10px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); } .ui-table th { color: var(--soft); font-weight: 400; } .ui-picture { display: block; max-width: 100%; }
+.app button:disabled { opacity: .6; cursor: default; } .window.apps .body > pre { margin: 0 22px; overflow: auto; font: 13px/1.5 var(--mono); color: var(--bad); white-space: pre-wrap; } .window.apps .body > pre:empty { display: none; }
+
 /* The keys that a phone's keyboard lacks, or hides: phone.js. */
 #keys { display: none; order: 1; position: relative; flex: none; overflow-x: auto; scrollbar-width: none; background: var(--bar); border-top: 1px solid var(--line); touch-action: pan-x; user-select: none; -webkit-user-select: none; }
 #keys button { flex: 1 0 auto; min-width: 26px; height: 40px; padding: 0 6px; border-radius: 0; font: 15px var(--mono); color: var(--soft); } #keys .sign { display: none; } #desk:has(.window.front .editor) #keys .sign { display: block; } #keys button[aria-pressed=true] { background: var(--pick); color: var(--ink); }
