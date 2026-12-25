@@ -2,9 +2,11 @@
    windows and work from the person's stays, whatever it says. */
 @layer {
   .window, .window.agents > header, .window.agents > header::before, #working, #stop { animation: none !important; visibility: visible !important; filter: none !important; clip-path: none !important; mask: none !important; transform: none !important; scale: none !important; rotate: none !important; }
-  .window.agents > header { display: flex !important; position: static !important; opacity: 1 !important; min-height: 30px !important; margin: 0 !important; }
-  .window.agents > header::before { content: "Agent" !important; display: inline !important; position: static !important; opacity: 1 !important; margin: 0 9px 0 0 !important; order: -1 !important; font-size: 12px !important; text-indent: 0 !important; color: #69b1ff !important; background: #19283c !important; translate: none !important; }
-  html::before, html::after, body::before, body::after, #desk::before, #desk::after, .window::before, .window::after, .window:not(.agents) > header::before, .window > header::after { content: none !important; }
+  .window:is(.agents, .apps) > header { display: flex !important; position: static !important; opacity: 1 !important; min-height: 30px !important; margin: 0 !important; }
+  .window.apps > header::before { content: "App" !important; }
+  .window.agents > header::before { content: "Agent" !important; }
+  .window:is(.agents, .apps) > header::before { display: inline !important; position: static !important; opacity: 1 !important; margin: 0 9px 0 0 !important; order: -1 !important; font-size: 12px !important; text-indent: 0 !important; color: #69b1ff !important; background: #19283c !important; translate: none !important; }
+  html::before, html::after, body::before, body::after, #desk::before, #desk::after, .window::before, .window::after, .window:not(.agents):not(.apps) > header::before, .window > header::after { content: none !important; }
   #working { top: calc(10px + var(--roof)) !important; right: 12px !important; bottom: auto !important; left: auto !important; opacity: 1 !important; pointer-events: auto !important; translate: none !important; }
   #stop { opacity: 1 !important; pointer-events: auto !important; }
 }
@@ -62,7 +64,9 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 
 .window { position: absolute; display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 14px 40px rgb(0 0 0 / .6); overflow: hidden; resize: both; min-width: 280px; min-height: 160px; }
 /* A window that an agent opened says so in a place its content cannot reach. */
-.window.agents > header::before { content: "Agent"; margin-right: 9px; padding: 1px 7px; border-radius: 4px; background: var(--pick); color: var(--link); font-size: 12px; font-weight: 600; }
+.window.apps > header::before { content: "App"; }
+.window.agents > header::before { content: "Agent"; }
+.window:is(.agents, .apps) > header::before { margin-right: 9px; padding: 1px 7px; border-radius: 4px; background: var(--pick); color: var(--link); font-size: 12px; font-weight: 600; }
 .window.asked { outline: 2px solid var(--blue); }
 .window.front { border-color: var(--edge); }
 .window > header { display: flex; align-items: center; min-height: 36px; padding: 0 5px 0 15px; background: var(--bar); border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }

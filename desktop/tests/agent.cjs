@@ -22,7 +22,7 @@ exports.start=async(dir,opt)=>{
   const m=JSON.parse(q.postData()).messages,last=m.at(-1);system=typeof m[0].content==='string'?m[0].content:m[0].content.map(c=>c.text).join('');
   if(play.wait)await new Promise(done=>setTimeout(done,play.wait));
   if(last.role==='tool'){said.push(typeof last.content==='string'?last.content:last.content.map(c=>c.text).join(''));return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',content:play.reply}},{delta:{},finish_reason:'stop'})});}
-  return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',tool_calls:[{index:0,id:'c'+Date.now(),type:'function',function:{name:'run',arguments:JSON.stringify({code:snippets.shift()??'print("none")'})}}]}},{delta:{},finish_reason:'tool_calls'})});
+  return r.fulfill({status:200,headers:{...cors,'content-type':'text/event-stream'},body:sse({delta:{role:'assistant',tool_calls:[{index:0,id:'c'+Date.now(),type:'function',function:{name:'run',arguments:JSON.stringify({code:play.by?.(typeof last.content==='string'?last.content:last.content.map(c=>c.text).join(''))??snippets.shift()??'print("none")'})}}]}},{delta:{},finish_reason:'tool_calls'})});
  });
  // The person's terminal is the first; the agent's own comes after it.
  t.type=async l=>{await t.p.locator('.term').first().locator('.live input').fill(l);await t.p.keyboard.press('Enter');};

@@ -2,6 +2,7 @@
 // page do the work. It sees and arranges all that is on the desktop. The page keeps the rules for the rest, as it alone knows
 // what the person said: what leaves the tab, and what changes or ends a thing of theirs, waits for a yes, which no window
 // can cover or draw.
+import {KINDS} from './events.js';
 import {covered} from './look.js';
 import {models} from './kernel.js';
 import {bare} from './terminal.js';
@@ -9,7 +10,7 @@ import {bare} from './terminal.js';
 const WAIT = 100_000, SETTLE = 1000, WAITING_MOST = 4, NOES_MOST = 8, WINDOWS_MOST = 24, OUTPUT_MOST = 100_000, URL_MOST = 1000, HTML_MOST = 4 << 20;
 
 /** `text` with no character that draws nothing, or that turns the order of what follows. */
-const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+export const plainly = text => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 /** The name of the window `w` as a question holds it: whoever wrote it cannot end its quotes. */
 export const named = w => { const name = plainly(w.name ?? w.heading()).replace(/["\u201c-\u201f]/g, "'"); return `“${name.length > 60 ? name.slice(0, 60) + '…' : name}”`; };
 
@@ -69,6 +70,7 @@ export class Asker {
     covered('asker', !!one);
     this.node.hidden = !one; document.body.classList.toggle('asking', !!one);
     for (const node of document.querySelectorAll('.window.asked')) node.classList.remove('asked');
+    this.asks?.();
     if (!one) return this.place();
     this.text.textContent = plainly(one.text); this.why.textContent = one.why; one.about?.classList.add('asked');
     this.place(); this.settle(); this.watch();
@@ -88,8 +90,12 @@ export class Asker {
 /** How a snippet calls the desktop's server (cmd/tabos/desktop.tl), so that a model need not ask first. */
 const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {width, height, stacked, windows = {{id, kind, title, x, y, width, height, front, yours}}}, the front one first; ' +
   'd.read({window = id, from?}): {title, text, next?}, all that it holds, where a long text goes on at from = next; d.open({what, x?, y?, width?, height?}): the window, where what is "terminal", "files", "machines", "guide", "log", the path of a file or the address of a site; ' +
-  'd.draw({title, html, window?, x?, y?, width?, height?}): the window, which shows a page that you write, with its scripts and styles in it, and its problems = {string}: script errors, and what does not fit; mend them. ' +
-  'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}, cosmic.changed = path => … hears of each file that changes, and cosmic.send(value) tells you something: d.listen({seconds?}): {messages = {{window, title, json}}} waits for it, and in the chat, where a person clicked, it comes as a message (which the page wrote, not the person); so a button or a form can do things with no model. d.arrange({windows = {{id, x?, y?, width?, height?, front?}}}); d.close({windows = {id}}); ' +
+  'd.draw({title, html, app?, window?, x?, y?, width?, height?}): the window, which shows a page that you write, with its scripts and styles in it, and its problems = {string}: script errors, and what does not fit; mend them. ' +
+  'app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal. ' +
+  'In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk("look", {}) makes any of these calls but wait; cosmic.on(kind, event => …) hears what wait gives; cosmic.key("ctrl+j", () => …) takes a key; and cosmic.send(value) is a "message" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the person). So a button, a form or a panel does things with no model. ' +
+  'd.wait({what = {kind}, seconds?}): {events = {{what, window?, title?, line?, status?, path?, state?, text?, json?}}}, what happened since you last waited for that kind, or happens within the seconds: "opened", "closed", "ended" (a line of a terminal), "file", "agent" (state "working", "asks", "idle" with what it said last as text, "over"), "message". ' +
+  'd.agent({say, title?}): {window} starts another agent in a chat of its own, which sees nothing of this session, so tell it all that it needs; d.tell({window, say}) writes to one, d.agents(): {agents = {{window, title, state, text?}}} lists them; each costs the person money, and you share the files, so give each its own. ' +
+  'd.arrange({windows? = {{id, x?, y?, width?, height?, front?}}, tile? = {id}}), where tile lays windows side by side; d.close({windows = {id}}); ' +
   'd.style({css?}): {css, base?, problems} changes the look of the desktop itself: css is the whole of the file desktop.css, over the desktop\'s own style, and stays. Its :root variables are --sky --paper --bar --field --line --edge (surfaces) --ink --text --soft --faint --blue --link --bad --pick --star --glow --ember --sans --mono; .window, .window > header, .term, .talk, body are its parts; without css it returns both. '+
   'd.shell({line, seconds?}): {window, output, ended, status}, in a terminal of yours that the person sees; d.machines(): {machines = {{name, address, os, user, online}}}.';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
@@ -107,7 +113,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), noes: 0, over: new AbortController(), program: null});
+    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), program: null});
   }
   /** Resolves once the person says yes to `text`, which they are asked once for each `key` while the agent lives, and fails
    *  with `refused` where they say no. */
@@ -185,7 +191,7 @@ export class Agent {
 
   async act(what, args) {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
-    const does = {look: 1, read: 1, machines: 1, open: 1, draw: 1, arrange: 1, close: 1, shell: 1, listen: 1, style: 1}[what];
+    const does = {look: 1, read: 1, machines: 1, open: 1, draw: 1, arrange: 1, close: 1, shell: 1, wait: 1, style: 1, agent: 1, tell: 1, agents: 1}[what];
     if (!does) throw new Error('no such request');
     return this[what](args);
   }
@@ -252,13 +258,13 @@ export class Agent {
   }
   /** Fails where the agent has too many windows. */
   room() { if (this.desk.windows().filter(w => w.agent).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
-  async draw({title, html, window, ...place}) {
+  async draw({app = false, title, html, window, ...place}) {
     if (window === undefined) this.room();
     if (html.length > HTML_MOST) throw new Error('a drawing holds 4 MB at most');
     title = title.replace(/\s+/g, ' ').trim().slice(0, 100) || 'a drawing';
     const w = window === undefined ? null : this.window(window);
-    if (w && !(w.agent && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
-    const drawn = await this.desk.draw(w, title, html, this);
+    if (w && !((w.agent || w.app) && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
+    const drawn = await this.desk.draw(w, title, html, this, app);
     this.desk.did(this, `drew “${title}”`, drawn);
     if (w) this.put(drawn, place); else this.set(drawn, place);
     return {...this.row(drawn), problems: await drawn.check()};
@@ -271,21 +277,42 @@ export class Agent {
     if (theirs.length) this.talk?.changed(theirs);
     return got;
   }
-  /** What the pages that it drew have sent, once there is something. */
-  async listen({seconds = 30}) {
-    const heard = () => this.desk.windows().filter(w => w.agent && w.sent?.length).flatMap(w => w.sent.splice(0).map(json => ({window: w.id, title: w.name ?? w.heading(), json})));
-    let messages = heard();
-    if (!messages.length) {
-      await new Promise(done => { this.ear = done; const late = setTimeout(done, whole(seconds, 1, 100) * 1000); this.over.signal.addEventListener('abort', () => { clearTimeout(late); done(); }, {once: true}); });
-      this.ear = null; messages = heard();
-    }
-    return {messages};
+  /** What happened since it last asked for that kind, or what does within `seconds`. */
+  async wait({what, seconds = 30}) {
+    const odd = what.find(kind => !KINDS.includes(kind));
+    if (odd !== undefined || !what.length) throw new Error(`wait takes some of ${KINDS.join(', ')}`);
+    return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, this.over.signal)).map(({n, ...one}) => one)};
   }
-  arrange({windows}) {
+  /** Starts another agent, in a chat of its own, with the message `say`. */
+  async agent({say, title}) {
+    this.room();
+    const w = await this.desk.talk(this, title);
+    this.desk.did(this, `started the agent “${w.name}”`, w);
+    this.set(w, {}); this.desk.say(this, w, say);
+    return {window: w.id};
+  }
+  /** Writes to the agent whose chat is `window`. */
+  tell({window, say}) {
+    const w = this.window(window);
+    if (!w.chat) throw new Error(`window ${window} is no chat: agents() lists them`);
+    if (w.chat === this.talk?.chat) throw new Error('that is your own chat');
+    this.desk.say(this, w, say); this.desk.did(this, `wrote to “${w.name}”`, w);
+    return {window};
+  }
+  agents() { return {agents: this.desk.agents(this)}; }
+  /** Puts windows where they are told to be, or `tile`, side by side in the room that the talk leaves. */
+  arrange({windows = [], tile = []}) {
+    const {desk} = this;
+    if (desk.stacked() && tile.length) throw new Error('the screen is narrow, so the windows lie in a stack with one open');
+    if (tile.length) {
+      const talk = this.talk?.node, room = desk.size(), wide = talk && !tile.includes(this.talk.w.id) && talk.offsetLeft > 400 ? talk.offsetLeft : room.width, columns = Math.min(tile.length, Math.max(1, Math.min(Math.ceil(Math.sqrt(tile.length)), Math.floor(wide / 300)))), rows = Math.ceil(tile.length / columns), gap = 8;
+      const width = Math.floor((wide - gap) / columns) - gap, height = Math.floor((room.height - gap) / rows) - gap;
+      windows = [...tile.map((id, i) => ({id, x: gap + (i % columns) * (width + gap), y: gap + Math.floor(i / columns) * (height + gap), width, height, front: true})), ...windows];
+    }
     const all = windows.map(place => [this.window(place.id), place]);
-    if (this.desk.stacked() && windows.some(({x, y, width, height}) => (x ?? y ?? width ?? height) !== undefined)) throw new Error('the screen is narrow, so the windows lie in a stack with one open: only `front` changes that');
-    for (const [w, place] of all) { this.put(w, place); if (place.front) this.desk.front(w); }
-    this.desk.did(this, `arranged ${all.length === 1 ? 'a window' : all.length + ' windows'}`);
+    if (desk.stacked() && windows.some(({x, y, width, height}) => (x ?? y ?? width ?? height) !== undefined)) throw new Error('the screen is narrow, so the windows lie in a stack with one open: only `front` changes that');
+    for (const [w, place] of all) { this.put(w, place); if (place.front) desk.front(w); }
+    desk.did(this, `arranged ${all.length === 1 ? 'a window' : all.length + ' windows'}`);
     return this.look();
   }
   async close({windows}) {

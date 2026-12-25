@@ -148,6 +148,7 @@ export class Terminal {
     if (this.tail) this.show_text('\n', '');
     const line = this.ran_line;
     this.ran_line = null;
+    if (line != null) this.ended?.(line, status);
     if (line != null && status === 0) this.ran?.(line, this)?.catch?.(() => {});
   }
   /** The shell waits for a line. */

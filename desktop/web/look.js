@@ -2,7 +2,7 @@
 // While the page asks something, or the lock stands before the desktop, the style is off: what is asked is seen as it is.
 export const LOOK = 'desktop.css';
 /** At this address no style is taken: a way back from one that hides too much. */
-const PLAIN = new URLSearchParams(location.search).has('plain');
+export const PLAIN = new URLSearchParams(location.search).has('plain');
 const sheet = new CSSStyleSheet();
 const asked = new Set();
 let off = PLAIN;
