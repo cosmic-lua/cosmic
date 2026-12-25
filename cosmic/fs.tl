@@ -136,7 +136,9 @@ local class File
   --- The next bytes, at most `count` of them, or `false` at the end of
   --- the file, as a [`Stream.Reader`] returns them; nil and a Failure when the
   --- read fails. It returns what one read of the system gives, which may
-  --- be fewer than `count` before the end. A `count` below 1 raises.
+  --- be fewer than `count` before the end, and where a descriptor that
+  --- does not block has nothing yet, it waits, with the whole program.
+  --- A `count` below 1 raises.
   function read(self, count: integer): (string | false) | (nil, Failure)
     if count < 1 then
       error("fs: read's count must be at least 1, got " .. tostring(count), 2)

@@ -305,7 +305,8 @@ local class SocketConn is Duplex
   --- Internal: whether [`offer`] and [`stirred`] can take turns here for a caller that is no task: over a socket, but over
   --- no other carrier, which waits in a task alone.
   function turns(self): boolean
-    return self.carrier == nil or self.carrier is SocketConn
+    local carrier = self.carrier
+    return carrier == nil or (carrier is SocketConn and carrier:turns())
   end
 
   --- Internal: writes what the connection takes at once of the bytes
