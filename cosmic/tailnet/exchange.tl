@@ -51,14 +51,20 @@ function Exchange.web_socket(dial: Exchange.WebSocketDial, url: string, protocol
     end)
     if not ran then why = Failure.new("the WebSocket's opener raised: " .. tostring(raised)) end
   end)
-  -- Also where the task that waits here is cancelled.
+  local given = false
+  -- Also where the task that waits here is cancelled or killed.
   local _ <close> = Defer.new(function()
     over = true
     task:cancel()
+    local stream: Stream.Duplex? = made
+    if stream ~= nil and not given then local _, _ = stream:close() end
   end)
   local joined, late = task:join(limit_ns)
   local stream: Stream.Duplex? = made
-  if stream ~= nil then return stream end
+  if stream ~= nil then
+    given = true
+    return stream
+  end
   local refused: Failure? = why
   if refused ~= nil then return nil, refused end
   return nil, if joined then Failure.new("the WebSocket's opener gave no stream") else late end
