@@ -11,7 +11,9 @@ cosmic sh -c 'ls | wc -l'       one line
 cosmic sh build.sh all          a file, with a word for it
 ```
 
-At the prompt, `help` lists the commands and `help sort` describes one.
+At the prompt, `help` lists the commands and `help sort` describes one. At a
+terminal its line has the keys of `cosmic repl`: the arrows move in it and bring
+back the lines before, and Tab ends the name of a command or a file.
 
 ## which command runs
 

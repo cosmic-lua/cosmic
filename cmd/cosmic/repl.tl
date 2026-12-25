@@ -4,17 +4,16 @@
 --- The input is read a line at a time through the event loop and an entry is called from Lua alone, so a program in a
 --- page, whose thread the page needs back, may wait here as anywhere in its main function.
 
-local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Highlight = require("cosmic.highlight")
 local LineEditor = require("internal.build.line_editor")
 local Proc = require("cosmic.proc")
 local Repl = require("internal.build.repl")
+local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local TerminalText = require("internal.build.terminal_text")
 local bare = require("internal.build.bare")
-local sys = require("cosmic.sys")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
@@ -134,12 +133,6 @@ function verb.talk(io: verb.Io, prompt: boolean, file?: string): integer
   end
 end
 
---- Whether the terminal `fd` is one whose modes can be set.
-local function has_modes(fd: integer): boolean
-  local modes, _ = sys.tcgetattr(fd)
-  return modes ~= nil
-end
-
 verb.spec = {
   name = "repl",
   parsed = function(read: verb_spec.Read): integer
@@ -152,9 +145,13 @@ verb.spec = {
     end
     local read_line: (function(ask: string): (LineEditor.Answer) | (nil, Failure))?
     -- In a page the line is typed in a field of the page's own, and there is no state of a terminal to change.
-    if keyed and Proc.tty(Fs.stdout.fd) and Env.get("TERM") ~= "dumb" and has_modes(Fs.stdin.fd) then
+    if LineEditor.fits(Fs.stdin.fd, Fs.stdout.fd) then
       local history: LineEditor.History = { lines = {}, ahead = "" }
       read_line = function(ask: string): (LineEditor.Answer) | (nil, Failure)
+        -- SIGHUP, SIGINT and SIGTERM wait until the terminal is as it was.
+        local guard, unheld = Signal.guard()
+        if guard == nil then return nil, unheld end
+        local _ <close> = guard
         return LineEditor.read(Fs.stdin.fd, Fs.stdout.fd, ask, paint, history)
       end
     end
