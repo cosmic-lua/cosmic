@@ -107,12 +107,15 @@ local function is_kept(path: string): boolean
   return path:find("^%.root/") == nil and not ("/" .. path):find("/.git/", 1, true) and path:sub(-1) ~= "/"
 end
 
+--- All files but their bytes. The index `listed` holds the whole answer.
+local LIST <const> = "SELECT path, type, length(body), at, mode, agent FROM file ORDER BY path"
+
 --- The files.
 local class Files
   db: Sqlite.Handle
 
   function list(self): ({File}) | (nil, Failure)
-    local rows, why = self.db:rows("SELECT path, type, length(body), at, mode, agent FROM file ORDER BY path")
+    local rows, why = self.db:rows(LIST)
     if rows == nil then return nil, why end
     local out: mut {File} = {}
     for _, row in ipairs(rows) do
@@ -281,9 +284,12 @@ local record Home
   type Saved = Saved
   --- The name of the key that is there while a desktop from elsewhere is put in the store.
   OPENING: string
+  --- What [`Files.list`] asks the store.
+  LIST: string
 end
 
 Home.OPENING = "tab.opening"
+Home.LIST = LIST
 
 --- Ends what a desktop that came from elsewhere left where it did not come whole ([`cmd.cosmic.tabos.carry`]): its keys come first
 --- and its files at once, so keys alone go again.
@@ -317,6 +323,9 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
     ok2, why4 = files:exec("ALTER TABLE file ADD COLUMN agent INTEGER NOT NULL DEFAULT 0")
     if ok2 == nil then return nil, why4 end
   end
+  -- What a list needs, by itself: a row has some of it after the file's bytes, all of which are read on the way there.
+  ok2, why4 = files:exec("CREATE INDEX IF NOT EXISTS listed ON file (path, type, length(body), at, mode, agent)")
+  if ok2 == nil then return nil, why4 end
   local held: Keys = { db = keys }
   local kept: Files = { db = files }
   local settled, why5 = Home.settle(held, kept)
