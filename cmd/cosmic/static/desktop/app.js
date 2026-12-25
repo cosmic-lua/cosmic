@@ -1233,8 +1233,8 @@ function log() {
 async function read(url, {method, headers, body, from, own, page, at} = {}) {
   const bare = !/^(\w+:\/\/|tab:)/.test(url), to = new URL(bare ? 'http://' + url.trim() : url);
   // As the browser reads it, an international name in its ASCII form, but with the port that was typed, also where it is http's own.
-  const port = /^[^/?#\\]*?(:\d+)?(?:[/?#\\]|$)/.exec(url.trim())?.[1] ?? '', user = to.username || to.password ? `${to.username}:${to.password}@` : '';
-  const href = bare ? user + to.hostname + port + to.pathname + to.search : to.href;
+  const port = to.port || /^[/\\]*[^/?#\\]*:0*80(?=[/?#\\]|$)/.test(url.trim().replace(/[\t\r\n]/g, '')) ? ':' + (to.port || 80) : '', user = to.username || to.password ? `${to.username}:${to.password}@` : '';
+  const href = bare ? user + to.hostname + port + to.pathname + to.search + to.hash : to.href;
   if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
   const got = await cosmic('fetch', {url: href, method: method === undefined ? undefined : String(method), headers, from, own, page, at, body: body == null ? undefined : to64(body)});
@@ -1242,6 +1242,8 @@ async function read(url, {method, headers, body, from, own, page, at} = {}) {
   if (new URL(got.url).origin !== got.site) throw new Error('an address that can be read in two ways: ' + got.url);
   return {status: got.status, type: got.type, bytes: from64(got.body), url: got.url, headers: got.headers, cookies: got.cookies, from: got.from};
 }
+/** `url` with no user and password, for a title, which agents read. */
+const unsigned = url => url.replace(/^(\w+:\/\/)?[^/?#]*@/, '$1');
 /** Whether `host` opens here: the tailnet has it, or the WireGuard tunnel or an exit node carries it. */
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
@@ -1457,7 +1459,7 @@ function browse(url, from, {agent, title, html} = {}) {
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
     const mine = ++turn;
-    where.value = next; w.title('Loading ' + next); keep.textContent = 'Keep';
+    where.value = next; w.title('Loading ' + unsigned(next)); keep.textContent = 'Keep';
     let page;
     if (is_drawn && next === DRAWN) page = {type: 'text/html', bytes: encoder.encode(drawn), url: DRAWN};
     else try { page = await read(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
@@ -1480,7 +1482,7 @@ function browse(url, from, {agent, title, html} = {}) {
     // What the person let the page before do is not for this one.
     if (other) { helper?.end(); helper = null; }
     page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
-    where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
+    where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
     // One of an agent's lies in a frame that takes its connections from it: see `hold` there.
