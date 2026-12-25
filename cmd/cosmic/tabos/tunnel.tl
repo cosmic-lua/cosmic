@@ -6,6 +6,7 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local type Home = require("cmd.cosmic.tabos.home")
+local HostName = require("internal.cosmic.host_name")
 local Ip = require("internal.cosmic.ip")
 local type Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
@@ -92,17 +93,6 @@ end
 local function read_of(config: Wireguard.Config): Read
   local prefixes = prefixes_of(taken(config))
   return { config = config, prefixes = prefixes, most = takes_most(prefixes) }
-end
-
---- The name `name` as names are compared: lower case, with no final dot.
-local function bare(name: string): string
-  return (name:lower():gsub("%.$", ""))
-end
-
---- Whether the name `host` is `domain`, or in it.
-local function within(host: string, domain: string): boolean
-  local suffix = "." .. bare(domain)
-  return suffix ~= "." and ("." .. bare(host)):sub(-#suffix) == suffix
 end
 
 --- How many bytes the peers of `tunnel` have sent.
@@ -335,7 +325,7 @@ local class Tunnel
     local bytes = Packet.address(host)
     if bytes ~= nil then return not read.most and holds(read.prefixes, bytes) end
     for _, domain in ipairs(read.config.search) do
-      if within(host, domain) then return true end
+      if HostName.under(host, domain) then return true end
     end
     return false
   end
@@ -399,8 +389,8 @@ local class Ways
     local bytes = Packet.address(host)
     if bytes ~= nil then return Ip.tailscale(bytes) end
     -- One label may be a machine's name, which only the node can tell.
-    if self.node == nil and not bare(host):find(".", 1, true) then return true end
-    return within(host, "ts.net") or within(host, self.tailnet)
+    if self.node == nil and not HostName.bare(host):find(".", 1, true) then return true end
+    return HostName.under(host, "ts.net") or HostName.under(host, self.tailnet)
   end
 
   --- Connects to `host`: a machine of the tailnet first, then what the tunnel takes, then the tailnet's exit node.
