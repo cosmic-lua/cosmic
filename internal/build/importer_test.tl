@@ -1560,51 +1560,13 @@ local function test_stamper_identity_follows_the_stamping_code_by_its_code_text(
   assert(stamper_identity() ~= fresh, "an edit to the code of a module internal.build.stamps reaches did not move its identity")
 end
 
---- The links' code identity is internal.build.link_index and every module it reaches, each by its code text: an edit to a
---- comment of one leaves it, an edit to the code of one moves it, and an edit to the rest of the writer (internal.build.writer,
---- which requires internal.build.link_index) leaves it while it moves the writer's, so a tool that writes its database again
---- after such an edit resolves no link again.
-local function test_linker_identity_follows_the_link_code_and_not_the_rest_of_the_writer()
-  local root = assert(Fs.mkdtemp("cosmic-importer-test-linker-identity-"))
-  for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang",
-      "patch/lua", "vendor/lua", "bin" }) do
-    assert(Fs.mkdirs(root .. "/" .. dir))
-  end
-  assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
-  assert(Fs.write(root .. "/cosmic/codec.tl", "local record codec\nend\nreturn codec\n"))
-  assert(Fs.write(root .. "/internal/build/link_index.tl",
-    "local codec = require(\"cosmic.codec\")\nlocal record link_index\nend\nlink_index.codec = codec\nreturn link_index\n"))
-  assert(Fs.write(root .. "/internal/build/writer.tl",
-    "local link_index = require(\"internal.build.link_index\")\nlocal record writer\nend\nwriter.link_index = link_index\n" ..
-      "return writer\n"))
-  local function identities(): identity.Identities
-    local handle = assert(work.open(root))
-    assert(work.stage(handle, { own = true }))
-    assert(importer.derive(handle))
-    local found = assert(identity.record_identities(handle.db))
-    work.close(handle)
-    return found
-  end
-  local fresh = identities()
-  assert(identities().linker == fresh.linker, "a second open of the same tree moved the links' code identity")
-  assert(Fs.write(root .. "/internal/build/writer.tl",
-    "local link_index = require(\"internal.build.link_index\")\nlocal record writer\nend\nwriter.link_index = link_index\n" ..
-      "writer.edited = true\nreturn writer\n"))
-  local writer_edited = identities()
-  assert(writer_edited.writer ~= fresh.writer, "an edit to internal.build.writer did not move the writer's identity")
-  assert(writer_edited.linker == fresh.linker, "an edit to internal.build.writer moved the links' code identity")
-  assert(Fs.write(root .. "/cosmic/codec.tl", "-- A comment, and another layout.\nlocal   record codec\n  end\n\nreturn codec\n"))
-  assert(identities().linker == fresh.linker, "an edit to a comment of a module internal.build.link_index reaches moved it")
-  assert(Fs.write(root .. "/cosmic/codec.tl", "local _ = \"edited\"\nlocal record codec\nend\nreturn codec\n"))
-  assert(identities().linker ~= fresh.linker, "an edit to the code of a module internal.build.link_index reaches did not move it")
-end
-
---- The links' code identity holds the core's own C but for the files no link runs (`projection_core`): a C-only edit to
---- one of those moves the image hash, so the tool boots, but resolves no link again; an edit to the C a link runs moves
---- both. The code that finds links ([`identity.links_code`]), which a boot names its found links by, is the Teal
---- `require` reaches from internal.build.link_files by code text: no core C moves it.
-local function test_linker_identity_keeps_core_c_no_link_runs()
-  local root = assert(Fs.mkdtemp("cosmic-importer-test-linker-core-"))
+--- The writer's code identity ([`identity.writer_code`]) holds the core's own C but for the files no byte of a projection
+--- passes through (`projection_core`): a C-only edit to one of those moves the image hash, so the tool boots, but the
+--- projection is reused; an edit to other core C moves both. The code that finds links ([`identity.links_code`]), which
+--- a boot names its found links by, is the Teal `require` reaches from internal.build.link_files by code text: no core C
+--- moves it.
+local function test_the_writers_and_the_link_finders_code_hold_the_core_c_they_run()
+  local root = assert(Fs.mkdtemp("cosmic-importer-test-writer-core-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang",
       "patch/lua", "vendor/lua", "bin" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
@@ -1612,7 +1574,6 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
   assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
   assert(Fs.write(root .. "/core/bigint.c", "int bigint;\n"))
   assert(Fs.write(root .. "/core/regex.c", "int regex;\n"))
-  assert(Fs.write(root .. "/internal/build/link_index.tl", "local record link_index\nend\nreturn link_index\n"))
   assert(Fs.write(root .. "/internal/build/c_tokens.tl", "local record c_tokens\nend\nreturn c_tokens\n"))
   assert(Fs.write(root .. "/internal/build/link_files.tl",
     "local c_tokens = require(\"internal.build.c_tokens\")\nlocal record link_files\nend\n" ..
@@ -1622,10 +1583,10 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
     assert(work.stage(handle, { own = true }))
     assert(importer.derive(handle))
     local fingerprint = assert(identity.record_fingerprint(handle.db, handle.root))
-    local found = assert(identity.record_identities(handle.db))
+    local writing = assert(identity.writer_code(handle.db))
     local finding = assert(identity.links_code(handle.db))
     work.close(handle)
-    return { fingerprint.image, found.linker, finding }
+    return { fingerprint.image, writing, finding }
   end
   local fresh = hashes()
   -- As a tool names the code by what it carries ([`internal.build.work`]'s `links_finder`), so a boot's rows stand for it.
@@ -1660,19 +1621,19 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
   assert(Fs.write(root .. "/core/bigint.c", "int bigint; /* edited */\n"))
   local bigint = hashes()
   assert(bigint[1] ~= fresh[1], "an edit to core/bigint.c did not move the image hash")
-  assert(bigint[2] == fresh[2], "an edit to core/bigint.c, which no link runs, moved the links' code identity")
+  assert(bigint[2] == fresh[2], "an edit to core/bigint.c, which no projection passes through, moved the writer's code identity")
   assert(bigint[3] == fresh[3], "an edit to core/bigint.c moved the code that finds links")
   assert(Fs.write(root .. "/core/regex.c", "int regex; /* edited */\n"))
   local regex = hashes()
   assert(regex[1] ~= bigint[1], "an edit to core/regex.c did not move the image hash")
-  assert(regex[2] ~= bigint[2], "an edit to core/regex.c, which a link runs, did not move the links' code identity")
+  assert(regex[2] ~= bigint[2], "an edit to core/regex.c, which a projection passes through, did not move the writer's code identity")
   assert(regex[3] == bigint[3], "an edit to core/regex.c moved the code that finds links, which is Teal alone")
   -- A file that no list names counts, and a parser's header goes by its parser's name.
   assert(Fs.write(root .. "/core/unheard_of.h", "int unheard_of;\n"))
   local unheard = hashes()
-  assert(unheard[2] ~= regex[2], "a new core file did not move the links' code identity")
+  assert(unheard[2] ~= regex[2], "a new core file did not move the writer's code identity")
   assert(Fs.write(root .. "/core/xml_wuffs.h", "int xml;\n"))
-  assert(hashes()[2] == unheard[2], "core/xml_wuffs.h, which no link runs, moved the links' code identity")
+  assert(hashes()[2] == unheard[2], "core/xml_wuffs.h, which no projection passes through, moved the writer's code identity")
   assert(Fs.write(root .. "/internal/build/c_tokens.tl", "-- A comment.\nlocal record c_tokens\nend\nreturn c_tokens\n"))
   assert(hashes()[3] == regex[3], "an edit to a comment of internal.build.c_tokens moved the code that finds links")
   assert(Fs.write(root .. "/internal/build/c_tokens.tl", "local record c_tokens\nend\nc_tokens.x = 1\nreturn c_tokens\n"))

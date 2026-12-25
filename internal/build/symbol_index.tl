@@ -80,6 +80,21 @@ local record symbol_index
     --- its own `:` read as `.` too.
     named: function(index: symbol_index.Index, query: string): string?
   end
+
+  --- What a [`link_resolve.Context`] asks for the symbols a name in full means, and for a module's members of a name.
+  record Asked
+    symbols: function(query: string): {link_resolve.Symbol}?, string
+    member: function(module: string, name: string): {link_resolve.Symbol}?, string
+  end
+
+  --- One database an index reads.
+  record Held
+    db: Sqlite.Handle
+    --- The name `db` holds it under: `""` for its own, or that of one attached, with a `.`.
+    qualifier: string
+    --- Whether only what it shows a project resolves a name ([`doc_symbols.shown_docs`]).
+    public: boolean
+  end
 end
 
 --- An index of no rows, or of those `source` adds as they are asked for.
@@ -396,6 +411,113 @@ function symbol_index.named(index: symbol_index.Index, query: string): {link_res
     table.insert(lists, members_of(index, module, query:sub(#module + 2)))
   end
   return symbols(index, once_each(lists))
+end
+
+--- An index of the `docs` of `databases`, each module's rows read once a name asks for them, and taken from the first
+--- that holds it, as `cosmic docs` owns modules ([`doc_symbols.owned_modules`]). One with no docs is passed over. Nil
+--- and why where one cannot be read.
+function symbol_index.over(databases: {symbol_index.Held}): symbol_index.Index?, string
+  local held: mut {symbol_index.Held} = {}
+  -- The condition under which a row `d` of each is shown.
+  local shown: mut {string} = {}
+  local owners: mut {string: integer} = {}
+  for _, from in ipairs(databases) do
+    local tables, trouble = from.db:rows(
+      "SELECT 1 FROM " .. from.qualifier .. "sqlite_master WHERE type = 'table' AND name = 'docs'")
+    if tables == nil then return nil, tostring(trouble) end
+    if #tables > 0 then
+      held[#held + 1] = from
+      local condition = doc_symbols.shown_in(from.db, "d", from.public)
+      shown[#shown + 1] = condition
+      local modules, modules_trouble = from.db:rows(doc_symbols.owned_modules(from.qualifier))
+      if modules == nil then return nil, tostring(modules_trouble) end
+      for _, row in ipairs(modules) do
+        if owners[row:text(1)] == nil then owners[row:text(1)] = #held end
+      end
+    end
+  end
+  -- Every row of a database is read, as [`cosmic.doc`] reads a type an alias stands for in any; only those shown, of
+  -- the database that owns the module, resolve a name.
+  local loaded: mut {string: boolean} = {}
+  local function module(into: symbol_index.Index, name: string): string?
+    if loaded[name] == true then return nil end
+    loaded[name] = true
+    for place, from in ipairs(held) do
+      local rows, trouble = from.db:rows(
+        "SELECT d.symbol, d.source_symbol, d.file, d.kind, d.signature, d.exported, d.id, " ..
+          assert(shown[place]) .. " FROM " .. from.qualifier .. "docs d WHERE d.module = ?1 ORDER BY d.exported DESC, d.id", { { text = name } })
+      if rows == nil then return tostring(trouble) end
+      for _, row in ipairs(rows) do
+        symbol_index.add(into, { module = name, symbol = row:text(1), source_symbol = row:text(2),
+          file = row:text(3), kind = row:text(4), signature = row:text(5), exported = row:integer(6) == 1,
+          shown = row:as_text(8) == "1" and owners[name] == place, database = place, id = row:integer(7) })
+      end
+    end
+    return nil
+  end
+  local asked: mut {string: boolean} = {}
+  local function named(into: symbol_index.Index, query: string): string?
+    if asked[query] == true then return nil end
+    asked[query] = true
+    local dotted = query:gsub(":", ".")
+    for _, from in ipairs(held) do
+      -- By the last name first, which has an index ([`internal.build.schema`]).
+      local rows, trouble = from.db:rows(
+        "SELECT module FROM " .. from.qualifier .. "docs WHERE " .. doc_symbols.last_name("symbol") .. " = ?1 AND " ..
+          "substr('.' || replace(symbol, ':', '.'), -length(?2) - 1) = '.' || ?2 " ..
+          "UNION SELECT module FROM " .. from.qualifier .. "docs WHERE source_symbol = ?3",
+        { { text = dotted:match("[^.]*$") or dotted }, { text = dotted }, { text = query } })
+      if rows == nil then return tostring(trouble) end
+      for _, row in ipairs(rows) do
+        local unread = module(into, row:text(1))
+        if unread ~= nil then return unread end
+      end
+    end
+    return nil
+  end
+  local index = symbol_index.new({ module = module, named = named })
+  for name in pairs(owners) do
+    symbol_index.module(index, name)
+  end
+  for _, from in ipairs(held) do
+    local bound, bound_trouble = symbol_index.add_bound(index, from.db, from.qualifier)
+    if not bound then return nil, tostring(bound_trouble) end
+  end
+  return index, ""
+end
+
+--- A [`link_resolve.Context`]'s `symbols` and `member`, answered by the index
+--- `open` gives, opened once the first name is asked for: nil and why where it cannot be, or a row cannot be read.
+function symbol_index.asked(open: function(): symbol_index.Index?, string): symbol_index.Asked
+  -- The index once opened, or why it could not be; neither until asked.
+  local ready: symbol_index.Index? = nil
+  local failure: string? = nil
+  local function index_of(): symbol_index.Index?, string
+    if ready == nil and failure == nil then
+      local opened, why = open()
+      if opened == nil then failure = why end
+      ready = opened
+    end
+    if ready == nil then return nil, failure or "" end
+    return ready, ""
+  end
+  local function named(query: string): {link_resolve.Symbol}?, string
+    local index, why = index_of()
+    if index == nil then return nil, why end
+    local found = symbol_index.named(index, query)
+    local trouble = index.trouble
+    if trouble ~= nil then return nil, trouble end
+    return found, ""
+  end
+  local function member(module: string, name: string): {link_resolve.Symbol}?, string
+    local index, why = index_of()
+    if index == nil then return nil, why end
+    local found = symbol_index.member(index, module, name)
+    local trouble = index.trouble
+    if trouble ~= nil then return nil, trouble end
+    return found, ""
+  end
+  return { symbols = named, member = member }
 end
 
 return symbol_index

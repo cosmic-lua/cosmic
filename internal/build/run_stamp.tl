@@ -2,16 +2,16 @@
 --- build reads has moved runs the projection that build left, and derives, compiles and writes nothing.
 ---
 --- The writer leaves a projection as it is where the file's signature ([`internal.build.writer`]'s `signature_sql`) is the
---- one it would write. That signature is a function of rows of the working database and of the links' results: the
+--- one it would write. That signature is a function of rows of the working database and of the files its links name: the
 --- plan and inputs that derive and compile make of the staged files, the staged files, the zones, the web assets,
---- the identities in `meta`, and the digest of what the tree's links found ([`link_index.pending`]), on disk too.
+--- the identities in `meta`, and the digest of what the tree's links are resolved from ([`link_index.digest`]).
 --- The key here is a digest of what those are made from, taken after the stage and before any derive:
 ---
 --- - every staged file, link file, tool file, zone and web asset;
 --- - the `derived` rows and the plan the last build left: a build that was refused, of a tree put back since, leaves
 ---   others, and the checks of the tree read what each compile of the plan kept
 ---   ([`internal.build.tree_checks.checked`]);
---- - the links' digest, over the rows the last build planned;
+--- - the links' digest;
 --- - the identities of the running binary: what compiles, writes, links against and boots;
 --- - the module the run names.
 ---
@@ -38,10 +38,10 @@ local record run_stamp
   --- made by another compiler are compiled again.
   own_tool: function(): string
 
-  --- The key of a run of the module `target` in the tree at `root` (cosmic's own where `own`), compiled with `tool`
+  --- The key of a run of the module `target` in a tree (cosmic's own where `own`), compiled with `tool`
   --- (the tool string [`importer.compile_for`] is given), over the working database `db` as the stage left it, its
   --- transaction open. Returns nil where `db` or the links cannot say.
-  key: function(db: Database, root: string, own: boolean, tool: string, target: string): string?
+  key: function(db: Database, own: boolean, tool: string, target: string): string?
 
   --- The key the next run of `target`, compiled with `tool`, finds after a write whose rows digested to `rows` and
   --- links to `links` ([`writer.signed`]). Nil where the write ended with no digest of its rows.
@@ -89,15 +89,12 @@ function run_stamp.key_of(tool: string, target: string, rows: string, links: str
   return Hash.hex_sha256(table.concat(parts, "\0"))
 end
 
-function run_stamp.key(db: Database, root: string, own: boolean, tool: string, target: string): string?
+function run_stamp.key(db: Database, own: boolean, tool: string, target: string): string?
   local rows = run_inputs.digest(db)
   if rows == nil then return nil end
-  -- What the links found, the disk's results among them, with the library they may name as the writer gives it.
+  -- What the links name, with the library as the writer gives it.
   local link_index = require("internal.build.link_index")
-  local library: link_index.Library? = if own then nil else link_index.running() end
-  -- The digest the last write kept, under the writer that wrote it: a writer of other code is other staged files in
-  -- cosmic's own tree, and another binary (its `boot_hash`, the tool) beside a project's.
-  local links, _ = link_index.digest(db, root, library)
+  local links, _ = link_index.digest(db, if own then nil else link_index.running() end)
   if links == nil then return nil end
   return run_stamp.key_of(tool, target, rows, links)
 end
