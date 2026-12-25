@@ -2,6 +2,7 @@
 --- word the workflows and actions name it by after `cosmic-ci`
 --- (driver_commands_test.tl holds those words to this table).
 local ChecksSeal = require("ci.checks_seal")
+local Cloudflare = require("ci.cloudflare")
 local Compiles = require("ci.compiles")
 local Carry = require("ci.carry")
 local CeilingsBase = require("ci.ceilings_base")
@@ -92,6 +93,8 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.publish_command },
   ["prerelease-next"] = { about = "start a full run of main or retry a failed one where due, and name a green one of main's history to publish",
     usage = "", handler = PrereleaseNext.command },
+  ["cloudflare-deploy"] = { about = "put the trial of the desktop at its workers.dev address, for cloudflare.yml",
+    usage = "", handler = Cloudflare.command },
   ["probe-branches"] = { about = "each day, delete the claude/probe-* branches last pushed over a day ago",
     usage = "", handler = ProbeBranches.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
