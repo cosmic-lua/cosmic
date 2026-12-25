@@ -414,7 +414,7 @@ local class Story
 
   function put(self, path: string, body: string): (true) | (nil, Failure)
     self.wrote[#self.wrote + 1] = path
-    return self.files:write(path, body, if path:find("%.csv$") ~= nil then "text/csv" elseif path:find("%.svg$") ~= nil then "image/svg+xml" else "text/plain; charset=utf-8" end)
+    return self.files:write(path, body)
   end
 
   function now(self, ask: Ask): (Now) | (nil, Failure)

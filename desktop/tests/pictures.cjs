@@ -26,13 +26,13 @@ const SVG='<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><scrip
  await p.keyboard.press('Enter');await p.waitForTimeout(200);await t.idle();console.log(await t.text());await t.run('cosmic image grad.png');await t.run('cosmic image grad.png | cat');
  const shown=await p.evaluate(()=>[...document.querySelectorAll('.term img')].map(i=>[i.naturalWidth,i.naturalHeight,Math.round(i.getBoundingClientRect().width),Math.round(i.getBoundingClientRect().height)]));console.log(shown);assert.equal(shown.length,2);await p.screenshot({path:L.dir+'/i2.png'});
  // A program prints pictures by the module, in parts that come apart.
- await p.evaluate(()=>tab.cosmic('write',{path:'p.tl',body:btoa(`local Image = require("cosmic.image")\nlocal Fs = require("cosmic.fs")\nlocal text = assert(Image.text({ width = 64, height = 64, rgba = string.rep("\\0\\128\\255\\255", 4096) }))\nfor i = 1, #text, 7 do\n  local _, _ = Fs.stdout:write(text:sub(i, i + 6))\nend\nprint("after")`)}));
+ await p.evaluate(()=>tab.kernel.write('p.tl',new TextEncoder().encode(`local Image = require("cosmic.image")\nlocal Fs = require("cosmic.fs")\nlocal text = assert(Image.text({ width = 64, height = 64, rgba = string.rep("\\0\\128\\255\\255", 4096) }))\nfor i = 1, #text, 7 do\n  local _, _ = Fs.stdout:write(text:sub(i, i + 6))\nend\nprint("after")`)));
  console.log(await t.run('cosmic p.tl'));assert.equal(await p.locator('.term img').count(),3);
  // Hostile: an SVG by a picture's name, a size of 2^62, an escape with no end, other things of the protocol.
  await p.evaluate(svg=>{const s=tab.front(),b=btoa(svg);s.print('\x1b_Ga=T,f=100;'+b+'\x1b\\');s.print('\x1b_Ga=T,f=100,t=f;'+btoa('/etc/passwd')+'\x1b\\');const n=atob('iVBORw0KGgoAAAANSUhEUn///////////////w==');s.print('\x1b_Ga=T,f=100;'+btoa(n)+'\x1b\\');s.print('\x1b_Ga=T,f=100;"onerror=x\x1b\\')},SVG);
  assert.equal(await p.locator('.term img').count(),3);
  const took=await p.evaluate(()=>{const at=performance.now();tab.front().print('\x1b_G'+'a'.repeat(2e5)+';!\x1b\\');tab.front().print('\x1b_G'+'a'.repeat(6e4)+';!\x1b\\');return performance.now()-at});assert(took<200,'slow: '+took);
- await p.evaluate(()=>tab.cosmic('write',{path:'e.txt',body:btoa('x\x1b_Gno end')}));await t.run('cat e.txt');await t.run('echo alive');assert((await t.text()).trimEnd().endsWith('$'),'the prompt is lost');
+ await p.evaluate(()=>tab.kernel.write('e.txt',new TextEncoder().encode('x\x1b_Gno end')));await t.run('cat e.txt');await t.run('echo alive');assert((await t.text()).trimEnd().endsWith('$'),'the prompt is lost');
  await give('drop','#desk',[['evil.png',SVG]]);await soon(()=>[...document.querySelectorAll('.window h2')].some(h=>h.textContent==='Files'));await t.run('open evil.png');await p.waitForTimeout(800);
  assert.equal(await p.evaluate(()=>self.pwned),undefined);await t.run('open grad.png');await soon(()=>document.querySelector('.picture'));
  await give('drop','#desk',[['cut.png',pic.subarray(0,20)]]);await soon(()=>[...document.querySelectorAll('.window .empty')].some(e=>/damaged/.test(e.textContent)));
