@@ -112,7 +112,7 @@ local requirers: {string: Restriction} = {
   },
   ["internal.cosmic.compiled"] = {
     files = { "internal.build.lua_tail", "cmd.cosmic.sandbox", "internal.build.repl", "internal.build.standalone", "internal.build.test_worker", "internal.build.fact_hook_test",
-      "core.class_form_test", "lang.check_programs", "lang.codegen_test", "internal.build.lua_tail_test", "internal.build.pipeline_test",
+      "core.class_form_test", "core.surface_test", "lang.check_programs", "lang.codegen_test", "internal.build.lua_tail_test", "internal.build.pipeline_test",
       "cosmic.coverage_test", "internal.build.load_module", "internal.build.child_policy_database_fixture", "internal.build.coverage.syntax_lines_test",
       "test.coverage_cache_test", "test.coverage_name_test" },
     why = "only the modules that load the Lua the compiler wrote read the class forms of patch/lua/, whose `@v` " ..

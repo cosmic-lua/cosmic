@@ -493,7 +493,8 @@ These flags change it:
   branch of origin (`git remote set-head origin -a` does), it cannot
   judge, and refuses. Where it is not sure, the model is told to end its turn and ask you:
   say what you allow in your own words, as a bare yes does not tell the
-  judge what you mean.
+  judge what you mean. In a `chat` at a terminal, `/auto` turns auto mode
+  on or off (`/auto on`, `/auto off`).
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
   say more.
 - `--uncap dir`: commands may make and change git repositories in this

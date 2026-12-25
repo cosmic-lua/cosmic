@@ -19,6 +19,8 @@
 
 #include "lauxlib.h"
 #include "sqlite3.h"
+#include "process.h"
+#include "portable.h"
 #include "startup.h"
 #include "store.h"
 #include "surface.h"
@@ -82,6 +84,9 @@ static struct {
   lua_State *L;
   lua_State *thread;
   sqlite3 *db;
+  /* What it was told to run, where a file names it: the host starts it
+   * again, or another like it, by that name. */
+  struct cosmic_artifact file;
 } running;
 
 /* What a host of a page reads where the program waits: descriptors as
@@ -174,7 +179,9 @@ int main (int argc, char **argv) {
    * then works in "/", as without a name. */
   const char *here = getenv("PWD");
   if (here != NULL) (void)chdir(here);
-  cosmic_store_install(running.L, running.db, NULL);
+  cosmic_process_entered();
+  bool named = path != NULL && cosmic_wasm_adopt(path, &running.file);
+  cosmic_store_install(running.L, running.db, named ? &running.file : NULL);
   if (!hosted) return finish(cosmic_run_main(running.L, argc, argv));
   if (!cosmic_prepare_main(running.L, argc, argv)) return finish(cosmic_main_status());
   running.thread = lua_newthread(running.L);
