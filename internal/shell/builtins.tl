@@ -562,7 +562,6 @@ local function cd(shell: Shell, command: Command): integer
 end
 
 local function limits(shell: Shell, command: Command): integer
-  if Machine.in_wasm() then command:stop("this system has no limits to set") end
   local options = command:options("HSacfntu")
   local asked = 0
   for _, one in ipairs(LIMITS) do
@@ -778,6 +777,7 @@ local BUILTINS: {string: Shells.Builtin} = {
     if mask == nil or mask < 0 or mask > 511 then
       command:stop("`" .. word .. "` is no mask; write one in octal, as 022")
     end
+    -- The core there keeps one, but no program that this one starts is given it.
     if Machine.in_wasm() then
       command:stop("this system has no mask: `chmod` sets the mode of a file")
     end

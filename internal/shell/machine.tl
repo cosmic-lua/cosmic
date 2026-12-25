@@ -28,7 +28,7 @@ end
 
 --- Has a write that nothing reads fail, where it would end this process, which holds every command that runs.
 function Machine.outlive_readers()
-  if not Wasm.here then local _, _, _ = process.ignore_sigpipe() end
+  local _, _, _ = process.ignore_sigpipe()
 end
 
 --- The longest wait for a word from a named pipe before the shell looks again whether its writers left; nil where that
@@ -39,12 +39,11 @@ end
 
 --- The process that started this one; 0 where there is none to name.
 function Machine.parent(): integer
-  return if Wasm.here then 0 else sys.getppid() end
+  return sys.getppid()
 end
 
 --- The mask that takes permissions from new files.
 function Machine.umask(): integer
-  if Wasm.here then return 18 end
   local mask = sys.umask(0)
   local _ = sys.umask(mask)
   return mask
