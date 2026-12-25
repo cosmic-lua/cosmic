@@ -24,6 +24,8 @@ if [ ! -d "$version" ]; then
 fi
 # What browsers ask for at the root alone. To end the service worker everywhere, publish sw-off.js as sw.js.
 cp "$web/sw.js" "$web/app.webmanifest" "$web"/icon-*.png .
+# An address that is no more has no page left here, which would name a version that is gone.
+rm -f ./*.html
 sed "s|href=\"style.css\"|href=\"$version/style.css\"|; s|src=\"app.js\"|src=\"$version/app.js\"|" "$web/index.html" > index.html
 # The addresses of cmd/cosmic/tabos/story.tl: use.cosmic.as/your-database is your-database.html, the same page with a preview of its own.
 node "$here/cards.mjs" . index.html

@@ -7,13 +7,11 @@
 --- does other things is left alone, but for a message that floats in when the hands rest; `mesg n` ends those, and `hint`
 --- answers at any time.
 ---
---- Each thing done lights a star. Its name is kept in the word list `seen`, in which older versions of the page kept the
---- names of what they had said.
+--- Each thing done lights a star. Its name is kept in the word list `seen`.
 
 local Failure = require("cosmic.failure")
 local Home = require("cmd.cosmic.tabos.home")
 local Json = require("cosmic.json")
-local Hash = require("cosmic.hash")
 local Samples = require("cmd.cosmic.tabos.samples")
 local Sequel = require("cmd.cosmic.tabos.sequel")
 
@@ -88,7 +86,7 @@ local LAMP <const> = '<g id="lamp"><style>@media (prefers-reduced-motion: reduce
 
 --- What this place is, said once the visitor has seen it work.
 local PLAINLY <const> = "This is cosmic, and what you just did was real: programs that ran, and data that you changed. It is one file: a typed language with its checker, a " ..
-  "database, a web server and more. Here it runs in your browser, and your files stay in this browser. To have it on your computer: `guide home`\n"
+  "database, a web server and more. Here it runs in your browser, and your files stay in this browser. To have it on your computer: `open guide home`\n"
 
 --- What is found in reply.txt, once the visitor has left a word and done something else.
 local REPLY <const> = [==[
@@ -140,7 +138,7 @@ local STEPS <const>: {Step} = {
     end,
     after = "It is written down in a database, notes.db, and stands there the next time that the program runs." },
   { name = "repl", words = "How much brighter than the pole star is {star}? Ask the language itself.", line = "cosmic repl",
-    below = "In it, enter `2.512 ^ (1.98 - 0.85)`, and then `exit()`.", by = { "^cosmic repl", "^repl" } },
+    below = "In it, enter `2.512 ^ (1.98 - 0.85)`, and then `exit()`.", by = { "^cosmic repl" } },
   { name = "reply", words = "Someone has answered you.", line = "cat reply.txt", by = { "^cat reply%.txt" }, when = function(now: Now): boolean
     return now.answer
   end },
@@ -191,11 +189,11 @@ local STEPS <const>: {Step} = {
   { name = "card", brings = "^postcard", words = "Make a postcard of it.", line = "cosmic postcard.tl", by = { "^cosmic %S*postcard%.tl" }, when = function(now: Now): boolean
     return now.joined ~= "" and now.has["sky.svg"] == true
   end,
-    after = "It has a back: `open postcard.html`\n\n{last} The sky is yours, and so is every program that drew it.\n\nThe machine goes on. `cosmic lock` keeps all of this behind a passkey. `guide` shows more. `open chat` brings an AI agent, with a key of yours. `guide home` puts cosmic on your computer." },
+    after = "It has a back: `open postcard.html`\n\n{last} The sky is yours, and so is every program that drew it.\n\nThe machine goes on. `cosmic lock` keeps all of this behind a passkey. `open guide` shows more. `open chat` brings an AI agent, with a key of yours. `open guide home` puts cosmic on your computer." },
   { name = "lock", door = true, words = "All of this is yours to keep. A passkey can lock it, so that only you open it again.", line = "cosmic lock",
     by = { "^cosmic lock%s*$" }, when = function(now: Now): boolean return not now.locked end },
   { name = "docs", door = true, words = "What else could you draw? How to do it is written down, as all is that cosmic can do.", line = "cosmic docs Svg", by = { "^cosmic docs" } },
-  { name = "guide", door = true, words = "All of this is one file, and it runs on your computer, too.", line = "guide home", by = { "^guide" } },
+  { name = "guide", door = true, words = "All of this is one file, and it runs on your computer, too.", line = "open guide home", by = { "^open guide" } },
   { name = "git", door = true, words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
     by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
   { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic key openrouter", by = { "^cosmic key %l", "^cosmic agent key %l" },
@@ -203,9 +201,9 @@ local STEPS <const>: {Step} = {
       return now.model
     end,
     after = "They are listening: `open chat`. Ask them for a moon beside {star}." },
-  { name = "terminal", door = true, words = "One terminal is rarely enough.", line = "terminal", by = { "^terminal" } },
+  { name = "terminal", door = true, words = "One terminal is rarely enough.", line = "open terminal", by = { "^open terminal" } },
   { name = "tailnet", door = true, words = "There are other machines out here. Some may be yours.", line = "cosmic tailscale up", by = { "^cosmic tailscale up" },
-    when = function(now: Now): boolean return not now.up end, after = "There they are: `machines`" },
+    when = function(now: Now): boolean return not now.up end, after = "There they are: `open machines`" },
   { name = "serve", door = true, words = "They can see your files, too, if you let them.", line = "cosmic tailscale serve on", by = { "^cosmic tailscale serve on" },
     when = function(now: Now): boolean return now.up end },
   { name = "install", door = true, words = "This place can have a window of its own, and stay when the network goes.", line = "install", by = { "^install$" },
@@ -336,30 +334,16 @@ local SCENES <const>: {string: Scene} = {
     motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
 }
 
---- The first names of these addresses, which links still use.
-local FORMER <const>: {string: string} = { ["a-terminal"] = "your-terminal", ["a-database"] = "your-database",
-  ["a-tailnet-client"] = "your-tailnet-client", ["a-wireguard-client"] = "your-wireguard-client", ["an-agent"] = "your-agent" }
-
 --- What /your-database says where no star is without a name.
 local TABLES <const> = 'Every file here is a table.\n\nType: \27]8;;type:\acosmic sql "SELECT name, magnitude FROM stars" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n'
-
---- The samples as earlier versions brought them, by their hashes.
-local FORMER_SAMPLES <const>: {string: string} = {
-  ["fded01f0093558c28964402302eba95de6d929b6515bd92ac822a181b4e63416"] = "stars.csv",
-  ["aafb26bccfb2f095660006b1a49e50d1a0e45dd05f6c97f0a397b9a03b9e1af3"] = "lost.tl",
-  ["0184291bfd659aed18504c1234dff5f7cc46e83ddc9d16bea6c2e0ac00971320"] = "notes.tl",
-  ["ab2f22195e11b760d440c4b7c8c9c03c92b1213351f048c865ba2bdff8b8e62c"] = "sky.tl",
-  ["9b47d5619366148e3665b849b6bb4c0c182dc6bc6fc8175b3a6cd743d383acf7"] = "sky.tl",
-  ["c2a9beaba735dc37492661b2502cb0849d8c894bf8678e8e8801aae63b4af4d4"] = "notes.tl",
-}
 
 local HELP <const> = [==[
 hint                            what to try next
 ls  cat  cp  mv  rm  grep  sed      files, as on Linux   (help all)
 open  edit                      a window for a file, or for a site
 cosmic image                    a picture, right here          (drop one, or paste it)
-terminal                        another one of these
-guide                           a way through, one line at a time
+open terminal                   another one of these
+open guide                      a way through, one line at a time
 
 cosmic FILE.tl                  run a program
 cosmic help                     all that cosmic does
@@ -373,7 +357,7 @@ cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://â€
 cosmic lock                     a lock that only your passkey opens
 cosmic download                 all of this, in one file
 
-files  machines  log            more windows
+open files                      more windows                  (open machines, open log)
 ]==]
 
 --- `sky.svg` in the terminal's directory is the sky, where there is one.
@@ -542,8 +526,7 @@ local class Story
         local did = step.did
         if does and not (self.seen[step.name] == true) and (status == 0 or (step.failed == true and status == REFUSED)) and (did == nil or did(now)) then
           self.seen[step.name] = true
-          -- Whose notes are older than the story read no words of anybody else in them.
-          if step.name == "notes" and not (self.seen["old-notes"] == true) then
+          if step.name == "notes" then
             self.seen["told-notes"], now.told = true, true
           end
           -- The first half goes on for whoever is in it. What comes later leads on where it was the one that was offered.
@@ -678,11 +661,10 @@ local class Story
     return ("\nBroadcast message from cosmic (somewhere) (%s):\n\n%s%s%s\n"):format(time, words, if words ~= "" and quiet ~= "" then "\n" else "" end, quiet)
   end
 
-  --- What the page shows first: the words of its address `address`, the help, and the stars that are lit. A first visit gets
+  --- What the page shows first: the words of its address `name`, the help, and the stars that are lit. A first visit gets
   --- the files, and so does the first at an address of its own, whose words speak of them. What cannot be kept is no
   --- reason to show nothing: `why` tells the log.
-  function arrive(self, address: string): Ask
-    local name = FORMER[address] or address
+  function arrive(self, name: string): Ask
     local scene = SCENES[name] or PLAIN
     local list, why = self.files:list()
     local bad: Failure? = if list == nil then why else nil end
@@ -693,41 +675,15 @@ local class Story
     end
     local at_name = "at-" .. name
     local named = SCENES[name] ~= nil and not (self.seen[at_name] == true)
-    for former, now_called in pairs(FORMER) do
-      if now_called == name and self.seen["at-" .. former] == true then named = false end
-    end
     if bare or named then
       local ok, trouble = self:bring()
       if ok == nil then bad = trouble end
     end
     if not (self.seen["story"] == true) then
-      -- An older version kept a name here also where it had only told of the thing.
-      for _, step in ipairs(STEPS) do
-        if self.seen[step.name] == true then
-          self.seen[step.name] = nil
-          if step.name ~= "lock" then self.seen["said-" .. step.name] = true end
-        end
-      end
       self.came = self:text("sky.tl")
       local ok, trouble = self.keys:write("secret.story.sky", self.came)
       if ok == nil then bad = trouble end
       self.seen["story"] = true
-    end
-    -- Their own files stay. A sample that is as it came makes way for the one of today.
-    for hash, path in pairs(FORMER_SAMPLES) do
-      local held = self.files:read(path)
-      if held ~= nil and Hash.hex_sha256(held) == hash then
-        local ok, trouble = self:put(path, Samples[path]!)
-        if ok == nil then bad = trouble end
-        if path == "sky.tl" then
-          self.came = Samples[path]!
-          local kept, lost = self.keys:write("secret.story.sky", self.came)
-          if kept == nil then bad = lost end
-        end
-        if path == "notes.tl" and self.files:read("notes.db") ~= nil then
-          self.seen["old-notes"] = true
-        end
-      end
     end
     self.seen["here"] = true
     if named then self.seen[at_name] = true end
@@ -747,7 +703,7 @@ local class Story
     local ok, trouble = self:save()
     if ok == nil then bad = trouble end
     local motd = if scene.first == "sql" and (now == nil or now.star ~= "?") then TABLES else scene.motd end
-    return { name = name, title = scene.title, motd = motd, back = back, help = HELP, lit = self:lit(), why = if bad ~= nil then bad.message else "" end }
+    return { title = scene.title, motd = motd, back = back, help = HELP, lit = self:lit(), why = if bad ~= nil then bad.message else "" end }
   end
 
   --- Writes the samples that are not here.

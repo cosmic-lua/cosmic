@@ -6,7 +6,7 @@
 // it is kept, so that none is ever half old.
 const KEEP = 'desk-', VERSION = /^\/([0-9a-f]{10})\//, WAIT = 4000;
 // Not your-fresh-start: a version kept from before that address would show the ordinary store there.
-const scenes = /^\/(?!your-fresh-start)((an?|your)-[a-z-]+|index)?(\.html)?$/;
+const scenes = /^\/(?!your-fresh-start)(your-[a-z-]+|index)?(\.html)?$/;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
@@ -45,7 +45,8 @@ async function page(event) {
   const old = await kept(), stop = new AbortController(), timer = old && setTimeout(() => stop.abort(), WAIT);
   try {
     const fresh = await fetch(event.request.url, {cache: 'no-cache', signal: stop.signal});
-    if (fresh.ok || !old) return fresh;
+    // An address that is no more says so, though one kept page answers for all of them.
+    if (fresh.ok || !old || fresh.status === 404 && !/^\/(index\.html)?$/.test(new URL(event.request.url).pathname)) return fresh;
   } catch (error) { if (!old) throw error; } finally { clearTimeout(timer); }
   return old;
 }

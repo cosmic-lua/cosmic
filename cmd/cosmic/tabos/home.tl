@@ -101,43 +101,6 @@ end
 
 Home.OPENING = "tab.opening"
 
---- The paths of the programs that the index `bytes` of a git repository names, of version 2 or 3.
-local function programs(bytes: string): {string}
-  local out: mut {string} = {}
-  if #bytes < 12 or bytes:sub(1, 4) ~= "DIRC" then return out end
-  local version, count = string.unpack(">I4I4", bytes, 5)
-  if version ~= 2 and version ~= 3 then return out end
-  local at = 13
-  for _ = 1, count do
-    if at + 62 > #bytes then return out end
-    local mode, flags = string.unpack(">I4", bytes, at + 24), string.unpack(">I2", bytes, at + 60)
-    local from = at + 62 + (if (flags & 0x4000) ~= 0 then 2 else 0 end)
-    local over = bytes:find("\0", from, true)
-    if over == nil then return out end
-    if mode == 33261 then out[#out + 1] = bytes:sub(from, over - 1) end
-    -- An entry ends in 1 to 8 zeros, at a multiple of 8 bytes.
-    at = at + ((over - at) // 8 + 1) * 8
-  end
-  return out
-end
-
---- Gives a store of before, which had no modes, a column for them. Git asks whether a file is a program, and its index
---- says which are.
-local function moded(files: Sqlite.Handle): (true) | (nil, Failure)
-  local ok, why = files:exec("ALTER TABLE file ADD COLUMN mode INTEGER")
-  if ok == nil then return nil, why end
-  local rows, why2 = files:rows("SELECT path, body FROM file WHERE path = '.git/index' OR path LIKE '%/.git/index'")
-  if rows == nil then return nil, why2 end
-  for _, row in ipairs(rows) do
-    local folder = row:text(1):sub(1, -#".git/index" - 1)
-    for _, name in ipairs(programs(row:blob(2))) do
-      local set, why3 = files:run("UPDATE file SET mode = 493 WHERE path = ?1", { folder .. name })
-      if set == nil then return nil, why3 end
-    end
-  end
-  return true
-end
-
 --- Ends what a desktop that came from elsewhere left where it did not come whole ([`cmd.cosmic.tabos.carry`]): its keys come first
 --- and its files at once, so keys alone go again.
 function Home.settle(keys: Keys, files: Files): (true) | (nil, Failure)
@@ -163,16 +126,10 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   if files == nil then return nil, why3 end
   local ok2, why4 = files:exec("CREATE TABLE IF NOT EXISTS file (path TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, at INTEGER NOT NULL, mode INTEGER)")
   if ok2 == nil then return nil, why4 end
-  local modes, why5 = files:rows("SELECT 1 FROM pragma_table_info('file') WHERE name = 'mode'")
-  if modes == nil then return nil, why5 end
-  if #modes == 0 then
-    local ok3, why6 = files:transact(function(): (true) | (nil, Failure) return moded(files) end)
-    if ok3 == nil then return nil, why6 end
-  end
   local held: Keys = { db = keys }
   local kept: Files = { db = files }
-  local settled, why7 = Home.settle(held, kept)
-  if settled == nil then return nil, why7 end
+  local settled, why5 = Home.settle(held, kept)
+  if settled == nil then return nil, why5 end
   return held, kept
 end
 
