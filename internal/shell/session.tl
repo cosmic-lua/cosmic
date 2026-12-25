@@ -240,6 +240,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
     local dropped = false
     -- What runs, for the agent to hear of; nil where it is the agent itself.
     local ran: string? = nil
+    local asked: string? = nil
     local stopped, quit = attended(shell, function()
       -- What a command read ahead of the terminal is taken before anything more is typed.
       local keys = if typing ~= nil and shell.fds[0] == terminal and input.at > #input.held then typing else nil end
@@ -269,20 +270,23 @@ local function converse(shell: Shell, input: Flow.Input): integer
         local read, why = require("internal.build.line_editor").read(0, 2, last or "", plain, keys, finish, other)
         if read == nil then Flow.give_up(why) end
         dropped = read.outcome == "interrupted"
+        local warned = held
+        held = nil
         line = if read.outcome == "line" then read.text else false end
         if read.words then
           local text = read.text
           line = ""
-          if held ~= text and require("internal.shell.words").secret(text) then
-            held = text
+          if warned ~= text and require("internal.shell.words").secret(text) then
             shell:writes(2):write("This may hold a key or a password, which the agent would see. Enter again sends it as it is.\n")
             shell:writes(2):flush()
+            -- An Enter that was typed before that was read is none, so what is typed ahead goes.
+            local _, _ = sys.tcflush(0, "input")
             -- The line stands at the next prompt, with its sign.
-            keys.ahead, keys.to = text:gsub("%c", " ") .. keys.ahead, "words"
+            local again = text:gsub("%c", " ")
+            held, keys.ahead, keys.to = again, again, "words"
             return
           end
-          held = nil
-          list = Syntax.read(talk!:asks(text), {}).list
+          asked = text
           return
         end
       elseif interactive then
@@ -354,9 +358,15 @@ local function converse(shell: Shell, input: Flow.Input): integer
       end
       return shell.status
     end
-    if list ~= nil or dropped then
+    if list ~= nil or asked ~= nil or dropped then
       local ended, left = attended(shell, function()
-        if list ~= nil then shell:run(list!) else shell:trapped() end
+        if asked ~= nil then
+          shell.status = talk!:ask(asked!)
+        elseif list ~= nil then
+          shell:run(list!)
+        else
+          shell:trapped()
+        end
         shell:writes(1):flush()
       end)
       if ended and left == nil then left = Flow.stopped() end
@@ -373,9 +383,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
         shell.status = left.status
         shell.leaving, shell.loops, shell.calls, shell.tested, shell.locals = nil, 0, 0, 0, nil
       end
-      if talk ~= nil and list ~= nil then
-        if ran ~= nil then talk!:heard(ran!, shell.status) else talk!:answered() end
-      end
+      if talk ~= nil and ran ~= nil then talk!:heard(ran!, shell.status) end
     end
   end
 end

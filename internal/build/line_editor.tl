@@ -400,7 +400,7 @@ local record LineEditor
     text: string
     --- Whether the end of the line was pasted, not typed.
     pasted: boolean
-    --- Whether it is the other's: its sign was shown for this text before Enter, so nothing that came all at once is.
+    --- Whether it is the other's: its sign was shown before Enter, so nothing that came all at once is.
     words: boolean
   end
 
@@ -483,7 +483,15 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
     history.ahead = state.rest
     local columns = columns_of(output)
     local text = state.left .. state.right
-    local words = outcome == "line" and seen == text and history.pasting ~= true
+    local words = false
+    if outcome == "line" and history.pasting ~= true and other ~= nil then
+      -- What came all at once was never shown with the sign. Of a line that was, the end may come with its Enter.
+      words = seen ~= nil and state:signed() ~= prompt
+      if not words and state.to == "words" then
+        -- It was turned with its Enter: the sign is shown first, and another Enter sends it.
+        outcome = "more"
+      end
+    end
     if outcome ~= "more" then
       state.left, state.right = text, ""
       state.to = if words then "words" else "line" end

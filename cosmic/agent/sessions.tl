@@ -619,6 +619,19 @@ local function words(text: string): string
   return ""
 end
 
+--- The newest session whose first prompt holds `mark`, wherever it began: its id, or false where there is none. A program
+--- that puts a mark of its own in the prompts it begins sessions with finds them so.
+function Sessions.marked(db: Sqlite.Handle, mark: string): (integer | false) | (nil, Failure)
+  local found, why = db:map([[SELECT session FROM messages WHERE seq = 1 AND instr(message, ?1) > 0
+    ORDER BY session DESC LIMIT 1]], { { text = mark } }, function(r: Sqlite.Row): integer
+      return r:integer(1)
+    end)
+  if not found then return nil, why end
+  local session = found[1]
+  if session == nil then return false end
+  return session
+end
+
 --- The newest `n` sessions in `cwd`, newest first.
 function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): ({Sessions.Summary}) | (nil, Failure)
   local answered, answer_why = db:map([[SELECT s.id, datetime(s.started, 'unixepoch', 'localtime'), s.model,

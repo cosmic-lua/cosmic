@@ -26,11 +26,12 @@ end
 local function test_of_a_line_that_ran_a_doubt_is_enough()
   for _, line in ipairs({
       "export PASSWORD=x", "curl -u me:word http://a", "tool --api-key abc", "curl -H 'Authorization: Bearer abc'", "sshpass -p x ssh a",
-      "TOKEN='a b' run", "login --token=x",
+      "TOKEN='a b' run", "login --token=x", "mysql -u root -pHunter2 db",
+      "redis-cli -a s3cretpw ping", "export DB_PW=swordfish", "docker login -p x", "gh auth login --with-token abc",
   }) do
     assert(Words.secret(line, true), line)
   end
-  for _, line in ipairs({ "ls -la", "cat strs.csv", "make test", "git push origin main", "cat keys.txt" }) do
+  for _, line in ipairs({ "ls -la", "cat strs.csv", "make test", "make -j4 all", "git push origin main", "cat keys.txt" }) do
     assert(not Words.secret(line, true), line)
   end
 end
