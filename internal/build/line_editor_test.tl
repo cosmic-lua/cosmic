@@ -45,6 +45,8 @@ local function test_a_paste_is_text()
   state.left = ""
   assert(state:take(state.rest) == "line" and state.left == "" and state.history.pasting == true)
   assert(state:take(state.rest) == "line" and state.left == "d" and state.history.pasting == false, state.left)
+  -- One whose end never came: a key that comes alone is one that was pressed.
+  assert(state:take("\27[200~x") == "more" and state:take("\3") == "interrupted" and state.history.pasting == false)
 end
 
 local function test_lines_before_come_back()

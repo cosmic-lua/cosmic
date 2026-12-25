@@ -189,6 +189,10 @@ local class Line
         end
       end
       at = at + #key
+      -- A key that came alone was pressed: the program that ran, or the terminal, took the end of the paste.
+      if #key == #keys and key:find("^%c") ~= nil and key ~= "\r" and key ~= "\n" and key ~= "\t" then
+        self.history.pasting = false
+      end
       -- What is pasted is text, whatever keys its bytes are.
       if self.history.pasting == true and #key == 1 and key ~= "\r" and key ~= "\n" and key ~= "\t" then
         continue

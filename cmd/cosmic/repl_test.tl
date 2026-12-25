@@ -107,23 +107,48 @@ local function test_a_name_is_stored_in_before_it_is_read()
   same(out, "2\n")
 end
 
---- Two values of two types never share a name's place.
-local function test_an_entry_that_would_need_two_places_for_a_name_is_refused()
+--- Two values of two types never share a name's place, in one entry or in two.
+local function test_a_name_declared_again_has_a_place_of_its_own()
   local out, err = talked([[
 local x = 1 local function f(): integer return x end local x = "s"
-local x = 1
-local function f(): integer return x end local x = "s"
-x = 5 local x = "a"
-local x = { get = function(): integer return x end }
-local x = x + 1
+f() + 1
 x
+local x = { get = function(): string return x end } local y = x.get()
+y .. x.get()
+local x = 5
+local function g(): integer return x end x = 6 local x = "a" .. tostring(x)
+tostring(g()) .. x
+local x = function(x: integer): integer return x end
+x(3)
+local class A n: integer function one(self): integer return self.n end end local a: A = { n = 1 }
+local function h(): integer return a:one() end local class A s: string end
+h()
+local n = 1 local t = { n = 2, f = function(): integer return -n end } local n, m = #"four", (t.f())
+n + m
+local tostring = tostring
+tostring(1)
+]])
+  same(err, "")
+  same(out, '2\n"s"\n"ss"\n"6a6"\n3\n1\n3\n"1"\n')
+end
+
+local function test_a_name_of_the_session_is_not_closed()
+  local out, err = talked([[
 local d <close> = Defer.new(function() end)
-do local d <close> = Defer.new(function() print("closed") end) end
+local n = 0
+do local d <close> = Defer.new(function() n = n + 1 end) end
+local f = function() local d <close> = Defer.new(function() n = n + 1 end) end
+f()
+n
 ]])
   same(out, "2\n")
-  matches(err, "declared twice in one entry.*used before this entry declares it again.*used before")
-  matches(err, "a function in the new `x` uses the old one")
   matches(err, "never closed: write `do local d <close>")
+end
+
+--- An error names its line, whatever stands before it.
+local function test_an_error_in_a_later_piece_has_its_line()
+  local _, err = talked("do\nlocal _ = 1\nend local a = 1 local b = {\na,\n} local c = 2 error(\"here\")\n")
+  matches(err, "repl:5: here")
 end
 
 local function test_a_value_that_raises_as_it_is_shown_leaves_the_session()
