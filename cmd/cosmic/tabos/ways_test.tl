@@ -62,6 +62,20 @@ local function test_a_key_goes_to_its_company_alone()
   end
 end
 
+local function test_a_name_that_was_typed_leads_to_its_addresses()
+  local function of(typed: string, service?: boolean, public?: boolean): string
+    return table.concat(Ways.sites(typed, service == true, public == true), " ")
+  end
+  assert(of("nas:8080/a") == "http://nas:8080/a https://nas:8080/a", of("nas:8080/a"))
+  assert(of("glance", true) == "https://glance http://glance" and of("NAS.tail1.ts.net/a?b"):find("^https://NAS") ~= nil)
+  -- A site of the public is never asked by http because https did not answer.
+  assert(of("example.com/a:80", false, true) == "https://example.com/a:80" and of("example.com:443", false, true) == "https://example.com:443")
+  assert(of("example.com:8080", false, true) == "http://example.com:8080" and of("[2001:db8::1]", false, true) == "https://[2001:db8::1]")
+  assert(Ways.host("Nas.:80/x") == "nas" and Ways.host("[fd7a::1]:80") == "fd7a::1" and Ways.host("a?b:c") == "a")
+  assert(Ways.host("me:pw@nas:80/x@y") == "nas" and Ways.host("[::ffff:a00:1]") == "10.0.0.1")
+  assert(of("me:1@example.com/", false, true) == "https://me:1@example.com/", of("me:1@example.com/", false, true))
+end
+
 local function test_the_token_goes_to_repositories_for_git()
   local api, bearer = "https://api.github.com", "Bearer " .. Ways.GITHUB
   local right = { { "GET", "/repos/o/r" }, { "GET", "/repos/o/r/git/trees/abc" }, { "GET", "/repos/o/r/commits" }, { "GET", "/repos/o/r/pulls/1" },

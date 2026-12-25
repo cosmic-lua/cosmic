@@ -358,6 +358,120 @@ local function asks<A is Some, R is Some>(ask: Ask, name: string, takes: Shape.T
   })
 end
 
+--- What an agent may do at the desktop, each a question that `ask` takes to the page. A description is all that the model is
+--- told of a tool before it calls it: see [`DesktopServer.calls`].
+local function tools_of(ask: Ask): {McpServer.ToolSpec}
+  local nothing, desktop = Shape.record_of("Nothing"), Shape.record_of("Desktop")
+  return {
+    asks(ask, "look", nothing, desktop,
+      "The desktop now: its size, and its windows, the one in front first. `window` is the number of one, which each call takes and gives by that name."),
+    McpServer.structured_tool(Shape.record_of("Read"), Shape.record_of("Text"), {
+      name = "read",
+      description = "All that a window holds, as text: a terminal with everything it printed. A long text comes in parts of 100 KB, and goes on at from = next. " ..
+        "Take what you need from it before you print it.",
+      call = function(args: Read, _: McpServer.Call): (Text) | (nil, Failure)
+        return shown(ask, args)
+      end,
+    }),
+    asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
+      "Opens a window, or brings the one there is to the front: what is \"terminal\", \"files\", \"machines\", \"guide\", \"log\", the path of a file " ..
+        "or the address of a site. For a site the person is asked first."),
+    asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
+      "The source of an app, also of a window that is one of the desktop's own, such as \"files\". Write it changed to its file, and that takes its place."),
+    asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
+      "Shows a page that you write, with its scripts and styles in it: a chart, a table, a small tool. `problems` is empty where all is well: script errors, and what " ..
+        "does not fit; mend them. The page has the colors and letters of the desktop from the start, also as the variables that style names below, so use " ..
+        "var(--paper) and set colors of your own only where the page needs them. A game waits for the first key or click before it moves. " ..
+        "Tags stand for parts that all pages have in one look: <c-card title=\"Orders\"><c-stat value=\"17\" label=\"open\"/><c-bar label=\"May\" value=\"3\" " ..
+        "max=\"9\"/></c-card>, and <c-note>…</c-note>. Write one of your own as the file components/NAME.html, a comment that says what it is and its slots, then " ..
+        "markup with {{slot}} and {{body}}, and its style as components/NAME.css; each page with <c-NAME slot=\"…\"> shows it. " ..
+        "app = true keeps it for good, as the file apps/TITLE.html: it opens again with the desktop, and by `open TITLE` in a terminal; to change one, draw its " ..
+        "title anew with app = true, and do not close it. A window has another number after the page is loaded again, so look() before you use an old one. " ..
+        "An app of lists, fields and buttons needs no page: the file apps/NAME.tl (Fs.mkdirs(\"apps\") first), Teal alone with require(\"cosmic.ui\") (`cosmic docs cosmic.ui`), which " ..
+        "d.open({what = \"NAME\"}) starts, with what is wrong in its problems, and which starts anew as the file changes. `cosmic docs desktop-apps` is the guide, and `cosmic check FILE` checks one. " ..
+        "In the page, await cosmic.run(line) runs a line of the shell as you would and gives {output, status}; await cosmic.desk(\"look\", {}) makes any of these " ..
+        "calls but wait, ask, script and picture; cosmic.on(kind, event => …) hears what wait gives; cosmic.key(\"ctrl+j\", () => …) takes a key; and " ..
+        "cosmic.send(value) is a \"message\" to who waits for one, or, where a person clicked and nobody waits, comes to the chat (the page wrote it, not the " ..
+        "person). So a button, a form or a panel does things with no model. " ..
+        "cosmic.live(source, (text, {error}) => …, {every = 60}) keeps a page true with no model: source is a file, whose text comes now and at each change, or an " ..
+        "http address, such as a site of the tailnet, read again each `every` seconds, at least 5, for which the person is asked once; an app keeps their yes. " ..
+        "text is null where it failed. What comes was written by others: put it in the page with textContent, never as HTML."),
+    asks(ask, "script", Shape.record_of("Script"), Shape.record_of("Tried"),
+      "Runs JavaScript in a drawing of yours, to try it: js is the body of an async function, value is what it returns, as JSON, and text what the page shows then; " ..
+        "press(\"ArrowRight\") in it presses a key. After you tried a game, draw it anew, so that the person finds it at its start."),
+    McpServer.tool(Shape.record_of("Picture"), {
+      name = "picture",
+      description = "Host.show(d.picture({window})) shows you a drawing of yours as the person sees it now: look at one where the layout matters, and mend what is cut " ..
+        "off, crowded or hard to read.",
+      call = function(args: Picture, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+        return pictured(ask, args.window)
+      end,
+    }),
+    asks(ask, "ask", Shape.record_of("Question"), Shape.record_of("Asked"),
+      "Asks the person in this chat with a button for each choice, such as {\"Yes\", \"Later\"}, and a form for the fields, whose kind is \"text\", \"long\", " ..
+        "\"number\", \"date\" or \"yes\" (a box to tick): use it for each question with a few answers, as a tap is less work than words. It does not wait: end your " ..
+        "turn after it, and what they press comes as their next message."),
+    asks(ask, "wait", Shape.record_of("Wait"), Shape.record_of("Events"),
+      "What happened since you last waited for that kind, or happens within the seconds; what holds some of \"opened\", \"closed\", \"ended\" (a line of a " ..
+        "terminal), \"file\", \"agent\" (state \"working\", \"asks\", \"idle\" with what it said last as text, \"over\"), \"message\"."),
+    asks(ask, "agent", Shape.record_of("Start"), Shape.record_of("Started"),
+      "Starts another agent in a chat of its own, of your model where you name none, which sees nothing of this session, so tell it all that it needs. Each costs " ..
+        "the person money, and you share the files, so give each its own."),
+    asks(ask, "tell", Shape.record_of("Tell"), Shape.record_of("Started"),
+      "Writes to another agent."),
+    asks(ask, "agents", nothing, Shape.record_of("Workers"),
+      "The agents that are here, and what each does."),
+    asks(ask, "arrange", Shape.record_of("Arrange"), desktop,
+      "Moves and sizes windows, all in one call, where a field left out stays as it is; tile = {1, 2} lays the windows of these numbers side by side."),
+    asks(ask, "close", Shape.record_of("Close"), desktop,
+      "Closes windows, and ends what runs in them. One that holds a text of the person's that is not saved stays."),
+    asks(ask, "style", Shape.record_of("Style"), Shape.record_of("Look"),
+      "Changes the look of the desktop itself: css is the whole of the file desktop.css, over the desktop's own style, and stays; it is \"\" while nothing is changed, " ..
+        "so write only the rules that you change. variables has the :root variables with their values now, as variables[\"--paper\"]: --sky --paper --bar --field " ..
+        "--line --edge (surfaces) --ink --text --soft --faint --blue --link --bad --pick --star --glow --ember --sans --mono; .window, .window > header, .term, " ..
+        ".talk, body are its parts; without css nothing changes, and base is the desktop's own style, which is long."),
+    asks(ask, "shell", Shape.record_of("Shell"), Shape.record_of("Ran"),
+      "Runs a line in a terminal of yours that the person sees: `help` lists the commands, `cosmic help` those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
+    asks(ask, "machines", nothing, Shape.record_of("Machines"),
+      "The machines of the person's tailnet."),
+  }
+end
+
+--- What `schema` holds, in few letters: `{title, window: integer, file?}`, where a name alone is a string. A record that `told`
+--- knows is there by the place that told it whole; `at` is this one's.
+local function brief(schema: Object, told: mut {string: string}, at: string): string
+  local item = Json.object_of(schema["items"])
+  if item ~= nil then return "{" .. brief(item, told, at .. "[1]") .. "}" end
+  local held = Json.object_of(schema["properties"])
+  if held == nil then
+    local value = Json.object_of(schema["additionalProperties"])
+    return if value ~= nil then "{string: " .. brief(value, told, at) .. "}" else Json.string_of(schema["type"]) or "any" end
+  end
+  local needed: mut {string: boolean} = {}
+  for _, name in ipairs(Json.array_of(schema["required"]) or {}) do
+    needed[Json.string_of(name) or ""] = true
+  end
+  -- What it cannot be without comes first.
+  local names: mut {string} = {}
+  for name in pairs(held) do
+    names[#names + 1] = name
+  end
+  table.sort(names, function(a: string, b: string): boolean
+    if (needed[a] == true) ~= (needed[b] == true) then return needed[a] == true end
+    return a < b
+  end)
+  local known = table.concat(names, " ")
+  local first = told[known]
+  if #names > 4 and first ~= nil then return "{as " .. first .. "}" end
+  told[known] = at
+  local parts: mut {string} = {}
+  for i, name in ipairs(names) do
+    local is = brief(Json.object_of(held[name]) or {}, told, at .. "." .. name)
+    parts[i] = name .. (if needed[name] == true then "" else "?" end) .. (if is == "string" then "" else ": " .. is end)
+  end
+  return "{" .. table.concat(parts, ", ") .. "}"
+end
+
 local record DesktopServer
   --- The text of a window that shows `body`, in base 64, of the type `kind`.
   said: function(kind: string, body: string): (string) | (nil, Failure)
@@ -367,57 +481,23 @@ DesktopServer.said = said
 
 --- The server of one agent, whose questions `ask` takes to the page.
 function DesktopServer.new(ask: Ask): McpServer.Instance
-  local nothing, desktop = Shape.record_of("Nothing"), Shape.record_of("Desktop")
-  return McpServer.new{
-    info = { name = "desktop", version = "1" },
-    tools = {
-      asks(ask, "look", nothing, desktop,
-        "The desktop now: its size, and each window with its number, kind, title and place."),
-      McpServer.structured_tool(Shape.record_of("Read"), Shape.record_of("Text"), {
-        name = "read",
-        description = "All that a window holds, as text: a terminal with everything it printed. A long text comes in parts of 100 KB, by `next`. Take what you need from it before you print it.",
-        call = function(args: Read, _: McpServer.Call): (Text) | (nil, Failure)
-          return shown(ask, args)
-        end,
-      }),
-      asks(ask, "machines", nothing, Shape.record_of("Machines"),
-        "The machines of the person's tailnet."),
-      asks(ask, "open", Shape.record_of("Open"), Shape.record_of("Window"),
-        "Opens a window, or brings the one there is to the front. For a site the person is asked first."),
-      asks(ask, "app", Shape.record_of("Named"), Shape.record_of("Source"),
-        "The source of an app, also of a window that is one of the desktop's own. Write it changed to its file, and the window shows that."),
-      asks(ask, "draw", Shape.record_of("Draw"), Shape.record_of("Window"),
-        "Shows a page that you write in a window of yours: a chart, a table, a small tool. Mend what `problems` names."),
-      asks(ask, "ask", Shape.record_of("Question"), Shape.record_of("Asked"),
-        "Asks the person in the chat, with buttons or a form. It does not wait: end your turn, and the answer is their next message."),
-      asks(ask, "script", Shape.record_of("Script"), Shape.record_of("Tried"),
-        "Runs JavaScript in a drawing of yours, to try it: press its keys and buttons, and see what it shows."),
-      McpServer.tool(Shape.record_of("Picture"), {
-        name = "picture",
-        description = "A picture of a drawing of yours as the person sees it: Host.show takes the answer, and has you see it.",
-        call = function(args: Picture, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
-          return pictured(ask, args.window)
-        end,
-      }),
-      asks(ask, "style", Shape.record_of("Style"), Shape.record_of("Look"),
-        "Changes the look of the desktop itself: colors, letters, windows, sky. Without css it returns the style as it is."),
-      asks(ask, "wait", Shape.record_of("Wait"), Shape.record_of("Events"),
-        "What happened on the desktop since you last asked, or what happens within the seconds."),
-      asks(ask, "agent", Shape.record_of("Start"), Shape.record_of("Started"),
-        "Starts another agent in a chat of its own, where the person sees it. It costs them money, and shares the files with you."),
-      asks(ask, "tell", Shape.record_of("Tell"), Shape.record_of("Started"),
-        "Writes to another agent. wait() for \"agent\" tells when it is idle, with what it said."),
-      asks(ask, "agents", nothing, Shape.record_of("Workers"),
-        "The agents that are here, and what each does."),
-      asks(ask, "arrange", Shape.record_of("Arrange"), desktop,
-        "Moves and sizes windows, all in one call. A field left out stays as it is."),
-      asks(ask, "close", Shape.record_of("Close"), desktop,
-        "Closes windows, and ends what runs in them. One that holds a text of the person's that is not saved stays."),
-      asks(ask, "shell", Shape.record_of("Shell"), Shape.record_of("Ran"),
-        "Runs a line in a terminal of yours, where the person sees it: `help` lists the commands, `cosmic help` " ..
-          "those of cosmic. Use it to show work or start a program; for data, a snippet is shorter."),
-    },
-  }
+  return McpServer.new{ info = { name = "desktop", version = "1" }, tools = tools_of(ask) }
+end
+
+--- How a snippet calls the server, for a model that is to know it before it asks: each tool with what it takes and gives, as its
+--- types say, and its description.
+function DesktopServer.calls(): string
+  local told: mut {string: string} = {}
+  local out: mut {string} = {}
+  for i, spec in ipairs(tools_of(function(_: string, _: Object): (Object) | (nil, Failure)
+    return nil, Failure.new("no page")
+  end)) do
+    local tool = spec.tool
+    local takes, gives = brief(tool.inputSchema, told, "what d." .. tool.name .. " takes"), tool.outputSchema
+    out[i] = "d." .. tool.name .. "(" .. (if takes == "{}" then "" else takes end) .. ")" ..
+      (if gives ~= nil then ": " .. brief(gives, told, "d." .. tool.name .. "()") else "" end) .. " " .. (tool.description or "")
+  end
+  return "Its calls, after local d = require(\"mcp.desktop\"), where a name with no type is a string:\n" .. table.concat(out, "\n")
 end
 
 --- The reply to `line`, one message of the protocol; "" where it needs none.
