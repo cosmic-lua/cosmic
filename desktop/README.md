@@ -37,11 +37,15 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   wall, and works in every browser. The program has an agent's rights, whoever wrote it: the person is asked for each host, and
   what was in a file before it changed it stays in `.old/`. A lock or `cosmic download` starts it again.
   [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
+- [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
 - The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
   was, which says why. [`tests/files.cjs`] tests this. To make another window such an app, write it in `apps/`, link it in the page's `apps/`, and
   name it in `OWN` of [`app.js`].
+- Cmd-F, or Ctrl-F, finds words in the window in front ([`find.js`]). It marks them by the browser's highlight API, so nothing in the window
+  changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. [`tests/find.cjs`] tests
+  this.
 - No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
   address. So a page with scripts lies in a frame that `sw.js`, or `cosmic desktop`, answers with `Connection-Allowlist`, which Chrome knows since
   152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
@@ -72,6 +76,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - `out/builds.db`, where it is there, is laid out too, in parts (`builds.db.a` and on), which `builds` in `kernel.js` joins: what was compiled of cosmic's own tree, with which `cosmic test` in a clone
   of cosmic takes about 40 s in the tab, not minutes. `node --max-old-space-size=8000 core/wasm/test_cache.mjs out/cosmic TREE
   out/builds.db` makes it in 6 minutes, with `core.wasm` copied to `out/cosmic.core.wasm`.
+- [`store/`](store/README.md) is a server that keeps sealed desktops. The desktop does not use it yet.
 - `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
   [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
@@ -105,7 +110,9 @@ token: those go by the browser. The config and the token lie with the node's key
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
 [`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`cosmic/ui.tl`]: ../cosmic/ui.tl
+[`doc/guides/desktop-apps.md`]: ../doc/guides/desktop-apps.md
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
+[`find.js`]: ../cmd/cosmic/static/desktop/find.js
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
 [`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
@@ -116,6 +123,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/apps.cjs`]: tests/apps.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
+[`tests/find.cjs`]: tests/find.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js

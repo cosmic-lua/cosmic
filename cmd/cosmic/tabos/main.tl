@@ -39,13 +39,6 @@ local DATA <const> = Env.get("TAB_DATA") or ""
 local WAIT <const> = Clock.seconds(20)
 local MOST <const> = 24 * 1024 * 1024
 
-local TYPES <const>: {string: string} = {
-  tl = "text/plain; charset=utf-8", lua = "text/plain; charset=utf-8", csv = "text/csv",
-  html = "text/html; charset=utf-8", txt = "text/plain; charset=utf-8", md = "text/plain; charset=utf-8",
-  css = "text/css", js = "text/javascript", json = "application/json", svg = "image/svg+xml",
-  png = "image/png", jpg = "image/jpeg", gif = "image/gif", webp = "image/webp", pdf = "application/pdf",
-}
-
 --- `text` with "?" for each byte past ASCII, where it is not UTF-8.
 local function plain(text: string): string
   if utf8.len(text) ~= nil then return text end
@@ -715,11 +708,20 @@ local class Desk
     return {}
   end
 
-  function keep(self, path: string, body: string, mode?: integer): (true) | (nil, Failure)
-    local ok, why = self.files:write(path, body, TYPES[path:match("%.(%w+)$") or ""] or "application/octet-stream", mode)
-    if ok == nil then return nil, why end
+  --- What `saved` is for the page, which hears of a change also where it comes from here.
+  function told(self, saved: Home.Saved): Ask
     self:event("files", {})
-    return true
+    local function strings(list: {string}): Json.Value
+      return Json.array(table.move(list, 1, #list, 1, {}))
+    end
+    local lost: mut {Json.Value} = {}
+    for i, one in ipairs(saved.lost) do
+      lost[i] = { path = one.path, why = one.why }
+    end
+    local out: mut {string: Json.Value} = { at = saved.at, changed = strings(saved.changed), theirs = strings(saved.theirs), lost = Json.array(lost) }
+    local agent = saved.agent
+    if agent ~= nil then out["agent"] = agent end
+    return out
   end
 
   --- Makes a cosmic with all that is kept here in it, `cosmic` in the directory `work`, where the page put its `launcher` and its
@@ -741,7 +743,7 @@ local class Desk
       local _, _ = Fs.remove(work .. "/cosmic")
       return nil, why3
     end
-    return { key = key }
+    return { key = key, file = work .. "/cosmic" }
   end
 
   --- Whether nothing is kept here yet, once what did not come whole is gone.
@@ -842,13 +844,6 @@ local class Desk
       return self:unpack(work, key, name)
     elseif what == "story" then
       return self.story:act(ask)
-    elseif what == "remove" then
-      local path = ask["path"]
-      if not (path is string) then return nil, Failure.new("remove takes a path") end
-      local ok, why = self.files:remove(path)
-      if ok == nil then return nil, why end
-      self:event("files", {})
-      return {}
     elseif what == "join" then
       return self:join(ask)
     elseif what == "leave" then
@@ -957,7 +952,7 @@ local class Desk
       if list == nil then return nil, why end
       local out: mut {Json.Value} = {}
       for _, f in ipairs(list) do
-        local one: mut {string: Json.Value} = { path = f.path, type = f.type, size = f.size, at = f.at }
+        local one: mut {string: Json.Value} = { path = f.path, type = f.type, size = f.size, at = f.at, agent = f.agent }
         local mode = f.mode
         if mode ~= nil then one["mode"] = mode end
         out[#out + 1] = one
@@ -996,20 +991,44 @@ local class Desk
       if not (path is string) then return nil, Failure.new("read takes a path") end
       local body, kind, mode = self.files:read(path)
       if body == nil then return nil, kind end
-      local got: mut {string: Json.Value} = { body = Codec.base64(body), type = kind }
+      -- The page takes it from there as a Blob (worker.js).
+      local file = "/tmp/read." .. tostring(ask["id"])
+      local wrote, why = Fs.write(file, body)
+      if wrote == nil then return nil, why end
+      local got: mut {string: Json.Value} = { file = file, type = kind }
       if mode ~= nil then got["mode"] = mode end
       return got
-    elseif what == "write" then
-      local path, body = ask["path"], ask["body"]
-      if not (path is string) or not (body is string) then
-        return nil, Failure.new("write takes a path and a body")
+    elseif what == "save" then
+      local put, came: mut {Home.Put}, mut {string} = {}, {}
+      local _ <close> = Defer.new(function()
+        for _, file in ipairs(came) do
+          local _, _ = Fs.remove(file)
+        end
+      end)
+      for i, one in ipairs(Json.array_of(ask["put"]) or {}) do
+        local change = Json.object_of(one) or {}
+        local path, file, mode = change["path"], change["file"], change["mode"]
+        if not (path is string) or not (file is string) then
+          return nil, Failure.new("save takes files, each with its path")
+        end
+        put[i] = { path = path, mode = if mode is integer then mode else nil end, body = function(): (string) | (nil, Failure)
+          return Fs.read(file)
+        end }
+        came[#came + 1] = file
       end
-      local bytes, why = Codec.unbase64(body)
-      if bytes == nil then return nil, why end
-      local mode = ask["mode"]
-      local ok, why2 = self:keep(path, bytes, if mode is integer then mode else nil end)
-      if ok == nil then return nil, why2 end
-      return {}
+      local gone: mut {string} = {}
+      for i, path in ipairs(Json.array_of(ask["gone"]) or {}) do
+        gone[i] = Json.string_of(path) or ""
+      end
+      local saved, why = self.files:save(put, gone, ask["agent"] == true)
+      if saved == nil then return nil, why end
+      return self:told(saved)
+    elseif what == "undo" then
+      local path = ask["path"]
+      if not (path is string) then return nil, Failure.new("undo takes a path") end
+      local saved, why = self.files:undo(path)
+      if saved == nil then return nil, why end
+      return self:told(saved)
     end
     return nil, Failure.new("no such request")
   end

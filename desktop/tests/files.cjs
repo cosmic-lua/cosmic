@@ -22,6 +22,9 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   // An agent finds the window, its file, and what it holds.
   const seen=await p.evaluate(async()=>{const w=tab.desk.windows().find(w=>w.key==='files');return {kind:w.kind(),file:w.file,text:(await w.says()).text};});ok('an agent reads it',seen.kind==='files'&&seen.file==='apps/files.tl'&&/sum\.tl/.test(seen.text),seen);
 
+  await type('desk app name=files');ok('its source is there to copy',await until(()=>p.locator('.term').first().innerText(),x=>/"built_in":\s*true/.test(x)&&/Ui\.run/.test(x)).then(x=>/Ui\.run/.test(x)&&/apps\/files\.tl/.test(x)));
+  const made=await t.run('local d = require("mcp.desktop")\nlocal got = d.app({name="files"})\nassert(require("cosmic.fs").mkdirs("apps"))\nassert(require("cosmic.fs").write(got.file, (got.text:gsub(\'title = "Files"\', \'title = "Theirs"\'))))\nlocal w = d.open({what="files"})\nprint(got.built_in, d.app({name="files"}).built_in, w.title, #w.problems, pcall(d.app, {name="nope"}))',[true]);
+  ok('an agent copies and changes it',/true\s+false\s+Theirs\s+0\s+false/.test(made.said)&&/there is no app nope/.test(made.said)&&made.asked.length<=1,made);await p.evaluate(()=>tab.kernel.remove('apps/files.tl'));await until(()=>w.count(),x=>x===1);
   // The person's own in its place.
   await type('edit apps/files.tl');const area=p.locator('textarea[data-path="apps/files.tl"]');const was=await until(()=>area.inputValue().catch(()=>''),x=>!!x);ok('edit begins with the one that is there',/Ui\.run/.test(was),was);
   const save=async text=>{await p.evaluate(()=>tab.edit('apps/files.tl'));await area.fill(text);const began=await p.evaluate(()=>performance.now());await window(/^apps\/files\.tl$/).locator('button',{hasText:'Save'}).click();return Date.now();};
