@@ -59,15 +59,13 @@ local function test_the_page_is_in_the_program()
   -- This cosmic carries nobody's desktop, and gives the page what one that does is made of.
   assert(page.body:find("data-carries", 1, true) == nil)
   assert(get("/launcher.bin").body:sub(1, 9) == "#!/bin/sh")
-  for _, path in ipairs({ "/state.sealed", "/tabos/9999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
+  for _, path in ipairs({ "/state.sealed", "/cosmic/99999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
     assert(get(path).status == 404, path)
   end
-  for _, name in ipairs({ "tabos", "cosmic" }) do
-    local size = get("/" .. name .. "/index.json").body:match('"size":(%d+)')
-    assert(size ~= nil and math.tointeger(tonumber(size))! > 1000000, name)
-    local part = get("/" .. name .. "/0.wasm").body
-    assert(#part == 64 * 4096 and part:sub(1, 15) == "SQLite format 3", name)
-  end
+  local size = get("/cosmic/index.json").body:match('"size":(%d+)')
+  assert(size ~= nil and math.tointeger(tonumber(size))! > 1000000)
+  local part = get("/cosmic/0.wasm").body
+  assert(#part == 64 * 4096 and part:sub(1, 15) == "SQLite format 3")
   assert(child:stop(sys.SIGTERM))
   assert(assert(child:wait(Clock.seconds(20))).code == 0)
 end

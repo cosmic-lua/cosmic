@@ -4,11 +4,10 @@ The page at https://use.cosmic.as: a desktop in a browser tab whose terminal run
 the cosmic's own file; here is what publishes it for a server of plain files, and what tests it.
 
 - `../cmd/cosmic/static/desktop/` is the page, which a cosmic carries. Its `host.mjs` is a link to that of `core/wasm`.
-- `programs.sh` makes its programs in `out/`, which are not kept here: `core.wasm`, the core of both, and the databases of
-  `cosmic` and of `tabos` (`cmd/cosmic/tabos`) in parts of 256 KB. The pages a start reads lie in the first parts,
+- `programs.sh` makes its program in `out/`, which is not kept here: cosmic, as `core.wasm` and its database in parts of 256 KB. The pages a start reads lie in the first parts,
   so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
   fetches it. Any server of plain files will do: no part of a file is ever asked for.
-- `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet.
+- `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet: `cosmic desktop --node`, which the page starts.
 - [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
   has too. A question of the page lies in it as long as it is seen whole there.
   `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and

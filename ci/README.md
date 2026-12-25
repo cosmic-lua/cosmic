@@ -338,6 +338,7 @@ The other workflows, by job, run:
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-copy.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
 - probe-branches.yml `sweep`: `probe-branches`, [`ci/probe_branches.tl`]
+- cloudflare.yml `deploy`: `cloudflare-deploy`, [`ci/cloudflare.tl`]
 - bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
@@ -702,6 +703,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/changed_paths.tl`]: changed_paths.tl
 [`ci/changed_tests.tl`]: changed_tests.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
+[`ci/cloudflare.tl`]: cloudflare.tl
 [`ci/compiles.tl`]: compiles.tl
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl

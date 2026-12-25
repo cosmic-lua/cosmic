@@ -1,7 +1,8 @@
 --- A small operating system in a browser tab: a Tailscale node of its own, files and keys in
 --- SQLite, connections for the programs of its terminal, and a site on the tailnet. The page draws the windows and asks for the rest
 --- over one stream, a JSON object a line: `{id, do, ...}` one way, `{id, ok, ...}` or
---- `{event, ...}` the other.
+--- `{event, ...}` the other. `cosmic desktop --node` runs it ([`cmd/cosmic/main.tl`]).
+--- @tree
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -33,8 +34,8 @@ local Ways = require("cmd.cosmic.tabos.ways")
 
 local type Ask = {string: Json.Value}
 
---- The directory of the store.
-local DATA <const> = Env.get("TAB_DATA") or "/data"
+--- The directory of the store, "" where nothing says.
+local DATA <const> = Env.get("TAB_DATA") or ""
 local WAIT <const> = Clock.seconds(20)
 local MOST <const> = 24 * 1024 * 1024
 
@@ -1004,6 +1005,11 @@ local class Desk
 end
 
 return function(_argv: {string}): integer
+  -- The page says where the store is. Without it this makes none, wherever a person starts it.
+  if DATA == "" then
+    local _, _ = Stream.to_fd(2):write("cosmic desktop --node runs the node of a desktop in a browser tab, which names its store in TAB_DATA; `cosmic desktop` serves the page\n")
+    return 2
+  end
   local keys, files = Home.open(DATA)
   -- In a terminal, where no page is, the standard streams are in its place.
   local talk, _ = Pages.open("page:")
