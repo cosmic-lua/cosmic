@@ -57,7 +57,7 @@ export class Verbs {
     if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
     if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|down|logout|serve)$/.test(rest[0])) || /^((un)?lock|download)$/.test(verb))) await this.kernel.wary({mixed: this.mixed()}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.asked(words, io);
-    if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.asked(words, io);
+    if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help') && !rest.includes('-h')) return this.asked(words, io);
     if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
     if (verb === 'download') {

@@ -26,7 +26,6 @@ let NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1);
 /** Whether this is the address that begins anew in each tab of the browser, with a store of its own: to see the first minutes again, or to
  *  show them, with nothing of the other store read or changed. */
 const FRESH = NAME === 'your-fresh-start', BASE = FRESH ? 'tab-fresh' : 'tab-os', STORE = FRESH ? /^tab-fresh(?:-(\d+))?$/ : /^tab-os(?:-(\d+))?$/;
-/** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 /** Waits a little for the service worker of a first visit, by which the page in a frame has its rules. */
 const governed = () => !navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url) ? null
   : Promise.race([navigator.serviceWorker.ready, new Promise(done => setTimeout(done, 4000))]);
@@ -753,8 +752,8 @@ $('stop').onclick = () => { for (const agent of [...agents.values()]) if (agent.
 
 // --- windows ----------------------------------------------------------------------------------
 const windows = new Map();
-/** The windows, the one on top first. */
-function stack() { return [...windows.values()].sort((a, b) => b.node.style.zIndex - a.node.style.zIndex); }
+/** The windows, the one on top first: of two at one height, the later one, as the browser draws it. */
+function stack() { return [...windows.values()].reverse().sort((a, b) => b.node.style.zIndex - a.node.style.zIndex); }
 let height = 1, placed = 0, window_count = 0;
 function el(name, text, more = {}) { const node = document.createElement(name); if (text != null) node.textContent = text; return Object.assign(node, more); }
 function front(w) {
