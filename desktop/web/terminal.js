@@ -28,14 +28,15 @@ export class Terminal {
     this.input = this.open = field('text'); this.secret = field('password');
     const line = el('span', 'line'), back = el('span', 'colors');
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);
-    this.live.append(this.prompt, line); this.node.append(this.out, this.live); body.append(this.node);
+    this.go = Object.assign(el('button', 'enter'), {type: 'button', textContent: '↵', ariaLabel: 'Enter this line', hidden: true, onclick: event => { event.stopPropagation(); this.send(); this.input.focus({preventScroll: true}); }});
+    this.live.append(this.prompt, line, this.go); this.live.addEventListener('input', () => { this.go.hidden = true; }); this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
     this.node.onclick = event => {
       const line = event.target.closest('.types')?.textContent;
       if (line === undefined || !this.idle || !getSelection().isCollapsed) return;
       // What is being typed stays.
       if (this.input.value && this.input.value !== this.offered) return;
-      this.input.value = this.offered = line; this.hues.draw(); this.input.focus({preventScroll: true}); this.down();
+      this.input.value = this.offered = line; this.hues.draw(); this.go.hidden = false; this.input.focus({preventScroll: true}); this.down();
     };
     this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
     this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
@@ -263,14 +264,18 @@ export class Terminal {
     if (this.idle) { this.idle = false; this.ran_line = line; }
     this.program?.input(encoder.encode(line + '\n'));
   }
+  /** Enters the line that stands at the prompt. */
+  send() {
+    const {input} = this, line = input.value; input.value = ''; this.go.hidden = true;
+    this.typed = input === this.secret ? null : {line, parts: this.hues.parts(line)}; this.hues.draw();
+    this.queue.push(line); this.next();
+    if (this.queue.length) this.down();
+  }
   key(event) {
+    if (event.key !== 'Shift') this.go.hidden = true;
     const {input} = this, take = () => event.preventDefault();
     if (event.key === 'Enter' && !event.isComposing) {
-      take();
-      const line = input.value; input.value = '';
-      this.typed = input === this.secret ? null : {line, parts: this.hues.parts(line)};
-      this.queue.push(line); this.next();
-      if (this.queue.length) this.down();
+      take(); this.send();
     } else if (event.ctrlKey && event.key === 'c' && getSelection().isCollapsed && input.selectionStart === input.selectionEnd) {
       take();
       this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];

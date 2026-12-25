@@ -75,9 +75,9 @@ local STEPS <const>: {Step} = {
       return now.star ~= "" and now.has["sky.tl"] == true
     end,
     did = function(now: Now): boolean return now.star ~= "" and now.star ~= "?" end, after = "There you are." },
-  { name = "lock", words = "This is your place now. A passkey keeps it so: without it nobody gets in, you neither. Or leave the door open, and type `hint`.", line = "cosmic lock",
+  { name = "lock", words = "This is your place now. Your passkey can lock it, so that only you can open it again. That can wait, too: `hint` goes on.", line = "cosmic lock",
     by = { "^cosmic lock" }, when = function(now: Now): boolean return not now.locked end },
-  { name = "repl", words = 'It talks back. Try 6 * 7, or ("star"):rep(3). exit() leaves.', line = "cosmic repl", by = { "^cosmic repl", "^repl" } },
+  { name = "repl", words = 'It talks back. Try 6 * 7, or ("star"):rep(3). exit() brings you back here.', line = "cosmic repl", by = { "^cosmic repl", "^repl" } },
   { name = "docs", words = "Everything is written down somewhere.", line = "cosmic docs Svg.circle", by = { "^cosmic docs" } },
   { name = "guide", words = "All of this is one file, and it runs on your computer, too.", line = "guide home", by = { "^guide" } },
   { name = "notes", words = "A program can remember.", line = "cosmic notes.tl Look up tonight", by = { "^cosmic .*notes%.tl" },
@@ -311,6 +311,8 @@ local class Story
     local at = if follows then self:next(now, self.offered, false) else 0 end
     if at ~= 0 then
       said[#said + 1] = self:offer(at, now)
+      -- Its words name `hint` as the way on.
+      self.hinted = at == STORY
     end
     if #said == 0 then return "" end
     return "\n" .. (table.concat(said, "\n"):gsub("\n*$", "")) .. "\n\n"

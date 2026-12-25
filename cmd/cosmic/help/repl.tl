@@ -6,7 +6,8 @@
 ---   working directory is required by its name, as a file there requires it.
 --- - An entry that is not whole (`for i = 1, 3 do`) goes on with the next line. An empty line gives it up.
 --- - An entry the checker refuses does not run, and one that raises declares nothing. The session goes on.
---- - `:names` lists what the session declared, `:help` says this, and `:quit` ends it, as the end of the input does.
+--- - `:names` lists what the session declared, `:help` says this, and `exit()` or `:quit` ends it,
+---   as the end of the input does.
 ---
 --- `file` is a Teal file to begin with: what its top level declares is in scope at the first prompt.
 ---
