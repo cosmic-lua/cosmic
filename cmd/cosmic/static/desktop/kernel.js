@@ -306,8 +306,9 @@ export class Kernel {
    *  `typed`: the shell of a terminal starts it, for the person.
    *  `mixed`: it may do what an agent wrote, as what started it did; 'now', also once the agent's files are gone.
    *  `noted(path)` is told of a file that may be an agent's and that it read, as what started it may get its words.
+   *  `terminal`: its input is what is typed, which a program reads a line at a time.
    *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
-  start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, noted, draws}) {
+  start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, noted, draws, terminal = false}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
     const missed = [], unasked = [], git = typed && !agent && !inside && words[0] === 'git';
@@ -336,7 +337,7 @@ export class Kernel {
     this.live.add(program);
     const say = text => out(encoder.encode(text), 2);
     const writers = new Map();
-    worker.onerror = event => { say(`the program did not start: ${event.message ?? 'no worker'}\n`); program.kill(134); };
+    worker.onerror = event => { say(`the program did not start: ${event.message ?? 'no worker'}\n`); program.took = 0; program.kill(134); };
     // What an agent's program does after it changed a file waits until the file is kept, or refused.
     let turn = Promise.resolve();
     worker.onmessage = ({data}) => {
@@ -355,7 +356,7 @@ export class Kernel {
       }
       if (data.put) return void this.save(data.put, data.gone, say, program, data.away);
       // A program whose file was refused did not do what it says it did.
-      if ('exit' in data) return void this.saving.then(() => program.kill(data.exit || (program.lost.size ? 5 : 0)));
+      if ('exit' in data) return void this.saving.then(() => { program.took = data.read; program.kill(data.exit || (program.lost.size ? 5 : 0)); });
       if (data.write) return void writers.get(data.write)?.(data.bytes);
       if (data.close) { closers.get(data.close)?.(); closers.delete(data.close); writers.delete(data.close); return; }
       const id = data.open, to = message => { if (!over) worker.postMessage({stream: id, ...message}); };
@@ -404,7 +405,7 @@ export class Kernel {
       }
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name];
-      await this.command.start(worker, {args: ['cosmic', ...words], env, files: inside ? files.filter(([name]) => !kept_from_agents(name)) : files, given});
+      await this.command.start(worker, {args: ['cosmic', ...words], env, files: inside ? files.filter(([name]) => !kept_from_agents(name)) : files, given, terminal});
       if (over) return this.command.stop(worker);
       live = true;
       if (missed.length) worker.postMessage({changes: missed});

@@ -1,0 +1,30 @@
+// Remarks on words that are selected. Needs `node desktop/serve.mjs`.
+const {start}=require('./agent.cjs');
+(async()=>{
+ const t=await start(require('./lib.cjs').dir+'/comment'),{p,play}=t;
+ const ok=(name,cond,seen)=>{console.log((cond?'ok   ':'FAIL ')+name+(cond?'':'\n     '+JSON.stringify(seen)));if(!cond)process.exitCode=1;};
+ const button=()=>p.locator('#comment:not([hidden])').count(),mine=()=>p.locator('.talk .mine').last().innerText(),wait=ms=>p.waitForTimeout(ms);
+ /** Selects `words` where `within` has them first. */
+ const select=(within,words)=>p.evaluate(([within,words])=>{const root=[...document.querySelectorAll(within)].at(-1),walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);while(walk.nextNode()){const at=walk.currentNode.data.indexOf(words);if(at>=0){getSelection().setBaseAndExtent(walk.currentNode,at,walk.currentNode,at+words.length);return true;}}return false;},[within,words]);
+ const comment=async text=>{await wait(400);await p.click('#comment');if(text){await p.fill('.say textarea',text);await p.keyboard.press('Enter');await wait(150);for(let i=0;i<100&&await p.evaluate(()=>!document.querySelector('.say .stop').hidden);i++)await wait(100);await wait(200);}};
+ await p.evaluate(()=>{const w=(name,text)=>tab.kernel.write(name,new TextEncoder().encode(text));return Promise.all([w('plan.md','# Plan\n\nFirst this.\n\n- then **that** one\n'),w('list.txt','one\ntwo\ntwo\nfour\n')]);});
+ await select('.term','somewhere');await wait(400);ok('no button while there is no chat',!await button());
+ await t.type('open chat');await p.waitForSelector('.say textarea');await wait(1200);
+ play.reply='The sky is blue. The sea is green.';await p.fill('.say textarea','hi');await p.keyboard.press('Enter');await p.waitForFunction(()=>/sea is green/.test(document.querySelector('.talk').innerText)&&document.querySelector('.say .stop').hidden,null,{timeout:20000});await wait(500);
+ ok('it can be selected',await select('.talk .theirs','sea is green'));await comment('no, blue');
+ ok('words of an answer',await mine()==='> sea is green\n(you wrote that)\n\nno, blue',await mine());
+ await t.type('open plan.md');await t.idle();await t.type('open list.txt');await wait(1000);
+ await select('.window .page h1 ~ ul','that');await comment();
+ const both=async()=>p.evaluate(()=>{const e=[...document.querySelectorAll('pre.text')].at(-1).firstChild;getSelection().setBaseAndExtent(e,8,e,13);});
+ await both();await comment('swap these');
+ ok('several, of files, with their lines',await mine()==='> that\n("plan.md", line 5)\n\n> two\n> f\n("list.txt", lines 3 to 4)\n\nswap these',await mine());
+ ok('they go with the message',!await p.locator('.quotes p').count());
+ await t.type('edit list.txt');await p.waitForSelector('.editor textarea');await wait(500);
+ await p.evaluate(()=>{const e=document.querySelector('.editor textarea');e.focus();e.setSelectionRange(4,7);});await comment();
+ ok('of a text that is edited',(await p.locator('.quotes p span').innerText())==='two');
+ await p.click('.quotes button');ok('one is left out again',!await p.locator('.quotes:not([hidden])').count());
+ await t.type('echo sk-or-v1-0123456789abcdef hello');await t.idle();await select('.term','sk-or-v1-0123456789abcdef hello');await comment('what is this');
+ ok('a key in a terminal does not go along',/hello/.test(await mine())&&!/0123456789/.test(await mine())&&/in the terminal of window \d+/.test(await mine()),await mine());
+ const model=await p.evaluate(()=>getSelection().isCollapsed);ok('the selection is gone',model);
+ await t.ctx.close();
+})().catch(e=>{console.log('FAIL',e);process.exit(1);});

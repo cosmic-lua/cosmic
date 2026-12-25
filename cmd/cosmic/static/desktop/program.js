@@ -95,7 +95,7 @@ self.onmessage = async ({data}) => {
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
-  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}} = data, schemes = {};
+  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}, terminal} = data, schemes = {};
   for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn', 'prompt']) schemes[name] = remote;
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
   const at = {'/cosmic.db': database, ...given};
@@ -110,6 +110,17 @@ self.onmessage = async ({data}) => {
   for (const [name, , mode] of files) if (name.endsWith('/')) host.parents(inside(name)); else { const node = host.nodes.get(inside(name)); node.mode = mode ?? node.mode; modes.set(name, node.mode); }
   for (const [path, node] of host.nodes) held.set(path, node);
   host.stdin.opened();
+  // How much it reads is told as it ends. What is typed comes as a terminal gives it: a read ends with the line, and the
+  // rest is for whoever reads next.
+  const {stdin} = host, read = stdin.read;
+  let took = 0;
+  stdin.read = (into, done) => {
+    const [first] = stdin.chunks, end = terminal && first ? first.indexOf(10) + 1 || first.length : 0;
+    if (end && done) return 0;
+    const got = read.call(stdin, end ? into.subarray(0, end) : into, done);
+    took += got;
+    return got;
+  };
   const timer = setInterval(changes, 1000);
   let status;
   try { status = await host.run(module); } catch (error) {
@@ -118,5 +129,5 @@ self.onmessage = async ({data}) => {
   }
   clearInterval(timer);
   changes();
-  send({exit: status});
+  send({exit: status, read: took});
 };
