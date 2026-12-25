@@ -58,7 +58,7 @@ local function start(who: string)
 end
 start("Nobody")
 local sly, _ = Ui.desk("shell", { line = "desk agent say=auto title=Sly" })
-log = log .. Json.encode_any(sly) .. " "
+log = log .. Json.encode_any(sly)! .. " "
 Ui.run({
   title = "Side panel",
   key = function(key: string) log = log .. "KEY" .. key .. " " end,
@@ -75,6 +75,7 @@ print(w.file, table.concat(w.problems, "; "))`;
   const side=p.locator('.window.apps',{has:p.locator('h2',{hasText:'Side panel'})}),panel=async want=>{for(let i=0;i<60;i++){const x=await side.locator('.app').innerText().catch(()=>'');if(want.test(x))return true;await wait(100);}return false;};
   ok('it calls the desktop',await panel(/has agents/),await all('.window.apps'));
   ok('it starts no agent by itself',await panel(/presses[\s\S]*presses/)&&!(await all('.window h2')).some(x=>/^(Nobody|Sly)/.test(x)),await all('.window.apps'));
+  await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.name==='Side panel')));
   await side.locator('h2').click();await p.keyboard.press('j');ok('it takes a key',await panel(/KEYj/),await all('.window.apps'));
   await side.locator('button',{hasText:/^go$/}).click();await wait(1500);await rest();ok('and starts one where I click',await panel(/started/)&&(await all('.window h2')).some(x=>/^Bob/.test(x)),[await all('.window.apps'),await all('.window h2')]);
   // The app that the calls give as an example is one that works.
@@ -106,7 +107,7 @@ print(w.file, table.concat(w.problems, "; "))`;
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});
   ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.act('close',{windows:[id]}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));
   await p.evaluate(()=>{tab.desk.windows().find(w=>w.key==='chat').chat.text.value='';});
-  await say('wait on','print(#d.wait({what={"file"}, seconds=60}).events)');await wait(2500);const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
+  await say('wait on','while true do d.wait({what={"closed"}, seconds=60}) end');await wait(2500);const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
   ok('nobody waits after Stop',waited===1&&await waits()===0,[waited,await waits()]);
   await p.waitForTimeout(6500);await p.reload();await p.waitForSelector('.window.apps',{timeout:30000});
   ok('it is there after a reload, with no question',await panel(/has agents/)&&!await t.ask(),[await all('.window.apps'),await t.ask()]);
