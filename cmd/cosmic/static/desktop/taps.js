@@ -1,0 +1,72 @@
+// What stands under a terminal on a phone while its keyboard is closed: the lines that were entered last, as buttons. A tap on a name, or on a line
+// that was entered, has the row offer what can be done with it (cmd/cosmic/tabos/tap.tl). A button shows the whole line that it enters.
+import {PHONE} from './phone.js';
+import {bare} from './terminal.js';
+
+const LINES_MOST = 5, LONG = 60, NEAR = 8, FIRST = ['ls', 'hint'];
+/** A word that may name a file or a site. Any other has a tap open the keyboard, which the browser lets no answer from elsewhere do. */
+const NAMES = /[\w)][./][\w(]|\/$|^~\/./, ENTERED = /^~\S* \$ ./;
+
+/** The word of `event` in what a terminal printed: {word, line, range}, or null where no word is. */
+function word_at({clientX: x, clientY: y}) {
+  const at = document.caretPositionFromPoint?.(x, y), old = at ? null : document.caretRangeFromPoint?.(x, y);
+  const node = at?.offsetNode ?? old?.startContainer, offset = at?.offset ?? old?.startOffset, part = node?.nodeType === 3 && node.parentElement.closest('.term .part');
+  if (!part) return null;
+  const all = document.createRange(), range = document.createRange(), {data} = node;
+  all.setStart(part, 0); all.setEnd(node, offset);
+  const text = part.textContent, here = all.toString().length, back = (from, stop) => { while (from > 0 && !stop.test(text[from - 1])) from--; return from; }, on = (from, stop) => { while (from < text.length && !stop.test(text[from])) from++; return from; };
+  const start = back(here, /\s/), end = on(here, /\s/);
+  // The mark stays in the piece that was met: a word is seldom in two colors.
+  range.setStart(node, Math.max(0, offset - (here - start))); range.setEnd(node, Math.min(data.length, offset + end - here));
+  // Beside a line, the browser names its nearest letter.
+  if (start === end || ![...range.getClientRects()].some(one => x > one.left - NEAR && x < one.right + NEAR && y > one.top - NEAR && y < one.bottom + NEAR)) return null;
+  return {word: text.slice(start, end), line: text.slice(back(here, /\n/), on(here, /\n/)), range};
+}
+
+/** Keeps the row in the terminal in front: `front()` is its window, and `offer({word, line, at})` what a word gives, {word, lines}. */
+export function taps(desk, {front, offer}) {
+  const row = Object.assign(document.createElement('div'), {id: 'words'});
+  let offered = null, count = 0;
+  const mark = range => { if (!self.CSS?.highlights) return; if (range) CSS.highlights.set('tapped', new Highlight(range)); else CSS.highlights.delete('tapped'); };
+  const button = (text, onclick, more) => Object.assign(document.createElement('button'), {textContent: text, onclick, ...more});
+  /** Enters `line`; what is typed and not entered stays. */
+  const enters = (terminal, line, shell) => {
+    if (!terminal.idle || terminal.holds) return;
+    const {input} = terminal, draft = input.value;
+    // One that was entered before may have been words for the agent.
+    if (shell) { terminal.queue.push(line); terminal.next(); } else { input.value = line; terminal.send(); }
+    input.value = draft; terminal.hues.draw();
+  };
+  const puts = ({input}, word) => {
+    const {selectionStart: at, selectionEnd: end, value} = input;
+    input.setRangeText((/\S$/.test(value.slice(0, at)) ? ' ' : '') + word + ' ', at, end, 'end');
+    input.dispatchEvent(new Event('input', {bubbles: true})); input.focus({preventScroll: true});
+  };
+  const draw = () => {
+    const w = front(), terminal = w?.terminal;
+    if (!PHONE.matches || !terminal || w.agent) return row.remove();
+    if (offered?.terminal !== terminal) { offered = null; mark(); }
+    const last = [...new Set([...terminal.past].reverse())].filter(line => line.length <= LONG && bare(line) === line).slice(0, LINES_MOST);
+    row.replaceChildren(...(offered
+      ? [...offered.lines.map(line => button(line, () => enters(terminal, line, true))), ...(offered.word ? [button(`${offered.word} …`, () => puts(terminal, offered.word), {ariaLabel: `Put ${offered.word} at the prompt`})] : [])]
+      : [...new Set([...last, ...FIRST])].map(line => button(line, () => enters(terminal, line, FIRST.includes(line))))));
+    row.classList.toggle('waits', !terminal.idle); row.scrollLeft = 0;
+    if (row.parentNode !== w.body) w.body.append(row);
+  };
+  // A line runs, or has ended, or another window is in front.
+  desk.addEventListener('turn', () => { offered = null; mark(); draw(); });
+  PHONE.addEventListener('change', draw);
+  desk.addEventListener('mouseup', event => {
+    const w = front(), terminal = w?.terminal, mine = ++count;
+    if (!PHONE.matches || !terminal || w.agent || event.target.closest('.types, .talk, a, button') || !getSelection().isCollapsed) return;
+    const met = terminal.idle ? word_at(event) : null, typing = document.body.classList.contains('typing');
+    if (!met || !(NAMES.test(met.word) || (!typing && ENTERED.test(met.line)))) { if (offered) { offered = null; mark(); draw(); } return; }
+    // The terminal would open the keyboard. Where it is open, it stays.
+    event.stopPropagation(); if (typing) terminal.input.focus({preventScroll: true});
+    offer({word: met.word, line: met.line, at: terminal.prompt.textContent.replace(/\s*\S\s*$/, '')}).then(got => {
+      if (mine !== count || !terminal.idle) return;
+      if (typing) { if (got.word) puts(terminal, got.word); return; }
+      offered = got.lines.length ? {...got, terminal} : null; mark(offered && met.range); draw();
+    }).catch(() => {});
+  }, true);
+}
