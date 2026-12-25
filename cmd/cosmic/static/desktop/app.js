@@ -118,11 +118,11 @@ const on = {
   },
   /** A request of the tab's own program, not of one that runs in it. */
   web({ask, url, bytes, raw, body, ...how}) {
-    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 120_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
+    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 60_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: `${new URL(url).hostname} did not answer: ${error.message}`})).catch(() => {});
   },
   /** Another device saved this desktop while this one changed. */
-  store(news) { elsewhere({...news, changed: true}); },
+  store() { ask_elsewhere(); },
   conn(event) { kernel.conn(event); },
   piece({stream, body}) { const take = pieces.get(stream); if (body === undefined) pieces.delete(stream); take?.(body === undefined ? null : from64(body)); },
   // Many files that change at once are looked at once.
@@ -222,7 +222,7 @@ const tab = {
     const ask = () => tab.command({...given, locked: !!keep.lock});
     if (given.words[1] !== 'open') return ask();
     if (!given.typed) { busy(); return ask(); }
-    return change(async () => { await keepShape(); const got = await ask(); if (got.reload) leaving = true; return got; });
+    return change(async () => { await typed_kept(); const got = await ask(); if (got.reload) leaving = true; return got; });
   },
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
@@ -445,6 +445,11 @@ function splash(title, text, act, does, more = false) {
   $('title').textContent = title; $('note').textContent = text;
   $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('over').hidden = !more;
 }
+/** Keeps what is typed in the editors before another desktop comes, or fails where one has too much for that. */
+async function typed_kept() {
+  for (const w of windows.values()) if (w.unsaved && w.body.querySelector('textarea').value.length > 1 << 20) throw new Error(`${named(w)} has text that is not saved: save it first`);
+  await keepShape();
+}
 /** The time here, as the end of a folder's name. */
 function stamp() {
   const now = new Date(), two = number => String(number).padStart(2, '0');
@@ -458,11 +463,13 @@ function elsewhere(news, begun = true) {
     await choose(news, async theirs => {
       const settle = () => cosmic('store', {what: 'settle', theirs, stamp: stamp()});
       if (!begun || !theirs) { const {aside, folder} = await settle(); if (aside.length) { await kernel.next(() => kernel.told(aside)); note(`The files that only the other one had are in ${folder}`); } return; }
-      await change(async () => { await keepShape(); await settle(); leaving = true; });
+      await change(async () => { await typed_kept(); await settle(); leaving = true; });
       location.reload();
     });
   })().catch(error => note(error.message)).finally(() => { deciding = null; });
 }
+/** Asks the store, and has the person say which one goes on where it has another. */
+const ask_elsewhere = () => cosmic('store', {what: 'look'}).then(news => { if (news.newer) return elsewhere(news); }).catch(error => note(error.message));
 /** Whether another device saved this desktop since, where it is stored: that one goes on if nothing changed here, and else the person says which. */
 async function followed() {
   const look = cosmic('store', {what: 'look'}), news = await Promise.race([look, new Promise(done => setTimeout(done, 2500))]);
@@ -476,8 +483,7 @@ async function followed() {
   const end = new Promise(done => { late = setTimeout(done, 10_000, true); });
   try {
     if (await Promise.race([cosmic('store', {what: 'settle', theirs: true, stamp: stamp()}), end]) !== true) return;
-    await cosmic('store', {what: 'stay'});
-    setTimeout(() => elsewhere(news), 0);
+    if ((await cosmic('store', {what: 'stay'})).stopped) setTimeout(() => elsewhere(news), 0);
   } finally { clearTimeout(late); who(''); }
 }
 async function desktop(key) {
@@ -499,7 +505,7 @@ async function desktop(key) {
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => {
     if (document.hidden) keepShape().then(() => cosmic('store', {what: 'save'})).catch(() => {});
-    else cosmic('store', {what: 'look'}).then(news => { if (news.newer) return elsewhere(news); }).catch(error => note(error.message));
+    else ask_elsewhere();
   });
   await resume();
   invitations(() => invite().catch(error => note(error.message)));

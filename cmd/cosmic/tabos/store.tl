@@ -6,8 +6,8 @@
 ---
 --- The desktop goes as one database in pieces. Each piece is sealed by itself, and the same bytes give the same sealed piece, so a
 --- save sends what changed. The first piece lists the others and is bound to the box and to the number of the save: the server can
---- give an old save under no new number, and a device takes none that is older than what it has seen. Each save names the one before it, so a
---- device sees where the server gave two devices different ones. A device that is new can only show the person the date.
+--- give an old save under no new number. Each save names those that it follows. So a device sees where the server went back, or gave two devices
+--- different ones: it then asks the person, and all that differs is kept. A device that is new can only show the person the date.
 ---
 --- Never change what is derived here, or how: desktops that are stored would not open.
 
@@ -44,16 +44,18 @@ local record Save
   size: integer
   --- The names of its pieces, in their order; one that comes twice is here twice.
   pieces: {string}
-  --- What stands for the pieces of the save before it ([`digest`]).
-  before: string
+  --- What stands for the saves before it, the newest first ([`digest`]).
+  after: {string}
 end
 
 --- How the server stands beside this device.
 local record News
-  --- The save that another device made after the last one that this one has seen, or nil.
+  --- The save there that is not the last one that this device has seen, or nil.
   newer?: Save
-  --- Whether something changed here since then.
+  --- Whether something changed here since that last one, or it is not known what did.
   changed: boolean
+  --- Whether that save does not follow the last one: the server went back, or it is long ago.
+  apart: boolean
 end
 
 --- What came of a save.
@@ -84,11 +86,18 @@ local PIECE <const> = 250 * 4096
 local LIST_MOST <const>, MOST <const> = 1 << 20, 1 << 28
 --- The doors that one passkey may have had: the server never opens one again that was deleted.
 local DOORS_MOST <const> = 20
+--- How many saves one names that it follows, and how much of the digest of each: a device that was away for more of them asks the person.
+local AFTER_MOST <const>, AFTER_LENGTH <const> = 2000, 16
 
 --- The object that `text` is, empty where it is none.
 local function object(text: string): {string: Json.Value}
   local held, _ = Json.decode_object(text)
   return held or {}
+end
+
+--- What stands for the pieces of a save.
+local function digest(pieces: {string}): string
+  return Hash.hex_sha256(table.concat(pieces, " "))
 end
 
 --- The boxes, the pieces and the keys of the desktop that is stored.
@@ -110,8 +119,8 @@ local class Store
   --- Until when, on the clock that only goes on, no save goes by itself, as the server says; and the mark of a desktop that was too large for it.
   mut wait: integer
   mut full: string
-  --- The mark of the desktop that is saved now.
-  mut marked: string
+  --- Whether a [`Stored.settle`] is on its way, and nothing here changed by it yet.
+  mut settling: boolean
   --- Whether the person goes on with what is here, and what comes is too late.
   mut stay: boolean
 
@@ -145,8 +154,11 @@ local class Store
     local last, why = Json.encode({ number = number, at = at, mark = mark, pieces = Json.array(list) })
     if last == nil then return nil, why end
     self.took = {}
+    -- Those before it, for the saves to come.
+    local was, _, _, before = self:last()
+    local after = if number == 0 then "" elseif was == 0 then self:kept("store.after") else digest(before):sub(1, AFTER_LENGTH) .. " " .. self:kept("store.after") end
     return self.keys.db:transact(function(): (true) | (nil, Failure)
-      for name, value in pairs({ ["store.last"] = last, ["store.tried"] = "" }) do
+      for name, value in pairs({ ["store.last"] = last, ["store.tried"] = "", ["store.after"] = after:sub(1, AFTER_MOST * (AFTER_LENGTH + 1)) }) do
         local ok, why2 = self.keys:write(name, value)
         if ok == nil then return nil, why2 end
       end
@@ -192,7 +204,6 @@ local function refused(store: Store, reply: Reply): Failure
   if reply.status == 429 then
     store.wait = Clock.monotonic_ns() + Clock.seconds(math.min(math.max(Json.integer_of(more["wait"]) or 60, 60), 86400))
   end
-  if reply.status == 413 then store.full = store.marked end
   local said = Json.string_of(more["why"])
   return Failure.new("the store refused: " .. (if said ~= nil then (said:sub(1, 200):gsub("[^%w%p ]", " ")) else "status " .. tostring(reply.status) end))
 end
@@ -297,6 +308,8 @@ local function put(store: Store, box: Box, sealed: string): (string) | (nil, Fai
   local name = Hash.hex_sha256(sealed)
   local got, why = store:ask(box, "PUT", "/piece/" .. name, sealed)
   if got == nil then return nil, why end
+  -- The box is full of what nothing holds, which goes in time.
+  if got.status == 413 then store.wait = Clock.monotonic_ns() + Clock.hours(1) end
   if got.status ~= 201 then return nil, refused(store, got) end
   return name
 end
@@ -363,12 +376,11 @@ local function newest(store: Store, key: string): (Save | false) | (nil, Failure
   for i, name in ipairs(Json.array_of(list["pieces"]) or {}) do
     pieces[i] = Json.string_of(name) or ""
   end
-  return { number = number, at = Json.integer_of(list["at"]) or 0, size = Json.integer_of(list["size"]) or 0, pieces = pieces, before = Json.string_of(list["before"]) or "" }
-end
-
---- What stands for the pieces of a save.
-local function digest(pieces: {string}): string
-  return Hash.hex_sha256(table.concat(pieces, " "))
+  local after: mut {string} = {}
+  for i, name in ipairs(Json.array_of(list["after"]) or {}) do
+    after[i] = Json.string_of(name) or ""
+  end
+  return { number = number, at = Json.integer_of(list["at"]) or 0, size = Json.integer_of(list["size"]) or 0, pieces = pieces, after = after }
 end
 
 --- Whether `there` is what this device saved, or a save of its own whose answer was lost: then it is the last one from now on.
@@ -390,23 +402,29 @@ local function news(store: Store): (News) | (nil, Failure)
   if save == nil then return nil, why2 end
   local changed = mark ~= was
   if save == false then
-    if number > 0 then return nil, Failure.mismatch("the store has lost what this device saved") end
-    return { changed = changed, newer = nil }
+    if number == 0 then return { changed = changed, apart = false, newer = nil } end
+    -- It lost all: this device begins anew.
+    local gone, why4 = Carry.apart(store.keys)
+    if gone == nil then return nil, why4 end
+    gone, why4 = store:note(0, 0, "", {}, false)
+    if gone == nil then return nil, why4 end
+    return { changed = true, apart = false, newer = nil }
   end
-  if save.number < number then
-    return nil, Failure.mismatch("the store gives an older desktop than this device has seen: nothing was taken from it")
+  if save.number == number and digest(save.pieces) == digest(pieces) then
+    return { changed = changed, apart = false, newer = nil }
   end
-  if save.number == number then
-    if digest(save.pieces) == digest(pieces) then return { changed = changed, newer = nil } end
-    -- Another device wrote the same number: the server went back meanwhile.
-    return { changed = true, newer = save }
+  if save.number > number then
+    local mine, why3 = own(store, save)
+    if mine == nil then return nil, why3 end
+    if mine then return { changed = changed, apart = false, newer = nil } end
   end
-  local mine, why3 = own(store, save)
-  if mine == nil then return nil, why3 end
-  if mine then return { changed = changed, newer = nil } end
-  -- One that does not follow what this device saved leaves that out.
-  local apart = save.number == number + 1 and save.before ~= digest(pieces)
-  return { changed = changed or apart, newer = save }
+  local follows, last = false, digest(pieces):sub(1, AFTER_LENGTH)
+  if save.number > number then
+    for _, name in ipairs(save.after) do
+      if name == last then follows = true end
+    end
+  end
+  return { changed = changed or not follows, apart = not follows, newer = save }
 end
 
 --- Sends the database in the file `path` to `box`, but for the pieces that the server has: the names of all.
@@ -448,7 +466,7 @@ local function save(store: Store, always: boolean): (Saved) | (nil, Failure)
   local box = desk_of(key)
   local mark, why = Carry.mark(store.keys, store.files)
   if mark == nil then return nil, why end
-  local number, _, was, before = store:last()
+  local _, _, was = store:last()
   if not always then
     if mark == was then return { saved = false } end
     if mark == store.full then return nil, Failure.new("it is larger than the store takes") end
@@ -456,41 +474,39 @@ local function save(store: Store, always: boolean): (Saved) | (nil, Failure)
       return nil, Failure.new("the store takes no more for now")
     end
   end
-  -- The answer to the last save was lost: whether it was held is to know first.
-  if store:kept("store.tried") ~= "" then
-    local there, why3 = newest(store, key)
-    if there == nil then return nil, why3 end
-    if there ~= false and there.number > number then
-      local mine, why4 = own(store, there)
-      if mine == nil then return nil, why4 end
-      if not mine then return { saved = false, newer = there } end
-      number, before = there.number, there.pieces
-    end
-  end
-  store.marked = mark
+  -- The server would take the next number also after it went back, and the answer to the last save may be lost: what it has is looked at first.
+  local now, why3 = news(store)
+  if now == nil then return nil, why3 end
+  if now.newer ~= nil then return { saved = false, newer = now.newer } end
+  local number, _, _, before = store:last()
   -- What is noted next is not what was tried then.
-  local cleared, why15 = store.keys:write("store.tried", "")
-  if cleared == nil then return nil, why15 end
+  local ok, why4 = store.keys:write("store.tried", "")
+  if ok == nil then return nil, why4 end
   local path = store.work .. "/stored.db"
   local _ <close> = removed(path)
   local size, why2 = Carry.gather(store.dir, path)
   if size == nil then return nil, why2 end
-  local noted, why14 = Carry.note(store.keys, path)
-  if noted == nil then return nil, why14 end
+  ok, why4 = Carry.note(store.keys, path)
+  if ok == nil then return nil, why4 end
   local at = Clock.now_ns() // 1000000
+  local after: mut {Json.Value} = {}
+  if number > 0 then after[1] = digest(before):sub(1, AFTER_LENGTH) end
+  for name in store:kept("store.after"):gmatch("%x+") do
+    if #after < AFTER_MOST then after[#after + 1] = name end
+  end
   -- What the server still has is not sent again, but for once where it says that a piece is not there.
   local known: mut {string: boolean} = {}
   for _, name in ipairs(before) do
     known[name] = true
   end
-  for _ = 1, 3 do
-    local names, why3 = sent(store, key, box, path, known)
-    if names == nil then return nil, why3 end
+  for _ = 1, 2 do
+    local names, why5 = sent(store, key, box, path, known)
+    if names == nil then return nil, why5 end
     local list: mut {Json.Value} = {}
     for i, name in ipairs(names) do
       list[i] = name
     end
-    local text, why7 = Json.encode({ at = at, size = size, pieces = Json.array(list), before = digest(before) })
+    local text, why7 = Json.encode({ at = at, size = size, pieces = Json.array(list), after = Json.array(after) })
     if text == nil then return nil, why7 end
     local sealed, why8 = seal(key, "list", box.name .. "\n" .. tostring(number + 1), text)
     if sealed == nil then return nil, why8 end
@@ -501,32 +517,22 @@ local function save(store: Store, always: boolean): (Saved) | (nil, Failure)
       all[#all + 1] = name
     end
     -- Its answer may be lost, and what is here may be another by the next one.
-    local tried, why13 = store.keys:write("store.tried", digest(names))
-    if tried == nil then return nil, why13 end
+    ok, why4 = store.keys:write("store.tried", digest(names))
+    if ok == nil then return nil, why4 end
     local got, why10 = hold(store, box, number + 1, all)
     if got == nil then return nil, why10 end
     if got.status == 201 or got.status == 200 then
-      local ok, why12 = store:note(number + 1, at, mark, names, true)
-      if ok == nil then return nil, why12 end
+      ok, why4 = store:note(number + 1, at, mark, names, true)
+      if ok == nil then return nil, why4 end
       return { saved = true }
     end
     if got.status == 409 then
-      local there, why11 = newest(store, key)
-      if there == nil then return nil, why11 end
-      if there == false or there.number <= number then
-        return nil, Failure.mismatch("the store has lost what this device saved")
-      end
-      local mine, why12 = own(store, there)
-      if mine == nil then return nil, why12 end
-      if not mine then return { saved = false, newer = there } end
-      number, before = there.number, there.pieces
-      -- It dropped what it was sent and did not hold.
-      known = {}
-      for _, name in ipairs(there.pieces) do
-        known[name] = true
-      end
-      continue
+      -- Another device saved since this one looked.
+      now, why3 = news(store)
+      if now == nil then return nil, why3 end
+      return { saved = false, newer = now.newer }
     end
+    if got.status == 413 then store.full = mark end
     if got.status ~= 400 then return nil, refused(store, got) end
     known, store.took = {}, {}
   end
@@ -564,13 +570,18 @@ local function fetched(store: Store, key: string, there: Save, path: string): (t
 end
 
 --- Brings the save `there` of the desktop of `key` together with what is here ([`Carry.replace`]): what went in a folder.
-local function taken(store: Store, key: string, there: Save, theirs: boolean, folder: string): (Carry.Aside) | (nil, Failure)
+local function taken(store: Store, key: string, there: Save, apart: boolean, theirs: boolean, folder: string): (Carry.Aside) | (nil, Failure)
   local path = store.work .. "/stored.db"
   local _ <close> = removed(path)
   local ok, why = fetched(store, key, there, path)
   if ok == nil then return nil, why end
   if store.stay then
     return nil, Failure.cancelled("what is here goes on")
+  end
+  store.settling = false
+  if apart then
+    ok, why = Carry.apart(store.keys)
+    if ok == nil then return nil, why end
   end
   -- What was noted for a save whose answer was lost goes with it.
   ok, why = store.keys:write("store.tried", "")
@@ -579,6 +590,9 @@ local function taken(store: Store, key: string, there: Save, theirs: boolean, fo
   if ok == nil then return nil, why end
   local aside, why2 = Carry.replace(store.keys, store.files, store.dir, path, { theirs = theirs, folder = folder })
   if aside == nil then return nil, why2 end
+  -- What `there` follows comes with it.
+  ok, why = store.keys:write_all({ ["store.after"] = table.concat(there.after, " "), ["store.last"] = "" })
+  if ok == nil then return nil, why end
   -- What only this device had is a change to save; and where this one goes on, so is all of it.
   local mark, why3 = Carry.mark(store.keys, store.files)
   if mark == nil then return nil, why3 end
@@ -621,7 +635,7 @@ Stored.ORIGIN = "https://cosmic-store.cosmic-as.workers.dev"
 
 --- The stored desktop of `keys` and `files`, which lie in the directory `dir`; `work` is a directory for files that go again.
 function Stored.of(keys: Home.Keys, files: Home.Files, dir: string, work: string, origin: string, send: Send): Store
-  return { keys = keys, files = files, dir = dir, work = work, origin = origin, send = send, ahead = 0, turn = Poll.lock("tabos: outside its run"), took = {}, wait = 0, full = "", marked = "", stay = false }
+  return { keys = keys, files = files, dir = dir, work = work, origin = origin, send = send, ahead = 0, turn = Poll.lock("tabos: outside its run"), took = {}, wait = 0, full = "", settling = false, stay = false }
 end
 
 --- Waits until nothing else reads or writes the desktop of `store`: what lets the next one go on when it ends.
@@ -629,6 +643,16 @@ local function alone(store: Store): (Defer) | (nil, Failure)
   local held, why = store.turn:acquire()
   if held == nil then return nil, why end
   return Defer.new(function() store.turn:release() end)
+end
+
+--- Has the passkey of `secret` open the stored desktop of `key`, which is this one.
+local function hung(store: Store, secret: string, key: string): (true) | (nil, Failure)
+  -- Until that is done, `cosmic store` says that it is not.
+  local ok, why = store.keys:write("store.due", "yes")
+  if ok == nil then return nil, why end
+  ok, why = hang(store, secret, key, store:kept("store.invite"))
+  if ok == nil then return nil, why end
+  return store.keys:write("store.due", "")
 end
 
 --- The key of the desktop, once its box is made with `invite`: nothing is in it yet.
@@ -686,10 +710,10 @@ function Stored.begin(store: Store, invite: string, secret: string): (true) | (n
   local saved, why5 = save(store, true)
   if saved == nil then return nil, why5 end
   if not saved.saved then return nil, Failure.new("another device saved this desktop meanwhile") end
-  -- The door last: what it opens is there.
-  local ok, why4 = hang(store, secret, key, invite)
+  -- The door last: what it opens is there. From then on another device may have it, so this one keeps it from now.
+  local ok, why4 = store.keys:write_all({ ["store.on"] = "yes", ["store.invite"] = invite })
   if ok == nil then return nil, why4 end
-  return store.keys:write_all({ ["store.on"] = "yes", ["store.invite"] = invite })
+  return hung(store, secret, key)
 end
 
 --- Gives another passkey, that of `secret`, a door to the desktop that is stored.
@@ -699,12 +723,7 @@ function Stored.door(store: Store, secret: string): (true) | (nil, Failure)
   local _ <close> = turn
   local key = Codec.unhex(store:kept("store.key"))
   if key == nil or not store:on() then return nil, Failure.new("this desktop is not stored") end
-  -- Until that is done, `cosmic store` says that it is not.
-  local ok, why = store.keys:write("store.due", "yes")
-  if ok == nil then return nil, why end
-  ok, why = hang(store, secret, key, store:kept("store.invite"))
-  if ok == nil then return nil, why end
-  return store.keys:write("store.due", "")
+  return hung(store, secret, key)
 end
 
 --- The newest save of the desktop that the passkey of `secret` opens.
@@ -747,9 +766,7 @@ function Stored.open(store: Store, secret: string, folder: string): (Carry.Aside
   store.stay = false
   local ok, why3 = store.keys:write_all({ ["store.last"] = "", ["store.tried"] = "" })
   if ok == nil then return nil, why3 end
-  ok, why3 = Carry.apart(store.keys)
-  if ok == nil then return nil, why3 end
-  local aside, why4 = taken(store, door.key, there, true, folder)
+  local aside, why4 = taken(store, door.key, there, true, true, folder)
   if aside == nil then return nil, why4 end
   ok, why3 = store.keys:write_all({ ["store.key"] = Codec.hex(door.key), ["store.doors"] = Codec.hex(found.key) .. "\n", ["store.invite"] = door.invite, ["store.on"] = "yes" })
   if ok == nil then return nil, why3 end
@@ -785,7 +802,11 @@ function Stored.settle(store: Store, theirs: boolean, folder: string): (Carry.As
   if found == nil then return nil, why end
   local newer = found.newer
   if newer == nil then return { folder = "", paths = {}, same = false } end
-  return taken(store, key, newer, theirs, folder)
+  store.settling = true
+  local aside, why2 = taken(store, key, newer, found.apart, theirs, folder)
+  store.settling = false
+  if aside == nil then return nil, why2 end
+  return aside
 end
 
 --- Deletes the desktop at the server, with the doors that this device knows, and forgets it here. What is here stays.

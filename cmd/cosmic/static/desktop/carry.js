@@ -44,7 +44,7 @@ export function choose({at, changed}, act) {
     try { await act(theirs); box.close(); } catch (error) { said.textContent = error.message; for (const one of both) one.disabled = false; }
   }}));
   tools.append(...both);
-  box.append(el('h1', 'Another device saved this desktop'), el('p', `That was at ${new Date(at).toLocaleString()}. ${changed ? 'This one changed too. The files that only the other one has are kept in a folder.' : 'Nothing changed here since.'}`), tools, said);
+  box.append(el('h1', 'Another device saved this desktop'), el('p', `That was at ${new Date(at).toLocaleString()}. ${changed ? 'This one changed too, or the store does not know. The files that changed on the one you leave are kept in a folder.' : 'Nothing changed here since.'}`), tools, said);
   document.body.append(box); box.showModal();
   return new Promise(over => box.addEventListener('close', () => { box.remove(); over(); }));
 }

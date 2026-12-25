@@ -253,11 +253,14 @@ function Carry.open(sealed: string, key: string, name: string, to: string, work:
   return keys.db:run("DELETE FROM keep WHERE name = ?1", { Home.OPENING })
 end
 
+--- What this desktop and the stored one had in common, where `agreed`: a file by its time and size, a key and a text that is not saved by its hash.
+local STORED <const> = "CREATE TABLE IF NOT EXISTS stored (agreed INTEGER, what TEXT, name TEXT, sum TEXT, PRIMARY KEY (agreed, what, name)) WITHOUT ROWID"
+
 --- Notes in `keys` which files and keys the database `path` has, which [`Carry.gather`] made: with that, [`Carry.replace`] knows later what changed
 --- since. It counts once [`Carry.agreed`] says so.
 function Carry.note(keys: Home.Keys, path: string): (true) | (nil, Failure)
   local db = keys.db
-  local ok, why = db:exec("CREATE TABLE IF NOT EXISTS stored (agreed INTEGER, what TEXT, name TEXT, sum TEXT, PRIMARY KEY (agreed, what, name)) WITHOUT ROWID")
+  local ok, why = db:exec(STORED)
   if ok == nil then return nil, why end
   ok, why = db:run("ATTACH DATABASE ?1 AS state", { path })
   if ok == nil then return nil, why end
@@ -270,6 +273,12 @@ function Carry.note(keys: Home.Keys, path: string): (true) | (nil, Failure)
       put, why3 = db:run("INSERT INTO stored VALUES (0, 'key', ?1, ?2)", { row:text(1), Hash.hex_sha256(row:blob(2)) })
       if put == nil then return nil, why3 end
     end
+    local desk, why5 = value_of(db, "state.keep", "secret.desk")
+    if desk == nil then return nil, why5 end
+    for of, text in pairs(drafts(desk)) do
+      put, why3 = db:run("INSERT INTO stored VALUES (0, 'text', ?1, ?2)", { of, Hash.hex_sha256(text) })
+      if put == nil then return nil, why3 end
+    end
     return true
   end)
   local _, _ = db:exec("DETACH DATABASE state")
@@ -279,12 +288,12 @@ end
 
 --- From now on, what was noted last is what this desktop and the stored one had in common.
 function Carry.agreed(keys: Home.Keys): (true) | (nil, Failure)
-  return keys.db:exec("DELETE FROM stored WHERE agreed; UPDATE stored SET agreed = 1")
+  return keys.db:exec(STORED .. "; DELETE FROM stored WHERE agreed; UPDATE stored SET agreed = 1")
 end
 
 --- Forgets what was noted: from now on, this desktop has nothing in common with a stored one.
 function Carry.apart(keys: Home.Keys): (true) | (nil, Failure)
-  return keys.db:exec("DROP TABLE IF EXISTS stored; CREATE TABLE stored (agreed INTEGER, what TEXT, name TEXT, sum TEXT, PRIMARY KEY (agreed, what, name)) WITHOUT ROWID")
+  return keys.db:exec(STORED .. "; DELETE FROM stored")
 end
 
 --- The secrets that go from device to device, by name, in the table `from`.
@@ -299,7 +308,7 @@ local function secrets(db: Sqlite.Handle, from: string): ({string: string}) | (n
 end
 
 --- Brings the keys of the database `state` into `keys`, where `theirs` go on: each key that only one side changed is as that side has it, and one that both
---- changed is as the side has it that goes on, but for one that is empty there. It returns how many keys came from the side that does not go on.
+--- changed is as the side has it that goes on, but for one that was removed there and is another here. It returns how many keys came from the side that does not go on.
 local function keyed(keys: Home.Keys, theirs: boolean): (integer) | (nil, Failure)
   local db = keys.db
   local mine, why = secrets(db, "main.keep")
@@ -321,7 +330,7 @@ local function keyed(keys: Home.Keys, theirs: boolean): (integer) | (nil, Failur
   for name, held in pairs(lost) do
     local won = wins[name] or ""
     local changed = common[name] ~= Hash.hex_sha256(held)
-    if held ~= "" and changed and (won == "" or common[name] == Hash.hex_sha256(won)) and held ~= won then
+    if changed and held ~= won and (won == "" or common[name] == Hash.hex_sha256(won)) then
       out[name] = held
       more = more + 1
     end
@@ -360,21 +369,21 @@ local record Replace
 end
 
 --- Brings together the desktop in the directory `dir`, which `keys` and `files` have open, and the one in the database `path`, which
---- [`Carry.gather`] made elsewhere: one of them goes on, whole. Of the files of the other, those that changed since both were the same ([`Carry.note`]) and
+--- [`Carry.gather`] made elsewhere: one of them goes on, whole. Where they had nothing in common, all that differs counts as changed. Of the files of the other, those that changed since both were the same ([`Carry.note`]) and
 --- that the one that goes on does not have as they are, are kept in a folder, and so is what was typed there and not saved. The files come first,
---- and where the keys then do not, nothing is lost, and doing it again is right.
+--- and where the tab ends before the keys, nothing is lost: the person is asked again.
 function Carry.replace(keys: Home.Keys, files: Home.Files, dir: string, path: string, how: Replace): (Aside) | (nil, Failure)
   local db = files.db
   local desks: mut {string} = {}
-  for _, name in ipairs({ "state", "kept" }) do
-    local ok, why = db:run("ATTACH DATABASE ?1 AS " .. name, { if name == "state" then path else dir .. "/keys.db" end })
-    if ok == nil then return nil, why end
-  end
   local _ <close> = Defer.new(function()
     local _, _ = db:exec("DROP TABLE IF EXISTS temp.aside")
     local _, _ = db:exec("DETACH DATABASE state")
     local _, _ = db:exec("DETACH DATABASE kept")
   end)
+  for _, name in ipairs({ "state", "kept" }) do
+    local ok, why = db:run("ATTACH DATABASE ?1 AS " .. name, { if name == "state" then path else dir .. "/keys.db" end })
+    if ok == nil then return nil, why end
+  end
   for _, from in ipairs(if how.theirs then { "kept.keep", "state.keep" } else { "state.keep", "kept.keep" } end) do
     local desk, why = value_of(db, from, "secret.desk")
     if desk == nil then return nil, why end
@@ -395,15 +404,23 @@ function Carry.replace(keys: Home.Keys, files: Home.Files, dir: string, path: st
     local made, why3 = db:exec("CREATE TEMP TABLE aside AS SELECT path, type, body, at, mode, agent FROM main.file WHERE 0")
     if made == nil then return nil, why3 end
     made, why3 = db:run("INSERT INTO aside SELECT ?1 || path, type, body, at, mode, agent FROM " .. lost .. ".file AS mine " ..
-        "WHERE path NOT LIKE '%/' AND path NOT LIKE '.old/%' AND path NOT LIKE '.old.%' " ..
+        "WHERE path NOT LIKE '%/' " ..
         "AND NOT EXISTS (SELECT 1 FROM kept.stored WHERE agreed = 1 AND what = 'file' AND name = mine.path AND sum = mine.at || ' ' || length(mine.body)) " ..
         "AND NOT EXISTS (SELECT 1 FROM " .. wins .. ".file AS theirs WHERE theirs.path = mine.path AND theirs.body = mine.body)", { folder })
     if made == nil then return nil, why3 end
     local typed = drafts(desks[2]!)
     for of, text in pairs(drafts(desks[1]!)) do
       if typed[of] == text then continue end
-      made, why3 = db:run("INSERT INTO aside SELECT ?1, 'text/plain; charset=utf-8', ?2, ?3, NULL, 0 WHERE NOT EXISTS (SELECT 1 FROM " .. wins .. ".file WHERE path = ?4 AND body = ?2)",
-        { folder .. of .. ".unsaved", Sqlite.blob(text), Clock.now_ns() // 1000000, of })
+      local name = folder .. of .. ".unsaved"
+      while true do
+        local there, why5 = db:rows("SELECT 1 FROM aside WHERE path = ?1", { name })
+        if there == nil then return nil, why5 end
+        if #there == 0 then break end
+        name = name .. ".unsaved"
+      end
+      made, why3 = db:run("INSERT INTO aside SELECT ?1, 'text/plain; charset=utf-8', ?2, ?3, NULL, 0 WHERE NOT EXISTS (SELECT 1 FROM " .. wins .. ".file WHERE path = ?4 AND body = ?2) " ..
+          "AND NOT EXISTS (SELECT 1 FROM kept.stored WHERE agreed = 1 AND what = 'text' AND name = ?4 AND sum = ?5)",
+        { name, Sqlite.blob(text), Clock.now_ns() // 1000000, of, Hash.hex_sha256(text) })
       if made == nil then return nil, why3 end
     end
     local rows, why4 = db:rows("SELECT path FROM aside ORDER BY path")

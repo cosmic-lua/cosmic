@@ -52,7 +52,7 @@ other devices. On its own, it says how the store stands.
   off   deletes the stored desktop. What each device has stays there.
 
 It takes your files, your keys and your windows. The keys of a tailnet's machine stay on their device.
-Where two devices changed apart, you say which one goes on, and what files only the other has are kept in a folder. Where
+Where two devices changed apart, you say which one goes on, and the files that changed on the other are kept in a folder. Where
 both have a key for the same service, that of the one that goes on is used.
 The passkey locks the desktop on this device too, as `cosmic lock` does. If you lose it, nobody can open your desktop, there
 or here: not you, either.
@@ -75,7 +75,7 @@ function StoreCommand.run(store: Stored.Store, asked: Asked, trouble: string, sp
   local on = store:on()
   if verb == nil then
     if not on and store:kept("store.key") ~= "" then
-      return { text = "The store has a part of this desktop, and no other device opens it yet: `cosmic store on` goes on, and `cosmic store off` deletes it.\n" }
+      return { text = "The store has a part of this desktop, which no other device can open: `cosmic store on` goes on, and `cosmic store off` deletes it.\n" }
     end
     if not on then
       return { text = "This desktop is on this device alone. `cosmic store on` keeps it for your other devices too, and `cosmic store open` brings one here.\n" }

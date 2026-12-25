@@ -249,12 +249,13 @@ local class Desk
     local newer = saved.newer
     if newer ~= nil and not self.split then
       self.split = true
-      self:event("store", { at = newer.at })
+      self:event("store", {})
     end
   end
 
   --- What the page asks of the store by itself. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
-  --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing. `door`: the passkey of `secret` opens it too.
+  --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing, and `stopped` is
+  --- whether there was one. `door`: the passkey of `secret` opens it too.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
     if self:kept("store.on") == "" then return { on = false } end
@@ -280,8 +281,9 @@ local class Desk
       return { on = true }
     end
     if what == "stay" then
-      self:store().stay = true
-      return { on = true }
+      local there = self:store()
+      there.stay = true
+      return { on = true, stopped = there.settling }
     end
     local theirs = ask["theirs"] == true
     local aside, why = Store.settle(self:store(), theirs, (if theirs then "before-" else "elsewhere-" end) .. (Json.string_of(ask["stamp"]) or ""))

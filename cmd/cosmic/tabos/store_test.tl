@@ -28,7 +28,7 @@ end
 local record Box
   kind: string
   mut held: mut {Held}
-  pieces: mut {string: string}
+  mut pieces: mut {string: string}
   mut gone: boolean
 end
 
@@ -296,10 +296,12 @@ local function test_a_server_that_lies_is_found_out(tmp: string)
       local got, why = Stored.look(mac)
       assert(got == nil and why.message:find(says, 1, true) ~= nil, what)
     end
-    refused("an old save", "older", { held[2]! })
-    refused("nothing", "lost", {})
     -- An old one under a new number.
     refused("a renumbered save", "not what was saved", { { number = 3, pieces = held[2]!.pieces } })
+    -- One that went back is no news to take unasked, and one that lost all gets all again.
+    box.held = { held[2]! }
+    local news = assert(Stored.look(mac))
+    assert(news.newer ~= nil and news.changed and news.apart)
     box.held = held
     for name, body in pairs(box.pieces) do
       box.pieces[name] = body:sub(1, -2) .. string.char(body:byte(-1)! ~ 1)
@@ -450,15 +452,15 @@ local function test_keys_of_both_stay(tmp: string)
   Poll.run(function()
     local it = server()
     local mac, phone = pair(it, tmp, function(on: Stored.Store)
-      assert(on.keys:write_all({ ["secret.github"] = "old", ["secret.openai"] = "both", ["wireguard.config"] = "of the mac", ["wireguard.token"] = "its token", ["secret.suffix"] = "mac.ts.net" }))
+      assert(on.keys:write_all({ ["secret.github"] = "old", ["secret.openai"] = "both", ["secret.leaked"] = "a key", ["wireguard.config"] = "of the mac", ["wireguard.token"] = "its token", ["secret.suffix"] = "mac.ts.net" }))
       assert(on.keys:write("tab.control", "https://control.example"))
     end)
     assert(phone:kept("wireguard.token") == "its token" and phone:kept("secret.suffix") == "mac.ts.net")
     assert(phone.keys:write_all({ ["secret.github"] = "new", ["secret.openai"] = "", ["secret.suffix"] = "phone.ts.net" }))
     assert(Stored.save(phone, false))
-    assert(mac.keys:write_all({ ["secret.anthropic"] = "of the mac" }))
+    assert(mac.keys:write_all({ ["secret.anthropic"] = "of the mac", ["secret.leaked"] = "" }))
     assert(Stored.settle(mac, true, "before"))
-    assert(mac:kept("secret.github") == "new" and mac:kept("secret.anthropic") == "of the mac" and mac:kept("secret.openai") == "" and mac:kept("secret.suffix") == "mac.ts.net")
+    assert(mac:kept("secret.github") == "new" and mac:kept("secret.anthropic") == "of the mac" and mac:kept("secret.openai") == "" and mac:kept("secret.leaked") == "" and mac:kept("secret.suffix") == "mac.ts.net")
     assert(assert(Stored.save(mac, false)).saved, "the key that only the mac had goes to the others")
     assert(phone.keys:write("secret.openrouter", "of the phone"))
     assert(Stored.settle(phone, false, "elsewhere"))
@@ -487,27 +489,105 @@ local function test_what_is_typed_and_not_saved_is_kept(tmp: string)
   end)
 end
 
-local function test_a_store_that_went_back_is_seen(tmp: string)
+local function test_a_store_that_went_back_loses_nothing(tmp: string)
+  Poll.run(function()
+    for _, theirs in ipairs({ true, false }) do
+      for more = 1, 3 do
+        local it = server()
+        local mac, phone = pair(it, tmp .. "/" .. tostring(theirs) .. tostring(more), function(on: Stored.Store)
+          assert(on.files:write("a.txt", "one"))
+        end)
+        assert(Stored.settle(mac, true, "before"))
+        local first = desk(it).held
+        local all: mut {string: string} = {}
+        for name, body in pairs(desk(it).pieces) do
+          all[name] = body
+        end
+        assert(mac.files:write("mac.txt", "of the mac"))
+        assert(assert(Stored.save(mac, false)).saved)
+        desk(it).held = first
+        for name, body in pairs(all) do
+          desk(it).pieces[name] = body
+        end
+        assert(mac.files:write("mac2.txt", "of the mac too"))
+        local early = assert(Stored.save(mac, false))
+        assert(not early.saved and early.newer ~= nil, "it went back, and nothing is written over it")
+        for i = 1, more do
+          assert(phone.files:write("phone.txt", "of the phone " .. tostring(i)))
+          assert(assert(Stored.save(phone, false)).saved)
+        end
+        local news = assert(Stored.look(mac))
+        assert(news.newer ~= nil and news.changed and news.apart)
+        assert(not assert(Stored.save(mac, false)).saved)
+        assert(Stored.settle(mac, theirs, "aside"))
+        assert(assert(Stored.save(mac, false)).saved)
+        for _, body in ipairs({ "of the mac", "of the mac too", "of the phone " .. tostring(more) }) do
+          assert(has(mac, body), body)
+        end
+        news = assert(Stored.look(phone))
+        assert(news.newer ~= nil and not news.apart and not news.changed)
+        assert(Stored.settle(phone, true, "before"))
+        assert(has(phone, "of the mac") and has(phone, "of the phone " .. tostring(more)))
+        -- And one that has nothing gets it again.
+        desk(it).held, desk(it).pieces = {}, {}
+        assert(phone.files:write("b.txt", "b"))
+        assert(assert(Stored.save(phone, false)).saved)
+        assert(#desk(it).held == 1)
+      end
+    end
+  end)
+end
+
+local function test_what_an_agent_wrote_over_is_kept(tmp: string)
   Poll.run(function()
     local it = server()
     local mac, phone = pair(it, tmp, function(on: Stored.Store)
       assert(on.files:write("a.txt", "one"))
     end)
-    local first = desk(it).held
-    assert(Stored.settle(mac, true, "before"))
-    assert(mac.files:write("mac.txt", "of the mac"))
-    assert(Stored.save(mac, false))
-    desk(it).held = first
-    assert(phone.files:write("phone.txt", "of the phone"))
+    assert(phone.files:write("b.txt", "b"))
     assert(Stored.save(phone, false))
-    -- The same number, and another content.
-    local news = assert(Stored.look(mac))
-    assert(news.newer ~= nil and news.changed)
-    assert(mac.files:write("mac.txt", "of the mac, again"))
-    assert(Stored.save(mac, false))
-    -- The phone is told to ask, though nothing changed there.
-    news = assert(Stored.look(phone))
-    assert(news.newer ~= nil and news.changed)
+    assert(mac.files:write("a.txt", "of the person"))
+    assert(mac.files:save({ { path = "a.txt", body = function(): (string) | (nil, Failure)
+      return "of the agent"
+    end } }, {}, true))
+    assert(Stored.settle(mac, true, "before"))
+    assert(has(mac, "of the person") and has(mac, "of the agent"))
+  end)
+end
+
+local function test_a_hand_over_with_an_open_editor_leaves_nothing_behind(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.files:write("a.txt", "one"))
+    end)
+    assert(Stored.settle(mac, true, "before"))
+    local here, there = mac, phone
+    for i = 1, 4 do
+      assert(here.keys:write("secret.desk", assert(Json.encode({ all = Json.array({ { key = "edit a.txt", draft = "words " .. tostring(i) } }) }))))
+      assert(assert(Stored.save(here, false)).saved)
+      local news = assert(Stored.look(there))
+      assert(news.newer ~= nil and not news.changed)
+      assert(#assert(Stored.settle(there, true, "before")).paths == 0)
+      assert(not assert(Stored.save(there, false)).saved)
+      here, there = there, here
+    end
+  end)
+end
+
+local function test_a_begin_that_was_cut_off_keeps_what_others_have(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = device(it, tmp, "mac"), device(it, tmp, "phone")
+    assert(Stored.begin(mac, INVITE, ONE))
+    -- As where the tab ended once the door was there.
+    assert(mac.keys:write("store.due", "yes"))
+    assert(Stored.open(phone, ONE, "before"))
+    assert(phone.files:write("b.txt", "b"))
+    assert(Stored.save(phone, false))
+    assert(Stored.open(mac, OTHER, "before") == nil and not desk(it).gone)
+    assert(Stored.door(mac, ONE))
+    assert(mac:kept("store.due") == "" and assert(Stored.look(mac)).newer ~= nil)
   end)
 end
 
@@ -528,6 +608,10 @@ local function test_a_save_goes_on_and_waits_as_it_is_told(tmp: string)
       it.only = 2
       tries = tries + 1
       local ok = Stored.begin(mac, INVITE, ONE)
+      if mac:on() then
+        it.only = nil
+        ok = Stored.door(mac, ONE)
+      end
     until ok == true or tries == 9
     it.only = nil
     assert(mac:on() and tries < 9)
