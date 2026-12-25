@@ -9,7 +9,8 @@
 --- - `listen:<host>:<port>:<backlog>`, a port of the page's own loopback to listen at, 0 for one the page picks: it is
 ---   readable while a connection waits, what it reads is the port, and `accept:<port>` takes the connection. A program of the
 ---   page reaches it by `tcp:` and a loopback address, and the page itself by the host's `connect`;
---- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere.
+--- - `unix:<path>`, a service of the page at the path a daemon's socket has elsewhere;
+--- - `ws:` and `wss:` URLs, a WebSocket of the browser's, whose subprotocols stand after a `#`.
 ---
 --- And a program has the page start another ([`Pages.run`]), as a shell does each command and an agent its worker:
 --- `exec:<id>:<json>` starts it and gives its status, and `in:<id>`, `out:<id>` and `err:<id>` are its streams.
@@ -25,6 +26,7 @@ local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
+local Wasm = require("internal.cosmic.wasm")
 local raw_socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 
@@ -34,7 +36,7 @@ local LOOK_NS <const> = Clock.ms(100)
 --- One stream of the page's, which [`Connection.over`] carries.
 local class PageStream is Connection.Carrier
   fd: integer
-  --- What it leads to.
+  --- What it leads to, up to a query, a `#` or a `{`: what follows may hold a token.
   url: string
   mut open: boolean
   mut limit?: integer
@@ -118,7 +120,7 @@ local class PageStream is Connection.Carrier
     -- What is there to read would end a wait for the end, so this looks now and then.
     while not self:gone() do
       local left = if ends ~= nil then ends - Clock.monotonic_ns() else LOOK_NS end
-      if left <= 0 then return nil, Failure.timeout(self.url) end
+      if left <= 0 then return nil, Failure.timeout(self.url .. ": timed out") end
       local ok, why = Clock.sleep(math.min(left, LOOK_NS))
       if ok == nil then return nil, why end
     end
@@ -150,13 +152,19 @@ end
 local record Pages
   type PageStream = PageStream
   type Run = Run
+
+  --- Opens a WebSocket to a `wss://` or `ws://` URL, offering `protocols`, as a stream of bytes: what each binary message
+  --- holds, in order, with no mark of where one ends. It is open once this returns, and has `within_ns` to become so. Nil
+  --- outside a web page, where a program dials itself; a test may set its own.
+  mut web_socket?: function(url: string, protocols: {string}, within_ns: integer): (Stream.Duplex) | (nil, Failure)
 end
 
 --- The stream `url` leads to, which the page may not have opened yet.
 function Pages.open(url: string): (PageStream) | (nil, Failure)
   local fd, why, errno = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)
-  if fd == nil then return nil, Failure.of_errno(errno, url .. ": " .. why) end
-  return { fd = fd, url = url, open = true, limit = nil, skip = nil }
+  local named = url:match("^[^?#{]*") or ""
+  if fd == nil then return nil, Failure.of_errno(errno, named .. ": " .. why) end
+  return { fd = fd, url = named, open = true, limit = nil, skip = nil }
 end
 
 --- A connection by the stream of `url`, once the page has made it, which it is given `within_ns` for, nil for no limit.
@@ -174,14 +182,20 @@ function Pages.connect(url: string, within_ns?: integer, timeout_ns?: integer): 
   if made ~= nil and (stream:state() & (sys.POLLERR | sys.POLLIN)) == sys.POLLERR then
     -- A read says which.
     local _, refused = stream:read(1)
-    made, late = nil, refused or Failure.new(url .. ": refused")
+    made, late = nil, refused or Failure.new(stream.url .. ": refused")
   end
   if made == nil then
     local why_not = late!
-    return nil, if why_not.kind == "timeout" then Failure.timeout(url) else why_not end
+    return nil, if why_not.kind == "timeout" then Failure.timeout(stream.url .. ": timed out") else why_not end
   end
   waiting = false
   return Connection.over(stream, nil, timeout_ns, nil, stream.fd)
+end
+
+if Wasm.here then
+  Pages.web_socket = function(url: string, protocols: {string}, within_ns: integer): (Stream.Duplex) | (nil, Failure)
+    return Pages.connect(url .. "#" .. table.concat(protocols, ","), within_ns)
+  end
 end
 
 --- Listens at `port` of the page's loopback, and gives the descriptor to wait on, and the port.

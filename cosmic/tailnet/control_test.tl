@@ -15,13 +15,16 @@ local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
+local Pages = require("internal.cosmic.page_stream")
 local Noise = require("cosmic.tailnet.noise")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local Url = require("cosmic.url")
 local Time = require("cosmic.time")
+local Tls = require("cosmic.tls")
 local Test = require("cosmic.test")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -301,6 +304,7 @@ end
 --- A WebSocket takes the handshake in its URL, offers control's
 --- subprotocol, and carries the connection with no HTTP/1.1 before it.
 local function test_control_over_a_web_socket()
+  local _ <close> = Defer.new(function() Pages.web_socket = nil end)
   local control, machine, node = TailKey.generate(), TailKey.generate(), TailKey.generate()
   Poll.run(function()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
@@ -313,12 +317,12 @@ local function test_control_over_a_web_socket()
         respond(p, r.stream, 200, '{"MachineAuthorized":true,"User":{"ID":4}}')
       end)
     end)
-    local client = assert(Control.connect({ url = "http://control.example:81", machine = machine, control_key = control.public,
-      web_socket = function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
-        assert(#protocols == 1 and protocols[1] == "tailscale-control-protocol")
-        asked = url
-        return Net.connect(listener.address, { timeout_ns = LIMIT })
-      end }))
+    Pages.web_socket = function(url: string, protocols: {string}, _: integer): (Stream.Duplex) | (nil, Failure)
+      assert(#protocols == 1 and protocols[1] == "tailscale-control-protocol")
+      asked = url
+      return Net.connect(listener.address, { timeout_ns = LIMIT })
+    end
+    local client = assert(Control.connect({ url = "http://control.example:81", machine = machine, control_key = control.public }))
     assert(assert(client:register({ node = node, hostname = "tab" })).machine_authorized)
     assert(client:close())
     assert(server:join(LIMIT))
@@ -328,43 +332,32 @@ end
 --- A WebSocket whose server never answers ends at the timeout, as a
 --- dialed connection does.
 local function test_a_silent_web_socket_times_out()
+  local _ <close> = Defer.new(function() Pages.web_socket = nil end)
   local control, machine = TailKey.generate(), TailKey.generate()
   Poll.run(function()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
+    Pages.web_socket = function(_: string, _: {string}, _: integer): (Stream.Duplex) | (nil, Failure)
+      return Net.connect(listener.address)
+    end
     local client, why = Control.connect({ url = "http://control.example:81", machine = machine, control_key = control.public,
-      timeout_ns = Clock.ms(50),
-      web_socket = function(_url: string, _protocols: {string}): (Stream.Duplex) | (nil, Failure)
-        return Net.connect(listener.address)
-      end })
+      timeout_ns = Clock.ms(50) })
     assert(client == nil and why.message:find("timed out", 1, true) ~= nil, tostring(why))
   end)
 end
 
---- One whose opener never opens it ends at the timeout too, and one that
---- opens it late is closed.
-local function test_a_web_socket_that_does_not_open_times_out()
+--- A page's connections take no key by a request of their own, nor a TLS client.
+local function test_a_page_needs_the_servers_key()
+  local _ <close> = Defer.new(function() Pages.web_socket = nil end)
   local control, machine = TailKey.generate(), TailKey.generate()
+  Pages.web_socket = function(_: string, _: {string}, _: integer): (Stream.Duplex) | (nil, Failure)
+    error("opened")
+  end
   Poll.run(function()
-    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
-    local late: Net.Conn? = nil
-    local opts: Control.Options = { url = "http://control.example:81", machine = machine, control_key = control.public,
-      timeout_ns = Clock.ms(50),
-      web_socket = function(_url: string, _protocols: {string}): (Stream.Duplex) | (nil, Failure)
-        Poll.shielded(function()
-          local _, _ = Clock.sleep(Clock.ms(100))
-          late = assert(Net.connect(listener.address))
-        end)
-        return late!
-      end }
-    local client, why = Control.connect(opts)
-    assert(client == nil and why.message:find("timed out", 1, true) ~= nil, tostring(why))
-    local ended = Clock.monotonic_ns() + LIMIT
-    while late == nil and Clock.monotonic_ns() < ended do local _, _ = Clock.sleep(Clock.ms(5)) end
-    local _, _ = Clock.sleep(Clock.ms(5))
-    local wrote = late!:write("x")
-    assert(wrote == nil, "the late stream is open")
-    local ok, raised = pcall(Control.connect, { url = opts.url, machine = machine, web_socket = opts.web_socket })
-    assert(not ok and tostring(raised):find("needs opts.control_key", 1, true) ~= nil, tostring(raised))
+    local none, why = Control.connect({ url = "http://control.example:81", machine = machine })
+    assert(none == nil and why.message:find("opts.control_key", 1, true) ~= nil, tostring(why))
+    local pinned, refused = Control.connect({ url = "https://control.example", machine = machine, control_key = control.public,
+      tls = assert(Tls.client()) })
+    assert(pinned == nil and refused.message:find("opts.tls", 1, true) ~= nil, tostring(refused))
   end)
 end
 

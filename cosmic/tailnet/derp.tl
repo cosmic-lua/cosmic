@@ -44,6 +44,7 @@ local Ip = require("internal.cosmic.ip")
 local Key = require("cosmic.key")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -322,12 +323,6 @@ local record Derp
     --- certificate not asked for: `derper -dev`'s server. With a URL,
     --- whose scheme says which, it raises.
     http?: boolean
-    --- Of [`Derp.connect`]: opens a WebSocket that carries bytes, in
-    --- place of a dial and an HTTP upgrade: what a program in a browser
-    --- has. Its opener checks the server's certificate by its host name,
-    --- and looks the host up, so with it `tls` raises, and a node whose
-    --- `cert_name` is another name or a certificate's hash is refused.
-    web_socket?: Exchange.WebSocketDial
     --- Of [`Derp.connect`]: how a host is looked up, as [`Net.resolve`]
     --- takes it, for tests.
     resolve?: Net.ResolveOptions
@@ -390,13 +385,13 @@ local function shared_key(secret: Key.Secret, server_key: string): (string) | (n
   return Cipher.box_key(secret, server)
 end
 
---- [`Derp.client`] with the stream's closer, and the path asked for.
+--- [`Derp.client`] with the stream's closer, the path asked for, and whether the stream is `bare`: a WebSocket, whose
+--- handshake was the upgrade.
 local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: function(): (true) | (nil, Failure),
-                         secret: Key.Secret, host: string, path: string,
-                         opts: Derp.Options): (Derp.Client) | (nil, Failure)
+                         secret: Key.Secret, host: string, path: string, opts: Derp.Options,
+                         bare: boolean): (Derp.Client) | (nil, Failure)
   local known = opts.server_key
   if known ~= nil and #known ~= KEY_BYTES then error("derp: server_key must be 32 bytes", 3) end
-  local bare = opts.web_socket ~= nil -- its handshake was the upgrade
   local request, unwritten = upgrade_request(host, path, known ~= nil)
   if request == nil then return nil, Failure.within(unwritten, "derp: the upgrade request") end
   local frames: DerpWire.Frames
@@ -477,7 +472,7 @@ function Derp.client(reader: Stream.Reader, writer: Stream.Writer, secret: Key.S
   return logged_in(reader, writer, function(): (true) | (nil, Failure)
     local _, _ = writer:close()
     return reader:close()
-  end, secret, o.host or "localhost", "/derp", o)
+  end, secret, o.host or "localhost", "/derp", o, false)
 end
 
 --- One family of addresses [`Derp.connect`] dials.
@@ -767,6 +762,10 @@ end
 --- upgrade's answer begins past 10 seconds from its request. Once logged
 --- in, a wait lasts at most [`Derp.DEAD_NS`], twice the span the server
 --- sends a keepalive in.
+---
+--- In a web page the browser opens a WebSocket, looks the host up and
+--- checks its certificate by its host name: `tls` fails there, and so does
+--- a node whose `cert_name` is another name or a certificate's hash.
 function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
                       opts?: Derp.Options): (Derp.Client) | (nil, Failure)
   if secret.alg ~= "x25519" then error("derp: the secret must be an X25519 key", 2) end
@@ -784,18 +783,18 @@ function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
     if made == nil then return nil, why end
     t = made
   end
-  local web_socket = o.web_socket
+  local web_socket = Pages.web_socket
   local conn: Stream.Duplex? = nil
   local local_host: string? = nil
   local why: Failure? = nil
   if web_socket ~= nil then
     if o.tls ~= nil then
-      error("derp: opts.tls is for a connection of its own: the TLS of opts.web_socket is its opener's", 2)
+      return nil, Failure.new("derp: a web page's connections have the browser's TLS, so opts.tls is of no use there")
     end
     if t.secure and (t.cert_sha256 ~= nil or (t.cert_name ~= nil and t.cert_name ~= t.host)) then
       return nil, Failure.new("derp: " .. t.host .. " is known by another certificate name, which a WebSocket cannot check")
     end
-    conn, why = Exchange.web_socket(web_socket, ("%s://%s%s"):format(if t.secure then "wss" else "ws" end,
+    conn, why = web_socket(("%s://%s%s"):format(if t.secure then "wss" else "ws" end,
       Exchange.authority(t.host, t.port, t.secure), t.path), { "derp" }, CONNECT_NS)
     if conn ~= nil then conn:set_timeout(CONNECT_NS) end
   else
@@ -809,7 +808,7 @@ function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
   if conn == nil then return nil, why! end
   local client, refused = logged_in(conn, conn, function(): (true) | (nil, Failure)
     return conn:close()
-  end, secret, o.host or Exchange.authority(t.host, t.port, t.secure), t.path, o)
+  end, secret, o.host or Exchange.authority(t.host, t.port, t.secure), t.path, o, web_socket ~= nil)
   if client == nil then
     local _, _ = conn:close()
     return nil, refused

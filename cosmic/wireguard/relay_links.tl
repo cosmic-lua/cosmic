@@ -6,14 +6,11 @@
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Relay = require("cosmic.wireguard.relay")
-local type Stream = require("cosmic.stream")
 local Url = require("cosmic.url")
 local WebSocket = require("cosmic.http.websocket")
-
---- Opens a WebSocket to a URL, offering subprotocols, as a stream of the bytes its binary messages hold.
-local type Dial = function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
 
 --- Which relay a tunnel goes through.
 local record Through
@@ -22,10 +19,6 @@ local record Through
   url: string
   --- The token its owner gave (`cosmic wireguard relay --token-file`), a secret.
   token: string
-  --- What opens the WebSocket, for a program whose host has its own, as a
-  --- web page has: a stream of what the binary messages hold, once the relay
-  --- has taken it. Its task is cancelled where it takes too long. Nil for [`WebSocket.connect`].
-  web_socket?: Dial
 end
 
 --- How long the relay may take to answer a WebSocket's handshake, and to take a message.
@@ -82,9 +75,9 @@ end
 --- Opens a WebSocket for `endpoint`.
 local function connected(through: Through, endpoint: string): (Link) | (nil, Failure)
   local url, protocols = asking(through, endpoint)
-  local dial = through.web_socket
+  local dial = Pages.web_socket
   if dial ~= nil then
-    local stream, why = dial(url, protocols)
+    local stream, why = dial(url, protocols, ANSWER_NS)
     if stream == nil then
       return nil, Failure.within(why, "the relay at " .. through.url .. " took no WebSocket for " .. endpoint)
     end
@@ -301,7 +294,6 @@ local class Links
 end
 
 local record RelayLinks
-  type Dial = Dial
   type Line = Line
   type Link = Link
   type Links = Links

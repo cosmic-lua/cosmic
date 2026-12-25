@@ -126,7 +126,6 @@ local Control = require("cosmic.tailnet.control")
 local type ControlMap = require("cosmic.tailnet.control_map")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local Env = require("cosmic.env")
-local type Exchange = require("cosmic.tailnet.exchange")
 local Exit = require("cosmic.tailnet.exit")
 local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
@@ -275,6 +274,7 @@ local record Options
   --- The control server's Noise key, from its `/key` where nil. An
   --- `http` control URL to a host that is not loopback needs it (headscale
   --- run in the clear): a key fetched in the clear could be anyone's.
+  --- A program in a web page always needs it.
   control_key?: Key.Public
   --- Whether control at an `https` URL with no port is tried in the
   --- clear at port 80 where the upgrade at 443 fails
@@ -319,11 +319,6 @@ local record Options
   --- or delay its packets (WireGuard still seals what they carry). The
   --- node logs a warning when the variable turns it on.
   derp_http?: boolean
-  --- Opens a WebSocket that carries bytes, by its URL and the
-  --- subprotocols to offer: control and DERP are then reached by it
-  --- alone, and no UDP socket is bound. For a program in a browser.
-  --- `control_key` has to be given with it: [`Tailnet.new`] raises.
-  web_socket?: Exchange.WebSocketDial
   --- Makes the socket that carries WireGuard's datagrams:
   --- [`Magicsock.new`] where nil. A test gives a stand-in that hands
   --- datagrams straight to another node, or binds magicsock on loopback.
@@ -958,7 +953,7 @@ local class Node is WebTailnet.Node
   --- Internal: what [`Control.connect`] takes for this node, each
   --- attempt limited to `timeout_ns` (nil for the default).
   function control_options(self, timeout_ns?: integer): Control.Options
-    return { url = self.control_url, machine = self.machine!, control_key = self.options.control_key, web_socket = self.options.web_socket,
+    return { url = self.control_url, machine = self.machine!, control_key = self.options.control_key,
       cleartext_fallback = self.options.control_cleartext_fallback, timeout_ns = timeout_ns }
   end
 
@@ -1730,7 +1725,7 @@ local class Node is WebTailnet.Node
       end
     end
     local sock, why2 = self.make_sock({
-      node = self.node_key!, disco = self.disco!, port = self.options.port, derp_http = derp_http, web_socket = self.options.web_socket,
+      node = self.node_key!, disco = self.disco!, port = self.options.port, derp_http = derp_http,
       receive = function(datagram: string, endpoint: string, _public?: string)
         device:receive(datagram, endpoint)
       end,
@@ -2987,9 +2982,6 @@ end
 function Tailnet.new(opts: Options): Node
   Poll.checked_ns(opts.followup_ns, "tailnet", "opts.followup_ns", 2)
   if opts.followup_ns == 0 then error("tailnet: opts.followup_ns must be at least 1", 2) end
-  if opts.web_socket ~= nil and opts.control_key == nil then
-    error("tailnet: opts.web_socket needs opts.control_key", 2)
-  end
   local state = opts.state
   local store: Store.State
   if state == nil then

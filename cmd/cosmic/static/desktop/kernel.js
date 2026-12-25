@@ -16,8 +16,8 @@ const MODELS = {ANTHROPIC_API_KEY: 'api.anthropic.com', OPENAI_API_KEY: 'api.ope
 // What a browser sets itself, or takes for a reason to ask the other site first.
 const OWN_HEADERS = /^(host|connection|content-length|transfer-encoding|accept-encoding|user-agent|expect|te|keep-alive|upgrade|origin|referer|cookie|sec-.*|proxy-.*)$/;
 /** The socket at which an agent finds the desktop, and the file that tells it so, beside the person's own servers. */
-const DESKTOP = '/run/desktop.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/';
-const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20;
+const DESKTOP = '/run/desktop.sock', SERVERS = '/run/servers.json', HERE = '/home/tab/', HOME = '/root/', BUILDS = '/root/.cache/cosmic/build/cache.db';
+const REQUEST_MOST = 32 << 20, FILE_MOST = 24 << 20, SEND_MOST = 1 << 20, BUILDS_MOST_MS = 120_000;
 
 /** Whether `host` is where a company's models are, which an agent itself reaches and what it starts does not. */
 export const models = host => Object.values(MODELS).includes(host);
@@ -51,6 +51,16 @@ const version = (path, number) => `.old/.${number}/${path}`;
 const base_of = path => /^(|.*?\/)\.git\//.exec(path)?.[1] ?? null;
 /** A number that differs for most bytes that do. */
 const sum = bytes => { let sum = 0; for (const byte of bytes) sum = (Math.imul(sum, 31) + byte) | 0; return sum; };
+
+/** Whether the directory `at` is in a clone of cosmic, one of the `files`. */
+function cosmics(at, files) {
+  const names = new Set(files.map(([name]) => name));
+  if (!(at + '/').startsWith(HERE)) return false;
+  for (let base = (at + '/').slice(HERE.length); ; base = base.replace(/[^/]*\/$/, '')) {
+    if (names.has(base + 'cmd/cosmic/main.tl') && names.has(base + 'bin/zig')) return true;
+    if (!base) return false;
+  }
+}
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
@@ -304,6 +314,13 @@ export class Kernel {
     if (theirs.length) { say(`what the person had stays in ${theirs.slice(0, 5).map(before).join(' ')}${theirs.length > 5 ? ` and ${theirs.length - 5} more` : ''}\n`); from.agent?.changed(theirs); }
   }
 
+  /** What was compiled of cosmic's own tree, or null where the page has none: without it `cosmic test` there takes minutes.
+   *  Each program gets it as it was published. What one adds goes to no other, as it is code that the next would run. */
+  builds() {
+    return this.compiled ??= fetch(new URL('builds.db', import.meta.url), {signal: AbortSignal.timeout(BUILDS_MOST_MS)}).then(got => got.ok ? got.blob() : null)
+      .catch(() => { this.compiled = null; return null; });
+  }
+
   /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints.
    *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
    *  `agent` is the agent (agent.js) whose program it is: the agent itself, or, with `inside`, one that the agent started.
@@ -383,6 +400,8 @@ export class Kernel {
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready()]).then(async ([files, {env: held}]) => {
       if (over) return;
       const env = {TERM: 'dumb', HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', COSMIC_BUILD_HOME: '/tmp/cosmic', ...held, ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
+      // The shell hands on what it was started with, so this comes last.
+      if (/^(build|check|fix|test)$/.test(words[0]) && cosmics(env.PWD, files)) env.COSMIC_BUILD_CACHE = BUILDS;
       const given = {}, mine = words.some(word => /^--mcp(=|$)/.test(word));
       if (agent && !inside && mine) say('the servers are those of --mcp alone, so the agent does not see the desktop\n');
       if (agent && !inside && !mine) {
@@ -392,6 +411,10 @@ export class Kernel {
         if (found) try { own = JSON.parse(decoder.decode(found[1])); if (own?.constructor !== Object) throw new Error('it is no object'); } catch (error) { say(`${config} is left out: ${error.message}\n`); }
         given[SERVERS] = encoder.encode(JSON.stringify({...own, servers: {...own.servers, desktop: {socket: DESKTOP, description: await agent.about(files.map(([path]) => path), words.some(word => /^(resume|--(continue|session|fork)(=.*)?)$/.test(word)))}}}));
         words = [...words.slice(0, 2), '--mcp', SERVERS, ...words.slice(2)];
+      }
+      if (env.COSMIC_BUILD_CACHE === BUILDS) {
+        const builds = await this.builds();
+        if (builds) given[BUILDS] = new Uint8Array(await builds.arrayBuffer());
       }
       // What an agent starts asks no model.
       if (inside) for (const name of Object.keys(MODELS)) delete env[name];

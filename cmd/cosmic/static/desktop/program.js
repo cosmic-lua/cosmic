@@ -40,6 +40,9 @@ const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.s
 const beyond = path => outside(path) === null && path !== '/cosmic.db', held = new Map();
 let away = false;
 
+/** Where a build of cosmic's own tree keeps what it compiled. The page gives what is there at first (`builds` in kernel.js). */
+const BUILDS = '/root/.cache/cosmic/build/cache.db';
+
 const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
 const NONE = new Uint8Array(), contents = node => node.bytes.bytes.subarray(0, node.bytes.size);
 const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -57,8 +60,12 @@ function take(name, bytes, mode) {
   if (mode !== undefined || !modes.has(name)) modes.set(name, host.nodes.get(path).mode);
 }
 
-/** Tells the page what the program changed since the last time. */
+/** The bytes that `changes` last found at each path, and how often they had changed. */
+let found = new Map();
+/** Tells the page what the program changed since the last time. What did not change is not read, as a clone of cosmic is 100 MB. */
 function changes() {
+  const known = found;
+  found = new Map();
   const put = [], gone = [], seen = new Set();
   const parents = new Set();
   for (const path of host.nodes.keys()) parents.add(path.slice(0, path.lastIndexOf('/')));
@@ -70,6 +77,9 @@ function changes() {
     const name = empty ? outside(path) + '/' : node.kind === 'file' && node.bytes ? outside(path) : null;
     if (!name) continue;
     seen.add(name);
+    const last = known.get(path);
+    if (!empty) found.set(path, {bytes: node.bytes, count: node.bytes.changes});
+    if (!empty && last?.bytes === node.bytes && last.count === node.bytes.changes && kept.has(name) && modes.get(name) === node.mode) continue;
     const bytes = empty ? NONE : contents(node), was = kept.get(name);
     if (was && same(was, bytes) && (empty || modes.get(name) === node.mode)) continue;
     const now = bytes.slice();
@@ -111,6 +121,10 @@ self.onmessage = async ({data}) => {
     send({out: bytes.slice(), fd});
   }});
   host.parents(HERE); host.parents(HOME);
+  if (given[BUILDS]) {
+    host.nodes.get(BUILDS).mode = 0o600;
+    for (let at = BUILDS.lastIndexOf('/'); at > HOME.length; at = BUILDS.lastIndexOf('/', at - 1)) host.nodes.get(BUILDS.slice(0, at)).mode = 0o700;
+  }
   for (const [name, , mode] of files) if (name.endsWith('/')) host.parents(inside(name)); else { const node = host.nodes.get(inside(name)); node.mode = mode ?? node.mode; modes.set(name, node.mode); }
   for (const [path, node] of host.nodes) held.set(path, node);
   host.stdin.opened();
