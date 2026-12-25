@@ -66,8 +66,8 @@ bool cosmic_surface_push_removed_library (lua_State *L, const char *name);
 /* Says that the program's main function runs in the coroutine `L`, as where
  * its host needs the thread back while it waits (core/wasm/entry.c): C that
  * asks for a module there is the core's own, as on the main thread. No other
- * core calls it, and macOS keeps a function that nothing calls, which its
- * suite then refuses as one no test enters. */
+ * core has it: nothing would call it there, and the suite on macOS counts
+ * such a function and refuses it as one no test enters. */
 #if defined(__wasm__)
 void cosmic_surface_set_main (lua_State *L);
 #endif

@@ -34,7 +34,7 @@ local function test_to_value_of_a_shared_ladder_is_linear()
 end
 
 --- Numbers far from 1, and those that no table of powers settles, cost some tens of times a plain one. libc's strtod, which they went to
---- once, takes 90 to 460 times as long for them, and a peer may send nothing else. The dearest here costs 33 times a plain one on
+--- once, takes 90 to 460 times as long for most of them, and a peer may send nothing else. The dearest here costs 33 times a plain one on
 --- x86_64 Linux and about 60 on macOS, so the limit stands above both and below what strtod took for 1e300.
 local function test_no_number_is_slow_to_read()
   local function many(number: string): string
