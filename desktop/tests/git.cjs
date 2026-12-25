@@ -1,0 +1,46 @@
+// From a clone to a pull request in the tab, against the stand-in for GitHub of github.tl, and what the token is kept from.
+// run.mjs makes the repository, WORK/hub, and starts github.tl.
+const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('child_process');(async()=>{
+ const TOKEN='github_pat_0123456789abcdefghij',DIR=L.dir+'/git';require('fs').rmSync(DIR,{recursive:true,force:true});
+ const t=await L.open(DIR),asked=[];
+ const forward=async route=>{const q=route.request(),h=q.headers(),cors={'access-control-allow-origin':'*','access-control-allow-headers':'authorization, content-type','access-control-allow-methods':'GET, POST, PATCH'};
+  if(q.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
+  asked.push(`${q.method()} ${q.url()} ${h.authorization??''}`);assert(!h['x-github-api-version']);
+  const a=await fetch('http://127.0.0.1:8091/',{method:'POST',body:q.postDataBuffer()??'',headers:{'x-method':q.method(),'x-url':q.url(),...(h.authorization?{'x-token':h.authorization}:{})}});
+  return route.fulfill({status:a.status,headers:cors,body:Buffer.from(await a.arrayBuffer())});};
+ for(const host of ['api.github.com','raw.githubusercontent.com'])await t.ctx.route(`https://${host}/**`,forward);
+ const has=async(line,...parts)=>{const said=await t.run(line);for(const part of parts)assert(said.includes(part),`${line}: no ${part}`);return said;};
+ await t.idle();
+ await has('git clone https://github.com/owner/repo','into repo, with its newest commit only');
+ assert(asked.every(line=>line.endsWith(' ')),'no token yet');
+ await has('cd repo; git status; ls -a','on branch main, level with origin/main','nothing changed','run.sh');
+ await has('git switch -c topic','on the new branch topic');
+ await has('echo changed >> a.txt; mkdir -p new; echo one > new/b.txt; git status','changed    a.txt','new/b.txt');
+ await has('git diff','+changed');
+ await has('git add . && git commit -m "Change it"','no author identity');
+ await has('git config --global user.name "Ann Öberg"; git config --global user.email ann@example.com; git commit -m "Change it"','committed');
+ await has('git push','cosmic key github');
+ await t.type('cosmic key github');await t.p.waitForFunction(()=>/GitHub token/.test([...document.querySelectorAll('.term')].at(-1).innerText));
+ await t.type(TOKEN);await t.idle();assert(!(await t.text()).includes(TOKEN));
+ await has('git pr','https://github.com/owner/repo/pull/');
+ await has('git status','level with origin/topic');
+ const git=(...a)=>execFileSync('git',['-C',L.dir+'/hub',...a],{encoding:'utf8'});
+ assert.equal(git('log','-1','--format=%an|%s','topic').trim(),'Ann Öberg|Change it');
+ assert.equal(git('diff','--stat','main','topic').trim().split('\n').length,3,'the two files alone');
+ git('fsck','--strict');
+ // A program sees no token, and one that sends the stand-in for it gets no answer.
+ await has('env | grep -c TOKEN; cosmic -e \'print(require("cosmic.env").get("GITHUB_TOKEN"))\'','nil');
+ // Nor does a `git` that a program starts: it cannot push.
+ for(const how of [{},{inside:true,guarded:true,typed:true}]){const said=await t.p.evaluate(async how=>{let text='';const one=tab.kernel.start(['git','push'],{...how,env:{PWD:'/home/tab/repo'},out:bytes=>{text+=new TextDecoder().decode(bytes);}});return `${await one.done} ${text}`;},how);assert(said.startsWith('5 ')&&said.includes('GitHub takes a push only with a token'),said);}
+ // What the tab cannot keep fails the program that wrote it.
+ await has('cosmic -e \'assert(require("cosmic.fs").write("big", ("x"):rep(25 << 20)))\'; echo "status $?"','big was not kept','status 5');
+ const before=asked.length;
+ const held=await t.p.evaluate(async()=>{const out=[],ask=(git,host,method,path,extra={})=>new Promise(done=>tab.kernel.fetched({host,port:443,agent:false,git},{method,path,headers:[['authorization','Bearer github-token-kept-by-this-tab']]},new Uint8Array(),m=>{if(m.why||m.end)done(m.why??'answered');},new AbortController().signal));
+  for(const one of [[false,'api.github.com','GET','/repos/owner/repo'],[true,'api.github.example','GET','/repos/owner/repo'],[true,'api.github.com','GET','/user'],[true,'api.github.com','DELETE','/repos/owner/repo'],[true,'api.github.com','PUT','/repos/owner/repo/contents/x'],[true,'api.github.com','POST','/repos/owner/repo/hooks'],[true,'api.github.com','GET','/repos/owner/repo/../../../user'],[true,'api.github.com','GET','/repos/owner/repo/git/%2e%2e/hooks'],[true,'api.github.com','POST','/repos/owner/repo/actions/secrets'],[true,'raw.githubusercontent.com','GET','/owner/repo/main/a.txt'],[true,'api.github.com','PATCH','/repos/owner/repo/git/refs/tags/x']])out.push(one.join(' ')+': '+await ask(...one));return out;});
+ for(const line of held)assert(line.includes('alone, for `git`'),line);
+ assert.equal(asked.length,before);
+ // After a reload the repository is as it was.
+ await t.p.reload();await t.idle();await has('cd repo; git log --oneline; git status','Change it','nothing changed');
+ assert(asked.filter(line=>line.includes('raw.')).every(line=>line.endsWith(' ')),'the token goes to the API alone');
+ await has('cosmic key github --clear','Forgotten');
+ console.log('PASS');await t.ctx.close();})().catch(e=>{console.log(e);process.exit(1)});

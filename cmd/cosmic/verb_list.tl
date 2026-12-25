@@ -64,7 +64,7 @@ verb_list.tree_paths = {
 verb_list.groups = {
   { "Running code", "run", "standalone", "eval", "repl", "sh", "version", "sandbox", "agent" },
   { "Project", "test", "check", "fix", "build", "lsp" },
-  { "Quick tools", "sql", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "image", "git", "profile", "acme", "tailscale", "wireguard", "mcp", "compile" },
+  { "Quick tools", "sql", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "image", "git", "profile", "acme", "tailscale", "wireguard", "desktop", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
   { "This binary", "pack", "bom", "release", "cache" },
 }
@@ -128,6 +128,10 @@ verb_list.verbs = {
   repl = {
     command = function(): Flags.Command return require("cmd.cosmic.help.repl") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.repl").spec end,
+  },
+  desktop = {
+    command = function(): Flags.Command return require("cmd.cosmic.help.desktop") end,
+    spec = function(): verb_spec.Spec return require("cmd.cosmic.desktop").spec end,
   },
   sh = {
     command = function(): Flags.Command return require("cmd.cosmic.help.sh") end,

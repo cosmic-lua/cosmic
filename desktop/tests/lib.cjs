@@ -1,0 +1,17 @@
+const {chromium}=require('playwright'); const {execSync}=require('child_process'),fs=require('fs'),os=require('os');
+/** Where the tests keep browsers' profiles and pictures. */
+exports.dir=process.env.WORK??os.tmpdir()+'/cosmic-desktop'; fs.mkdirSync(exports.dir,{recursive:true});
+exports.key=()=>JSON.parse(execSync('curl -s "http://127.0.0.1:8080/key?v=151"')).publicKey;
+exports.open=async(prof,{offer,...opt}={})=>{
+ const ctx=await chromium.launchPersistentContext(prof,{viewport:{width:1200,height:760},deviceScaleFactor:1,ignoreHTTPSErrors:true,...opt});
+ // The galaxy is left early, as by a key.
+ if(!process.env.LINGER)await ctx.addInitScript(()=>{const skip=setInterval(()=>{if(document.querySelector('.term')||document.querySelector('#gate:not([hidden])'))clearInterval(skip);else dispatchEvent(new Event('keydown'));},30);});
+ const p=ctx.pages()[0]??await ctx.newPage(); p.on('console',m=>console.log('console',m.text().slice(0,300))); p.on('pageerror',e=>console.log('pageerror',e.message));
+ p.on('dialog',d=>d.accept());await p.goto(process.env.URL??'http://localhost:8090/');
+ if(!offer){await p.waitForFunction(()=>document.querySelector('.term')||!gate.hidden,null,{timeout:60000}).catch(()=>{});await p.evaluate(()=>self.tab?.leave_open?.()).catch(()=>{});}
+ const text=()=>p.evaluate(()=>[...document.querySelectorAll('.term')].at(-1)?.innerText??'');
+ const idle=(ms=60000)=>p.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle,null,{timeout:ms});
+ const type=async l=>{await p.locator('.live input').last().fill(l);await p.keyboard.press('Enter');};
+ const run=async(l,ms=60000)=>{const a=Date.now(),was=(await text()).length;await type(l);await idle(ms).catch(()=>console.log('TIMEOUT'));const t=await text();console.log(`--- ${l} (${Date.now()-a} ms)\n`+t.slice(was).slice(0,+(process.env.MAX||900)));return t.slice(was);};
+ return {ctx,p,text,idle,type,run,who:()=>p.evaluate(()=>who.textContent+' | '+mode.textContent+' | '+(gate.hidden?'':title.textContent+': '+note.textContent))};
+};
