@@ -103,8 +103,8 @@
 --- It serves at most 128 clients at once; one more waits until one ends.
 --- It runs until it is stopped (Ctrl-C, SIGTERM). Exit 0 is a stop, 2 a
 --- command line it refuses, 5 a node that could not join, a port that
---- could not be listened at, or a password file that could not be read or
---- that its group or others may read; for `browse`, also no browser
+--- could not be listened at, or a password file that could not be read,
+--- that holds none, or that its group or others may read; for `browse`, also no browser
 --- found, or a managed policy that sets its proxy. `run` exits with the
 --- program's status, 126 where it cannot be run and 127 where it is not
 --- there; `connect` exits 5 where the connection failed.

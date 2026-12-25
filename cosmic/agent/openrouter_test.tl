@@ -17,10 +17,7 @@ local Tools = require("cosmic.agent.tools")
 
 Test.policy{}
 
-local function reading(text: string): Streamed.Read
-  local whole = Stream.from_string(text)
-  return function(): (string | false) | (nil, Failure) return whole:read() end
-end
+local reading = agent_fixture.reading
 
 local function has(text: string, part: string): boolean
   return text:find(part, 1, true) ~= nil

@@ -11,6 +11,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Keys = require("cosmic.agent.keys")
 local Net = require("cosmic.net")
 local Policy = require("cosmic.agent.policy")
 local Poll = require("cosmic.poll")
@@ -77,6 +78,45 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   assert(ran.code == 5 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
   assert(not assert(Fs.status(ran.work .. "/.git")).exists, "the run takes its empty .git away")
+end
+
+--- A key that `cosmic agent key` kept signs the requests, of a session held and of one that is not; a snippet of either
+--- finds no key in its environment.
+local function test_a_kept_key_signs_and_no_tool_is_given_it(tmp: string)
+  local key <const> = "sk-ant-0123456789abcdef"
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Keys.keep(base .. "/home/.config/cosmic/agent-keys.json", "anthropic", key))
+  local bodies: mut {string} = {}
+  local signed: mut {string} = {}
+  local replies: {Json.Value} = {
+    { content = { { type = "tool_use", id = "t1", name = "run", input = { code =
+        "for name, value in pairs(require(\"cosmic.env\").all()) do print(name .. \"=\" .. value) end\n" } } },
+      stop_reason = "tool_use" },
+    agent_fixture.text_reply("done") }
+  local rans: mut {Ran} = {}
+  local troubles = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local body = assert(Stream.read_all(req.body))
+    bodies[#bodies + 1] = body
+    signed[#signed + 1] = req.headers["x-api-key"] or ""
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(replies[(#bodies - 1) % 2 + 1]!))) }
+  end }, function(address: Net.Address)
+    for _, mode in ipairs({ "write", "off" }) do
+      local ran = agent(tmp, { "ask", "--sandbox", mode, "hi" },
+        { ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
+      rans[#rans + 1] = ran
+    end
+  end))
+  local held = rans[1]!
+  if held.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(held.err) then
+    Test.skip(held.err, ChildPolicy.need(held.err))
+  end
+  assert(#troubles == 0 and held.code == 0 and rans[2]!.code == 0, held.err .. rans[2]!.err)
+  assert(table.concat(signed, " ") == key .. " " .. key .. " " .. key .. " " .. key, table.concat(signed, " "))
+  for _, body in ipairs(bodies) do
+    assert(body:find(key, 1, true) == nil, body)
+  end
+  assert(bodies[2]!:find("PATH=", 1, true) ~= nil and bodies[4]!:find("HOME=", 1, true) ~= nil, bodies[4])
 end
 
 --- A held session's prompt holds the instructions of a directory above it that are a link to an .md file there, and
@@ -223,6 +263,16 @@ local function test_a_session_with_an_unsandboxed_server_runs_unheld(tmp: string
   local ran = agent(tmp, { "ask", "--mcp", config, "hi" })
   assert(ran.code == 5 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(ran.err:find("the session runs unheld: the MCP server mine runs unsandboxed", 1, true), ran.err)
+end
+
+--- A session with a server at a socket runs unheld and says why. Port 9 of loopback answers no request, so the turn
+--- fails after that.
+local function test_a_session_with_a_server_at_a_socket_runs_unheld(tmp: string)
+  local config = assert(Fs.absolute(searchable.open(tmp))) .. "/servers.json"
+  assert(Fs.write(config, '{"servers": {"player": {"socket": "/run/player.sock"}}}'))
+  local ran = agent(tmp, { "ask", "--mcp", config, "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
+  assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.err:find("runs unheld: the MCP server player is reached at a socket", 1, true) ~= nil, ran.err)
 end
 
 --- A policy or an MCP config that cannot be read refuses the session before it starts, rather than let it go on

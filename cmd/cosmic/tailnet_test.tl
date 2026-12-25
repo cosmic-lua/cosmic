@@ -147,7 +147,7 @@ local function test_off_loopback_needs_a_password()
     { pw = "sesame\n" })
   assert(code2 == 0 and plan2 ~= nil and plan2.password == "sesame", said2)
   local code3, _, said3 = run({ "tailscale", "proxy", "--password-file", "pw" }, { pw = "\n" })
-  assert(code3 == bare.refused and said3:find("1 to 255 bytes", 1, true) ~= nil, said3)
+  assert(code3 == bare.undone and said3:find("1 to 255 bytes", 1, true) ~= nil, said3)
   local code4, _, said4 = run({ "tailscale", "proxy", "--password-file", "missing" })
   assert(code4 == bare.undone and said4:find("missing", 1, true) ~= nil, said4)
 end

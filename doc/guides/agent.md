@@ -52,28 +52,44 @@ chmod 600 ~/.config/anthropic/key
 export ANTHROPIC_API_KEY="$(cat ~/.config/anthropic/key)"
 ```
 
-Add the `export` line to `~/.bashrc` or `~/.zshrc` to keep it. With no
+Or let the agent keep it: `cosmic agent key anthropic` asks for the key,
+does not show it, and writes it to a file that you alone can read and that
+the agent's sandboxed tools cannot. `cosmic agent key` says which keys are set, and
+`cosmic agent key anthropic --clear` forgets one. It takes `openai` and
+`openrouter` too. A key in the environment comes first. With no
 key, the agent stops before it sends anything, and exits 5:
 
 ```text
 $ cosmic agent ask 'hi'
-cosmic: agent: ask: no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables (cosmic docs cosmic.agent.auth)
+cosmic: agent: ask: no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables (cosmic docs cosmic.agent.auth); or OPENAI_API_KEY or OPENROUTER_API_KEY; or keep a key with cosmic agent key
 ```
 
 `cosmic docs cosmic.agent.auth` lists the other ways to sign in: an
 OAuth token, or Workload Identity Federation for CI with no stored key.
 
-To use OpenRouter instead, make a key at https://openrouter.ai/keys,
+To use OpenAI instead, the models of Codex among them, make a key at
+https://platform.openai.com/api-keys and export it as `OPENAI_API_KEY`.
+A ChatGPT plan pays for no API use. `--model` is `astra`, `sol` (the
+default there), `terra` or `luna`, the latest of each, or a full name:
+
+```text
+export OPENAI_API_KEY="$(cat ~/.config/openai/key)"
+cosmic agent ask --model luna 'hi'
+```
+
+To use OpenRouter, make a key at https://openrouter.ai/keys,
 export it as `OPENROUTER_API_KEY`, and name a model with its maker and name:
 
 ```text
 export OPENROUTER_API_KEY="$(cat ~/.config/openrouter/key)"
-cosmic agent ask --model anthropic/claude-haiku-4.5 'hi'
+cosmic agent ask --model anthropic/claude-haiku-5.5 'hi'
 ```
 
-A model name with a slash selects OpenRouter. `--provider
-anthropic|openrouter` or `COSMIC_AGENT_PROVIDER` sets it outright. The
-model must support tools. `cosmic docs cosmic.agent.openrouter` lists
+The model's name selects the provider: one with a slash is OpenRouter's.
+`--provider anthropic|openai|openrouter` or `COSMIC_AGENT_PROVIDER` sets
+it outright. With no model named, the first of Anthropic, OpenAI and
+OpenRouter whose key is set answers, and a line says which. Each key goes to its
+own provider alone. The model must support tools. `cosmic docs cosmic.agent.openrouter` lists
 what differs: the cache is not kept warm, and the cost is the one
 OpenRouter reports.
 
@@ -367,7 +383,8 @@ file that `--mcp` gives:
 {"servers": {
   "notes": {"command": ["/usr/local/bin/notes-mcp"],
             "description": "the team's notes"},
-  "docs":  {"url": "https://docs.example.com/mcp"}
+  "docs":  {"url": "https://docs.example.com/mcp"},
+  "player": {"socket": "/run/user/1000/player.sock"}
 }}
 ```
 
@@ -379,7 +396,10 @@ where it lies in a directory that the sandbox lets the agent's tools
 write. Name no script or package
 there either: the agent does not check the arguments. A server with a
 `url` is asked with no credential: the config takes no token and no OAuth
-sign-in, so a server that wants one refuses the call with HTTP 401.
+sign-in, so a server that wants one refuses the call with HTTP 401. A
+`socket` is that of a program that runs already, and so can offer what it
+shows and does while you use it. A session with such a server runs without a
+sandbox around the agent itself, and says so; the agent's tools keep theirs.
 `cosmic docs cosmic.agent.mcp` has the whole form.
 
 ## the sandbox
@@ -464,7 +484,7 @@ These flags change it:
   the same tree too, and a link a command makes to `dir` from elsewhere is
   renamed.
 - `--sandbox off`: no sandbox. The tools get your user's rights and
-  environment, your API key included.
+  environment, a key that is set in it included, and can read the file of the kept keys.
 
 With no network, a fetch fails, and the model says so:
 

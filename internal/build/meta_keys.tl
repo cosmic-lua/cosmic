@@ -105,9 +105,9 @@ meta_keys.rows = {
   },
   {
     key = "released_as", class = "tree_wide",
-    readers = { "ci.artifact_row", "ci.prerelease", "cmd.cosmic.version", "eval.artifact_row" },
+    readers = { "ci.artifact_row", "ci.prerelease", "cmd.cosmic.version", "eval.artifact_row", "internal.shell.commands_system" },
     why = "the name a release was published under, which moves with the commit. ci.prerelease has " ..
-      "ci.artifact_row write it, and refuses to publish a tool that names another tag; eval.artifact_row is the same code. `cosmic --version` " ..
+      "ci.artifact_row write it, and refuses to publish a tool that names another tag; eval.artifact_row is the same code. `uname -r` of the shell and `cosmic --version` " ..
       "prints it beside the digest of the file's bytes, a value no key holds either",
   },
 }

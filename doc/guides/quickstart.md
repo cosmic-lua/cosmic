@@ -264,6 +264,24 @@ if config == nil then
 end
 ```
 
+## change a repository
+
+`cosmic git` takes a repository from a clone to a pull request, with no
+git installed. Its commands are git's:
+
+```text
+cosmic git clone https://github.com/owner/name
+cd name
+cosmic git switch -c fix-typo
+cosmic git diff
+cosmic git commit -a -m "Fix a typo"
+cosmic git pr
+```
+
+`pr` pushes the branch and opens the pull request. GitHub takes both
+only with a token, in `GITHUB_TOKEN`: `cosmic help git` says which. A
+program does the same with [`Git.clone`] and [`Github.create_pull`].
+
 ## more quick tools
 
 Each of these verbs does one job at the shell. `cosmic help <verb>` has
@@ -291,6 +309,9 @@ its options.
 - `cosmic tailscale proxy` joins a tailnet as a node of its own, with no
   Tailscale installed, and serves an HTTP CONNECT and SOCKS5 proxy into
   it at 127.0.0.1:1080. A program uses [`Proxy.serve`].
+- `cosmic wireguard proxy home.conf` brings up a WireGuard tunnel from
+  its config file, with no root, and serves the same proxy into it. A
+  program uses [`Wireguard.start`].
 - `cosmic mcp tools -- server.tl` starts an MCP server and lists its
   tools, and `cosmic mcp call add '{"a":1}' -- server.tl` runs one.
   [`McpServer.Instance.main`] serves one from a program.
@@ -316,6 +337,8 @@ its options.
 [`Fs.mkdtemp`]: ../../cosmic/fs.tl
 [`Fs.read`]: ../../cosmic/fs.tl
 [`Fs.write`]: ../../cosmic/fs.tl
+[`Git.clone`]: ../../cosmic/git.tl
+[`Github.create_pull`]: ../../cosmic/github.tl
 [`Hash.hex_file`]: ../../cosmic/hash.tl
 [`Image.text`]: ../../cosmic/image.tl
 [`Json.decode`]: ../../cosmic/json.tl
@@ -326,3 +349,4 @@ its options.
 [`Qr.text`]: ../../cosmic/qr.tl
 [`Rand.uuid`]: ../../cosmic/rand.tl
 [`Tailscale.connect`]: ../../cosmic/tailscale.tl
+[`Wireguard.start`]: ../../cosmic/wireguard/init.tl
