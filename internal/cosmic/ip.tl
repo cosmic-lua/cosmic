@@ -353,4 +353,13 @@ function Ip.contains(prefix: Ip.Prefix, address: string): boolean
   return #address == #prefix.bytes and Ip.mask(address, prefix.bits) == prefix.bytes
 end
 
+--- The ranges Tailscale gives the machines of a tailnet their addresses from.
+local TAILSCALE_V4 <const> = assert(Ip.prefix("100.64.0.0/10"))
+local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
+
+--- Whether the address `address` (its 4 or 16 bytes) is in the ranges Tailscale gives a tailnet's machines.
+function Ip.tailscale(address: string): boolean
+  return Ip.contains(TAILSCALE_V4, address) or Ip.contains(TAILSCALE_V6, address)
+end
+
 return Ip

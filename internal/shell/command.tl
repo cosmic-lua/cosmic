@@ -110,6 +110,7 @@ local function open_fifo(path: string, flags: integer, there: sys.Stat): (Flow.O
         pause = math.min(pause * 2, 50000000)
       end
       local input = Flow.input(function(): (string | false) | (nil, Failure)
+        Flow.rest()
         return Descriptor.read(fd, Machine.pipe_wait())
       end)
       input:back(first or "")

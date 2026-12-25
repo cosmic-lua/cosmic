@@ -45,7 +45,6 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
-local Sse = require("cosmic.http.sse")
 
 local record OpenRouter
   --- OpenRouter's chat completions API.
@@ -404,14 +403,6 @@ local function summary(input: Provider.Input): {string: Json.Value}
   return body_of(input, Compaction.ASK)
 end
 
-local function headers(signed: {string: string}): {string: string}
-  local h: mut {string: string} = { ["content-type"] = "application/json" }
-  for k, v in pairs(signed) do
-    h[k] = v
-  end
-  return h
-end
-
 --- A tool call as it streams in.
 local record Call
   mut id: string
@@ -422,21 +413,6 @@ end
 --- The stop reasons of chat completions, as the Messages API says them.
 local STOPS <const>: {string: string} = { stop = "end_turn", tool_calls = "tool_use", length = "max_tokens",
   content_filter = "refusal", function_call = "tool_use" }
-
---- A count of tokens a reply gives, held to 0 to 2^53, so that counts add up to an integer.
-local function count(v?: Json.Value): integer
-  return math.max(0, math.min(Json.integer_of(v) or 0, 1 << 53))
-end
-
---- What an error object says, as the provider wrote it.
-local function said(e?: Json.Value): string
-  local err, _ = Json.to_object(e)
-  if err == nil then return "an error" end
-  local message, code = err["message"], err["code"]
-  local text = if message is string then message else "an error" end
-  if code is string or code is number then text = tostring(code) .. ": " .. text end
-  return text
-end
 
 local function message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   local id, model: string?, string? = nil, nil
@@ -450,7 +426,6 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   -- The reasoning's pieces as they stream in, by their index, and the order of those.
   local reasoning: mut {integer: mut {string: Json.Value}} = {}
   local reasoning_order: mut {integer} = {}
-  local started, done = false, false
 
   --- The block index of the call at `at`: the text is block 0.
   local function block_of(at: integer): integer
@@ -460,16 +435,9 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     return 0
   end
 
-  local function act(data: string): (true) | (nil, Failure)
-    if data:match("^%s*%[DONE%]%s*$") then
-      done = true
-      return true
-    end
-    local chunk, bad = Json.decode_object(data, { null_value = Json.null })
-    if chunk == nil then return nil, Failure.within(bad, "a streamed chunk is not JSON") end
-    started = true
+  local done, why = Stream.events(read, function(chunk: {string: Json.Value}): (boolean) | (nil, Failure)
     if chunk["error"] ~= nil then
-      return nil, Failure.new("the stream failed: " .. said(chunk["error"]))
+      return nil, Failure.new("the stream failed: " .. Stream.said(chunk["error"]))
     end
     local got_id, got_model = chunk["id"], chunk["model"]
     if got_id is string then id = got_id end
@@ -547,29 +515,22 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     local u, _ = Json.to_object(chunk["usage"])
     if u ~= nil then
       local details, _ = Json.to_object(u["prompt_tokens_details"])
-      local cached = count(details and details["cached_tokens"])
-      local written = count(details and details["cache_write_tokens"])
-      local asked = count(u["prompt_tokens"])
+      local cached = Stream.count(details and details["cached_tokens"])
+      local written = Stream.count(details and details["cache_write_tokens"])
+      local asked = Stream.count(u["prompt_tokens"])
       -- Google's Gemini models tell a prefix they cache and read in one request as both: count it once, as read.
       local googles = (model or ""):sub(1, 7) == "google/"
       if (googles and written == cached) or cached + written > asked then written = 0 end
       usage["input_tokens"] = math.max(asked - cached - written, 0)
-      usage["output_tokens"] = count(u["completion_tokens"])
+      usage["output_tokens"] = Stream.count(u["completion_tokens"])
       usage["cache_read_input_tokens"] = cached
       usage["cache_creation_input_tokens"] = written
       local cost = u["cost"]
       if cost is number then usage["cost"] = cost end
     end
-    return true
-  end
-
-  local ok, why = Sse.read(read, function(event: Sse.Received): (boolean) | (nil, Failure)
-    local fine, act_why = act(event.data)
-    if not fine then return nil, act_why end
-    return not done
-  end, { partial = true, max_bytes = 64 * 1024 * 1024 })
-  if ok == nil then return nil, why end
-  if not started then return nil, Failure.new("the stream ended before its message began") end
+    return false
+  end)
+  if done == nil then return nil, why end
   if not done and finish == nil then
     return nil, Failure.new("the stream ended before its message did")
   end
@@ -588,19 +549,11 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   if text ~= "" then content[#content + 1] = { type = "text", text = text } end
   for _, at in ipairs(order) do
     local call = assert(calls[at])
-    local raw = table.concat(call.args)
-    local input: Json.Value = NO_INPUT
+    local input, wrong = Stream.input(table.concat(call.args))
     local call_id = if call.id ~= "" then call.id else "call_" .. tostring(at) end
     if call.name == "" then return nil, Failure.new("a tool call came with no name") end
-    if not raw:match("^%s*$") then
-      local decoded, input_bad = Json.decode_object(raw, { null_value = Json.null })
-      if decoded == nil then
-        bad[call_id] = "its arguments are not a JSON object (" .. tostring(input_bad) .. "): " .. raw:sub(1, 200)
-      else
-        input = decoded
-      end
-    end
-    content[#content + 1] = { type = "tool_use", id = call_id, name = call.name, input = input }
+    if input == nil then bad[call_id] = tostring(wrong) end
+    content[#content + 1] = { type = "tool_use", id = call_id, name = call.name, input = input or NO_INPUT }
   end
   local reason: string? = nil
   local ended = finish
@@ -624,7 +577,7 @@ end
 
 local function explain(status: integer, text: string): string
   local decoded, _ = Json.decode_object(text)
-  local told = said(decoded and decoded["error"])
+  local told = Stream.said(decoded and decoded["error"])
   if decoded == nil or decoded["error"] == nil then told = text end
   local at = "HTTP " .. tostring(status)
   if status == 401 or status == 403 then
@@ -657,7 +610,7 @@ OpenRouter.provider = {
   context = OpenRouter.context,
   compact_at = OpenRouter.COMPACT_AT,
   summary = summary,
-  headers = headers,
+  headers = function(signed: {string: string}): {string: string} return Auth.headers(signed) end,
   body = body,
   message = message,
   explain = explain,
