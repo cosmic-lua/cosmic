@@ -178,7 +178,8 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
     elseif kind == "message_stop" then
       stopped = true
     elseif kind == "error" then
-      return nil, Failure.new("the stream failed: " .. Stream.said(event["error"]))
+      local told = event["error"]
+      return nil, Failure.new("the stream failed: " .. Stream.said(if told == nil or told == Json.null then event else told end))
     end
     return stopped
   end)
