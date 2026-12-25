@@ -8,7 +8,8 @@ write one in Teal, how to replace a window of the desktop's own, and what else
 of the desktop you or an agent can change.
 
 An app is one file, `apps/NAME.tl`, on the desktop. `open NAME` in a terminal
-starts it. There is no HTML and no JavaScript in it: the program says which
+starts it, where NAME has letters, digits, `_` and `-`, and is none of the desktop's
+own, such as `log` or `guide`. There is no HTML and no JavaScript in it: the program says which
 parts its window has, and the desktop draws them. [`cosmic.ui`] is the module.
 
 ## a first app
@@ -32,7 +33,8 @@ Ui.run{
 ```
 
 `open count` shows it. The program runs as long as its window is open. Run by
-itself, as here, it has none, and ends with a message that says so:
+itself, as here, it has none, and ends: "this program has a window on the desktop:
+keep it as apps/NAME.tl there".
 
 ```sh
 cosmic apps/count.tl # exits 1
@@ -55,8 +57,9 @@ it the window with its first view. What was typed in a field stays there; the
 other variables start anew.
 
 Where the new version does not work, the window stays as it was, and says what
-is wrong. `cosmic check` says the same, with the line, and
-`cosmic docs cosmic.ui` lists the parts with their types.
+is wrong. For types and syntax `cosmic check FILE` says the same. An error that
+comes later, at a press, ends the app, and the window has a button to start it
+again. `cosmic docs cosmic.ui` lists the parts with their types.
 
 ## the parts
 
@@ -119,13 +122,13 @@ cosmic apps/notes.tl # exits 1
 ```
 
 - `changed` is called with the path of each file that something else changed.
-- `tick` is called each `every` seconds, for a clock or a site that is read
+- `tick` is called each `every` seconds while the desktop is seen, for a clock or a site that is read
   again.
 - [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
   work only after a press of the person's.
-- [`cosmic.http`] reaches the network. The person is asked once for each host.
+- [`cosmic.http`] reaches the network. The person is asked once for each host, each
+  time the app starts.
   A public site answers only where it lets pages of a browser read it.
-- Files whose names begin with a dot are not there for an app.
 
 ## replace a window of the desktop's own
 
@@ -150,14 +153,15 @@ a test needs no browser. `cosmic docs Ui.hear` has an example.
 An agent on the desktop writes `apps/NAME.tl` and opens it, like you. Where there
 is no folder `apps` yet, a program makes it first with [`Fs.mkdirs`]. It also
 has calls for the desktop itself, and a line `desk CALL NAME=VALUE` in a
-terminal makes the same ones: `desk look`, or `desk open what=files`.
+terminal makes the same ones, all but `ask`: `desk look`, `desk open what=files`,
+or `desk arrange '{"tile": [1, 2]}'`.
 
 - `look` lists the windows with their places and problems, `read` gives what one
   holds, and `app` gives the source of an app: `desk app name=files`.
 - `open`, `arrange` and `close` handle windows, and `shell` runs a line in a
   terminal.
 - `draw` shows a page of HTML that an agent wrote, in a frame that reaches no
-  network. `script` and `picture` try such a page. An app in Teal is shorter,
+  network by itself. `script` and `picture` try such a page. An app in Teal is shorter,
   and works in every browser.
 - `style` changes the look: `desktop.css` is a file of yours, over the
   desktop's own style.

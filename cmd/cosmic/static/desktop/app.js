@@ -715,7 +715,7 @@ const desk = {
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   /** The source of the app `name`: the person's, or the desktop's own. */
   async app(name) {
-    for (const kind of ['tl', 'html']) { const file = app_file(name, kind), bytes = file && await kernel.bytes(file); if (bytes) return {file, text: decoder.decode(bytes), built_in: false}; }
+    for (const kind of Object.hasOwn(OWN, name) ? ['tl'] : ['html', 'tl']) { const file = app_file(name, kind), bytes = file && await kernel.bytes(file); if (bytes) return {file, text: decoder.decode(bytes), built_in: false}; }
     if (!Object.hasOwn(OWN, name)) throw new Error(`there is no app ${name}: of the desktop's own there is ${Object.keys(OWN).join(', ')}`);
     const file = app_file(name, 'tl');
     return {file, text: await own_text(file), built_in: true};

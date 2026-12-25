@@ -234,7 +234,7 @@ export class Agent {
     return {title: name, ...got, ...(w.terminal && !w.agent ? {text: bare(got.text)} : {})};
   }
   /** The source of an app. */
-  app({name}) { return this.desk.app(String(name)); }
+  app({name}) { this.desk.did(this, `read the app ${plainly(String(name))}`); return this.desk.app(String(name)); }
   async machines() {
     this.desk.did(this, 'read the list of machines');
     return {machines: await this.desk.machines()};
