@@ -371,12 +371,7 @@ local class Shell
       return
     end
     local raised: Flow.Quit? = nil
-    local task = Poll.spawn(function()
-      local ok, trouble = pcall(body)
-      if ok then return end
-      raised = Flow.quit_of(trouble)
-      if raised == nil then error(trouble, 0) end
-    end)
+    local task = Flow.spawn(body, function(by: Flow.Quit) raised = by end)
     self.tasks[#self.tasks + 1] = task
     local ok, why = task:join()
     self.tasks[#self.tasks] = nil

@@ -87,10 +87,10 @@ local class Reader
     else
       local at = self.command:stat(word)
       if at == nil then self.command:stop(word .. ": No such file or directory") end
-      time = at.mtime * 1000000000 + at.mtime_ns
+      time = When.of(at, "m")
     end
     return function(visit: Visit): boolean
-      return visit.at.mtime * 1000000000 + visit.at.mtime_ns > time
+      return When.of(visit.at, "m") > time
     end
   end
 
@@ -162,7 +162,7 @@ local class Reader
         if letter == "%" then return "%" end
         local value: string
         if time ~= "" then
-          local ns = if time == "T" then at.mtime * 1000000000 + at.mtime_ns elseif time == "A" then at.atime * 1000000000 + at.atime_ns else at.ctime * 1000000000 + at.ctime_ns end
+          local ns = When.of(at, if time == "T" then "m" elseif time == "A" then "a" else "c" end)
           value = if letter == "@" then string.format("%d.%09d0", ns // 1000000000, ns % 1000000000) else When.format(ns, "%" .. letter, zone) end
         elseif letter == "p" then
           value = visit.path
@@ -200,7 +200,7 @@ local class Reader
           local to, _ = Fs.readlink(command:path(visit.path))
           value = to or ""
         elseif letter == "t" then
-          value = When.format(at.mtime * 1000000000, "%c", zone)
+          value = When.format(When.of(at, "m"), "%c", zone)
         else
           return "%" .. width .. letter
         end

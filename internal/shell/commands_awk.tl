@@ -8,7 +8,6 @@ local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Format = require("internal.shell.format")
 local Pattern = require("internal.shell.pattern")
-local Poll = require("cosmic.poll")
 local type Regex = require("cosmic.regex")
 local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
@@ -494,12 +493,9 @@ local class Machine
     self:flush()
     local pipe = Flow.pipe()
     local status = 0
-    local task = Poll.spawn(function()
-      local ok, trouble = pcall(function()
-        status = self.command.host:start({ "sh", "-c", line }, { [1] = pipe.to })
-      end)
-      pipe.to:drop()
-      if not ok and Flow.quit_of(trouble) == nil then error(trouble, 0) end
+    local task = Flow.spawn(function()
+      local _ <close> = Defer.new(function() pipe.to:drop() end)
+      status = self.command.host:start({ "sh", "-c", line }, { [1] = pipe.to })
     end)
     local dropped = false
     return {

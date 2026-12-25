@@ -14,7 +14,7 @@ function Descriptor.read(fd: integer, pause?: integer): (string | false) | (nil,
     local data, why, errno = sys.read(fd, 65536)
     if data == "" then return false end
     if data ~= nil then return data end
-    if errno ~= sys.EAGAIN then return nil, Failure.of_errno(errno, why) end
+    if errno ~= sys.EAGAIN and errno ~= sys.EINTR then return nil, Failure.of_errno(errno, why) end
     local ok, late = Poll.readable(fd, pause)
     if ok == nil and (pause == nil or late.kind ~= "timeout") then return nil, late end
   end
@@ -28,7 +28,7 @@ function Descriptor.write(fd: integer, text: string, sent?: function(integer)): 
     if count ~= nil then
       at = at + count
       if sent ~= nil then sent(at) end
-    elseif errno ~= sys.EAGAIN then
+    elseif errno ~= sys.EAGAIN and errno ~= sys.EINTR then
       return nil, Failure.of_errno(errno, why)
     else
       local ok, late = Poll.writable(fd)
