@@ -99,7 +99,7 @@ local function test_too_many_files_are_refused_with_their_size(tmp: string)
   end
   local key = assert(Carry.key())
   local sealed, why = Carry.sealed(from, work, key)
-  assert(sealed == nil and why!.message:find("210 MB, and a download takes 200 MB", 1, true) ~= nil, tostring(why))
+  assert(sealed == nil and why!.message:find("210 MB, and 200 MB", 1, true) ~= nil, tostring(why))
 end
 
 local function test_the_program_is_whole_and_has_the_sealed_part(tmp: string)

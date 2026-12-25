@@ -1,7 +1,7 @@
 // The windows as files, for whatever reads and writes files: /dev/windows/N holds
 //
-//   ctl    read: a line of JSON, as `look` gives for the window (agent.js); write: front, save, close, title NAME, or
-//          place X Y WIDTH HEIGHT, in pixels or in percent of the desktop, as 50%; whole lines at a time
+//   ctl    read: a line of JSON, as `look` gives for the window (agent.js); write: front, save, close, label NAME, or
+//          place X Y WIDTH HEIGHT, in pixels or in percent of the desktop, as 50%, but 280 by 160 pixels at least; whole lines at a time
 //   body   read: the text that the window holds; write: another text for an editor, as it comes, or a drawn page, once it is
 //          closed. An editor keeps it in its file by `save`.
 //
@@ -23,9 +23,9 @@ async function does(hand, window, line) {
   if (word === 'front' && !rest.length) await hand.act('arrange', {windows: [{window, front: true}]});
   else if (word === 'save' && !rest.length) await hand.act('save', {window});
   else if (word === 'close' && !rest.length) await hand.act('close', {windows: [window]});
-  else if (word === 'title') await hand.act('title', {window, title: rest.join(' ')});
-  else if (word === 'place' && rest.length === 4) { const room = await hand.act('look'), [x, y, width, height] = rest.map((word, i) => pixels(word, i % 2 ? room.height : room.width)); await hand.act('arrange', {windows: [{window, x, y, width, height}]}); }
-  else throw new Error(`no such line, "${line.slice(0, 100)}": want front, save, close, title NAME or place X Y WIDTH HEIGHT`);
+  else if (word === 'label') await hand.act('label', {window, label: rest.join(' ')});
+  else if (word === 'place' && rest.length === 4) { const room = hand.desk.size(), [x, y, width, height] = rest.map((word, i) => pixels(word, i % 2 ? room.height : room.width)); await hand.act('arrange', {windows: [{window, x, y, width, height}]}); }
+  else throw new Error(`no such line, "${line.slice(0, 100)}": want front, save, close, label NAME or place X Y WIDTH HEIGHT`);
 }
 
 async function reads(hand, cosmic, window, name) {

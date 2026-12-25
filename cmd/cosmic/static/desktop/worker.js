@@ -44,25 +44,10 @@ const put = (at, name, text) => written(at, name, handle => { handle.truncate(0)
 const blank = (at, name) => written(at, name, handle => { handle.write(new Uint8Array(handle.getSize()), {at: 0}); handle.flush(); handle.truncate(0); });
 const pooled = async (pool, create = false) => (await navigator.storage.getDirectory()).getDirectoryHandle(pool, {create});
 
-/** Makes the pool `pool`, whose files `key` opens, of those of the pool `from`, which has no key, where it is given. */
-async function make({from, pool, key}, module) {
-  if (from) {
-    const old = await PrivateFiles.open(from), list = old.list();
-    let files;
-    try {
-      if (old.damaged.length) throw new Error('some of its files cannot be read');
-      files = await PrivateFiles.open(pool, {key, module, spare: list.length + 1});
-      for (const {path, kind, mode, bytes} of list) {
-        const to = files.create(path, kind, mode), part = new Uint8Array(1 << 20);
-        let at = 0;
-        for (let got; (got = bytes.read(part, at)) > 0; at += got) to.write(part.subarray(0, got), at);
-        if (at !== bytes.size) throw new Error('a file cannot be read to its end');
-        to.flush();
-      }
-    } finally { try { files?.close(); } finally { old.close(); } }
-  }
-  // Its key lies beside it, with the file that is to hold the lock, and then the word that it is whole: a page that finds that
-  // word takes this pool and erases the other, and one that does not erases this.
+/** Makes the pool `pool`, whose files `key` opens. */
+async function make(pool, key) {
+  // Its key lies beside it, with the file that is to hold the lock, and then the word that it is whole: a page that does not
+  // find that word erases this and makes another.
   const at = await pooled(pool, true);
   await put(at, 'key', to64(key)); await put(at, 'lock', ''); await put(at, 'whole', 'yes');
 }
@@ -100,18 +85,11 @@ self.onmessage = ({data}) => {
 };
 
 async function main() {
-  const {ca, make: first, module, database: {index, parts}} = await begun;
-  let {pool, key} = await begun;
+  const {pool, key, ca, store, make: first, module, database: {index, parts}} = await begun;
   database = new PartedBytes(index, parts, text => say({event: 'log', text}));
-  if (first) try { await make(first, module); } catch (error) {
-    if (!first.from) throw error;
-    // It takes the room that the other needs, and must never pass for whole.
-    await (await navigator.storage.getDirectory()).removeEntry(pool, {recursive: true}).catch(gone => { if (gone.name !== 'NotFoundError') throw gone; });
-    say({event: 'unmade', from: first.from, why: String(error?.message ?? error)});
-    pool = first.from; key = undefined;
-  }
-  const files = await PrivateFiles.open(pool, key ? {key, module} : undefined);
-  host = new Host({args: ['cosmic', '--database', '/cosmic.db', 'desktop', '--node'], files: {'/cosmic.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {})}, schemes: {page},
+  if (first) await make(pool, key);
+  const files = await PrivateFiles.open(pool, {key, module});
+  host = new Host({args: ['cosmic', '--database', '/cosmic.db', 'desktop', '--node'], files: {'/cosmic.db': database}, env: {TAB_DATA: '/data', HOME: '/data', ...(ca ? {TAB_CA: ca} : {}), ...(store ? {TAB_STORE: store} : {})}, schemes: {page},
     out: (_fd, bytes) => say({event: 'log', text: decoder.decode(bytes).trimEnd()})});
   await host.mount('/data', files);
   const status = await host.run(module);

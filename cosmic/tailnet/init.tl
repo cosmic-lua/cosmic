@@ -192,13 +192,8 @@ local DROPPED_WAIT_NS <const> = Clock.seconds(5)
 --- The capability under which control gives a service host each of its
 --- services' addresses (Go's `tailcfg.NodeAttrServiceHost`).
 local SERVICE_HOST <const> = "service-host"
---- The ranges of Tailscale's addresses: an address of one alone in a
---- peer's AllowedIPs, past its own, is a service's it hosts, and is
---- reached through it, as Go routes it without RouteAll.
-local TAILSCALE_V4 <const> = assert(Ip.prefix("100.64.0.0/10"))
---- Of those, ChromeOS's VM range, which Go's IsTailscaleIP leaves out.
+--- ChromeOS's VM range, one of Tailscale's that Go's IsTailscaleIP leaves out.
 local CHROMEOS_VM <const> = assert(Ip.prefix("100.115.92.0/23"))
-local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
 --- How long [`Node.up`] waits, past the first map, for the node to be
 --- reachable through its home DERP region and for control to know it:
 --- where DERP is out of reach, direct paths may still serve.
@@ -456,9 +451,11 @@ local function services_json(services: {string: {integer: boolean}}): string, st
 end
 
 --- Whether the address `bytes` is one of Tailscale's, as Go's
---- IsTailscaleIP says.
+--- IsTailscaleIP says. One alone in a peer's AllowedIPs, past its own, is
+--- a service's it hosts, and is reached through it, as Go routes it
+--- without RouteAll.
 local function tailscale_address(bytes: string): boolean
-  return (Ip.contains(TAILSCALE_V4, bytes) and not Ip.contains(CHROMEOS_VM, bytes)) or Ip.contains(TAILSCALE_V6, bytes)
+  return Ip.tailscale(bytes) and not Ip.contains(CHROMEOS_VM, bytes)
 end
 
 --- The prefixes WireGuard routes to `p`: its addresses, and each single
@@ -1674,7 +1671,7 @@ local class Node is WebTailnet.Node
   function build(self, addresses: {string}): (true) | (nil, Failure)
     local stack, why = Netstack.new({
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
-      output_parts = function(head: string, rest: string, first: integer, last: integer)
+      output = function(head: string, rest: string, first: integer, last: integer)
         self:outbound(head, rest, first, last)
       end,
       room = function(destination: string): integer return self:room(destination) end,
@@ -2580,8 +2577,9 @@ local class Node is WebTailnet.Node
     return listener
   end
 
-  --- Internal: the node's MagicDNS suffix, its own name past the first
-  --- label (Go's MagicDNSSuffix); "" before the first map.
+  --- The MagicDNS suffix of the node's tailnet (`example.ts.net`): its own
+  --- name past the first label, or the name where it has one label alone
+  --- (Go's MagicDNSSuffix); "" before the first map.
   function suffix(self): string
     local map = self.map
     if map == nil then return "" end

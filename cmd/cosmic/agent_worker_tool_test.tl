@@ -664,7 +664,7 @@ return assert(again[1])["n"]
   assert(big.text:find("narrow the query", 1, true) ~= nil and big.text:find("after 5", 1, true) ~= nil, big.text)
   local other = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
       "local _, why = Host.call(\"shell\", { command = \"id\" })\nreturn tostring(why)\n" }, context)
-  assert(other.text:find("serves no call", 1, true) ~= nil and other.text:find("it serves history", 1, true) ~= nil, other.text)
+  assert(other.text:find("serves no call", 1, true) ~= nil and other.text:find("history, mcp.call", 1, true) ~= nil, other.text)
   -- Host.store and Host.load are gone, and so are the calls they made.
   local gone = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
       "local _, why = Host.call(\"store.get\", { key = \"k\" })\nreturn tostring(why)\n" }, context)

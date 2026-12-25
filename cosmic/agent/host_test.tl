@@ -60,7 +60,7 @@ local function test_source_prints_declarations_by_name(tmp: string)
   assert(Host.source("add", { tmp .. "/gone.tl" }):find("host: source: ", 1, true) == 1)
 end
 
---- Host.write writes as `>` does: a device itself, and a program stays one that runs.
+--- Host.write writes a device itself, and a program stays one that runs.
 local function test_write_is_as_a_redirection(tmp: string)
   Host.write("/dev/null", "gone")
   assert(Fs.stat("/dev/null")!.kind == "char")
