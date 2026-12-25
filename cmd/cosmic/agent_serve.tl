@@ -385,6 +385,26 @@ local function stub(line: string): string
   return text or '{"type":"large"}'
 end
 
+--- `block` of a message, an image or a sound without its bytes, and a tool's result with each of its blocks so.
+local function without_media(block: Json.Value): Json.Value
+  local held = Json.object_of(block)
+  if held == nil then return block end
+  local kind = held["type"]
+  if kind == "image" or kind == "input_audio" then return { type = kind } end
+  local content = Json.array_of(held["content"])
+  if kind ~= "tool_result" or content == nil then return block end
+  local blocks: mut {Json.Value} = {}
+  for i, one in ipairs(content) do
+    blocks[i] = without_media(one)
+  end
+  local out: mut {string: Json.Value} = {}
+  for name, value in pairs(held) do
+    out[name] = value
+  end
+  out["content"] = Json.array(blocks)
+  return out
+end
+
 --- `line`, an event of the session, as the page is sent it: one that holds an image or a sound without the bytes, which
 --- the page does not show, and one still too long as [`stub`] tells it.
 local function shown(line: string): string
@@ -397,8 +417,7 @@ local function shown(line: string): string
       local role = message["role"]
       local blocks: mut {Json.Value} = {}
       for i, block in ipairs(content) do
-        local kind = (Json.object_of(block) or {})["type"]
-        blocks[i] = if kind == "image" or kind == "input_audio" then { type = kind } else block end
+        blocks[i] = without_media(block)
       end
       local without, _ = Json.encode({ type = "message",
         message = { role = if role is string then role else "user" end, content = Json.array(blocks) } })
