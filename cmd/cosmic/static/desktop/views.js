@@ -2,7 +2,7 @@
 // a page of an agent's runs does. It says what the window shows as data, a line of JSON for each view, and hears what the person
 // does there. Each part is one of PARTS, which this page makes: no markup, style, address or script of the app's comes here, so
 // its window needs no wall as a drawn page does.
-import {named, plainly} from './agent.js';
+import {plainly} from './agent.js';
 
 const LINE_MOST = 4 << 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
 const encoder = new TextEncoder();
@@ -72,13 +72,13 @@ function fill(at, parts, tell, heard, room) {
 }
 
 /** Has the window `w` be the app that is the file `w.file`. `text()` gives the program, `{text, own}`: `own` is one that the desktop has itself, as
- *  there is no such file, and null where it has none either. `may(signal)` resolves to whether it may run, `hand(own)` gives what acts for it, and
+ *  there is no such file, and null where it has none either. `hand(own)` gives what acts for it, and
  *  `opens(hand, one)` opens what it asks for. `w.rest` tells the page that a program of the window's may be ended and started again.
  *  A changed file is run beside the program that the window has, and takes its place once it shows something: until then, and where it does
  *  not work, the window stays as it is, and says why. */
-export function runs_app(w, kernel, {text, may, hand, opens, note}) {
+export function runs_app(w, kernel, {text, hand, opens, note}) {
   // `live` is the program that the window shows, `next` the one that is to take its place.
-  let live = null, next = null, turn = 0, first, title = w.name, asks = new AbortController();
+  let live = null, next = null, turn = 0, first, title = w.name;
   const top = Object.assign(el('div'), {className: 'app'}), bar = Object.assign(el('div'), {className: 'trouble'});
   const say = (text, ...more) => { top.replaceChildren(); w.body.replaceChildren(Object.assign(el('p', text), {className: 'empty'}), ...more); };
   /** Ends `run` once it has done what it heard, so that what it was to keep is kept. */
@@ -86,7 +86,7 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   /** Resolves once no program of this file runs, but for those of this window where `others`. */
   const ended = others => Promise.all([...kernel.live].filter(({agent}) => agent?.page?.rest && agent.page.file === w.file && !(others && agent.page === w)).map(({done}) => done));
   /** Ends what runs here, and resolves once that is so, also for a window of this file that was closed. */
-  const rest = async () => { turn++; asks.abort(); asks = new AbortController(); end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
+  const rest = async () => { turn++; end(next); end(live); live = next = null; top.inert = true; await ended(false); await kernel.saving; };
 
   /** Runs `code`, whose first view takes the window. `done` is called once it shows something, or has ended. */
   const run = (code, own, mine, done) => {
@@ -122,7 +122,7 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
         const more = wrong.decode(bytes, {stream: true}), lines = (said + more).split('\n');
         errors = (errors + more).slice(-ERROR_MOST); said = lines.pop().slice(-ERROR_MOST);
         // A write that was refused is told here too, where the app itself knows nothing of it.
-        for (const line of lines) { note(`${title}: ${line.slice(0, 500)}`); if (problems.length < 20 && !line.startsWith('what the person had stays')) problems.push(line.slice(0, 500)); }
+        for (const line of lines) { note(`${title}: ${line.slice(0, 500)}`); if (problems.length < 20 && !line.startsWith('what was there before stays')) problems.push(line.slice(0, 500)); }
         return;
       }
       if (one.over) return;
@@ -159,25 +159,17 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   };
   const start = async () => {
     const mine = ++turn; let done;
-    asks.abort(); asks = new AbortController(); end(next); next = null;
-    const {signal} = asks;
+    end(next); next = null;
     first = new Promise(ok => { done = ok; });
     if (!live) { w.problems = []; if (!top.isConnected) say('Starting…'); }
     try {
       await ended(true);
-      for (let last; mine === turn;) {
-        const now = await text();
-        if (mine !== turn) return;
-        if (!now) { end(live); live = null; return over('The file of this app is gone.'); }
-        // It is again what it was before a change that did not work.
-        if (live?.code === now.text) { bar.remove(); w.problems = live.problems; return; }
-        // A yes is for the text that was there.
-        if (now.own || last === now.text) { next = run(now.text, now.own, mine, done); done = null; return; }
-        last = now.text;
-        const yes = await may(signal);
-        if (mine !== turn) return;
-        if (!yes) return over('You did not let this app run.');
-      }
+      const now = await text();
+      if (mine !== turn) return;
+      if (!now) { end(live); live = null; return over('The file of this app is gone.'); }
+      // It is again what it was before a change that did not work.
+      if (live?.code === now.text) { bar.remove(); w.problems = live.problems; return; }
+      next = run(now.text, now.own, mine, done); done = null;
     } catch (error) { if (mine === turn) over(error.message); } finally { done?.(); }
   };
   if (w.app) w.kind = () => 'app';
@@ -197,5 +189,3 @@ export function runs_app(w, kernel, {text, may, hand, opens, note}) {
   Object.assign(w, {rest, draws: start, gone: rest});
   start();
 }
-/** What the person is asked for an app whose file an agent, or a program that ran an agent's, wrote unseen. */
-export const question = w => [`Let the app ${named(w)} run?`, `A program of an agent's wrote ${w.file}, or changed it. It reads and changes your files. It asks again before it reaches a host.`];

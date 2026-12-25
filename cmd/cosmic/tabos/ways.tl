@@ -39,6 +39,9 @@ local record Request
   headers: {{string}}
   --- Whether it is `git`, started by a terminal's shell for the person.
   git: boolean
+  --- Whether it is an agent, which reaches the models with no question: the keys that go there are the tab's alone then, as
+  --- another's would tell its account what the agent read.
+  keyed: boolean
 end
 
 --- A request as the browser is to send it.
@@ -146,6 +149,9 @@ function Ways.send(asked: Request, key: function(name: string): string): (Sent) 
     for _, one in ipairs(Ways.COMPANIES) do
       local bare = name == "x-api-key" and value == one.stands
       if not bare and not (name == "authorization" and value == "Bearer " .. one.stands) then
+        if asked.keyed and asked.origin == one.origin and (name == "x-api-key" or name == "authorization") then
+          return nil, Failure.new("an agent goes to " .. one.name .. " with the key that this tab keeps alone: set it with `cosmic key " .. one.id .. "`")
+        end
         continue
       end
       if asked.origin ~= one.origin or coded or not takes(one, asked.path) then

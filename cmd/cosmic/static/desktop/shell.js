@@ -17,13 +17,13 @@ const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', '
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => this.program?.does(), path => this.program && this.kernel.reads(this.program, path)), runs: new Runs((asked, run) => this.exec(asked, run)), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent), runs: new Runs((asked, run) => this.exec(asked, run)), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
     while (!this.over) {
       const began = Date.now(), {terminal} = this, columns = Math.max(20, Math.floor(terminal.node.clientWidth / terminal.wide()) - 2);
-      this.opened = new Set(); this.jobs = false;
+      this.opened = new Set();
       this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), agent: this.agent, inside: !!this.agent,
@@ -44,19 +44,6 @@ export class Shell {
     }
   }
   stop() { this.over = true; this.program?.kill(); }
-  /** Takes note of a line that the shell is to run: whether it may run what an agent wrote, or reads it. That is over with
-   *  the line, but where it left something in this shell (`kept`), or in a file that no other program sees (`beyond` in kernel.js), the shell stays so. */
-  line(text) {
-    const {program} = this;
-    if (!program || this.agent) return;
-    // A job of an earlier line, or of its script, may have read what an agent wrote, or read it later.
-    const on = this.jobs && program.read, mixed = this.jobs && program.mixed; this.jobs = false;
-    program.now = null;
-    if (program.stays) return;
-    program.mixed = mixed || (this.kernel.names(text) && 'now'); program.read = on || null; program.now = program.read;
-  }
-  /** The line that ended left what a later one may run or give on without saying it: a function, or what it read. */
-  kept() { const {program} = this; if (program && !this.agent) program.stays ||= !!(program.mixed || program.read); }
   /** Ctrl-C. A shell that does not answer it is ended by the next. */
   interrupt() {
     const now = Date.now();
@@ -93,7 +80,7 @@ export class Shell {
         text += lines.decode(bytes, {stream: true});
         for (let cut; (cut = text.indexOf('\n')) >= 0;) {
           const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
-          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else if (mark === 'J') this.jobs = true; else if (mark === 'K') this.kept(); else { this.terminal.runs(rest.replaceAll('\r', '\n').trim()); this.line(rest); }
+          if (mark === 'A') this.terminal.rest(parseInt(rest), / more(.?)$/.exec(rest)?.[1]); else if (mark === 'B') this.terminal.ready(); else this.terminal.runs(rest.replaceAll('\r', '\n').trim());
         }
       }, () => {});
       return true;
@@ -138,7 +125,6 @@ export class Shell {
         // An agent opens a window by its name, as `desk open` does.
         if (WINDOWS.has(words[0])) return void await tab.window(this.agent ? words[0] : words[0] === 'terminal' ? 'another' : words[0] === 'guide' && words[1] === 'home' ? 'home' : words[0]);
         const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
-        if (!file && !this.agent) await this.kernel.wary(this.program, `open ${words[0].slice(0, 500)}`);
         return void await tab.open(file ? path : words[0]);
       }
       case 'desk': {
@@ -150,11 +136,7 @@ export class Shell {
         }));
         if (typeof args.what === 'string' && what === 'wait') args.what = args.what.split(',');
         const hand = this.agent ?? tab.hand();
-        // A line of the person's is their word, unless it may be an agent's.
-        if (!this.agent) {
-          hand.typed = !this.program?.does(); hand.from = hand.typed ? null : 'a script in a terminal'; hand.seen = this.seen ??= hand.seen;
-          hand.allow = () => this.kernel.wary(this.program, 'write to an agent, which costs money', hand.over.signal);
-        }
+        if (!this.agent) { hand.typed = true; hand.seen = this.seen ??= hand.seen; }
         try { io.out(JSON.stringify(await this.verbs.held(hand.act(what, args)), null, 2) + '\n'); } finally { if (!this.agent) hand.end(); }
         return;
       }

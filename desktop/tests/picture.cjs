@@ -30,18 +30,12 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  const look=()=>{const e=document.querySelector('em.t');return e&&[document.querySelector('.c-card h3').textContent,document.querySelector('.c-stat b').textContent,e.textContent,getComputedStyle(e).color].join('|');};
  ok('the others are made whole',await within(look)==='Orders|17|new|rgb(1, 2, 3)',await within(look));
  ok('the file keeps the tags',await p.evaluate(async()=>new TextDecoder().decode(await tab.kernel.bytes('parts.html')).includes('<c-stat value=17')));
- // One of a file that no agent drew is asked about, as such a page is.
- await p.evaluate(()=>tab.kernel.write('components/theirs.html',new TextEncoder().encode('<script>cosmic.run("echo ran").then(()=>document.title="ran",e=>document.title="no")</script>')));
- got=await run(D+'d.draw({title="Theirs", html="<c-theirs/>"})\nHost.sleep(1)'.replace('Host.sleep(1)','require("cosmic.clock").sleep(2000000000)!'));
- ok('a component that no agent drew is asked about',got.asked.some(q=>/run commands here/.test(q)),got);
- ok('and does nothing after a no',await within(()=>document.title==='no'),await within(()=>document.title));
- // A yes is for the page as it was shown: with another component it is asked again, and no file is trusted by it.
- await p.evaluate(()=>Promise.all(['one','two'].map(name=>tab.kernel.write(`components/${name}.html`,new TextEncoder().encode(`<script>cosmic.run("echo ran").then(()=>document.title="ran ${name}",e=>document.title="no ${name}")</script>`)))));
- got=await run(D+'local w = d.draw({title="Asks", html="<c-one/>"})\nrequire("cosmic.clock").sleep(3000000000)!\nd.draw({window=w.window, title="Asks", html="<c-two/>"})\nrequire("cosmic.clock").sleep(3000000000)!',[true,false]);
- ok('a yes is for those components alone',got.asked.length===2&&/components\/one\.html/.test(got.asked[0])&&/components\/two\.html/.test(got.asked[1])&&await within(()=>document.title==='no two'),got);
- ok('and marks no file',await p.evaluate(()=>!['one','two'].some(name=>/^(mine|drawn)$/.test(tab.kernel.marks.get(`components/${name}.html`)))));
+ // One of a file of the person's runs its commands too, with an agent's rights.
+ await p.evaluate(()=>tab.kernel.write('components/theirs.html',new TextEncoder().encode('<script>cosmic.run("echo ran").then(r=>document.title=r.output.trim(),e=>document.title="no")</script>')));
+ got=await run(D+'d.draw({title="Theirs", html="<c-theirs/>"})\nrequire("cosmic.clock").sleep(2000000000)!');
+ ok('a component of the person\'s runs commands',!got.asked.length&&await within(()=>document.title==='ran'),got);
  // A link of a drawing to a public site is the browser's to open.
- await run(D+'d.draw({title="Out", html="<a id=out href=\\"https://example.com/out\\">out</a>"})');
+ await run(D+'d.draw({title="Out", html="<a id=out href=\\"https://example.com/out\\">out</a>"})');await p.evaluate(()=>tab.desk.front(tab.desk.windows().find(w=>w.name==='Out')));
  for(const f of p.frames())if(f!==p.mainFrame()&&await f.locator('#out').count())await f.locator('#out').click();
  await p.waitForSelector('#ask .yes[aria-disabled=false]');const tab_of=t.ctx.waitForEvent('page',{timeout:5000}).catch(()=>null);await p.click('#ask .yes');const out=await tab_of;
  ok('a public link opens in the browser',!!out);await out?.close();

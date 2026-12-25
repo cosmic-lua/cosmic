@@ -19,7 +19,8 @@ if [ ! -d "$version" ]; then
   (cd making; find . -type f ! -name launcher.bin | LC_ALL=C sort | sed 's|^\./||' | while read -r name; do printf '%s"%s":%d' "$comma" "$name" "$(wc -c < "$name")"; comma=,; done | sed '1s/^/{/; $s/$/}/') > files.json
   mv files.json making/
   # What `cosmic test` in a clone of cosmic starts with (core/wasm/test_cache.mjs), which no start of the desktop reads.
-  [ ! -f "$out/builds.db" ] || { cp "$out/builds.db" making/; chmod a+r making/builds.db; }
+  # In parts of the size that `builds` in kernel.js names, as Cloudflare takes no file over 25 MiB.
+  [ ! -f "$out/builds.db" ] || { (cd making; split -b 20971520 -a 1 "$out/builds.db" builds.db.); chmod a+r making/builds.db.*; }
   mv making "$version"
 fi
 # What browsers ask for at the root alone. To end the service worker everywhere, publish sw-off.js as sw.js.

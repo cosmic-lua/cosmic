@@ -215,7 +215,7 @@ export class Chat {
     if (w) this.turn.windows.add(w);
     this.turn.says.textContent = said;
   }
-  /** The files of the person's that the agent changed. */
+  /** The files that were there before, which the agent changed. */
   changed(names) { if (this.turn) for (const name of names) this.turn.files.add(name); else { this.add(this.undos(names)); this.down(); } }
   /** A row with a button for each of the files `names`, which gives back what the person had. */
   undos(names) {
@@ -225,7 +225,7 @@ export class Chat {
       button.dataset.path = path;
       button.onclick = () => {
         button.disabled = true;
-        this.page.undo(path).then(agents => { for (const one of this.log.querySelectorAll('.undo')) if (one.dataset.path === path) one.textContent = `${agents ? 'Undo' : 'Redo'} ${path}`; }, error => this.bad(error.message)).finally(() => { button.disabled = false; });
+        this.page.undo(path).then(agents => { for (const one of this.log.querySelectorAll('.undo')) if (one.dataset.path === path) { one.textContent = agents === null ? `${path} is back` : `${agents ? 'Undo' : 'Redo'} ${path}`; if (agents === null) { one.dataset.path = ''; one.disabled = true; } } }, error => this.bad(error.message)).finally(() => { button.disabled = !button.dataset.path; });
       };
       row.append(button);
     }

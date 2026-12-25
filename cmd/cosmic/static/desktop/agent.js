@@ -116,15 +116,12 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
 // Where the browser does not hold the connections of a page: `holds` in app.js.
 const STANDS = ' In this browser a page runs no scripts unless the person lets it: cosmic, d.script and d.picture work in none, whatever is said above. So draw what stands still, draw it anew to change it, and ask with d.ask.';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
-  'The person is asked, and may say no, before you open a site, reach a host at a port, close a window where something runs or is not saved, or change the settings of a git repository of theirs. All that is on the desktop you read and arrange freely, also what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks them when you make the call, so make it, and do not ask in words first. ' +
+  'The person is asked, and may say no, before you open a site or reach a host at a port. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
-  'This environment is for your use: be helpful, and careful with what is theirs. You may change their files; what they had stays in .old/, by the same name. They see what you do on the desktop, so say little about it.';
+  'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30, PARTS_MOST = 2000;
 
 const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, value)));
-/** A name the agent's programs do not write: what begins with a dot is read by the person's own programs as they start. */
-export const kept_from_agents = path => /^(\.?\/)*\./.test(path);
-
 /** What a field of a question may be, and the names of those that none is for. */
 const FIELDS = ['text', 'long', 'number', 'date', 'yes'], SECRET = /(^|[^a-z]|api|secret|access)keys?\b(?! *(colou?r|word|point|date))|tokens?\b|passw|passphrase|passcode|credential|secret|\b(pin|pat|otp|2fa)\b|one.?time|(recovery|backup|verification) codes?/i;
 
@@ -155,15 +152,6 @@ export class Agent {
     if (models(host)) throw new Error('what an agent starts does not reach the models');
     const site = place(host, port);
     await this.must(`host ${site} ${tls}`, `Let the agent connect to ${site}?`, `It can send there what it has read. A machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'}`, `the person did not let the agent connect to ${site}`, {signal});
-  }
-  /** Those of the files `names`, which no agent made, that the person does not let the agent change. */
-  async kept(names) {
-    const fresh = names.filter(name => !this.said.has('change ' + name)), some = fresh.slice(0, 5).map(plainly).join(', ') + (fresh.length > 5 ? ` and ${fresh.length - 5} more` : '');
-    if (fresh.length) {
-      const yes = await this.must('changes ' + fresh.join('\0'), `Let the agent change ${some}?`, 'This says where it pushes, or what runs in it.', 'no', {signal: this.over.signal}).then(() => true, error => error.message === 'no' ? false : null);
-      if (yes !== null) for (const name of fresh) this.said.set('change ' + name, yes);
-    }
-    return names.filter(name => this.said.get('change ' + name) !== true);
   }
   /** Tells the person which files of theirs it changed. */
   changed(names) { this.desk.did(this, `changed ${names.slice(0, 3).map(plainly).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`); this.talk?.changed(names); }
@@ -227,8 +215,7 @@ export class Agent {
   }
   /** All that a window holds. What looks like a key in a terminal of the person's is left out, as no program sees one either. */
   async read({window}) {
-    const w = this.window(window), name = w.name ?? w.heading(), [, path] = /^(?:text|picture|edit) (.*)$/.exec(w.key) ?? [];
-    if (path && kept_from_agents(path)) throw new Error('a file whose name begins with a dot is for the person alone');
+    const w = this.window(window), name = w.name ?? w.heading();
     const got = await w.says();
     // A program of the desktop's own, as the search, reads for the person.
     if (!this.own) this.desk.did(this, `read “${name}”`);
@@ -287,7 +274,7 @@ export class Agent {
     if (!/^\w+:/.test(what)) {
       const files = await desk.files();
       if (!files.includes(path)) path = ['html', 'tl'].map(kind => `apps/${path}.${kind}`).find(one => files.includes(one)) ?? path;
-      if (kept_from_agents(path) || !files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
+      if (!files.includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
       const w = await desk.view(path, this);
       if (w.rest && !had.has(w)) w.opener = this;
       desk.did(this, `opened ${path}`, w); placed(w);
@@ -373,10 +360,9 @@ export class Agent {
     return {events: (await this.desk.events.next(what, this.seen, whole(seconds, 1, 100) * 1000, AbortSignal.any([this.over.signal, this.waits.signal]))).map(({n, ...one}) => one)};
   }
   /** Fails where it may not have the person pay for a message to an agent: a page needs their click for each, and so does what a
-   *  page runs; `allow`, where there is one, asks them. */
+   *  page runs. */
   async pays(by_hand) {
     if (this.page && !by_hand) throw new Error('a page writes to an agent where the person clicks, once for each click, by cosmic.desk');
-    await this.allow?.();
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     if (by_hand || this.typed) this.desk.asked();
   }
@@ -416,15 +402,11 @@ export class Agent {
     return this.look();
   }
   async close({windows}) {
-    const all = windows.map(id => this.window(id)), at_work = () => all.filter(w => !w.agent && (w.unsaved || (w.terminal && !w.terminal.idle) || (w.chat && (w.chat.text.value.trim() || w.chat.question || ((w.chat.busy || w.due) && w.starter !== this && (this.page || w.chat !== this.talk?.chat)))))), others = at_work();
+    const all = windows.map(id => this.window(id)), written = all.find(w => w.unsaved || w.chat?.text.value.trim());
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
-    if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
-    const written = all.find(w => w.chat?.text.value.trim() && !others.includes(w));
-    if (written) throw new Error(`the person writes in window ${written.id} now`);
-    const begun = at_work().find(w => !others.includes(w) && (w.terminal || !w.chat));
-    if (begun) throw new Error(`something began in window ${begun.id} meanwhile`);
+    // A line that the person types is their word.
+    if (written && !this.typed) throw new Error(`window ${written.id} holds a text of the person's that is not saved: ask them to save it or send it`);
     all.forEach(w => this.free(w));
-    // What is not saved goes too, as the person said.
     for (const w of all) if (w.node.isConnected) { w.sure = true; w.shut(); }
     this.desk.did(this, `closed ${all.length === 1 ? 'a window' : all.length + ' windows'}`);
     return this.look();

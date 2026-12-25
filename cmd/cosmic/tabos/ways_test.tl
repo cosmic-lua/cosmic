@@ -22,8 +22,8 @@ local function test_the_end_of_a_tailnets_names()
 end
 
 --- What is sent for a request with one header, or why none is.
-local function sent(origin: string, method: string, path: string, name: string, value: string, git?: boolean): string
-  local got, why = Ways.send({ origin = origin, method = method, path = path, headers = { { "accept", "a" }, { name, value } }, git = git == true },
+local function sent(origin: string, method: string, path: string, name: string, value: string, git?: boolean, keyed?: boolean): string
+  local got, why = Ways.send({ origin = origin, method = method, path = path, headers = { { "accept", "a" }, { name, value } }, git = git == true, keyed = keyed == true },
     function(id: string): string return "KEY-" .. id end)
   if got == nil then return why.message end
   local out: mut {string} = { tostring(got.secret) }
@@ -39,6 +39,9 @@ local function test_a_key_goes_to_its_company_alone()
       "true x-api-key=KEY-anthropic anthropic-dangerous-direct-browser-access=true")
   assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer " .. openai) == "true authorization=Bearer KEY-openai")
   assert(sent("https://openrouter.ai", "GET", "/api/v1/models/x/endpoints", "authorization", "Bearer " .. router) == "true authorization=Bearer KEY-openrouter")
+  assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer sk-other") == "false authorization=Bearer sk-other")
+  assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer sk-other", false, true):find("cosmic key openai", 1, true) ~= nil)
+  assert(sent("https://api.openai.com", "POST", "/v1/responses", "authorization", "Bearer " .. openai, false, true) == "true authorization=Bearer KEY-openai")
   assert(sent("https://example.com", "GET", "/", "authorization", "Bearer mine") == "false authorization=Bearer mine")
   local wrong = {
     { "https://evil.example", "/v1/responses", "authorization", "Bearer " .. openai },
