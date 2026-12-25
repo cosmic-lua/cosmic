@@ -81,11 +81,11 @@ local record Session
   mut ended: boolean
 end
 
---- The commands whose words `name=value` are assignments, whose values are not cut.
 --- The commands of the shell by which it holds what it read, or what a later line runs.
 local KEEPS <const>: {string: boolean} = {
   ["."] = true, source = true, eval = true, alias = true, read = true, trap = true, set = true, getopts = true,
 }
+--- The commands whose words `name=value` are assignments, whose values are not cut.
 local DECLARES <const>: {string: boolean} = { export = true, readonly = true, ["local"] = true }
 
 --- One word being made: its pieces, and which of them were quoted.

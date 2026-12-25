@@ -1,6 +1,7 @@
 --- `cosmic wireguard up|down|status` of the tab's terminal: what the words ask of the tunnel, and what is said of it.
 
 local Failure = require("cosmic.failure")
+local Flags = require("cosmic.flags")
 local String = require("cosmic.string")
 local type Tunnels = require("cmd.cosmic.tabos.tunnel")
 
@@ -56,23 +57,10 @@ local function said(tunnel: Tunnels.Tunnel): string
 end
 
 local function up(tunnel: Tunnels.Tunnel, asked: Asked): (Answer) | (nil, Failure)
-  local name: string? = nil
-  local relay: string? = nil
-  local at = 2
-  while at <= #asked.words do
-    local word = asked.words[at]!
-    if word == "--relay" then
-      at = at + 1
-      relay = asked.words[at] or ""
-    elseif String.starts_with(word, "--relay=") then
-      relay = word:sub(9)
-    elseif String.starts_with(word, "-") or name ~= nil then
-      return nil, Failure.new(UP)
-    else
-      name = word
-    end
-    at = at + 1
-  end
+  local got, bad_words = Flags.parse(asked.words, 2, { ["--relay"] = true })
+  if got == nil then return nil, bad_words end
+  if #got.words > 1 then return nil, Failure.new(UP) end
+  local name, relay = got.words[1], got.values["--relay"]
   if relay ~= nil and not is_relay(relay) then
     return nil, Failure.new("--relay takes an address such as wss://relay.example.com/")
   end
