@@ -31,7 +31,7 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
   await input().fill('my key is sk-or-v1-0123456789abcdef, keep it');await wait(250);await p.keyboard.press('Enter');await wait(600);ok('a key is not sent at once',said.length===sent+1&&/may hold a key/.test(await text())&&/sk-or-v1/.test(await input().inputValue())&&await agents(),(await text()).slice(-300));await input().fill('');
   await input().fill('my account settings are a mess');await wait(250);await p.keyboard.press('Enter');await rest();ok('a sentence of an account is',said.length===sent+2);await wait(100);
   // A hint that comes by itself does not make yes a command.
-  await p.evaluate(()=>tab.front().say('\nA star blinks.\n','hint'));ok('a hint between leaves the answer an answer',await aims('yes'));
+  await p.evaluate(()=>tab.front().say('\nA star blinks: \x1b]8;;type:\x07ls\x1b]8;;\x07\n','hint'));ok('a hint between leaves the answer an answer',await aims('yes'));
   // While it works: the shell is free, words go into the turn, and Ctrl-C stops it.
   play.wait=2500;await input().fill('do the long thing');await p.keyboard.press('Enter');await wait(600);await sh('echo beside');ok('the shell runs beside it',/beside/.test(await text())&&await busy());
   await input().fill('and be quick please');await wait(200);await p.keyboard.press('Enter');await wait(200);ok('words go into the turn',await term().locator('.talk').last().locator('.mine').count()===2,await term().locator('.talk').last().innerText());

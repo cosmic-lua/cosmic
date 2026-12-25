@@ -56,7 +56,7 @@ b, strong, h1, h2, h3 { font-weight: 600; color: var(--ink); }
 /* The sky alone, for a moment (stars.js, `gaze`). */
 body:is(.gazing, .back):not(.measured) #desk .window { pointer-events: none; } body.gazing:not(.measured) #desk .window.window { opacity: 0; transition-duration: .7s; } .heaven { transform-origin: 0 0; }
 body.looking #desk .window.window.window { background: rgb(17 17 17 / .2); } .looking .window:not(.front) { opacity: .15; }
-.term .types { color: var(--link); cursor: pointer; } .term .types:hover { text-decoration: underline; }
+.term .types.types { color: var(--link); font-style: normal; cursor: pointer; } .term .types:hover { text-decoration: underline; }
 body.asking iframe { pointer-events: none; }
 /* What the page asks for an agent lies over every window; nothing in a window can lie over it. */
 #ask { position: fixed; z-index: 1; top: calc(54px + var(--roof)); left: 50%; translate: -50%; width: min(520px, calc(100% - 24px)); padding: 18px 22px 20px; background: var(--bar); border: 1px solid var(--blue); border-radius: 10px; box-shadow: 0 14px 50px rgb(0 0 0 / .8); }

@@ -21,9 +21,9 @@ export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(----
 
 /** Whether `text`, which the person wrote, seems to hold a key or a password. */
 const holds_key = text => {
-  // Words of a sentence follow these too: my account settings.
-  const said = text.replace(/\b(password|login|account)\s+(?=[a-z]+\b)/gi, '');
-  return bare(said) !== said || /\b(password|passphrase|passcode|secret|token|key)\b[^.?!]{0,20}?\s(is|:|=)\s+(?=\S*\d)\S{6,}/i.test(text);
+  // A long word is no word, and slow to look for keys in. Those of a sentence follow these too: my account settings.
+  const said = text.replace(/\b(password|login|account|basic|bearer|author)\b:?\s+(?=[a-z]+\b)/gi, '');
+  return /\S{200,}/.test(text) || bare(said) !== said || /\b(password|passphrase|passcode|pass|secret|token|key)\b[^.?!]{0,20}?\s(?=[^\s/.]*\d)(?=[^\s/.]*[a-z])[^\s/.]{6,}/i.test(text);
 };
 
 export class Terminal {
@@ -138,7 +138,7 @@ export class Terminal {
     // A link to `type:` is a line that a click writes at the prompt, as it is read here. To enter it is up to who reads it.
     const parts = text.split(/\x1b\]8;;type:\x07([^\x1b\n]*)\x1b\]8;;\x07/);
     if (parts.length > 1) {
-      for (const [i, part] of parts.entries()) if (i % 2 && part.length < 300 && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(part)) this.add(Object.assign(el('span', 'types'), {textContent: part}), part.length); else if (part) this.put(part, kind);
+      for (const [i, part] of parts.entries()) if (i % 2 && part.length < 300 && !/[\p{Cc}\p{Cf}]|\s{3}/u.test(part)) this.add(Object.assign(el('span', `types ${kind}`.trim()), {textContent: part}), part.length); else if (part) this.put(part, kind);
       return;
     }
     for (const [i, part] of text.split(/\x1b\[([\d;]*)m/).entries()) {
@@ -321,10 +321,12 @@ export class Terminal {
     this.aimed = {line: null, agent: false};
     // Ctrl-C came first, or the shell is another.
     if (this.breaks === breaks) {
-      const words = agent !== null && (to ? to === 'agent' : agent) !== other, secret = words && holds_key(line) && this.warned_of !== line;
+      // Shift-Enter for a line that waited is the same Enter again.
+      const again = this.warned_of === line, way = to && other && !again ? (to === 'agent' ? 'shell' : 'agent') : to;
+      const words = agent !== null && (way ? way === 'agent' : agent !== other), secret = words && !again && holds_key(line);
       if (secret) { this.warned_of = line; this.say('\nThis may hold a key or a password, which the agent would see. Enter again sends it as it is.\n\n', 'hint'); }
       // With no answer, or where the agent cannot take it now, the line stays: the shell never gets words that were meant for the agent.
-      if (agent === null || secret || (words && (!this.open_to_words() || talk.stopped))) { this.input.value = [line, ...this.later.splice(0).map(([one]) => one), this.input.value].join(' ').trim(); if (secret) this.to = 'agent'; }
+      if (agent === null || secret || (words && (!this.open_to_words() || talk.stopped))) { this.input.value = [line, ...this.later.splice(0).map(([one]) => one), this.input.value].join(' ').trim(); this.to = words ? 'agent' : way; }
       else if (!words) this.queue.unshift(line);
       else {
         const since = this.since();
