@@ -169,8 +169,6 @@ end
 --- The tab's tunnel.
 local class Tunnel
   keys: Home.Keys
-  --- Opens a WebSocket: the host's.
-  web_socket?: Wireguard.WebSocketDial
   log: function(line: string)
   --- Called once a tunnel is up.
   on_up: function()
@@ -220,7 +218,7 @@ local class Tunnel
     if config == nil then return nil, bad end
     local mine = self.turn
     local tunnel, why = Wires.start(config, { log = self.log,
-      relay = { url = relay, token = token, web_socket = self.web_socket } }, WAIT)
+      relay = { url = relay, token = token } }, WAIT)
     if tunnel == nil then return nil, why end
     if self.turn ~= mine then
       tunnel:close()
@@ -463,9 +461,9 @@ local record Tunnels
   type Ways = Ways
 end
 
---- The tunnel that `keys` holds, not up yet. `web_socket` opens a WebSocket; nil for cosmic's own.
-function Tunnels.open(keys: Home.Keys, log: function(line: string), on_up: function(), web_socket?: Wireguard.WebSocketDial): Tunnel
-  local tunnel: Tunnel = { keys = keys, log = log, on_up = on_up, web_socket = web_socket, why = "", turn = 0, tunnel = nil,
+--- The tunnel that `keys` holds, not up yet.
+function Tunnels.open(keys: Home.Keys, log: function(line: string), on_up: function()): Tunnel
+  local tunnel: Tunnel = { keys = keys, log = log, on_up = on_up, why = "", turn = 0, tunnel = nil,
     read = nil, quiet_until = 0 }
   return tunnel
 end

@@ -11,11 +11,13 @@ local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
 local DerpMap = require("cosmic.tailnet.derp_map")
 local DerpWire = require("internal.cosmic.derp_wire")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
 local Net = require("cosmic.net")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
@@ -604,21 +606,23 @@ end
 --- A WebSocket's handshake is the upgrade: the server's key comes first
 --- and the login is the first the client writes.
 local function test_connect_over_a_web_socket()
+  local _ <close> = Defer.new(function() Pages.web_socket = nil end)
   local sent = capture()
   local from = Stream.from_string(server_key_frame(), 7)
-  local client <close> = assert(Derp.connect("https://derp.example/derp", CLIENT, {
-    web_socket = function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
-      assert(url == "wss://derp.example/derp" and #protocols == 1 and protocols[1] == "derp", url)
-      local both: Joined = { from = from, to = sent, skip = nil }
-      return both
-    end }))
+  Pages.web_socket = function(url: string, protocols: {string}, _: integer): (Stream.Duplex) | (nil, Failure)
+    assert(url == "wss://derp.example/derp" and #protocols == 1 and protocols[1] == "derp", url)
+    local both: Joined = { from = from, to = sent, skip = nil }
+    return both
+  end
+  local client <close> = assert(Derp.connect("https://derp.example/derp", CLIENT))
   assert(client.server_key == SERVER_PUBLIC)
   assert(taken(sent):byte(1) == DerpWire.CLIENT_INFO)
   local node: DerpMap.Node = assert(DerpMap.decode([[{"Regions":{"1":{"RegionID":1,"RegionCode":"a","Nodes":[
     {"Name":"1a","RegionID":1,"HostName":"derp.example","CertName":"other.example"}]}}}]])).regions![1]!.nodes[1]!
-  local pinned, why = Derp.connect(node, CLIENT, { web_socket = function(): (Stream.Duplex) | (nil, Failure)
+  Pages.web_socket = function(_: string, _: {string}, _: integer): (Stream.Duplex) | (nil, Failure)
     error("opened")
-  end })
+  end
+  local pinned, why = Derp.connect(node, CLIENT)
   assert(pinned == nil and why.message:find("another certificate name", 1, true) ~= nil, tostring(why))
 end
 

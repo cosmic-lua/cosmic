@@ -10,12 +10,14 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
 local DerpMap = require("cosmic.tailnet.derp_map")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Disco = require("cosmic.tailnet.disco")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Magicsock = require("cosmic.tailnet.magicsock")
 local Net = require("cosmic.net")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Stream = require("cosmic.stream")
@@ -167,12 +169,13 @@ end
 --- With a WebSocket two sockets reach each other through DERP alone, with
 --- no UDP bound, also after a change of the network.
 local function test_a_web_socket_needs_no_udp()
+  local _ <close> = Defer.new(function() Pages.web_socket = nil end)
   Poll.run(function()
     local server = derp_fixture.start_derp(spawn)
     local map = assert(DerpMap.decode(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, 1) } })!))
     local opened = 0
     -- What a browser does: its handshake is over before the first byte of DERP.
-    local function web_socket(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
+    Pages.web_socket = function(url: string, protocols: {string}, _: integer): (Stream.Duplex) | (nil, Failure)
       assert(url:find("^ws://") ~= nil and protocols[1] == "derp", url)
       opened = opened + 1
       local conn = assert(Net.connect(Net.tcp("127.0.0.1", server.port), { timeout_ns = Clock.seconds(5) }))
@@ -190,7 +193,7 @@ local function test_a_web_socket_needs_no_udp()
     local nodes = { Key.generate("x25519"), Key.generate("x25519") }
     for i = 1, 2 do
       local sock = assert(Magicsock.new{ node = nodes[i]!, disco = Key.generate("x25519"), derp_http = true, clock = clock, seed = 1,
-        web_socket = web_socket, receive = function(data: string) got[#got + 1] = data end })
+        receive = function(data: string) got[#got + 1] = data end })
       sock:set_derp_map(map)
       sock:set_peers({ { public = nodes[3 - i]!.public.bytes, disco = "", endpoints = {}, home_derp = 900 } })
       spawn(function() sock:run() end)

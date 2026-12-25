@@ -13,7 +13,7 @@ local Json = require("cosmic.json")
 local type Oauth = require("cosmic.oauth")
 local type McpServer = require("cosmic.mcp.server")
 local type Net = require("cosmic.net")
-local Pipes = require("cmd.cosmic.tabos.pipe")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Sites = require("cmd.cosmic.tabos.sites")
 local Highlight = require("cosmic.highlight")
@@ -77,8 +77,7 @@ end
 
 --- What the program is made of while it runs.
 local class Desk
-  page: Pipes.Pipe
-  browser: boolean
+  page: Stream.Writer
   keys: Home.Keys
   files: Home.Files
   story: Story.Story
@@ -350,7 +349,6 @@ local class Desk
     local node = Tailnet.new{ hostname = name, state = self.keys, control_url = control, control_key = public,
       auth_key = if auth is string then auth else "" end, derp_http = control:find("^http://") ~= nil,
       exit_node = if exit ~= "" then exit else nil end,
-      web_socket = if self.browser then Pipes.web_socket else nil end,
       on_login_url = function(url: string)
         self:event("login", { url = url })
         if self.up then self:signed_in_again() end
@@ -933,7 +931,9 @@ end
 
 return function(_argv: {string}): integer
   local keys, files = Home.open(Env.get("TAB_DATA") or "/data")
-  local page, browser = Pipes.page()
+  -- In a terminal, where no page is, the standard streams are in its place.
+  local talk, _ = Pages.open("page:")
+  local page: Stream.Writer = talk or Stream.to_fd(1)
   if keys == nil then
     local _, _ = page:write(assert(Json.encode({ event = "broken", why = files.message })) .. "\n")
     return 1
@@ -946,17 +946,15 @@ return function(_argv: {string}): integer
     end, function()
       local say = tell
       if say ~= nil then say("tunnel", {}) end
-    end, if browser then function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
-      return Pipes.taken_web_socket(url, protocols, Clock.seconds(15))
-    end else nil end)
-    local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
+    end)
+    local desk: Desk = { tunnel = tunnel, page = page, keys = keys, files = files, story = Story.open(keys, files), sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
       agents = {}, asked = {}, questions = 0, pkce = nil, answers = Poll.waiters("tabos: outside its run") }
     tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
     desk:event("ready", {})
     if tunnel:wanted() then
       Poll.spawn(function() tunnel:resume() end)
     end
-    local lines = Stream.lines(page, 2 * MOST)
+    local lines = Stream.lines(talk or Stream.from_fd(0), 2 * MOST)
     for line in lines:each() do
       Poll.spawn(function()
         local ask, bad = Json.decode_object(line)
