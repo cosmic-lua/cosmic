@@ -356,7 +356,7 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
     if status == nil then return fail("the proxy gave no answer") end
     if status == "403" then
       local names_it = reason!:find(host, 1, true) ~= nil
-      return failed_by(Proxy.outside(if names_it then reason! else host .. ": the proxy refuses it: " .. reason! end))
+      return failed_by(Proxy.outside(if names_it then reason! else host .. ": the proxy does not reach it" end))
     end
     if status == tostring(NOT_CARRIED_STATUS) then
       return failed_by(Proxy.not_carried(reason!))

@@ -2,7 +2,7 @@
 --- connection's HTTP CONNECT, plain HTTP request to an absolute URL or
 --- SOCKS5 request, holds it to a password where there is one, and says
 --- where the program asks to go or why the request is refused. The
---- sandbox's relay ([`internal.cosmic.relay_server`]) and the tailnet's
+--- sandbox's relay ([`internal.cosmic.relay_server`]) and the general
 --- proxy ([`cosmic.net.proxy`]) each read through it. What a target
 --- may be, how it is reached and how the bytes are carried are theirs.
 ---

@@ -7,6 +7,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
+local NetProxy = require("cosmic.net.proxy")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local shared = require("cmd.cosmic.tailnet_run")
@@ -53,7 +54,7 @@ local function test_run_gives_the_program_a_proxy_of_its_own(tmp: string)
     local dialed: mut {string} = {}
     local dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
       if host ~= "hub.example.ts.net" then
-        return nil, Failure.coded(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)", -403)
+        return nil, NetProxy.outside(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)")
       end
       local asked = tostring(port)
       dialed[#dialed + 1] = asked
