@@ -665,6 +665,7 @@ these, so its counts differ:
 - `cosmic agent rpc` runs a session for another program, with JSON
   commands on standard input and events on standard output. A prompt's
   `attachments` are images and sounds, each a file's bytes in base64.
+  `{"type":"history"}` tells what was said so far.
 - `cosmic agent serve` runs one session, as `rpc` does, and shows it as
   a web page at `127.0.0.1` (`--port`, default 8765). It prints a URL
   with a secret token, which the page keeps for its own tab. The page

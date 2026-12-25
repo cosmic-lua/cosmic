@@ -1,7 +1,7 @@
 # a shell in cosmic
 
-`cosmic sh` is a shell with its commands in it. `ls`, `grep`, `sort`,
-`find`, `xargs` and about 80 others are part of cosmic, so a script that
+`cosmic sh` is a shell with its commands in it. `ls`, `grep`, `sed`,
+`awk`, `find` and about 80 others are part of cosmic, so a script that
 uses them runs the same on every machine, also where none of them is
 installed.
 
@@ -39,7 +39,7 @@ It has no arrays, no `<(…)`, no `for ((…))` and no `{a,b}`. A script that us
 an array, `<(…)` or `for ((…))` is refused with a message. `{a,b}` stays as it is
 written, as in other small shells.
 
-Patterns of `grep` are matched in a time that grows only with
+Patterns of `grep`, `sed` and `awk` are matched in a time that grows only with
 the text, and so a pattern cannot refer back to a group: `\(a\)\1`
 is refused. Of the ways to match `a|ab`, the first is taken, not the longest.
 
