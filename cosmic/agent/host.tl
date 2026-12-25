@@ -968,13 +968,14 @@ end
 --- The most bytes of an image that one call carries in base64 (cmd/cosmic/agent_worker.tl, `MAX_CALL`).
 local SHOWN_MOST <const> = 380 * 1024
 
---- `bytes`, an image, as one call can carry it: a larger one is a JPEG with fewer pixels.
+--- `bytes`, an image, as one call can carry it: a larger one is a JPEG with fewer pixels. One that is cut short is refused
+--- here, as a model's API refuses it, with each later request of the session.
 local function carried(bytes: string): (string) | (nil, Failure)
-  if #bytes <= SHOWN_MOST then return bytes end
-  -- Loaded for a large image alone, as the worker reads this module before each first snippet.
+  -- Loaded where an image is shown, as the worker reads this module before each first snippet.
   local Image = require("cosmic.image")
   local whole, why = Image.decode(bytes)
   if whole == nil then return nil, why end
+  if #bytes <= SHOWN_MOST then return bytes end
   local longest = math.max(whole.width, whole.height)
   for _, side in ipairs({ 1568, 1000, 600 }) do
     local scale = math.min(1.0, side / longest)
