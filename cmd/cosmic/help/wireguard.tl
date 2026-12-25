@@ -75,6 +75,27 @@
 --- served over `https://` opens only `wss://` URLs off its own machine. Off
 --- the loopback (`--listen`) the token crosses the network unencrypted.
 ---
+--- The token comes in the `Sec-WebSocket-Protocol` header, as a browser
+--- sends no other, and a server in front may log it: Caddy does with each
+--- request that it could not pass on. This Caddyfile gets a certificate
+--- and keeps the token out of Caddy's log, where it is spelled both ways:
+---
+---     {
+---       log {
+---         format filter {
+---           request>headers>Sec-Websocket-Protocol delete
+---           request>headers>Sec-WebSocket-Protocol delete
+---         }
+---       }
+---     }
+---     relay.example.com {
+---       reverse_proxy 127.0.0.1:1081
+---     }
+---
+--- A browser takes any server in front. A cosmic program takes one with a
+--- post-quantum key exchange: Caddy 2.10, nginx with OpenSSL 3.5, or a
+--- later one.
+---
 --- It serves at most 64 clients at once, and one more gets 503. Its lines
 --- on standard error say who came, who went and why one was refused, and
 --- never show the token. Its exit codes are `proxy`'s.

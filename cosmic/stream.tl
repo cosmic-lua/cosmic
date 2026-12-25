@@ -462,17 +462,21 @@ function Stream.from_string(s: string, chunk?: integer): Stream.Reader
   return r
 end
 
+-- Whether this program runs in a web page, whose descriptors never block.
+local system, _ = sys.uname()
+local in_page <const> = system ~= nil and system.sysname == "wasi"
+
 --- `opts` as [`Stream.from_fd`] and [`Stream.to_fd`] take them, checked,
 --- raising at `level` above the caller of this function's caller.
 local function fd_options(opts: Stream.FdOptions?, level: integer): Stream.FdOptions
-  if opts == nil then return {} end
+  if opts == nil then return { nonblocking = in_page } end
   Poll.checked_ns(opts.timeout_ns, "stream", "timeout_ns", level + 1)
   if (opts.timeout_ns ~= nil or opts.wait ~= nil) and opts.nonblocking ~= true then
     error("stream: timeout_ns and wait need nonblocking = true: a blocking descriptor " ..
         "cannot be waited on in pieces", level + 1)
   end
   -- A copy, so a field set after this check cannot go past it.
-  return { nonblocking = opts.nonblocking, timeout_ns = opts.timeout_ns, wait = opts.wait }
+  return { nonblocking = opts.nonblocking == true or in_page, timeout_ns = opts.timeout_ns, wait = opts.wait }
 end
 
 --- Waits for `fd` to have `events` until `deadline` (nil for no limit),
