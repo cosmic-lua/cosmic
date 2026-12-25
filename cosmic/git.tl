@@ -1268,13 +1268,11 @@ local function common_of(gitdir: string): string
   return if named:sub(1, 1) == "/" then named else gitdir .. "/" .. named end
 end
 
---- What the packed-refs file in `common` gives the ref `ref`, or nil.
-local function packed_oid(common: string, ref: string): string?
-  local packed = file_text(common .. "/packed-refs", MAX_OBJECT + 1)
-  if packed == nil or #packed > MAX_OBJECT then return nil end
+--- What `packed`, a packed-refs file's text, gives the ref `ref`, or nil.
+local function packed_oid(packed: string, ref: string): string?
   for line in packed:gmatch("[^\n]+") do
     local oid, name = line:match("^(%x+) (.+)$")
-    if name == ref then return oid end
+    if name == ref and oid ~= nil and is_oid(oid) then return oid end
   end
   return nil
 end
@@ -1324,7 +1322,12 @@ local function submodule_head(dir: string): string?
     if not valid_ref(ref) then return nil end
     local loose, _ = sys.lstat(common .. "/" .. ref)
     -- A loose ref that cannot be read stands before a packed one all the same.
-    value = if loose == nil or loose.kind == "dir" then packed_oid(common, ref) else small_line(common .. "/" .. ref) end
+    if loose ~= nil and loose.kind ~= "dir" then
+      value = small_line(common .. "/" .. ref)
+    else
+      local packed = file_text(common .. "/packed-refs", MAX_OBJECT + 1)
+      value = if packed ~= nil and #packed <= MAX_OBJECT then packed_oid(packed, ref) else nil end
+    end
   end
   return nil
 end
@@ -2750,6 +2753,31 @@ local function pack_entry_header(code: integer, size: integer): string
   return table.concat(out)
 end
 
+--- The entry of a whole object in a pack.
+local function whole_entry(kind: Git.Kind, data: string): (string) | (nil, Failure)
+  local packed, trouble = Compress.encode("zlib", data)
+  if packed == nil then return nil, trouble end
+  return pack_entry_header(KIND_CODES[kind]!, #data) .. packed
+end
+
+--- The first bytes of a pack of `count` objects.
+local function pack_header(count: integer): string
+  return "PACK" .. string.pack(">I4I4", 2, count)
+end
+
+--- Adds its checksum to a pack that `parts` hold up to there, and returns it.
+local function end_pack(parts: mut {string}): (string) | (nil, Failure)
+  local hasher, trouble = Hash.hasher("unsafe-sha1")
+  if hasher == nil then return nil, trouble end
+  local h <close> = hasher
+  for _, part in ipairs(parts) do
+    h:update(part)
+  end
+  local sum = h:digest()!
+  parts[#parts + 1] = sum
+  return sum
+end
+
 --- What a carrier brought, in the words a git server answers a fetch
 --- with, so that both are read, checked and kept in one way.
 local function carried_reply(carried: Git.Carried): (string) | (nil, Failure)
@@ -2765,24 +2793,17 @@ local function carried_reply(carried: Git.Carried): (string) | (nil, Failure)
   if #parts > 0 then parts[#parts + 1] = "0000" end
   local nak = pkt("NAK\n")
   parts[#parts + 1] = nak
-  local hasher, htrouble = Hash.hasher("unsafe-sha1")
-  if hasher == nil then return nil, htrouble end
-  local h <close> = hasher
-  local function send(part: string)
-    parts[#parts + 1] = part
-    h:update(part)
-  end
-  send("PACK" .. string.pack(">I4I4", 2, #carried.objects))
+  local pack: mut {string} = { pack_header(#carried.objects) }
   for _, object in ipairs(carried.objects) do
-    local packed, ctrouble = Compress.encode("zlib", object.data)
-    if packed == nil then return nil, ctrouble end
-    send(pack_entry_header(KIND_CODES[object.kind]!, #object.data))
-    send(packed)
+    local entry, ctrouble = whole_entry(object.kind, object.data)
+    if entry == nil then return nil, ctrouble end
+    pack[#pack + 1] = entry
   end
-  local sum = h:digest()!
-  parts[#parts + 1] = sum
-  return table.concat(parts)
+  local sum, strouble = end_pack(pack)
+  if sum == nil then return nil, strouble end
+  return table.concat(table.move(pack, 1, #pack, #parts + 1, parts))
 end
+
 ------------------------------------------------------------------
 -- fetch: reading a pack a remote sent
 ------------------------------------------------------------------
@@ -2791,12 +2812,7 @@ end
 local MAX_FETCH <const> = 1 << 30
 --- The new objects of one `add` or one tree that wait to be put in the store together.
 local record Batch
-  record Held
-    oid: string
-    kind: Git.Kind
-    data: string
-  end
-  mut objects: mut {Held}
+  mut objects: mut {Git.Object}
   --- The names of `objects`.
   mut held: mut {string:boolean}
   --- The bytes of data in `objects`.
@@ -3019,8 +3035,8 @@ local record Stored
   offset: integer
 end
 
---- A pack entry as the pack stores it.
-local record StoredEntry
+--- How a pack entry starts.
+local record EntryHead
   --- Its type code: 1 to 4 for a whole object ([`KINDS`]), 6 or 7 for a delta.
   code: integer
   --- What its stream expands to: the object's size, or the delta's.
@@ -3028,15 +3044,18 @@ local record StoredEntry
   --- A delta's base: where it is in the same pack (6), or its name (7).
   base_offset?: integer
   base_oid?: string
-  --- Its zlib stream.
-  stream: string
+  --- How many bytes come before its zlib stream.
+  length: integer
 end
 
---- The entry at `offset` of the pack at `path` from its bytes `raw`, which
---- start there: its `stream` is the rest of them.
-local function stored_entry(path: string, offset: integer, raw: string): (StoredEntry) | (nil, Failure)
-  local c = raw:byte(1)!
-  local kind_number = (c >> 4) & 7
+--- The most bytes an [`EntryHead`] is read from: 10 of a type and size, then 20 of a name.
+local HEAD_BYTES <const> = 32
+
+--- The start of the entry at `offset` of a pack, read from `raw`, the entry's first bytes; `path` names the pack in a
+--- refusal.
+local function entry_head(raw: string, offset: integer, path?: string): (EntryHead) | (nil, Failure)
+  local c = raw:byte(1) or 0
+  local code = (c >> 4) & 7
   local size = c & 0x0F
   local shift = 4
   local at = 2
@@ -3045,25 +3064,26 @@ local function stored_entry(path: string, offset: integer, raw: string): (Stored
     at = at + 1
     size = size | ((c & 0x7F) << shift)
     shift = shift + 7
+    if shift > 60 then return refuse("pack entry too large", path) end
   end
-  if size < 0 or size > MAX_OBJECT or shift > 60 then
-    return refuse("pack entry too large", path)
-  end
+  if size > MAX_OBJECT then return refuse("pack entry too large", path) end
   local base_offset: integer? = nil
   local base_oid: string? = nil
-  if kind_number == 6 then
+  if code == 6 then
     local back: integer
     back, at = offset_varint(raw, at)
     if back <= 0 or back > offset then return refuse("delta base outside the pack", path) end
     base_offset = offset - back
-  elseif kind_number == 7 then
-    if #raw < at + 19 then return refuse("pack entry is truncated", path) end
+  elseif code == 7 then
+    if #raw < at + 19 then
+      return refuse("a pack entry is truncated, at byte " .. tostring(offset), path)
+    end
     base_oid = Codec.hex(raw:sub(at, at + 19))
     at = at + 20
-  elseif KINDS[kind_number] == nil then
-    return refuse("pack entry of unknown type " .. tostring(kind_number), path)
+  elseif KINDS[code] == nil then
+    return refuse("pack entry of unknown type " .. tostring(code), path)
   end
-  return { code = kind_number, size = size, base_offset = base_offset, base_oid = base_oid, stream = raw:sub(at) }
+  return { code = code, size = size, base_offset = base_offset, base_oid = base_oid, length = at - 1 }
 end
 
 --- The most times [`Repository.peek_object`] looks: enough for HEAD's
@@ -3088,13 +3108,13 @@ local function peek(path: string, offset: integer): Resolved?
     raw = got
   end
   if raw == nil or raw == "" then return nil end
-  local entry, _ = stored_entry(path, offset, raw)
+  local entry, _ = entry_head(raw, offset, path)
   local kind = if entry ~= nil then KINDS[entry.code] else nil end
   if entry == nil or kind == nil or entry.size > PEEK_BYTES then return nil end
   local decoder, _ = Compress.decoder("zlib")
   if decoder == nil then return nil end
   local d <close> = decoder
-  local data, _ = d:update(entry.stream, entry.size + 1)
+  local data, _ = d:update(raw:sub(entry.length + 1), entry.size + 1)
   if data == nil or #data ~= entry.size then return nil end
   return { kind = kind, data = data }
 end
@@ -3256,11 +3276,16 @@ local class Repository is Git.Repo
     if self.pack_trouble == nil and table.concat(self:pack_indexes(), "\0") == self.listed then
       return false
     end
+    self:forget_packs()
+    return true
+  end
+
+  --- Has the packs listed again at the next look.
+  function forget_packs(self)
     self.packs = nil
     self.pack_trouble = nil
     self.cache = {}
     self.cached = 0
-    return true
   end
 
   --- The object `oid` as the first pack that names it holds it, read with
@@ -3304,8 +3329,8 @@ local class Repository is Git.Repo
     return false
   end
 
-  --- The pack entry at `offset` as the pack stores it, its base not looked at.
-  function pack_entry(self, p: Pack, offset: integer): (StoredEntry) | (nil, Failure)
+  --- The start of the pack entry at `offset`, and all its bytes as the pack stores them. Its base is not looked at.
+  function pack_entry(self, p: Pack, offset: integer): (EntryHead, string) | (nil, Failure)
     local stop, strouble = pack_entry_end(p, offset)
     if stop == nil then return nil, strouble end
     if stop <= offset then return refuse("pack entry has no end", p.path) end
@@ -3317,7 +3342,9 @@ local class Repository is Git.Repo
       raw, rtrouble = Fs.take_at(file.fd, stop - offset, offset, p.path)
     end
     if raw == nil then return nil, rtrouble! end
-    return stored_entry(p.path, offset, raw)
+    local head, htrouble = entry_head(raw, offset, p.path)
+    if head == nil then return nil, htrouble end
+    return head, raw
   end
 
   --- What the pack entry at `offset` holds, its deltas applied. Its name
@@ -3328,8 +3355,8 @@ local class Repository is Git.Repo
     local key = place_key(p, offset)
     local hit = self.cache[key]
     if hit ~= nil then return hit end
-    local entry, etrouble = self:pack_entry(p, offset)
-    if entry == nil then return nil, etrouble end
+    local entry, raw = self:pack_entry(p, offset)
+    if entry == nil then return nil, raw end
     local base: Resolved? = nil
     local base_offset, base_oid = entry.base_offset, entry.base_oid
     if base_offset ~= nil then
@@ -3341,7 +3368,7 @@ local class Repository is Git.Repo
       if b == nil then return nil, btrouble end
       base = { kind = b.kind, data = b.data }
     end
-    local data, dtrouble = Compress.decode("zlib", entry.stream, { max_bytes = entry.size })
+    local data, dtrouble = Compress.decode("zlib", raw:sub(entry.length + 1), { max_bytes = entry.size })
     if data == nil then return nil, dtrouble end
     if #data ~= entry.size then return refuse("pack entry size mismatch", p.path) end
     local object: Resolved
@@ -3401,10 +3428,7 @@ local class Repository is Git.Repo
     if object == nil and self.packs ~= nil and rescanned ~= true then
       -- Another program may have repacked since the packs were listed:
       -- list them again, once.
-      self.packs = nil
-      self.pack_trouble = nil
-      self.cache = {}
-      self.cached = 0
+      self:forget_packs()
       return self:read_object(oid, depth, true)
     end
     if object == nil then
@@ -3496,26 +3520,18 @@ local class Repository is Git.Repo
       end
       return true
     end
-    local hasher, htrouble = Hash.hasher("unsafe-sha1")
-    if hasher == nil then return nil, htrouble end
-    local h <close> = hasher
-    local head = "PACK" .. string.pack(">I4I4", 2, #objects)
-    h:update(head)
-    local parts: mut {string} = { head }
-    local offset = #head
+    local parts: mut {string} = { pack_header(#objects) }
+    local offset = #parts[1]!
     local indexed: mut {PackIndex.Object} = {}
     for _, object in ipairs(objects) do
-      local packed, ctrouble = Compress.encode("zlib", object.data)
-      if packed == nil then return nil, ctrouble end
-      local entry = pack_entry_header(KIND_CODES[object.kind]!, #object.data) .. packed
-      h:update(entry)
+      local entry, ctrouble = whole_entry(object.kind, object.data)
+      if entry == nil then return nil, ctrouble end
       parts[#parts + 1] = entry
       indexed[#indexed + 1] = { raw = raw_of(object.oid), offset = offset, crc = sums.crc32(entry) }
       offset = offset + #entry
     end
-    local checksum, strouble = h:digest()
-    if checksum == nil then return nil, Failure.within(strouble, "git") end
-    parts[#parts + 1] = checksum
+    local checksum, strouble = end_pack(parts)
+    if checksum == nil then return nil, strouble end
     local stored, trouble = self:store_pack(checksum, indexed, function(file: Fs.Staged): (true) | (nil, Failure)
       for _, part in ipairs(parts) do
         local wrote, wtrouble = file:write(part)
@@ -3562,16 +3578,31 @@ local class Repository is Git.Repo
     if trouble.errno ~= sys.ENOENT and trouble.errno ~= sys.ENOTDIR and trouble.errno ~= sys.EISDIR then
       return nil, trouble
     end
-    local packed, ptrouble = Fs.read(self.commondir .. "/packed-refs")
-    if packed == nil then
-      if ptrouble.errno == sys.ENOENT then return false end
-      return nil, ptrouble
-    end
-    for line in packed:gmatch("[^\n]+") do
-      local oid, ref = line:match("^(%x+) (.+)$")
-      if ref == name and oid ~= nil and is_oid(oid) then return oid end
-    end
+    local packed, ptrouble = self:packed_text()
+    if packed == nil then return nil, ptrouble end
+    local oid = packed_oid(packed, name)
+    if oid ~= nil then return oid end
     return false
+  end
+
+  --- The text of the packed-refs file, "" where there is none.
+  function packed_text(self): (string) | (nil, Failure)
+    local packed, trouble = Fs.read(self.commondir .. "/packed-refs")
+    if packed ~= nil then return packed end
+    if trouble.errno == sys.ENOENT then return "" end
+    return nil, trouble
+  end
+
+  --- What the packed-refs file says of each ref it names, a loose one of the same name or not.
+  function packed_refs(self): ({string:string}) | (nil, Failure)
+    local packed, trouble = self:packed_text()
+    if packed == nil then return nil, trouble end
+    local out: mut {string:string} = {}
+    for line in packed:gmatch("[^\n]+") do
+      local oid, name = line:match("^(%x+) (.+)$")
+      if oid ~= nil and name ~= nil then out[name] = oid end
+    end
+    return out
   end
 
   --- Follows symbolic refs from `name` to an oid; false when the last
@@ -5487,14 +5518,7 @@ local class Repository is Git.Repo
         at_place[place_key(stored.pack, stored.offset)] = oid
       end
     end
-    local hasher, htrouble = Hash.hasher("unsafe-sha1")
-    if hasher == nil then return nil, htrouble end
-    local h <close> = hasher
-    local parts: mut {string} = {}
-    local function send(part: string)
-      parts[#parts + 1] = part
-      h:update(part)
-    end
+    local parts: mut {string} = { pack_header(#oids) }
     -- Whether the entry at each oid's place is that object: a damaged
     -- pack, or index, may have another there.
     local sound: mut {string:boolean} = {}
@@ -5514,7 +5538,7 @@ local class Repository is Git.Repo
     local function reused(oid: string): boolean
       local stored = places[oid]
       if stored == nil then return false end
-      local entry, _ = self:pack_entry(stored.pack, stored.offset)
+      local entry, raw = self:pack_entry(stored.pack, stored.offset)
       if entry == nil then return false end
       local base: string? = nil
       local base_offset, base_oid = entry.base_offset, entry.base_oid
@@ -5530,27 +5554,23 @@ local class Repository is Git.Repo
       -- What is not sound is not sent: the object may be whole elsewhere.
       if not is_sound(oid, stored) then return false end
       if base ~= nil and not is_sound(base, places[base]!) then return false end
-      if base ~= nil then
-        send(pack_entry_header(7, entry.size) .. raw_of(base))
-      else
-        send(pack_entry_header(entry.code, entry.size))
-      end
-      send(entry.stream)
+      local head = if base ~= nil then pack_entry_header(7, entry.size) .. raw_of(base)
+        else pack_entry_header(entry.code, entry.size) end
+      parts[#parts + 1] = head
+      parts[#parts + 1] = raw:sub(entry.length + 1)
       return true
     end
-    send("PACK" .. string.pack(">I4I4", 2, #oids))
     for _, oid in ipairs(oids) do
       if not reused(oid) then
         local object, trouble = self:read(oid)
         if object == nil then return nil, trouble end
-        local packed, ctrouble = Compress.encode("zlib", object.data)
-        if packed == nil then return nil, ctrouble end
-        send(pack_entry_header(KIND_CODES[object.kind]!, #object.data))
-        send(packed)
+        local entry, ctrouble = whole_entry(object.kind, object.data)
+        if entry == nil then return nil, ctrouble end
+        parts[#parts + 1] = entry
       end
     end
-    local sum = h:digest()!
-    parts[#parts + 1] = sum
+    local sum, strouble = end_pack(parts)
+    if sum == nil then return nil, strouble end
     return parts, #oids
   end
 
@@ -5757,45 +5777,13 @@ local class Repository is Git.Repo
     for _ = 1, count do
       if at > limit then return refuse("the pack holds fewer entries than its header says") end
       local start = at
-      local c = pack.sub(at, at):byte() or 0
-      local code = (c >> 4) & 7
-      local size = c & 0x0F
-      local shift = 4
-      at = at + 1
-      while (c & 0x80) ~= 0 do
-        c = pack.sub(at, at):byte() or 0
-        at = at + 1
-        size = size | ((c & 0x7F) << shift)
-        shift = shift + 7
-        if shift > 60 then return refuse("pack entry too large") end
+      local head_of, htrouble = entry_head(pack.sub(at, math.min(at + HEAD_BYTES - 1, limit)), start - first)
+      if head_of == nil then return nil, htrouble end
+      local size, base_offset = head_of.size, head_of.base_offset
+      if base_offset ~= nil and by_offset[base_offset] == nil then
+        return refuse("delta base is not an entry of the pack")
       end
-      if size > MAX_OBJECT then return refuse("pack entry too large") end
-      local base_offset: integer? = nil
-      local base_oid: string? = nil
-      if code == 6 then
-        local spread = 0
-        while ((pack.sub(at + spread, at + spread):byte() or 0) & 0x80) ~= 0 do
-          spread = spread + 1
-          if spread >= 9 then return refuse("delta base outside the pack") end
-        end
-        local back: integer
-        local next_at: integer
-        back, next_at = offset_varint(pack.sub(at, at + 9), 1)
-        at = at + next_at - 1
-        if back <= 0 or back > start - first then return refuse("delta base outside the pack") end
-        base_offset = start - first - back
-        if by_offset[base_offset] == nil then
-          return refuse("delta base is not an entry of the pack")
-        end
-      elseif code == 7 then
-        if at + 19 > limit then
-          return refuse("a pack entry is truncated, at byte " .. tostring(start - first))
-        end
-        base_oid = Codec.hex(pack.sub(at, at + 19))
-        at = at + 20
-      elseif KINDS[code] == nil then
-        return refuse("pack entry of unknown type " .. tostring(code))
-      end
+      at = at + head_of.length
       inflated = inflated + size
       if inflated > max_inflated then
         return refuse("the pack expands to more than " .. size_text(max_inflated))
@@ -5805,8 +5793,8 @@ local class Repository is Git.Repo
       if kept + size <= max_kept then out = {} end
       local stop, strouble = inflate_at(pack, at, size, limit, first, out)
       if stop == nil then return nil, strouble end
-      local entry: PackEntry = { offset = start - first, stop = stop - first, code = code, at = at, size = size,
-        base_offset = base_offset, base_oid = base_oid }
+      local entry: PackEntry = { offset = start - first, stop = stop - first, code = head_of.code, at = at, size = size,
+        base_offset = base_offset, base_oid = head_of.base_oid }
       if out ~= nil then
         entry.data = table.concat(out)
         kept = kept + size
@@ -6009,8 +5997,7 @@ local class Repository is Git.Repo
     local made, mtrouble = Fs.mkdirs(dir, DIR_MODE)
     if not made then return nil, mtrouble end
     -- Listed again at the next look: the pack may be another program's, kept since the last.
-    self.packs = nil
-    self.pack_trouble = nil
+    self:forget_packs()
     local name = dir .. "/pack-" .. Codec.hex(checksum)
     local index = PackIndex.write(objects, checksum)
     if (Fs.read(name .. ".idx")) == index and ends_with(name .. ".pack", checksum) then
@@ -6047,13 +6034,10 @@ local class Repository is Git.Repo
     for _, path in ipairs(loose) do
       if path:sub(-5) ~= ".lock" and valid_ref(prefix .. path) then names[prefix .. path] = true end
     end
-    local packed, ptrouble = Fs.read(self.commondir .. "/packed-refs")
-    if packed == nil and ptrouble.errno ~= sys.ENOENT then return nil, ptrouble end
-    for line in (packed or ""):gmatch("[^\n]+") do
-      local oid, name = line:match("^(%x+) (.+)$")
-      if oid ~= nil and name ~= nil and name:sub(1, #prefix) == prefix and valid_ref(name) then
-        names[name] = true
-      end
+    local packed, ptrouble = self:packed_refs()
+    if packed == nil then return nil, ptrouble end
+    for name in pairs(packed) do
+      if name:sub(1, #prefix) == prefix and valid_ref(name) then names[name] = true end
     end
     local out: mut {string} = {}
     for name in pairs(names) do
@@ -6075,41 +6059,31 @@ local class Repository is Git.Repo
       drop_lock(lock)
       return nil, pltrouble
     end
-    local packed, ptrouble = Fs.read(packed_path)
-    if packed == nil and ptrouble.errno ~= sys.ENOENT then
+    local packed, ptrouble = self:packed_text()
+    if packed == nil then
       drop_lock(plock)
       drop_lock(lock)
       return nil, ptrouble
     end
-    local rewrite = false
-    if packed ~= nil then
-      local kept: mut {string} = {}
-      local dropped = false
-      local skip_peel = false
-      for line in packed:gmatch("[^\n]*\n?") do
-        if line ~= "" then
-          local _, name = line:match("^(%x+) ([^\n]+)")
-          if name == ref then
-            dropped, skip_peel = true, true
-          elseif skip_peel and line:sub(1, 1) == "^" then
-            skip_peel = false
-          else
-            skip_peel = false
-            kept[#kept + 1] = line
-          end
-        end
-      end
-      if dropped then
-        local wrote, wtrouble = Fs.write(plock, table.concat(kept), FILE_MODE)
-        if not wrote then
-          drop_lock(plock)
-          drop_lock(lock)
-          return nil, wtrouble
-        end
-        rewrite = true
+    local kept: mut {string} = {}
+    local dropped = false
+    local skip_peel = false
+    for line in packed:gmatch("[^\n]*\n?") do
+      local _, name = line:match("^(%x+) ([^\n]+)")
+      if name == ref then
+        dropped, skip_peel = true, true
+      else
+        if not (skip_peel and line:sub(1, 1) == "^") then kept[#kept + 1] = line end
+        skip_peel = false
       end
     end
-    if rewrite then
+    if dropped then
+      local wrote, wtrouble = Fs.write(plock, table.concat(kept), FILE_MODE)
+      if not wrote then
+        drop_lock(plock)
+        drop_lock(lock)
+        return nil, wtrouble
+      end
       local ok, ctrouble = commit_lock(plock)
       if not ok then
         drop_lock(lock)
@@ -6205,13 +6179,8 @@ local class Repository is Git.Repo
     if at ~= nil and at ~= false then out[at] = true end
     local names, ntrouble = self:refs_under("refs/")
     if names == nil then return nil, ntrouble end
-    local packed, ptrouble = Fs.read(self.commondir .. "/packed-refs")
-    if packed == nil and ptrouble.errno ~= sys.ENOENT then return nil, ptrouble end
-    local packed_at: mut {string:string} = {}
-    for line in (packed or ""):gmatch("[^\n]+") do
-      local oid, name = line:match("^(%x+) (.+)$")
-      if oid ~= nil and name ~= nil then packed_at[name] = oid end
-    end
+    local packed, ptrouble = self:packed_refs()
+    if packed == nil then return nil, ptrouble end
     for _, name in ipairs(names) do
       -- A loose ref stands before a packed one. A symbolic one names a ref
       -- that is listed too.
@@ -6219,7 +6188,7 @@ local class Repository is Git.Repo
       if text == nil and trouble.errno ~= sys.ENOENT and trouble.errno ~= sys.ENOTDIR and trouble.errno ~= sys.EISDIR then
         return nil, trouble
       end
-      local oid = if text ~= nil then (text:gsub("%s+$", "")) else packed_at[name] end
+      local oid = if text ~= nil then (text:gsub("%s+$", "")) else packed[name] end
       if oid ~= nil and is_oid(oid) then out[oid] = true end
     end
     return out
@@ -6522,8 +6491,7 @@ local class Repository is Git.Repo
       end
     end
     -- Another process may have kept a pack since the packs were listed.
-    self.packs = nil
-    self.pack_trouble = nil
+    self:forget_packs()
     -- A shallow remote's own cuts stay cuts here, for the commits this
     -- fetch brings and for those whose history the store holds in part
     -- alone: a commit the store holds with its whole history keeps it,
