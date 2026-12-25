@@ -58,7 +58,11 @@
 ---   the code that page gives in place of a key. The key
 ---   goes to `~/.config/cosmic/agent-keys.json`, which you alone can read
 ---   and the sandboxed tools cannot. `--clear` forgets it. With no provider it says
----   which keys are set.
+---   which keys are set. `key github --app ID` signs in to GitHub, by the
+---   code of a GitHub App whose client id is `ID`: enter the code it shows
+---   on GitHub's page. The App is named the first time only. A run keeps
+---   the token that it begins with, which GitHub ends 1 to 8 hours later,
+---   unless the App's "Expire user authorization tokens" is off.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `show` prints a kept session as Markdown: the newest in this
 ---   directory, or `--session`'s. `--full` prints every line of it.
@@ -175,7 +179,8 @@
 ---
 --- GitHub (`cosmic docs cosmic.agent.github`): set `GITHUB_TOKEN` (a
 --- fine-grained token with Contents and Pull requests to write), or
---- `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_KEY_FILE` (a GitHub App's), and
+--- `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_KEY_FILE` (a GitHub App's), or
+--- sign in with `cosmic agent key github`, and
 --- snippets push HEAD to a branch of the working directory's `origin`
 --- with Host.git_push and open draft pull requests with Host.github_pr.
 --- The agent's own process holds the credential: no snippet reads it,
@@ -310,8 +315,9 @@ local command: Flags.Command = {
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--uncap"] = uncap, ["--commands"] = commands } },
-    key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown; with none, say which are set",
-      usage = "[--clear] [provider]", spec = { ["--clear"] = { about = "forget the kept key" } } },
+    key = { about = "keep a provider's API key (anthropic, openai, openrouter), asked for and not shown, or sign in to github; with none, say which are set",
+      usage = "[--clear] [--app id] [provider]", spec = { ["--clear"] = { about = "forget the kept key" },
+        ["--app"] = { value = "id", about = "the client id of the GitHub App to sign in by" } } },
     worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },

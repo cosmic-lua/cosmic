@@ -56,7 +56,10 @@ Or let the agent keep it: `cosmic agent key anthropic` asks for the key,
 does not show it, and writes it to a file that you alone can read and that
 the agent's sandboxed tools cannot. `cosmic agent key` says which keys are set, and
 `cosmic agent key anthropic --clear` forgets one. It takes `openai` and
-`openrouter` too. A key in the environment comes first. With no
+`openrouter` too. `cosmic agent key github --app ID` signs in to GitHub with a
+code, so that the agent can push branches and open pull requests as you; `ID`
+is the client id of a GitHub App of yours with device flow on. A key in the
+environment comes first. With no
 key, the agent stops before it sends anything, and exits 5:
 
 ```text
@@ -349,6 +352,8 @@ give values in place of text, and raise where they fail:
   project's names are used, a name changed everywhere, and the functions
   that nothing uses.
 - [`Host.reply`]: the turn's whole answer, with values the program found.
+- [`Host.show`]: a picture that the model sees with the output, from a
+  file or from an MCP tool.
 - `Host.output(id)` and `Host.history(query)`: what the sessions
   database keeps (see "sessions" below).
 - [`Host.modules()`] lists the `cosmic.*` modules a program may require,
@@ -828,6 +833,7 @@ the host's root, so do this only on a machine you can lose.
 [`Host.modules()`]: ../../cosmic/agent/host.tl
 [`Host.rename`]: ../../cosmic/agent/host.tl
 [`Host.reply`]: ../../cosmic/agent/host.tl
+[`Host.show`]: ../../cosmic/agent/host.tl
 [`Host.source`]: ../../cosmic/agent/host.tl
 [`Host.test`]: ../../cosmic/agent/host.tl
 [`Host.unused`]: ../../cosmic/agent/host.tl

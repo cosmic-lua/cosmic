@@ -181,7 +181,18 @@ local function written(path: string, n: integer): string
   return "write " .. path .. " (" .. String.counted(n, "line") .. ")"
 end
 
---- The lines a tool call shows at a terminal, as Markdown: run's code in a
+--- The title that the model gave a call of run whose input is `input`, on one line, cut by [`Show.brief`]; nil where it gave none.
+---
+---     print(Show.title({ code = "print(1)", title = "Print one" })) -- Print one
+function Show.title(input: Tools.Object): string?
+  local title = input["title"]
+  if not (title is string) then return nil end
+  -- A line of Markdown: one that begins as a fence would take in what follows.
+  local line = String.trim((title:gsub("%s+", " "):gsub("`", "'"):gsub("~~~+", "~")))
+  return if line == "" then nil else Show.brief(line) end
+end
+
+--- The lines a tool call shows at a terminal, as Markdown: run's title and code, the code in a
 --- code fence of the language teal, so a Markdown viewer colors it, laid
 --- out by `layout` where one is given and lays it out; bash's command in
 --- one of console, behind "$ ";
@@ -197,6 +208,8 @@ function Show.call(name: string, input: Tools.Object, layout?: Show.Arrange): {s
   local code = input["code"]
   local command = input["command"]
   if name == "run" and code is string then
+    local title = Show.title(input)
+    if title ~= nil then put(title) end
     local laid = if layout ~= nil then layout(code) else nil end
     fenced(put, "teal", lines_of(laid or code), "", MOST_LINES)
   elseif name == "bash" and command is string then

@@ -9,6 +9,7 @@ local bare_fixture = require("internal.build.bare_fixture")
 local Agent = require("cosmic.agent")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
+local GithubDevice = require("cosmic.github_device")
 local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -537,14 +538,44 @@ local function test_key_keeps_a_key_and_says_which_are_set()
   assert(assert(Fs.read(home .. "/.config/cosmic/agent-keys.json")) == '{"openai":"' .. secret .. '"}\n')
   local listed = cli({ "key" }, KEYED, {})
   assert(listed.out == "anthropic: set by ANTHROPIC_API_KEY\nopenai: kept in " .. home ..
-      "/.config/cosmic/agent-keys.json\nopenrouter: none", listed.out)
+      "/.config/cosmic/agent-keys.json\nopenrouter: none\ngithub: none", listed.out)
   assert(cli({ "key", "openai", "--clear" }, {}, {}).code == 0)
-  assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\nopenrouter: none")
-  for _, bad in ipairs({ { "key", "anthropic" }, { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" } }) do
+  assert(cli({ "key" }, {}, {}).out == "anthropic: none\nopenai: none\nopenrouter: none\ngithub: none")
+  for _, bad in ipairs({ { "key", "anthropic" }, { "key", "openai", secret }, { "key", "mine" }, { "key", "--clear" },
+      { "key", "github" }, { "key", "github", "--app", "my app" }, { "key", "openai", "--app", "Iv23liExample" } }) do
     local refused = cli(bad, {}, {}, { secret })
     assert(refused.code == Flags.REFUSED and not refused.err:find(secret, 1, true), refused.err)
   end
   assert(cli({ "key", "openai" }, {}, {}).code == Flags.UNDONE, "the input ended")
+end
+
+--- What `key github` keeps is the token of a run whose environment names no credential of GitHub.
+local function test_a_kept_sign_in_to_github_is_a_runs_token()
+  home = scratch()
+  local app <const> = "Iv23liExample"
+  local sign_in = assert(Json.encode({ client = app,
+    token = GithubDevice.encode({ token = "ghu_0123456789", refresh = "ghr_0123456789" }) }))
+  local path = assert(Keys.path(function(name: string): string?
+    return if name == "HOME" then home else nil end
+  end))
+  assert(Keys.keep(path, Keys.GITHUB, sign_in))
+  local listed = cli({ "key" }, {}, {})
+  assert(listed.out:find("github: signed in, kept in ", 1, true) ~= nil and listed.out:find("ghu_", 1, true) == nil, listed.out)
+  local by_env = cli({ "key" }, { GITHUB_TOKEN = "t" }, {})
+  assert(by_env.out:find("github: set by GITHUB_TOKEN", 1, true) ~= nil, by_env.out)
+  local told = cli({ "prompt" }, {}, {})
+  assert(told.code == 0 and told.out:find("Host.git_push", 1, true) ~= nil and told.err == "", told.out .. told.err)
+  -- The environment's App comes first, and is not mixed with it.
+  local own = cli({ "prompt" }, { GITHUB_APP_CLIENT_ID = "c" }, {})
+  assert(own.code == Flags.UNDONE and own.err:find("GITHUB_APP_KEY_FILE", 1, true) ~= nil, own.err)
+  -- One that ended is told, and the run goes on without.
+  assert(Keys.keep(path, Keys.GITHUB, assert(Json.encode({ client = app,
+    token = GithubDevice.encode({ token = "ghu_0123456789", expires_at = 1000 }) }))))
+  local ended = cli({ "prompt" }, {}, {})
+  assert(ended.code == 0 and ended.out:find("Host.git_push", 1, true) == nil and
+      ended.err:find("cosmic agent key github", 1, true) ~= nil, ended.err)
+  assert(cli({ "key", "github", "--clear" }, {}, {}).code == 0)
+  assert(cli({ "key" }, {}, {}).out:find("github: none", 1, true) ~= nil)
 end
 
 --- The model's name says the provider; with no name, the first whose key is set answers, and where more than one is, a
