@@ -6,7 +6,8 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex'), invite =
 
 const dir = fs.mkdtempSync(os.tmpdir() + '/cosmic-store-');
 for (const name of ['server.js', 'wrangler.json']) fs.copyFileSync(`${here}/${name}`, `${dir}/${name}`);
-fs.writeFileSync(`${dir}/invites.json`, JSON.stringify({[hash(invite)]: {desk: 1, door: 2, bytes: 3 << 19}}));
+const allow = (name, code, desk) => `INVITE_${name}='${JSON.stringify({hash: hash(code), desk, door: 2, bytes: 3 << 19})}'\n`;
+fs.writeFileSync(`${dir}/.dev.vars`, allow('ONE', invite, 1) + allow('TWO', 'another invite', 1));
 const server = spawn(process.argv[2] ?? 'wrangler', ['dev', '--port', PORT], {cwd: dir, detached: true, env: {...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1'}});
 let log = ''; for (const out of [server.stdout, server.stderr]) out.on('data', text => { log += text; });
 const over = why => { try { process.kill(-server.pid); } catch { /* It ended. */ } fs.rmSync(dir, {recursive: true, force: true}); if (why) { console.log(log.slice(-3000)); console.error(why); } process.exit(why ? 1 : 0); };
@@ -40,6 +41,7 @@ try {
   const both = (await Promise.all([make(mine, 'desk'), make(mine, 'desk'), make(mine, 'door')])).map(({status}) => status); assert.equal(both.filter(status => status === 201).length, 1, both.join()); assert.equal(is(await ask(mine, 'GET'), 200, 'a desk').said.kind, 'desk');
   is(await make(mine, 'desk'), 409, 'once');
   is(await make(other, 'desk'), 403, 'and no other with that invite');
+  const more = pair(); is(await make(more, 'desk', {invite: 'another invite'}), 201, 'but one with another'); is(await ask(more, 'DELETE'), 200, 'which goes');
   is(await make(door, 'door'), 201, 'a door');
   is(await make(pair(), 'door'), 201, 'a second'); is(await make(pair(), 'door'), 403, 'and no third');
   // What it holds.
