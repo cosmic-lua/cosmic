@@ -168,9 +168,7 @@ local function ls(command: Command): integer
 
   local function ordered(list: mut {Listed})
     local function time(at: sys.Stat): integer
-      if options:has("c") then return at.ctime * 1000000000 + at.ctime_ns end
-      if options:has("u") then return at.atime * 1000000000 + at.atime_ns end
-      return at.mtime * 1000000000 + at.mtime_ns
+      return When.of(at, if options:has("c") then "c" elseif options:has("u") then "a" else "m" end)
     end
     table.sort(list, function(a: Listed, b: Listed): boolean
       if options:has("S") and a.at.size ~= b.at.size then return a.at.size > b.at.size end
@@ -751,8 +749,7 @@ local function touch(command: Command): integer
   if like ~= nil then
     local found = command:stat(like)
     if found == nil then command:stop(like .. ": No such file or directory") end
-    atime = found.atime * 1000000000 + found.atime_ns
-    mtime = found.mtime * 1000000000 + found.mtime_ns
+    atime, mtime = When.of(found, "a"), When.of(found, "m")
   end
   local all = options:has("a") == options:has("m")
   for _, name in ipairs(options.words) do

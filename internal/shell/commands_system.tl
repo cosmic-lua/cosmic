@@ -75,7 +75,7 @@ local function date(command: Command): integer
   elseif file ~= nil then
     local at = command:stat(file)
     if at == nil then command:stop(file .. ": No such file or directory") end
-    ns = at.mtime * 1000000000 + at.mtime_ns
+    ns = When.of(at, "m")
   end
   local iso = options.values["I"]
   local exact: {string: string} = {

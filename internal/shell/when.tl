@@ -4,6 +4,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Time = require("cosmic.time")
+local type sys = require("cosmic.sys")
 
 local record When
   months: {string}
@@ -53,6 +54,13 @@ local function iso_week(at: Time.Civil): integer, integer
   if n < 1 then return at.year - 1, weeks(at.year - 1) end
   if n > weeks(at.year) then return at.year + 1, 1 end
   return at.year, n
+end
+
+--- When `at` was last changed ("m"), read ("a"), or given another name, mode or owner ("c"), in nanoseconds.
+function When.of(at: sys.Stat, which: "a" | "c" | "m"): integer
+  if which == "a" then return at.atime * 1000000000 + at.atime_ns end
+  if which == "c" then return at.ctime * 1000000000 + at.ctime_ns end
+  return at.mtime * 1000000000 + at.mtime_ns
 end
 
 --- `ns` as the format says, in `zone`, or in UTC where it is nil.
