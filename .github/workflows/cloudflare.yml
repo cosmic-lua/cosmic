@@ -9,6 +9,9 @@
 
   permissions: {contents: "read"},
 
+  # Both jobs, so that no run puts back an older site than the one before it did.
+  concurrency: {group: "cloudflare", "cancel-in-progress": false},
+
   jobs: {
     lay: {
       # Apart from the job with the token, which checks out main's code alone.
@@ -51,7 +54,6 @@
       # other branch either.
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       environment: {name: "cloudflare", deployment: false},
-      concurrency: {group: "cloudflare", "cancel-in-progress": false},
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
       steps: [

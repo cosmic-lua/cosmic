@@ -6,7 +6,8 @@ version=$(sed -n 's/.*src="\/\([0-9a-f]\{10\}\)\/app.js".*/\1/p' "$site/index.ht
 [ -f "$site/$version/app.js" ] || { echo "$1 has no version" >&2; exit 1; }
 rm -rf out; mkdir out
 cp -r "$site"/* out
-rm -f out/CNAME out/README.md
+# What is there for GitHub alone.
+rm -rf out/CNAME out/README.md out/source
 # Versions from before publish.sh cut it in parts have it whole, and a file may have 25 MiB there at most.
 rm -f out/??????????/builds.db
 large=$(find out -type f -size +26214400c)
@@ -22,12 +23,20 @@ https://cosmic-desktop.cosmic-as.workers.dev/*
   X-Robots-Tag: noindex
 END
   for page in / /index.html '/your/*' '/your-*' /voice/; do printf '%s\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n' "$page"; done
-  for old in ??????????; do [ ! -f "$old/app.js" ] || printf '/%s/*\n  Cache-Control: public, max-age=31536000, immutable\n' "$old"; done
+  for old in ??????????; do
+    [ -f "$old/app.js" ] || continue
+    printf '/%s/*\n  Cache-Control: public, max-age=31536000, immutable\n' "$old"
+    # In place of the line above, not joined to it. sw.js keeps no version whose files have another size than files.json says.
+    printf '/%s/frame.html\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable, no-transform\n' "$old"
+  done
 } > _headers
-# A folder's page and an address without .html, as GitHub Pages answers them. The last line is for a name that has no page of its own.
+# A folder's page and an address without .html, as GitHub Pages answers them. The last line is for a name that has no page of its
+# own, and would take the pages that lie there too.
 {
   find . -name index.html ! -path './??????????/*' | sed 's|^\.\(.*/\)index\.html$|\1 &|; s| \.| |; s|$| 200|'
   for page in *.html your/*.html; do case $page in index.html|404.html) ;; *) echo "/${page%.html} /$page 200";; esac; done
+  [ ! -f voice/index.html ] || echo '/voice /voice/ 301'
+  for page in your/*.html; do echo "/$page /$page 200"; done
   echo '/your/:name /index.html 200'
 } > _redirects
 echo "$version"
