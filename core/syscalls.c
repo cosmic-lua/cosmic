@@ -455,12 +455,13 @@ COSMIC_SYSCALL(tcsetattr, 2) {
 
 COSMIC_SYSCALL(tcraw, 2) {
   int fd = cosmic_checkfd(L, 1);
-  int line_ends = lua_toboolean(L, 2);
+  static const char *const line_ends[] = { "raw", "kept", NULL };
+  int kept = luaL_checkoption(L, 2, "raw", line_ends);
   struct termios state;
   if (tcgetattr(fd, &state) != 0) return cosmic_fail_effect(L, errno);
   /* POSIX does not specify cfmakeraw; spell the same flags on both hosts. */
   state.c_iflag &= (tcflag_t)~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | IXON);
-  if (!line_ends) {
+  if (!kept) {
     state.c_iflag &= (tcflag_t)~ICRNL;
     state.c_oflag &= (tcflag_t)~OPOST;
   }

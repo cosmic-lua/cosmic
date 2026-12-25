@@ -1031,11 +1031,11 @@ COSMIC_SYSCALL(tcsetattr, 2);
 /*
  * --- Sets raw mode immediately: bytes pass without echo, canonical line
  * --- processing, signal characters or output translation. Save first with
- * --- tcgetattr and restore with tcsetattr when finished. `line_ends` leaves
- * --- what the terminal does to them as it is: Enter reads as a newline, and a
- * --- newline that is written begins a row.
+ * --- tcgetattr and restore with tcsetattr when finished. With
+ * --- `line_ends` "kept", what the terminal does to them stays: Enter reads as
+ * --- a newline, and a newline that is written begins a row.
  * ---@param fd integer the terminal descriptor
- * ---@param line_ends? boolean leave the ends of lines to the terminal
+ * ---@param line_ends? string "raw" or "kept", default "raw"
  * ---@return boolean ok false on failure
  * ---@return string error what went wrong, when ok is false
  * ---@return integer errno the error number, when ok is false

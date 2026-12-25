@@ -417,7 +417,7 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
                          history: LineEditor.History, finish?: LineEditor.Finish): (LineEditor.Answer) | (nil, Failure)
   local saved, _, errno = sys.tcgetattr(input)
   if saved == nil then return nil, Failure.system(errno) end
-  local raw, _, refused = sys.tcraw(input, true)
+  local raw, _, refused = sys.tcraw(input, "kept")
   if not raw then return nil, Failure.system(refused) end
   local _ <close> = Defer.new(function()
     -- In this order, so that who sees the mark can type to what comes next.
