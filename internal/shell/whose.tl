@@ -9,6 +9,8 @@ local record Whose
   record Place
     --- Whether the shell runs something by this name.
     names: {string: boolean}
+    --- Those that the person made, whose arguments may be any words.
+    own: {string: boolean}
     --- Whether there is a file by this name.
     file: function(string): boolean
     --- Whether the agent spoke last, so that a word alone may answer it.
@@ -41,14 +43,14 @@ local MOVES <const> = set("move remove delete rename copy")
 --- Words that begin a request, and are the names of common programs too.
 local PROGRAMS <const> = set("make convert compare test run start stop build use go check install")
 --- Commands that take any words.
-local TAKES <const> = set("echo printf export alias readonly local unset expr eval exec command builtin return exit trap cosmic desk git hint seq xargs env nohup sudo")
+local TAKES <const> = set("echo printf export alias readonly local unset expr eval exec command builtin return exit trap cosmic desk git hint seq xargs env nohup sudo sh bash source")
 --- Commands whose arguments are often plain words: one word of a sentence says little there.
 local NAMING <const> = set("grep egrep fgrep mkdir touch cp mv ln tr sed awk rmdir diff cmp read")
 --- What follows `git`, which is easily typed as `it`.
 local GIT <const> = set("add commit status push pull log diff clone checkout branch merge stash rebase fetch show")
 --- Programs of other machines, which a person may expect here.
 local ELSEWHERE <const> = set("npm npx yarn pnpm node deno bun pip pip3 python python3 ruby perl php java cargo rustc docker podman kubectl brew apt apt-get dnf yum pacman apk " ..
-    "sudo systemctl service ssh scp rsync curl wget gcc clang cmake ninja nvim nano less emacs tmux screen htop zsh bash fish gh aws gcloud terraform psql mysql sqlite3 code")
+    "sudo systemctl service ssh scp rsync curl wget gcc clang cmake ninja nvim nano less emacs helm just tmux screen htop zsh bash fish gh aws gcloud terraform psql mysql sqlite3 code")
 
 --- Whether `a` is `b` with one letter more, less or other, or with two in each other's place; with `short`, also where
 --- that leaves little of them.
@@ -112,6 +114,10 @@ function Whose.agents(line: string, place: Whose.Place): boolean
   local option = bare:find("%s%-%-?%a") ~= nil
   local known = place.names[first] == true
   if known or PROGRAMS[first] == true then
+    if place.own[first] == true then return false end
+    if first == "time" and place.names[words[2] or ""] == true then return false end
+    -- `all` at the end is what many a program is told to do.
+    if words[#words] == "all" and not place.file("all") then joins = joins - 1 end
     if #words < 3 or option or (known and TAKES[first] == true) then return false end
     if words[3] == "in" and (first == "for" or first == "case" or first == "select") then
       return false

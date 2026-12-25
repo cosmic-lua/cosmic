@@ -703,7 +703,7 @@ const desk = {
     const talking = agent.page ? null : agent.talk?.w ?? [...windows.values()].find(one => one.terminal && one.terminal === agent.terminal), from = agent.from ?? (talking ? `the agent in window ${talking.id}, ${named(talking)}` : null);
     w.chat.say(from ? `From ${from}:\n\n${text}` : text, true).catch(error => note(error.message)).finally(() => { w.due = false; });
   },
-  agents: agent => [...talks(), ...[...windows.values()].filter(w => w.terminal && !w.chat?.began && [...agents.values()].some(one => one.terminal === w.terminal))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
+  agents: agent => [...talks(), ...[...windows.values()].filter(w => !talked_in(w) && runs(w))].map(w => ({window: w.id, title: w.name ?? w.heading(), state: state_of(w), ...(w.chat?.said ? {text: w.chat.said.slice(0, 2000)} : {}), ...(agent.talk?.w === w ? {you: true} : {})})),
   files: async () => (await cosmic('files')).files.map(file => file.path),
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   holds, components: async () => (await cosmic('components', {})).index,
@@ -720,7 +720,7 @@ const desk = {
   },
 };
 /** The first chat, which has the sessions of the terminals, and the windows of all: the chats, then the terminals whose prompt had words. */
-const talk = () => windows.get('chat')?.chat, talks = () => [...windows.values()].filter(w => w.chat && (!w.terminal || w.chat.began)).sort((a, b) => !!a.terminal - !!b.terminal);
+const talk = () => windows.get('chat')?.chat, talked_in = w => !!w.chat && (!w.terminal || w.chat.began), talks = () => [...windows.values()].filter(talked_in).sort((a, b) => !!a.terminal - !!b.terminal);
 /** The number of a chat that was never used, which `choosing` holds until its window is there. */
 const choosing = new Set();
 async function unused_chat() {
@@ -733,12 +733,14 @@ async function unused_chat() {
 /** Agents that work at a time, and the messages that they write to one another while the person says nothing. */
 const AGENTS_MOST = 6, UNASKED_MOST = 40;
 let unasked = 0;
-const state_of = w => asker.waiting.some(({by}) => by && ((w.chat && by.talk?.w === w) || (w.terminal && by.terminal === w.terminal))) ? 'asks' : w.chat && (w.chat.busy || ![...agents.values()].some(agent => w.terminal && agent.terminal === w.terminal)) ? w.chat.busy ? 'working' : w.chat.question ? 'asks' : 'idle' : [...agents.values()].some(agent => agent.terminal === w.terminal) ? 'working' : 'over';
+const runs = w => !!w.terminal && [...agents.values()].some(agent => agent.terminal === w.terminal);
+/** What the agent of `w` does. One that ran in a terminal is over, though words at its prompt may go on. */
+const state_of = w => asker.waiting.some(({by}) => by && ((w.chat && by.talk?.w === w) || (w.terminal && by.terminal === w.terminal))) ? 'asks' : w.chat?.busy || runs(w) ? 'working' : !talked_in(w) || w.ran ? 'over' : w.chat.question ? 'asks' : 'idle';
 /** Tells of each agent whose state is another. */
 function states() {
-  for (const w of windows.values()) if (w.chat || (w.terminal && (w.state || [...agents.values()].some(agent => agent.terminal === w.terminal)))) {
+  for (const w of windows.values()) if (talked_in(w) || runs(w) || (w.terminal && w.state)) {
     const state = state_of(w), was = w.state;
-    w.state = state === 'over' ? null : state;
+    w.state = state === 'over' ? null : state; w.ran = runs(w);
     if (state !== was && (was || state !== 'idle')) events.tell('agent', {window: w.id, title: w.name ?? w.heading(), state, ...(state === 'idle' && w.chat.said ? {text: w.chat.said.slice(0, 2000)} : {})});
   }
 }
@@ -965,7 +967,7 @@ function worded(w, number) {
     // Once for a visitor: what the prompt takes, now that there is a key.
     if (!w.chat.on || (await tab.secret('prompt.keyed')).value) return;
     await tab.secret('prompt.keyed', 'yes');
-    terminal.say(`\nYou can use plain words here now. $ is the shell, and ✦ is the agent. ${PHONE.matches ? 'A tap on that sign' : 'Shift-Enter'} sends a line to the other one.\n\n`, 'hint');
+    terminal.say(`\nYou can use plain words here now. $ is the shell, and ✦ is the agent. ${PHONE.matches ? 'A tap on that sign' : 'Shift-Enter'} sends a line to the other one. With your words goes what this terminal showed since the last ones, but for keys.\n\n`, 'hint');
   }).catch(error => note(error.message));
 }
 // --- the story, which cosmic tells (cmd/cosmic/tabos/story.tl), and the sky ------------------------------
@@ -1010,7 +1012,7 @@ const hands = {touched: Date.now(), said: Date.now(), count: 0,
 for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { hands.touched = Date.now(); }, true);
 /** Says the next message in every terminal where nothing runs and nothing is typed, if the one in front is such a one. */
 async function wall() {
-  const free = w => w.terminal?.idle && !w.terminal.input.value && !w.terminal.queue.length;
+  const free = w => w.terminal?.idle && !w.terminal.input.value && !w.terminal.queue.length && !w.terminal.talk?.works() && !w.terminal.talk?.spoke();
   const all = stack().filter(w => w.terminal && !w.agent);
   if (document.hidden || waiting || !all.length || !free(all[0]) || !hands.rest()) return;
   hands.said = Date.now(); hands.count++;

@@ -7,8 +7,8 @@ const el = (name, className) => { const node = document.createElement(name); nod
 const COST = 4000;
 
 export class Talk extends Chat {
-  /** `on` says whether there is a key, so that words may go to the agent at all; `began`, whether any did. */
-  constructor(terminal, page) { super(document.createElement('div'), page, 0); Object.assign(this, {terminal, on: false, began: false}); terminal.talk = this; }
+  /** `on` says whether there is a key, so that words may go to the agent at all; `began`, whether any did. A terminal begins a session of its own. */
+  constructor(terminal, page) { super(document.createElement('div'), page, 0); Object.assign(this, {terminal, on: false, began: false, id: 0}); terminal.talk = this; }
   near_end() { const {node} = this.terminal; return node.scrollHeight - node.scrollTop - node.clientHeight < 120; }
   add(node, before = null) {
     const end = this.near_end(), {halt, log} = this;
@@ -21,7 +21,9 @@ export class Talk extends Chat {
   /** Begins a part of its own below what the terminal shows. */
   part(name = 'talk') { this.log = el('div', name); this.log.role = 'log'; this.terminal.add(this.log, COST); }
   /** Whether what it said is the last that the terminal shows, so that a word alone may answer it. */
-  spoke() { return this.terminal.out.lastChild === this.log && !!this.log.querySelector('.theirs'); }
+  spoke() { return this.last() === this.log && !!this.log.querySelector('.theirs'); }
+  /** The last that the terminal shows but for hints, which come by themselves. */
+  last() { let node = this.terminal.out.lastChild; while (node?.classList?.contains('hint')) node = node.previousSibling; return node; }
   /** Takes `line`, which stands above what follows where no turn runs. */
   async takes(line, since = '') {
     this.since = [this.since, since].filter(Boolean).join('\n').slice(-3000);

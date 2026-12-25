@@ -25,6 +25,13 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
   // Shift-Enter, and a tap on the sign, send it to the other.
   await input().fill('ls');await wait(200);await p.keyboard.press('Shift+Enter');await rest();ok('Shift-Enter sends a command to the agent',said.length===sent+1);
   await input().fill('what now then');await wait(200);await term().locator('.live > span').first().click();ok('a tap on the sign turns it',!await agents());await p.keyboard.press('Enter');await t.idle();await wait(200);ok('and the shell has it',/what: /.test((await text()).slice(-300))&&said.length===sent+1,(await text()).slice(-300));
+  // The sign that was turned stays, whatever the rest of the line is.
+  await input().fill('find the log');await wait(250);const star=await agents();await term().locator('.live > span').first().click();await input().press('End');await input().pressSequentially(' | head');await wait(250);ok('the shell stays the shell when it was chosen',star&&!await agents());await p.keyboard.press('Enter');await t.idle();ok('and the model has nothing of it',said.length===sent+1);
+  // What seems to be a key waits for a second Enter.
+  await input().fill('my key is sk-or-v1-0123456789abcdef, keep it');await wait(250);await p.keyboard.press('Enter');await wait(600);ok('a key is not sent at once',said.length===sent+1&&/may hold a key/.test(await text())&&/sk-or-v1/.test(await input().inputValue())&&await agents(),(await text()).slice(-300));await input().fill('');
+  await input().fill('my account settings are a mess');await wait(250);await p.keyboard.press('Enter');await rest();ok('a sentence of an account is',said.length===sent+2);await wait(100);
+  // A hint that comes by itself does not make yes a command.
+  await p.evaluate(()=>tab.front().say('\nA star blinks.\n','hint'));ok('a hint between leaves the answer an answer',await aims('yes'));
   // While it works: the shell is free, words go into the turn, and Ctrl-C stops it.
   play.wait=2500;await input().fill('do the long thing');await p.keyboard.press('Enter');await wait(600);await sh('echo beside');ok('the shell runs beside it',/beside/.test(await text())&&await busy());
   await input().fill('and be quick please');await wait(200);await p.keyboard.press('Enter');await wait(200);ok('words go into the turn',await term().locator('.talk').last().locator('.mine').count()===2,await term().locator('.talk').last().innerText());
@@ -60,6 +67,6 @@ const L=require('./lib.cjs'),{start}=require('./agent.cjs'),fs=require('fs');
   await sh('clear');ok('clear clears',await term().locator('.talk').count()===0);
   // The words are there after a reload, and the next line begins anew.
   await input().fill('what is a star');await p.keyboard.press('Enter');await rest();await p.evaluate(()=>tab.kernel.saving);await wait(6000);await p.reload();await p.waitForSelector('.term');await t.idle();await wait(1500);ok('the words are there after a reload',/what is a star\n[^]*You have stars\.csv/.test(await text()),await text());
-  await input().fill('who are you then');await p.keyboard.press('Enter');await rest();ok('and it goes on',await term().locator('.talk .theirs').count()===1);
+  await input().fill('who are you then');await p.keyboard.press('Enter');await rest();ok('and a session of its own begins',await term().locator('.talk .theirs').count()===1&&play.messages.filter(one=>one.role==='user').length===1,play.messages);
   console.log(n+' checks');await t.ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.message);process.exit(1);});

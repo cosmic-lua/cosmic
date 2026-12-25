@@ -2,7 +2,7 @@
 
 local Whose = require("internal.shell.whose")
 
-local NAMES <const> = "ls cat cd find sort git grep echo open who which kill time test type help yes make_dir mkdir touch rm head date for if while case export cosmic files edit uniq diff watch sleep vi cp mv read let set"
+local NAMES <const> = "ls cat cd find sort git grep echo open who which kill time test type help sh tar source deploy yes make_dir mkdir touch rm head date for if while case export cosmic files edit uniq diff watch sleep vi cp mv read let set"
 
 local function agents(line: string, replies?: boolean): boolean
   local names: mut {string: boolean} = {}
@@ -12,7 +12,7 @@ local function agents(line: string, replies?: boolean): boolean
   local function file(name: string): boolean
     return name == "stars.csv" or name == "notes" or name == "all"
   end
-  return Whose.agents(line, { names = names, file = file, replies = replies == true })
+  return Whose.agents(line, { names = names, own = { deploy = true }, file = file, replies = replies == true })
 end
 
 local function test_a_command_is_the_shells()
@@ -20,6 +20,7 @@ local function test_a_command_is_the_shells()
       "", "ls", "ls -la", "cat stars.csv", "cat notes all", "find . -name '*.tl'", "git status", "echo this is for you", "grep the notes", "mkdir my stuff", "sort stars.csv",
       "for x in a b c", "case this in", "while read line", "if test this = that", "export all the things", "open files", "yes", "which git", "kill 12 13", "X=1 foo the bar", "./run all of it",
       "find the files | sort", "cat 'all of it'", "cosmic sql is fun", "(cd to the moon)", "cat all", "date", "head notes stars.csv",
+      "sh build.sh all", "sh build.sh test all", "time sh build.sh all", "time ls to the moon", "cat a.txt all", "tar x all", "source env for prod", "deploy to prod", "deploy it all now", "go test all", "helm install my chart",
   }) do
     assert(not agents(line), line)
   end

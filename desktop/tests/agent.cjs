@@ -20,7 +20,7 @@ exports.start=async(dir,opt)=>{
   assert(q.headers().authorization==='Bearer sk-or-v1-0123456789abcdef');
   if(!/completions/.test(u.pathname))return r.fulfill({status:200,headers:{...cors,'content-type':'application/json'},body:'{"data":{"id":"x/y","endpoints":[{"context_length":200000}]}}'});
   const m=JSON.parse(q.postData()).messages;let last=m.at(-1);system=typeof m[0].content==='string'?m[0].content:m[0].content.map(c=>c.text).join('');
-  if(last.role==='user')play.heard=typeof last.content==='string'?last.content:last.content.map(c=>c.text).join('');
+  play.messages=m;if(last.role==='user')play.heard=typeof last.content==='string'?last.content:last.content.map(c=>c.text).join('');
   if(play.wait)await new Promise(done=>setTimeout(done,play.wait));
   // What a result shows goes in a message after it.
   if(last.role==='user'&&m.at(-2)?.role==='tool'&&Array.isArray(last.content)&&last.content.some(c=>c.image_url)){play.shown=last.content.filter(c=>c.image_url).map(c=>c.image_url.url);last=m.at(-2);}

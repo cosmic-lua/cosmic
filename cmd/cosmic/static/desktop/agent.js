@@ -407,7 +407,7 @@ export class Agent {
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
     const written = all.find(w => w.chat?.text.value.trim() && !others.includes(w));
     if (written) throw new Error(`the person writes in window ${written.id} now`);
-    const begun = at_work().find(w => !others.includes(w) && !w.chat);
+    const begun = at_work().find(w => !others.includes(w) && (w.terminal || !w.chat));
     if (begun) throw new Error(`something began in window ${begun.id} meanwhile`);
     all.forEach(w => this.free(w));
     // What is not saved goes too, as the person said.

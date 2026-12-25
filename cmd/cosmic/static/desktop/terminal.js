@@ -19,9 +19,16 @@ export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(----
   .replace(/([\w-]*(?:key|token|secret|pass|passw(?:or)?d|passwd|pwd|passphrase|auth|credential|cookie|signature)[\w-]*["']?(?:\s*[:=]|\s(?:\\\s)?)\s*)("[^"]*"?|'[^']*'?|[^\s,;&|]+)/gi, (all, name) => /[:=]\s*$/.test(name) && !/^(OLD)?PWD=/.test(name) || /^-/.test(name) ? name + '…' : all)
   .replace(/[\w+/=.-]{20,}/g, word => /\d/.test(word) && /[a-z]/i.test(word) && !word.split(/[/.-]/).every(part => /^([a-z]{0,20}|\d{1,4})$/i.test(part)) ? '…' : word);
 
+/** Whether `text`, which the person wrote, seems to hold a key or a password. */
+const holds_key = text => {
+  // Words of a sentence follow these too: my account settings.
+  const said = text.replace(/\b(password|login|account)\s+(?=[a-z]+\b)/gi, '');
+  return bare(said) !== said || /\b(password|passphrase|passcode|secret|token|key)\b[^.?!]{0,20}?\s(is|:|=)\s+(?=\S*\d)\S{6,}/i.test(text);
+};
+
 export class Terminal {
   constructor(body) {
-    Object.assign(this, {past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, other: false, holds: false, goes_on: false, breaks: 0, later: []});
+    Object.assign(this, {past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: [], talk: null, aimed: {line: null, agent: false}, to: null, holds: false, goes_on: false, breaks: 0, later: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
     // as a password field has the focus, and a field that turns back into text keeps that guard.
@@ -31,7 +38,7 @@ export class Terminal {
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);
     this.go = Object.assign(el('button', 'enter'), {type: 'button', textContent: '↵', ariaLabel: 'Enter this line', hidden: true, onclick: event => { event.stopPropagation(); this.send(); this.input.focus({preventScroll: true}); }});
     this.live.append(this.prompt, line, this.go); this.live.addEventListener('input', () => { this.go.hidden = true; this.aim(); });
-    this.prompt.onclick = event => { if (!this.live.classList.contains('aims')) return; event.stopPropagation(); this.other = !this.other; this.mark(); this.input.focus({preventScroll: true}); }; this.node.append(this.out, this.live); body.append(this.node);
+    this.prompt.onclick = event => { if (!this.live.classList.contains('aims')) return; event.stopPropagation(); this.to = this.live.classList.contains('agents') ? 'shell' : 'agent'; this.mark(); this.input.focus({preventScroll: true}); }; this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
     this.node.onclick = event => {
       if (event.target.closest('.talk')) return;
@@ -284,7 +291,7 @@ export class Terminal {
   aim() {
     if (!this.talk) return;
     const line = this.input.value;
-    if (!line.trim()) this.other = false;
+    if (!line.trim()) this.to = null;
     if (!this.open_to_words() || !line.trim() || line === this.offered) this.aimed = {line: null, agent: false};
     else if (this.aimed.line !== line) this.whose(line).then(() => { if (this.input.value === line) this.mark(); });
     this.mark();
@@ -298,14 +305,15 @@ export class Terminal {
   }
   /** Shows where the line goes: the shell's own sign, or a star for the agent. */
   mark() {
-    const {value} = this.input, may = this.open_to_words() && !!value.trim() && value !== this.offered, agent = may && this.aimed.agent !== this.other, text = this.tail.replace(/\x1b\[[\d;]*m/g, '');
+    const {value} = this.input, may = this.open_to_words() && !!value.trim() && value !== this.offered, agent = may && (this.to ? this.to === 'agent' : this.aimed.agent), text = this.tail.replace(/\x1b\[[\d;]*m/g, '');
     this.live.classList.toggle('aims', may); this.live.classList.toggle('agents', agent);
     this.open.ariaLabel = agent ? 'Message to the agent' : 'Command line';
     this.prompt.title = may ? `This goes to the ${agent ? 'agent' : 'shell'}. Shift-Enter, or a click here, sends it to the ${agent ? 'shell' : 'agent'}.` : '';
     if (!agent) this.prompt.textContent = text; else this.prompt.replaceChildren(this.signed().slice(0, -2), Object.assign(el('span', 'star'), {textContent: '✦'}), ' ');
   }
-  /** Sends `line` to whom it is for; `other`, to the other one. What is entered meanwhile waits for that, in `later`. */
-  async sends(line, other) {
+  /** Sends `line` to `to`, the shell or the agent, or to whom it is for where that is null; with `other`, to the other one. What is
+   *  entered meanwhile waits for that, in `later`. */
+  async sends(line, to, other) {
     const {talk, breaks} = this;
     this.holds = true;
     let agent = null;
@@ -313,9 +321,10 @@ export class Terminal {
     this.aimed = {line: null, agent: false};
     // Ctrl-C came first, or the shell is another.
     if (this.breaks === breaks) {
-      const words = agent !== null && agent !== other;
+      const words = agent !== null && (to ? to === 'agent' : agent) !== other, secret = words && holds_key(line) && this.warned_of !== line;
+      if (secret) { this.warned_of = line; this.say('\nThis may hold a key or a password, which the agent would see. Enter again sends it as it is.\n\n', 'hint'); }
       // With no answer, or where the agent cannot take it now, the line stays: the shell never gets words that were meant for the agent.
-      if (agent === null || (words && (!this.open_to_words() || talk.stopped))) this.input.value = [line, ...this.later.splice(0).map(([one]) => one), this.input.value].join(' ').trim();
+      if (agent === null || secret || (words && (!this.open_to_words() || talk.stopped))) { this.input.value = [line, ...this.later.splice(0).map(([one]) => one), this.input.value].join(' ').trim(); if (secret) this.to = 'agent'; }
       else if (!words) this.queue.unshift(line);
       else {
         const since = this.since();
@@ -358,8 +367,8 @@ export class Terminal {
   send(other = false) {
     const {input} = this, line = input.value; input.value = ''; this.go.hidden = true;
     if (input === this.open && line.trim() && line !== this.offered && (this.open_to_words() || this.holds)) {
-      other = other !== this.other; this.other = false; this.hues.draw();
-      if (this.holds) this.later.push([line, other]); else this.sends(line, other);
+      const {to} = this; this.to = null; this.hues.draw();
+      if (this.holds) this.later.push([line, to, other]); else this.sends(line, to, other);
       return;
     }
     this.offered = null;
@@ -386,7 +395,7 @@ export class Terminal {
     else if (event.key === 'ArrowDown') { take(); if (this.at < this.past.length) this.show(++this.at); }
     else if (event.key === 'Tab' && this.idle && input.value) { take(); this.complete(); }
   }
-  show(at) { this.input.value = this.past[at] ?? ''; this.input.setSelectionRange(this.input.value.length, this.input.value.length); }
+  show(at) { this.to = null; this.input.value = this.past[at] ?? ''; this.input.setSelectionRange(this.input.value.length, this.input.value.length); }
   /** Finishes the word before the end of the line: a command, or a file. */
   async complete() {
     const line = this.input.value, got = await this.shell.complete(line);

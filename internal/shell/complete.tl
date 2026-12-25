@@ -82,11 +82,18 @@ function Complete.agents(shell: Shells.Shell, line: string, replies: boolean): b
   for name in pairs(Complete.commands(shell, true)) do
     names[name] = true
   end
+  local own: mut {string: boolean} = {}
+  for name in pairs(shell.functions) do
+    own[name] = true
+  end
+  for name in pairs(shell.aliases) do
+    own[name] = true
+  end
   for name in ("if then else elif fi for while until do done case esac select function time in"):gmatch("%a+") do
     names[name] = true
   end
   return Whose.agents(line, {
-    names = names, replies = replies,
+    names = names, own = own, replies = replies,
     file = function(name: string): boolean
       local at, _ = Fs.stat(shell:place(name))
       return at ~= nil
@@ -107,11 +114,11 @@ function Complete.words(shell: Shells.Shell, line: string): Complete.Answer
   else
     local bare = typed:gsub("\\(.)", "%1"):gsub("['\"]", "")
     if first and bare:find("/", 1, true) == nil then
-      local function offer(name: string)
-        if name:sub(1, #bare) == bare then found[name .. " "] = true end
-      end
       for name in pairs(Complete.commands(shell, bare ~= "")) do
-        offer(name)
+        -- A program may have any name. `[` stands for itself.
+        if name:sub(1, #bare) == bare then
+          found[(if name == "[" then name else Syntax.quote(name) end) .. " "] = true
+        end
       end
     end
     if not first or next(found) == nil then
