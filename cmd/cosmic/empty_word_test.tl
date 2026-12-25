@@ -66,6 +66,7 @@ local function test_a_refusal_says_that_the_word_is_empty(tmp: string)
     { words = { "sandbox", "--user=", "--", "x" }, says = "to 4294967294, not \"\"; see " },
     { words = { "tailscale", "forward", "" }, says = "15432:db:5432, not \"\"; usage: " },
     { words = { "tailscale", "proxy", "--password-file=" }, says = "--password-file: an empty file name" },
+    { words = { "wireguard", "proxy", "" }, says = "wireguard: an empty file name; usage: " },
     { words = { "--version", "" }, says = "--version takes nothing after it, not an empty word\n" },
   }
   assert(Fs.write(tmp .. "/a.csv", "a\n1\n"))

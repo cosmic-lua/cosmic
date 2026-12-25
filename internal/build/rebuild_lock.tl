@@ -454,7 +454,7 @@ function rebuild_lock.wait(root: string, role: rebuild_lock.Role,
     end
     if Clock.monotonic_ns() - since_ns < step then
       -- In a page the lock is refused at once: its holder runs only while this program sleeps.
-      local slept, sleep_trouble = Clock.sleep(math.min(step, retry_ns))
+      local slept, sleep_trouble = Clock.sleep(math.min(step, Clock.ms(100)))
       if not slept then return false, tostring(sleep_trouble) end
     else
       since_ns = Clock.monotonic_ns()

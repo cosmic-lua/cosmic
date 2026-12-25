@@ -207,6 +207,15 @@ keys, and runs Tailscale's protocols in cosmic.
 - disco and DERP messages: NaCl's box (`xsalsa20-poly1305` under
   [`Cipher.box_key`]). not quantum-safe: X25519.
 
+## wireguard tunnels
+
+[`cosmic.wireguard`] runs a tunnel to any WireGuard: Noise_IKpsk2 over
+X25519, ChaCha20-Poly1305 and BLAKE2s, by the tailnet's own device. it
+is not quantum-safe unless the config gives the peer a `PresharedKey`,
+which keeps a recorded tunnel closed to whoever breaks X25519 later.
+
+## keys in memory
+
 keys held in Lua are never written over. WireGuard's session keys and
 handshake state, and the control and DERP Noise keys, are Lua strings,
 which cannot be: a key the tailnet forgets (WireGuard's "zeroed" keys
@@ -259,6 +268,7 @@ simulations and tests.
 [`cosmic.web.assets`]: ../cosmic/web/assets.tl
 [`cosmic.web.session`]: ../cosmic/web/session/init.tl
 [`cosmic.webauthn`]: ../cosmic/webauthn.tl
+[`cosmic.wireguard`]: ../cosmic/wireguard/init.tl
 [`cosmic/crypto_doc_test.tl`]: ../cosmic/crypto_doc_test.tl
 [`doc/design.md`]: design.md
 [`Hash.Algorithm`]: ../cosmic/hash.tl

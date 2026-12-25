@@ -288,7 +288,7 @@ local function raise_write(name: string, path: string, why: Failure): never
   error("host: " .. name .. ": " .. tostring(why), 3)
 end
 
---- The MCP servers the agent was given: each one's `name`, `reached` ("sandboxed", "unsandboxed" or "http") and
+--- The MCP servers the agent was given: each one's `name`, `reached` ("sandboxed", "unsandboxed", "http" or "socket") and
 --- `description` where the config gives one. None where it was given none.
 local function servers_of(): ({{string: Json.Value}}) | (nil, Failure)
   return objects("mcp.servers", Json.null)
