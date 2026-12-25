@@ -190,7 +190,7 @@ portable program carries it, compressed, beside the other three, but no
 launcher starts it: `cosmic build --arch wasi-wasm32` and `cosmic pack`
 write a wasm module of it with the program's database in its memory
 ([`internal/build/wasm_program.tl`]). It leaves out the C that needs a
-process, a socket, a terminal or the kernel's sandbox, and
+socket, a terminal or the kernel's sandbox, and
 [`core/wasm/system.c`] raises for a call of it. [`internal/build/wasm.zig`]
 says what it leaves out and which flags it needs. Its cryptography is
 AWS-LC's portable C, written to take no branch or index from a secret;
@@ -207,10 +207,23 @@ a wait blocks. [`core/wasm/host.mjs`] is the host for a web worker and for Node.
 program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
 built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
 or `tls:<host>:<port>`, where they would dial: the page says where it leads,
-and the TLS is the page's. `PrivateFiles` keeps files in the browser's private storage.
+and the TLS is the page's. An agent's worker is an instance that the page
+starts, by `run:<id>:<words>` ([`Pages.run`]). `PrivateFiles` keeps files in the browser's private storage.
 A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
 lays its database out in parts, the pages a start reads first, and
 `PartedBytes` loads each part when SQLite reads a page of it.
+
+That host has processes too. A program asks it for one by the files under
+`/dev/process/` ([`core/wasm/process.c`]), so a host with none answers
+`ENOSYS` and the module needs no import of its own. A child is another
+instance of the core in the same worker, on another cosmic database, and it
+shares its parent's files, pipes and locks. Only one runs at a time: a
+child runs while the others wait, so nothing stops one that computes, and
+a wait in C, as SQLite's for a lock, lets no other run. A pipe
+takes 64 MB that nobody has read, then refuses more. A
+file has the mode it was given, as Linux keeps one for root, and nobody is
+held to it. A start with a sandbox, other credentials or a terminal is
+refused.
 
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes
@@ -2279,6 +2292,7 @@ with the status `proposed`.
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/parts.mjs`]: ../core/wasm/parts.mjs
+[`core/wasm/process.c`]: ../core/wasm/process.c
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
@@ -2352,6 +2366,7 @@ with the status `proposed`.
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
+[`Pages.run`]: ../internal/cosmic/page_stream.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
 [`Store.holds`]: ../cosmic/store.tl

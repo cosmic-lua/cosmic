@@ -713,6 +713,10 @@ static int compiled_load_binary (lua_State *L) {
   return 1;
 }
 
+/* The function at 1 called with the arguments after it, and the first value
+ * it returns. The call is made from C, so an `error(e, 2)` in the function
+ * finds no line to name, rather than one of the tool's. The function may
+ * yield, as a program in a page does where it waits. */
 static int compiled_called (lua_State *L, int status, lua_KContext context) {
   (void)L;
   (void)status;
@@ -720,10 +724,6 @@ static int compiled_called (lua_State *L, int status, lua_KContext context) {
   return 1;
 }
 
-/* The function at 1 called with the arguments after it, and the first value
- * it returns. The call is made from C, so an `error(e, 2)` in the function
- * finds no line to name, rather than one of the tool's. It may yield, as a
- * program in a page does where it waits. */
 static int compiled_call (lua_State *L) {
   luaL_checktype(L, 1, LUA_TFUNCTION);
   lua_callk(L, lua_gettop(L) - 1, 1, 0, compiled_called);
@@ -778,7 +778,9 @@ static bool tree_only (const char *name) {
  * main thread. */
 static lua_State *main_coroutine;
 
+#if defined(__wasm__)
 void cosmic_surface_set_main (lua_State *L) { main_coroutine = L; }
+#endif
 
 /* Whether the tree's own code asked for the module that the running
  * surface_require is to load: a chunk named with '@', as the store and

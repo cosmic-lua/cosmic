@@ -8,6 +8,7 @@ local Fs = require("cosmic.fs")
 local Removed = require("cosmic.removed")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Compiled = require("internal.cosmic.compiled")
 local errors = require("internal.cosmic.errors")
 local Globals = require("internal.cosmic.globals")
 
@@ -24,6 +25,22 @@ local function printed(tmp: string, fn: function()): string
   assert(sys.close(file))
   assert(ok, "the printing raised")
   return (assert(Fs.read(path)))
+end
+
+--- What the core calls for a program may wait: a page runs the program's
+--- main as a coroutine, which gives the thread back at each wait.
+local function test_a_call_made_from_c_yields_and_goes_on()
+  local answer = ""
+  local running = coroutine.create(function()
+    answer = tostring(Compiled.call(function(...: any): (any...)
+      coroutine.yield()
+      return ...
+    end, 7))
+  end)
+  assert(coroutine.resume(running))
+  assert(answer == "" and coroutine.status(running) == "suspended")
+  assert(coroutine.resume(running))
+  assert(answer == "7", answer)
 end
 
 --- One line longer than a `luaL_Buffer` holds inline (1 KB on a 64-bit
