@@ -132,7 +132,9 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   assert(Fs.symlink("docs/rules.md", base .. "/AGENTS.md"))
   assert(Fs.symlink("../key", base .. "/work/AGENTS.md"))
   local answered: Ran? = nil
+  local asked = 0
   local troubles = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+    asked = asked + 1
     return { status = 400, body = "refused" }
   end }, function(address: Net.Address)
     answered = agent(tmp, { "ask", "hi" }, { ANTHROPIC_API_KEY = "k",
@@ -143,7 +145,7 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
     Test.skip(ran.err, ChildPolicy.need(ran.err))
   end
-  assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.code == 5 and asked == 1, tostring(ran.code) .. ", " .. tostring(asked) .. " requests: " .. ran.err)
   local _, said = ran.err:gsub("work/AGENTS%.md is not read as instructions", "")
   assert(said == 1, ran.err)
   local db = assert(Sqlite.open(base .. "/home/.local/share/cosmic/agent/sessions.db"))
