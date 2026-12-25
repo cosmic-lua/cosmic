@@ -274,6 +274,7 @@ local record Options
   --- The control server's Noise key, from its `/key` where nil. An
   --- `http` control URL to a host that is not loopback needs it (headscale
   --- run in the clear): a key fetched in the clear could be anyone's.
+  --- A program in a web page always needs it.
   control_key?: Key.Public
   --- Whether control at an `https` URL with no port is tried in the
   --- clear at port 80 where the upgrade at 443 fails

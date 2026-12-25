@@ -293,6 +293,8 @@ const plain = (url, stream) => {
   }, close() {}};
 };
 const ways = {'192.0.2.1:7': echo, '192.0.2.2:443': plain, 'far.example:443': plain, 'plain.example:80': plain, 'silent.example:7': () => ({write() {}, close() {}})};
+// A WebSocket that never opens.
+const unopened = [], wss = url => ({write() {}, close() { unopened.push(url.replace(/=.*#/, '#')); }});
 const tcp = (url, stream) => {
   const way = ways[url.slice(4)];
   if (!way) throw new Error('no way there');
@@ -330,13 +332,14 @@ function worker() {
 /** The host of cmd/page, given `more` options, with all that program asks for. */
 function hosted(said, {env, ...more}) {
   const {run, out, ended} = worker();
-  const host = new Host({schemes: {echo, tcp, tls, run, out, ended}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
+  const host = new Host({schemes: {echo, tcp, tls, wss, run, out, ended}, env: {http_proxy: 'http://me:secret@proxy.example:3128', ...env},
     out: (fd, bytes) => fd === 1 && said.push(bytes), ...more});
   setTimeout(() => host.stdin.push(Buffer.from('late')), 300);
   return host;
 }
 const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped late\ntcp by address\nhttps tls:far.example:443\n` +
   'refused Connection refused true\nsilent timeout\n' +
+  'tailnet.control: no attempt reached the server (https: tailnet.control: the WebSocket: wss://silent.example/ts2021: timed out)\n' +
   'public_only far.example:7: opts.public_only cannot be held in a page, which looks the name up itself\n' +
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
   'proxy GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["agent","worker","--modules","none"] print(${i})\n`).join('') +
@@ -360,7 +363,9 @@ async function parts() {
       const status = await host.run(bare);
       return [status, Buffer.concat(said).toString()];
     };
+    unopened.length = 0;
     assert.deepEqual(await run({PWD: '/data'}), [7, output(1)]);
+    assert.deepEqual(unopened, ['wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol'], 'closed once it is late');
     assert.deepEqual(await run({PWD: '/none'}), [7, output(1)]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['family']), [0, `exit 3, child read 300000 in /data
 by a child

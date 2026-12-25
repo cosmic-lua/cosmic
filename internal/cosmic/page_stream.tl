@@ -36,7 +36,7 @@ local LOOK_NS <const> = Clock.ms(100)
 --- One stream of the page's, which [`Connection.over`] carries.
 local class PageStream is Connection.Carrier
   fd: integer
-  --- What it leads to, without what stands after a `#`: a subprotocol may be a token.
+  --- What it leads to, up to a query, a `#` or a `{`: what follows may hold a token.
   url: string
   mut open: boolean
   mut limit?: integer
@@ -124,7 +124,7 @@ local class PageStream is Connection.Carrier
     -- What is there to read would end a wait for the end, so this looks now and then.
     while not self:gone() do
       local left = if ends ~= nil then ends - Clock.monotonic_ns() else LOOK_NS end
-      if left <= 0 then return nil, Failure.timeout(self.url) end
+      if left <= 0 then return nil, Failure.timeout(self.url .. ": timed out") end
       local ok, why = Clock.sleep(math.min(left, LOOK_NS))
       if ok == nil then return nil, why end
     end
@@ -144,7 +144,7 @@ end
 --- The stream `url` leads to, which the page may not have opened yet.
 function Pages.open(url: string): (PageStream) | (nil, Failure)
   local fd, why, errno = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)
-  local named = url:match("^[^#]*") or ""
+  local named = url:match("^[^?#{]*") or ""
   if fd == nil then return nil, Failure.of_errno(errno, named .. ": " .. why) end
   return { fd = fd, url = named, open = true, limit = nil, beside = nil, skip = nil }
 end
@@ -168,7 +168,7 @@ function Pages.connect(url: string, within_ns?: integer, timeout_ns?: integer): 
   end
   if made == nil then
     local why_not = late!
-    return nil, if why_not.kind == "timeout" then Failure.timeout(stream.url) else why_not end
+    return nil, if why_not.kind == "timeout" then Failure.timeout(stream.url .. ": timed out") else why_not end
   end
   waiting = false
   return Connection.over(stream, nil, timeout_ns, nil, stream.fd)
