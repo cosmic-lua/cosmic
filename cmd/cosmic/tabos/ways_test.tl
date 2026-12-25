@@ -3,13 +3,13 @@
 local Ways = require("cmd.cosmic.tabos.ways")
 
 local function test_what_is_never_asked_of_the_public()
-  local ours = { "glance", "glance.my-net.example.com", "a.ts.net", "nas.local", "x.internal", "a.localhost", "0.0.0.0", "10.1.2.3", "127.0.0.1",
-    "100.64.0.1", "100.127.255.1", "169.254.1.1", "172.16.0.1", "172.31.0.1", "192.168.1.1", "::", "::1", "fd7a:115c:a1e0::1", "fc00::1", "fe80::1" }
+  local ours = { "glance", "glance.my-net.example.com", "a.ts.net", "A.ts.net.", "2130706433", "0x7f000001", "127.1", "192.168.001.001", "", "nas.local", "x.internal", "a.localhost", "0.0.0.0", "10.1.2.3", "127.0.0.1",
+    "100.64.0.1", "100.127.255.1", "169.254.1.1", "172.16.0.1", "172.31.0.1", "192.168.1.1", "::", "::1", "fd7a:115c:a1e0::1", "fc00::1", "fe80::1", "::ffff:a00:1", "::ffff:6440:1", "100.64.0.1." }
   for _, host in ipairs(ours) do
     assert(Ways.own(host, "my-net.example.com"), host)
   end
-  local others = { "example.com", "my-net.example.com", "notmy-net.example.com", "ts.net", "ats.net", "100.63.0.1", "100.128.0.1", "172.15.0.1",
-    "172.32.0.1", "192.169.1.1", "11.0.0.1", "169.253.1.1", "2606:4700::1", "::ffff" }
+  local others = { "example.com", "my-net.example.com", "my-net.example.com.", "notmy-net.example.com", "ts.net", "ats.net", "100.63.0.1", "100.128.0.1", "172.15.0.1",
+    "172.32.0.1", "192.169.1.1", "11.0.0.1", "169.253.1.1", "2606:4700::1", "::ffff", "8.8.8.8.", "::ffff:808:808" }
   for _, host in ipairs(others) do
     assert(not Ways.own(host, "my-net.example.com"), host)
   end

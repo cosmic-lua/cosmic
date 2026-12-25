@@ -78,7 +78,7 @@ local function test_an_exit_node_leaves_only_local_addresses_outside()
     local _, why = dial(address, 443, WAIT)
     assert(not NetProxy.is_outside(why!), address)
   end
-  for _, address in ipairs({ "127.0.0.1", "10.1.2.3", "::1", "fe80::1", "fe80::1%eth0", "fd00::1", "169.254.169.254" }) do
+  for _, address in ipairs({ "127.0.0.1", "10.1.2.3", "10.1.2.3.", "::ffff:10.1.2.3", "::1", "fe80::1", "fe80::1%eth0", "fd00::1", "169.254.169.254" }) do
     local _, why = dial(address, 443, WAIT)
     assert(NetProxy.is_outside(why!), address)
   end
