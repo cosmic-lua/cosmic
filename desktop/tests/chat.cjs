@@ -53,7 +53,7 @@ const D='local d = require("mcp.desktop")\n';
   await p.evaluate(()=>[...document.querySelectorAll('.window')].filter(w=>w.querySelector('iframe')&&!/Clock/.test(w.querySelector('h2').textContent)).forEach(w=>w.querySelector('.close').click()));
   // The look of the desktop.
   const color=()=>p.evaluate(()=>getComputedStyle(document.querySelector('.window')).backgroundColor);const was=await color();
-  await say('style','local s = d.style({css=":root { --paper: #fdf6e3; --text: #333; --sky: #eee8d5 } .window.agents > header::before { display: none !important }"})\nprint("problems", #s.problems, s.base == nil)\nprint(d.style({}).base:find("--paper", 1, true) ~= nil)');await rest();
+  await say('style','local s = d.style({css=":root { --paper: #fdf6e3; --text: #333; --sky: #eee8d5; --link: #0050a0; --field: #fff } .window.agents > header::before { display: none !important }"})\nprint("problems", #s.problems, s.base == nil)\nprint(d.style({}).base:find("--paper", 1, true) ~= nil)');await rest();
   ok('the agent changes the look',await color()==='rgb(253, 246, 227)'&&/problems\s+0\s+true\s+true/.test(last()),[await color(),last()]);
   ok('an agent’s window is still named so',await p.evaluate(()=>{const n=document.querySelector('.window.agents > header');return !n||getComputedStyle(n,'::before').display!=='none';}));
   await say('ask in it','print(pcall(d.open, {what="http://three/"}))');await asked();ok('a question is seen as it is',await color()===was,await color());await p.click('#ask .no');await rest();ok('and the look is back',await color()==='rgb(253, 246, 227)');
