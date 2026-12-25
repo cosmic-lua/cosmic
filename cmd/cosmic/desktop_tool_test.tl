@@ -47,7 +47,7 @@ local function test_the_page_is_in_the_program()
   local script = get("/app.js")
   assert(script.status == 200 and script.headers["content-type"]!:find("javascript", 1, true) ~= nil)
   assert(get("/fonts/IBMPlexMono-Regular.woff2").status == 200)
-  assert(get("/host.mjs").body == assert(Fs.read("core/wasm/host.mjs")), "cmd/cosmic/static/desktop/host.mjs is to be a copy of core/wasm/host.mjs")
+  assert(get("/host.mjs").body == assert(Fs.read("core/wasm/host.mjs")), "the page has the host of core/wasm, by a link")
   assert(get("/core.wasm").body:sub(1, 4) == "\0asm")
   for _, path in ipairs({ "/tabos/9999.wasm", "/fonts/none.woff2", "/../cosmic.db" }) do
     assert(get(path).status == 404, path)
