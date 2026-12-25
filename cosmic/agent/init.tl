@@ -1527,10 +1527,15 @@ local function budget_text(b: Agent.Budget, spent?: Spent): string
   return table.concat(parts, ", ")
 end
 
+--- What begins and ends the two texts on a turn's budget, by which they are told from the user's words.
+local BUDGET <const> = "This turn's budget: "
+local BUDGET_END <const> = ". The turn ends when the first of these is spent, so plan to finish within it."
+local SPENT <const> = "Budget: spent "
+local SPENT_END <const> = ". The next reply may be the last: finish now with what you have."
+
 --- What the model reads at the start of a turn with budget `b`, so it plans to finish within it.
 local function budget_note(b: Agent.Budget): string
-  return "This turn's budget: " .. budget_text(b) .. ". The turn ends when the first of these is spent, " ..
-    "so plan to finish within it."
+  return BUDGET .. budget_text(b) .. BUDGET_END
 end
 
 --- What the model reads with its tool results once `s`'s turn has spent most of a limit (the next request may be
@@ -1548,8 +1553,13 @@ local function nearly_spent(s: Agent.Session, spent: Spent): string?
   over(spent.cost, b.cost)
   over((Clock.monotonic_ns() - spent.started) / 1e9, b.seconds)
   if not near then return nil end
-  return "Budget: spent " .. budget_text(b, spent) .. ". The next reply may be the last: finish now with what " ..
-    "you have."
+  return SPENT .. budget_text(b, spent) .. SPENT_END
+end
+
+--- Whether `text`, a block of a message to the model, is the agent's own word on the turn's budget, not the user's.
+function Agent.is_budget_note(text: string): boolean
+  return (text:sub(1, #BUDGET) == BUDGET and text:sub(-#BUDGET_END) == BUDGET_END) or
+      (text:sub(1, #SPENT) == SPENT and text:sub(-#SPENT_END) == SPENT_END)
 end
 
 --- How many times a turn may send a refused request again only because the model is now known to take less. It may send

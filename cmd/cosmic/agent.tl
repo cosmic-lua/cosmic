@@ -114,6 +114,7 @@ local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
 local Verb = require("cmd.cosmic.help.agent")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
@@ -134,6 +135,7 @@ local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local TerminalText = require("internal.build.terminal_text")
 local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
@@ -819,7 +821,7 @@ local function notes_after(r: Run, s: Agent.Session)
     if call.caller ~= "model" then return made end
     local refused: mut {string} = {}
     for _, note in ipairs(notes()) do
-      local said = note.does .. ": " .. bare.escape(note.why)
+      local said = note.does .. ": " .. TerminalText.escape(note.why, { strict_utf8 = true })
       r.io.err("cosmic: agent: auto mode " .. (if note.allowed then "let it " else "refused to " end) .. said)
       if not note.allowed then refused[#refused + 1] = "Auto mode refused to " .. said end
     end
@@ -1851,13 +1853,15 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   return { policy = held_to, why = tostring(why), unheld = false }
 end
 
---- The conversation of session `id`, which a session held by this process keeps, and what its judge asks with.
-local function talk_of(r: Run, got: Flags.Parsed, id?: integer): (Auto.Talk) | (nil, Failure)
+--- The conversation of session `id`, which a session held by this process keeps, and what its judge asks with. `last` is
+--- what this gave before, which is given again while the session holds no more messages.
+local function talk_of(r: Run, got: Flags.Parsed, id?: integer, last?: Auto.Talk): (Auto.Talk) | (nil, Failure)
   if id == nil then return nil, Failure.new("the session has not said which it is") end
   local db, why = store(r)
   if db == nil then return nil, why end
+  local _db <close> = Defer.new(function() local _, _ = db:close() end)
+  if last ~= nil and Sessions.count(db, id) == #last.messages then return last end
   local loaded, load_why = Sessions.load(db, id)
-  local _, _ = db:close()
   if loaded == nil then return nil, load_why end
   local on, stop = backend(r, got, loaded.model)
   if on == nil then return nil, Failure.new(stop.why) end
@@ -1933,8 +1937,12 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
         return bare.undone
       end
       pipes = made
+      local last: Auto.Talk? = nil
       judged = Auto.new(function(): (Auto.Talk) | (nil, Failure)
-        return talk_of(r, got, made.session())
+        local talk, why = talk_of(r, got, made.session(), last)
+        last = talk
+        if talk == nil then return nil, why end
+        return talk
       end, made.note, asker)
     end
     local fds: mut {integer: integer} = {}

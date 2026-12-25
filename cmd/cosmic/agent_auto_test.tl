@@ -14,14 +14,21 @@ local Stream = require("cosmic.stream")
 --- A session whose snippet is `code` and whose judge says `answer`, both to be changed, and what it was asked and told.
 local class Stage
   mut code: string
+  --- What the conversation holds beside the call that runs.
+  earlier: mut {Json.Value}
   mut answer: string
   mut asked: integer
   notes: mut {string}
 
   function judged(self, person?: Ask.Asker): Auto.Judged
     return Auto.new(function(): (Auto.Talk) | (nil, Failure)
-      return { messages = { { role = "user", content = "go" }, { role = "assistant", content = Json.array({
-        { type = "tool_use", id = "a", name = "run", input = { code = self.code } } }) } },
+      local messages: mut {Json.Value} = {}
+      for at, each in ipairs(self.earlier) do
+        messages[at] = each
+      end
+      messages[#messages + 1] = { role = "assistant", content = Json.array({
+        if self.code == "" then { type = "text", text = "done" } else { type = "tool_use", id = "a", name = "run", input = { code = self.code } } end }) }
+      return { messages = messages,
         judge = { provider = OpenRouter.provider, model = "m",
           sign = function(): ({string: string}) | (nil, Failure) return {} end,
           send = function(_: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
@@ -41,11 +48,19 @@ local class Stage
 end
 
 local function stage(answer: string): Stage
-  return { code = "one", answer = answer, asked = 0, notes = {} }
+  return { code = "one", earlier = { { role = "user", content = "go" } }, answer = answer, asked = 0, notes = {} }
 end
 
---- A yes is for the target in the code that ran: many connections of it are judged once, and other code anew.
-local function test_a_yes_holds_for_one_piece_of_code()
+--- Goes on to the next message, of the person where `text` is given, else with a tool's result.
+local function on(s: Stage, text?: string)
+  local result: Json.Value = Json.array({ { type = "tool_result", tool_use_id = "a", content = "ok" } })
+  local message: Json.Value = { role = "user", content = if text ~= nil then text else result end }
+  s.earlier[#s.earlier + 1] = message
+end
+
+--- A yes is for the target while the same call runs: many connections of it are judged once, and a later call anew, the
+--- same code too, as the person may have written since.
+local function test_a_yes_holds_for_one_call()
   local s = stage("yes")
   local judged = s:judged()
   Poll.run(function()
@@ -58,7 +73,8 @@ local function test_a_yes_holds_for_one_piece_of_code()
     end
     assert(s.asked == 1 and #s.notes == 1, tostring(s.asked))
     assert(judged:decide("a.test", 80) == "once" and s.asked == 2)
-    s.code, s.answer = "two", "no"
+    on(s, "stop")
+    s.answer = "no"
     assert(judged:decide("a.test", 443) == nil and s.asked == 3)
   end)
 end
@@ -99,7 +115,7 @@ local function test_the_person_is_asked_where_the_judge_is_not_sure()
   end
   Poll.run(function()
     assert(answered("a.test", "y") == "once")
-    s.code = "two"
+    on(s)
     assert(judged:decide("a.test", 443) == "once" and s.asked == 1)
     s.answer = "no"
     for n = 1, 3 do
@@ -107,5 +123,31 @@ local function test_the_person_is_asked_where_the_judge_is_not_sure()
     end
     assert(s.asked == 4 and person:open() == nil)
     assert(answered("b.test", "n") == nil and s.asked == 4)
+    -- What the person writes begins the count anew.
+    on(s, "go on")
+    assert(judged:decide("c.test", 443) == nil and s.asked == 5 and person:open() == nil)
+  end)
+end
+
+--- Where nobody can be asked, a judge that is not sure refuses, which counts as a refusal. The judge is not asked where no
+--- call runs, nor about ever more hosts of one call.
+local function test_where_nobody_is_there()
+  Poll.run(function()
+    local s = stage("ask")
+    local judged = s:judged()
+    for n = 1, 5 do
+      on(s)
+      assert(judged:decide("n" .. tostring(n) .. ".test", 443) == nil)
+    end
+    assert(s.asked == 3, tostring(s.asked))
+    on(s, "go on")
+    s.code, s.answer = "", "yes"
+    assert(judged:decide("a.test", 443) == nil and s.asked == 3)
+    on(s)
+    s.code = "one"
+    for n = 1, 30 do
+      local _ = judged:decide("n" .. tostring(n) .. ".test", 443)
+    end
+    assert(s.asked == 19, tostring(s.asked))
   end)
 end

@@ -37,6 +37,24 @@ local function test_the_record_holds_no_text_from_tools()
   assert(breaks == 3, record)
 end
 
+--- The agent's own words on the budget are not the person's, and the record says where the person's are left out.
+local function test_the_record_holds_the_persons_words_alone()
+  local talk: mut {Json.Value} = { { role = "user", content = "FIRST" }, { role = "user", content = "LIMIT" } }
+  for _ = 1, 30 do
+    talk[#talk + 1] = { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = "ok" },
+      { type = "text", text = "Budget: spent 3 of 4 requests. The next reply may be the last: finish now with what you have." } }) }
+  end
+  local record = assert(Judge.record_of(talk, { does = "go" }))
+  assert(Judge.said(talk) == 2 and record:find("LIMIT", 1, true) ~= nil and record:find("Budget", 1, true) == nil and
+      record:find("left_out", 1, true) == nil, record)
+  for _ = 1, 10 do
+    talk[#talk + 1] = { role = "user", content = ("x"):rep(7000) }
+  end
+  record = assert(Judge.record_of(talk, { does = "go" }))
+  assert(record:find("FIRST", 1, true) ~= nil and record:find("LIMIT", 1, true) == nil and
+      record:find("3 messages of the person", 1, true) ~= nil and #record < 70000, record:sub(1, 300))
+end
+
 local function test_an_answer_is_read()
   for _, answer in ipairs({ "yes", "no", "ask" }) do
     local options, sent = judge('{"why": "so", "answer": "' .. answer .. '"}')

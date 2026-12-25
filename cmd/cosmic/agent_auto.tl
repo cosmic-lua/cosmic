@@ -2,14 +2,16 @@
 --- connect to a host that no grant names, and the person is asked ([`cmd.cosmic.agent_ask`]) only where it is not sure.
 --- Where nobody can be asked, such a connection is refused.
 ---
---- The judge's yes holds for that host and port in the code that ran as it was asked: another snippet is judged anew. (A
---- connection that is open stays open, and what a program left running does through it is not judged.) The person's
---- answer holds until the session ends, as without the judge.
+--- The judge's yes holds for that host and port while the tool calls run that were running as it was asked: the next
+--- ones are judged anew, the same code too. What it does not cover: a program that an earlier call left running may use
+--- the yes of a later one for the same host, and a connection that is open stays open. A connection that comes while no
+--- call runs is the person's to answer. The person's answer holds until the session ends, as without the judge.
 ---
 --- The process that asks is the one nearest the terminal, as for the person: on Linux the session's starter, outside
---- the session's sandbox, so the session cannot answer for itself. It reads the conversation in the sessions database,
---- which no command can write, once the session said which one is its own ([`Auto.pipes`]). What was answered goes back to
---- the session, which shows it and tells the model what was refused.
+--- the session's sandbox, so no command can answer for itself. It reads the conversation in the sessions database, which
+--- no command can write, once the session said which one is its own ([`Auto.pipes`]): it trusts the session's own process
+--- for what the person said, as that process keeps the conversation. What was answered goes back to the session, which
+--- shows it and tells the model what was refused.
 
 local Ask = require("cmd.cosmic.agent_ask")
 local type Child = require("cosmic.child")
@@ -20,14 +22,21 @@ local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local Judge = require("cosmic.agent.judge")
 local Poll = require("cosmic.poll")
+local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
---- How many times in a row, and in all, the judge may refuse before the person decides instead: an agent that is refused
---- so often is on a way of its own.
+--- How many times in a row, and in all, the judge may refuse since the person last wrote, before the person decides
+--- instead: an agent that is refused so often is on a way of its own.
 local REFUSED_IN_A_ROW <const> = 3
 local REFUSED_IN_ALL <const> = 20
 
---- What the judge says of one target in one piece of code; nil until it has answered.
+--- How many times the judge is asked while the same tool calls run.
+local ASKED_AT_ONCE <const> = 16
+
+--- The most of the judge's reason that is kept, in bytes.
+local MOST_WHY <const> = 500
+
+--- What the judge says of one target while the same tool calls run; nil until it has answered.
 local record Kept
   mut answer?: Judge.Answer
   mut why: string
@@ -58,8 +67,14 @@ local class Judged
   person?: Ask.Asker
   --- Hears each answer of the judge once.
   note: function(note: Note)
-  --- What was answered, by the target and the code.
-  kept: mut {string: Kept}
+  --- What was answered at this place of the conversation, by the target.
+  mut kept: mut {string: Kept}
+  --- That place: how many messages there are. A tool call that runs adds none.
+  mut place: integer
+  --- How often the judge was asked there.
+  mut asked: integer
+  --- How many messages the person had written, and what was refused since.
+  mut said: integer
   mut in_a_row: integer
   mut in_all: integer
 
@@ -72,19 +87,25 @@ local class Judged
     end
     local talk, talk_why = self.talk()
     local code = if talk ~= nil then Judge.running(talk.messages) else nil end
-    local key = target .. "\0" .. (code or "")
-    local found = self.kept[key]
+    local place = if talk ~= nil then #talk.messages else 0 end
+    if place ~= self.place then
+      self.place, self.kept, self.asked = place, {}, 0
+      local said = if talk ~= nil then Judge.said(talk.messages) else self.said end
+      if said ~= self.said then self.said, self.in_a_row, self.in_all = said, 0, 0 end
+    end
+    local kept = self.kept
+    local found = kept[target]
     while found ~= nil and found.answer == nil do
       local woken, _ = found.told:wait()
       if not woken then return nil end
       -- One whose connection ended before the judge answered is asked anew.
-      if found.answer == nil then found = self.kept[key] end
+      if found.answer == nil then found = kept[target] end
     end
     if found == nil then
       local fresh: Kept = { why = "", told = Poll.notifier() }
-      self.kept[key] = fresh
+      kept[target] = fresh
       local _settled <close> = Defer.new(function()
-        if fresh.answer == nil then self.kept[key] = nil end
+        if fresh.answer == nil then kept[target] = nil end
         fresh.told:notify_all()
       end)
       local act: Judge.Act = { does = "connect to " .. target, code = code }
@@ -92,8 +113,13 @@ local class Judged
       if talk == nil then
         verdict = { answer = "ask", why = "the conversation cannot be read: " .. tostring(talk_why), ns = 0 }
       elseif self.in_a_row >= REFUSED_IN_A_ROW or self.in_all >= REFUSED_IN_ALL then
-        verdict = { answer = "ask", why = "the judge refused too often to be asked again", ns = 0 }
+        verdict = { answer = "ask", why = "the judge refused too often to be asked again before the user writes", ns = 0 }
+      elseif code == nil then
+        verdict = { answer = "ask", why = "no tool call runs, so nothing shows what connects", ns = 0 }
+      elseif self.asked >= ASKED_AT_ONCE then
+        verdict = { answer = "ask", why = "these tool calls asked for too many hosts", ns = 0 }
       else
+        self.asked = self.asked + 1
         verdict = Judge.ask(talk.judge, talk.messages, act)
         -- Cancelled, as the connection ended: what the judge said then is no answer.
         local here, _ = Clock.sleep(0)
@@ -101,16 +127,16 @@ local class Judged
       end
       if verdict.answer == "yes" then
         self.in_a_row = 0
-      elseif verdict.answer == "no" then
+      elseif verdict.answer == "no" or (person == nil and verdict.usage ~= nil) then
         self.in_a_row = self.in_a_row + 1
         self.in_all = self.in_all + 1
       end
-      fresh.why, fresh.answer = verdict.why, verdict.answer
+      fresh.why, fresh.answer = String.as_utf8(String.cut(verdict.why, MOST_WHY)), verdict.answer
       -- What a fault left open may be answered the next time.
-      if verdict.answer == "ask" and verdict.usage == nil then self.kept[key] = nil end
+      if verdict.answer == "ask" and verdict.usage == nil then kept[target] = nil end
       if verdict.answer ~= "ask" or person == nil then
         self.note({ does = act.does, allowed = verdict.answer == "yes",
-          why = (if verdict.answer == "ask" then "not sure, and nobody to ask: " else "" end) .. verdict.why })
+          why = (if verdict.answer == "ask" then "not sure, and nobody to ask: " else "" end) .. fresh.why })
       end
       found = fresh
     end
@@ -155,7 +181,7 @@ local NOTES_FD <const> = 202
 
 --- The judge of a session whose conversation is `talk`'s: `note` hears its answers, `person` is asked where it is not sure.
 function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker): Judged
-  return { talk = talk, note = note, person = person, kept = {}, in_a_row = 0, in_all = 0 }
+  return { talk = talk, note = note, person = person, kept = {}, place = 0, asked = 0, said = 0, in_a_row = 0, in_all = 0 }
 end
 
 --- Makes the pipes for a session about to be started held.
@@ -186,7 +212,7 @@ function Auto.pipes(): (Auto.Pipes) | (nil, Failure)
       return id
     end,
     note = function(note: Note)
-      local text = assert(Json.encode({ does = note.does, allowed = note.allowed, why = note.why:sub(1, 1000) }))
+      local text = assert(Json.encode({ does = note.does, allowed = note.allowed, why = note.why }))
       local _, _ = sys.write(down.writer, text .. "\n")
     end,
     release = function()

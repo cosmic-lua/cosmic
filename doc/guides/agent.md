@@ -475,11 +475,13 @@ These flags change it:
   be loopback or private (`--connect 127.0.0.1:8123`).
 - `--auto`: auto mode. A small model, the judge, says whether the tools
   may connect to a host that no flag names. It reads what you wrote and
-  the code that asks, and nothing that a tool or a page said. Its yes
-  holds for that host in that snippet, and its no gives the model a
-  reason. Where it is not sure, `chat` asks you, and the other commands
-  refuse. It is a model, so it can be wrong, and a snippet it lets by can
-  send that host anything the tools can read. [`cosmic.agent.judge`]
+  the code that asks, and nothing that a tool said. What you pipe into
+  `ask` counts as your words. Its yes holds for that host while that
+  snippet runs, and its no gives the model a reason. Where it is not
+  sure, `chat` asks you, and the other commands refuse. It is a model,
+  so it can be wrong: a snippet it lets by, or a program that an earlier
+  one left running, can send that host anything the tools can read. Its
+  own requests are not counted in `--budget`. [`cosmic.agent.judge`]
   holds the details.
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
   say more.

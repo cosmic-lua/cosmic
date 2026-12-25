@@ -16,6 +16,7 @@ local Env = require("cosmic.env")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local String = require("cosmic.string")
 local TerminalText = require("internal.build.terminal_text")
 local Url = require("cosmic.url")
 
@@ -27,6 +28,9 @@ local ANSWER_NS <const> = Clock.seconds(310)
 
 --- The most bytes of the head of the starter's relay's answer.
 local MOST_HEAD <const> = 16 * 1024
+
+--- The most of the judge's reason that a question shows, in bytes: the host stays in sight.
+local MOST_WHY <const> = 200
 
 --- A target asked about, and how many connections wait for its answer.
 local record Question
@@ -79,7 +83,7 @@ local class Asker
     local first = self.queue[1]
     if first == nil then return nil end
     local why = first.why
-    local reason = if why ~= nil then " (auto mode is not sure: " .. TerminalText.escape(why) .. ")" else "" end
+    local reason = if why ~= nil then " (auto mode is not sure: " .. TerminalText.escape(String.cut(why, MOST_WHY), { strict_utf8 = true }) .. ")" else "" end
     return "cosmic: agent: a command wants to connect to " .. first.target .. reason .. ". Allow it in this chat? [y/n] "
   end
 
