@@ -2,17 +2,24 @@
 const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert'),{execSync,spawn}=require('child_process');(async()=>{
 const site=L.dir+'/site',d=L.dir+'/p1',tree=require('path').resolve(__dirname,'../..'),root=tree+'/desktop',page='/cmd/cosmic/static/desktop',sh=(c)=>execSync(c,{encoding:'utf8'}).trim();fs.rmSync(d,{recursive:true,force:true});fs.rmSync(site,{recursive:true,force:true});fs.mkdirSync(site);
 const a=sh(`sh ${root}/publish.sh ${site}`);let server;process.on('exit',()=>server?.kill());const up=async()=>{server=spawn('node',[root+'/serve.mjs',site+'/','8092'],{stdio:'ignore'});await new Promise(r=>setTimeout(r,500))};await up();
-process.env.URL='http://localhost:8092/your-terminal';let t=await L.open(d);await t.idle();const caches_=()=>t.p.evaluate(async()=>{const o={};for(const n of await caches.keys())o[n]=(await (await caches.open(n)).keys()).length;return JSON.stringify(o)}),version=()=>t.p.evaluate(()=>document.querySelector('script[src]').getAttribute('src'));
+process.env.URL='http://localhost:8092/your/terminal';let t=await L.open(d);await t.idle();const caches_=()=>t.p.evaluate(async()=>{const o={};for(const n of await caches.keys())o[n]=(await (await caches.open(n)).keys()).length;return JSON.stringify(o)}),version=()=>t.p.evaluate(()=>document.querySelector('script[src]').getAttribute('src'));
 /** Waits until the version `of` is kept, alone and whole: its page is put there last (sw.js). */
 const settle=async of=>{for(let i=0;i<80;i++){if(await t.p.evaluate(async name=>(await caches.keys()).join()===name&&!!await (await caches.open(name)).match('/'),'desk-'+of))return;await t.p.waitForTimeout(500)}assert.fail(`${of} is not kept: ${await caches_()}`)};
 await settle(a);server.kill();
-for(let i=0;i<2;i++){const t0=Date.now();await t.p.reload();await t.idle();console.log('no network, prompt',Date.now()-t0);assert.equal(await version(),a+'/app.js')}
+for(let i=0;i<2;i++){const t0=Date.now();await t.p.reload();await t.idle();console.log('no network, prompt',Date.now()-t0);assert.equal(await version(),'/'+a+'/app.js')}
 await t.run('ls');assert.match(await t.run('cosmic sql "SELECT count(*) FROM stars" stars.csv'),/count.*\n+\s*\d+/);assert.match(await t.run('cosmic sky.tl'),/Drew sky\.svg/);await t.run('open sky.svg');await t.run('open guide');const titles=await t.p.locator('.window h2').allInnerTexts();console.log('titles',titles);assert(['Terminal','sky.svg','Guide'].every(one=>titles.some(title=>title.startsWith(one))));await t.p.locator('.guide button').first().waitFor();
-await t.ctx.close();t=await L.open(d);await t.idle();assert.equal(await version(),a+'/app.js');
+await t.ctx.close();t=await L.open(d);await t.idle();assert.equal(await version(),'/'+a+'/app.js');
 // A new version.
-const v2=L.dir+'/v2';fs.rmSync(v2,{recursive:true,force:true});for(const f of [page,'/desktop','/cmd/cosmic/tabos'])fs.cpSync(tree+f,v2+f,{recursive:true});fs.appendFileSync(v2+page+'/stars.js','// 2\n');const b=sh(`sh ${v2}/desktop/publish.sh ${site}`);await up();await t.p.reload();await t.idle();assert.equal(await version(),b+'/app.js');await settle(b);
-// An address that is no more is not the page that is kept.
-assert.equal((await t.p.goto('http://localhost:8092/your-nothing.html')).status(),404);await t.p.goto(process.env.URL);await t.idle();
+const v2=L.dir+'/v2';fs.rmSync(v2,{recursive:true,force:true});for(const f of [page,'/desktop','/cmd/cosmic/tabos'])fs.cpSync(tree+f,v2+f,{recursive:true});fs.appendFileSync(v2+page+'/stars.js','// 2\n');const b=sh(`sh ${v2}/desktop/publish.sh ${site}`);await up();await t.p.reload();await t.idle();assert.equal(await version(),'/'+b+'/app.js');await settle(b);
+// Any name after /your/ is the desktop, the older addresses lead there, and elsewhere there is nothing.
+const at=async(path,status)=>assert.equal((await t.p.goto('http://localhost:8092'+path)).status(),status),title=name=>t.p.waitForFunction(name=>document.title===name,name);
+await at('/your/time-machine',404);await t.idle();await title('cosmic as your time machine');assert.match(await t.text(),/Your time machine is not here yet/);assert.match(await t.run('ls'),/sky\.tl/);
+await at('/your-database#x',200);await t.idle();await title('cosmic as your database');assert.equal(t.p.url(),'http://localhost:8092/your/database#x');
+await at('/your',404);await t.idle();await title('cosmic');assert.equal(t.p.url(),'http://localhost:8092/your/');
+server.kill();assert((await t.p.goto('http://localhost:8092/your/time-machine')).ok());await t.idle();await title('cosmic as your time machine');await up();
+await at('/your/%3Cb%3E%20x',404);await t.idle();await title('cosmic');
+await at('/nothing',404);await t.p.getByText('Nothing is here').waitFor();await t.p.locator('#act').click();await t.idle();assert.equal(t.p.url(),'http://localhost:8092/');
+await t.p.goto(process.env.URL);await t.idle();
 // The end of it.
 fs.copyFileSync(tree+page+'/sw-off.js',site+'/sw.js');await t.p.reload();await t.idle();await t.p.waitForFunction(async()=>!(await caches.keys()).length&&!(await navigator.serviceWorker.getRegistrations()).length,null,{polling:200});
 await t.p.reload();await t.idle();assert.match(await t.run('ls'),/sky\.tl/);await t.ctx.close();server.kill();fs.rmSync(v2,{recursive:true})})().catch(e=>{console.log(e);process.exit(1)})

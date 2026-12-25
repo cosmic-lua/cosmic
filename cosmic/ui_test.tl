@@ -192,6 +192,24 @@ local function test_bytes_that_are_no_text_are_shown_all_the_same()
   assert(heard(window, "{}").root.text == "a\u{FFFD}b")
 end
 
+--- What an app opens goes with the next view, once.
+local function test_what_is_opened_goes_with_the_next_view()
+  local window = Ui.window({
+    title = "Open",
+    draw = function(): Ui.Node
+      return Ui.button("Go", function()
+        Ui.open("guide")
+        Ui.edit("notes.md")
+      end)
+    end,
+  })
+  assert(Json.decode_object(Ui.hear(window, "{}")!)!["open"] == nil)
+  local said = Ui.hear(window, '{"view": 1, "node": 1, "event": "press", "value": "", "count": 1}')!
+  assert(said:find('"open":[{"what":"guide"},{"edit":true,"what":"notes.md"}]', 1, true) ~= nil or
+      said:find('"open":[{"what":"guide"},{"what":"notes.md","edit":true}]', 1, true) ~= nil, said)
+  assert(Json.decode_object(Ui.hear(window, "{}")!)!["open"] == nil)
+end
+
 local function test_a_line_that_is_none_is_refused()
   local window = drawing(function(): Ui.Node return Ui.text("") end)
   for _, line in ipairs({ "", "[]", "{", '{"view": "1"}', '{"files": [1]}' }) do
