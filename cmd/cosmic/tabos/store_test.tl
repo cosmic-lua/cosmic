@@ -42,10 +42,14 @@ local record Server
   mut ahead: integer
   --- Whether the answer to the next save is lost.
   mut lose: boolean
+  --- How many pieces it takes before the network goes away, or nil.
+  mut only?: integer
+  --- What it answers to a save in place of taking it, or nil.
+  mut says?: Stored.Reply
 end
 
 local function server(): Server
-  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false }
+  return { boxes = {}, sent = 0, seen = {}, ahead = 0, lose = false, only = nil, says = nil }
 end
 
 local function answer(status: integer, value: {string: Json.Value}): Stored.Reply
@@ -73,6 +77,8 @@ local function served(it: Server, method: string, url: string, headers: {string:
     it.boxes[name] = { kind = Json.string_of(said["kind"])!, held = {}, pieces = {}, gone = false }
     return answer(201, {})
   end
+  local says = it.says
+  if says ~= nil and method == "PUT" and rest:find("^/%d+$") ~= nil then return says end
   if box == nil then return answer(404, { why = "no such box" }) end
   if box.gone then return answer(410, { why = "the box was deleted" }) end
   if method == "DELETE" then
@@ -86,6 +92,11 @@ local function served(it: Server, method: string, url: string, headers: {string:
       return if found ~= nil then { status = 200, body = found } else answer(404, { why = "no such piece" }) end
     end
     assert(piece == hash and #body > 0 and #body <= (1 << 20))
+    local only = it.only
+    if only ~= nil then
+      if only == 0 then return nil, Failure.new("the network went away") end
+      it.only = only - 1
+    end
     it.sent = it.sent + 1
     box.pieces[piece] = body
     return answer(201, {})
@@ -168,7 +179,7 @@ local function test_a_desktop_goes_to_another_device_with_the_passkey_alone(tmp:
     assert(phone.files:write("dir/", ""))
     assert(assert(Stored.find(phone, ONE)).at > 0)
     assert(Stored.find(phone, OTHER) == nil)
-    assert(#assert(Stored.open(phone, ONE, "before/")) == 2)
+    assert(#assert(Stored.open(phone, ONE, "before")).paths == 2)
     assert(text(phone, "notes.md") == "a note" and text(phone, "before/notes.md") == "another note" and text(phone, "before/mine.txt") == "of the phone" and text(phone, "mine.txt") == "none")
     assert(phone:kept("secret.openrouter") == "a key" and phone:kept("_machinekey") == "" and phone:kept("tab.down") == "yes")
     assert(#assert(Fs.list(phone.work)) == 0, "nothing that is open is left behind")
@@ -182,7 +193,7 @@ local function test_a_desktop_goes_to_another_device_with_the_passkey_alone(tmp:
     assert(Stored.save(phone, false))
     local news = assert(Stored.look(mac))
     assert(news.newer ~= nil and not news.changed)
-    assert(#assert(Stored.settle(mac, true, "before/")) == 0)
+    assert(#assert(Stored.settle(mac, true, "before")).paths == 0)
     assert(text(mac, "before/mine.txt") == "of the phone" and mac:kept("_machinekey") == "the node's" and mac:kept("tab.down") == "")
     news = assert(Stored.look(mac))
     assert(news.newer == nil and not news.changed)
@@ -212,7 +223,7 @@ local function test_a_save_sends_what_changed(tmp: string)
     assert(mac.keys:write("secret.desk", "moved"))
     assert(not assert(Stored.save(mac, false)).saved)
     local phone = device(it, tmp, "phone")
-    assert(Stored.open(phone, ONE, "before/"))
+    assert(Stored.open(phone, ONE, "before"))
     assert(text(phone, "big3") == text(mac, "big3") and text(phone, "small.txt") == "small")
   end)
 end
@@ -226,19 +237,19 @@ local function test_two_that_changed_apart_lose_nothing(tmp: string)
       assert(mac.files:write("same.txt", "same", nil, false, 1))
       assert(mac.files:write("both.txt", "first", nil, false, 1))
       assert(Stored.begin(mac, INVITE, ONE))
-      assert(Stored.open(phone, ONE, "before/"))
+      assert(Stored.open(phone, ONE, "before"))
       assert(phone.files:write("both.txt", "of the phone"))
       assert(phone.files:write("phone.txt", "new"))
       assert(Stored.save(phone, false))
       assert(mac.files:write("both.txt", "of the mac"))
       local saved = assert(Stored.save(mac, false))
       assert(not saved.saved and saved.newer ~= nil)
-      assert(#assert(Stored.settle(mac, theirs, "aside/")) == (if theirs then 1 else 2 end))
+      assert(#assert(Stored.settle(mac, theirs, "aside")).paths == (if theirs then 1 else 2 end))
       assert(text(mac, "both.txt") == (if theirs then "of the phone" else "of the mac" end) and text(mac, "aside/both.txt") == (if theirs then "of the mac" else "of the phone" end))
       assert(text(mac, "aside/same.txt") == "none" and text(mac, "same.txt") == "same")
       assert(assert(Stored.save(mac, false)).saved)
       assert(assert(Stored.look(phone)).newer ~= nil)
-      assert(#assert(Stored.settle(phone, true, "before/")) == 0)
+      assert(#assert(Stored.settle(phone, true, "before")).paths == 0)
       assert(text(phone, "both.txt") == text(mac, "both.txt") and text(phone, "aside/both.txt") == text(mac, "aside/both.txt"))
     end
   end)
@@ -294,7 +305,7 @@ local function test_a_server_that_lies_is_found_out(tmp: string)
       box.pieces[name] = body:sub(1, -2) .. string.char(body:byte(-1)! ~ 1)
     end
     assert(phone.files:write("mine.txt", "stays"))
-    local got, why = Stored.open(phone, ONE, "before/")
+    local got, why = Stored.open(phone, ONE, "before")
     assert(got == nil and why.message:find("not what was saved", 1, true) ~= nil, why!.message)
     assert(text(phone, "mine.txt") == "stays" and not phone:on())
   end)
@@ -313,7 +324,7 @@ local function test_who_may_begin_and_what_ends(tmp: string)
     assert(got == nil and why.message:find("cosmic store open", 1, true) ~= nil, why!.message)
     -- A second passkey opens the same one.
     assert(Stored.door(mac, OTHER))
-    assert(Stored.open(phone, OTHER, "before/"))
+    assert(Stored.open(phone, OTHER, "before"))
     assert(Stored.finish(mac))
     assert(not mac:on() and mac:kept("store.key") == "")
     assert(phone.files:write("a.txt", "one"))
@@ -352,5 +363,219 @@ local function test_the_words_ask_for_one_thing_at_a_time(tmp: string)
     assert(run(phone, { "off" }, "yes").text:find("^Deleted") ~= nil and not phone:on())
     local got, why = StoreCommand.run(phone, { words = { "away" }, locked = false, stamp = "" }, "", false)
     assert(got == nil and why.message:find("on, save, open or off", 1, true) ~= nil)
+  end)
+end
+
+--- A desktop on two devices, with `write` done on the first one before.
+local function pair(it: Server, at: string, write: function(mac: Stored.Store)): (Stored.Store, Stored.Store)
+  local mac, phone = device(it, at, "mac"), device(it, at, "phone")
+  write(mac)
+  assert(Stored.begin(mac, INVITE, ONE))
+  assert(Stored.open(phone, ONE, "before"))
+  assert(Stored.save(phone, false))
+  return mac, phone
+end
+
+--- Whether some file of `of` is `body`.
+local function has(of: Stored.Store, body: string): boolean
+  for _, file in ipairs(assert(of.files:list())) do
+    if text(of, file.path) == body then return true end
+  end
+  return false
+end
+
+local function test_a_file_is_kept_however_old_it_is(tmp: string)
+  Poll.run(function()
+    -- Set aside as the phone opened the desktop, and older than all saves.
+    local it = server()
+    local mac, phone = device(it, tmp, "mac"), device(it, tmp, "phone")
+    assert(phone.files:write("thesis.txt", "a thesis", nil, false, 1000))
+    assert(mac.files:write("a.txt", "one", nil, false, 1000))
+    assert(Stored.begin(mac, INVITE, ONE))
+    assert(Stored.open(phone, ONE, "before"))
+    assert(Stored.save(phone, false))
+    assert(mac.files:write("a.txt", "two"))
+    assert(assert(Stored.save(mac, false)).newer ~= nil)
+    assert(assert(Stored.settle(mac, false, "elsewhere")).paths[1] == "elsewhere/before/thesis.txt")
+    -- What this one had goes on, and the phone saves before it does.
+    assert(phone.files:write("b.txt", "of the phone"))
+    assert(Stored.save(phone, false))
+    assert(assert(Stored.save(mac, false)).newer ~= nil)
+    assert(Stored.settle(mac, true, "before"))
+    assert(has(mac, "two") and has(mac, "a thesis") and has(mac, "of the phone"))
+    assert(Stored.save(mac, false))
+    assert(Stored.settle(phone, true, "before"))
+    assert(has(phone, "two") and has(phone, "a thesis") and text(phone, "a.txt") == "one")
+    -- A version from before that is back has its old time.
+    assert(mac.files:write("a.txt", "of an agent", nil, true, 5000))
+    assert(Stored.save(mac, false))
+    assert(mac.files:write("a.txt", "one more", nil, false, 2000))
+    assert(Stored.settle(phone, true, "before"))
+    assert(phone.files:write("c.txt", "c"))
+    assert(Stored.save(phone, false))
+    assert(Stored.settle(mac, true, "before"))
+    assert(has(mac, "one more"))
+  end)
+end
+
+local function test_a_folder_is_never_written_twice_and_deleted_files_stay_away(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.files:write("a.txt", "zero"))
+      assert(on.files:write("gone.txt", "gone"))
+    end)
+    for _, body in ipairs({ "one", "two" }) do
+      assert(phone.files:write("a.txt", body))
+      assert(Stored.save(phone, false))
+      assert(mac.files:write("a.txt", "of the mac " .. body))
+      assert(Stored.settle(mac, false, "elsewhere"))
+      assert(Stored.save(mac, false))
+      assert(phone.files:write("d.txt", body))
+      assert(Stored.settle(phone, true, "before"))
+      assert(Stored.save(phone, false))
+      assert(Stored.settle(mac, true, "before"))
+    end
+    assert(text(mac, "elsewhere/a.txt") == "one" and text(mac, "elsewhere-2/a.txt") == "two" and text(mac, "before/d.txt") == "one" and text(mac, "before-2/d.txt") == "two")
+    -- The mac did not touch it, so its removal is no loss.
+    assert(phone.files:save({}, { "gone.txt" }, false))
+    assert(Stored.save(phone, false))
+    assert(mac.files:write("e.txt", "of the mac"))
+    assert(Stored.settle(mac, true, "before"))
+    assert(has(mac, "of the mac") and not has(mac, "gone"))
+  end)
+end
+
+local function test_keys_of_both_stay(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.keys:write_all({ ["secret.github"] = "old", ["secret.openai"] = "both", ["wireguard.config"] = "of the mac", ["wireguard.token"] = "its token", ["secret.suffix"] = "mac.ts.net" }))
+      assert(on.keys:write("tab.control", "https://control.example"))
+    end)
+    assert(phone:kept("wireguard.token") == "its token" and phone:kept("secret.suffix") == "mac.ts.net")
+    assert(phone.keys:write_all({ ["secret.github"] = "new", ["secret.openai"] = "", ["secret.suffix"] = "phone.ts.net" }))
+    assert(Stored.save(phone, false))
+    assert(mac.keys:write_all({ ["secret.anthropic"] = "of the mac" }))
+    assert(Stored.settle(mac, true, "before"))
+    assert(mac:kept("secret.github") == "new" and mac:kept("secret.anthropic") == "of the mac" and mac:kept("secret.openai") == "" and mac:kept("secret.suffix") == "mac.ts.net")
+    assert(assert(Stored.save(mac, false)).saved, "the key that only the mac had goes to the others")
+    assert(phone.keys:write("secret.openrouter", "of the phone"))
+    assert(Stored.settle(phone, false, "elsewhere"))
+    assert(phone:kept("secret.anthropic") == "of the mac" and phone:kept("secret.openrouter") == "of the phone" and phone:kept("secret.github") == "new")
+    -- A tunnel is one thing: none is made of two.
+    local other = device(it, tmp, "other")
+    assert(other.keys:write_all({ ["wireguard.config"] = "of the other", ["secret.github"] = "of the other" }))
+    assert(Stored.open(other, ONE, "before"))
+    assert(other:kept("wireguard.config") == "of the other" and other:kept("wireguard.token") == "" and other:kept("secret.github") == "new")
+  end)
+end
+
+local function test_what_is_typed_and_not_saved_is_kept(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.files:write("a.txt", "one"))
+    end)
+    assert(phone.files:write("b.txt", "b"))
+    assert(Stored.save(phone, false))
+    assert(mac.keys:write("secret.desk", assert(Json.encode({ all = Json.array({ { key = "edit a.txt", draft = "half a word" } }) }))))
+    local news = assert(Stored.look(mac))
+    assert(news.newer ~= nil and news.changed)
+    assert(Stored.settle(mac, true, "before"))
+    assert(text(mac, "before/a.txt.unsaved") == "half a word")
+  end)
+end
+
+local function test_a_store_that_went_back_is_seen(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = pair(it, tmp, function(on: Stored.Store)
+      assert(on.files:write("a.txt", "one"))
+    end)
+    local first = desk(it).held
+    assert(Stored.settle(mac, true, "before"))
+    assert(mac.files:write("mac.txt", "of the mac"))
+    assert(Stored.save(mac, false))
+    desk(it).held = first
+    assert(phone.files:write("phone.txt", "of the phone"))
+    assert(Stored.save(phone, false))
+    -- The same number, and another content.
+    local news = assert(Stored.look(mac))
+    assert(news.newer ~= nil and news.changed)
+    assert(mac.files:write("mac.txt", "of the mac, again"))
+    assert(Stored.save(mac, false))
+    -- The phone is told to ask, though nothing changed there.
+    news = assert(Stored.look(phone))
+    assert(news.newer ~= nil and news.changed)
+  end)
+end
+
+local function test_a_save_goes_on_and_waits_as_it_is_told(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac = device(it, tmp, "mac")
+    for i = 1, 4 do
+      local parts: mut {string} = {}
+      for j = 1, 100 do
+        parts[j] = Hash.hkdf("sha512", "seed", "", tostring(i) .. "/" .. tostring(j), 16000)
+      end
+      assert(mac.files:write("big" .. tostring(i), table.concat(parts)))
+    end
+    -- The network takes two pieces each time.
+    local tries = 0
+    repeat
+      it.only = 2
+      tries = tries + 1
+      local ok = Stored.begin(mac, INVITE, ONE)
+    until ok == true or tries == 9
+    it.only = nil
+    assert(mac:on() and tries < 9)
+    it.says = answer(429, { why = "enough", wait = 3600 })
+    assert(mac.files:write("a.txt", "one"))
+    assert(Stored.save(mac, false) == nil)
+    local asked = #it.seen
+    assert(Stored.save(mac, false) == nil and #it.seen == asked, "it waits")
+    mac.wait = 0
+    it.says = answer(413, { why = "that is more than the box may hold" })
+    assert(Stored.save(mac, false) == nil)
+    asked = #it.seen
+    assert(Stored.save(mac, false) == nil and #it.seen == asked, "the same is as large")
+    it.says = nil
+    assert(mac.files:write("a.txt", "two"))
+    assert(assert(Stored.save(mac, false)).saved)
+    -- One that is given up changes nothing.
+    local phone = device(it, tmp, "phone")
+    assert(Stored.open(phone, ONE, "before"))
+    assert(mac.files:write("a.txt", "three"))
+    assert(Stored.save(mac, false))
+    local slow: mut {Stored.Store} = {}
+    slow[1] = Stored.of(phone.keys, phone.files, phone.dir, phone.work, ORIGIN, function(method: string, url: string, headers: {string: string}, body: string): (Stored.Reply) | (nil, Failure)
+      if url:find("/piece/", 1, true) ~= nil then slow[1]!.stay = true end
+      return served(it, method, url, headers, body)
+    end)
+    assert(Stored.settle(slow[1]!, true, "before") == nil and text(phone, "a.txt") == "two")
+    assert(Stored.settle(phone, true, "before") and text(phone, "a.txt") == "three")
+  end)
+end
+
+local function test_a_store_that_was_begun_can_be_ended(tmp: string)
+  Poll.run(function()
+    local it = server()
+    local mac, phone = device(it, tmp, "mac"), device(it, tmp, "phone")
+    assert(Stored.prepare(mac, "a guess") == nil)
+    assert(Stored.prepare(mac, INVITE))
+    assert(not mac:on())
+    assert(Stored.finish(mac))
+    assert(desk(it).gone and mac:kept("store.key") == "")
+    -- A passkey that has a desktop leaves no second box.
+    assert(Stored.begin(phone, INVITE, OTHER))
+    assert(Stored.begin(mac, INVITE, OTHER) == nil)
+    assert(mac:kept("store.key") == "")
+    local count = 0
+    for _, box in pairs(it.boxes) do
+      if box.kind == "desk" and not box.gone then count = count + 1 end
+    end
+    assert(count == 1)
   end)
 end

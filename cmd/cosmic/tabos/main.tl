@@ -254,7 +254,7 @@ local class Desk
   end
 
   --- What the page asks of the store by itself. `look`: whether another device saved since, when, and whether something changed here. `save`: saves
-  --- what changed. `settle`: `theirs` goes on, or this one. `door`: the passkey of `secret` opens it too.
+  --- what changed. `settle`: `theirs` goes on, or this one. `stay`: a `settle` that has not ended changes nothing. `door`: the passkey of `secret` opens it too.
   function keep(self, ask: Ask): (Ask) | (nil, Failure)
     local what = ask["what"]
     if self:kept("store.on") == "" then return { on = false } end
@@ -279,14 +279,17 @@ local class Desk
       if ok == nil then return nil, why end
       return { on = true }
     end
+    if what == "stay" then
+      self:store().stay = true
+      return { on = true }
+    end
     local theirs = ask["theirs"] == true
-    local folder = (if theirs then "before-" else "elsewhere-" end) .. (Json.string_of(ask["stamp"]) or "") .. "/"
-    local aside, why = Store.settle(self:store(), theirs, folder)
+    local aside, why = Store.settle(self:store(), theirs, (if theirs then "before-" else "elsewhere-" end) .. (Json.string_of(ask["stamp"]) or ""))
     if aside == nil then return nil, why end
     self.split = false
     if theirs then self.story = Story.open(self.keys, self.files) end
     self:event("files", {})
-    return { on = true, folder = folder, aside = Json.array(table.move(aside, 1, #aside, 1, {})) }
+    return { on = true, folder = aside.folder, aside = Json.array(table.move(aside.paths, 1, #aside.paths, 1, {})) }
   end
 
   --- The words of `sound`, which the page recorded in the form `kind`: by the first company that hears and has a key here.
@@ -1155,7 +1158,11 @@ return function(_argv: {string}): integer
     end
     local saving = Poll.spawn(function()
       while Clock.sleep(SAVE_EVERY) do
-        desk:save()
+        -- What goes wrong in one is no end of the tab.
+        local ok, why = pcall(desk.save, desk)
+        if not ok then
+          desk:event("log", { text = "The desktop was not saved in the store: " .. tostring(why) })
+        end
       end
     end)
     local lines = Stream.lines(talk or Stream.from_fd(0), 2 * MOST)

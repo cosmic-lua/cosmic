@@ -7,17 +7,28 @@
 --- WireGuard tunnel comes along, down.
 
 local Cipher = require("cosmic.cipher")
+local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Home = require("cmd.cosmic.tabos.home")
+local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
 local Sqlite = require("cosmic.sqlite")
 local layout = require("internal.cosmic.artifact_layout")
 
+--- What [`Carry.replace`] put aside.
+local record Aside
+  folder: string
+  paths: {string}
+  --- Whether this desktop is now the other one, as it is, with nothing more in it.
+  same: boolean
+end
+
 local record Carry
+  type Aside = Aside
   --- Where the sealed part lies in a cosmic, among the files of the page ([`cmd.cosmic.desktop`]).
   PATH: string
 end
@@ -59,6 +70,8 @@ end
 
 --- What of the keys comes along and changes as the desktop is only looked at: where its windows are, and what its story has told.
 local PASSING <const> = "name LIKE 'secret.story.%' OR name IN ('secret.desk', 'secret.seen', 'secret.painting', 'secret.trying', 'secret.prompt.keyed', 'secret.carried')"
+--- What of the secrets belongs to this machine: the sites that a page may read, the names of its tailnet, and which cosmic brought it.
+local MACHINE <const> = "name IN ('secret.reads', 'secret.suffix', 'secret.carried')"
 
 --- Gives the database `into` what of `keys.db` and `home.db` in the directory `from` comes along. The file that changed last comes last, so
 --- that two of these begin the same as far as the files did not change.
@@ -99,16 +112,49 @@ function Carry.gather(from: string, path: string): (integer) | (nil, Failure)
   return about.size
 end
 
+--- What was typed in an editor and not saved, by the file's path, in `desk`, the windows as the page keeps them.
+local function drafts(desk: string): {string: string}
+  local held, _ = Json.decode_object(desk)
+  local out: mut {string: string} = {}
+  for _, one in ipairs(Json.array_of((held or {})["all"]) or {}) do
+    local window = Json.object_of(one) or {}
+    local path = (Json.string_of(window["key"]) or ""):match("^edit (.+)$")
+    local text = Json.string_of(window["draft"])
+    if path ~= nil and text ~= nil then out[path] = text end
+  end
+  return out
+end
+
+--- The value of `name` in the table `from` of `db`, "" for none.
+local function value_of(db: Sqlite.Handle, from: string, name: string): (string) | (nil, Failure)
+  local rows, why = db:rows("SELECT value FROM " .. from .. " WHERE name = ?1", { name })
+  if rows == nil then return nil, why end
+  local row = rows[1]
+  return if row ~= nil then row:blob(1) else "" end
+end
+
 --- What stands for all that `keys` and `files` have and that comes along, but for what changes as the desktop is only looked at: it is
---- another once any of it changed.
+--- another once any of it changed. What is typed in an editor and not saved counts.
 function Carry.mark(keys: Home.Keys, files: Home.Files): (string) | (nil, Failure)
-  local kept, why = keys.db:rows("SELECT name, value FROM keep WHERE (" .. COMES .. ") AND NOT (" .. PASSING .. ") ORDER BY name")
+  local kept, why = keys.db:rows("SELECT name, value FROM keep WHERE (" .. COMES .. ") AND NOT (" .. PASSING .. ") AND NOT (" .. MACHINE .. ") ORDER BY name")
   if kept == nil then return nil, why end
   local there, why2 = files.db:rows("SELECT path, at, length(body), coalesce(mode, -1), agent FROM file ORDER BY path")
   if there == nil then return nil, why2 end
   local parts: mut {string} = {}
   for _, row in ipairs(kept) do
     parts[#parts + 1] = string.pack(">s4s4", row:text(1), row:blob(2))
+  end
+  local desk, why3 = value_of(keys.db, "keep", "secret.desk")
+  if desk == nil then return nil, why3 end
+  local typed = drafts(desk)
+  local paths: mut {string} = {}
+  for path in pairs(typed) do
+    paths[#paths + 1] = path
+  end
+  table.sort(paths)
+  parts[#parts + 1] = "\n"
+  for _, path in ipairs(paths) do
+    parts[#parts + 1] = string.pack(">s4s4", path, typed[path]!)
   end
   parts[#parts + 1] = "\n"
   for _, row in ipairs(there) do
@@ -207,68 +253,185 @@ function Carry.open(sealed: string, key: string, name: string, to: string, work:
   return keys.db:run("DELETE FROM keep WHERE name = ?1", { Home.OPENING })
 end
 
---- What [`Carry.replace`] does with two desktops that both changed.
-local record Replace
-  --- Whether the other one goes on here, in the place of this one; otherwise this one stays.
-  theirs: boolean
-  --- The folder that gets the files, of the one that does not go on, that changed after `since`, in milliseconds since 1970, and that the
-  --- other does not have as they are.
-  folder: string
-  since: integer
+--- Notes in `keys` which files and keys the database `path` has, which [`Carry.gather`] made: with that, [`Carry.replace`] knows later what changed
+--- since. It counts once [`Carry.agreed`] says so.
+function Carry.note(keys: Home.Keys, path: string): (true) | (nil, Failure)
+  local db = keys.db
+  local ok, why = db:exec("CREATE TABLE IF NOT EXISTS stored (agreed INTEGER, what TEXT, name TEXT, sum TEXT, PRIMARY KEY (agreed, what, name)) WITHOUT ROWID")
+  if ok == nil then return nil, why end
+  ok, why = db:run("ATTACH DATABASE ?1 AS state", { path })
+  if ok == nil then return nil, why end
+  local done, why2 = db:transact(function(): (true) | (nil, Failure)
+    local put, why3 = db:exec("DELETE FROM stored WHERE NOT agreed; INSERT INTO stored SELECT 0, 'file', path, at || ' ' || length(body) FROM state.file")
+    if put == nil then return nil, why3 end
+    local rows, why4 = db:rows("SELECT name, value FROM state.keep")
+    if rows == nil then return nil, why4 end
+    for _, row in ipairs(rows) do
+      put, why3 = db:run("INSERT INTO stored VALUES (0, 'key', ?1, ?2)", { row:text(1), Hash.hex_sha256(row:blob(2)) })
+      if put == nil then return nil, why3 end
+    end
+    return true
+  end)
+  local _, _ = db:exec("DETACH DATABASE state")
+  if done == nil then return nil, why2 end
+  return true
 end
 
---- Brings together the desktop of `keys` and `files` and the one in the database `path`, which [`Carry.gather`] made elsewhere: one of
---- them goes on, whole, and what only the other had is kept in a folder. What names this machine stays as it is. The files come first, and
---- where the keys then do not, nothing of the files is lost and doing it again is right. It returns the files that the folder got.
-function Carry.replace(keys: Home.Keys, files: Home.Files, path: string, how: Replace): ({string}) | (nil, Failure)
+--- From now on, what was noted last is what this desktop and the stored one had in common.
+function Carry.agreed(keys: Home.Keys): (true) | (nil, Failure)
+  return keys.db:exec("DELETE FROM stored WHERE agreed; UPDATE stored SET agreed = 1")
+end
+
+--- Forgets what was noted: from now on, this desktop has nothing in common with a stored one.
+function Carry.apart(keys: Home.Keys): (true) | (nil, Failure)
+  return keys.db:exec("DROP TABLE IF EXISTS stored; CREATE TABLE stored (agreed INTEGER, what TEXT, name TEXT, sum TEXT, PRIMARY KEY (agreed, what, name)) WITHOUT ROWID")
+end
+
+--- The secrets that go from device to device, by name, in the table `from`.
+local function secrets(db: Sqlite.Handle, from: string): ({string: string}) | (nil, Failure)
+  local rows, why = db:rows("SELECT name, value FROM " .. from .. " WHERE name LIKE 'secret.%' AND NOT (" .. PASSING .. ") AND NOT (" .. MACHINE .. ")")
+  if rows == nil then return nil, why end
+  local out: mut {string: string} = {}
+  for _, row in ipairs(rows) do
+    out[row:text(1)] = row:blob(2)
+  end
+  return out
+end
+
+--- Brings the keys of the database `state` into `keys`, where `theirs` go on: each key that only one side changed is as that side has it, and one that both
+--- changed is as the side has it that goes on, but for one that is empty there. It returns how many keys came from the side that does not go on.
+local function keyed(keys: Home.Keys, theirs: boolean): (integer) | (nil, Failure)
+  local db = keys.db
+  local mine, why = secrets(db, "main.keep")
+  if mine == nil then return nil, why end
+  local other, why2 = secrets(db, "state.keep")
+  if other == nil then return nil, why2 end
+  local noted, why3 = db:rows("SELECT name, sum FROM stored WHERE agreed AND what = 'key'")
+  if noted == nil then return nil, why3 end
+  local common: mut {string: string} = {}
+  for _, row in ipairs(noted) do
+    common[row:text(1)] = row:text(2)
+  end
+  local wins, lost = if theirs then other else mine end, if theirs then mine else other end
+  local more = 0
+  local out: mut {string: string} = {}
+  for name, held in pairs(wins) do
+    out[name] = held
+  end
+  for name, held in pairs(lost) do
+    local won = wins[name] or ""
+    local changed = common[name] ~= Hash.hex_sha256(held)
+    if held ~= "" and changed and (won == "" or common[name] == Hash.hex_sha256(won)) and held ~= won then
+      out[name] = held
+      more = more + 1
+    end
+  end
+  for name, held in pairs(out) do
+    local ok, why4 = keys:write(name, held)
+    if ok == nil then return nil, why4 end
+  end
+  if not theirs then return more end
+  local ok, why5 = db:exec("DELETE FROM main.keep WHERE (" .. PASSING .. ") AND NOT (" .. MACHINE .. "); " ..
+      "INSERT INTO main.keep (name, value) SELECT name, value FROM state.keep WHERE (" .. PASSING .. ") AND NOT (" .. MACHINE .. ")")
+  if ok == nil then return nil, why5 end
+  -- The networks that this machine is on stay. Where it is on none, that of the other comes, down.
+  local tunnel, why6 = value_of(db, "main.keep", "wireguard.config")
+  if tunnel == nil then return nil, why6 end
+  if tunnel == "" then
+    ok, why5 = db:exec("INSERT OR REPLACE INTO main.keep (name, value) SELECT name, value FROM state.keep WHERE name LIKE 'wireguard.%'")
+    if ok == nil then return nil, why5 end
+  end
+  local control, why7 = value_of(db, "main.keep", "tab.control")
+  if control == nil then return nil, why7 end
+  if control ~= "" then return more end
+  ok, why5 = db:exec("INSERT OR REPLACE INTO main.keep (name, value) SELECT name, value FROM state.keep WHERE name LIKE 'tab.%' OR name = 'secret.suffix'")
+  if ok == nil then return nil, why5 end
+  ok, why5 = keys:write("tab.down", "yes")
+  if ok == nil then return nil, why5 end
+  return more
+end
+
+--- The two sides of [`Carry.replace`].
+local record Replace
+  --- Whether the other desktop goes on here, in the place of this one; otherwise this one stays.
+  theirs: boolean
+  --- What the folder is called that gets the files of the one that does not go on, with no `/`: a number follows where there is such a folder.
+  folder: string
+end
+
+--- Brings together the desktop in the directory `dir`, which `keys` and `files` have open, and the one in the database `path`, which
+--- [`Carry.gather`] made elsewhere: one of them goes on, whole. Of the files of the other, those that changed since both were the same ([`Carry.note`]) and
+--- that the one that goes on does not have as they are, are kept in a folder, and so is what was typed there and not saved. The files come first,
+--- and where the keys then do not, nothing is lost, and doing it again is right.
+function Carry.replace(keys: Home.Keys, files: Home.Files, dir: string, path: string, how: Replace): (Aside) | (nil, Failure)
   local db = files.db
-  local ok, why = db:run("ATTACH DATABASE ?1 AS state", { path })
-  if ok == nil then return nil, why end
-  local kept: mut {string} = {}
+  local desks: mut {string} = {}
+  for _, name in ipairs({ "state", "kept" }) do
+    local ok, why = db:run("ATTACH DATABASE ?1 AS " .. name, { if name == "state" then path else dir .. "/keys.db" end })
+    if ok == nil then return nil, why end
+  end
+  local _ <close> = Defer.new(function()
+    local _, _ = db:exec("DROP TABLE IF EXISTS temp.aside")
+    local _, _ = db:exec("DETACH DATABASE state")
+    local _, _ = db:exec("DETACH DATABASE kept")
+  end)
+  for _, from in ipairs(if how.theirs then { "kept.keep", "state.keep" } else { "state.keep", "kept.keep" } end) do
+    local desk, why = value_of(db, from, "secret.desk")
+    if desk == nil then return nil, why end
+    desks[#desks + 1] = desk
+  end
   local lost, wins = if how.theirs then "main" else "state" end, if how.theirs then "state" else "main" end
+  local folder = how.folder .. "/"
+  local number = 1
+  while true do
+    local rows, why = db:rows("SELECT 1 FROM main.file WHERE substr(path, 1, length(?1)) = ?1 UNION SELECT 1 FROM state.file WHERE substr(path, 1, length(?1)) = ?1", { folder })
+    if rows == nil then return nil, why end
+    if #rows == 0 then break end
+    number = number + 1
+    folder = how.folder .. "-" .. tostring(number) .. "/"
+  end
+  local paths: mut {string} = {}
   local done, why2 = db:transact(function(): (true) | (nil, Failure)
     local made, why3 = db:exec("CREATE TEMP TABLE aside AS SELECT path, type, body, at, mode, agent FROM main.file WHERE 0")
     if made == nil then return nil, why3 end
-    made, why3 = db:run("INSERT INTO aside SELECT ?1 || path, type, body, at, mode, agent FROM " .. lost .. ".file AS mine WHERE at > ?2 " ..
-        "AND path NOT LIKE '%/' AND path NOT LIKE '.old/%' AND path NOT LIKE '.old.%' AND path NOT LIKE '.root/%' " ..
-        "AND NOT EXISTS (SELECT 1 FROM " .. wins .. ".file AS theirs WHERE theirs.path = mine.path AND theirs.body = mine.body)", { how.folder, how.since })
+    made, why3 = db:run("INSERT INTO aside SELECT ?1 || path, type, body, at, mode, agent FROM " .. lost .. ".file AS mine " ..
+        "WHERE path NOT LIKE '%/' AND path NOT LIKE '.old/%' AND path NOT LIKE '.old.%' " ..
+        "AND NOT EXISTS (SELECT 1 FROM kept.stored WHERE agreed = 1 AND what = 'file' AND name = mine.path AND sum = mine.at || ' ' || length(mine.body)) " ..
+        "AND NOT EXISTS (SELECT 1 FROM " .. wins .. ".file AS theirs WHERE theirs.path = mine.path AND theirs.body = mine.body)", { folder })
     if made == nil then return nil, why3 end
+    local typed = drafts(desks[2]!)
+    for of, text in pairs(drafts(desks[1]!)) do
+      if typed[of] == text then continue end
+      made, why3 = db:run("INSERT INTO aside SELECT ?1, 'text/plain; charset=utf-8', ?2, ?3, NULL, 0 WHERE NOT EXISTS (SELECT 1 FROM " .. wins .. ".file WHERE path = ?4 AND body = ?2)",
+        { folder .. of .. ".unsaved", Sqlite.blob(text), Clock.now_ns() // 1000000, of })
+      if made == nil then return nil, why3 end
+    end
     local rows, why4 = db:rows("SELECT path FROM aside ORDER BY path")
     if rows == nil then return nil, why4 end
     local names: mut {string} = {}
     for _, row in ipairs(rows) do
       names[#names + 1] = row:text(1)
     end
-    kept = names
+    paths = names
     if how.theirs then
       made, why3 = db:exec("DELETE FROM main.file; INSERT INTO main.file (path, type, body, at, mode, agent) SELECT path, type, body, at, mode, agent FROM state.file")
       if made == nil then return nil, why3 end
     end
     return db:exec("INSERT OR REPLACE INTO main.file (path, type, body, at, mode, agent) SELECT path, type, body, at, mode, agent FROM aside")
   end)
-  local _, _ = db:exec("DROP TABLE IF EXISTS temp.aside")
-  local _, _ = db:exec("DETACH DATABASE state")
   if done == nil then return nil, why2 end
-  if not how.theirs then return kept end
-  -- The network that this machine is on stays, and where it is on none, that of the other comes, down.
-  local OURS <const> = "name LIKE 'secret.%' AND name NOT IN ('secret.reads', 'secret.carried')"
-  ok, why = keys.db:run("ATTACH DATABASE ?1 AS state", { path })
-  if ok == nil then return nil, why end
+  local ok, why5 = keys.db:run("ATTACH DATABASE ?1 AS state", { path })
+  if ok == nil then return nil, why5 end
+  local more = 0
   done, why2 = keys.db:transact(function(): (true) | (nil, Failure)
-    local rows, why3 = keys.db:rows("SELECT 1 FROM main.keep WHERE name = 'tab.control'")
-    if rows == nil then return nil, why3 end
-    local put, why4 = keys.db:exec("DELETE FROM main.keep WHERE " .. OURS .. "; INSERT INTO main.keep (name, value) SELECT name, value FROM state.keep WHERE " .. OURS)
-    if put == nil then return nil, why4 end
-    if #rows > 0 then
-      return keys.db:exec("INSERT OR IGNORE INTO main.keep (name, value) SELECT name, value FROM state.keep WHERE name LIKE 'wireguard.%'")
-    end
-    put, why4 = keys.db:exec("INSERT OR IGNORE INTO main.keep (name, value) SELECT name, value FROM state.keep WHERE name NOT LIKE 'secret.%'")
-    if put == nil then return nil, why4 end
-    return keys:write("tab.down", "yes")
+    local count, why6 = keyed(keys, how.theirs)
+    if count == nil then return nil, why6 end
+    more = count
+    return true
   end)
   local _, _ = keys.db:exec("DETACH DATABASE state")
   if done == nil then return nil, why2 end
-  return kept
+  return { folder = folder, paths = paths, same = how.theirs and more == 0 and #paths == 0 }
 end
 
 --- Copies the rest of `from` to `into`, and to `hasher`.

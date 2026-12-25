@@ -78,6 +78,17 @@ async function stores() {
 }
 const lines = [];
 function note(text) { lines.push(`${new Date().toLocaleTimeString()}  ${text}`); if (lines.length > 500) lines.shift(); refresh('log'); }
+/** The bytes of `answer`, which are more than its sender may give where they are over 2 MiB. */
+async function limited(answer) {
+  const parts = []; let size = 0;
+  for (const reader = answer.body?.getReader(); reader;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    parts.push(value);
+    if ((size += value.length) > 2 << 20) { reader.cancel().catch(() => {}); throw new Error('the answer is too large'); }
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
 let looking = null;
 const on = {
   ready() { started(); },
@@ -107,7 +118,7 @@ const on = {
   },
   /** A request of the tab's own program, not of one that runs in it. */
   web({ask, url, bytes, raw, body, ...how}) {
-    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 120_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(new Uint8Array(await got.arrayBuffer())) : await got.text()}))
+    fetch(url, {...how, body: body ? bytes ? from64(body) : body : undefined, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(raw ? 120_000 : 30_000)}).then(async got => ({status: got.status, body: raw ? to64(await limited(got)) : await got.text()}))
       .then(value => cosmic('answer', {ask, value}), error => cosmic('answer', {ask, why: `${new URL(url).hostname} did not answer: ${error.message}`})).catch(() => {});
   },
   /** Another device saved this desktop while this one changed. */
@@ -211,7 +222,7 @@ const tab = {
     const ask = () => tab.command({...given, locked: !!keep.lock});
     if (given.words[1] !== 'open') return ask();
     if (!given.typed) { busy(); return ask(); }
-    return change(async () => { const got = await ask(); if (got.reload) leaving = true; return got; });
+    return change(async () => { await keepShape(); const got = await ask(); if (got.reload) leaving = true; return got; });
   },
   /** The passkey that the person gives: `own`, that of this tab's lock, which is made where there is none, or `any`. */
   passkey: which => which === 'any' ? Lock.ask() : keep.lock ? Lock.ask(from64(keep.lock.id)) : tab.lock(),
@@ -437,7 +448,7 @@ function splash(title, text, act, does, more = false) {
 /** The time here, as the end of a folder's name. */
 function stamp() {
   const now = new Date(), two = number => String(number).padStart(2, '0');
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
 }
 let deciding = null;
 /** Has the person say which desktop goes on, this one or the one that another device saved. `begun` is whether this one is open already. */
@@ -447,7 +458,7 @@ function elsewhere(news, begun = true) {
     await choose(news, async theirs => {
       const settle = () => cosmic('store', {what: 'settle', theirs, stamp: stamp()});
       if (!begun || !theirs) { const {aside, folder} = await settle(); if (aside.length) { await kernel.next(() => kernel.told(aside)); note(`The files that only the other one had are in ${folder}`); } return; }
-      await change(async () => { await settle(); leaving = true; });
+      await change(async () => { await keepShape(); await settle(); leaving = true; });
       location.reload();
     });
   })().catch(error => note(error.message)).finally(() => { deciding = null; });
@@ -460,7 +471,14 @@ async function followed() {
   if (!news.newer) return;
   if (news.changed) return elsewhere(news, false);
   who('opening what another device saved');
-  try { await cosmic('store', {what: 'settle', theirs: true, stamp: stamp()}); } finally { who(''); }
+  // A slow network keeps nobody out: after a while what is here goes on, and the person is asked.
+  let late;
+  const end = new Promise(done => { late = setTimeout(done, 10_000, true); });
+  try {
+    if (await Promise.race([cosmic('store', {what: 'settle', theirs: true, stamp: stamp()}), end]) !== true) return;
+    await cosmic('store', {what: 'stay'});
+    setTimeout(() => elsewhere(news), 0);
+  } finally { clearTimeout(late); who(''); }
 }
 async function desktop(key) {
   // A fast start says nothing.

@@ -19,8 +19,8 @@ const mac=await device('mac'),phone=await device('phone');
 // To ask what it does stores nothing.
 for(const line of ['cosmic store --help','cosmic help store'])assert.match(await mac.run(line),/usage: cosmic store/);assert.match(await mac.run('cosmic store'),/on this device alone/);
 await mac.write('notes.md','a note');await mac.write('both.txt','first');await mac.p.evaluate(()=>tab.cosmic('secret',{name:'openrouter',value:'sk-or-v1-of-a-test'}));
-await mac.type('cosmic store on');await mac.says('Invite code: ');await mac.type('no invite');await mac.idle();assert.match(await mac.text(),/no such invite/);assert.match(await mac.p.evaluate(()=>mode.textContent),/locked/);
-await mac.type('cosmic store on');await mac.p.waitForFunction(()=>document.querySelector('.live input[type=password]'));await mac.type(INVITE);await mac.says('Stored. On another device');await mac.idle();assert(!(await mac.text()).includes(INVITE));assert.match(await mac.run('cosmic store'),/last save here was at .*\d/);
+await mac.type('cosmic store on');await mac.says('Invite code: ');await mac.type('no invite');await mac.idle();assert.match(await mac.text(),/no such invite/);assert.equal(await mac.p.evaluate(()=>mode.textContent),'');
+await mac.type('cosmic store on');await mac.p.waitForFunction(()=>document.querySelector('.live input[type=password]'));await mac.type(INVITE);await mac.says('it locks this one too');await mac.says('Stored. On another device');await mac.idle();assert.match(await mac.p.evaluate(()=>mode.textContent),/locked/);assert(!(await mac.text()).includes(INVITE));assert.match(await mac.run('cosmic store'),/last save here was at .*\d/);
 // The passkey alone opens it elsewhere. A no changes nothing.
 await phone.write('mine.txt','of the phone');await phone.write('both.txt','other');
 await phone.type('cosmic store open');await phone.says('Open it here?');assert(await phone.p.evaluate(()=>self.any));await phone.type('no');await phone.idle();assert.equal(await phone.read('mine.txt'),'of the phone');assert.equal(await phone.p.evaluate(()=>mode.textContent),'');
@@ -34,6 +34,11 @@ const anew=mac.p.waitForEvent('load');await mac.p.click('#carry button:text("Go 
 // Here this one, at the start of the page.
 await mac.ask('save');await mac.write('both.txt','of the mac again');await mac.ask('save');await phone.write('both.txt','of the phone again');await phone.p.reload();await phone.p.waitForFunction(()=>!gate.hidden&&!act.disabled);await phone.p.click('#act');await phone.p.waitForSelector('#carry');await phone.p.click('#carry button:text("Keep this one")');await phone.idle();
 assert.equal(await phone.read('both.txt'),'of the phone again');assert.deepEqual(await phone.folder('elsewhere-').then(all=>all.filter(path=>/both/.test(path)).slice(-1)),['/both.txt']);await phone.ask('save');await mac.again();assert.equal(await mac.read('both.txt'),'of the phone again');
+// What is typed in an editor and not saved is kept, where the other one goes on.
+await mac.p.evaluate(()=>tab.edit('both.txt'));await mac.p.waitForSelector('.win textarea, textarea');await mac.p.locator('textarea').last().fill('half a word');await phone.write('both.txt','and on');await phone.ask('save');await mac.p.waitForFunction(async()=>/half a word/.test((await tab.cosmic('secret',{name:'desk'})).value));await mac.ask('save');await mac.p.waitForSelector('#carry');
+const third=mac.p.waitForEvent('load');await mac.p.click('#carry button:text("Go on with that one")');await third;await mac.opened();assert.equal(await mac.read('both.txt'),'and on');assert((await Promise.all((await mac.p.evaluate(async()=>(await tab.cosmic('files')).files.map(({path})=>path))).filter(path=>path.endsWith('.unsaved')).map(path=>mac.read(path)))).includes('half a word'));
+// A store that does not answer keeps nobody out.
+await phone.p.evaluate(()=>{localStorage['tab-os.test-store']='http://localhost:1';});await phone.again();assert.equal(await phone.read('both.txt'),'and on');await phone.p.evaluate(at=>{localStorage['tab-os.test-store']=at;},AT);await phone.again();
 // An agent has none of it.
 assert.match(await mac.p.evaluate(async()=>{const {Verbs}=await import(document.querySelector('script[type=module]').src.replace(/app\.js.*/,'verbs.js'));return new Verbs(null,null,{},{}).run(['store'],{}).then(()=>'it ran',error=>error.message);}),/person's to run/);
 // It ends for all devices, and each keeps what it has.

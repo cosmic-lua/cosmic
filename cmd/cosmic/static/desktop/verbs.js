@@ -31,6 +31,7 @@ Your tailnet sees the other one as a new machine, once you join there.
   erase: `usage: cosmic erase
 
 Erases the files and keys that this tab keeps, after it has asked you.
+A desktop that you stored stays in the store: \`cosmic store off\` deletes that.
 `,
 };
 
@@ -123,7 +124,8 @@ export class Verbs {
   async stored(words, io) {
     const {tab, terminal} = this, given = {words, cwd: io.cwd};
     for (let passkey; ;) {
-      const got = await this.held(tab.store(given)), text = got.text.replace('{at}', () => new Date(got.at).toLocaleString());
+      // To open another desktop is not cut off half way.
+      const work = tab.store(given), got = await (words[1] === 'open' && given.typed ? work : this.held(work)), text = got.text.replace('{at}', () => new Date(got.at).toLocaleString());
       if (!got.passkey && !got.question && !got.seal) { io.out(text); if (got.reload) tab.again(); return; }
       if (text) terminal.print(text);
       if (got.passkey) { passkey = await this.held(tab.passkey(got.passkey), tab.unask); given.secret = to64(passkey.secret); }
