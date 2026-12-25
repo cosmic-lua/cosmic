@@ -135,7 +135,7 @@ export class Agent {
    *  was started in, and `talk`
    *  the window (chat.js) where the person writes to it. */
   constructor(id, desk, asker, terminal = null, talk = null) {
-    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), heard: desk.events.count, noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null});
+    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), heard: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null});
   }
   /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or page do so, or
    *  says yes now to `text`. A no is for this agent alone, until the person writes again. */
@@ -231,14 +231,14 @@ export class Agent {
   async write({window, text, more = false}) {
     const w = this.window(window);
     if (!w.writes) return this.draw({window, title: w.name ?? w.heading(), html: text});
-    w.writes(text, more);
+    w.writes(text, more, this.typed || this.from ? null : this);
     if (!more) this.desk.did(this, `wrote in “${w.heading()}”`, w);
   }
   /** Keeps the text of an editor in its file. */
   async save({window}) {
     const w = this.window(window);
     if (!w.saves) throw new Error('only an editor is saved');
-    if (!await w.saves(this)) throw new Error(w.heading());
+    if (!await w.saves()) throw new Error(w.heading());
     this.desk.did(this, `saved “${w.heading()}”`, w);
   }
   /** The source of an app. */

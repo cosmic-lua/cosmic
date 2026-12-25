@@ -53,5 +53,7 @@ const kept=await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>a
   document.activeElement.blur();await line(`echo agents > /dev/windows/${id}/body; echo save > /dev/windows/${id}/ctl`);const free=document.activeElement===document.body;
   const reads=line('grep -m1 nothing-like-it /dev/events > /dev/null');await new Promise(done=>setTimeout(done,500));const waits=tab.desk.events.waits('message');tab.desk.events.tell('file',{path:'nothing-like-it'});await reads;
   return {free,waits,old:(await line('cat .old/two.txt')).output,now:(await line('cat two.txt')).output,ended:(await agent.act('wait',{what:['ended'],seconds:1})).events.length>0};}finally{agent.end();}});
+// What the person typed in it is theirs, so an agent that writes the file next leaves it in .old/.
+await area.fill('typed by hand');await p.evaluate(async()=>{const agent=tab.kernel.hand(),line=line=>agent.act('shell',{line});try{const id=tab.desk.windows().find(w=>w.key==='edit two.txt').id;await line(`echo save > /dev/windows/${id}/ctl`);await line('echo again > two.txt');}finally{agent.end();}});assert.equal(await p.evaluate(async()=>{for(let i=0;i<30;i++){const old=new TextDecoder().decode(await tab.kernel.bytes('.old/two.txt'));if(/hand/.test(old))return old;await new Promise(done=>setTimeout(done,100));}}),'typed by hand');
 assert.match(kept.old,/hello from two/);assert.match(kept.now,/^agents/);assert(kept.free&&!kept.waits&&kept.ended,JSON.stringify(kept));
 console.log('ok');await t.ctx.close();process.exit();})().catch(error=>{console.log(error);process.exit(1);});

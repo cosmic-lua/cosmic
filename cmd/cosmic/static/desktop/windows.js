@@ -54,10 +54,9 @@ function takes(hand, window, kind) {
   };
 }
 
-/** Tells what happens until the file is closed: `agent`, of all since it last opened it, and a program of the person's, from now on. */
+/** Tells what happens until the file is closed: `agent`, of all that no opening of its told yet, and a program of the person's, from now on. */
 async function tells(events, agent, to, on) {
-  const over = new AbortController(), from = agent ? agent.heard : events.count, seen = new Map(KINDS.map(kind => [kind, from]));
-  if (agent) agent.heard = events.count;
+  const over = new AbortController(), seen = agent?.heard ?? new Map(KINDS.map(kind => [kind, events.count]));
   on(() => {}, () => over.abort());
   to({opened: true});
   while (!over.signal.aborted) for (const {n, ...one} of await events.next(KINDS, seen, 3_600_000, over.signal, true)) to({bytes: encoder.encode(JSON.stringify(one) + '\n')});
