@@ -19,7 +19,8 @@ const PAGE = 4096, PER = 64, RUN_MOST_MS = 5000;
 const [program, folder, given] = process.argv.slice(2);
 const {runs = [[]], files = {}, env = {}, schemes = [], starts = 1} = given ? await import(pathToFileURL(path.resolve(given))) : {};
 const home = env.PWD ?? '/work';
-const bytes = fs.readFileSync(program);
+// CORE+DATABASE names the two in files of their own: a database that `cosmic build` did not put in a core.
+const [bytes, apart_from] = program.split('+').map(file => fs.readFileSync(file));
 
 /** The unsigned LEB128 number at `at`, and where what follows it is. */
 function number(from, at) {
@@ -61,7 +62,7 @@ function apart() {
   }
   return {core: Buffer.concat(out), database};
 }
-const {core, database} = apart();
+const {core, database} = apart_from ? {core: bytes, database: apart_from} : apart();
 if (database.length % PAGE !== 0 || database.readUInt16BE(16) !== PAGE) throw new Error('its pages are not of 4096 bytes');
 
 /** The pages one run reads, in order, into `first`. A program that waits is ended after some seconds. */

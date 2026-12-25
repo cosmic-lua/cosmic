@@ -205,3 +205,19 @@ local function test_a_class_given_to_a_register_that_holds_no_table_is_an_error(
   local forged_chunk = assert(Compiled.load_binary(forged, "=forged", {}))
   Test.raises(function() forged_chunk() end, "attempt to give a class to a number value")
 end
+
+--- A program in a page waits by a yield, through the call that runs it.
+local function test_what_is_called_may_yield()
+  local answer: mut {string} = {}
+  local task = coroutine.create(function()
+    local got = Compiled.call(function(...: any): any...
+      coroutine.yield()
+      return (...)
+    end, "after the wait")
+    answer[1] = tostring(got)
+  end)
+  assert(coroutine.resume(task))
+  assert(answer[1] == nil and coroutine.status(task) == "suspended")
+  local ok, why = coroutine.resume(task)
+  assert(ok and answer[1] == "after the wait", tostring(why))
+end
