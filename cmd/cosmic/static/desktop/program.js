@@ -14,7 +14,7 @@ function remote(url, stream) {
   send({open: id, url});
   return {
     // Whoever is told that a file is written finds it.
-    write(bytes) { if (/\b(page|unix):/.test(url)) changes(); send({write: id, bytes: bytes.slice()}); },
+    write(bytes) { if (/\b(page|unix|run):/.test(url)) changes(); send({write: id, bytes: bytes.slice()}); },
     close() { streams.delete(id); send({close: id}); },
   };
 }

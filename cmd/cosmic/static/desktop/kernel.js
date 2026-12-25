@@ -232,13 +232,15 @@ export class Kernel {
   start(words, {out, parent, serve, env: own = {}, agent = null, inside = false, guarded = false, typed = false, mixed = false, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
-    const missed = [], git = typed && !agent && !inside && words[0] === 'git';
+    const missed = [], unasked = [], git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, lost: new Set(), theirs: new Set(),
       words, shell: !!serve, typed, mixed: mixed || (!serve && RUNNERS.has(words[0]) && this.others().some(runs)) || words.some(word => /\.(tl|lua|sh)$/.test(word) || this.marks.has(word.replace(/^(\.?\/)+/, '').replace(/^home\/tab\//, ''))), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (inside) changes = changes.filter(([name]) => !kept_from_agents(name)); if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
       mark: () => program.give({mark: true}),
+      // What the agent asks of its worker, once that has opened its stream.
+      asks: null, asked: bytes => { if (program.asks) program.asks(bytes); else unasked.push(bytes); },
       end: () => program.input(new Uint8Array()),
       kill: (status = 130) => {
         if (over) return;
@@ -282,15 +284,20 @@ export class Kernel {
         const child = {early: [], print: null};
         child.program = this.start(JSON.parse(list), {parent: to, agent, inside: program.guarded, guarded: program.guarded, mixed: program.mixed, env: own, out: bytes => child.print ? child.print({bytes}) : child.early.push(bytes)});
         child.program.done.then(() => { to({end: true}); child.print?.({end: true}); });
+        child.program.end();
         children.set(number, child);
-        on(bytes => child.program.input(bytes), () => child.program.kill());
+        on(bytes => child.program.asked(bytes), () => child.program.kill());
         to({opened: true});
       } else if (kind === 'out' && children.has(rest)) {
         const child = children.get(rest);
         child.print = to; to({opened: true});
         for (const bytes of child.early.splice(0)) to({bytes});
         on(() => {}, () => { child.print = () => {}; });
-      } else if (kind === 'page' && parent) { on(bytes => parent({bytes}), () => {}); to({opened: true}); }
+      } else if (kind === 'page' && parent && !program.asks) {
+        on(bytes => parent({bytes}), () => {}); to({opened: true});
+        program.asks = bytes => to({bytes});
+        for (const bytes of unasked.splice(0)) to({bytes});
+      }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
     Promise.all([this.home(), this.cosmic('env', {git}), this.command.ready()]).then(async ([files, {env: held}]) => {

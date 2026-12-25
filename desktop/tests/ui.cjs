@@ -30,6 +30,7 @@ const D='local d = require("mcp.desktop")\n';
   await t.type('open chat');await p.waitForSelector('.say textarea');await wait(2000);
   await say('watch','d.wait({what={"file","ended"}, seconds=1})\nassert(require("cosmic.fs").write("x.txt", "1"))\nd.shell({line="false"})\nlocal out: mut {string} = {}\nfor _, e in ipairs(d.wait({what={"file","ended","opened"}, seconds=3}).events) do out[#out+1] = e.what .. ":" .. tostring(e.path or e.line or e.title) .. ":" .. tostring(e.status) end\nprint(table.concat(out, " "))');await rest();
   ok('files, lines and windows are told',/ended:false:1/.test(last())&&/opened:/.test(last()),last());
+  await say('input','print("read", (require("cosmic.fs").stdin:read(10)))');await rest();ok('a snippet has no input',/^read\s+(false|nil)/.test(last()),last());
   await say('odd','print(pcall(d.wait, {what={"nonsense"}}))');await rest();ok('no such kind',/wait takes some of/.test(last()),last());
   // An agent that starts two, waits for them, and writes to one.
   play.by=text=>/^From the agent/.test(text)?`local d = require("mcp.desktop")\nprint("I am", "${/part (\w)/.exec(text)?.[1]??'again'}")`:null;
