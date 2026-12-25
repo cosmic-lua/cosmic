@@ -51,9 +51,11 @@ export class Chat {
   }
   keyless() {
     this.log.replaceChildren();
-    this.note('The agent needs a key of one of these companies. A plan of Claude or ChatGPT is no key.');
-    const row = this.add(el('p', 'links'));
-    for (const [name, says] of [['anthropic', 'Anthropic'], ['openai', 'OpenAI'], ['openrouter', 'OpenRouter']]) { const button = el('button', '', says); button.onclick = () => this.page.key(name); row.append(button); }
+    const ask = names => { const row = this.add(el('p', 'links')); for (const [name, says, kind] of names) { const button = el('button', kind, says); button.onclick = () => this.page.key(name); row.append(button); } };
+    this.note('The agent asks a model of a company, which you pay. OpenRouter has the models of all, and needs no key to copy.');
+    ask([['openrouter', 'Sign in with OpenRouter', 'main']]);
+    this.note('Or bring a key of your own. A plan of Claude or ChatGPT is no key.');
+    ask([['anthropic', 'Anthropic'], ['openai', 'OpenAI']]);
   }
   /** Whether a program is there that takes messages: one is started where there is none. With `show`, what was said comes first. */
   started(show = false) {
