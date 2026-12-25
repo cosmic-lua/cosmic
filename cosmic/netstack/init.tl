@@ -5,12 +5,14 @@
 --- tsnet, for a program that joins a network with no kernel interface
 --- (a WireGuard tunnel carries the packets).
 ---
----     local stack = assert(Netstack.new({ addresses = { "100.64.0.5", "fd7a:115c:a1e0::5" } }))
+---     local stack = assert(Netstack.new({
+---       addresses = { "100.64.0.5", "fd7a:115c:a1e0::5" },
+---       output = function(head: string, rest: string, first: integer, last: integer) -- what goes out
+---         tunnel_send(head .. rest:sub(first, last))
+---       end,
+---     }))
 ---     Poll.run(function()
 ---       Poll.spawn(function() stack:run() end) -- its timers
----       Poll.spawn(function() -- what goes out
----         while true do tunnel_send(assert(stack:next_packet())) end
----       end)
 ---       Poll.spawn(function() -- what comes in
 ---         while true do stack:input(tunnel_receive()) end
 ---       end)
@@ -27,12 +29,10 @@
 --- nothing would feed the stack while one waited, so there a call that
 --- would wait fails at once ("timeout" for a wait of 0, else "other").
 ---
---- Packets go out to `output` where [`Netstack.Options`] gives one, called
---- once the stack's own work on a call is done (so `output` may hand a
---- packet straight to another stack's `input`); otherwise they queue for
---- [`next_packet`] and [`packets`]. Time is the stack's `clock`, so a test
---- that moves its own clock and calls [`tick`] runs retransmissions as it
---- likes.
+--- Packets go out to the `output` of [`Netstack.Options`], called once the
+--- stack's own work on a call is done, so it may hand a packet straight to
+--- another stack's `input`. Time is the stack's `clock`, so a test that
+--- moves its own clock and calls [`tick`] runs retransmissions as it likes.
 ---
 --- No fragment is sent or reassembled: a datagram is held to the MTU,
 --- and a fragment that comes is dropped. TCP takes RFC 9293 with MSS and
@@ -89,9 +89,6 @@ local give_way = assert(Waits.give_way, "netstack: cosmic.poll sets give_way as 
 
 --- The longest read a connection gives by default.
 local DEFAULT_READ <const> = 64 * 1024
---- Packets a stack made without `output` holds unsent before it drops
---- what it sends: TCP sends again what is lost.
-local OUT_QUEUE <const> = 4096
 --- Entries of its queue a stack keeps to fill again: more than a burst
 --- queues at once, mostly.
 local MAX_SPARE <const> = 64
@@ -109,21 +106,16 @@ local record Options
   --- 1280 by default, as a Tailscale interface's is.
   mtu?: integer
   --- Called with each packet the stack sends, once its work on the call
-  --- that sent it is done; nil, with no [`output_parts`], to queue them
-  --- for [`Stack.next_packet`]. It may call another stack's `input`, or
-  --- this one's.
-  output?: function(packet: string)
-  --- In place of `output`: called with each packet in two parts, `head`
-  --- and then bytes `first` to `last` of `rest`, so that a way out that
-  --- copies the packet anyway (a cipher's seal) need not have it joined
-  --- first. `rest` may hold far more than the packet's range of it, such
-  --- as all of a write to the connection, so what keeps it a while should
-  --- cut the range out; it is "", from 1 to 0, where `head` is all of the
-  --- packet. A stack takes one of the two, not both.
-  output_parts?: function(head: string, rest: string, first: integer, last: integer)
+  --- that sent it is done: the packet is `head` and then bytes `first` to
+  --- `last` of `rest`, so that a way out that copies it anyway (a cipher's
+  --- seal) need not have it joined first. `rest` may hold far more than the
+  --- packet's range of it, such as all of a write to the connection, so
+  --- what keeps it a while should cut the range out; it is "", from 1 to 0,
+  --- where `head` is all of the packet. It may call another stack's
+  --- `input`, or this one's.
+  output: function(head: string, rest: string, first: integer, last: integer)
   --- How many more packets to `destination` (an address's 4 or 16
-  --- bytes) `output` (or [`output_parts`]) takes now without dropping
-  --- one; nil for no limit.
+  --- bytes) `output` takes now without dropping one; nil for no limit.
   --- Where it takes no more, a TCP connection holds its data unsent, as
   --- Linux's does at a full device queue, rather than losing it and
   --- waiting out a retransmission; [`Stack.writable`] has it send once
@@ -205,9 +197,6 @@ local record Counts
   mut dropped: integer
   --- Packets sent.
   mut sent: integer
-  --- Packets dropped on their way out: a stack without `output` or
-  --- [`output_parts`] whose queue for [`Stack.next_packet`] was full.
-  mut unsent: integer
   --- Why the last packet was dropped.
   mut why: string
 end
@@ -629,10 +618,8 @@ local class Stack
   v6?: string
   --- Internal: the clock every timer reads.
   clock: function(): integer
-  --- Internal: where packets go, if not to the queue.
-  output?: function(packet: string)
-  --- Internal: see [`Options.output_parts`].
-  output_parts?: function(head: string, rest: string, first: integer, last: integer)
+  --- Internal: where packets go: see [`Options.output`].
+  output: function(head: string, rest: string, first: integer, last: integer)
   --- Internal: see [`Options.room`].
   room?: function(destination: string): integer
   --- Internal: see [`Options.on_error`].
@@ -685,8 +672,6 @@ local class Stack
   time_wait_limit: integer
   --- Internal: see `tcbs`.
   sockets: mut {integer: Datagram}
-  --- Internal: tasks waiting for a packet, and the timer task.
-  out_waiters: Poll.Waiters
   --- Internal: a min-heap of when a connection's timer is due, by `at`.
   --- Each running timer has an entry, pushed when its Tcb arms it; an
   --- entry goes stale when its connection ends or its timer moves, and is
@@ -708,10 +693,6 @@ local class Stack
   --- Internal: queues the packet of `head` and then bytes `first` to
   --- `last` of `rest`, where given, to go to `destination`.
   function send(self, destination: string, head: string, rest?: string, first?: integer, last?: integer)
-    if self.output == nil and self.output_parts == nil and self.out_last - self.out_first + 1 >= OUT_QUEUE then
-      self.counts.unsent = self.counts.unsent + 1
-      return
-    end
     local at = self.out_last + 1
     local more = rest or ""
     local from, to = first or 1, last or #more
@@ -748,12 +729,6 @@ local class Stack
     return head, rest, first, last
   end
 
-  --- Internal: takes the oldest packet off `out` as [`pop`] does, whole.
-  function pop_whole(self): string
-    local head, rest, first, last = self:pop()
-    return if last < first then head else head .. rest:sub(first, last) end
-  end
-
   --- Internal: whether the way out takes another packet to
   --- `destination` now, past those to it queued to go at the end of this
   --- call. Datagrams WireGuard holds until its own call ends, or until a
@@ -772,9 +747,7 @@ local class Stack
     self.stalled[#self.stalled + 1] = key
   end
 
-  --- Tells the stack that the way out ([`Options.output`] or
-  --- [`Options.output_parts`]) has room
-  --- again: each connection that held data for want of it sends what it
+  --- Tells the stack that the way out ([`Options.output`]) has room again: each connection that held data for want of it sends what it
   --- can, the one that waited longest first, those that sent and still
   --- hold data then after those that did not.
   function writable(self)
@@ -808,25 +781,13 @@ local class Stack
   end
 
   --- Internal: ends one of the stack's own calls; at the outermost,
-  --- hands the queued packets to `output`, or wakes a task waiting for
-  --- them.
+  --- hands the queued packets to `output`.
   function leave(self)
     self.depth = self.depth - 1
-    if self.depth > 0 or self.out_first > self.out_last then return end
-    local output, parts = self.output, self.output_parts
-    if output == nil and parts == nil then
-      self.out_waiters:wake()
-      return
-    end
-    if self.flushing then return end
+    if self.depth > 0 or self.flushing then return end
     self.flushing = true
     while self.out_first <= self.out_last do
-      local ok, err: boolean, any
-      if parts ~= nil then
-        ok, err = pcall(parts, self:pop())
-      else
-        ok, err = pcall(output!, self:pop_whole())
-      end
+      local ok, err = pcall(self.output, self:pop())
       if not ok then
         self.flushing = false
         error(err, 0)
@@ -1029,27 +990,6 @@ local class Stack
     if bound ~= nil then return bound end
     if destination == self.v4 or destination == self.v6 then return self.listeners[port] end
     return nil
-  end
-
-  --- The next packet the stack sends, waiting for one as long as
-  --- `wait_ns` (nil for no limit) where none is queued: for a stack made
-  --- without `output`. Nil and a [`Failure`] where none comes.
-  function next_packet(self, wait_ns?: integer): (string) | (nil, Failure)
-    while true do
-      if self.out_first <= self.out_last then return self:pop_whole() end
-      if self.closed then return nil, Failure.new("netstack: the stack is closed") end
-      local ok, why = self.out_waiters:wait(wait_ns)
-      if ok == nil then return nil, why end
-    end
-  end
-
-  --- Every packet queued to go, oldest first, taken without waiting.
-  function packets(self): {string}
-    local all: mut {string} = {}
-    while self.out_first <= self.out_last do
-      all[#all + 1] = self:pop_whole()
-    end
-    return all
   end
 
   --- Internal: puts an entry in `timers` for the connection of `key`,
@@ -1363,7 +1303,6 @@ local class Stack
     for _, socket in pairs(self.sockets) do
       socket:close()
     end
-    self.out_waiters:wake()
   end
 end
 
@@ -1391,10 +1330,8 @@ local function link_of(stack: Stack): tcp.Link
       local ip = Packet.header(source, destination, Packet.TCP, #head + last - first + 1)
       if last < first then
         stack:send(destination, ip .. head)
-      elseif stack.output_parts ~= nil then
-        stack:send(destination, ip .. head, data, first, last)
       else
-        stack:send(destination, ip .. head .. data:sub(first, last))
+        stack:send(destination, ip .. head, data, first, last)
       end
     end,
     ready = function(destination: string): boolean return stack:ready(destination) end,
@@ -1491,9 +1428,6 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
     error("netstack: receive_bytes is from 1024 to 2^30", 2)
   end
   if send_bytes < 1024 then error("netstack: send_bytes is from 1024", 2) end
-  if opts.output ~= nil and opts.output_parts ~= nil then
-    error("netstack: a stack takes output or output_parts, not both", 2)
-  end
   local time_wait_limit = opts.time_wait_limit or 4096
   if time_wait_limit < 0 then error("netstack: time_wait_limit is from 0", 2) end
   local keepalive_ns = opts.keepalive_ns or Clock.seconds(60)
@@ -1512,14 +1446,14 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   end
   local draw = Rand.new(seed)
   local stack: Stack = {
-    counts = { received = 0, dropped = 0, sent = 0, unsent = 0, why = "" }, mtu = mtu, v4 = v4, v6 = v6,
-    clock = opts.clock or Clock.monotonic_ns, output = opts.output, output_parts = opts.output_parts, room = opts.room, on_error = opts.on_error, fault = nil, stalled = {}, stalling = {}, pending = {},
+    counts = { received = 0, dropped = 0, sent = 0, why = "" }, mtu = mtu, v4 = v4, v6 = v6,
+    clock = opts.clock or Clock.monotonic_ns, output = opts.output, room = opts.room, on_error = opts.on_error, fault = nil, stalled = {}, stalling = {}, pending = {},
     options = {
       receive_bytes = receive_bytes, send_bytes = send_bytes, mss = mtu - 40,
       keepalive_ns = keepalive_ns, sack = opts.sack ~= false,
     },
     draw = draw, secret = secret, out = {}, spare = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
-    listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = Poll.waiters(tcp.OUTSIDE), ticker = Tickers.new(), closed = false,
+    listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, ticker = Tickers.new(), closed = false,
     link = UNLINKED,
   }
   stack.link = link_of(stack)

@@ -1674,7 +1674,7 @@ local class Node is WebTailnet.Node
   function build(self, addresses: {string}): (true) | (nil, Failure)
     local stack, why = Netstack.new({
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
-      output_parts = function(head: string, rest: string, first: integer, last: integer)
+      output = function(head: string, rest: string, first: integer, last: integer)
         self:outbound(head, rest, first, last)
       end,
       room = function(destination: string): integer return self:room(destination) end,
