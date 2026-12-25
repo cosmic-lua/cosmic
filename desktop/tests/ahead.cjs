@@ -25,7 +25,9 @@ const assert = require('node:assert/strict'), L = require('./lib.cjs');
   await p.keyboard.press('Control+c'); await t.idle(); await t.type('echo end'); await p.waitForTimeout(500);
   assert.doesNotMatch(await t.text(), /\nsk-ant-early\n/); assert.match(await t.text(), /\nend\n/); console.log('ok   a key before its question');
   for (const line of ['cosmic key anthropc', 'cosmic agent key anthropc']) {
-    await t.type(line); await t.type('echo sk-ant-early'); await p.waitForTimeout(1500); await t.idle();
+    // Both at once, as a paste gives them: what comes after the prompt is back is the shell's.
+    await p.evaluate(lines => { const {terminal} = tab.desk.windows().find(w => w.terminal); terminal.queue.push(...lines); terminal.next(); }, [line, 'echo sk-ant-early']);
+    await p.waitForTimeout(1500); await t.idle();
     assert.doesNotMatch(await t.text(), /\nsk-ant-early\n/, line);
   }
   console.log('ok   nor one that is typed after a wrong name');
