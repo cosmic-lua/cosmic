@@ -65,14 +65,14 @@ export class Kernel {
   async home() {
     await this.saving;
     const {files} = await this.cosmic('files'), now = new Map();
-    for (const {path, at, size} of files) {
+    for (const {path, at, size, mode} of files) {
       const was = this.files.get(path);
       const bytes = was?.at === at && was.bytes.length === size ? was.bytes : await this.bytes(path);
       // One may go while the others are read.
-      if (bytes) now.set(path, {at, bytes});
+      if (bytes) now.set(path, {at, bytes, mode});
     }
     this.files = now;
-    return [...now].map(([path, {bytes}]) => [path, bytes]);
+    return [...now].map(([path, {bytes, mode}]) => [path, bytes, mode]);
   }
   /** Does `work` once all that was written before is kept, and before what comes after. */
   next(work) { const done = this.saving.then(work); this.saving = done.catch(() => {}); return done; }
@@ -80,7 +80,7 @@ export class Kernel {
   write(path, bytes, from) { return this.next(() => this.put(path, bytes, from)); }
   remove(path, from) { return this.next(() => this.drop(path, from)); }
   /** `doubt`: `from`, of the person's, may have run what an agent wrote, or `bytes` may be an agent's. */
-  async put(path, bytes, from, doubt = !!from && !from.inside && this.mixes(from)) {
+  async put(path, bytes, from, doubt = !!from && !from.inside && this.mixes(from), mode = undefined) {
     if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
     if (from?.inside) await this.keep(path, from);
     // What the person changes is theirs again, which is noted before it is so; what a program of theirs wrote that may run an
@@ -88,8 +88,8 @@ export class Kernel {
     if (from?.inside) { this.mark(path, this.marks.get(path) === 'drawn' ? 'drawn' : 'agent'); const base = base_of(path); if (base !== null) this.mark(base + '.git', 'holds'); }
     else if (doubt) this.mark(path, 'doubt');
     else if (this.marks.has(path) && !(this.marks.get(path) === 'mine' && !from)) { this.mark(path, null); await this.store(); }
-    await this.cosmic('write', {path, body: to64(bytes)});
-    this.told(path, bytes, from);
+    await this.cosmic('write', {path, body: to64(bytes), mode});
+    this.told(path, bytes, from, mode);
   }
   async drop(path, from) {
     if (from?.inside) await this.keep(path, from);
@@ -97,8 +97,8 @@ export class Kernel {
     this.mark(path, null); this.told(path, null, from);
     if (/(^|\/)\.git\/HEAD$/.test(path)) this.mark(path.slice(0, -5), null);
   }
-  told(path, bytes, from) {
-    for (const program of this.live) if (program !== from) program.tell([[path, bytes]]);
+  told(path, bytes, from, mode) {
+    for (const program of this.live) if (program !== from) program.tell([[path, bytes, mode]]);
     this.changed?.(path);
   }
   /** The bytes of `path`, or null where there is no such file. */
@@ -209,7 +209,7 @@ export class Kernel {
         for (const [path] of marked) this.mark(path, null);
         if (marked.length) await this.store();
       }
-      for (const [path, bytes] of put) await this.put(path, bytes, from, mixed || likes.has(path)).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
+      for (const [path, bytes, mode] of put) await this.put(path, bytes, from, mixed || likes.has(path), mode).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
       for (const path of gone) from.lost.delete(path);
       if (whole) for (const path of gone) await this.drop(path, from).catch(error => { if (path.endsWith('/')) return; from.lost.add(path); say(`${path} was not removed: ${error.message}\n`); });

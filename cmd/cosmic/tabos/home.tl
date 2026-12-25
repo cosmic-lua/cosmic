@@ -46,6 +46,8 @@ local record File
   size: integer
   --- When it was written, in milliseconds since 1970.
   at: integer
+  --- Its mode bits, such as 0755; nil for those of a file that no program chose any for.
+  mode?: integer
 end
 
 --- The files.
@@ -53,11 +55,12 @@ local class Files
   db: Sqlite.Handle
 
   function list(self): ({File}) | (nil, Failure)
-    local rows, why = self.db:rows("SELECT path, type, length(body), at FROM file ORDER BY path")
+    local rows, why = self.db:rows("SELECT path, type, length(body), at, mode FROM file ORDER BY path")
     if rows == nil then return nil, why end
     local out: mut {File} = {}
     for _, row in ipairs(rows) do
-      out[#out + 1] = { path = row:text(1), type = row:text(2), size = row:integer(3), at = row:integer(4) }
+      out[#out + 1] = { path = row:text(1), type = row:text(2), size = row:integer(3), at = row:integer(4),
+        mode = if row:null(5) then nil else row:integer(5) end }
     end
     return out
   end
@@ -71,12 +74,13 @@ local class Files
     return row:blob(1), row:text(2)
   end
 
-  function write(self, path: string, body: string, kind: string): (true) | (nil, Failure)
+  --- Writes a file. It keeps the mode that it has where `mode` is nil.
+  function write(self, path: string, body: string, kind: string, mode?: integer): (true) | (nil, Failure)
     if #path == 0 or #path > 200 or path:find("%c") ~= nil then
       return nil, Failure.new("a file's name has 1 to 200 bytes and no control characters")
     end
-    return self.db:run("INSERT INTO file (path, type, body, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (path) DO UPDATE SET type = excluded.type, body = excluded.body, at = excluded.at",
-      { path, kind, Sqlite.blob(body), Clock.now_ns() // 1000000 })
+    return self.db:run("INSERT INTO file (path, type, body, at, mode) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (path) DO UPDATE SET type = excluded.type, body = excluded.body, at = excluded.at, mode = coalesce(excluded.mode, mode)",
+      { path, kind, Sqlite.blob(body), Clock.now_ns() // 1000000, mode or Sqlite.NULL })
   end
 
   function remove(self, path: string): (true) | (nil, Failure)
@@ -104,6 +108,13 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   if files == nil then return nil, why3 end
   local ok2, why4 = files:exec("CREATE TABLE IF NOT EXISTS file (path TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, at INTEGER NOT NULL)")
   if ok2 == nil then return nil, why4 end
+  local modes, why5 = files:rows("SELECT 1 FROM pragma_table_info('file') WHERE name = 'mode'")
+  if modes == nil then return nil, why5 end
+  if #modes == 0 then
+    -- A store of before had no modes, and git asks whether a script is a program.
+    local ok3, why6 = files:exec("BEGIN; ALTER TABLE file ADD COLUMN mode INTEGER; UPDATE file SET mode = 493 WHERE substr(body, 1, 2) = x'2321'; COMMIT")
+    if ok3 == nil then return nil, why6 end
+  end
   local held: Keys = { db = keys }
   local kept: Files = { db = files }
   return held, kept
