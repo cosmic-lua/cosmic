@@ -50,8 +50,13 @@ local function read(path: string): Plot
     local some = false
     for i = 2, #rows do
       local value = tonumber((rows[i] or {})[c] or "")
-      if value ~= nil then some = true end
-      values[#values + 1] = value or (NONE)
+      -- What is larger leaves no room to count with.
+      if value ~= nil and math.abs(value) < 1e300 then
+        some = true
+        values[#values + 1] = value
+      else
+        values[#values + 1] = NONE
+      end
     end
     if some then
       columns[#columns + 1] = { name = name, values = values }
@@ -78,9 +83,10 @@ local held: number? = nil
 --- How many pixels wide the lines are, right of the numbers that stand beside them.
 local room = 1.0
 
---- Has the plot show `path`, all of it.
+--- Has the plot show `path`, all of it where it showed another.
 local function show(path: string)
-  file, trouble, from, to = path, "", 0.0, 1.0
+  if path ~= file then from, to = 0.0, 1.0 end
+  file, trouble, plot = path, "", { at = {}, along = "row", columns = {} }
   if path == "" then return end
   local ok, got = pcall(read, path)
   if ok then
@@ -119,32 +125,32 @@ local function draw(pen: Ui.Pen, _: number)
   local least, most = math.huge, -math.huge
   for _, column in ipairs(plot.columns) do
     for i = start, stop do
-      local value = column.values[i] or (NONE)
+      local value = column.values[i] or NONE
       if value < least then least = value end
       if value > most then most = value end
     end
   end
   if least > most then return end
-  local high = if most > least then most - least else 1 end
+  if least == most then least, most = least - 0.5, most + 0.5 end
+  local high = most - least
   local function y(value: number): number
     return HEAD + ((most - value) / high) * (TALL - HEAD - FOOT)
   end
   for part = 0, 4 do
     local value = least + (high * part) / 4
     pen:line({ SIDE, y(value), pen.width, y(value) }, "line")
-    pen:text(4, y(value) + 4, short(value), "faint", 12)
   end
-  for part = 1, 4 do
-    pen:text(SIDE + (room * part) / 4 - 4, TALL - 6, short(left + (wide * part) / 4), "faint", 12, "right")
-  end
-  local near = row_at(left + (over / room) * wide)
+  local under = left + (over / room) * wide
+  local near = row_at(under)
+  local before, after = plot.at[near - 1], plot.at[near]
+  if before ~= nil and (after == nil or under - before < after - under) then near = near - 1 end
   local legend = SIDE + 0.0
   for c, column in ipairs(plot.columns) do
     local color = COLORS[(c - 1) % #COLORS + 1] or "ink"
     local points: mut {number} = {}
     local place, low, top = -1, 0.0, 0.0
     for i = start, stop do
-      local value, at = column.values[i] or (NONE), plot.at[i] or left
+      local value, at = column.values[i] or NONE, plot.at[i] or left
       local x = math.floor(((at - left) / wide) * room * 2)
       if value ~= value then
         -- A row with no number is passed over.
@@ -163,6 +169,19 @@ local function draw(pen: Ui.Pen, _: number)
       end
     end
     pen:line(points, color, 1.5)
+    if #points == 2 then pen:circle(points[1], points[2], 2, color) end
+  end
+  -- What lies left of what is seen is drawn over.
+  pen:rect(0, 0, SIDE, TALL, "paper")
+  for part = 0, 4 do
+    local value = least + (high * part) / 4
+    pen:text(4, y(value) + 4, short(value), "faint", 12)
+    if part > 0 then
+      pen:text(SIDE + (room * part) / 4 - 4, TALL - 6, short(left + (wide * part) / 4), "faint", 12, "right")
+    end
+  end
+  for c, column in ipairs(plot.columns) do
+    local color = COLORS[(c - 1) % #COLORS + 1] or "ink"
     local value, at = column.values[near], plot.at[near]
     local said = column.name
     if over >= 0 and value ~= nil and at ~= nil and value == value then
@@ -170,7 +189,7 @@ local function draw(pen: Ui.Pen, _: number)
       said = said .. " " .. short(value)
     end
     pen:text(legend, 14, said, color, 13)
-    legend = legend + 8 * #said + 18
+    legend = legend + 8 * (utf8.len(said) or #said) + 18
   end
   local at = plot.at[near]
   if over >= 0 and at ~= nil then

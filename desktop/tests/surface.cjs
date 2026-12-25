@@ -28,9 +28,10 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   if(!phone){
     const box=await w.locator('canvas').boundingBox();await p.mouse.move(box.x+box.width/2,box.y+box.height/2);await p.mouse.wheel(0,-600);
     ok('a wheel zooms',await off(false)===false);
-    await until(()=>p.evaluate(()=>1),()=>true);const near=()=>w.locator('canvas').screenshot().then(x=>x.toString('base64'));await wait(400);const before=await near();
-    await p.mouse.down();await p.mouse.move(box.x+box.width/2-120,box.y+box.height/2,{steps:10});await p.mouse.up();
-    ok('a drag moves it',await until(near,x=>x!==before)!==before);
+    // The pointer ends where it began, so what differs is what the drag did.
+    const near=()=>w.locator('canvas').screenshot().then(x=>x.toString('base64'));await wait(400);const before=await near();
+    await p.mouse.down();await p.mouse.move(box.x+box.width/2-120,box.y+box.height/2,{steps:10});await p.mouse.up();await p.mouse.move(box.x+box.width/2,box.y+box.height/2);await wait(300);
+    ok('a drag moves it',await near()!==before);
     await all.click();ok('and the button shows all of it',await off(true));
   }
   await put('wave.csv','second,sine\n0,1\n1,2\n');ok('a change of the file shows',(await until(()=>inked(w,'star'),x=>x.count<200)).count<200&&(await until(()=>inked(w,'link'),x=>x.count>100)).count>100);
@@ -44,6 +45,7 @@ Ui.run{ title = "Moving", draw = function(): Ui.Node
       frames = frames + 1
       pen:clear()
       pen:rect(0, 0, 10, 10, "url(https://evil.example/x)")
+      pen:rect(0 / 0, 0, 10, 10, "#00ff00")
       pen:rect(20 + 50 * (seconds % 1), 20, 60, 60, "${color}")
       pen:pixels(0, 90, 2, 1, "\\255\\0\\0\\255\\255\\0\\0\\255")
     end, { moves = true }) }
@@ -54,10 +56,36 @@ end }
   const frames=async()=>{const old=await m.locator('.ui-text').textContent();await m.locator('button',{hasText:'Count'}).click();return Number(await until(()=>m.locator('.ui-text').textContent(),x=>x!==old));};
   const first=await frames(),from=Date.now();await wait(2000);const second=await frames(),rate=(second-first)*1000/(Date.now()-from);console.log(`${rate.toFixed(0)} frames a second`);ok('at the pace of the screen',rate>20,rate);
   // The page is busy, and the program draws on.
-  const held=await frames();await p.evaluate(()=>{for(const end=Date.now()+1000;Date.now()<end;);});const after=await frames();console.log(`${after-held} frames around a second in which the page did nothing else`);
+  const held=await frames();await p.evaluate(()=>{for(const end=Date.now()+1000;Date.now()<end;);});const after=await frames();console.log(`${after-held} frames around a second in which the page did nothing else`);ok('the page holds up no frame',after-held>30,after-held);
   await m.locator('button',{hasText:'Taller'}).click();ok('another size is drawn on',await until(()=>m.locator('canvas').evaluate(x=>x.height/devicePixelRatio),x=>x===150)===150&&(await until(()=>inked(m,'#00ff00'),x=>x.count)).count>0);
   await put('apps/moving.tl',moving('#0000ff'));ok('an edit draws on, in its color',(await until(()=>inked(m,'#0000ff'),x=>x.count)).count>0,await m.innerText());
   ok('and nothing is wrong',await m.locator('.trouble').count()===0,await m.innerText());
+  // Many sizes while it moves leave one question at a time; another name leaves no canvas behind; and a tap is heard by one that is busy.
+  await put('apps/taps.tl',`local Clock = require("cosmic.clock")
+local Ui = require("cosmic.ui")
+local frames, tall, name, heard, more = 0, 100, "a", "", 1
+Ui.run{ title = "Taps", draw = function(): Ui.Node
+  local parts: mut {Ui.Node} = {
+    Ui.text(tostring(frames) .. " " .. heard),
+    Ui.button("Taller", function() tall = tall + 10 end),
+    Ui.button("Other", function() name = name .. "a" end),
+    Ui.button("Wait", function() Clock.sleep(800000000)! end),
+    Ui.button("Many", function() more = 20 end),
+  }
+  for i = 1, more do
+    parts[#parts + 1] = Ui.surface(name .. tostring(i), tall, function(pen: Ui.Pen, _: number)
+      frames = frames + 1
+      pen:clear("#00ff00")
+    end, { moves = true, pointer = function(at: Ui.Pointer) heard = heard .. (if at.down then "d" else "u" end) end })
+  end
+  return Ui.column(parts)
+end }
+`);await open('taps');const q=app('Taps'),press=text=>q.locator('button',{hasText:text}).click(),text=()=>q.locator('.ui-text').textContent();
+  await until(()=>inked(q,'#00ff00'),x=>x.count);for(let i=0;i<12;i++){await press('Taller');await press('Other');}
+  await wait(300);const count=async()=>{await press('Wait');await wait(900);return parseInt(await text());},one=await count(),at=Date.now();await wait(2000);const more=(await count()-one)*1000/(Date.now()-at);
+  ok('many changes leave one question a frame',more>5&&more<75,more);
+  await press('Wait');const spot=await q.locator('canvas').boundingBox();await p.mouse.click(spot.x+30,spot.y+30);ok('a tap is heard by one that is busy',/du/.test(await until(text,x=>/du/.test(x))),await text());
+  await press('Many');ok('too many are refused',/more than 8 surfaces/.test(await until(()=>q.innerText(),x=>/more than 8/.test(x))),await q.innerText());
   await p.evaluate(()=>[...document.querySelectorAll('.apps .close')].forEach(x=>x.click()));ok('a closed one runs no more',await until(()=>p.evaluate(()=>[...tab.kernel.live].filter(one=>one.agent?.page).length),x=>!x)===0);
   console.log(n+' checks');await ctx.close();process.exit();
 })().catch(e=>{console.log('ERROR',e.stack);process.exit(1);});

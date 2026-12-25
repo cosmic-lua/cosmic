@@ -1,65 +1,72 @@
 // What an app in Teal draws on (Ui.surface of cosmic/ui.tl), in the worker of its program: a line of the program's says what to draw, from a closed
 // list, and goes to the canvas here, never by the page. It names no address, so nothing is fetched for it.
-const LINE_MOST = 64 << 20, SIDE_MOST = 4096, encoder = new TextEncoder();
+const LINE_MOST = 64 << 20, MARKS = '{"marks":', encoder = new TextEncoder();
 const number = value => Number(value) || 0;
 
-/** What each word of a line draws with `pen`; `ink` gives a color, which may be a name of the desktop's. */
+/** What each word of a line draws with `pen` on `one`, a surface, which knows the colors of the desktop by name. */
 const DRAWS = {
-  clear: (pen, ink, color) => { pen.clearRect(0, 0, SIDE_MOST, SIDE_MOST); if (color) { paint(pen, 'fillStyle', ink(color)); pen.fillRect(0, 0, SIDE_MOST, SIDE_MOST); } },
-  rect: (pen, ink, x, y, wide, tall, color) => { paint(pen, 'fillStyle', ink(color)); pen.fillRect(x, y, wide, tall); },
-  circle: (pen, ink, x, y, radius, color) => { paint(pen, 'fillStyle', ink(color)); pen.beginPath(); pen.arc(x, y, Math.max(0, number(radius)), 0, 7); pen.fill(); },
-  line: (pen, ink, points, color, wide) => { trace(pen, points); paint(pen, 'strokeStyle', ink(color)); pen.lineWidth = wide; pen.lineJoin = pen.lineCap = 'round'; pen.stroke(); },
-  shape: (pen, ink, points, color) => { trace(pen, points); paint(pen, 'fillStyle', ink(color)); pen.fill(); },
-  text: (pen, ink, x, y, text, color, size, align) => { paint(pen, 'fillStyle', ink(color)); pen.font = `${number(size)}px system-ui, sans-serif`; pen.textAlign = align; pen.fillText(text, x, y); },
-  pixels: (pen, ink, x, y, wide, tall, bytes) => {
+  __proto__: null,
+  clear: (pen, one, color) => { pen.clearRect(0, 0, one.wide, one.tall); if (color) DRAWS.rect(pen, one, 0, 0, one.wide, one.tall, color); },
+  rect: (pen, one, x, y, wide, tall, color) => { fills(pen, one, color); pen.fillRect(x, y, wide, tall); },
+  circle: (pen, one, x, y, radius, color) => { fills(pen, one, color); pen.beginPath(); pen.arc(x, y, Math.max(0, number(radius)), 0, 7); pen.fill(); },
+  line: (pen, one, points, color, wide) => { fills(pen, one, color); trace(pen, points); pen.strokeStyle = pen.fillStyle; pen.lineWidth = wide; pen.lineJoin = pen.lineCap = 'round'; pen.stroke(); },
+  shape: (pen, one, points, color) => { fills(pen, one, color); trace(pen, points); pen.fill(); },
+  text: (pen, one, x, y, text, color, size, align) => { fills(pen, one, color); pen.font = `${number(size)}px system-ui, sans-serif`; pen.textAlign = align; pen.fillText(text, x, y); },
+  pixels: (pen, one, x, y, wide, tall, bytes) => {
     const from = new OffscreenCanvas(wide, tall);
     from.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(bytes), one => one.charCodeAt(0)), wide, tall), 0, 0);
     pen.imageSmoothingEnabled = false; pen.drawImage(from, x, y);
   },
 };
 /** A color that is none draws nothing. */
-function paint(pen, style, color) { pen[style] = '#0000'; pen[style] = color; }
+function fills(pen, {colors}, color) { pen.fillStyle = '#0000'; pen.fillStyle = Object.hasOwn(colors, color) ? colors[color] : String(color); }
 function trace(pen, points) { pen.beginPath(); for (let i = 0; i + 1 < points.length; i += 2) pen.lineTo(points[i], points[i + 1]); }
 
 export class Surfaces {
   /** `push` gives the program a line, and `say` tells the person what went wrong. */
-  constructor(push, say) { Object.assign(this, {push, say, all: new Map(), left: '', text: new TextDecoder()}); }
-  /** Has the surface `name` be `wide` by `tall`, with `scale` pixels to one of the program's, on `canvas`, or on the one that it has. */
-  take({surface: name, canvas = null, wide, tall, scale, colors}) {
-    const pen = canvas ? canvas.getContext('2d') : this.all.get(name)?.pen;
-    if (!pen) return;
-    this.all.set(name, {pen, wide, tall, scale, ink: color => colors[color] ?? String(color), asked: false});
-    this.ask(name);
+  constructor(push, say) { Object.assign(this, {push, say, all: new Map(), said: new Set(), questions: 0, left: '', passes: false, text: new TextDecoder()}); }
+  /** Has the surface `id`, which the program calls `name`, be `wide` by `tall`, with `scale` pixels to one of the program's, on `canvas`, or on the
+   *  one that it has; or, where it is `gone`, be no more. */
+  take({surface: id, gone, canvas, ...how}) {
+    const one = this.all.get(id) ?? (canvas && {pen: canvas.getContext('2d')});
+    if (!one) return;
+    if (gone) { one.pen.canvas.width = one.pen.canvas.height = 0; this.all.delete(id); return; }
+    // What was asked before was for another size.
+    this.all.set(id, Object.assign(one, how, {question: 0}));
+    this.ask(one);
   }
-  /** Has the program draw `name` when the screen is next painted, once however often it is asked. */
-  ask(name) {
-    const one = this.all.get(name);
-    if (!one || one.asked) return;
-    one.asked = true;
-    requestAnimationFrame(ms => { if (this.all.get(name) === one) this.push(JSON.stringify({surface: name, seconds: ms / 1000, width: one.wide, height: one.tall})); });
+  /** Has the program draw `one` when the screen is next painted, once however often it is asked. */
+  ask(one) {
+    if (one.question) return;
+    const question = one.question = ++this.questions;
+    requestAnimationFrame(ms => { if (one.question === question) this.push(JSON.stringify({surface: one.name, question, seconds: ms / 1000, width: one.wide, height: one.tall})); });
   }
   /** Takes the lines that draw out of `bytes`, which the program printed, and returns the rest. */
   takes(bytes) {
-    const lines = (this.left + this.text.decode(bytes, {stream: true})).split('\n'); this.left = lines.pop();
-    if (this.left.length > LINE_MOST) { this.left = ''; this.say('a line of the app has more than 64 MB'); }
-    const rest = lines.filter(line => {
-      if (!line.startsWith('{"marks":')) return true;
-      try { this.draw(JSON.parse(line)); } catch (error) { this.say(`it did not draw: ${error.message}`); }
-      return false;
-    });
+    const lines = (this.left + this.text.decode(bytes, {stream: true})).split('\n'), last = lines.length - 1; this.left = '';
+    let rest = '', ended = false;
+    for (const [i, line] of lines.entries()) {
+      // Only a line that may draw waits for its end.
+      if (this.passes || !(line.startsWith(MARKS) || (i === last && MARKS.startsWith(line)))) { rest += line; this.passes = i === last; if (i < last) { rest += '\n'; ended = true; } }
+      else if (i < last) this.draw(line);
+      else if ((this.left = line).length > LINE_MOST) throw new Error('what the app draws at once has more than 64 MB');
+    }
     // After each view what it knows may be another.
-    if (rest.length) for (const name of this.all.keys()) this.ask(name);
-    return rest.length ? encoder.encode(rest.join('\n') + '\n') : null;
+    if (ended) for (const one of this.all.values()) this.ask(one);
+    return rest ? encoder.encode(rest) : null;
   }
-  draw({surface, width, marks, moves}) {
-    const one = this.all.get(surface);
-    // What was drawn for another size comes too late.
-    if (!one || width !== one.wide) return;
-    const {pen, wide, tall, scale, ink} = one, {canvas} = pen, across = Math.round(wide * scale), down = Math.round(tall * scale);
-    one.asked = false;
+  draw(line) {
+    const {question, marks, moves} = JSON.parse(line), one = [...this.all.values()].find(one => one.question === question);
+    if (!one) return;
+    const {pen, wide, tall, scale} = one, {canvas} = pen, across = Math.round(wide * scale), down = Math.round(tall * scale);
     // A canvas is empty after a change of its size, so that waits for what is drawn then.
     if (canvas.width !== across || canvas.height !== down) { canvas.width = across; canvas.height = down; }
     pen.setTransform(scale, 0, 0, scale, 0, 0);
-    try { for (const [what, ...how] of marks) if (Object.hasOwn(DRAWS, what)) DRAWS[what](pen, ink, ...how); } finally { if (moves) this.ask(surface); }
+    for (const [what, ...how] of marks) try { DRAWS[what](pen, one, ...how); } catch (error) {
+      // Said once, as it may come with each frame.
+      const why = `it did not draw a ${what}: ${error.message}`.slice(0, 200); if (this.said.size < 20 && !this.said.has(why)) { this.said.add(why); this.say(why); }
+    }
+    one.question = 0;
+    if (moves) this.ask(one);
   }
 }

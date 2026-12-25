@@ -36,9 +36,16 @@ local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Svg = require("cosmic.svg")
 
+--- How words on a surface stand to their place: they begin there, have their middle there, or end there.
+local enum Align
+  "left"
+  "center"
+  "right"
+end
+
 --- What draws on a surface, at places counted from its top left corner. A color is as CSS writes one, `"#ff8800"`, or a name
 --- of the desktop's, which goes with its look: "paper", "bar", "line", "ink", "text", "soft", "faint", "blue", "link", "bad"
---- or "star". What is drawn stays until the next `clear`, or until the size of the surface is another.
+--- or "star". A mark with a number that is none, or a color that is none, is left out. What is drawn stays until the next `clear`, or until the size of the surface is another.
 local class Pen
   --- How wide the surface is now, in pixels.
   width: number
@@ -47,43 +54,51 @@ local class Pen
   --- What was drawn, as the desktop takes it.
   marks: mut {{Json.Value}}
 
+  --- Draws `mark`, unless one of `numbers` is none, or without end.
+  function mark(self, mark: {Json.Value}, numbers: {number})
+    for _, value in ipairs(numbers) do
+      if not (value - value == 0) then return end
+    end
+    self.marks[#self.marks + 1] = mark
+  end
+
   --- Fills the whole surface with `color`, or makes it clear.
   function clear(self, color?: string)
-    self.marks[#self.marks + 1] = { "clear", color or "" }
+    self:mark({ "clear", String.as_utf8(color or "") }, {})
   end
 
   --- A filled rectangle with its top left corner at (x, y).
   function rect(self, x: number, y: number, width: number, height: number, color: string)
-    self.marks[#self.marks + 1] = { "rect", x, y, width, height, color }
+    self:mark({ "rect", x, y, width, height, String.as_utf8(color) }, { x, y, width, height })
   end
 
   --- A filled circle around (x, y).
   function circle(self, x: number, y: number, radius: number, color: string)
-    self.marks[#self.marks + 1] = { "circle", x, y, radius, color }
+    self:mark({ "circle", x, y, radius, String.as_utf8(color) }, { x, y, radius })
   end
 
   --- A line `width` wide through `points`: x and y of the first, then of the second, and so on.
   function line(self, points: {number}, color: string, width?: number)
-    self.marks[#self.marks + 1] = { "line", points, color, width or 1 }
+    self:mark({ "line", points, String.as_utf8(color), width or 1 }, points)
   end
 
   --- The shape with corners at `points`, filled.
   function shape(self, points: {number}, color: string)
-    self.marks[#self.marks + 1] = { "shape", points, color }
+    self:mark({ "shape", points, String.as_utf8(color) }, points)
   end
 
-  --- `words` with their left end at (x, y), on the line that they stand on. `align` is "left", "center" or "right".
-  function text(self, x: number, y: number, words: string, color: string, size?: number, align?: string)
-    local said = String.as_utf8(words)
-    self.marks[#self.marks + 1] = { "text", x, y, said, color, size or 14, align or "left" }
+  --- `words` at (x, y), which is on the line that they stand on, and `align` says where of them.
+  function text(self, x: number, y: number, words: string, color: string, size?: number, align?: Align)
+    self:mark({ "text", x, y, String.as_utf8(words), String.as_utf8(color), size or 14, align or "left" }, { x, y, size or 14 })
   end
 
   --- A picture of `width` by `height` with its top left corner at (x, y). `rgba` has four bytes for each of its pixels, row by
   --- row: red, green, blue, and 255 where it covers what is below.
   function pixels(self, x: number, y: number, width: integer, height: integer, rgba: string)
-    if #rgba ~= width * height * 4 then error("ui: pixels takes 4 bytes for each pixel", 2) end
-    local bytes = Codec.base64(rgba)
-    self.marks[#self.marks + 1] = { "pixels", x, y, width, height, bytes }
+    if width < 1 or height < 1 or #rgba ~= width * height * 4 then
+      error("ui: pixels takes a width and a height of 1 or more, and 4 bytes for each pixel", 2)
+    end
+    self:mark({ "pixels", x, y, width, height, Codec.base64(rgba) }, { x, y })
   end
 end
 
@@ -134,6 +149,7 @@ local record Ui
   end
 
   type Pen = Pen
+  type Align = Align
 
   --- What the person's finger or mouse does on a surface.
   record Pointer
@@ -197,15 +213,16 @@ local record Ui
   --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
   --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, or
   --- `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
-  --- "press", "change" or "enter", and `count` numbers what they did. `{}` has it draw.
+  --- "press", "change" or "enter", and `count` numbers what they did. On a surface it is "pointer", with a value such as
+  --- "10.5 20 1 0": [`Ui.Pointer`]'s x, y, whether it is down, and wheel. `{}` has it draw.
   ---
   --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
   --- tree of parts with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it
   --- heard, and `every` is there where the app has a `tick`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
   --- called with since the view before.
   ---
-  --- `{"surface": "Chart", "seconds": 1.5, "width": 400, "height": 200}` asks for what a surface shows, and the answer is no view:
-  --- `{"marks": [["clear", ""], …], "moves": false, "surface": "Chart", "width": 400}`.
+  --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200}` asks for what a surface shows, and the answer is no view:
+  --- `{"marks": [["clear", ""], …], "moves": false, "question": 3}`.
   record Window
     --- whose window it is
     app: App
@@ -332,7 +349,7 @@ end
 
 --- A canvas that `draw` draws on, `height` high and as wide as its place, which the pen says. It is known by `about`, which
 --- is read to a person who does not see it: no two in a window have the same. `draw` is called after each view and each change of
---- its size, and with `moves` each time that the screen is painted, with the seconds since some moment. The program draws on it by itself, so it stays quick where the page is busy.
+--- its size, and with `moves` each time that the screen is painted, with the seconds since some moment. A window has at most 8 surfaces, each at most 2048 high. The program draws on it by itself, so it stays quick where the page is busy.
 function Ui.surface(about: string, height: integer, draw: function(pen: Ui.Pen, seconds: number), opts?: Ui.SurfaceOptions): Ui.Node
   local options: Ui.SurfaceOptions = opts or {}
   local pointer = options.pointer
@@ -419,6 +436,7 @@ local record Heard
   value?: string
   count?: integer
   surface?: string
+  question?: integer
   seconds?: number
   width?: number
   height?: number
@@ -485,7 +503,7 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     local node = window.surfaces[surface]
     local draw = if node ~= nil then node.draw else nil end
     if draw ~= nil then draw(pen, heard.seconds or 0) end
-    return Json.encode({ surface = surface, width = pen.width, marks = Json.array(marks), moves = node ~= nil and node.moves == true })
+    return Json.encode({ question = heard.question or 0, marks = Json.array(marks), moves = node ~= nil and node.moves == true })
   end
   local app = window.app
   local changed, tick = app.changed, app.tick

@@ -223,19 +223,22 @@ local function test_a_surface_is_drawn_when_it_is_asked_for()
         pen:line({ 0, 0, seconds, pen.width }, "link")
         pen:shape({ 0, 0, 1, 0, 1, 1 }, "star")
         pen:text(1, 2, "\xff!", "text")
+        pen:rect(0 / 0, 0, 1, 1, "ink")
+        pen:line({ 0, math.huge }, "ink")
+        pen:rect(0, 0, 1, 1, "\xff")
         pen:pixels(0, 0, 1, 1, "\0\0\0\xff")
       end, { moves = true, pointer = function(at: Ui.Pointer) seen[#seen + 1] = at end })
     end,
   })
-  local asked = '{"surface": "Chart", "seconds": 1.5, "width": 300, "height": 200}'
-  assert(Ui.hear(window, asked) == '{"marks":[],"moves":false,"surface":"Chart","width":300}', "a surface of no view")
+  local asked = '{"surface": "Chart", "question": 7, "seconds": 1.5, "width": 300, "height": 200}'
+  assert(Ui.hear(window, asked) == '{"marks":[],"moves":false,"question":7}', "a surface of no view")
   local view = Ui.hear(window, "{}")!
   assert(view:find('"height":200', 1, true) ~= nil and view:find("clear", 1, true) == nil, view)
   local answer = Json.decode_object(Ui.hear(window, asked)!)!
-  assert(Json.string_of(answer["surface"]) == "Chart" and Json.boolean_of(answer["moves"]) == true and answer["view"] == nil)
+  assert(Json.integer_of(answer["question"]) == 7 and Json.boolean_of(answer["moves"]) == true and answer["view"] == nil)
   local marks = Json.encode(answer["marks"]!)!
   assert(marks == '[["clear","paper"],["rect",1,2,3,4,"ink"],["circle",5,6,7,"#ff8800"],["line",[0,0,1.5,300],"link",1],' ..
-      '["shape",[0,0,1,0,1,1],"star"],["text",1,2,"\u{FFFD}!","text",14,"left"],["pixels",0,0,1,1,"AAAA/w=="]]', marks)
+      '["shape",[0,0,1,0,1,1],"star"],["text",1,2,"\u{FFFD}!","text",14,"left"],["rect",0,0,1,1,"\u{FFFD}"],["pixels",0,0,1,1,"AAAA/w=="]]', marks)
   assert(window.view == 1)
   heard(window, '{"view": 1, "node": 1, "event": "pointer", "value": "1.5 20 1 -3", "count": 1}')
   local at = seen[1]!
