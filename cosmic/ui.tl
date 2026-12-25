@@ -26,6 +26,7 @@
 ---
 --- What goes between the two is a line of JSON each way, on the program's input and output: [`Ui.Window`] has them.
 
+local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -34,6 +35,57 @@ local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Svg = require("cosmic.svg")
+
+--- What draws on a surface, at places counted from its top left corner. A color is as CSS writes one, `"#ff8800"`, or a name
+--- of the desktop's, which goes with its look: "paper", "bar", "line", "ink", "text", "soft", "faint", "blue", "link", "bad"
+--- or "star". What is drawn stays until the next `clear`, or until the size of the surface is another.
+local class Pen
+  --- How wide the surface is now, in pixels.
+  width: number
+  --- How high it is.
+  height: number
+  --- What was drawn, as the desktop takes it.
+  marks: mut {{Json.Value}}
+
+  --- Fills the whole surface with `color`, or makes it clear.
+  function clear(self, color?: string)
+    self.marks[#self.marks + 1] = { "clear", color or "" }
+  end
+
+  --- A filled rectangle with its top left corner at (x, y).
+  function rect(self, x: number, y: number, width: number, height: number, color: string)
+    self.marks[#self.marks + 1] = { "rect", x, y, width, height, color }
+  end
+
+  --- A filled circle around (x, y).
+  function circle(self, x: number, y: number, radius: number, color: string)
+    self.marks[#self.marks + 1] = { "circle", x, y, radius, color }
+  end
+
+  --- A line `width` wide through `points`: x and y of the first, then of the second, and so on.
+  function line(self, points: {number}, color: string, width?: number)
+    self.marks[#self.marks + 1] = { "line", points, color, width or 1 }
+  end
+
+  --- The shape with corners at `points`, filled.
+  function shape(self, points: {number}, color: string)
+    self.marks[#self.marks + 1] = { "shape", points, color }
+  end
+
+  --- `words` with their left end at (x, y), on the line that they stand on. `align` is "left", "center" or "right".
+  function text(self, x: number, y: number, words: string, color: string, size?: number, align?: string)
+    local said = String.as_utf8(words)
+    self.marks[#self.marks + 1] = { "text", x, y, said, color, size or 14, align or "left" }
+  end
+
+  --- A picture of `width` by `height` with its top left corner at (x, y). `rgba` has four bytes for each of its pixels, row by
+  --- row: red, green, blue, and 255 where it covers what is below.
+  function pixels(self, x: number, y: number, width: integer, height: integer, rgba: string)
+    if #rgba ~= width * height * 4 then error("ui: pixels takes 4 bytes for each pixel", 2) end
+    local bytes = Codec.base64(rgba)
+    self.marks[#self.marks + 1] = { "pixels", x, y, width, height, bytes }
+  end
+end
 
 local record Ui
   --- How a text looks: "title" is large, "strong" stands out, "soft" stands back, "bad" says that something is wrong,
@@ -69,10 +121,37 @@ local record Ui
     off?: boolean
     --- how full a meter is, from 0 to 1
     part?: number
+    --- how high it is
+    height?: integer
+    --- what draws a surface
+    draw?: function(pen: Pen, seconds: number)
+    --- whether it is drawn all the time
+    moves?: boolean
     --- the parts in it
     kids?: {Node}
     --- what it does at `event`, with the value that it has then
     does?: function(event: string, value: string)
+  end
+
+  type Pen = Pen
+
+  --- What the person's finger or mouse does on a surface.
+  record Pointer
+    --- from the left edge of the surface
+    x: number
+    --- from its top
+    y: number
+    --- whether it is pressed
+    down: boolean
+    --- how far a wheel was turned since the last one, in pixels: more than 0 is down
+    wheel: number
+  end
+
+  record SurfaceOptions
+    --- whether it is drawn anew each time that the screen is painted, not only after something happened
+    moves?: boolean
+    --- called as the pointer is pressed, moved or let go on it
+    pointer?: function(at: Ui.Pointer)
   end
 
   record ButtonOptions
@@ -120,9 +199,13 @@ local record Ui
   --- `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
   --- "press", "change" or "enter", and `count` numbers what they did. `{}` has it draw.
   ---
-  --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`, a tree of parts
-  --- with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it heard, and `every`
-  --- is there where the app has a `tick`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were called with since the view before.
+  --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
+  --- tree of parts with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it
+  --- heard, and `every` is there where the app has a `tick`. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
+  --- called with since the view before.
+  ---
+  --- `{"surface": "Chart", "seconds": 1.5, "width": 400, "height": 200}` asks for what a surface shows, and the answer is no view:
+  --- `{"marks": [["clear", ""], …], "moves": false, "surface": "Chart", "width": 400}`.
   record Window
     --- whose window it is
     app: App
@@ -132,6 +215,8 @@ local record Ui
     mut view: integer
     --- what the parts of the last views do, by the view and the part
     acts: mut {integer: {function(string, string)}}
+    --- the surfaces of the last view, by name
+    mut surfaces: {string: Node}
   end
 
   --- The variable by which the desktop tells a program that it has a window.
@@ -245,6 +330,25 @@ function Ui.picture(picture: Svg.Node, about: string): Ui.Node
   return { kind = "picture", text = about, value = Svg.render(picture) }
 end
 
+--- A canvas that `draw` draws on, `height` high and as wide as its place, which the pen says. It is known by `about`, which
+--- is read to a person who does not see it: no two in a window have the same. `draw` is called after each view and each change of
+--- its size, and with `moves` each time that the screen is painted, with the seconds since some moment. The program draws on it by itself, so it stays quick where the page is busy.
+function Ui.surface(about: string, height: integer, draw: function(pen: Ui.Pen, seconds: number), opts?: Ui.SurfaceOptions): Ui.Node
+  local options: Ui.SurfaceOptions = opts or {}
+  local pointer = options.pointer
+  return {
+    kind = "surface",
+    text = about,
+    height = height,
+    draw = draw,
+    moves = options.moves,
+    does = if pointer ~= nil then function(_: string, value: string)
+      local x, y, down, wheel = value:match("^(%S+) (%S+) (%S+) (%S+)$")
+      pointer({ x = tonumber(x) or 0, y = tonumber(y) or 0, down = down == "1", wheel = tonumber(wheel) or 0 })
+    end else nil end,
+  }
+end
+
 --- `node`, known by `key` among the parts beside it. Give the parts of a list keys of their own where some come and go:
 --- a caret or a tick then stays with its part, and not with its place.
 function Ui.keyed(key: string, node: Ui.Node): Ui.Node
@@ -264,6 +368,7 @@ local record Drawn
   on?: boolean
   off?: boolean
   part?: number
+  height?: integer
   kids?: {Drawn}
   id?: integer
 end
@@ -313,6 +418,10 @@ local record Heard
   event?: string
   value?: string
   count?: integer
+  surface?: string
+  seconds?: number
+  width?: number
+  height?: number
 end
 
 --- `text` as JSON takes it: a file or a program may have given bytes that are no text.
@@ -329,11 +438,16 @@ local function mapped<A is Some, B is Some>(list: {A}, f: function(A): B): {B}
   return out
 end
 
---- `node` as a view has it. What it does goes to `acts`, and its place there stands for it.
-local function drawn(node: Ui.Node, acts: mut {function(string, string)}): Drawn
+--- `node` as a view has it. What it does goes to `acts`, and its place there stands for it. A surface goes to `surfaces`.
+local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfaces: mut {string: Ui.Node}): Drawn
   local options, does, kids = node.options, node.does, node.kids
   if does ~= nil then acts[#acts + 1] = does end
   local id = if does ~= nil then #acts else nil end
+  if node.draw ~= nil then
+    local name = words(node.text) or ""
+    if surfaces[name] ~= nil then error("ui: two surfaces have the name \"" .. name .. "\"") end
+    surfaces[name] = node
+  end
   return {
     kind = node.kind,
     key = words(node.key),
@@ -345,14 +459,15 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}): Drawn
     on = node.on,
     off = node.off,
     part = node.part,
-    kids = if kids ~= nil then mapped(kids, function(kid: Ui.Node): Drawn return drawn(kid, acts) end) else nil end,
+    height = node.height,
+    kids = if kids ~= nil then mapped(kids, function(kid: Ui.Node): Drawn return drawn(kid, acts, surfaces) end) else nil end,
     id = id,
   }
 end
 
 --- The window of `app`, for a test. [`Ui.hear`] tells it what happens.
 function Ui.window(app: Ui.App): Ui.Window
-  return { app = app, count = 0, view = 0, acts = {} }
+  return { app = app, count = 0, view = 0, acts = {}, surfaces = {} }
 end
 
 --- Has the app of `window` do what `line` says, and returns the view that it draws then, one line of JSON. Nil and a [`Failure`]
@@ -362,6 +477,16 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   if object == nil then return nil, why end
   local heard, wrong = Shape.record_of("Heard"):into(object)
   if heard == nil then return nil, wrong end
+  local surface = heard.surface
+  if surface ~= nil then
+    -- One that the last view does not have is drawn no more.
+    local marks: mut {{Json.Value}} = {}
+    local pen: Pen = { width = heard.width or 0, height = heard.height or 0, marks = marks }
+    local node = window.surfaces[surface]
+    local draw = if node ~= nil then node.draw else nil end
+    if draw ~= nil then draw(pen, heard.seconds or 0) end
+    return Json.encode({ surface = surface, width = pen.width, marks = Json.array(marks), moves = node ~= nil and node.moves == true })
+  end
   local app = window.app
   local changed, tick = app.changed, app.tick
   if changed ~= nil then
@@ -384,7 +509,9 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     if does ~= nil then does(event, heard.value or "") end
   end
   local acts: mut {function(string, string)} = {}
-  local root = drawn(app.draw(), acts)
+  local surfaces: mut {string: Ui.Node} = {}
+  local root = drawn(app.draw(), acts, surfaces)
+  window.surfaces = surfaces
   window.view = window.view + 1
   window.acts[window.view] = acts
   local now: View = {

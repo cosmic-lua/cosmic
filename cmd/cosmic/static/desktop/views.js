@@ -4,7 +4,9 @@
 // its window needs no wall as a drawn page does.
 import {plainly} from './agent.js';
 
-const LINE_MOST = 4 << 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000;
+const LINE_MOST = 4 << 20, ERROR_MOST = 4000, END_MS = 2000, FIRST_MS = 20_000, ANSWER_MS = 1000, FRAME_MS = 16, PARTS_MOST = 20_000, SIDE_MOST = 4096;
+/** The colors of the desktop that a surface knows by name. */
+const COLORS = ['paper', 'bar', 'line', 'ink', 'text', 'soft', 'faint', 'blue', 'link', 'bad', 'star'];
 const encoder = new TextEncoder();
 const el = (name, ...kids) => { const node = document.createElement(name); node.append(...kids); return node; };
 const words = value => typeof value === 'string' ? value : '';
@@ -42,6 +44,35 @@ const PARTS = {
   },
   meter: {make: () => el('label', el('span'), el('progress')), set: (node, {text, part}) => { node.firstChild.textContent = words(text); node.lastChild.value = Number(part) || 0; }},
   picture: {make: () => el('img'), set: (node, {text, value}) => { const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(words(value)); node.alt = words(text); if (node.src !== src) node.src = src; }},
+  // The program draws on it by itself (surface.js), so another program gets another canvas.
+  surface: {
+    make: () => el('div'),
+    set: (node, {text, height}) => {
+      const {tell} = node, tall = Math.min(Math.max(1, Number(height) || 1), SIDE_MOST), name = words(text); node.style.height = tall + 'px'; node.tall = tall;
+      if (!tell.gives || (node.by === tell && node.name === name)) return;
+      node.by = tell; node.name = name; node.sizes?.disconnect();
+      const page = Object.assign(el('canvas'), {role: 'img', ariaLabel: name}), look = getComputedStyle(document.documentElement); node.replaceChildren(page);
+      let last = null, canvas = page.transferControlToOffscreen();
+      const tells = (event, wheel = 0) => {
+        const at = page.getBoundingClientRect(), now = [event.clientX - at.left, event.clientY - at.top, event.buttons ? 1 : 0, wheel];
+        // What it has no time for is made one.
+        if (last) { now[3] += last[3]; last = now; return; }
+        last = now;
+        const sends = () => { if (!page.isConnected) { last = null; return; } if (node.tell.busy()) return void requestAnimationFrame(sends); const value = last.join(' '); last = null; node.tell(node.does, 'pointer', value); };
+        requestAnimationFrame(sends);
+      };
+      page.onpointerdown = event => { if (node.does !== undefined) { page.setPointerCapture(event.pointerId); tells(event); } };
+      page.onpointermove = page.onpointerup = event => { if (node.does !== undefined) tells(event); };
+      page.addEventListener('wheel', event => { if (node.does !== undefined) { event.preventDefault(); tells(event, event.deltaY); } }, {passive: false});
+      // It is as wide as its place, which is known once it stands there.
+      node.sizes = new ResizeObserver(() => {
+        const wide = Math.min(node.clientWidth, SIDE_MOST); if (!wide) return;
+        tell.gives({surface: name, canvas, wide, tall: node.tall, scale: Math.min(devicePixelRatio, 3), colors: Object.fromEntries(COLORS.map(name => [name, look.getPropertyValue('--' + name).trim()]))}, canvas ? [canvas] : []);
+        canvas = null;
+      });
+      node.sizes.observe(node);
+    },
+  },
   head: {make: () => el('th'), set: (node, {text}) => { node.textContent = words(text); }},
   row: box('div'), column: box('div'), card: box('section'), table: box('table'), line: box('tr'), cell: box('td'),
 };
@@ -95,7 +126,8 @@ export function runs_app(w, kernel, {text, hand, opens, note}) {
     let left = '', errors = '', said = '', count = 0, view = 0, pressed = [], newest = null, drawing = null, last = 0, began = 0;
     // `owed`: the lines that it has not answered, each of which it does with a view.
     const one = {code, problems, owed: 0, files: new Set(), late: null, timer: null, over: false, program: null, send(what) { one.owed++; one.program.input(encoder.encode(JSON.stringify({view, ...what}) + '\n')); }};
-    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event !== 'change') pressed.push(count); };
+    const tell = (node, event, value) => { if (one !== live || node === undefined) return; one.send({node, event, value, count: ++count}); if (event === 'press' || event === 'enter') pressed.push(count); };
+    Object.assign(tell, {gives: (...how) => one.program.give(...how), busy: () => one.owed > 0});
     const show = () => {
       drawing = null;
       // What the person did in the version before is done first, and this one is told of the files that it wrote.

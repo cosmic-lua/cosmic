@@ -37,6 +37,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   wall, and works in every browser. The program has an agent's rights, whoever wrote it: the person is asked for each host, and
   what was in a file before it changed it stays in `.old/`. A lock or `cosmic download` starts it again.
   [`apps/tasks.tl`] here is one, and [`tests/apps.cjs`] tests all this.
+- Such an app may draw on a canvas ([`Ui.surface`]). The page hands the canvas to the program's worker, where [`surface.js`] draws what the
+  program says, from a closed list, so a frame waits for nothing that the page does. [`apps/plot.tl`] plots a CSV file with it, and
+  [`tests/surface.cjs`] tests it.
 - [`doc/guides/desktop-apps.md`] tells a person and an agent how to write and replace apps, and what else of the desktop they can change.
 - The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
@@ -102,6 +105,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
 [`app.js`]: ../cmd/cosmic/static/desktop/app.js
 [`apps/files.tl`]: apps/files.tl
+[`apps/plot.tl`]: apps/plot.tl
 [`apps/search.tl`]: apps/search.tl
 [`apps/tasks.tl`]: apps/tasks.tl
 [`carry.js`]: ../cmd/cosmic/static/desktop/carry.js
@@ -120,13 +124,16 @@ token: those go by the browser. The config and the token lie with the node's key
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`prompt.js`]: ../cmd/cosmic/static/desktop/prompt.js
+[`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
 [`tests/apps.cjs`]: tests/apps.cjs
 [`tests/exit.cjs`]: tests/exit.cjs
 [`tests/files.cjs`]: tests/files.cjs
 [`tests/find.cjs`]: tests/find.cjs
+[`tests/surface.cjs`]: tests/surface.cjs
 [`tests/wall.cjs`]: tests/wall.cjs
 [`tests/wireguard.cjs`]: tests/wireguard.cjs
+[`Ui.surface`]: ../cosmic/ui.tl
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js
 [`whose.tl`]: ../internal/shell/whose.tl

@@ -155,7 +155,7 @@ export class Kernel {
     const missed = [], git = typed && !agent && !inside && words[0] === 'git';
     const program = {git, words, shell: !!serve, lost: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(changes); },
       done: new Promise(done => { finish = done; }),
-      input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
+      input: bytes => program.give({input: bytes}), give: (message, moved) => { if (live) worker.postMessage(message, moved); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
       mark: () => program.give({mark: true}),
       end: () => program.input(new Uint8Array()),
