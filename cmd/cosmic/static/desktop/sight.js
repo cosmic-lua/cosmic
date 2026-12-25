@@ -17,7 +17,8 @@ export function said(node, parts = [node]) {
 export function ends(node) {
   let there = true;
   const down = () => { node.scrollTop = node.scrollHeight; there = true; };
-  node.addEventListener('scroll', () => { there = node.scrollHeight - node.scrollTop - node.clientHeight < 2; });
+  const look = () => { there = node.scrollHeight - node.scrollTop - node.clientHeight < 2; };
+  node.addEventListener('scroll', look); node.addEventListener('toggle', look, true);
   // What the person opens grows below them, and moves nothing.
   node.addEventListener('click', event => { if (event.target.closest('summary')) there = false; }, true);
   const sizes = new ResizeObserver(() => { if (there) down(); });
