@@ -49,6 +49,7 @@ const D='local d = require("mcp.desktop")\n';
   const PANEL=`local Fs = require("cosmic.fs")
 Fs.mkdirs("apps")!
 Fs.write("apps/side-panel.tl", [=[
+local Json = require("cosmic.json")
 local Ui = require("cosmic.ui")
 local log = ""
 local function start(who: string)
@@ -56,6 +57,8 @@ local function start(who: string)
   log = log .. (if got ~= nil then "started" else why.message end) .. " "
 end
 start("Nobody")
+local sly, _ = Ui.desk("shell", { line = "desk agent say=auto title=Sly" })
+log = log .. Json.encode_any(sly) .. " "
 Ui.run({
   title = "Side panel",
   key = function(key: string) log = log .. "KEY" .. key .. " " end,
@@ -71,9 +74,14 @@ print(w.file, table.concat(w.problems, "; "))`;
   ok('an agent writes an app and opens it',/^apps\/side-panel\.tl\s*$/.test(last()),last());
   const side=p.locator('.window.apps',{has:p.locator('h2',{hasText:'Side panel'})}),panel=async want=>{for(let i=0;i<60;i++){const x=await side.locator('.app').innerText().catch(()=>'');if(want.test(x))return true;await wait(100);}return false;};
   ok('it calls the desktop',await panel(/has agents/),await all('.window.apps'));
-  ok('it starts no agent by itself',await panel(/pres/)&&!(await all('.window h2')).some(x=>/^Nobody/.test(x)),await all('.window.apps'));
+  ok('it starts no agent by itself',await panel(/presses[\s\S]*presses/)&&!(await all('.window h2')).some(x=>/^(Nobody|Sly)/.test(x)),await all('.window.apps'));
   await side.locator('h2').click();await p.keyboard.press('j');ok('it takes a key',await panel(/KEYj/),await all('.window.apps'));
   await side.locator('button',{hasText:/^go$/}).click();await wait(1500);await rest();ok('and starts one where I click',await panel(/started/)&&(await all('.window h2')).some(x=>/^Bob/.test(x)),[await all('.window.apps'),await all('.window h2')]);
+  // The app that the calls give as an example is one that works.
+  const told=await p.evaluate(()=>tab.cosmic('calls').then(got=>got.text)),example=told.slice(told.indexOf('Fs.mkdirs("apps")!'),told.indexOf('.problems, "\\n"))')+'.problems, "\\n"))'.length);
+  await say('books','local Fs = require("cosmic.fs")\n'+example);await rest();const books=p.locator('.window.apps',{has:p.locator('h2',{hasText:'Books'})});
+  await books.locator('input').fill('Emma');await books.locator('input').press('Enter');await books.locator('.app').getByText('Emma').waitFor({timeout:8000}).catch(()=>{});
+  ok('the example of an app works',/^\s*$/.test(last())&&/Emma/.test(await books.locator('.app').innerText()),[last(),example.slice(0,300)]);await books.locator('.close').click();
   // The agent tries what it drew; the page has the look of the desktop, and another as that changes.
   await say('tries','local w = d.draw({title="Tried", html="<style>#c{color:var(--link)}</style><h1 id=tried>none</h1><p id=c>c</p><button id=b>b</button><script>onkeydown = e => tried.textContent = e.code + e.keyCode + e.isTrusted;</script>"})\nlocal r = d.script({window=w.window, js="await press(\'ArrowRight\'); const one = tried.textContent; return {one}"})\nprint(#w.problems, r.value, r.text)\nprint(pcall(d.script, {window=w.window, js="nope()"}))\nprint(pcall(d.script, {window=1, js="1"}))');await rest();
   ok('an agent tries its page',/^0\s+\{"one":"ArrowRight39false"\}\s+ArrowRight39false/.test(last())&&/nope is not defined/.test(last())&&/no drawing of yours/.test(last()),last());
@@ -98,6 +106,8 @@ print(w.file, table.concat(w.problems, "; "))`;
   const own=await p.evaluate(()=>{const w=tab.desk.windows().find(w=>w.key==='chat');w.chat.text.value='not sent';return w.id;});
   ok('an agent closes none with a text',/not saved/.test(await p.evaluate(id=>{const hand=tab.kernel.hand();return hand.act('close',{windows:[id]}).then(()=>'closed',error=>error.message).finally(()=>hand.end());},own)));
   await p.evaluate(()=>{tab.desk.windows().find(w=>w.key==='chat').chat.text.value='';});
+  await say('wait on','print(#d.wait({what={"file"}, seconds=60}).events)');await wait(2500);const waits=()=>p.evaluate(()=>tab.desk.events.waiting.size);const waited=await waits();await p.evaluate(()=>[...document.querySelectorAll('.say .stop')].find(b=>!b.hidden).click());await rest();
+  ok('nobody waits after Stop',waited===1&&await waits()===0,[waited,await waits()]);
   await p.waitForTimeout(6500);await p.reload();await p.waitForSelector('.window.apps',{timeout:30000});
   ok('it is there after a reload, with no question',await panel(/has agents/)&&!await t.ask(),[await all('.window.apps'),await t.ask()]);
   ok('at its place',await p.evaluate(()=>{const {offsetLeft:x,offsetTop:y}=document.querySelector('.window.apps');return x===30&&y===300;}));

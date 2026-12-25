@@ -21,7 +21,7 @@ export const named = w => quoted(w.name ?? w.heading(), 60);
 /** The host and the port of `url`, and whether TLS is used, as `Agent.reach` takes them. */
 export const reached = ({hostname, port, protocol}) => [hostname.replace(/^\[|\]$/g, ''), Number(port) || (protocol === 'https:' ? 443 : 80), protocol === 'https:'];
 
-/** The hosts that the person lets agents, pages and apps reach, until this tab goes to another network: each by its `name`. There is one
+/** The hosts that the person lets agents and apps reach, until this tab goes to another network: each by its `name`. There is one
  *  list for all of them, kept with the keys as the secret `hosts`, where no program reads or writes it. */
 export class Hosts {
   constructor(secret) { Object.assign(this, {secret, all: null, over: new AbortController()}); }
@@ -138,7 +138,7 @@ export class Agent {
   constructor(id, desk, asker, terminal = null, talk = null) {
     Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), seen: new Map(KINDS.map(kind => [kind, desk.events.count])), noes: 0, over: new AbortController(), turn: new AbortController(), waits: new AbortController(), program: null, pressed: 0});
   }
-  /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or page do so, or
+  /** Resolves where the agent may reach `host`, at `port` alone, by TLS where `tls` is set: where the person let any agent or app do so, or
    *  says yes now to `text`. A no is for this agent alone, until the person writes again. */
   async reach(host, port, tls, {signal, text, about} = {}) {
     host = host.toLowerCase().replace(/\.$/, '');
@@ -148,7 +148,7 @@ export class Agent {
     if (await hosts.has(host, port, tls)) return;
     if (!this.said.has(key)) {
       if (this.noes >= NOES_MOST) throw new Error(`${refused}: they said no ${NOES_MOST} times, and are asked nothing more until the next run`);
-      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by all agents and pages here, until \`cosmic hosts forget\`.`,
+      const {over} = hosts, asked = this.asker.ask(text ?? `Let ${who} connect to ${site}?`, `It can send there what it has read, and a machine of your tailnet takes it for you.${tls ? '' : ' The connection may not be encrypted.'} A yes is for all of ${site}, by all agents and apps here, until \`cosmic hosts forget\`.`,
         {about, by: this, host: key, signal: AbortSignal.any([this.over.signal, over.signal, signal ?? this.turn.signal])}).then(async yes => {
         if (yes !== false) this.said.delete(key); else { this.said.set(key, false); this.noes++; }
         if (yes && !over.signal.aborted) await hosts.add(key);

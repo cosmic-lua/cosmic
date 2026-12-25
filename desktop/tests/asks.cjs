@@ -39,6 +39,8 @@ const D='local d = require("mcp.desktop")\n';
   await fetches('second','b');await rest();ok('and it is not asked again',reached.some(x=>/swap.example\/b/.test(x))&&!await t.ask(),[await t.ask(),reached]);
   await p.evaluate(()=>{for(const w of tab.desk.windows())if(w.agent&&w.terminal)w.node.querySelector('.close').click();tab.open('terminal')});await t.type('cosmic hosts');await t.idle();ok('the person sees the list',/swap\.example/.test(await t.text()),await t.text());await t.type('cosmic hosts forget');await t.idle();ok('and takes it back',/for each host again/.test(await t.text()));if(phone)await p.evaluate(()=>tab.open('chat'));
   await fetches('third','d');ok('then each is asked for anew',/connect to swap.example/.test(await asked()??'')&&!reached.some(x=>/swap.example\/d/.test(x)),[await t.ask(),reached]);await p.click('#ask .no');await rest();
+  await say('nag','for n = 1, 12 do d.shell({line="cosmic fetch https://n" .. n .. ".example/"}) end');
+  let noes=0;for(;noes<12;noes++){if(!await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:4000}).catch(()=>null))break;await p.click('#ask .no');}ok('eight noes are enough',noes===8,noes);await rest();
   await say('key','d.ask({text="Which one?", fields={{name="Value"}}})');await rest();await p.evaluate(()=>tab.open('chat'));await wait(700);await p.locator('.asks input').fill('ghp_'+'a1B2'.repeat(9));await p.locator('.asks button').first().click();await wait(400);
   ok('a key is not sent',await p.locator('.asks .bad').count()===1&&!/ghp_/.test(await mine()),await mine());
   console.log(n+' checks');await ctx.close();process.exit();

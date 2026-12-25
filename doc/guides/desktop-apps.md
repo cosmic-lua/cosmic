@@ -133,11 +133,11 @@ cosmic apps/notes.tl # exits 1
   no field, box, list or slider has the focus, for a game or a shortcut.
 - [`Ui.open`] opens a file, a window or a site, and [`Ui.edit`] the editor. Both
   work only after a press of the person's.
-- [`cosmic.http`] reaches the network. The person is asked once for each host, each
-  time the app starts.
+- [`cosmic.http`] reaches the network. The person is asked once for each host,
+  and the yes is kept for all apps and agents.
   A public site answers only where it lets pages of a browser read it.
 
-- [`Ui.desk`] makes the calls that an agent has: `Ui.desk("look")` gives the
+- [`Ui.desk`] makes the calls that an agent has, all but `ask`, `script` and `picture`: `Ui.desk("look")` gives the
   windows, `Ui.desk("shell", { line = "ls" })` runs a line in a terminal, and
   `Ui.desk("agent", { say = "…" })` starts an agent. The last costs money, so it
   works once after each press of a button, or of Enter in a field.

@@ -23,7 +23,7 @@ end
 local record Window
   --- its number, which the other tools take
   window: integer
-  --- "terminal", "site", "file", "drawing", "editor", "machines", "files", "guide", "log" or "chat"
+  --- "terminal", "site", "file", "drawing", "editor", "machines", "files", "search", "guide", "log", "chat" or "app"
   kind: string
   --- its title
   title: string
@@ -381,7 +381,6 @@ end
 
 Ui.run({
   title = "Books",
-  changed = function(_: string) end, -- a file changed: draw comes after it, and reads the file anew
   draw = function(): Ui.Node
     local list: mut {Ui.Node} = {}
     for i, line in ipairs(lines()) do list[i] = Ui.keyed(line, Ui.text(line)) end
@@ -396,7 +395,7 @@ Ui.run({
 })
 ]=])
 print(table.concat(d.open({ what = "books" }).problems, "\n"))
-draw gives the whole window, and is called at the start and after each thing that happened. The parts: Ui.text(text, tone?), tone "title" (large), "strong", "soft", "bad", "code" or "done"; Ui.button(label, press, {main?, off?}?); Ui.field(label, value, {hint?, long?, change?, enter?}), long for several lines; Ui.check(label, on, change); Ui.choice(label, options, value, change); Ui.slider(label, value, change), from 0 to 1; Ui.meter(label, part), a bar from 0 to 1; Ui.row(parts), Ui.column(parts), Ui.card(title, parts), Ui.table(heads, rows); Ui.picture(svg, about), a node of cosmic.svg; Ui.surface(about, height, draw, {moves?, pointer?}?), to draw on, as for a game; Ui.keyed(key, part) for the parts of a list that change. Ui.run also takes tick, called each `every` seconds, a whole number, and key, called with each key such as "ArrowLeft" that no field takes. Ui.open(what) and Ui.edit(path), at a press, open a window. Ui.desk("look", {}) makes any of these calls from the app, and gives its answer or nil and a failure; agent and tell need a press of the person's for each. Http.get(url, { timeout_ns = Clock.seconds(20) }) of cosmic.http reaches a site, for whose host the person is asked once. `cosmic docs cosmic.ui` has the rest.]==]
+draw gives the whole window, and is called at the start and after each thing that happened, a changed file too. The parts: Ui.text(text, tone?), tone "title" (large), "strong", "soft", "bad", "code" or "done"; Ui.button(label, press, {main?, off?}?); Ui.field(label, value, {hint?, long?, change?, enter?}), long for several lines; Ui.check(label, on, change); Ui.choice(label, options, value, change); Ui.slider(label, value, change), from 0 to 1; Ui.meter(label, part), a bar from 0 to 1; Ui.row(parts), Ui.column(parts), Ui.card(title, parts), Ui.table(heads, rows); Ui.picture(svg, about), a node of cosmic.svg; Ui.surface(about, height, draw, {moves?, pointer?}?), to draw on, as for a game; Ui.keyed(key, part) for the parts of a list that change. Ui.run also takes tick, called each `every` seconds, a whole number, and key, called with each key such as "ArrowLeft" that no field takes. Ui.open(what) and Ui.edit(path), at a press, open a window. Ui.desk("look", {}) makes any of these calls but ask, script and picture from the app, and gives its answer or nil and a failure; agent and tell need a press of the person's for each. Http.get(url, { timeout_ns = Clock.seconds(20) }) of cosmic.http reaches a site, for whose host the person is asked once. `cosmic docs cosmic.ui` has the rest.]==]
 
 --- What an agent may do at the desktop, each a question that `ask` takes to the page. A description is all that the model is
 --- told of a tool before it calls it: see [`DesktopServer.calls`].
@@ -425,7 +424,7 @@ local function tools_of(ask: Ask): {McpServer.ToolSpec}
         "Tags stand for parts that all pages have in one look: <c-card title=\"Orders\"><c-stat value=\"17\" label=\"open\"/><c-bar label=\"May\" value=\"3\" " ..
         "max=\"9\"/></c-card>, and <c-note>…</c-note>. Write one of your own as the file components/NAME.html, a comment that says what it is and its slots, then " ..
         "markup with {{slot}} and {{body}}, and its style as components/NAME.css; each page with <c-NAME slot=\"…\"> shows it. " ..
-        "The page reaches no file, no command and no site, so what it shows is in it: draw it anew to change it. What reads or keeps something, or is to stay, is an app. " ..
+        "Its scripts reach no file, no command and no site, so what it shows is in it: draw it anew to change it. What reads or keeps something, or is to stay, is an app. " ..
         "A window has another number after the page is loaded again, so look() before you use an old one."),
     asks(ask, "script", Shape.record_of("Script"), Shape.record_of("Tried"),
       "Runs JavaScript in a drawing of yours, to try it: js is the body of an async function, value is what it returns, as JSON, and text what the page shows then; " ..

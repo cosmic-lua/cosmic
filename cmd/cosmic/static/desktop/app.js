@@ -233,7 +233,7 @@ const tab = {
   /** Whether an agent writes the sessions in the folder `home`, which one program at a time may do; and a folder that is free. */
   talking: (home = SESSIONS) => talks().some(w => w.sessions === home && (w.chat.busy || w.due)) || in_terminal(home),
   beside() { for (let i = 1; ; i++) if (!tab.talking(`${SESSIONS}/beside-${i}`)) return `${SESSIONS}/beside-${i}`; },
-  /** What acts at the desktop for a program or a page of the person's, as an agent may: whoever takes it ends it. */
+  /** What acts at the desktop for a program, an app, or a page that leads elsewhere, as an agent may: whoever takes it ends it. */
   hand() { const agent = tab.agent(null, null); agent.quiet = true; working(); return agent; },
   install: () => install(), edit: path => edit(path, undefined, true), window: name => open(name),
   agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
@@ -1184,6 +1184,7 @@ const app_file = name => /^[\p{L}\p{N}_\-]+$/u.test(name) ? `apps/${name}.tl` : 
 /** Opens the app that is the file `file`, or brings it to the front. */
 async function opened(file) {
   const its = own_name(file); if (its) return own(its);
+  if (!is_app(file)) throw new Error(`${file} is no app: an app is a file apps/NAME.tl`);
   const there = [...windows.values()].find(w => w.file === file);
   if (there) { front(there); return there; }
   const bytes = await kernel.bytes(file);
@@ -1287,7 +1288,7 @@ const unsigned = url => url.replace(/^(\w+:\/\/)?[^/?#]*@/, '$1');
 /** Whether `host` opens here: the tailnet has it, or the WireGuard tunnel or an exit node carries it. */
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
-/** What a page of an agent's may do at a time: commands, the time of one, the letters of a message. */
+/** The most letters of what a script that an agent tries gives back, and of a message to an agent. */
 const SENT_MOST = 1 << 16;
 const BODY_MOST = 4 << 20;
 let sites = 0;
@@ -1365,6 +1366,9 @@ function browse(url, from, {agent, title, html} = {}) {
       return got;
     } finally { clearInterval(watch); if (tried?.id === id) tried = null; }
   };
+  /** Who asks the person where a page leads to another site. */
+  let helper = null, noes = 0;
+  const hand = () => helper ??= Object.assign(tab.hand(), {page: w, from: `the page ${named(w)}`, noes}), rests = () => { helper?.end(); noes = helper?.noes ?? noes; helper = null; };
   w.draws = (title, html) => { w.name = title; drawn = html; go(DRAWN); };
   const go = (...how) => settled = goes(...how);
   async function goes(next, init = {}, going = true) {
@@ -1399,6 +1403,7 @@ function browse(url, from, {agent, title, html} = {}) {
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
     now?.over.abort();
+    if (other) rests();
     page.over = new AbortController(); now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
     where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : unsigned(page.url));
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
@@ -1502,7 +1507,7 @@ function browse(url, from, {agent, title, html} = {}) {
     const end = /html/.test(now.type) && !/\.html?$/.test(leaf) ? '.html' : /^text\/plain/.test(now.type) && !/\.\w+$/.test(leaf) ? '.txt' : '';
     try { await tab.write(leaf + end, now.bytes); keep.textContent = 'Kept'; } catch (error) { w.title(error.message); }
   };
-  w.gone = () => { turn++; frame?.over(); };
+  w.gone = () => { turn++; frame?.over(); rests(); };
   w.body.append(tools);
   if (is_drawn) w.draws(title, html); else go(url, {from});
   return w;

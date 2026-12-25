@@ -20,7 +20,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   prompt may go to the agent: no line for a program, for a hidden question or for a text that goes on. With it
   goes the end of what the terminal showed since the last one, with what looks like a key left out.
 - [`agent.js`] is what `cosmic agent` may see and do at the desktop. The network is the boundary: the page asks before it opens
-  a site or reaches a host, and the models are the only hosts it has unasked. A yes is for all agents and pages: the secret `hosts` keeps
+  a site or reaches a host, and the models are the only hosts it has unasked. A yes is for all agents and apps: the secret `hosts` keeps
   it, `cosmic hosts` shows and forgets them, and another network has none of them. A site that leads elsewhere by a redirect is followed
   only to a host with a yes; where a site's own scripts and links go is the site's. In the tab it is free: files, repositories,
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
@@ -32,7 +32,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait`
   hears of it.
-- A page that an agent draws shows what is in it, and reaches nothing else: no network, file or command, and none of the calls above. What goes
+- A page that an agent draws shows what is in it. Its scripts read nothing else: no file, no site, no command, and none of the calls above.
+  A link leads its window to a site, after the person's yes for the host. What goes
   wrong in it is told to the agent, which tries it with `script`. It has the look of the desktop, whose variables every page of
   a file can use, and so has a page that uses them or has no style.
 - An app is Teal alone: the file `apps/NAME.tl`, a program that says what its window shows by [`cosmic/ui.tl`]. [`views.js`]
@@ -72,9 +73,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
   cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
-  to one another before the person must do something for them, as each costs money. So a page writes to an agent only where
-  the person clicks in it, one `agent` or `tell` for each click, which [`frame.html`] tells and no script of a page can
-  feign. A chat that is closed opens again with
+  to one another before the person must do something for them, as each costs money. So an app writes to an agent only after the
+  person pressed a button in it, or Enter in a field, one `agent` or `tell` for each press, which [`views.js`] tells. A chat that is closed opens again with
   `open chat N`, and its program ends a minute after its last turn, until the next.
 - [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
   what a question looks like, and at the address with `?plain`.
