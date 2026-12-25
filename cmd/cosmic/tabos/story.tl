@@ -171,6 +171,7 @@ cosmic repl                     try Teal, a line at a time
 cosmic docs "what you want"     find how
 git clone URL                   someone's code, to change       (cosmic key github)
 open chat                       someone who writes programs   (cosmic key openrouter)
+open agent                      one more of them, with a chat of its own
 cosmic tailscale up             your other machines
 cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
 cosmic lock                     a lock that only your passkey opens
