@@ -25,6 +25,15 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   the agent, `cosmic.key(name, does)`, and the two above; what goes wrong in it is told to the agent, which tries it with
   `script`. It has the look of the desktop, whose variables every page of a file can use. Any other page of a file asks once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
   or the last two starts did not last, and is there again at the start after.
+- `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
+  desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
+  `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
+- [`comment.js`] offers a button for words that the person selects in a talk, a file or a terminal while a chat is open: they
+  stand above the message field with where they are from, and go with the next message.
+- [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
+  key that the tab holds, and the words come into the message field, to be read before they are sent.
+- "Sign in with OpenRouter" in a chat with no key goes to that site and back to the same address; the key goes to the store
+  as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
   cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
   to one another before the person must do something for them, as each costs money. So a page writes to an agent only where
@@ -57,10 +66,13 @@ token: those go by the browser. The config and the token lie with the node's key
 
 [`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
 [`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
 [`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
 [`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
+[`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
 [`events.js`]: ../cmd/cosmic/static/desktop/events.js
 [`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
+[`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
 [`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
 [`look.js`]: ../cmd/cosmic/static/desktop/look.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
