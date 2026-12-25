@@ -1186,6 +1186,9 @@ const RUNS_MOST = 4, RUN_MS = 60_000, SENT_MOST = 1 << 16, HAND_MS = 2000;
 const BODY_MOST = 4 << 20;
 let sites = 0;
 /** What one page may have at a time, and up to how many windows a page may open more. */
+/** Whether pages of files, and those that agents draw, are shown without their scripts and run no commands. All of them, as a
+ *  file may lose the mark that says an agent wrote it. */
+const STILL = true;
 const DRAWN = 'tab:/drawn', STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
 /** How many streams each site has not begun yet. */
 const beginning = new Map();
@@ -1286,6 +1289,8 @@ function browse(url, from, {agent, title, html} = {}) {
   const trusted = shown => [at(), ...shown.parts].every(path => /^(drawn|mine)$/.test(kernel.marks.get(path)));
   /** Asks for a page that no agent wrote, or a component in it, once while its window is open: for that page with those alone. */
   const allowed = async () => {
+    // Until no script of a page can tell a host what it read, by the name of a host that it connects to.
+    if (STILL) throw new Error('pages run no commands here for now');
     const shown = now, path = at(), same = () => { if (now !== shown || at() !== path) throw new Error('the page is another now'); };
     await kernel.saving; same();
     if (trusted(shown)) { w.trusts = true; return; }
@@ -1435,7 +1440,7 @@ function browse(url, from, {agent, title, html} = {}) {
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
         const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.trusts = tools && trusted(page); port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); w.trusts = tools && trusted(page); port.postMessage({draw: {url: page.url, tools, stands: STILL && tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing' || w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
         else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.
@@ -1448,6 +1453,7 @@ function browse(url, from, {agent, title, html} = {}) {
         }
         else if (data.problem) { if (tools && w.problems.length < 20) w.problems.push(String(data.problem).slice(0, 500)); }
         else if (data.script) { if (tried?.id === data.script) tried.done(data); }
+        else if (data.still) { if (w.problems.length < 20) w.problems.push('its scripts do not run: a page runs none here for now, so draw what stands still'); w.body.append(el('p', 'The scripts of this page are off for now.', {className: 'soft still'})); }
         else if (data.measured) measured?.(data.measured.map(Number));
         else if (data.title && w.kind() !== 'drawing') w.title(String(data.title).slice(0, 200));
         else if (data.go) {
@@ -1506,7 +1512,7 @@ function browse(url, from, {agent, title, html} = {}) {
       };
       fresh.contentWindow.postMessage('open', '*', [port2, hand]);
     };
-    frame?.over(); frame?.remove(); halt(); frame = fresh; port_now = null; w.body.append(fresh);
+    w.body.querySelector('.still')?.remove(); frame?.over(); frame?.remove(); halt(); frame = fresh; port_now = null; w.body.append(fresh);
   }
   back.onclick = () => { if (past.length > 1) { past.pop(); const {url: to, from} = past.at(-1); go(to, {from}, false); } };
   again.onclick = () => go(past.at(-1)?.url ?? where.value, {from: past.at(-1)?.from}, false);

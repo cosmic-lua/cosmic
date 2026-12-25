@@ -111,6 +111,7 @@ h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
 .page td, .page th { padding: 3px 14px 3px 0; text-align: left; }
 .picture { flex: 1; min-height: 0; object-fit: contain; }
 .drag #desk { outline: 2px solid var(--blue); outline-offset: -2px; } .drag iframe { pointer-events: none; }
+.still { margin: 0; padding: 4px 12px; font-size: 13px; color: var(--soft); border-top: 1px solid var(--line); }
 iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light; }
 
 .list { width: 100%; border-collapse: collapse; font-size: 15px; } .list td { padding: 9px 15px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
