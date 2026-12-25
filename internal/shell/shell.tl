@@ -6,6 +6,7 @@ local Arithmetic = require("internal.shell.arithmetic")
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
@@ -68,6 +69,8 @@ local record Session
   mut last_job: integer
   --- How many jobs there have been.
   mut made: integer
+  --- How many of them run, those that a script left behind too.
+  mut beside: integer
   began: integer
   --- What was typed.
   history: mut {string}
@@ -1034,9 +1037,13 @@ local class Shell
     local inner = self:fork({ [0] = Flow.reader(Flow.text("")) }, tasks)
     inner.apart = true
     session.made = session.made + 1
+    session.beside = session.beside + 1
     local id = session.made
     local done: mut {integer} = {}
     local task = Poll.spawn(function()
+      local _ <close> = Defer.new(function()
+        session.beside = session.beside - 1
+      end)
       local status = inner:finish(function(): integer return inner:run(node) end)
       done[1] = status
       local job = session.jobs[id]
