@@ -43,6 +43,8 @@ local record Prompt
     --- The branch prefix of the agent's GitHub forge (cosmic.agent.github), where a credential is set:
     --- the prompt then says how a snippet pushes and opens a pull request. Nil for no GitHub credential.
     github?: string
+    --- Whether a snippet can ask to have a path opened to the sandbox ([`Host.request_access`]).
+    requests?: boolean
   end
 end
 
@@ -186,6 +188,7 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
     instructions = if #instructions > 0 then instructions else nil end,
     modules = modules,
     github = if run and options ~= nil then options.github else nil end,
+    requests = run and options ~= nil and options.requests == true,
   })
 end
 

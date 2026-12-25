@@ -348,7 +348,7 @@ async function parts() {
   try {
     execFileSync(process.execPath, [fileURLToPath(new URL('parts.mjs', import.meta.url)), program, folder]);
     const index = JSON.parse(readFileSync(`${folder}/index.json`)), bare = await WebAssembly.compile(readFileSync(`${folder}.core.wasm`));
-    const run = async (env, missing, words = []) => {
+    const run = async (env, missing, words = [], beside) => {
       const said = [], blobs = [];
       for (let at = 0; at * index.per * index.page < index.size; at++) if (at !== missing) blobs[at] = new Uint8Array(readFileSync(`${folder}/${at}.wasm`));
       const bytes = new PartedBytes({...index, url: 'none'}, blobs, text => said.push(Buffer.from(text)));
@@ -356,6 +356,7 @@ async function parts() {
       host.parents('/data/');
       host.stdin.opened();
       setTimeout(() => host.stdin.end(), 300);
+      beside?.(host, said);
       const status = await host.run(bare);
       return [status, Buffer.concat(said).toString()];
     };
@@ -371,6 +372,35 @@ child's lock true
 unlinked false, a terminal false
 mode 100750 through held
 `]);
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['files']), [0, `written EBADF, cut EINVAL, synced EBADF
+a long name ENAMETOOLONG
+read 1000.7, written 2000.123456789
+moved onto a file EEXIST, anew allowed
+given to its owner allowed, to another ENOSYS
+through a copy
+zeros true
+made in the directory that moved true
+in one that is gone ENOENT
+run without its mode EACCES
+`]);
+    let page = '', ended = false;
+    assert.throws(() => new Host().connect(49152, {}), {errno: 14});
+    // The page's own request, once the program has printed that it waits for one.
+    const asks = (host, said) => {
+      if (!Buffer.concat(said).includes('the page is next')) return setTimeout(asks, 10, host, said);
+      const conn = host.connect(49152, {push: bytes => { page += Buffer.from(bytes); }, end: () => { ended = true; conn.close(); }});
+      conn.write(Buffer.from('GET /page HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'));
+    };
+    assert.deepEqual(await run({PWD: '/data'}, undefined, ['serve'], asks), [0, `taken EADDRINUSE, elsewhere EADDRNOTAVAIL, unix ENOSYS
+nobody came timeout
+closed true
+child got GET /child from 127.0.0.1
+big 3000000
+the page is next
+stopped nil
+`]);
+    assert.match(page, /^HTTP\/1\.1 200 OK\r\n[^]*GET \/page from 127\.0\.0\.1$/);
+    assert(ended, 'the server closed what the page asked by');
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);

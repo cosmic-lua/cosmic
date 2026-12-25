@@ -70,35 +70,40 @@
 --- once. A client without the token is refused before it gets anything.
 --- The relay needs no key of the tunnel, and cannot read what it carries.
 ---
---- It listens on the loopback, in the clear. For clients elsewhere, put a
---- server with a certificate in front that passes WebSockets on: a page
---- served over `https://` opens only `wss://` URLs off its own machine. Off
---- the loopback (`--listen`) the token crosses the network unencrypted.
+--- A page served over `https://` opens only `wss://` URLs off its own
+--- machine, which takes a certificate. On a machine with a public name,
+--- the relay gets its own from Let's Encrypt, and renews it:
 ---
---- The token comes in the `Sec-WebSocket-Protocol` header, as a browser
---- sends no other, and a server in front may log it: Caddy does with each
---- request that it could not pass on. This Caddyfile gets a certificate
---- and keeps the token out of Caddy's log, where it is spelled both ways:
+---     cosmic wireguard relay --domain relay.example.com --agree-tos --token-file relay.token \
+---       --origin https://app.example.com 192.0.2.1:51820
 ---
----     {
----       log {
----         format filter {
----           request>headers>Sec-Websocket-Protocol delete
----           request>headers>Sec-WebSocket-Protocol delete
----         }
----       }
----     }
----     relay.example.com {
----       reverse_proxy 127.0.0.1:1081
----     }
+--- Clients then connect to `wss://relay.example.com/`. It listens at port
+--- 443 of every IPv4 address (`--listen '[::]:443'` takes IPv6 too), and
+--- at port 80 of the same, where Let's Encrypt checks the name: both have
+--- to be reached from outside. Port 80 sends anything else to port 443,
+--- whatever `--listen` says. On Linux a user other than root needs
+--- `CAP_NET_BIND_SERVICE` for them. The certificate and its keys stay in
+--- `--state`, and one relay at a time uses that directory. `--directory`
+--- names another ACME server, and needs a `--state` of its own. While
+--- the authority cannot be reached or cannot check the name, the relay
+--- says so and tries again. With no certificate yet, it ends where the
+--- authority refuses for good; a renewal is always tried again. Clients
+--- need a post-quantum key exchange, as today's browsers have.
 ---
---- A browser takes any server in front. A cosmic program takes one with a
---- post-quantum key exchange: Caddy 2.10, nginx with OpenSSL 3.5, or a
---- later one.
+--- With no `--domain` it listens on the loopback, in the clear, for
+--- clients on the machine or a server in front that has a certificate and
+--- passes WebSockets on. Off the loopback (`--listen`) the token crosses
+--- the network unencrypted. The token comes in the
+--- `Sec-WebSocket-Protocol` header, as a browser sends no other, and a
+--- server in front may log it: Caddy does with each request that it could
+--- not pass on, unless its log's `format filter` deletes both
+--- `request>headers>Sec-Websocket-Protocol` and
+--- `request>headers>Sec-WebSocket-Protocol`.
 ---
 --- It serves at most 64 clients at once, and one more gets 503. Its lines
 --- on standard error say who came, who went and why one was refused, and
---- never show the token. Its exit codes are `proxy`'s.
+--- never show the token. Its exit codes are `proxy`'s, and 5 is also a
+--- certificate that the authority refused.
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -109,6 +114,7 @@ local command: Flags.Command = {
   examples = {
     { line = "proxy home.conf", about = "serve a proxy into the tunnel at 127.0.0.1:1080, with no WireGuard installed" },
     { line = "relay --token-file relay.token 192.0.2.1:51820", about = "carry WireGuard over a WebSocket at 127.0.0.1:1081 to that endpoint" },
+    { line = "relay --domain relay.example.com --agree-tos --token-file relay.token --origin https://app.example.com 192.0.2.1:51820", about = "serve wss://relay.example.com/ to that site's pages, with a certificate from Let's Encrypt" },
   },
   subcommands = {
     proxy = {
@@ -124,7 +130,13 @@ local command: Flags.Command = {
       about = "carry WireGuard between WebSocket clients that give a token and the UDP endpoints named",
       usage = "[options] <endpoint>...",
       spec = {
-        ["--listen"] = { value = "host:port", about = "where the relay listens", default = "127.0.0.1:1081" },
+        ["--listen"] = { value = "host:port",
+          about = "where the relay listens (default 127.0.0.1:1081, or 0.0.0.0:443 with --domain)" },
+        ["--domain"] = { value = "name", about = "this machine's public name, to serve wss:// with a certificate for it" },
+        ["--agree-tos"] = { about = "accept the certificate authority's terms of service; needed with --domain" },
+        ["--directory"] = { value = "url", about = "another ACME server's directory than Let's Encrypt's; needs --state" },
+        ["--state"] = { value = "dir",
+          about = "where the certificate is kept (default $XDG_DATA_HOME/cosmic/wireguard-relay/<name>)" },
         ["--token-file"] = { value = "file", about = "a file holding the token every client gives; needed" },
         ["--origin"] = { value = "url", about = "a site whose pages may connect; may be repeated" },
       },

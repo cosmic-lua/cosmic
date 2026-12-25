@@ -7,6 +7,7 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
+local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
 local Tls = require("cosmic.tls")
 local Worker = require("cosmic.agent.worker")
@@ -24,6 +25,9 @@ end
 local function in_child(word: string): integer
   if word == "sleep" then
     assert(Clock.sleep(Clock.seconds(100)))
+  elseif word == "get" then
+    local reply = assert(Http.get("http://localhost:49152/child", { timeout_ns = Clock.seconds(5) }))
+    print("child got " .. reply.body)
   elseif word == "long" then
     for _ = 1, 6 do
       print(string.rep("y", 49999))
@@ -78,8 +82,106 @@ local function family(): integer
   return 0
 end
 
+--- The name of the errno a call failed with; "allowed" where it did not.
+local function named(errno?: integer): string
+  if errno == nil then return "allowed" end
+  return sys.errno_name(errno) or tostring(errno)
+end
+
+--- What a file system on Linux does with files, held against the host's, on
+--- files that no other run has.
+local function files(): integer
+  local path = "/tmp/one"
+  assert(Fs.write(path, "text"))
+  local reader = assert(sys.open(path, sys.O_RDONLY, 0))
+  local _, _, written = sys.write(reader, "x")
+  local _, _, cut = sys.ftruncate(reader, 0)
+  assert(sys.close(reader))
+  local _, _, synced = sys.fsync(reader)
+  print("written " .. named(written) .. ", cut " .. named(cut) .. ", synced " .. named(synced))
+  local _, _, long = sys.stat("/tmp/" .. string.rep("n", 256))
+  print("a long name " .. named(long))
+  assert(sys.utimensat(path, 1000, 7))
+  assert(sys.utimensat(path, nil, nil, 2000, 123456789))
+  local at = assert(sys.stat(path))
+  print("read " .. tostring(at.atime) .. "." .. tostring(at.atime_ns) .. ", written " ..
+      tostring(at.mtime) .. "." .. tostring(at.mtime_ns))
+  assert(Fs.write("/tmp/two", "other"))
+  local _, _, taken = sys.rename_new(path, "/tmp/two")
+  local _, _, anew = sys.rename_new(path, "/tmp/three")
+  print("moved onto a file " .. named(taken) .. ", anew " .. named(anew))
+  local _, _, given = sys.lchown("/tmp/three", 1000, 1000)
+  local _, _, kept = sys.lchown("/tmp/three", 0, 0)
+  print("given to its owner " .. named(kept) .. ", to another " .. named(given))
+  local file = assert(sys.open("/tmp/copied", sys.O_RDWR | sys.O_CREAT, 0x180))
+  local other = assert(sys.open("/dev/null", sys.O_RDWR, 0))
+  assert(sys.dup2(file, other))
+  assert(sys.write(other, "through a copy"))
+  assert(sys.close(file))
+  assert(sys.close(other))
+  print(assert(Fs.read("/tmp/copied")))
+  local zero = assert(sys.open("/dev/zero", sys.O_RDONLY, 0))
+  print("zeros " .. tostring(assert(sys.read(zero, 4)) == "\0\0\0\0"))
+  assert(sys.close(zero))
+  -- A directory held open is the same one after it moved, and not what took its name.
+  assert(Fs.mkdirs("/tmp/held-dir"))
+  local dir = assert(sys.open_dir("/tmp/held-dir"))
+  assert(Fs.rename("/tmp/held-dir", "/tmp/moved"))
+  assert(Fs.mkdirs("/tmp/held-dir"))
+  assert(sys.close(assert(sys.openat(dir, "inside", sys.O_WRONLY | sys.O_CREAT, 0x180))))
+  print("made in the directory that moved " .. tostring(assert(Fs.status("/tmp/moved/inside")).exists))
+  assert(Fs.remove("/tmp/moved/inside"))
+  assert(sys.rmdir("/tmp/moved"))
+  assert(Fs.rename("/tmp/held-dir", "/tmp/moved"))
+  local _, _, removed = sys.openat(dir, "inside", sys.O_WRONLY | sys.O_CREAT, 0x180)
+  assert(sys.close(dir))
+  print("in one that is gone " .. named(removed))
+  local ran, refused = Child.run({ "/tmp/three" }, { timeout_ns = Clock.seconds(20) })
+  print("run without its mode " .. (if ran == nil then named(refused.errno) else "allowed" end))
+  return 0
+end
+
+--- A web server, asked by a child, by this program and by the page itself.
+local function serve(): integer
+  local big = string.rep("z", 3000000)
+  local trouble: string? = nil
+  local held = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local _, taken = Net.listen(held.address)
+  local _, far = Net.listen(Net.tcp("192.0.2.1", 80))
+  local _, unix = Net.listen(Net.unix("/tmp/s.sock"))
+  print("taken " .. named(taken!.errno) .. ", elsewhere " .. named(far!.errno) .. ", unix " .. named(unix!.errno))
+  local _, late = held:accept(Clock.ms(10))
+  print("nobody came " .. late!.kind)
+  assert(held:close())
+  local _, gone = Net.connect(held.address, { timeout_ns = Clock.ms(200) })
+  print("closed " .. tostring(gone ~= nil))
+  assert(Server.serve({
+    listeners = { Net.tcp("127.0.0.1", 49152) },
+    -- So each connection comes while the one before it is kept, idle.
+    limits = { connections = 1 },
+    handle = function(req: Server.Request): Server.Reply
+      if req.path == "/big" then return { status = 200, body = big } end
+      return { status = 200, body = req.method .. " " .. req.path .. " from " .. tostring(req.peer!.host) }
+    end,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local ran = child("get", { timeout_ns = Clock.seconds(20) })
+        if ran.code ~= 0 then trouble = "with a child that failed" end
+        print("big " .. tostring(#assert(Http.get("http://127.0.0.1:49152/big", { timeout_ns = Clock.seconds(20) })).body))
+        print("the page is next")
+        assert(Clock.sleep(Clock.ms(300)))
+        server:stop()
+      end)
+    end,
+  }))
+  print("stopped " .. tostring(trouble))
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
+  if word == "files" then return files() end
+  if word == "serve" then return serve() end
   if word == "family" then return family() end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.

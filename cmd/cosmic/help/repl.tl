@@ -10,7 +10,8 @@
 ---   before it stays. The session goes on.
 --- - A name may be declared again, with another type: a function written before keeps the old
 ---   one. A `<close>` belongs in a `do` block.
---- - `:names` lists what the session declared, `:help` says this, and `:quit` ends it, as the end of the input does.
+--- - `:names` lists what the session declared, `:help` says this, and `exit()` or `:quit` ends it,
+---   as the end of the input does.
 ---
 --- `file` is a Teal file to begin with, one with no `return` at its end: what its top level declares is in scope at the
 --- first prompt.

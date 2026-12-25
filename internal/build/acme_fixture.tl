@@ -321,7 +321,12 @@ local function new_server(): Server
 
   local function authorization_json(i: integer): Json.Value
     local a = assert(server.authorizations[i])
-    local challenges: mut {Json.Value} = {}
+    -- A CA may offer a check that has no token beside the ones the client
+    -- knows, as Pebble does.
+    local challenges: mut {Json.Value} = {
+      { type = "dns-persist-01", status = "pending", url = BASE .. "/chall/persist",
+        ["issuer-domain-names"] = { "ca.example" } },
+    }
     for j, c in ipairs(a.challenges) do
       local shown: mut {string: Json.Value} = {
         type = c.type, token = c.token, status = c.status,

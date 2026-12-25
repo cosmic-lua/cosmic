@@ -1121,6 +1121,7 @@ end
 --- after they connect, and one that sends nothing keeps no place from
 --- them.
 local function test_a_full_server_reads_a_new_connections_request_before_it_closes_it()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ limits = { connections = 2 }, idle_ns = Clock.seconds(60),
     handle = function(req: Server.Request): Server.Reply
       return { status = 200, body = req.path }

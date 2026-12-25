@@ -3,9 +3,11 @@
 
 local Agent = require("cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
+local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
 local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
 local type Provider = require("cosmic.agent.provider")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
@@ -94,6 +96,40 @@ local function test_each_output_is_kept_before_it_is_shown()
   assert(bare.text:find("kept as output", 1, true) == nil, bare.text:sub(-100))
 end
 
+--- A turn that is paused is left unfinished with its results kept, and goes on where it was, as often as it is paused.
+local function test_a_paused_turn_is_left_to_be_resumed()
+  local one: Json.Value = { content = { say_call("t1", "one") }, stop_reason = "tool_use" }
+  local s, a, db = kept({ one, one, one, one, one, one, one, text_reply("done") })
+  s.pausing = function(): boolean return true end
+  local ok, why = s:prompt("go")
+  for n = 1, 7 do
+    assert(not ok and s.paused and not s.stopped and s:unfinished() and #a.sent == n, tostring(why))
+    if n == 7 then s.pausing = nil end
+    ok, why = s:resume()
+  end
+  assert(ok == true and not s.paused and #a.sent == 8, tostring(why))
+  assert(#assert(Sessions.load(db, assert(s.id))).messages == 16)
+end
+
+--- The user's stop, and a spent budget, end the turn though it was to be paused.
+local function test_a_stop_and_a_budget_go_before_a_pause()
+  local one: Json.Value = { content = { say_call("t1", "one") }, stop_reason = "tool_use" }
+  local s, a = kept({ one, text_reply("never") })
+  local opened = false
+  s.pausing = function(): boolean
+    opened = true
+    return true
+  end
+  s.stopping = function(): boolean return #a.sent == 1 end
+  local ok, _ = s:prompt("go")
+  assert(not ok and s.stopped and not s.paused and not opened and not s:unfinished() and #a.sent == 1)
+  s, a = kept({ one, text_reply("never") })
+  s.pausing = function(): boolean return true end
+  s.budget = { turns = 1 }
+  ok, _ = s:prompt("go")
+  assert(not ok and s.spent and not s.paused and not s:unfinished() and #a.sent == 1)
+end
+
 local function test_the_user_stops_and_steers_a_turn()
   local two: Json.Value = { content = { say_call("t1", "one"), say_call("t2", "two") },
     stop_reason = "tool_use" }
@@ -145,6 +181,109 @@ local function test_the_user_stops_and_steers_a_turn()
   steered(s)
   assert(s:prompt("go"))
   assert(#a.sent == 2 and said(a, 2):find('"one more thing"', 1, true) ~= nil, said(a, 2))
+end
+
+--- A reply that begins, and then sends nothing for as long as a test may run.
+local class Stalled is Stream.Reader
+  --- What comes first; nil for nothing.
+  mut first?: string
+  mut closed: boolean
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    local first = self.first
+    self.first = nil
+    if first ~= nil then return first end
+    local slept, why = Clock.sleep(Clock.minutes(10))
+    if not slept then return nil, why end
+    return false
+  end
+
+  function close(self): (true) | (nil, Failure)
+    self.closed = true
+    return true
+  end
+end
+
+function Stalled.new(first?: string): Stalled
+  return { first = first, closed = false, skip = nil }
+end
+
+--- A stop ends a reply while the API sends nothing more, and what came of it stays in the conversation, before the
+--- request's own event; the next prompt goes on from there.
+local function test_a_stop_ends_a_reply_as_it_streams_and_keeps_its_words()
+  local wire = 'data: {"type":"message_start","message":{"role":"assistant"}}\n\n' ..
+    'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' ..
+    'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"half a "}}\n\n' ..
+    'data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n\n' ..
+    'data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"word"}}\n\n'
+  for _, silent in ipairs({ false, true }) do
+    local s, a, db = kept({ text_reply("more") })
+    local send = assert(s.send)
+    local stalled = Stalled.new()
+    local times = 0
+    s.send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+      times = times + 1
+      if times > 1 then return send(url, opts) end
+      stalled = Stalled.new(if silent then nil else wire end)
+      return { status = 200, headers = {}, body = stalled }
+    end
+    local order: mut {string} = {}
+    s.on = function(e: Agent.Event) order[#order + 1] = e.kind end
+    local asked = 0
+    -- It says so once: that is enough.
+    s.stopping = function(): boolean
+      asked = asked + 1
+      return asked == 3
+    end
+    local ok, why = s:prompt("go")
+    assert(not ok and tostring(why) == "stopped by the user" and s.stopped and stalled.closed and not s:unfinished(), tostring(why))
+    assert(table.concat(order, ",") == (if silent then "message,request" else "message,delta,delta,message,text,request" end),
+      table.concat(order, ","))
+    local rows = assert(db:rows("SELECT error FROM requests"))
+    assert(#rows == 1 and rows[1]!:text(1) == "stopped by the user")
+    s.stopping = nil
+    assert(s:prompt("and now?"))
+    local sent = said(a, 1)
+    assert((sent:find([["half a \n\nword"]], 1, true) ~= nil) == (not silent), sent)
+  end
+end
+
+--- What a request or `stopping` raises comes to the caller, and in a run of its own tasks too, which goes on after.
+local function test_an_error_while_a_request_waits_is_the_callers()
+  local function raises(set: function(s: Agent.Session), check?: function())
+    for _, inside in ipairs({ false, true }) do
+      local s = kept({ text_reply("more") })
+      s.stopping = function(): boolean return false end
+      set(s)
+      local after = false
+      local function try()
+        local fine, why = pcall(function() local _, _ = s:prompt("go") end)
+        assert(not fine and tostring(why):find("it broke", 1, true) ~= nil, tostring(why))
+        after = true
+      end
+      if inside then Poll.run(try) else try() end
+      assert(after)
+      if check ~= nil then check() end
+    end
+  end
+  raises(function(s: Agent.Session)
+    s.send = function(_: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+      error("it broke")
+    end
+  end)
+  local stalled = Stalled.new()
+  raises(function(s: Agent.Session)
+    stalled = Stalled.new()
+    s.send = function(_: string, _: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+      return { status = 200, headers = {}, body = stalled }
+    end
+    local asked = 0
+    s.stopping = function(): boolean
+      asked = asked + 1
+      if asked > 2 then error("it broke") end
+      return false
+    end
+  end, function() assert(stalled.closed) end)
 end
 
 --- The model's words reach `on` as they stream in, before the text event that holds them whole.

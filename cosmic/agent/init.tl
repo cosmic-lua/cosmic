@@ -78,7 +78,8 @@
 --- request the run was in is sent again. A turn is started again at
 --- most 5 times; after that, a new prompt goes on.
 ---
---- Ctrl-C stops the turn: the tool running is ended, the rest are
+--- Ctrl-C stops the turn: a reply that streams ends where it is, its
+--- words so far kept; the tool running is ended, the rest are
 --- given a result of stopped, and the turn is kept as stopped, not to be
 --- resumed; SIGTERM ends the agent once the turn is kept. A turn the
 --- model ended, refused or ran out of tokens is not resumed either.
@@ -101,6 +102,7 @@ local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
+local Poll = require("cosmic.poll")
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
@@ -229,8 +231,8 @@ local record Agent
     kind: TextKind
     --- What it said.
     text: string
-    --- True where the message that holds it also calls a tool: words on
-    --- the way, not the turn's answer.
+    --- True where the message that holds it also calls a tool, or the
+    --- user stopped it: words on the way, not the turn's answer.
     calls?: boolean
   end
 
@@ -259,7 +261,8 @@ local record Agent
   --- [`Agent.TextEvent`] that holds them whole. A request whose stream
   --- fails ends the turn after its pieces, with a "request" event that
   --- says so: a UI drops the partial words there. A later prompt or
-  --- resume sends the request afresh.
+  --- resume sends the request afresh. Where the user stopped it, the
+  --- words so far are the message, told before that event.
   record DeltaEvent
     --- "delta".
     kind: DeltaKind
@@ -444,8 +447,9 @@ local record Agent
     --- What the user sent while the model worked: given to the model
     --- after the tool call that runs, and the calls after it skipped.
     mut steering?: function(): {string}
-    --- Whether the user stops the turn: asked between steps, and while a
-    --- tool waits. The caller sets it; the agent sets `stopped` after.
+    --- Whether the user stops the turn: asked between steps, and ten
+    --- times a second while a request or a tool waits, until it says yes. The caller sets
+    --- it; the agent sets `stopped` after.
     mut stopping?: function(): boolean
     --- The conversation, each message as the API takes it.
     messages: mut {Json.Value}
@@ -458,6 +462,13 @@ local record Agent
     mut restarts: integer
     --- Whether its last turn ended for good: not to be resumed.
     mut ended: boolean
+    --- Asks to open a path to the tools ([`Tools.Context`] `request`). The caller sets it.
+    mut request?: function(path: string, letters: string): string?
+    --- Asked after each reply's tool results are kept: true leaves the turn there, unfinished, for a later run to resume.
+    --- The caller sets it; the agent sets `paused` after.
+    mut pausing?: function(): boolean
+    --- Whether the last turn this run ran was left so: the agent sets it.
+    mut paused: boolean
     --- Whether the user stopped the last turn this run ran (`stopping`
     --- said so): the agent sets it.
     mut stopped: boolean
@@ -584,6 +595,8 @@ Agent.BUDGET_SPENT = "the turn's budget is spent"
 local RESTARTS <const> = 5
 --- Why a turn ended, where the user stopped it.
 local STOPPED <const> = "stopped by the user"
+--- How often a request asks whether the user stopped the turn.
+local STOP_EVERY <const> = Clock.ms(100)
 -- The list prices, 2026-12 (`cosmic docs cosmic.agent.sessions` says how a request's cost is kept),
 -- with the models `fallbacks = "default"` can serve in their place: Opus 5.5, Opus 5
 -- and Opus 4.8 for Opus 5.6, Sonnet 5.5 and Sonnet 5 for Sonnet 5.6.
@@ -1257,9 +1270,10 @@ end
 --- came back: the reply, or nil and why. With `warming`, the first
 --- `warming` messages alone, asking for no reply, unstreamed: a warm
 --- request, whose reply the next request does not name. With `cut`, a
---- request for a summary of the messages before that one.
-local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cut?: integer): ({string: Json.Value}) |
-    (nil, Failure)
+--- request for a summary of the messages before that one. The words of a
+--- reply are added to `words` as they come.
+local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer, cut?: integer, words?: mut {string}):
+    ({string: Json.Value}) | (nil, Failure)
   local started = Clock.now_ns()
   -- Kept warm only from a request that came back whole and asked for a reply.
   s.sent_ns = nil
@@ -1321,14 +1335,14 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
     if provider.diagnoses and got.status == 400 and named ~= nil and named ~= "" and
         (said:find("previous_message_id", 1, true) ~= nil or said:find("diagnostics", 1, true) ~= nil) then
       s.last_reply = ""
-      return call(s, r, warming, cut)
+      return exchange(s, r, warming, cut, words)
     end
     -- Thinking holds for the instructions and tools it came under. A session gone on with may have others: an AGENTS.md
     -- changed since, other options, another cosmic, or a key that cannot read it. It goes on without that thinking.
     local refusal = provider.refuses_thinking
     if refusal ~= nil and got.status == 400 and not s.drops_thinking and said:find(refusal, 1, true) ~= nil then
       s.drops_thinking = true
-      return call(s, r, warming, cut)
+      return exchange(s, r, warming, cut, words)
     end
     r.reply = said
     return failed(Failure.new(provider.explain(got.status, said)))
@@ -1356,12 +1370,20 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
     if chunk ~= false then raw[#raw + 1] = chunk end
     return chunk
   end
+  -- Which of the reply's texts the last words were of.
+  local text_index: integer? = nil
   local reply, stream_why = provider.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
-    local words = piece.text
+    local said = piece.text
     -- A summary is no reply: its words are not shown.
-    if words ~= nil and words ~= "" and cut == nil then
-      tell(s, { kind = "delta", text = words, index = piece.index })
+    if said ~= nil and said ~= "" and cut == nil then
+      if words ~= nil then
+        if #words > 0 and piece.index ~= text_index then words[#words + 1] = "\n\n" end
+        words[#words + 1], text_index = said, piece.index
+      end
+      -- Shielded, so that a stop cuts no event short as it is written.
+      local function show() tell(s, { kind = "delta", text = said, index = piece.index }) end
+      if Poll.in_task() then Poll.shielded(show) else show() end
     end
   end)
   local _, _ = reader:close()
@@ -1386,6 +1408,55 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
   counted(s, r, reply)
   if provider.warms and cut == nil then s.sent_ns = started end
   return reply
+end
+
+--- [`exchange`], ended where it is once the user stops the turn: nil and [`STOPPED`] then, with `s.stopped` set. The
+--- API may send nothing for a long time (a tool call's input comes whole), so the request goes in a task, and this one
+--- asks meanwhile. What either raises is raised here, once the task has ended.
+local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cut?: integer, words?: mut {string}):
+    ({string: Json.Value}) | (nil, Failure)
+  local asked = s.stopping
+  if asked == nil then return exchange(s, r, warming, cut, words) end
+  local reply: {string: Json.Value}? = nil
+  local why = Failure.new(STOPPED)
+  -- What a request or `stopping` raised.
+  local raised: string? = nil
+  Poll.within(function()
+    local sending = Poll.spawn(function()
+      local fine, fault = pcall(function()
+        local got, trouble = exchange(s, r, warming, cut, words)
+        if got ~= nil then reply = got else why = trouble end
+      end)
+      if not fine then raised = tostring(fault) end
+    end)
+    local function finish_early()
+      sending:cancel()
+      Poll.shielded(function() local _, _ = sending:join() end)
+    end
+    while not sending:has_ended() do
+      local _, waited = sending:join(STOP_EVERY)
+      if sending:has_ended() then break end
+      if waited ~= nil and waited.kind == "cancelled" then
+        finish_early()
+        break
+      end
+      local answered, halted = pcall(asked)
+      if not answered or halted then
+        finish_early()
+        if not answered then
+          raised = raised or tostring(halted)
+        else
+          -- A warm request is no part of a turn.
+          s.stopped = s.stopped or warming == nil
+          if reply == nil then why, r.error = Failure.new(STOPPED), STOPPED end
+        end
+      end
+    end
+  end)
+  if raised ~= nil then error(raised, 0) end
+  local got = reply
+  if got == nil then return nil, why end
+  return got
 end
 
 --- Keeps request `r` where `s` is kept, then tells `s.on` of it.
@@ -1420,10 +1491,11 @@ local function warm(s: Agent.Session): (true) | (nil, Failure)
   return true
 end
 
---- Whether the user stopped the turn, by `s.stopping`.
+--- Whether the user stopped the turn, by `s.stopping`: once it said so, it is not asked again.
 local function stopped(s: Agent.Session): boolean
   local asked = s.stopping
-  return asked ~= nil and asked()
+  if not s.stopped and asked ~= nil then s.stopped = asked() end
+  return s.stopped
 end
 
 --- What the user sent meanwhile, by `s.steering`, less blank lines: none
@@ -1756,6 +1828,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
   local cheaper = 0
   -- Whether the last request was sent once more, as its reply failed before any piece of it came.
   local sent_again = false
+  -- Whether the last reply's tool calls ran, and their results are kept.
+  local calls_ran = false
   s.affordable = nil
   learn_context(s)
   learn_read(s)
@@ -1765,6 +1839,14 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     if over ~= nil then
       s.spent = true
       return fail(s, over)
+    end
+    local pausing = s.pausing
+    if calls_ran and pausing ~= nil and pausing() then
+      s.paused = true
+      -- The resume that follows is no new try of a turn that failed.
+      local marked, mark_why = mark(s, s.restarts - 1, false)
+      if not marked then return nil, mark_why end
+      return nil, Failure.new("the turn is paused")
     end
     -- Why the budget is spent, where the summary to come spent it.
     local summary_over: string? = nil
@@ -1798,7 +1880,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       cut = next_cut
     end
     local request = request_of(s)
-    local reply, why = call(s, request)
+    local words: mut {string} = {}
+    local reply, why = call(s, request, nil, nil, words)
     if reply == nil then
       s.refused = too_long(s, request)
       if s.refused and summary_over == nil and not stopped(s) then
@@ -1824,6 +1907,14 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     end
     spend(spent, request)
     if reply == nil then
+      -- What the user read of a reply before they stopped it stays, as the model's words.
+      local read = if stopped(s) then String.trim(table.concat(words)) else "" end
+      if read ~= "" then
+        local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = read } }) })
+        if not added then return nil, add_why end
+        request.seq = #s.messages
+        tell(s, { kind = "text", text = read, calls = true })
+      end
       local _, _ = keep_request(s, request)
       if stopped(s) then return stop(s) end
       if summary_over ~= nil then
@@ -1956,7 +2047,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           else
             local context: Tools.Context = { cwd = s.cwd, db = s.db, session = s.id,
               policy = policy, worker = s.worker,
-              mcp = s.mcp, github = s.github, stopped = asking, deadline_ns = deadline, tools = s.tools,
+              mcp = s.mcp, github = s.github, request = s.request, stopped = asking, deadline_ns = deadline, tools = s.tools,
               commands = s.commands, modules = s.modules,
               guard = if s.before == nil then nil else function(host: string, args: Tools.Object): string?
                 local touches, touches_why = code_paths(s, host, args)
@@ -2035,7 +2126,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           (if s.affordable == request.max_tokens then ", which a refusal for the credit left lowered to " ..
               tostring(s.affordable) else "" end))
     end
-    if #results == 0 then
+    calls_ran = #results > 0
+    if not calls_ran then
       if stopped(s) then return stop(s) end
       -- What the user sent while the model wrote is the next of the turn.
       local more = steering(s)
@@ -2060,7 +2152,7 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
   if not fits then return nil, fit_why end
   local room, room_why = Attachment.fits_session(s.messages, items)
   if not room then return nil, room_why end
-  s.stopped, s.spent = false, false
+  s.stopped, s.spent, s.paused = false, false, false
   local marked, mark_why = mark(s, 0, false)
   if not marked then return nil, mark_why end
   local budget = s.budget
@@ -2092,7 +2184,7 @@ local function resume(s: Agent.Session): (true) | (nil, Failure)
   if s.restarts >= RESTARTS then
     return nil, Failure.new("the turn was started again " .. String.counted(s.restarts, "time") .. "; give a prompt to go on")
   end
-  s.stopped, s.spent = false, false
+  s.stopped, s.spent, s.paused = false, false, false
   local marked, mark_why = mark(s, s.restarts + 1, false)
   if not marked then return nil, mark_why end
   return loop(s)
@@ -2137,6 +2229,9 @@ local class AgentSession is Agent.Session
   mut id?: integer
   mut restarts: integer
   mut ended: boolean
+  mut request?: function(path: string, letters: string): string?
+  mut pausing?: function(): boolean
+  mut paused: boolean
   mut stopped: boolean
   mut spent: boolean
   mut last_reply?: string
@@ -2226,7 +2321,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     worker = options.worker, mcp = options.mcp, github = github,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
-    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
+    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = nil,
     sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,

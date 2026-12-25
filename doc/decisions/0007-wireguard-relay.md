@@ -35,9 +35,12 @@ to a service that only the owner's network reaches.
 7. **It holds no WireGuard key.** The tunnel's ends encrypt, so the relay's
    owner sees when and how much, and never what.
 
-It listens on the loopback by default, in the clear. Another machine reaches
-it through a server that holds a certificate and passes WebSockets on: a page
-served over https opens only a `wss://` URL there.
+A page served over https opens only a `wss://` URL on another machine. With
+`--domain` the relay gets a certificate from an ACME authority, and serves the
+rules above over TLS alone. At port 80 it answers that authority's check of the
+name and sends the rest to https: no token is read there. With no `--domain` it
+listens on the loopback, in the clear, for a server in front that holds a
+certificate and passes WebSockets on.
 
 ## rejected alternatives
 
@@ -58,12 +61,13 @@ served over https opens only a `wss://` URL there.
 - Who holds the token and is cut off cannot be told apart from others who
   hold it: to shut one out, the owner changes the token for all.
 - A stranger gets no WebSocket, but can still open connections until the
-  server takes no more. Each lasts seconds unless it asks for something. Off
-  the loopback, a firewall or the server in front has to stop such a flood.
+  server takes no more, and so keep clients, and the authority's check, out.
+  Each lasts seconds unless it asks for something. Off the loopback, a firewall
+  or the server in front has to stop such a flood.
 - An endpoint given as a name goes where its name points as the client
   connects, so the owner trusts that name's DNS.
 - The relay writes the token to no log, but a server in front may: it comes in
-  a header that such a server does not know for a secret. The help shows how to
-  keep it out of Caddy's log.
+  a header that such a server does not know for a secret. With `--domain` there
+  is no such server.
 - A browser tells a page nothing about a refusal, so the relay's own log
   says why.
