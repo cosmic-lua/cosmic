@@ -191,7 +191,7 @@ launcher starts it: `cosmic build --arch wasi-wasm32` and `cosmic pack`
 write a wasm module of it with the program's database in its memory
 ([`internal/build/wasm_program.tl`]). It leaves out the C that needs a
 socket, a terminal or the kernel's sandbox, and
-[`core/wasm/system.c`] raises for a call of it. [`internal/build/wasm.zig`]
+in [`core/wasm/system.c`] a call of it fails with `ENOSYS`. [`internal/build/wasm.zig`]
 says what it leaves out and which flags it needs. Its cryptography is
 AWS-LC's portable C, written to take no branch or index from a secret;
 an engine that compiles wasm promises no such thing of the code it
@@ -222,8 +222,16 @@ child runs while the others wait, so nothing stops one that computes, and
 a wait in C, as SQLite's for a lock, lets no other run. A pipe
 takes 64 MB that nobody has read, then refuses more. A
 file has the mode it was given, as Linux keeps one for root, and nobody is
-held to it. A start with a sandbox, other credentials or a terminal is
+held to it but a start, which needs a mode that lets it. A start with a sandbox, other credentials or a terminal is
 refused.
+
+`cosmic test` runs there with the same worker. A test that needs what no
+page has, as a socket, a named pipe or a signal it catches, is skipped and
+says which: either a probe finds it absent before the test starts, or the
+test fails after a call that answered `ENOSYS`, and the worker reports the
+call and what the test said ([`internal/build/test_worker.tl`]). A call that
+cosmic goes on without, as `copy_file_range`, counts only where the test's
+failure says that the call is absent.
 
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes

@@ -15,11 +15,16 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
+#if !defined(__wasi__)
+#include <signal.h>
+#include <sys/wait.h>
+#endif
 
 #include "check.h"
 #include "coverage.h"
@@ -28,6 +33,8 @@
 #include "errnos.h"
 #include "fail.h"
 #include "lauxlib.h"
+#include "retry.h"
+#include "testing.h"
 #include "process.h"
 #include "profile.h"
 #include "rand.h"
@@ -356,4 +363,136 @@ int cosmic_paused (int64_t deadline, int64_t *pause) {
   struct timespec ts = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
   nanosleep(&ts, NULL);
   return cosmic_signal_caught() ? EINTR : 0;
+}
+
+/* Whether this process has a child it has not reaped, asked without
+ * reaping any, nor reading a /proc that a sandbox may hide. */
+static int has_child (lua_State *L) {
+#if defined(__wasi__)
+  lua_pushboolean(L, cosmic_wasm_has_child());
+#else
+  siginfo_t info;
+  int answer;
+  COSMIC_RETRY(answer, waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT));
+  lua_pushboolean(L, answer == 0 || errno != ECHILD);
+#endif
+  return 1;
+}
+
+/* What a hold stands in for, in the order of its arguments. */
+static const struct {
+  const char *module, *name;
+} waits[] = {
+  {"cosmic.sys", "clock_gettime"}, {"cosmic.sys", "nanosleep"},           {"cosmic.sys", "poll"},
+  {"cosmic.sys", "epoll_wait"},
+};
+#define WAITS ((int)(sizeof waits / sizeof *waits))
+
+/* The registry key of the list of functions a hold took out. */
+static const char held_waits = 0;
+
+/* Pushes the loaded module that has the `i`th wait; raises where it is not loaded. */
+static void push_waits_module (lua_State *L, int i) {
+  luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+  if (lua_getfield(L, -1, waits[i].module) != LUA_TTABLE) luaL_error(L, "hold_waits: %s is not loaded", waits[i].module);
+  lua_remove(L, -2);
+}
+
+/* Puts the functions given in the tables of the modules that have them, in
+ * place of their own. The callers read those tables at each call, so a
+ * program that never holds the clock pays nothing for this. */
+static int hold_waits (lua_State *L) {
+  for (int i = 0; i < WAITS; i++) luaL_checktype(L, i + 1, LUA_TFUNCTION);
+  lua_settop(L, WAITS);
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &held_waits) != LUA_TNIL) return luaL_error(L, "hold_waits: held already");
+  lua_createtable(L, WAITS, 0);
+  int own = lua_gettop(L);
+  for (int i = 0; i < WAITS; i++) {
+    push_waits_module(L, i);
+    lua_getfield(L, -1, waits[i].name);
+    lua_rawseti(L, own, i + 1);
+    lua_pop(L, 1);
+  }
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &held_waits);
+  for (int i = 0; i < WAITS; i++) {
+    push_waits_module(L, i);
+    lua_pushvalue(L, i + 1);
+    lua_setfield(L, -2, waits[i].name);
+    lua_pop(L, 1);
+  }
+  return 0;
+}
+
+/* Puts back what [`hold_waits`] took out; nothing where none is held. */
+static int release_waits (lua_State *L) {
+  lua_settop(L, 0);
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &held_waits) != LUA_TTABLE) return 0;
+  for (int i = 0; i < WAITS; i++) {
+    push_waits_module(L, i);
+    lua_rawgeti(L, 1, i + 1);
+    lua_setfield(L, -2, waits[i].name);
+    lua_pop(L, 1);
+  }
+  lua_pushnil(L);
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &held_waits);
+  return 0;
+}
+
+/* Puts the function given in the place of [`cosmic.sys`]'s own of that name,
+ * and returns the one that was there: a test's stand-in for any one call. */
+static int swap_call (lua_State *L) {
+  luaL_checkstring(L, 1);
+  luaL_checktype(L, 2, LUA_TFUNCTION);
+  lua_settop(L, 2);
+  push_waits_module(L, 0);
+  lua_pushvalue(L, 1);
+  if (lua_gettable(L, 3) != LUA_TFUNCTION) return luaL_error(L, "swap_call: cosmic.sys has no call %s", lua_tostring(L, 1));
+  lua_insert(L, 1);
+  lua_insert(L, 2);
+  lua_settable(L, 2);
+  lua_settop(L, 1);
+  return 1;
+}
+
+#if defined(__wasi__)
+/* The last call of a table that failed with ENOSYS, "" for none. */
+static char absent_named[48];
+static bool absent_spared;
+
+void cosmic_absent (lua_State *L, bool spared) {
+  /* A call cosmic goes on without hides none that it does not. */
+  if (spared && absent_named[0] != 0 && !absent_spared) return;
+  absent_spared = spared;
+  lua_Debug call;
+  bool named = lua_getstack(L, 0, &call) && lua_getinfo(L, "n", &call) && call.name != NULL;
+  snprintf(absent_named, sizeof absent_named, "%s", named ? call.name : "a call");
+}
+#endif
+
+/* The last call that failed as the system has none, forgotten once read, and
+ * whether cosmic goes on without it. */
+static int absent_call (lua_State *L) {
+#if defined(__wasi__)
+  if (absent_named[0] == 0) lua_pushnil(L);
+  else lua_pushstring(L, absent_named);
+  lua_pushboolean(L, absent_spared);
+  absent_named[0] = 0;
+#else
+  lua_pushnil(L);
+  lua_pushboolean(L, 0);
+#endif
+  return 2;
+}
+
+void cosmic_add_held_waits (lua_State *L) {
+  lua_pushcfunction(L, absent_call);
+  lua_setfield(L, -2, "absent_call");
+  lua_pushcfunction(L, has_child);
+  lua_setfield(L, -2, "has_child");
+  lua_pushcfunction(L, swap_call);
+  lua_setfield(L, -2, "swap_call");
+  lua_pushcfunction(L, hold_waits);
+  lua_setfield(L, -2, "hold_waits");
+  lua_pushcfunction(L, release_waits);
+  lua_setfield(L, -2, "release_waits");
 }

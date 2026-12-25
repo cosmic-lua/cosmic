@@ -14,12 +14,23 @@
 #define COSMIC_FAIL_H
 
 #include <errno.h>
+#include <stdbool.h>
 
 #include "errnos.h"
 #include "lauxlib.h"
 #include "lua.h"
 
+#if defined(__wasi__)
+/* Notes that the system has no such call as the one running, for the
+ * `absent_call` a test's worker asks (core/syscalls_basic.c); `spared` for a
+ * call that cosmic goes on without. */
+void cosmic_absent (lua_State *L, bool spared);
+#else
+static inline void cosmic_absent (lua_State *L, bool spared) { (void)L; (void)spared; }
+#endif
+
 static inline int cosmic_fail (lua_State *L, int number) {
+  if (number == ENOSYS) cosmic_absent(L, false);
   lua_pushnil(L);
   lua_pushstring(L, cosmic_errno_describe(number, NULL));
   lua_pushinteger(L, number);
@@ -27,6 +38,7 @@ static inline int cosmic_fail (lua_State *L, int number) {
 }
 
 static inline int cosmic_fail_effect (lua_State *L, int number) {
+  if (number == ENOSYS) cosmic_absent(L, false);
   lua_pushboolean(L, 0);
   lua_pushstring(L, cosmic_errno_describe(number, NULL));
   lua_pushinteger(L, number);
