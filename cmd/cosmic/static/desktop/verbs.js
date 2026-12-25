@@ -1,0 +1,124 @@
+// What the word `cosmic` does in a terminal: a few verbs are the tab's own work, whose words its program reads and says
+// (cmd/cosmic/tabos/commands.tl), the lock is the page's, and every other is cosmic itself, a program of its own.
+
+/** The help of the verbs that only this page has. */
+const OWN = {
+  lock: `usage: cosmic lock
+
+Encrypts the files and keys that this tab keeps. They are in this browser, on this computer.
+Your browser makes a passkey, which opens them each time the page loads.
+Without the passkey, nobody can open them again: not you, either.
+
+\`cosmic unlock\` takes the lock off.
+`,
+  unlock: `usage: cosmic unlock
+
+Takes the lock of \`cosmic lock\` off. The files and keys stay, and are no longer encrypted.
+`,
+  erase: `usage: cosmic erase
+
+Erases the files and keys that this tab keeps, after it has asked you.
+`,
+};
+
+export class Verbs {
+  /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. `agent` is the agent whose terminal it is. */
+  constructor(terminal, kernel, tab, agent, mixed, noted) { Object.assign(this, {terminal, kernel, tab, agent, mixed, noted, stop: null}); }
+  /** Waits for `promise`, or fails once Ctrl-C is pressed. */
+  held(promise, undo) {
+    return new Promise((done, fail) => {
+      this.stop = () => { undo?.(); fail(Object.assign(new Error('stopped'), {stopped: true})); };
+      promise.then(done, fail);
+    }).finally(() => { this.stop = null; });
+  }
+
+  /** Runs `cosmic` with `words`: its status. `io.out` and `io.err` take text or bytes, `io.terminal` says whether it reads what
+   *  is typed, `io.cwd` and `io.env` are what the shell gives it, and `io.begun` takes the program once it is started. */
+  async run(words, io) {
+    const {tab} = this, [verb, ...rest] = words;
+    // Each of these may ask for a secret, also where it fails before it does.
+    if (/^(key|lock|unlock|erase|wireguard)$/.test(verb ?? '') || rest.includes('key')) io.asks?.();
+    if (this.agent && /^(tailscale|wireguard|lock|unlock|erase|key|agent)$/.test(verb ?? '')) throw new Error(`\`cosmic ${verb}\` is the person's to run, in a terminal of their own`);
+    // The page's own verbs are not in cosmic's help, and none of them takes a word: `cosmic lock --help` must not lock.
+    const which = verb === 'help' && rest.length === 1 ? rest[0] : verb, about = Object.hasOwn(OWN, which ?? '') ? OWN[which] : null;
+    if (about && (verb === 'help' || rest.includes('--help') || rest.includes('-h'))) { io.out(about); return; }
+    if (about && rest.length) throw new Error(`cosmic ${verb} takes no words, and nothing was done; \`cosmic help ${verb}\` says what it does`);
+    if (!this.agent && ((/^(tailscale|wireguard)$/.test(verb) && /^(up|down|logout|serve)$/.test(rest[0])) || /^(un)?lock$/.test(verb))) await this.kernel.wary({mixed: this.mixed()}, `run “cosmic ${words.join(' ').slice(0, 300)}”`);
+    if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.asked(words, io);
+    if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.asked(words, io);
+    if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it. Ctrl-C goes on without.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
+    if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
+    if (verb === 'erase') {
+      const sure = await this.held(this.terminal.ask('Erase the keys and files of this tab? Type yes: '));
+      if (sure.trim() === 'yes') await tab.erase(); else io.out('Nothing was erased.\n');
+      return;
+    }
+    // Here the page keeps the keys, as no program in the tab is to read one.
+    if (verb === 'agent' && rest[0] === 'key') return this.asked(rest, io);
+    if (verb === 'key') return this.asked(words, io);
+    if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !(await tab.hello()).models.length && !rest.includes('--help')) throw new Error('there is no key for a model yet: `cosmic key anthropic`, `cosmic key openai` or `cosmic key openrouter` keeps one');
+    if (verb === 'repl' && io.terminal && !rest.includes('--prompt')) rest.unshift('--prompt');
+    // An agent's sandbox here is the instance its snippets run in.
+    if (verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') && !rest.some(word => word.startsWith('--sandbox'))) rest.splice(1, 0, '--sandbox', 'off');
+    if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
+    this.terminal.named?.(['cosmic', ...words].join(' '));
+    // The window of the chat has the same sessions, and one program at a time has a session.
+    const works = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? ''), goes_on = verb === 'agent' && (rest[0] === 'resume' || rest.some(word => /^--(continue|session)(=|$)/.test(word)));
+    const usual = '/home/tab/.local/share', given = new URL(io.env.XDG_DATA_HOME || (io.env.HOME ?? '/home/tab') + '/.local/share', 'file:///').pathname.replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
+    let sessions = given;
+    // One program at a time writes the sessions: where another does, a new one has its own.
+    if ((goes_on || works) && tab.talking?.(given)) {
+      if (goes_on || given !== usual || this.agent) throw new Error('an agent works on these sessions already, in a chat or in another terminal: stop it first');
+      sessions = tab.beside(); io.err(`Another agent works, so this session is kept apart: XDG_DATA_HOME=${sessions} cosmic agent resume\n`, 'soft');
+    }
+    const own = works ? tab.agent(this.terminal) : null;
+    if (own) Object.assign(own, {sessions, goes_on, chats: goes_on || rest[0] === 'chat'});
+    const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, mixed: this.mixed(), noted: this.noted, draws: io.draws, terminal: io.terminal, env: {...io.env, ...(sessions === given ? {} : {XDG_DATA_HOME: sessions}), PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
+    io.begun(program); own?.begin(program);
+    const typed = verb === 'repl' && io.terminal;
+    if (typed) this.terminal.hues.by(text => tab.colors(text, 'repl.tl'));
+    let status;
+    try { status = await program.done; } finally { own?.end(); if (typed) this.terminal.hues.by(null); }
+    this.terminal.named?.('');
+    await this.kernel.saving;
+    return status;
+  }
+
+  /** A command that the tab's program reads: what it asks the page to do first, and then what it says. */
+  async asked(words, io) {
+    const {tab, terminal} = this, ask = {words, cwd: io.cwd}, held = more => this.held(tab.command({...ask, ...more}), words[0] === 'wireguard' ? tab.cancel : undefined);
+    let got = await held({});
+    if (got.seal) io.asks?.();
+    if (got.seal) await this.quietly(async () => {
+      await this.seal(io, got.begins);
+      if (!got.question) return;
+      if (got.link) { terminal.print(got.before); terminal.link(got.link); terminal.print('\n\n'); }
+      ask.typed = (await this.held(terminal.ask(got.question, true))).trim();
+    });
+    if (got.join) await this.held(tab.up({...got.join, login: url => { terminal.print('To add this tab to your tailnet, sign in and approve it:\n\n  '); terminal.link(url); terminal.print('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
+    if (got.ends) await tab[got.ends](); else if (got.seal || got.join) got = await held({again: true, locked: tab.locked()});
+    io.out(got.text);
+  }
+
+  /** Does `work`, which asks for a key: what is typed ahead of the question is not shown, and goes to nothing else. */
+  async quietly(work) { this.terminal.hush(true); try { return await work(); } finally { this.terminal.hush(false); } }
+  /** Offers a passkey before the first secret is kept, so that it is written open only for whoever says so, once. `begins` is
+   *  how the key does that is asked for next, if one is. */
+  async seal(io, begins) {
+    // Drawn at once, as the questions are: what goes by the shell would come after them.
+    const {tab} = this, say = text => this.terminal.print(text);
+    if (!io.terminal) return;
+    let ask = 'What you keep here can be sealed, so that only your passkey opens it. A lost passkey means lost files.\n\nEnter makes one, n goes on without: ', early = null;
+    while (tab.unsealed()) {
+      const said = (await this.held(this.terminal.ask(ask, true))).trim();
+      if (/^no?$/i.test(said)) { await tab.leave_open(); say('`cosmic lock` does it later.\n\n'); break; }
+      ask = 'Enter makes a passkey, n goes on without: ';
+      // Anything else is no answer. A key that came already is for the next question.
+      if (!/^(y|yes)?$/i.test(said)) { if (begins && /^\S{12,}$/.test(said) && said.startsWith(begins)) early = said; continue; }
+      if (!tab.unsealed()) break;
+      say('Your browser asks twice: to make a passkey, then to use it.\n');
+      try { await this.held(tab.lock(), tab.unask); say('Sealed. Your passkey opens this tab the next time you load the page.\n\n'); } catch (error) { if (error.stopped) throw error; say(`It is not sealed: ${error.message}\n\n`); }
+    }
+    if (early !== null) this.terminal.queue.unshift(early);
+  }
+}

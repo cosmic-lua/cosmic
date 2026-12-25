@@ -77,5 +77,5 @@ those that it has. Some faces differ from the GNU ones:
 ## in a web page
 
 A cosmic program built as WebAssembly has the same shell. What the page's
-system does not have, a command says: files there have no modes, links or
-owners, and `ps` and `free` have nothing to read.
+system does not have, a command says: files there have no links or owners,
+there is no `umask`, and `ps` and `free` have nothing to read.

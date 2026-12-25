@@ -1,0 +1,89 @@
+# desktop
+
+The page at https://use.cosmic.as: a desktop in a browser tab whose terminal runs cosmic. `cosmic desktop` serves it from
+the cosmic's own file; here is what publishes it for a server of plain files, and what tests it.
+
+- `../cmd/cosmic/static/desktop/` is the page, which a cosmic carries. Its `host.mjs` is a link to that of `core/wasm`.
+- `programs.sh` makes its programs in `out/`, which are not kept here: `core.wasm`, the core of both, and the databases of
+  `cosmic` and of `tabos` (`cmd/cosmic/tabos`) in parts of 256 KB. The pages a start reads lie in the first parts,
+  so the page starts with those and loads the rest behind the prompt; a program that reads a part before it has come
+  fetches it. Any server of plain files will do: no part of a file is ever asked for.
+- `../cmd/cosmic/tabos/` is the tab's own node, its store and the sites of the tailnet.
+- [`chat.js`] is the window of `open chat`: `cosmic agent rpc` shown as messages, in the sessions that `cosmic agent chat`
+  has too. A question of the page lies in it as long as it is seen whole there.
+  `ask` shows a question there with buttons or a form. It waits for nobody: what the person presses is their next message, and
+  the question is kept, as the secret `chat.asks`, until they say something.
+- [`agent.js`] is what `cosmic agent` may see and do at the desktop: all that is on it, with no question. It must ask before it
+  opens a site, reaches a host, changes the settings of a git repository that no agent made, or closes what would be lost. A
+  file of the person's that it changes stays as it was in `.old/`, and the chat has an Undo. The secret `touched` says which
+  files agents wrote: a program of the person's that may run one asks before it connects.
+  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
+  and the files' names.
+- All use the desktop by the same calls (`look`, `open`, `draw`, `arrange`, `wait`, `agent`, … in [`agent.js`]): an agent as
+  the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, a drawing as `cosmic.desk(call, args)`, and a program at the
+  socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
+  `cosmic.on` hear of it.
+- A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
+  the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it read
+  (kept for an app in the secret `reads`), and the two above; what goes wrong in it is told to the agent, which tries it with
+  `script`. It has the look of the desktop, whose variables every page of a file can use. Any other page of a file asks once. One drawn with `app` is the file `apps/NAME.html`: it opens again with the desktop, unless the address has `?plain`
+  or the last two starts did not last, and is there again at the start after.
+- No content policy stops every connection of a page: a `link` connects ahead, and so does Chromium before it goes to another
+  address. So a page with scripts lies in a frame that `sw.js` answers with `Connection-Allowlist`, which Chrome knows since
+  152. In another browser the page stands without its scripts, until the person presses "Run them anyway". [`tests/wall.cjs`]
+  holds the ways out; it needs Playwright's `chromium` channel, as its headless shell connects ahead for no page.
+- `picture` gives the agent an image of a page it drew, which [`frame.html`] makes inside the page: no part of the rest of the
+  desktop is in it. A page may be written with components, `<c-card title="…">…</c-card>`: a file
+  `components/NAME.html` of the person's or an agent's, or one of those in [`cmd/cosmic/tabos/components.tl`].
+- [`comment.js`] offers a button for words that the person selects in a talk, a file or a terminal while a chat is open: they
+  stand above the message field with where they are from, and go with the next message.
+- [`hear.js`] records what the person says after a press on the microphone. The recording goes to OpenRouter or OpenAI, by the
+  key that the tab holds, and the words come into the message field, to be read before they are sent.
+- "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
+  made of it goes to the store as a typed one does.
+- Several agents work at once, each in a chat (`open agent`) with sessions of its own in `.local/share/chat-N`, as two programs
+  cannot write one database; the first chat shares those of the terminals. Six work at a time, and they write 40 messages
+  to one another before the person must do something for them, as each costs money. So a page writes to an agent only where
+  the person clicks in it, one `agent` or `tell` for each click, which [`frame.html`] tells and no script of a page can
+  feign; and a program that may run an agent's file asks first. A chat that is closed opens again with
+  `open chat N`, and its program ends a minute after its last turn, until the next.
+- [`look.js`] lays the file `desktop.css` over the style. It is off while the page asks something, so that no style changes
+  what a question looks like, and at the address with `?plain`.
+- `cards.mjs` draws the previews that chat apps show for each address, from [`cmd/cosmic/tabos/story.tl`]; `publish.sh` runs it.
+- `serve.mjs` serves the page at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
+- [`sw.js`] keeps a whole version for a start with no network. To end it in every browser that has it, publish
+  [`sw-off.js`] in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
+- `tests/` drive the page with Playwright: `node desktop/tests/run.mjs`, after a boot with `-Dboot-cores=all` and `programs.sh`.
+
+A link can bring the key to join a tailnet with ([`invite.js`]):
+`https://use.cosmic.as/#auth-key=KEY`, and for a control server of your own `&login-server=https://headscale.example.com`,
+with `&control-key=mkey:…` where that server does not let a page read its key. The page names the server and asks first.
+What follows the `#` reaches no server, and the page takes it out of the address bar at once; the browser's history may
+still hold it, so make a key that serves once and ends soon. [`tests/exit.cjs`] tests the link and the exit node.
+
+`cosmic wireguard up home.conf --relay=wss://relay.example.com/` brings up a tunnel to a plain WireGuard peer, with a
+tailnet or without one. A browser sends no UDP, so `cosmic wireguard relay` has to run on a machine that reaches the
+peer (`--origin` names this page). The relay sees only what WireGuard encrypted. A host goes to the tailnet, then to the
+tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. The names and addresses of a tailnet that
+the tab is on go to it alone, and those of the config's `DNS` domains to the tunnel alone. A tunnel that takes most
+addresses is one for everything: while it is not up, nothing goes another way, until `cosmic wireguard down`. Not so are
+the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and `git` with a GitHub
+token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
+[`tests/wireguard.cjs`] tests it.
+
+[`agent.js`]: ../cmd/cosmic/static/desktop/agent.js
+[`chat.js`]: ../cmd/cosmic/static/desktop/chat.js
+[`cmd/cosmic/tabos/components.tl`]: ../cmd/cosmic/tabos/components.tl
+[`cmd/cosmic/tabos/desktop.tl`]: ../cmd/cosmic/tabos/desktop.tl
+[`cmd/cosmic/tabos/story.tl`]: ../cmd/cosmic/tabos/story.tl
+[`comment.js`]: ../cmd/cosmic/static/desktop/comment.js
+[`events.js`]: ../cmd/cosmic/static/desktop/events.js
+[`frame.html`]: ../cmd/cosmic/static/desktop/frame.html
+[`hear.js`]: ../cmd/cosmic/static/desktop/hear.js
+[`invite.js`]: ../cmd/cosmic/static/desktop/invite.js
+[`look.js`]: ../cmd/cosmic/static/desktop/look.js
+[`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
+[`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
+[`tests/exit.cjs`]: tests/exit.cjs
+[`tests/wall.cjs`]: tests/wall.cjs
+[`tests/wireguard.cjs`]: tests/wireguard.cjs

@@ -666,6 +666,7 @@ export class PrivateFiles {
     return bytes;
   }
   chmod(bytes, mode) {
+    if (bytes.mode === mode) return;
     bytes.mode = mode;
     if (bytes.named) bytes.name({path: bytes.path, kind: bytes.kind, ...bytes.about()});
   }

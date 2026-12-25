@@ -575,8 +575,8 @@ local class Command
     local open = self.host:descriptor(1)
     local fd = if open ~= nil and open.output == self.out then open.fd else nil end
     if fd == nil then return nil end
-    -- A page's shell has a terminal, though no system says so.
-    if not Proc.tty(fd) and not Machine.in_page() then return nil end
+    -- A page's shell has a terminal where it began, though no system says so.
+    if not Proc.tty(fd) and not (Machine.in_page() and fd <= 2) then return nil end
     local said = math.tointeger(tonumber(self.host:get("COLUMNS") or ""))
     if said ~= nil and said > 0 then return said end
     local size, _ = sys.winsize(fd)

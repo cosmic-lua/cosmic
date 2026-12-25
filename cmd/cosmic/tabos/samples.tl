@@ -60,6 +60,8 @@ local LINES <const> = "dodgerblue"
 local STARS <const> = "white"
 local NAMES <const> = "lightskyblue"
 local DUST <const> = 900
+-- A ring for the star that belonged nowhere: true, or false.
+local RING <const>: boolean = false
 
 local db = assert(Sqlite.memory())
 assert(CsvFile.load(db, "stars", { path = "stars.csv" }))
@@ -78,18 +80,21 @@ end
 -- Each constellation is one line through its stars, in the order of the file.
 local FIGURES <const> = [[
   SELECT group_concat(round(960 * (1 - hours / 24.0), 1) || ',' || round(520 * (92 - degrees) / 155.0, 1), ' ')
-  FROM (SELECT * FROM stars ORDER BY rowid) GROUP BY constellation]]
+  FROM (SELECT * FROM stars WHERE constellation IS NOT NULL ORDER BY rowid) GROUP BY constellation]]
 for _, row in ipairs(assert(db:rows(FIGURES))) do
   drawn[#drawn + 1] = Svg.el("polyline", { points = row:text(1), fill = "none", stroke = LINES, opacity = 0.5 })
 end
 
 -- The brighter the star, the larger the dot and its glow. A magnitude is less where a star is brighter.
-local stars = assert(db:rows("SELECT coalesce(name, ''), hours, degrees, magnitude FROM stars"))
+local stars = assert(db:rows("SELECT coalesce(name, ''), hours, degrees, magnitude, hours = 11.90 AND degrees = -49.50 FROM stars"))
 for _, row in ipairs(stars) do
   local x, y = 960 * (1 - (row:number(2) / 24)), (520 * (92 - row:number(3))) / 155
   local size = 2.7 - (row:number(4) * 0.6)
   drawn[#drawn + 1] = Svg.circle(x, y, size * 5, { fill = "url(#glow)" })
   drawn[#drawn + 1] = Svg.circle(x, y, size, { fill = STARS })
+  if RING and row:integer(5) == 1 then
+    drawn[#drawn + 1] = Svg.el("ellipse", { cx = x, cy = y, rx = size * 3.6, ry = size * 1.2, fill = "none", stroke = "gold", transform = ("rotate(-20 %.1f %.1f)"):format(x, y) })
+  end
   if size > 1.8 then
     drawn[#drawn + 1] = Svg.text(x + 9, y + 4, row:text(1), { fill = NAMES, opacity = 0.8 })
   end
@@ -106,10 +111,10 @@ local CsvFile = require("cosmic.csv.file")
 
 print("Looking...")
 for _, row in ipairs(assert(CsvFile.read("stars.csv"))) do
-  local name, constellation, hours = row[1], row[2], row[3]
+  local name, constellation, hours = row[1] or "", row[2] or "", row[3] or ""
   if constelation == "" then
     print("Found one, at " .. hours .. " hours.")
-    if name == "" then print("It has no name.") end
+    print(if name == "" then "It has no name." else "Its name is " .. name .. "." end)
   end
 end
 ]==],
@@ -117,17 +122,29 @@ end
 --- Notes in a SQLite database: 'cosmic notes.tl Buy milk' adds one, 'cosmic notes.tl' lists them.
 local Sqlite = require("cosmic.sqlite")
 
+-- What stood here before you came.
+local BEFORE <const> = {
+  "Night 1. The sky is dark. I will draw it myself, one star for each line of a file.",
+  "Night 9. There is a star in the south that is in no book. I counted twice.",
+  "Night 11. I began a program to find it. It does not start, and I cannot see why.",
+  "Night 12. I have to go. Whoever comes next: mend it, name the star, and leave me a word.",
+}
+
 return function(words: {string}): integer
   local db = assert(Sqlite.open("notes.db", { writable = true, create = true }))
   assert(db:exec("CREATE TABLE IF NOT EXISTS note (id INTEGER PRIMARY KEY, text TEXT NOT NULL)"))
+  if #assert(db:rows("SELECT id FROM note LIMIT 1")) == 0 then
+    for _, text in ipairs(BEFORE) do
+      assert(db:run("INSERT INTO note (text) VALUES (?1)", { text }))
+    end
+  end
   if #words > 0 then
     assert(db:run("INSERT INTO note (text) VALUES (?1)", { table.concat(words, " ") }))
   end
   local notes = assert(db:rows("SELECT id, text FROM note ORDER BY id"))
   for _, row in ipairs(notes) do
-    print(row:integer(1), row:text(2))
+    print(tostring(row:integer(1)) .. ". " .. row:text(2))
   end
-  if #notes == 0 then print("No notes yet.") end
   assert(db:close())
   return 0
 end

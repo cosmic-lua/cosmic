@@ -7,6 +7,7 @@ local Failure = require("cosmic.failure")
 local HtmlMarkdown = require("cosmic.html.markdown")
 local HtmlTree = require("cosmic.html.tree")
 local Json = require("cosmic.json")
+local Mcp = require("cosmic.mcp")
 local McpServer = require("cosmic.mcp.server")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
@@ -21,7 +22,7 @@ end
 
 local record Window
   --- its number, which the other tools take
-  id: integer
+  window: integer
   --- "terminal", "site", "file", "drawing", "editor", "machines", "files", "guide", "log" or "chat"
   kind: string
   --- its title
@@ -38,8 +39,8 @@ local record Window
   yours: boolean
   --- the file that a drawing is kept in: a change to it shows in the window
   file?: string
-  --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit
-  problems?: {string}
+  --- of a page: what its scripts raised, and what did not load; just drawn, also what does not fit; empty where all is well
+  problems: {string}
 end
 
 local record Desktop
@@ -104,9 +105,54 @@ local record Draw
   height?: integer
 end
 
+local record Field
+  --- what stands before it, and names its value in the answer
+  name: string
+  --- "text", "long" (of several lines), "number", "date" or "yes" (a box to tick); "text" without it
+  kind?: string
+  --- the values to pick from, in place of a kind
+  options?: {string}
+  --- what stands in it at first; "yes" ticks a box
+  value?: string
+end
+
+local record Question
+  text: string
+  --- a button for each
+  choices?: {string}
+  --- a form; its values come with the choice, as lines NAME: VALUE
+  fields?: {Field}
+end
+
+local record Asked
+  --- what to do now
+  next: string
+end
+
+local record Script
+  --- the window of a drawing of yours
+  window: integer
+  --- the body of an async function; `await press("ArrowRight")` in it presses a key
+  js: string
+end
+
+local record Tried
+  --- what it returned, as JSON
+  value?: string
+  --- what the page shows then
+  text: string
+  --- what the page's scripts raised, since it was drawn
+  problems: {string}
+end
+
+local record Picture
+  --- the window of a drawing of yours
+  window: integer
+end
+
 local record Place
   --- the window's number
-  id: integer
+  window: integer
   x?: integer
   y?: integer
   width?: integer
@@ -139,9 +185,11 @@ local record Style
 end
 
 local record Look
-  --- desktop.css
+  --- desktop.css: "" while nothing is changed
   css: string
-  --- the desktop's own style, where no css is given: its variables stand in :root
+  --- the variables of :root by name, such as ["--paper"], with their values now
+  variables: {string: string}
+  --- the desktop's own style, where no css is given
   base?: string
   --- what is wrong with it, such as text that is hard to read; mend it
   problems: {string}
@@ -248,6 +296,17 @@ local function said(kind: string, body: string): (string) | (nil, Failure)
   return HtmlMarkdown.write(tree)
 end
 
+--- The picture of `window`, as the page draws it for `ask`: bytes that nothing here reads.
+local function pictured(ask: Ask, window: integer): (Mcp.ToolResult) | (nil, Failure)
+  local got, why = ask("picture", { window = window })
+  if got == nil then return nil, why end
+  local kind, data = got["type"], got["body"]
+  if not (kind is string) or not (data is string) then
+    return nil, Failure.new("the page gave no picture")
+  end
+  return Mcp.result({ { type = "image", mimeType = kind, data = data } })
+end
+
 --- The most bytes of a text in one answer, which a call of a snippet carries twice, as text and as data, within 512 KB.
 local PART <const> = 100000
 
@@ -317,6 +376,27 @@ function DesktopServer.new(ask: Ask): McpServer.Instance
         description = "Shows a page that you write in a window of yours: a chart, a table, a small tool. Mend what `problems` names.",
         call = function(args: Draw, _: McpServer.Call): (Window) | (nil, Failure)
           return put(ask, "draw", Shape.record_of("Window"), args)
+        end,
+      }),
+      McpServer.structured_tool(Shape.record_of("Question"), Shape.record_of("Asked"), {
+        name = "ask",
+        description = "Asks the person in the chat, with buttons or a form. It does not wait: end your turn, and the answer is their next message.",
+        call = function(args: Question, _: McpServer.Call): (Asked) | (nil, Failure)
+          return put(ask, "ask", Shape.record_of("Asked"), args)
+        end,
+      }),
+      McpServer.structured_tool(Shape.record_of("Script"), Shape.record_of("Tried"), {
+        name = "script",
+        description = "Runs JavaScript in a drawing of yours, to try it: press its keys and buttons, and see what it shows.",
+        call = function(args: Script, _: McpServer.Call): (Tried) | (nil, Failure)
+          return put(ask, "script", Shape.record_of("Tried"), args)
+        end,
+      }),
+      McpServer.tool(Shape.record_of("Picture"), {
+        name = "picture",
+        description = "A picture of a drawing of yours as the person sees it: Host.show takes the answer, and has you see it.",
+        call = function(args: Picture, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+          return pictured(ask, args.window)
         end,
       }),
       McpServer.structured_tool(Shape.record_of("Style"), Shape.record_of("Look"), {

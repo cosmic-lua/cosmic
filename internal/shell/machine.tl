@@ -11,7 +11,7 @@ end
 local named, _ = sys.uname()
 local served <const> = if Wasm.here then Env.get("COSMIC_SHELL_PAGE") or "" else "" end
 
---- Whether the shell runs as WebAssembly, where files have no modes, links or owners.
+--- Whether the shell runs as WebAssembly, where a file has no owner, and its directory no links that last.
 function Machine.in_wasm(): boolean
   return Wasm.here
 end
