@@ -41,8 +41,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - The window of files is such an app as well, [`apps/files.tl`], which the page carries. A file [`apps/files.tl`] on the desktop takes its
   place, and `edit apps/files.tl` begins with the one that the page carries; without that file it is back. A changed app is run beside the
   program that the window has, and takes its place once it shows something. What is typed stays. One that does not work leaves the window as it
-  was, which says why. [`tests/files.cjs`] tests this. To make another window such an app, write it in `apps/`, link it in the page's `apps/`, and
-  name it in `OWN` of [`app.js`].
+  was, which says why. The one that the page carries runs before it is opened, but not
+  on a phone, so that its window shows at once; the person's own waits for them. [`tests/files.cjs`] tests this. To make another
+  window such an app, write it in `apps/`, link it in the page's `apps/`, and name it in `OWN` of [`app.js`].
 - Cmd-F, or Ctrl-F, finds words in the window in front ([`find.js`]). It marks them by the browser's highlight API, so nothing in the window
   changes, and it finds what is out of sight. A page in a frame looks in itself, with the same code. [`tests/find.cjs`] tests
   this.
