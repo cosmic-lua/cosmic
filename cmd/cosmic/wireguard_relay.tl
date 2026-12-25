@@ -3,8 +3,10 @@
 --- ([`cmd.cosmic.help.wireguard`]) says what it does, and
 --- doc/decisions/0007-wireguard-relay.md what it may never do.
 
+local Acme = require("cosmic.acme")
 local Clock = require("cosmic.clock")
 local type Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local ProxyLine = require("cmd.cosmic.proxy_line")
 local Relay = require("cosmic.wireguard.relay")
@@ -22,6 +24,17 @@ local record WireguardRelay
     origins: {string}
     --- Where the relay listens.
     at: ProxyLine.At
+    --- Its certificate; nil to serve in the clear.
+    public?: Public
+  end
+  --- A relay with a certificate of its own.
+  record Public
+    --- The name the certificate is for.
+    domain: string
+    --- What gets and renews it.
+    auto: Acme.Auto
+    --- Where the CA's check comes, in the clear.
+    check: Net.Address
   end
 end
 
@@ -33,25 +46,45 @@ local CONNECTIONS <const> = 256
 --- a connection.
 local HEAD_NS <const>, HEAD_BYTES <const> = Clock.seconds(5), 8 * 1024
 
+--- The port of `https://` and `wss://` URLs, and the one where a CA checks a name.
+local HTTPS <const>, CHECK <const> = 443, 80
+
 --- Serves the relay until a signal stops it: the exit code. `err` takes each line, and `on_ready` is given the address
---- it listens at, and the server.
+--- it listens at, the server, and the address where the CA's check comes.
 function WireguardRelay.serve(plan: WireguardRelay.Plan, err: function(line: string),
-                              on_ready?: function(at: Net.Address, server: Net.Server)): integer
+                              on_ready?: function(at: Net.Address, server: Net.Server, check?: Net.Address)): integer
   -- What a client or a name server wrote may be in a line.
   local function say(line: string)
     err("cosmic: wireguard: " .. bare.escape(line, { strict_utf8 = true }))
   end
+  local public = plan.public
+  local relay = Relay.new({ endpoints = plan.endpoints, token = plan.token, clients = CLIENTS, origins = plan.origins,
+    log = say })
   local ok, why = Server.serve{
     listeners = { plan.at.address },
+    clear = if public ~= nil then { public.check } else nil end,
+    tls = if public ~= nil then public.auto.certs else nil end,
     limits = { connections = CONNECTIONS, upgrades = CLIENTS, head_bytes = HEAD_BYTES, body_bytes = 1 },
     head_ns = HEAD_NS,
-    handle = Relay.new({ endpoints = plan.endpoints, token = plan.token, clients = CLIENTS, origins = plan.origins,
-      log = say }),
+    -- In the clear, the CA's check alone is answered: the relay is never asked, so no token is taken there.
+    handle = if public ~= nil then public.auto:handler(relay) else relay end,
+    on_listen = function(_: {Net.Address}, _: Net.Server)
+      if public ~= nil then
+        say("loads the certificate of " .. public.domain .. "; a new one is asked for, and checked at port 80, where none is kept")
+      end
+    end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local bound = addresses[1]!
-      say(("relays to %s; clients connect to ws://%s/%s"):format(table.concat(plan.endpoints, " "), plan.at.shown,
-        if Net.loopback(bound.host!) then "" else ", which is not encrypted: the token crosses that network in the clear" end))
-      if on_ready ~= nil then on_ready(bound, server) end
+      local url: string
+      if public ~= nil then
+        url = "wss://" .. public.domain .. (if plan.at.address.port == HTTPS then "" else ":" .. tostring(bound.port!) end) .. "/"
+      elseif Net.loopback(bound.host!) then
+        url = "ws://" .. plan.at.shown .. "/"
+      else
+        url = "ws://" .. plan.at.shown .. "/, which is not encrypted: the token crosses that network in the clear"
+      end
+      say("relays to " .. table.concat(plan.endpoints, " ") .. "; clients connect to " .. url)
+      if on_ready ~= nil then on_ready(bound, server, addresses[2]) end
     end,
     -- A failure's stack is many lines.
     on_error = function(trouble: string)
@@ -63,6 +96,58 @@ function WireguardRelay.serve(plan: WireguardRelay.Plan, err: function(line: str
     return bare.undone
   end
   return bare.ok
+end
+
+--- Whether `name` has the form of a DNS name that a CA certifies: labels with a dot between them, and no address.
+local function is_domain(name: string): boolean
+  if #name > 253 or name:find("%.%d+$") ~= nil then return false end
+  local labels = 0
+  for label in (name .. "."):gmatch("([^.]*)%.") do
+    if #label > 63 or label:find("^%w[%w-]*$") == nil or label:sub(-1) == "-" then return false end
+    labels = labels + 1
+  end
+  return labels > 1
+end
+
+--- What `parsed` says of the relay's certificate, nil where it asks for none, and why it is refused, "" where it is not.
+--- `at` is where the relay listens.
+local function public_of(parsed: Flags.Parsed, at: ProxyLine.At): WireguardRelay.Public?, string
+  local given, directory, agreed = parsed.values["--domain"], parsed.values["--directory"], parsed.set["--agree-tos"] == true
+  local state = parsed.values["--state"]
+  if given == nil then
+    if directory ~= nil or state ~= nil or agreed then
+      return nil, "--agree-tos, --directory and --state are for the certificate of a --domain"
+    end
+    return nil, ""
+  end
+  local domain = given:lower()
+  if not is_domain(domain) then
+    return nil, "--domain takes this machine's public name, such as relay.example.com"
+  end
+  if directory ~= nil and directory:sub(1, 8):lower() ~= "https://" then
+    return nil, "--directory is an https URL"
+  end
+  if not agreed then
+    return nil, "--domain asks a certificate authority for a certificate: accept its terms of service with --agree-tos" ..
+      (if directory == nil then " (Let's Encrypt's are at https://letsencrypt.org/repository/)" else "" end)
+  end
+  if at.address.port == CHECK then
+    return nil, "--listen: port 80 is where the certificate authority checks the name"
+  end
+  if state == "" then return nil, "--state takes a directory" end
+  local dir = state
+  if dir == nil then
+    local base, why = Fs.data_dir("cosmic")
+    if base == nil then
+      return nil, "no default state directory (" .. tostring(why) .. "); give --state"
+    end
+    dir = base .. "/wireguard-relay/" .. domain
+  end
+  return {
+    domain = domain, check = Net.tcp(at.address.host!, CHECK),
+    -- Let's Encrypt offers no post-quantum key exchange. What it is sent is public: the name, and signatures.
+    auto = Acme.auto({ names = { domain }, dir = dir, terms_agreed = true, directory = directory, classical = true }),
+  }, ""
 end
 
 --- Reads `parsed`, the line after `relay`, and its token's file with `read`, and gives the plan to `start`: its exit
@@ -87,8 +172,11 @@ function WireguardRelay.run(parsed: Flags.Parsed, read: function(path: string): 
       return refuse("--origin takes a site as a browser names it, such as https://app.example.com, with no path")
     end
   end
-  local at, astray = ProxyLine.listen(parsed.values["--listen"]!)
+  local at, astray = ProxyLine.listen(parsed.values["--listen"] or
+      (if parsed.values["--domain"] ~= nil then "0.0.0.0:443" else "127.0.0.1:1081" end))
   if at == nil then return refuse(astray) end
+  local public, unfit = public_of(parsed, at)
+  if unfit ~= "" then return refuse(unfit) end
   local file = parsed.values["--token-file"]
   if file == nil then
     return refuse("relay needs --token-file, so that no stranger can send packets with it: " ..
@@ -106,7 +194,7 @@ function WireguardRelay.run(parsed: Flags.Parsed, read: function(path: string): 
       file, Relay.TOKEN_LEAST))
     return bare.undone
   end
-  return start({ endpoints = endpoints, token = token, origins = origins, at = at })
+  return start({ endpoints = endpoints, token = token, origins = origins, at = at, public = public })
 end
 
 return WireguardRelay
