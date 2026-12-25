@@ -169,6 +169,7 @@ end
 
 --- Runs `serve` on the server's side of a loopback connection and `body`
 --- with a client on the other, in one run; raises what either raises.
+--- The client reads the end of the connection where `serve` returns.
 --- `read_ns` is the client connection's timeout, and `writer` makes what
 --- the client writes to, where it is not the connection.
 local function exchange(serve: function(conn: Net.Conn), body: function(client: H2.Client), opts?: H2.ClientOptions,
@@ -178,6 +179,11 @@ local function exchange(serve: function(conn: Net.Conn), body: function(client: 
     local server = Poll.spawn(function()
       local conn <close> = assert(listener:accept())
       serve(conn)
+      -- A close with bytes of the client's unread resets the connection, and the client may lose what it was sent.
+      if conn:shutdown("write") then
+        local rest = conn:read(65536)
+        while type(rest) == "string" do rest = conn:read(65536) end
+      end
     end)
     local conn = assert(Net.connect(listener.address, { timeout_ns = LIMIT }))
     conn:set_timeout(read_ns or LIMIT)
@@ -726,7 +732,6 @@ local function test_the_server_closing_fails_the_open_request()
   exchange(function(conn: Net.Conn)
     local p = handshake(conn)
     read_request(p)
-    assert(conn:close())
   end, function(client: H2.Client)
     local response, why = client:request({ method = "GET", path = "/", authority = "a" })
     assert(response == nil and tostring(why):find("closed", 1, true) ~= nil, tostring(why))

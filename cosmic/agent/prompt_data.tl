@@ -48,6 +48,8 @@ local record PromptData
     run: boolean
     --- The branch prefix a snippet pushes under (Host.git_push), where run is offered and a GitHub credential is set.
     github?: string
+    --- Whether run is offered, and a snippet can ask to have a path opened (Host.request_access).
+    requests: boolean
     --- The project's instructions.
     instructions?: {Instructions}
     --- The cosmic.* modules a snippet may require, a line each ([`Host.modules`]); nil where run is not offered.

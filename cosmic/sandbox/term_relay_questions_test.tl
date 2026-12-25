@@ -53,19 +53,19 @@ local function test_a_question_takes_its_answer_from_the_terminal()
       code = result.code or -1
     end)
     see("up", 1)
-    open = "first?"
-    see("first%?", 1)
+    open = "first?ü"
+    see("first%?ü", 1)
     assert(Clock.sleep(READ_NS))
     assert(sys.write(caller.master, "y"))
-    see("first%?y", 1)
+    see("first%?üy", 1)
     -- Another question in its place: the y was not typed at it, nor is a line of its first second.
-    open = "allow\27 it?"
-    see("allow%? it%?", 1)
+    open = "allow\27 it?\xFF"
+    see("allow%? it%?%?", 1)
     assert(sys.write(caller.master, "\r"))
     assert(Clock.sleep(READ_NS))
     assert(#offered == 0, "a line typed at another question was offered")
     assert(sys.write(caller.master, "word\r"))
-    see("allow%? it%?", 2)
+    see("allow%? it%?%?", 2)
     assert(Clock.sleep(READ_NS))
     assert(shown:find("got", 1, true) == nil, "the program wrote over the question: " .. shown)
     assert(sys.write(caller.master, "no\21y\27[Dx\127\rlast\r"))

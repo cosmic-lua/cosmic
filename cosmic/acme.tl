@@ -132,7 +132,8 @@ local record Acme
     domain: string
     --- Whether the order asked for `*.<domain>`.
     wildcard: boolean
-    --- The challenges the server offers, any one of which proves it.
+    --- The challenges the server offers, any one of which proves it. One
+    --- with no token, such as "dns-persist-01", is left out.
     challenges: {Challenge}
   end
 
@@ -586,9 +587,13 @@ local function read_authorization(thumbprint: string, url: string,
   end
   local challenges: mut {Acme.Challenge} = {}
   for _, challenge in ipairs(objects_at(object, "challenges")) do
-    local read, why = read_challenge(thumbprint, domain, challenge)
-    if read == nil then return nil, why end
-    challenges[#challenges + 1] = read
+    -- A type of a later specification, such as dns-persist-01, may have no
+    -- token, and must not stop the use of the others.
+    if challenge["token"] ~= nil then
+      local read, why = read_challenge(thumbprint, domain, challenge)
+      if read == nil then return nil, why end
+      challenges[#challenges + 1] = read
+    end
   end
   local authorization: Acme.Authorization = {
     url = url,
