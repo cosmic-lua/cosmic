@@ -20,7 +20,8 @@ const taken = io => new Promise(done => {
     one.took += bytes.length;
     const more = tail + text.decode(bytes, {stream: bytes.length > 0}), room = HEAD_MOST - head.length;
     head += more.slice(0, room); long ||= more.length - room > TAIL_MOST; tail = more.slice(room).slice(-TAIL_MOST);
-    if (!bytes.length) done(long ? `${head}\n…\n${tail}` : head + tail);
+    // What is cut may be a part of a key, which nobody could tell.
+    if (!bytes.length) done(long ? `${head.replace(/\S*$/, '')}\n…\n${tail.replace(/^[^\n]*\n?/, '')}` : head + tail);
   }};
   let head = '', tail = '', long = false;
   io.begun(one);
@@ -162,7 +163,7 @@ export class Shell {
         const line = this.terminal.ran_line, text = await taken(io);
         if (text === null) return 130;
         if (!text.trim()) throw new Error('nothing came in');
-        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal);
+        return void await tab.comment({words: text, most: 8000, from: `what went into comment by ${line ? `the line \`${bare(line.replace(/\S{200,}/g, '…')).slice(0, 80)}\`` : 'a line of the shell'}`}, words.join(' '), this.terminal);
       }
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
       case 'hint': io.out(await tab.hint()); return;

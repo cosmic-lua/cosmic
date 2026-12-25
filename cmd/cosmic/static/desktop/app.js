@@ -272,8 +272,9 @@ const tab = {
   async comment(quote, remark, terminal) {
     if (!(await cosmic('hello')).models.length) throw new Error('no model has a key yet: cosmic key openrouter');
     const at = document.activeElement, w = talk_on() ?? chat();
-    quote.words = bare(quote.words);
-    if (remark) { desk.sayable(remark, w); at?.focus({preventScroll: true}); front(w); return w.chat.say(`${quoted(quote)}\n${remark}`, false, true); }
+    // A long word is no word, and slow to look for keys in.
+    quote.words = bare(quote.words.replace(/\S{200,}/g, '…'));
+    if (remark) { at?.focus({preventScroll: true}); desk.sayable(remark, w); front(w); return w.chat.say(`${quoted(quote)}\n${remark}`, false, true); }
     front(w); w.chat.quote(quote);
     // The person may type elsewhere by now.
     if (at !== terminal.input || at.value) at?.focus({preventScroll: true});
