@@ -1373,6 +1373,20 @@ function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Ne
   return listeners
 end
 
+--- A connection in its handshake, closed however that ends but by
+--- [`Securing.done`].
+local class Securing
+  mut conn?: Net.Conn
+
+  --- The handshake ended well: the connection is the caller's.
+  function done(self) self.conn = nil end
+
+  function __close(self)
+    local conn = self.conn
+    if conn ~= nil then local _, _ = conn:close() end
+  end
+end
+
 -- Net.connect, a frame below it.
 local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net.Conn) | (nil, Failure)
   local unusable = address_trouble(address)
@@ -1382,21 +1396,27 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
     error("net: opts.server_name is what opts.tls asks for, and there is no opts.tls", 3)
   end
   local keepalive = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "opts.keepalive_ns", 3)
-  local attempt = connection(address, timeout_ns, keepalive)
-  local socket = attempt.socket
-  if socket == nil then
-    local errno = assert(attempt.errno)
-    return nil, Failure.within(refusal(errno, said(assert(attempt.trouble), errno, address)), named(address))
+  local conn: Net.Conn
+  if Pages.here() then
+    local made, why = Pages.connect((if address.kind == "unix" then "unix:" else "tcp:" end) .. named(address), timeout_ns, timeout_ns)
+    if made == nil then return nil, why end
+    conn = made
+  else
+    local attempt = connection(address, timeout_ns, keepalive)
+    local socket = attempt.socket
+    if socket == nil then
+      local errno = assert(attempt.errno)
+      return nil, Failure.within(refusal(errno, said(assert(attempt.trouble), errno, address)), named(address))
+    end
+    conn = Connection.new(socket, timeout_ns, true)
   end
-  local conn = Connection.new(socket, timeout_ns, true)
   local client = if opts ~= nil then opts.tls else nil end
   if client == nil then return conn end
   local name = (opts and opts.server_name) or address.host
+  local securing <close>: Securing = { conn = conn }
   local secured, why = conn:start_tls(client, name)
-  if not secured then
-    local _, _ = conn:close()
-    return nil, Failure.within(why, named(address))
-  end
+  if not secured then return nil, Failure.within(why, named(address)) end
+  securing:done()
   return conn
 end
 
@@ -1418,14 +1438,14 @@ end
 --- and is of kind "timeout" once `opts.timeout_ns` passes, or the
 --- system's own time to connect does ([`sys.ETIMEDOUT`]).
 ---
+--- In a program that runs in a web page the page makes the connection:
+--- a unix path leads to what the page offers there. The TLS is still
+--- this program's.
+---
 ---     local client = assert(Tls.client())
 ---     local conn = assert(Net.connect(Net.tcp("93.184.215.14", 443),
 ---       { tls = client, server_name = "example.com", timeout_ns = Clock.seconds(10) }))
 function Net.connect(address: Net.Address, opts?: Net.ConnectOptions): (Net.Conn) | (nil, Failure)
-  if Pages.here() then
-    if address.kind == "unix" then return Pages.connect("unix:" .. (address.path or "")) end
-    return Pages.connect(("tcp:%s:%d"):format(address.host or "", address.port or 0))
-  end
   local conn, why = connecting(address, opts)
   if conn == nil then return nil, why end
   return conn
@@ -1801,20 +1821,6 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   }
 end
 
---- A connection in its handshake, closed however that ends but by
---- [`Securing.done`].
-local class Securing
-  mut conn?: Net.Conn
-
-  --- The handshake ended well: the connection is the caller's.
-  function done(self) self.conn = nil end
-
-  function __close(self)
-    local conn = self.conn
-    if conn ~= nil then local _, _ = conn:close() end
-  end
-end
-
 --- Says why an address is no public one, "" for one that is: by the
 --- classes the sandbox's relay refuses, and this machine's addresses.
 local function public_alone(): (function(address: string): string) | (nil, Failure)
@@ -1900,6 +1906,41 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   end
 end
 
+--- [`Net.dial`] in a program that runs in a web page, which looks names up itself.
+local function dialing_in_page(host: string, port: integer, opts: Net.DialOptions): (Net.Conn) | (nil, Failure)
+  if opts.public_only == true then
+    return nil, Failure.new(Ip.authority(host, port) .. ": opts.public_only cannot be held in a page, which looks the name up itself")
+  end
+  local timeout_ns = opts.timeout_ns
+  local limit = opts.connect_ns or timeout_ns
+  local deadline = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
+  local conn: Net.Conn? = nil
+  local lost: Failure? = nil
+  for _, address in ipairs(opts.addresses or { host }) do
+    local made, why = Pages.connect("tcp:" .. Ip.authority(address, port), Clock.left(deadline), timeout_ns)
+    if made ~= nil then
+      conn = made
+      break
+    end
+    lost = why
+    -- The page may ask the person about each, so none is asked for in vain.
+    if why.kind == "cancelled" or Clock.left(deadline) == 0 then break end
+  end
+  if conn == nil then return nil, lost! end
+  local client = opts.tls
+  if client == nil then return conn end
+  local securing <close>: Securing = { conn = conn }
+  if opts.connect_ns ~= nil then
+    local left = Clock.left(deadline)
+    if left ~= nil and (timeout_ns == nil or left < timeout_ns) then conn:set_timeout(left) end
+  end
+  local secured, why = conn:start_tls(client, opts.server_name or host)
+  if not secured then return nil, Failure.within(why, Ip.authority(host, port)) end
+  securing:done()
+  conn:set_timeout(timeout_ns)
+  return conn
+end
+
 --- Connects to TCP `port` at `host`, a name or a numeric address, as
 --- RFC 8305's Happy Eyeballs does: the name is looked up
 --- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn (those
@@ -1936,6 +1977,11 @@ end
 --- `attempt_delay_ns` out of range or an address in `opts.addresses`
 --- that is not numeric raises.
 ---
+--- A program that runs in a web page has the page make the connection: the
+--- page looks `host` up, tries `opts.addresses` one after the other, and
+--- `opts.resolve` is not read. The TLS is still this program's. With
+--- `opts.public_only` it fails there, as the page says no address.
+---
 ---     local conn = assert(Net.dial("example.com", 443,
 ---       { tls = assert(Tls.client()), timeout_ns = Clock.seconds(10) }))
 function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Conn) | (nil, Failure)
@@ -1947,9 +1993,7 @@ function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Con
   if o.server_name ~= nil and o.tls == nil then
     error("net: opts.server_name is what opts.tls asks for, and there is no opts.tls", 2)
   end
-  if Pages.here() then
-    return Pages.connect(("%s:%s:%d"):format(if o.tls ~= nil then "tls" else "tcp" end, host, port))
-  end
+  if Pages.here() then return dialing_in_page(host, port, o) end
   return dialing(host, port, o)
 end
 
