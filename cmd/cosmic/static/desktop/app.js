@@ -537,11 +537,17 @@ function placedAs(w, {at, wide}) {
 }
 /** Opens one window as it was. */
 function again(one) {
+  placing = true;
+  try { return anew(one); } finally { placing = false; }
+}
+/** Whether windows come back to where they were, for which none makes room. */
+let placing = false;
+function anew(one) {
   if (one.app) { opened(one.app).then(w => placedAs(w, one)).catch(error => note(error.message)); return null; }
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
   if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].filter(other => other !== w).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
-  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft, false, true).catch(error => note(error.message)); }
+  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else if (/^chat( \d+)?$/.test(one.key)) chat(Number(one.key.slice(5) || 1), one.name); else return null;
   return placedAs(windows.get(one.key), one);
 }
@@ -856,17 +862,17 @@ async function view(path, agent) {
 }
 /** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
 async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'null'); else open_out(to); }
-/** Opens `path` in an editor. `typing`: the person asked for it, and types in it next. `placed`: it goes where it was. */
-async function edit(path, draft, typing = false, placed = false) {
+/** Opens `path` in an editor. `typing`: the person asked for it, and types in it next. */
+async function edit(path, draft, typing = false) {
   // They stand beside the terminal, where what a program says is read, and each a little lower than the last.
   const others = [...windows.keys()].filter(key => key.startsWith('edit ')).length, is_new = !windows.has('edit ' + path), w = show('edit ' + path, path, 480, 560, true);
-  if (is_new && !placed && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
+  if (is_new && !PHONE.matches) { w.node.style.top = 16 + others % 5 * 44 + 'px'; if (!windows.has('guide')) aside(w); }
   if (w.unsaved) return;
   const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array();
   const {node, text, draw, reveal} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
-  const saved = save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } told(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
+  const saved = save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
   run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
   text.addEventListener('keydown', event => {
@@ -921,7 +927,7 @@ async function story(about, more) {
   return got;
 }
 /** Tells the story that the person saved `path`: their words go to the terminal. */
-async function told(path) {
+async function goes_on(path) {
   const w = [...windows.values()].filter(w => w.terminal?.idle && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
   if (path !== 'stars.csv' || !w) return;
   const {say} = await story('saved'); if (say) w.terminal.say(say, 'hint');
@@ -989,6 +995,8 @@ function type(line, home = false) {
 const rendered = async text => (await cosmic('markdown', {text})).html;
 /** The terminal makes room for `w`, at the right edge, where there is some: it goes to the left, and is narrower where it must be. */
 function aside(w) {
+  // What stood somewhere goes back there by itself.
+  if (placing) return;
   const main = windows.get('terminal 1')?.node, edge = w.node.offsetLeft - 16;
   if (!main || PHONE.matches || main.offsetLeft + main.offsetWidth <= edge || edge - 16 < TERMINAL_LEAST) return;
   main.style.width = Math.min(main.offsetWidth, edge - 16) + 'px'; main.style.left = edge - main.offsetWidth + 'px';

@@ -87,6 +87,19 @@ local function test_who_left_a_word_finds_an_answer_when_they_come_back()
   assert(assert(story:act({ about = "arrive", name = "" }))["back"] == "", "it is told once")
 end
 
+local function test_who_finds_the_notes_alone_is_asked_for_a_word_too()
+  local story, files = fresh()
+  assert(story:act({ about = "arrive", name = "" }))
+  after(story, "cosmic notes.tl")
+  assert(files:write("notes.db", "", "text/plain"))
+  assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
+  local all = ""
+  for _ = 1, 8 do
+    all = all .. hint(story)
+  end
+  has(all, "cosmic notes.tl Its name is Ada")
+end
+
 local function test_a_sample_that_is_as_it_came_makes_way()
   local story, files = fresh("here story")
   assert(files:write("notes.tl", "print(1)\n", "text/plain"))

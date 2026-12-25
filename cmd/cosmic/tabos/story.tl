@@ -36,7 +36,7 @@ local record Now
   --- What the star of stars.csv that belongs nowhere is called: "?" where it has no name, and "" where there is none.
   star: string
   --- The visitor was told of the notes of whoever was here before.
-  told: boolean
+  mut told: boolean
   --- The visitor named the star and left a word, and the answer has a file to stand in.
   answer: boolean
 end
@@ -341,10 +341,8 @@ local class Story
       words, line = "It has a name now. Draw again.", "cosmic sky.tl"
     elseif step.name == "word" and now.star:find("^[%w \128-\255-]+$") == nil then
       line = "cosmic notes.tl It has a name now"
-    elseif step.name == "notes" then
-      self.seen["told-notes"] = true
-    elseif step.name == "reply" and not (self.seen["answered"] == true) then
-      local mended = if self.seen["finished"] == true then "You mended both." else "The star has its name now. The letter is still yours to find, in lost.tl." end
+    elseif step.name == "reply" and not (self.seen["answered"] == true and now.has["reply.txt"] == true) then
+      local mended = if self.seen["finished"] == true then "You mended both." elseif not (now.has["lost.tl"] == true) then "The star has its name now." else "The star has its name now. The letter is still yours to find, in lost.tl." end
       local ok, _ = self:put("reply.txt", called((REPLY:gsub("{mended}", mended)), now.star))
       if ok ~= nil then self.seen["answered"] = true end
     end
@@ -366,6 +364,10 @@ local class Story
         local did = step.did
         if does and not (self.seen[step.name] == true) and (status == 0 or (step.failed == true and status == REFUSED)) and (did == nil or did(now)) then
           self.seen[step.name] = true
+          -- Whose notes are older than the story read no words of anybody else in them.
+          if step.name == "notes" and not (self.seen["old-notes"] == true) then
+            self.seen["told-notes"], now.told = true, true
+          end
           -- The first half goes on for whoever is in it. What comes later leads on where it was the one that was offered.
           if at == self.offered or at <= NAME then
             follows = true
@@ -500,6 +502,9 @@ local class Story
       if held ~= nil and Hash.hex_sha256(held) == hash then
         local ok, trouble = self:put(path, Samples[path]!)
         if ok == nil then bad = trouble end
+        if path == "notes.tl" and self.files:read("notes.db") ~= nil then
+          self.seen["old-notes"] = true
+        end
       end
     end
     self.seen["here"] = true

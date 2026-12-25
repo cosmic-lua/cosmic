@@ -148,27 +148,28 @@ export function sky(canvas, loading) {
      *  and height, brings that one near. Ends early for whoever presses a key or taps, and answers when the windows are back. */
     async gaze(at) {
       if (!shown || document.hidden) return;
-      const near = at?.length === 2, lasts = near ? 5600 : 2800;
-      clearTimeout(looks); document.body.classList.remove('looking'); document.body.classList.add('gazing');
+      const near = at?.length === 2, lasts = near ? 5600 : 2800, over = new AbortController(), {classList} = document.body;
+      clearTimeout(looks); classList.remove('looking'); classList.add('gazing');
       let moves = null;
-      // A keyboard that goes gives the picture back its room.
-      for (let left = 10; left && document.body.classList.contains('typing'); left--) await new Promise(done => setTimeout(done, 80));
-      if (near && !calm.matches) {
-        const {clientWidth: wide, clientHeight: tall} = shown, size = Math.max(wide / shown.naturalWidth, tall / shown.naturalHeight);
-        // As `object-fit: cover` places it. The star goes to the middle, a little above it.
-        const x = wide / 2 + (at[0] - 0.5) * shown.naturalWidth * size, y = tall / 2 + (at[1] - 0.5) * shown.naturalHeight * size, to = `translate(${wide / 2 - x * CLOSE}px, ${tall * 0.45 - y * CLOSE}px) scale(${CLOSE})`;
-        if (x > 0 && x < wide) moves = shown.animate([{transform: 'none', easing: 'cubic-bezier(.5, 0, .2, 1)'}, {transform: to, offset: 0.4}, {transform: to, offset: 0.8, easing: 'cubic-bezier(.5, 0, .3, 1)'}, {transform: 'none'}], {duration: lasts});
-      }
-      const over = new AbortController();
-      await new Promise(done => {
-        setTimeout(done, lasts - (near ? 700 : 0));
-        for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => { moves?.finish(); done(); }, {signal: over.signal, capture: true});
-        document.addEventListener('visibilitychange', done, {signal: over.signal});
-      });
-      over.abort();
-      // The tap that ends it is not for the window that lies there.
-      document.body.classList.add('back'); document.body.classList.remove('gazing');
-      setTimeout(() => document.body.classList.remove('back'), 500);
+      try {
+        // A keyboard that goes gives the picture back its room.
+        for (let left = 10; left && classList.contains('typing'); left--) await new Promise(done => setTimeout(done, 80));
+        if (near && shown && !calm.matches) {
+          const {clientWidth: wide, clientHeight: tall} = shown, size = Math.max(wide / shown.naturalWidth, tall / shown.naturalHeight);
+          // As `object-fit: cover` places it. The star goes to the middle, a little above it.
+          const x = wide / 2 + (at[0] - 0.5) * shown.naturalWidth * size, y = tall / 2 + (at[1] - 0.5) * shown.naturalHeight * size, to = `translate(${wide / 2 - x * CLOSE}px, ${tall * 0.45 - y * CLOSE}px) scale(${CLOSE})`;
+          if (x > 0 && x < wide) moves = shown.animate([{transform: 'none', easing: 'cubic-bezier(.5, 0, .2, 1)'}, {transform: to, offset: 0.4}, {transform: to, offset: 0.8, easing: 'cubic-bezier(.5, 0, .3, 1)'}, {transform: 'none'}], {duration: lasts});
+        }
+        await new Promise(done => {
+          setTimeout(done, lasts - (near ? 700 : 0));
+          for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => {
+            moves?.finish(); done();
+            // The tap that ends it is not for the window that lies there.
+            if (what === 'pointerdown') { classList.add('back'); setTimeout(() => classList.remove('back'), 500); }
+          }, {signal: over.signal, capture: true});
+          document.addEventListener('visibilitychange', done, {signal: over.signal});
+        });
+      } finally { over.abort(); classList.remove('gazing'); }
     },
     /** Shows the picture at `url`, or none. A `fresh` one is seen through the windows for a moment. One that is damaged changes nothing. */
     async paint(url, fresh = false) {
