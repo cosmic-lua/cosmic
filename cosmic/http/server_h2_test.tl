@@ -303,8 +303,9 @@ local record Raw
   encoder: Hpack.Encoder
 end
 
-local function raw(address: Net.Address, window?: integer): Raw
+local function raw(address: Net.Address, window?: integer, late_ns?: integer): Raw
   local conn = assert(Net.connect(address, { timeout_ns = TIMEOUT }))
+  if late_ns ~= nil then assert(Clock.sleep(late_ns)) end
   local settings = if window ~= nil then string.pack(">I2I4", 0x4, window) else "" end
   assert(conn:write(H2.PREFACE .. H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = settings })))
   return { conn = conn, frames = H2.frames(conn), encoder = Hpack.encoder() }
@@ -1117,10 +1118,9 @@ local function test_a_full_server_closes_the_connection_that_goes_idle()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
---- A full server serves each of many clients that send one request soon
---- after they connect, and one that sends nothing keeps no place from
---- them.
-local function test_a_full_server_reads_a_new_connections_request_before_it_closes_it()
+--- A full server serves each of many clients that send one request soon after they connect, their first bytes `late_ns`
+--- after it, and one that sends nothing keeps no place from them.
+local function new_clients_of_a_full_server(late_ns: integer)
   local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ limits = { connections = 2 }, idle_ns = Clock.seconds(60),
     handle = function(req: Server.Request): Server.Reply
@@ -1130,7 +1130,7 @@ local function test_a_full_server_reads_a_new_connections_request_before_it_clos
       local clients: mut {Poll.Task} = {}
       for i = 1, 20 do
         clients[i] = Poll.spawn(function()
-          local r = raw(address)
+          local r = raw(address, nil, late_ns)
           assert(Clock.sleep(Clock.ms(20)))
           send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/" .. tostring(i)))
           assert(until_frame(r, H2.HEADERS, 1), "a client was turned away")
@@ -1143,6 +1143,15 @@ local function test_a_full_server_reads_a_new_connections_request_before_it_clos
       local _, _ = quiet.conn:close()
     end))
   assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_full_server_reads_a_new_connections_request_before_it_closes_it()
+  new_clients_of_a_full_server(0)
+end
+
+--- As over a network, where the server takes a connection before its client's first byte is there.
+local function test_a_full_server_waits_for_a_new_connections_first_byte()
+  new_clients_of_a_full_server(Clock.ms(5))
 end
 
 --- A body whose read raises.

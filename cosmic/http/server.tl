@@ -593,6 +593,11 @@ local record Serving
   --- since when: stopping closes them at once, and a full server the
   --- one idle longest.
   idle: mut {Net.Conn: integer}
+  --- Each of `idle` that has sent nothing yet: a full server leaves it
+  --- [`wire.FRESH_NS`] to.
+  fresh: mut {Net.Conn: boolean}
+  --- Makes room once one of `fresh` has had that time.
+  mut later?: Poll.Task
   --- Each connection a 101 handed to another protocol, while it lasts.
   upgraded: mut {Net.Conn: Server.Upgraded}
   --- How many `upgraded` holds, and the most it may.
@@ -1577,6 +1582,50 @@ local function serve_h2(s: Serving, conn: Net.Conn, first: string, peer: Net.Add
   s.idle[conn] = nil
 end
 
+--- Closes the connection idle longest, or where none is idle, the next
+--- that can: the server is full, and a client waits.
+local function make_room(s: Serving)
+  -- The one idle longest is the least likely to be sending a request.
+  local oldest: Net.Conn? = nil
+  local oldest_since = math.maxinteger
+  local now = Clock.monotonic_ns()
+  local settles = math.maxinteger
+  for conn, since in pairs(s.idle) do
+    if s.fresh[conn] == true and since + wire.FRESH_NS > now then
+      settles = math.min(settles, since + wire.FRESH_NS)
+    elseif since < oldest_since then
+      oldest, oldest_since = conn, since
+    end
+  end
+  if oldest == nil then
+    s.wanted = true
+    if settles < math.maxinteger and s.later == nil then
+      s.later = Poll.spawn(function()
+        local _, _ = Clock.sleep(settles - now)
+        s.later = nil
+        if s.wanted and not s.stopping then
+          s.wanted = false
+          make_room(s)
+        end
+      end)
+    end
+    -- An HTTP/2 connection busy with requests makes room once they
+    -- end: it is told GOAWAY now.
+    for _, stop in pairs(s.stops) do
+      stop()
+      break
+    end
+    return
+  end
+  s.idle[oldest] = nil
+  local stop = s.stops[oldest]
+  if stop ~= nil then
+    stop()
+  else
+    local _, _ = oldest:close()
+  end
+end
+
 --- Whether `input` begins with HTTP/2's preface: true once it holds
 --- all of it, false once it holds a byte that differs, nil where the
 --- connection ended or failed first. Reads until it can say.
@@ -1606,9 +1655,9 @@ local function serve_conn(s: Serving, conn: Net.Conn)
   if s.spec.tls ~= nil then
     conn:set_timeout(s.idle_ns)
     -- Idle while it shakes hands: first to make room, closed on stopping.
-    s.idle[conn] = Clock.monotonic_ns()
+    s.idle[conn], s.fresh[conn] = Clock.monotonic_ns(), true
     local shaken, _ = conn:handshake()
-    s.idle[conn] = nil
+    s.idle[conn], s.fresh[conn] = nil, nil
     if not shaken then return end
     local info = conn:tls()
     if info ~= nil and info.alpn == "h2" then
@@ -1640,9 +1689,10 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       end
       local since = Clock.monotonic_ns()
       s.idle[conn] = since
+      if first then s.fresh[conn] = true end
       timed.deadline = since + s.idle_ns
       local ok, _ = wire.fill(input)
-      s.idle[conn] = nil
+      s.idle[conn], s.fresh[conn] = nil, nil
       if ok ~= true then return end
     end
     -- In the clear, a client that knows the server speaks HTTP/2 sends
@@ -1706,6 +1756,8 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
     compress_from = compress_from,
     encoding = 0,
     idle = {},
+    fresh = {},
+    later = nil,
     upgraded = {},
     upgrades = 0,
     max_upgrades = limits.upgrades or math.max((limits.connections or 256) // 2, 1),
@@ -1740,6 +1792,8 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
     on_listen = spec.on_listen,
     on_stop = function(server: Net.Server)
       s.stopping = true
+      local later = s.later
+      if later ~= nil then later:cancel() end
       -- An HTTP/2 connection says GOAWAY, and ends once its streams do.
       local stops: mut {function()} = {}
       for _, stop in pairs(s.stops) do
@@ -1775,31 +1829,7 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
     -- Full, with a client waiting: a connection idle between requests
     -- makes room for it. A client reopens one closed while idle, and
     -- sends again a request it had just sent there (RFC 9112 9.3.1).
-    on_full = function()
-      -- The one idle longest is the least likely to be sending a request.
-      local oldest: Net.Conn? = nil
-      local oldest_since = math.maxinteger
-      for conn, since in pairs(s.idle) do
-        if since < oldest_since then oldest, oldest_since = conn, since end
-      end
-      if oldest == nil then
-        s.wanted = true
-        -- An HTTP/2 connection busy with requests makes room once they
-        -- end: it is told GOAWAY now.
-        for _, stop in pairs(s.stops) do
-          stop()
-          break
-        end
-        return
-      end
-      s.idle[oldest] = nil
-      local stop = s.stops[oldest]
-      if stop ~= nil then
-        stop()
-      else
-        local _, _ = oldest:close()
-      end
-    end,
+    on_full = function() make_room(s) end,
     on_error = ends.on_error,
   }
   if not served then return nil, why end
@@ -1835,7 +1865,8 @@ end
 --- for `idle_ns` too, and at once when the server stops: a request in
 --- flight then finishes, its reply carrying `Connection: close`. At
 --- `limits.connections`, with a client waiting, the connection idle
---- longest closes at once to make room for it; where none is idle, the
+--- longest closes at once to make room for it, but one that has sent
+--- nothing yet has 250 ms to; where none is idle, the
 --- next reply sent says `Connection: close`.
 ---
 --- The server refuses for the handler what HTTP/1.1 (RFC 9112) says to:
