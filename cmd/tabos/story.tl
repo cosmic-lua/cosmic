@@ -128,23 +128,23 @@ local record Scene
   first: string
 end
 
-local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small machine, somewhere in the dark.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" }
+local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small machine, somewhere in the dark.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" }
 
 -- The addresses that read as a sentence, such as use.cosmic.as/your-database: the same desktop and the same files, with
 -- other first words. cards.mjs reads them here, for the previews.
 local SCENES <const>: {string: Scene} = {
   -- The plain address, with a store that begins anew in each tab of the browser (app.js).
   ["your-fresh-start"] = { title = PLAIN.title, first = PLAIN.first,
-    motd = "A small machine, somewhere in the dark. In another tab, it has never met you.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" },
-  ["your-terminal"] = { title = "cosmic as your terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" },
+    motd = "A small machine, somewhere in the dark. In another tab, it has never met you.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" },
+  ["your-terminal"] = { title = "cosmic as your terminal", first = "ls", motd = "A whole machine, in one tab.\n\nType \27]8;;type:\als\27]8;;\a to look around, or \27]8;;type:\ahint\27]8;;\a when you are lost.\n\n" },
   ["your-database"] = { title = "cosmic as your database", first = "sql",
-    motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\n' },
+    motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n' },
   ["your-tailnet-client"] = { title = "cosmic as your tailnet client", first = "tailnet",
-    motd = "There are other machines out here. Some may be yours.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\n" },
+    motd = "There are other machines out here. Some may be yours.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
   ["your-wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
-    motd = "A private network, and no program to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\n" },
+    motd = "A private network, and no program to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
   ["your-agent"] = { title = "cosmic as your agent", first = "agent",
-    motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
+    motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n" },
 }
 
 --- The first names of these addresses, which links still use.
@@ -152,7 +152,7 @@ local FORMER <const>: {string: string} = { ["a-terminal"] = "your-terminal", ["a
   ["a-tailnet-client"] = "your-tailnet-client", ["a-wireguard-client"] = "your-wireguard-client", ["an-agent"] = "your-agent" }
 
 --- What /your-database says where no star is without a name.
-local TABLES <const> = 'Every file here is a table.\n\nType: \27]8;;type:\acosmic sql "SELECT name, magnitude FROM stars" stars.csv\27]8;;\a\n\n'
+local TABLES <const> = 'Every file here is a table.\n\nType: \27]8;;type:\acosmic sql "SELECT name, magnitude FROM stars" stars.csv\27]8;;\a\n\nOr \27]8;;type:\ahint\27]8;;\a, when you are lost.\n\n'
 
 --- The hash of stars.csv as the versions before the story brought it.
 local FORMER_STARS <const> = "fded01f0093558c28964402302eba95de6d929b6515bd92ac822a181b4e63416"
@@ -345,7 +345,7 @@ local class Story
       words = self:offer(at, now)
       if waits then self.offered = place end
     end
-    local quiet = if told then "" else linked("`hint`, when you are lost. `mesg n`, and it is quiet here.") .. "\n" end
+    local quiet = if told then "" else linked("Lost? `hint` shows the way. `mesg n`, and it is quiet here.") .. "\n" end
     self.seen["told"] = true
     return ("\nBroadcast message from cosmic (somewhere) (%s):\n\n%s%s%s\n"):format(time, words, if words ~= "" and quiet ~= "" then "\n" else "" end, quiet)
   end
