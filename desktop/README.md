@@ -32,6 +32,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, a drawing as `cosmic.desk(call, args)`, and a program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens: `wait` and
   `cosmic.on` hear of it.
+- [`windows.js`] gives each window as files too, `/dev/windows/N/ctl` and `body`, with the rights of those calls:
+  `grep -l TODO /dev/windows/*/body`, `echo close > /dev/windows/3/ctl`. A browser that cannot pause a program (JSPI) has none of them.
 - A page that an agent draws reaches no network. It has `cosmic.run(line)`, with an agent's rights, `cosmic.send(value)`, to
   the agent, `cosmic.key(name, does)`, `cosmic.live(source, does)`, which follows a file, or a site that the person lets it reach,
   and the two above; what goes wrong in it is told to the agent, which tries it with
@@ -148,3 +150,4 @@ token: those go by the browser. The config and the token lie with the node's key
 [`Ui.surface`]: ../cosmic/ui.tl
 [`views.js`]: ../cmd/cosmic/static/desktop/views.js
 [`whose.tl`]: ../internal/shell/whose.tl
+[`windows.js`]: ../cmd/cosmic/static/desktop/windows.js

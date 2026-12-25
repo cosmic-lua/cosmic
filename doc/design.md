@@ -216,6 +216,13 @@ A large program need not come whole before it starts: [`core/wasm/parts.mjs`]
 lays its database out in parts, the pages a start reads first, and
 `PartedBytes` loads each part when SQLite reads a page of it.
 
+A page can also offer a file whose bytes it makes when a program asks
+(`Host.offer`). To open it opens a stream, and an open, a read or a write
+pauses the program inside that call until the page answers, in any coroutine
+and under C, by JSPI (`WebAssembly.Suspending`). The whole program stands
+still meanwhile, its tasks too, and a shell hears no Ctrl-C, so a page must answer soon. A browser without
+JSPI has `Host.PAUSES` false, and its page offers no such file.
+
 That host has processes too. A program asks it for one by the files under
 `/dev/process/` ([`core/wasm/process.c`]), so a host with none answers
 `ENOSYS` and the module needs no import of its own. A child is another

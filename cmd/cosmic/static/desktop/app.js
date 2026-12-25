@@ -246,7 +246,7 @@ function lent(agent) {
 /** Where the first chat and the terminals keep the sessions of agents. */
 const SESSIONS = '/home/tab/.local/share', in_terminal = home => [...agents.values()].some(agent => agent.terminal && agent.sessions === home);
 const events = new Events();
-events.heard = event => { for (const w of windows.values()) w.hears?.(event); };
+events.heard = event => { if (event.what === 'opened' || event.what === 'closed') kernel.shows([...windows.values()].map(w => w.id)); for (const w of windows.values()) w.hears?.(event); };
 const hosts = new Hosts((name, value) => tab.secret(name, value));
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
