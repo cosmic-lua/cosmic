@@ -10,16 +10,11 @@ local Fs = require("cosmic.fs")
 local log = require("internal.build.logger").log
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
-local sys = require("cosmic.sys")
 local tree = require("internal.build.tree")
+local Wasm = require("internal.cosmic.wasm")
 
 local record page_tool
-  --- Whether this program is wasm, which no zig runs beside.
-  in_page: boolean
 end
-
-local names, _ = sys.uname()
-page_tool.in_page = names ~= nil and names.sysname == "wasi"
 
 --- What the page's host names its core by; "" where it has no word of it.
 local function core(): string
@@ -63,7 +58,7 @@ end
 --- first puts there where there is none. Nil to go on: anywhere else, and where this is that tool. An exit code to
 --- return at once, having said why, where it cannot.
 function page_tool.enter(root: string, argv: {string}): integer?
-  if not page_tool.in_page or not is_cosmic(root) then return nil end
+  if not Wasm.here or not is_cosmic(root) then return nil end
   -- A host with no processes has none to become the tool.
   local running, _ = Proc.executable()
   if running == nil then return nil end

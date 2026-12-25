@@ -3,7 +3,7 @@
 // nothing runs. The page's stars are drawn once, and again when the window changes size. Now and then one star brightens
 // and fades; between two there is nothing to do, and none does where less motion is asked for or the page is hidden.
 /** Where the stars of what was done stand, in hundredths of the sky: beside a terminal in the middle, where there is room. */
-const DONE = [[9, 22], [91, 13], [14, 71], [87, 66], [30, 7], [72, 93], [5, 47], [95, 40], [47, 95], [58, 5], [22, 90], [81, 28], [12, 9], [93, 88], [17, 42], [84, 82], [38, 91], [64, 97], [3, 84], [68, 4]];
+const DONE = [[9, 22], [91, 13], [14, 71], [87, 66], [30, 7], [72, 93], [5, 47], [95, 40], [47, 95], [58, 5], [22, 90], [81, 28], [12, 9], [93, 88], [17, 42], [84, 82], [38, 91], [64, 97], [3, 84], [68, 4], [97, 24], [41, 3], [2, 30], [76, 95], [27, 82], [89, 52], [55, 90], [18, 60], [79, 11]];
 /** How far a star goes around the middle on its way out, in radians. */
 const SWIRL = 1.1;
 /** How many times larger the picture is while one star of it is looked at. */
@@ -146,9 +146,9 @@ export function sky(canvas, loading) {
     },
     /** Takes the windows away for a moment, so that the picture is seen. `at`, where a star stands in it as parts of its width
      *  and height, brings that one near. Ends early for whoever presses a key or taps, and answers when the windows are back. */
-    async gaze(at) {
+    async gaze(at, longer = 0) {
       if (!shown || document.hidden) return;
-      const near = at?.length === 2, lasts = near ? 5600 : 2800, over = new AbortController(), {classList} = document.body;
+      const near = at?.length === 2, lasts = (!calm.matches && longer) || (near ? 5600 : 2800), way = 2240 / lasts, over = new AbortController(), {classList} = document.body;
       clearTimeout(looks); classList.remove('looking'); classList.add('gazing');
       let moves = null;
       try {
@@ -158,7 +158,7 @@ export function sky(canvas, loading) {
           const {clientWidth: wide, clientHeight: tall} = shown, size = Math.max(wide / shown.naturalWidth, tall / shown.naturalHeight);
           // As `object-fit: cover` places it. The star goes to the middle, a little above it.
           const x = wide / 2 + (at[0] - 0.5) * shown.naturalWidth * size, y = tall / 2 + (at[1] - 0.5) * shown.naturalHeight * size, to = `translate(${wide / 2 - x * CLOSE}px, ${tall * 0.45 - y * CLOSE}px) scale(${CLOSE})`;
-          if (x > 0 && x < wide) moves = shown.animate([{transform: 'none', easing: 'cubic-bezier(.5, 0, .2, 1)'}, {transform: to, offset: 0.4}, {transform: to, offset: 0.8, easing: 'cubic-bezier(.5, 0, .3, 1)'}, {transform: 'none'}], {duration: lasts});
+          if (x > 0 && x < wide) moves = shown.animate([{transform: 'none', easing: 'cubic-bezier(.5, 0, .2, 1)'}, {transform: to, offset: way}, {transform: to, offset: 1 - way / 2, easing: 'cubic-bezier(.5, 0, .3, 1)'}, {transform: 'none'}], {duration: lasts});
         }
         await new Promise(done => {
           setTimeout(done, lasts - (near ? 700 : 0));

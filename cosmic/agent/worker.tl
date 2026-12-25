@@ -54,6 +54,7 @@ local String = require("cosmic.string")
 local Sandbox = require("cosmic.sandbox")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 
 local record Worker
   --- The most bytes of a snippet's output a result holds: 64KB.
@@ -408,7 +409,7 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
-  if Pages.here() then
+  if Wasm.here then
     -- The page alone can hold an instance, and its worker has nothing of this one's.
     if opts.policy ~= nil then
       return nil, Failure.new("worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without")
