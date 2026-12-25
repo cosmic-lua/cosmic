@@ -88,6 +88,7 @@ local ResolverConfig = require("internal.cosmic.resolver_config")
 local Connection = require("internal.cosmic.connection")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 local Tls = require("cosmic.tls")
 local Waits = require("internal.cosmic.waits")
 
@@ -1188,7 +1189,7 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   local field, wanted = listen_trouble(opts)
   if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
   local keepalive = keepalive_seconds(opts.keepalive_ns, "keepalive_ns", level + 1)
-  if address.kind == "tcp" and Pages.here() then
+  if address.kind == "tcp" and Wasm.here then
     local host = assert(address.host)
     local fd, port = Pages.listen(host, assert(address.port), backlog)
     if fd == nil then return nil, port end
@@ -1418,7 +1419,7 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
   end
   local keepalive = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "opts.keepalive_ns", 3)
   local conn: Net.Conn
-  if Pages.here() then
+  if Wasm.here then
     local made, why = Pages.connect((if address.kind == "unix" then "unix:" else "tcp:" end) .. named(address), timeout_ns, timeout_ns)
     if made == nil then return nil, why end
     conn = made
@@ -2014,7 +2015,7 @@ function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Con
   if o.server_name ~= nil and o.tls == nil then
     error("net: opts.server_name is what opts.tls asks for, and there is no opts.tls", 2)
   end
-  if Pages.here() then return dialing_in_page(host, port, o) end
+  if Wasm.here then return dialing_in_page(host, port, o) end
   return dialing(host, port, o)
 end
 
@@ -2327,7 +2328,7 @@ end
 --- calls [`Net.ServeSpec.on_full`] once a connection waits.
 local function accept_loop(s: Serving, a: Accepting)
   -- A page's listener has a descriptor to wait on, but no socket.
-  local own = a.fd < 0 or Pages.here()
+  local own = a.fd < 0 or Wasm.here
   while true do
     if own then accepting_from(s, a) else accepting(s, a) end
     local on_full = s.spec.on_full

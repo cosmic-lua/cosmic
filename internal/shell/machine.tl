@@ -3,17 +3,17 @@
 local Env = require("cosmic.env")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
+local Wasm = require("internal.cosmic.wasm")
 
 local record Machine
 end
 
 local named, _ = sys.uname()
-local in_wasm <const> = named ~= nil and named.sysname == "wasi"
-local served <const> = if in_wasm then Env.get("COSMIC_SHELL_PAGE") or "" else "" end
+local served <const> = if Wasm.here then Env.get("COSMIC_SHELL_PAGE") or "" else "" end
 
 --- Whether the shell runs as WebAssembly, where files have no modes, links or owners.
 function Machine.in_wasm(): boolean
-  return in_wasm
+  return Wasm.here
 end
 
 --- Whether a web page itself runs this shell, as its terminal. One that a program there started is not such a shell.
@@ -28,7 +28,7 @@ end
 
 --- Has a write that nothing reads fail, where it would end this process, which holds every command that runs.
 function Machine.outlive_readers()
-  if not in_wasm then local _, _, _ = process.ignore_sigpipe() end
+  if not Wasm.here then local _, _, _ = process.ignore_sigpipe() end
 end
 
 --- The longest wait for a word from a named pipe before the shell looks again whether its writers left; nil where that
@@ -39,12 +39,12 @@ end
 
 --- The process that started this one; 0 where there is none to name.
 function Machine.parent(): integer
-  return if in_wasm then 0 else sys.getppid() end
+  return if Wasm.here then 0 else sys.getppid() end
 end
 
 --- The mask that takes permissions from new files.
 function Machine.umask(): integer
-  if in_wasm then return 18 end
+  if Wasm.here then return 18 end
   local mask = sys.umask(0)
   local _ = sys.umask(mask)
   return mask

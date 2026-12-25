@@ -210,6 +210,14 @@ local function converse(shell: Shell, input: Flow.Input): integer
     local text, _ = Fs.read("/etc/motd")
     if text ~= nil then shell:writes(1):write(text) end
   end
+  -- What runs here may print any mark of a prompt, so a page is also told by a stream, which no program can write:
+  -- `A` and the status before a prompt, `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does.
+  local told = if interactive then Programs.page("prompt:") else nil end
+  local function tell(mark: string)
+    if told == nil then return end
+    told.output:write(mark .. "\n")
+    told.output:flush()
+  end
   while true do
     local line: string | false = false
     local list: Syntax.List? = nil
@@ -234,13 +242,16 @@ local function converse(shell: Shell, input: Flow.Input): integer
         line = if read.outcome == "line" then read.text else false end
       elseif interactive then
         shell:writes(1):flush()
+        shell:writes(2):flush()
         local text = prompt(shell, entry ~= "")
+        tell("A " .. tostring(shell.status))
         -- A page is told where a prompt begins and ends, in the marks that terminals know (OSC 133).
         if Machine.in_page() then
           text = "\27]133;A;" .. tostring(shell.status) .. "\7" .. text .. "\27]133;B\7"
         end
         shell:writes(2):write(text)
         shell:writes(2):flush()
+        tell("B")
       end
       -- What ended a command's input did not end the shell's.
       if interactive then input.ended = false end
@@ -265,11 +276,13 @@ local function converse(shell: Shell, input: Flow.Input): integer
         until_line = read.until_line
         return
       end
+      local whole = entry
       entry = ""
       if read.list == nil then
         wrong = read.why
         return
       end
+      tell("L " .. (whole:gsub("\n", "\r")))
       list = read.list
     end)
     if stopped or dropped or (quit ~= nil and quit.status == 130) then

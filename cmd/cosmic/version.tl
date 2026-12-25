@@ -125,8 +125,7 @@ function version.run(argv: {string}): integer
     log:complain("--version takes nothing after it, not " .. (if extra == "" then "an empty word" else extra end))
     return 2
   end
-  local names, _ = require("cosmic.sys").uname()
-  if names ~= nil and names.sysname == "wasi" then
+  if require("internal.cosmic.wasm").here then
     -- A program in a page has no file of its own to hash: its database may come in parts, as it is read.
     local name = build_name()
     log:say("cosmic wasm" .. (if name ~= nil then " " .. name else "" end))
