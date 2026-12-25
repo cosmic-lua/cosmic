@@ -7,7 +7,7 @@ const SAMPLES = Object.fromEntries(['samples', 'sequel'].flatMap(name => [...rea
 
 /** What the page gives a command (kernel.js), and the directory of the node's store. */
 export const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', TAB_DATA: '/home/tab', COSMIC_BUILD_CACHE: '0'};
-export const schemes = ['exec', 'in', 'err', 'interrupt', 'complete', 'drawn', 'prompt'];
+export const schemes = ['interrupt', 'complete', 'drawn', 'prompt'];
 /** The files of the terminal's directory. */
 export const files = {...SAMPLES, 'hello.tl': 'print("hello")\n'};
 /** How many runs the page waits for. */
@@ -17,7 +17,7 @@ const ASKED = [{do: 'env'}, {do: 'command', words: ['key']}, {do: 'components'},
   {do: 'way', host: 'example.com'}, {do: 'desktop', agent: 1, line: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'}];
 /** The words of each run, and what it reads. */
 export const runs = [
-  ['desktop', '--node'], ['sh', '-i'], ['sh', '-c', 'ls -l; cat notes.tl | head -2; grep Orion stars.csv | wc'], {words: ['desktop', '--node'], input: ASKED.map((ask, id) => JSON.stringify({id, ...ask}) + '\n').join('')}, ['--version'], ['sky.tl'],
+  ['desktop', '--node'], ['sh', '-i'], ['sh', '-c', 'cosmic --version; ls -l; cat notes.tl | head -2; grep Orion stars.csv | wc'], {words: ['desktop', '--node'], input: ASKED.map((ask, id) => JSON.stringify({id, ...ask}) + '\n').join('')}, ['--version'], ['sky.tl'],
   ['repl', '--prompt'], ['lost.tl'], ['hello.tl'], ['help'],
   ['sql', 'SELECT hours, degrees FROM stars WHERE constellation IS NULL', 'stars.csv'], ['notes.tl', 'Look', 'up'], ['qr', 'https://use.cosmic.as'],
   ['time', 'add', 'now', '90d'], ['hash', 'stars.csv'], ['archive', 'create', 'sky.zip', 'stars.csv', 'sky.tl'],

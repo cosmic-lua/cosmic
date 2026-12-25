@@ -39,22 +39,19 @@
 --- that writes a program to its temporary directory can run it, which the sandbox's /tmp refuses. It is removed with
 --- the worker; one that an agent killed meanwhile left is removed when the next worker starts.
 ---
---- In a web page the worker is an instance of the program that the page starts, not a process. The page holds it, so a
---- policy is refused, and its environment and directory are the page's to give: `cwd`, `env` and `fds` are not read there.
+--- In a web page the page may run the worker elsewhere, with a copy of the files: `fds` are not handed on there.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
-local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
 local Sandbox = require("cosmic.sandbox")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
-local Wasm = require("internal.cosmic.wasm")
 
 local record Worker
   --- The most bytes of a snippet's output a result holds: 64KB.
@@ -128,8 +125,6 @@ local record Worker
     base?: Child.Options
     --- The worker running, nil where none runs.
     mut handle?: Child.Handle
-    --- The same in a web page.
-    mut run?: Pages.Run
     --- Its response lines.
     mut lines?: Stream.Lines
     --- Its requests.
@@ -309,11 +304,10 @@ end
 
 --- Ends the worker of `set`, if one runs, and removes its temporary directory; the next snippet starts another.
 function Worker.close(set: Worker.Set)
-  local writer, handle, run, temp = set.writer, set.handle, set.run, set.temp
-  set.writer, set.lines, set.handle, set.run, set.output, set.temp = nil, nil, nil, nil, nil, nil
+  local writer, handle, temp = set.writer, set.handle, set.temp
+  set.writer, set.lines, set.handle, set.output, set.temp = nil, nil, nil, nil, nil
   if writer ~= nil then local _, _ = writer:close() end
   if handle ~= nil then local _, _ = handle:close() end
-  if run ~= nil then run:close() end
   if temp ~= nil then drop_temp(temp) end
 end
 
@@ -412,21 +406,6 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
-  if Wasm.here then
-    -- The page alone can hold an instance, and its worker has nothing of this one's.
-    if opts.policy ~= nil then
-      return nil, Failure.new("worker: a program in a page has no sandbox to hold it with; --sandbox off runs it without")
-    end
-    local asked, asked_why = Json.encode({ argv = Json.array(argv) })
-    if asked == nil then return nil, asked_why end
-    local run, why = Pages.run(asked)
-    if run == nil then return nil, Failure.within(why, "worker: starting it") end
-    local page_lines = Stream.lines(run.output)
-    set.run, set.writer, set.lines, set.output = run, run.input, page_lines, run.errors
-    set.held, set.held_commands, set.held_modules, set.read_only = nil, commands, modules, {}
-    set.started = set.started + 1
-    return page_lines
-  end
   local policy: Sandbox.Policy? = nil
   local temp: Worker.Temp? = nil
   local given = opts.policy
