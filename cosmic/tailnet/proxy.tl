@@ -12,7 +12,7 @@
 ---         listeners = { Net.tcp("127.0.0.1", 1080) },
 ---         serve = function(conn: Net.Conn)
 ---           Proxy.serve(conn, { dial = Proxy.tailnet(node), pac = function(): string
----             return Proxy.pac("127.0.0.1:1080", Proxy.suffix(node))
+---             return Proxy.pac("127.0.0.1:1080", node:suffix())
 ---           end })
 ---         end,
 ---       })
@@ -88,14 +88,13 @@ local record Proxy
     lookup: function(Node, name: string): string?
     --- Connects over the tailnet, as [`Tailnet.Node.dial`].
     dial: function(Node, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
+    --- The tailnet's MagicDNS suffix, as [`Tailnet.Node.suffix`].
+    suffix: function(Node): string
   end
 
-  --- What [`Proxy.tailnet`] dials beside the names its node's map holds.
+  --- What [`Proxy.tailnet`] dials beside the tailnet.
   record Reach
-    --- The tailnet's MagicDNS suffix ([`Proxy.suffix`]), "" while it is
-    --- not known.
-    suffix?: function(): string
-    --- Public hosts too, for a node that has an exit node.
+    --- Public hosts, for a node that has an exit node.
     exit?: boolean
   end
 
@@ -185,18 +184,14 @@ local OUTSIDE <const> = "the proxy reaches the tailnet alone"
 --- The `code` of such a refusal ([`Proxy.is_outside`]): below 0, as no HTTP status is, so a dial that failed
 --- on an HTTP answer of 403 is not taken for it, and its host dialed on the machine's own network ([`Proxy.or_direct`]).
 local OUTSIDE_CODE <const> = -403
---- The ranges of Tailscale's addresses, as [`cosmic.tailnet`] reads them.
-local TAILSCALE_V4 <const> = assert(Ip.prefix("100.64.0.0/10"))
-local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
---- Of those, 4via6: a subnet router's way to the hosts of its routes,
---- which the node does not take (see the TODO below).
+--- Of Tailscale's addresses, 4via6: a subnet router's way to the hosts of
+--- its routes, which the node does not take (see the TODO below).
 local VIA6 <const> = assert(Ip.prefix("fd7a:115c:a1e0:b1a::/64"))
 
 --- Whether `address`, a numeric address, is one of the tailnet's.
 local function on_tailnet(address: string): boolean
   local bytes = Packet.address(address)
-  if bytes == nil then return false end
-  return Ip.contains(TAILSCALE_V4, bytes) or (Ip.contains(TAILSCALE_V6, bytes) and not Ip.contains(VIA6, bytes))
+  return bytes ~= nil and Ip.tailscale(bytes) and not Ip.contains(VIA6, bytes)
 end
 
 --- The addresses of this machine and of the networks it is on.
@@ -240,7 +235,7 @@ end
 --- holds ([`Tailnet.Node.lookup`]) or a numeric address in Tailscale's
 --- ranges (100.64.0.0/10, fd7a:115c:a1e0::/48, but 4via6). Any other is refused
 --- with a [`Failure`] saying so ([`Proxy.is_outside`]), before a packet
---- is sent. A name under `reach.suffix` that the map lacks
+--- is sent. A name under the tailnet's own suffix that the map lacks
 --- is no such refusal: the tailnet's to name, it is reached no other way.
 ---
 --- With `reach.exit` true, every other host is dialed through `node` as
@@ -250,13 +245,12 @@ end
 --- host is reached around the exit node ([`Proxy.or_direct`]) while that
 --- one is away.
 function Proxy.tailnet(node: Proxy.Node, reach?: Proxy.Reach): Proxy.Dial
-  local suffix = if reach ~= nil then reach.suffix else nil end
   local exit = reach ~= nil and reach.exit == true
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local address = node:lookup(host)
     if address == nil then
       -- The tailnet's own to name, so never looked for elsewhere.
-      local tail = if suffix ~= nil then suffix() else "" end
+      local tail = node:suffix()
       local name = host:lower():gsub("%.+$", "")
       if tail ~= "" and (name == tail or name:sub(-#tail - 1) == "." .. tail) then
         return nil, Failure.new("no node or service of the tailnet is named " .. host)
@@ -274,16 +268,6 @@ function Proxy.tailnet(node: Proxy.Node, reach?: Proxy.Reach): Proxy.Dial
     end
     return node:dial(address, port, { timeout_ns = timeout_ns })
   end
-end
-
---- The MagicDNS suffix of `node`'s tailnet (`example.ts.net`): its own
---- name past the first label, or the name where it has one label alone,
---- as [`Tailnet.Node.lookup`] reads it. "" before its first map.
-function Proxy.suffix(node: Tailnet.Node): string
-  local map = node:netmap()
-  if map == nil then return "" end
-  local own = map.self.name:lower():gsub("^%.+", ""):gsub("%.+$", "")
-  return own:match("^[^.]+%.(.+)$") or own
 end
 
 --- The node's own name of one label, as control named it (`laptop`, or
@@ -306,13 +290,13 @@ function Proxy.own(node: Tailnet.Node, host: string): boolean
 end
 
 --- The names of one label the tailnet answers under the node's own
---- suffix ([`Proxy.suffix`]), sorted: each node's of the map (`hub`
+--- suffix, sorted: each node's of the map (`hub`
 --- for `hub.example.ts.net`) and each Tailscale Service's. None
 --- before the node's first map.
 function Proxy.names(node: Tailnet.Node): {string}
   local map = node:netmap()
   if map == nil then return {} end
-  local tail = "." .. Proxy.suffix(node)
+  local tail = "." .. node:suffix()
   local seen: mut {string: boolean} = {}
   local function add(full: string)
     local name = full:lower():gsub("%.+$", "")

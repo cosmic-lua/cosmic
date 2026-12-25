@@ -351,9 +351,9 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   local out = plan.exit_node ~= nil
   local password = plan.password
   local pac = function(): string
-    return if out then Proxy.pac_all(plan.shown) else Proxy.pac(plan.shown, Proxy.suffix(node)) end
+    return if out then Proxy.pac_all(plan.shown) else Proxy.pac(plan.shown, node:suffix()) end
   end
-  local dial = Proxy.tailnet(node, { suffix = function(): string return Proxy.suffix(node) end, exit = out })
+  local dial = Proxy.tailnet(node, { exit = out })
   local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   -- A peer's name is its owner's to choose, and `curl` may show it to a terminal.
   local function shown(page: string): string

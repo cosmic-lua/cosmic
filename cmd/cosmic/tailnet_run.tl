@@ -87,8 +87,8 @@ local record shared
     up: function(Joining, timeout_ns?: integer): (true) | (nil, Failure)
     close: function(Joining)
   end
-  --- Makes a node, not joined yet, and what tells its tailnet's suffix.
-  type Make = function(of: shared.Node, err: function(line: string)): Joining, (function(): string)
+  --- Makes a node, not joined yet.
+  type Make = function(of: shared.Node, err: function(line: string)): Joining
   --- The longest a tunnel of the node's own user may go with no byte: an
   --- ssh session is left open for days.
   idle_ns: integer
@@ -463,7 +463,7 @@ local class Hold is shared.Held
         return false
       end
     end
-    local node, suffix = self.make(self.of, self.err)
+    local node = self.make(self.of, self.err)
     self.node = node
     local joined, why = node:up()
     if joined == nil then
@@ -474,7 +474,7 @@ local class Hold is shared.Held
       return false
     end
     if self.of.kept == true then shared.remember(self.of.hostname) end
-    local dial = Proxy.tailnet(node, { suffix = suffix })
+    local dial = Proxy.tailnet(node)
     self.dial, self.borrowed = dial, false
     if listener ~= nil then
       -- Once the node is up: until then a command that shares it waits.
@@ -537,16 +537,11 @@ local class Hold is shared.Held
   end
 end
 
-local function standard_make(of: shared.Node, err: function(line: string)): shared.Joining, (function(): string)
-  local node = shared.node(of, err)
-  return node, function(): string return Proxy.suffix(node) end
-end
-
 --- A hold of the node `of`, which nothing has looked for yet. `make`
 --- stands in for a test's node. Each of its calls runs in a task.
 function shared.hold(of: shared.Node, err: function(line: string),
                      make?: shared.Make): shared.Held
-  local hold: Hold = { of = of, err = err, make = make or standard_make, dial = nil, borrowed = false, carried = false, node = nil,
+  local hold: Hold = { of = of, err = err, make = make or shared.node, dial = nil, borrowed = false, carried = false, node = nil,
     stop_sharing = nil, taking = nil, why = "" }
   return hold
 end

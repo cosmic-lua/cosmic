@@ -56,6 +56,7 @@ local function with_node(tmp: string, body: function(state: string, dialed: {str
         dialed[#dialed + 1] = asked
         return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = WAIT })
       end,
+      suffix = function(_: Stand): string return "example.ts.net" end,
     }
     local listener = assert(shared.listen(root .. "/state"))
     local serving = Poll.spawn(function()
@@ -142,7 +143,7 @@ local record Farm
 end
 
 local function maker(farm: Farm, far: integer): shared.Make
-  return function(_: shared.Node, _: function(line: string)): shared.Joining, (function(): string)
+  return function(_: shared.Node, _: function(line: string)): shared.Joining
     farm.made = farm.made + 1
     local node: Joined = {
       lookup = function(_: Joined, name: string): string?
@@ -160,8 +161,9 @@ local function maker(farm: Farm, far: integer): shared.Make
         return true
       end,
       close = function(_: Joined) farm.closed = farm.closed + 1 end,
+      suffix = function(_: Joined): string return "example.ts.net" end,
     }
-    return node, function(): string return "example.ts.net" end
+    return node
   end
 end
 

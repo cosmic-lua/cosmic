@@ -234,6 +234,11 @@ local class Stub is Proxy.Node
     self.dialed[#self.dialed + 1] = named
     return nil, Failure.new("stub")
   end
+
+  function suffix(self): string
+    local _ = self
+    return "example.ts.net"
+  end
 end
 
 local function test_tailnet_dial_reaches_the_tailnet_alone()
@@ -245,10 +250,9 @@ local function test_tailnet_dial_reaches_the_tailnet_alone()
   assert(tostring(why2):find("no address of the tailnet", 1, true), tostring(why2))
   local _, why3 = dial("example.com", 443, WAIT)
   assert(tostring(why3):find("no name of the tailnet", 1, true), tostring(why3))
-  local under = Proxy.tailnet(stub, { suffix = function(): string return "example.ts.net" end })
-  local _, why4 = under("Hubb.example.ts.net.", 443, WAIT)
+  local _, why4 = dial("Hubb.example.ts.net.", 443, WAIT)
   assert(not Proxy.is_outside(why4!) and tostring(why4):find("is named Hubb", 1, true) ~= nil, tostring(why4))
-  local _, why5 = under("badexample.ts.net", 443, WAIT)
+  local _, why5 = dial("badexample.ts.net", 443, WAIT)
   assert(Proxy.is_outside(why5!), tostring(why5))
   local _, _ = dial("v6", 22, WAIT)
   assert(#stub.dialed == 2 and stub.dialed[2] == "fd7a:115c:a1e0::1:22", stub.dialed[2])
@@ -258,7 +262,7 @@ end
 --- address or a name of one label stays outside.
 local function test_a_dial_with_an_exit_node_takes_public_hosts()
   local stub: Stub = { dialed = {} }
-  local dial = Proxy.tailnet(stub, { suffix = function(): string return "example.ts.net" end, exit = true })
+  local dial = Proxy.tailnet(stub, { exit = true })
   for _, host in ipairs({ "example.com", "outside" }) do
     local _, why = dial(host, 443, WAIT)
     assert(not Proxy.is_outside(why!), host)
