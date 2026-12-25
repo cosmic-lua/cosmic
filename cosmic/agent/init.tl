@@ -458,6 +458,13 @@ local record Agent
     mut restarts: integer
     --- Whether its last turn ended for good: not to be resumed.
     mut ended: boolean
+    --- Asks to open a path to the tools ([`Tools.Context`] `request`). The caller sets it.
+    mut request?: function(path: string, letters: string): string?
+    --- Asked after each reply's tool results are kept: true leaves the turn there, unfinished, for a later run to resume.
+    --- The caller sets it; the agent sets `paused` after.
+    mut pausing?: function(): boolean
+    --- Whether the last turn this run ran was left so: the agent sets it.
+    mut paused: boolean
     --- Whether the user stopped the last turn this run ran (`stopping`
     --- said so): the agent sets it.
     mut stopped: boolean
@@ -1756,6 +1763,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
   local cheaper = 0
   -- Whether the last request was sent once more, as its reply failed before any piece of it came.
   local sent_again = false
+  -- Whether the last reply's tool calls ran, and their results are kept.
+  local calls_ran = false
   s.affordable = nil
   learn_context(s)
   learn_read(s)
@@ -1765,6 +1774,14 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     if over ~= nil then
       s.spent = true
       return fail(s, over)
+    end
+    local pausing = s.pausing
+    if calls_ran and pausing ~= nil and pausing() then
+      s.paused = true
+      -- The resume that follows is no new try of a turn that failed.
+      local marked, mark_why = mark(s, s.restarts - 1, false)
+      if not marked then return nil, mark_why end
+      return nil, Failure.new("the turn is paused")
     end
     -- Why the budget is spent, where the summary to come spent it.
     local summary_over: string? = nil
@@ -1956,7 +1973,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           else
             local context: Tools.Context = { cwd = s.cwd, db = s.db, session = s.id,
               policy = policy, worker = s.worker,
-              mcp = s.mcp, github = s.github, stopped = asking, deadline_ns = deadline, tools = s.tools,
+              mcp = s.mcp, github = s.github, request = s.request, stopped = asking, deadline_ns = deadline, tools = s.tools,
               commands = s.commands, modules = s.modules,
               guard = if s.before == nil then nil else function(host: string, args: Tools.Object): string?
                 local touches, touches_why = code_paths(s, host, args)
@@ -2035,7 +2052,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           (if s.affordable == request.max_tokens then ", which a refusal for the credit left lowered to " ..
               tostring(s.affordable) else "" end))
     end
-    if #results == 0 then
+    calls_ran = #results > 0
+    if not calls_ran then
       if stopped(s) then return stop(s) end
       -- What the user sent while the model wrote is the next of the turn.
       local more = steering(s)
@@ -2060,7 +2078,7 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
   if not fits then return nil, fit_why end
   local room, room_why = Attachment.fits_session(s.messages, items)
   if not room then return nil, room_why end
-  s.stopped, s.spent = false, false
+  s.stopped, s.spent, s.paused = false, false, false
   local marked, mark_why = mark(s, 0, false)
   if not marked then return nil, mark_why end
   local budget = s.budget
@@ -2092,7 +2110,7 @@ local function resume(s: Agent.Session): (true) | (nil, Failure)
   if s.restarts >= RESTARTS then
     return nil, Failure.new("the turn was started again " .. String.counted(s.restarts, "time") .. "; give a prompt to go on")
   end
-  s.stopped, s.spent = false, false
+  s.stopped, s.spent, s.paused = false, false, false
   local marked, mark_why = mark(s, s.restarts + 1, false)
   if not marked then return nil, mark_why end
   return loop(s)
@@ -2137,6 +2155,9 @@ local class AgentSession is Agent.Session
   mut id?: integer
   mut restarts: integer
   mut ended: boolean
+  mut request?: function(path: string, letters: string): string?
+  mut pausing?: function(): boolean
+  mut paused: boolean
   mut stopped: boolean
   mut spent: boolean
   mut last_reply?: string
@@ -2226,7 +2247,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     worker = options.worker, mcp = options.mcp, github = github,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
-    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
+    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, request = nil, pausing = nil, paused = false, last_reply = nil,
     sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,
