@@ -19,6 +19,7 @@ import {colored, editor} from './highlight.js';
 import {runs_app} from './views.js';
 import {IOS, PHONE, phone} from './phone.js';
 import {taps} from './taps.js';
+import {speaks} from './speak.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -1295,7 +1296,7 @@ function talked(w, {number, held, titled}) {
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
-    models: async () => (await cosmic('hello')).models, hear: async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text, key: name => type(`cosmic key ${name}`), front, working, title: model => titled && w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
+    models: async () => (await cosmic('hello')).models, hear, key: name => type(`cosmic key ${name}`), front, working, title: model => titled && w.title(`${titled} · ${model.replace(/^[^/]*\//, '')}`),
     undo: path => kernel.undo(path), remember: id => { if (held) tab.secret(held, String(id)).catch(error => note(error.message)); },
     asked: text => { if (held) tab.secret(held + '.asks', text).catch(error => note(error.message)); }, question: async () => { if (!held) return null; try { return JSON.parse((await tab.secret(held + '.asks')).value || 'null'); } catch { return null; } },
     elsewhere: () => in_terminal(w.sessions), held: () => [...windows.values()].some(one => one.terminal && one.agent && one.agent === w.chat.agent && !one.terminal.idle), by_person: () => { unasked = 0; }, dozes: number === 1 ? 0 : 60_000,
@@ -1309,6 +1310,13 @@ function talked(w, {number, held, titled}) {
       return {agent, program};
     },
   };
+}
+const hear = async (sound, type) => (await cosmic('hear', {body: to64(sound), type})).text;
+/** Gives `words`, which the person said, to the agent of the window in front: that of a terminal which waits, or a chat's. Any other window has the first chat. */
+function says_to_agent(words) {
+  const w = [...windows.values()].find(w => w.node.classList.contains('front')), {terminal} = w ?? {};
+  if (terminal && !w.agent && terminal.open_to_words()) return terminal.tells(words);
+  (terminal || !w?.chat ? chat() : w).chat.say(words).catch(error => note(error.message));
 }
 /** The talk with the agent: chat.js. */
 function chat(number = 1, name, model, starter) {
@@ -1730,7 +1738,7 @@ async function arrive() {
 }
 let landing = null;
 function begin() { landing ??= land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), !(error instanceof Unloaded))).finally(() => { landing = null; }); }
-phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: () => [...windows.values()].find(w => w.node.classList.contains('front')), offer: tapped => cosmic('tap', tapped)}); begin();
+phone($('desk'), {all: () => [...windows.values()], front, opens: {'+ Terminal': () => open('another'), '+ Agent': () => open('agent'), Files: () => open('files'), Search: () => open('search')}}); taps($('desk'), {front: () => [...windows.values()].find(w => w.node.classList.contains('front')), offer: tapped => cosmic('tap', tapped)}); speaks($('desk'), {hear, say: says_to_agent}); begin();
 
 dropping({
   ready: () => Boolean(scene) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,

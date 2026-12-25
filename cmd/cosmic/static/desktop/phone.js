@@ -114,8 +114,8 @@ export function phone(desk, windows) {
     if (seen.scale > 1.01) return;
     const open = PHONE.matches && document.documentElement.clientHeight - seen.height > KEYBOARD_LEAST, now = open ? seen.height + 'px' : '100%';
     document.body.classList.toggle('typing', open);
-    desk.style.setProperty('--seen-top', open ? seen.offsetTop + 'px' : '0px');
-    desk.style.setProperty('--seen', now);
+    document.body.style.setProperty('--seen-top', open ? seen.offsetTop + 'px' : '0px');
+    document.body.style.setProperty('--seen', now);
     // iOS moves the page to show the field, and may leave it moved when the keyboard goes.
     if (seen.offsetTop > 0 || scrollY > 0) scrollTo(0, 0);
     // Not at other times: who has scrolled back reads there.
