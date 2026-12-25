@@ -1105,6 +1105,7 @@ export class Host {
       stream.opened();
       return stream;
     }
+    if (host && LOOPBACK.test(host) && !Object.hasOwn(this.schemes, 'tcp')) refuse(E.CONNREFUSED);
     const handler = Object.hasOwn(this.schemes, scheme) ? this.schemes[scheme] : refuse(E.NOENT);
     // What it is named by where it fails: a WebSocket's subprotocols, after the `#`, may hold a token.
     stream.url = url.split('#', 1)[0];
