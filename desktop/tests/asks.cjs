@@ -34,13 +34,13 @@ const D='local d = require("mcp.desktop")\n';
   ok('what is no question is refused',/as your answer/.test(last())&&/same name/.test(last())&&/a key or a password/.test(last())&&/one of text/.test(last()),last());
 
   // A page follows a file and a site.
-  const page='<title>Live</title><p id=file></p><p id=site></p><p id=gone></p><p id=no></p><script>const show = node => (text, {error}) => node.textContent = text ?? \'! \' + error; self.stop = cosmic.live(\'notes.csv\', show(file)); cosmic.live(\'nothing.txt\', show(gone)); cosmic.live(\'.gitconfig\', show(no)); cosmic.live(\'https://data.example/a?b=1\', show(site), {every: 5})</script>';
+  const page='<title>Live</title><p id=file></p><p id=site></p><p id=gone></p><p id=no></p><script>const show = node => (text, {error}) => node.textContent = text ?? \'! \' + error; self.stop = cosmic.live(\'notes.csv\', show(file)); cosmic.live(\'nothing.txt\', show(gone)); cosmic.live(\'.hidden\', show(no)); cosmic.live(\'https://data.example/a?b=1\', show(site), {every: 5})</script>';
   const html=JSON.stringify(page);
-  await say('live',`assert(require("cosmic.fs").write("notes.csv", "one"))\nd.draw({title="Live", app=true, html=${html}})`);
+  await say('live',`assert(require("cosmic.fs").write("notes.csv", "one") and require("cosmic.fs").write(".hidden", "h"))\nd.draw({title="Live", app=true, html=${html}})`);
   await p.waitForSelector('#ask:not([hidden]) .yes[aria-disabled=false]',{timeout:15000});ok('a site is asked for',/Let the page “Live” read https:\/\/data.example \?/.test(await t.ask()),await t.ask());const before=reached.length;ok('and not read before',!reached.some(x=>/data.example/.test(x)));
   await p.click('#ask .yes');await rest();let f=await inner('#site');
   ok('it shows the file',await shows(f,'#file',/^one$/),await f.locator('#file').textContent());ok('and the site',await shows(f,'#site',/^public https:\/\/data\.example\/a\?b=1$/),await f.locator('#site').textContent());
-  ok('a file that is not there is told',await shows(f,'#gone',/^! there is no file/));ok('a hidden one is not read',await shows(f,'#no',/^! want the path/));
+  ok('a file that is not there is told',await shows(f,'#gone',/^! there is no file/));ok('and one with a dot is shown',await shows(f,'#no',/^h$/));
   await say('change','assert(require("cosmic.fs").write("notes.csv", "two"))');await rest();ok('a change of the file shows',await shows(f,'#file',/^two$/),await f.locator('#file').textContent());
   await wait(6500);ok('the site is read again',reached.filter(x=>/data.example/.test(x)).length>=2,reached);
   await p.evaluate(()=>tab.kernel.saving);await wait(6000);await p.reload();await p.waitForSelector('.apps iframe',{timeout:40000});f=await inner('#site');

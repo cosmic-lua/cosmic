@@ -881,8 +881,8 @@ async function view(path, agent) {
   const page = el('div', null, {className: 'page'});
   page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
   linked(page, to => {
-    // What an agent opened may tell the site what the agent read.
-    const go = then => (w.agent ? asker.ask(`Go to ${to.slice(0, 1000)} ?`, `An agent opened the page ${named(w)}.`, {about: w.node}) : Promise.resolve(true)).then(yes => { if (yes) return then(); }).catch(error => w.title(error.message));
+    // An agent may have written it: the address may tell the site what the agent read.
+    const go = then => asker.ask(`Go to ${to.slice(0, 1000)} ?`, `The page ${named(w)} has this link.`, {about: w.node}).then(yes => { if (yes) return then(); }).catch(error => w.title(error.message));
     if (/^https?:/.test(to)) go(() => browseOut(to)); else if (!/^(\w+:|#)/.test(to)) go(() => view(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)), w.agent));
   });
   w.body.replaceChildren(page);
@@ -900,7 +900,7 @@ async function edit(path, draft, typing = false) {
   const {node, text, draw, reveal} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   text.dataset.path = path; node.classList.toggle('numbered', /\.tl$/.test(path)); node.addEventListener('fit', reveal);
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
-  // A file that stays as it is keeps its mark: a press on Save says nothing of who wrote it.
+  // A press on Save where nothing changed does not make an agent's text the person's.
   const saved = save.onclick = async () => { const {value} = text; try { const is = await tab.read(path).then(bytes => decoder.decode(bytes), () => null); if (is !== value) await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } goes_on(path).catch(() => {}); return true; } catch (error) { w.title(error.message); return false; } };
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
   run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
@@ -1478,7 +1478,7 @@ function browse(url, from, {agent, title, html} = {}) {
         if (data.ready || data.still) heard.add(data.ready ? 'ready' : 'still');
         // A yes is for this text alone: the window may show another page next.
         if (data.ready) w.runs_it = walled(fresh) || w.let_run === new TextDecoder().decode(page.bytes);
-        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(new TextDecoder().decode(page.bytes))} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = [...wrong]; w.keys.clear(); port.postMessage({draw: {url: page.url, tools: wired, stands: wired && !w.runs_it, look: wired ? {variables: variables(), dress: w.kind() === 'drawing' || wears(page.text ?? '')} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
         else if (wired && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.

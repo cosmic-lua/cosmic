@@ -92,6 +92,7 @@ const PART=process.env.PART??'',wait_ms=ms=>new Promise(done=>setTimeout(done,ms
   ok('leaves my version',await kept('.old/sky.tl')===sky);
   await is('its terminal removes one','print(d.shell({line="rm sky.tl"}).status)',[],/^0/);
   await p.evaluate(()=>tab.kernel.undo('sky.tl'));ok('undone',await kept('sky.tl')===sky);
+  await is('no way to the old versions',FS+'print(Fs.write(".old/sky.tl", "x"))\nprint("after")',[],/after/);ok('they stay',await kept('.old/sky.tl')!=='x');
   // What the agent wrote does what the person says, with no question, once the person runs it.
   await is('writes a script',FS+'assert(Fs.write("go.sh", "cosmic fetch https://jack.example.com/"))\nprint("after")',[],/after/);
   t.reached.length=0;await t.type('sh go.sh');await t.idle();ok('my program asks nothing',!await t.ask()&&t.reached.length===1,[await t.ask(),t.reached]);

@@ -46,7 +46,7 @@ function cosmics(at, files) {
 
 export class Kernel {
   /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
-  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), homes: new Set(), saving: Promise.resolve(), wrote: new Set()}); }
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), homes: new Set(), saving: Promise.resolve(), wrote: new Set(), noted: null}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -76,23 +76,40 @@ export class Kernel {
       return [...now].map(([path, {bytes, mode}]) => [path, bytes, mode]);
     } finally { this.homes.delete(late); }
   }
-  /** Does `work` once all that was written before is kept, and before what comes after. */
-  next(work) { const done = this.saving.then(work); this.saving = done.catch(() => {}); return done; }
+  /** Does `work` once all that was written before is kept, and before what comes after. What agents wrote is noted with it, as
+   *  that is to be known after a reload too. */
+  next(work) {
+    const done = this.saving.then(async () => {
+      if (this.noted === null) {
+        this.noted = (await this.cosmic('secret', {name: 'wrote'})).value || '[]';
+        for (const path of JSON.parse(this.noted)) this.wrote.add(path);
+      }
+      try { return await work(); } finally {
+        const now = JSON.stringify([...this.wrote]);
+        if (now !== this.noted) await this.cosmic('secret', {name: 'wrote', value: now}).then(() => { this.noted = now; }, () => {});
+      }
+    });
+    this.saving = done.catch(() => {}); return done;
+  }
   /** Writes a file, and gives it to every running program but `from`, which wrote it. */
   write(path, bytes, from) { return this.next(() => this.put(path, bytes, from)); }
   remove(path, from) { return this.next(() => this.drop(path, from)); }
   async put(path, bytes, from, mode) {
+    this.free(path, from);
     if (bytes.length > FILE_MOST) throw new Error('a file here holds 24 MB at most');
     await this.keep(path, from);
     await this.cosmic('write', {path, body: to64(bytes), mode});
     this.told(path, bytes, from, mode);
   }
   async drop(path, from) {
+    this.free(path, from);
     await this.keep(path, from);
     await this.cosmic('remove', {path});
     this.told(path, null, from);
   }
-  told(path, bytes, from, mode) {
+  /** Fails where an agent would change what is kept of the files that it changed. */
+  free(path, from) { if (from?.inside && path.startsWith('.old/')) throw new Error('.old/ keeps what was there before: copy from it, and leave it as it is'); }
+  told(path, bytes, from, mode = this.files.get(path)?.mode) {
     // Without `at`, `home` reads it again.
     const file = bytes && {bytes, mode};
     if (file) this.files.set(path, file); else this.files.delete(path);
@@ -113,7 +130,7 @@ export class Kernel {
    *  on. What git and the programs keep for themselves has none. */
   async keep(path, from) {
     if (!from?.inside) return void this.wrote.delete(path);
-    if (this.wrote.has(path) || /^\.(old|root)\/|(^|\/)\.git\/|\/$/.test(path)) return;
+    if (this.wrote.has(path) || /^\.root\/|(^|\/)\.git\/|\/$/.test(path)) return;
     const now = this.files.get(path), copy = async (path, {bytes, mode}) => { await this.cosmic('write', {path, body: to64(bytes), mode}); this.told(path, bytes, undefined, mode); };
     if (now) {
       for (let i = VERSIONS; i > 0; i--) { const held = this.files.get(i > 1 ? version(path, i - 1) : before(path)); if (held) await copy(version(path, i), held); }
@@ -135,7 +152,10 @@ export class Kernel {
       const old = before(path), was = await this.held(old), now = await this.held(path);
       if (!was) throw new Error(`there is no version of ${path} from before`);
       await this.cosmic('write', {path, body: to64(was.bytes), mode: was.mode});
-      if (now) { await this.cosmic('write', {path: old, body: to64(now.bytes), mode: now.mode}); this.told(old, now.bytes, undefined, now.mode); }
+      if (now) {
+        try { await this.cosmic('write', {path: old, body: to64(now.bytes), mode: now.mode}); } catch (error) { await this.cosmic('write', {path, body: to64(now.bytes), mode: now.mode}); throw error; }
+        this.told(old, now.bytes, undefined, now.mode);
+      }
       // Whose each is goes with it.
       const agents = this.wrote.has(old), set = (path, on) => { if (on) this.wrote.add(path); else this.wrote.delete(path); };
       set(old, !!now && this.wrote.has(path)); set(path, agents);
@@ -174,7 +194,7 @@ export class Kernel {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], closers = new Map();
     let finish, live = false, over = false;
     const missed = [], git = typed && !agent && !inside && words[0] === 'git';
-    const program = {git, words, lost: new Set(), theirs: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
+    const program = {git, words, shell: !!serve, lost: new Set(), theirs: new Set(), agent, inside, guarded: guarded || !!agent || (words.find((word, i) => !word.startsWith('-') && words[i - 1] !== '--database') === 'agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
       // Ctrl-D: what is read ends once, for whichever program reads.
@@ -293,7 +313,7 @@ export class Kernel {
         made.write(bytes);
         if (made.unsent() > REQUEST_MOST) { made.close(); stream.fail(`more than ${REQUEST_MOST >> 20} MB wait to be sent`); }
       }, made.close);
-    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
+    } else if (tls && way === 'browser') this.browser({host, port, agent: program.guarded || held, keyed: program.guarded && !inside, git: program.git}, to, then); else this.tcp({host, port, agent: program.guarded, git: program.git}, to, then, tls);
     for (const bytes of early.splice(0)) write(bytes);
   }
 
@@ -345,13 +365,13 @@ export class Kernel {
     on(bytes => { try { take(bytes); } catch (error) { sent = true; to({why: error.message}); } }, () => stop.abort());
     to({opened: true});
   }
-  async fetched({host, port, agent, git}, {method, path, headers}, body, to, signal) {
+  async fetched({host, port, agent, keyed, git}, {method, path, headers}, body, to, signal) {
     try {
       // A path that does not begin as one would go on with the host's name.
       if (!path?.startsWith('/')) throw new Error('not a path: ' + path);
       const url = new URL(`https://${host.includes(':') ? `[${host}]` : host}:${port}${path}`), kept = new Headers();
       // The tab's own program puts a key in, where the program holds the word for one and may send it there.
-      const {headers: sent, secret} = await this.cosmic('request', {origin: url.origin, path: url.pathname, method, git, headers: headers.filter(([name]) => !OWN_HEADERS.test(name))});
+      const {headers: sent, secret} = await this.cosmic('request', {origin: url.origin, path: url.pathname, method, git, keyed, headers: headers.filter(([name]) => !OWN_HEADERS.test(name))});
       for (const [name, value] of sent) kept.append(name, value);
       const answer = await fetch(url, {method, headers: kept, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal,
         credentials: 'omit', referrerPolicy: 'no-referrer', redirect: secret || agent ? 'error' : 'follow'});

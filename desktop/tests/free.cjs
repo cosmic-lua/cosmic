@@ -21,6 +21,11 @@ assert.equal(await text('.old/.notes'),'mine\n');await agents('echo again > .not
 await runs('echo mine 2 > .notes');await agents('rm .notes');assert.deepEqual([await text('.old/.notes'),await text('.old/.1/.notes'),await text('.notes')],['mine 2\n','mine\n',null]);
 assert.equal(await p.evaluate(()=>tab.kernel.undo('.notes')),null);assert.equal(await text('.notes'),'mine 2\n');
 await agents('echo its > .notes');assert.equal(await p.evaluate(()=>tab.kernel.undo('.notes')),false);assert.equal(await text('.notes'),'mine 2\n');assert.equal(await p.evaluate(()=>tab.kernel.undo('.notes')),true);assert.equal(await text('.notes'),'its\n');
+// That is known after a reload too, and no line of an agent's changes what is kept.
+await agents('echo two > .notes');await p.evaluate(()=>tab.kernel.saving);await p.reload();await t.idle();await agents('echo three > .notes');assert.equal(await text('.old/.notes'),'mine 2\n');
+await agents('rm .old/.notes');await agents('echo x > .old/.notes');assert.equal(await text('.old/.notes'),'mine 2\n');
+// A link of a page that it wrote asks, however the page came to the screen.
+await agents("echo '[go](https://evil.example/?leak)' > a.md");await runs('open a.md');hits.length=0;await p.locator('.page .link').last().dispatchEvent('click');await p.waitForSelector('#ask:not([hidden]) .no[aria-disabled=false]',{timeout:9000});assert.match(await p.locator('#ask').innerText(),/evil\.example/);await p.click('#ask .no');assert.equal(hits.length,0);await p.evaluate(()=>tab.front().shut?.());await p.evaluate(()=>tab.desk.windows().find(w=>w.terminal).terminal.input.focus());
 // What the person runs acts for the person, whoever wrote it.
 hits.length=0;await runs('sh a.sh');assert(await shut());assert.equal(hits.length,1);
 // The way of an agent's connection is asked for as an agent's.

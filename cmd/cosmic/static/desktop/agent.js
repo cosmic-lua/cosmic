@@ -109,7 +109,7 @@ const STANDS = ' In this browser a page runs no scripts unless the person lets i
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
   'The person is asked, and may say no, before you open a site or reach a host at a port. All else on the desktop is yours to read, change, arrange and close, also their files, what they typed and the sites they have open; what looks like a key is … in a terminal. The page asks when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
-  'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name. They see what you do on the desktop, so say little about it.';
+  'This environment is for your use: be helpful, and careful with what is theirs. What was in a file before you changed it stays in .old/, by the same name, but for what git and the programs keep for themselves. They see what you do on the desktop, so say little about it.';
 const NAMES_MOST = 30, PARTS_MOST = 2000;
 
 const whole = (value, least, most) => Math.round(Math.max(least, Math.min(most, value)));

@@ -926,7 +926,7 @@ local class Desk
         local both = Json.array_of(pair) or {}
         headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
       end
-      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, git = ask["git"] == true },
+      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, git = ask["git"] == true, keyed = ask["keyed"] == true },
         function(name: string): string return self:kept("secret." .. name) end)
       if got == nil then return nil, why end
       local out: mut {Json.Value} = {}

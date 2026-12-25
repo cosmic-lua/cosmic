@@ -156,9 +156,6 @@ function Components.whole(html: string, files: {string}, file: function(name: st
     local one = found(name, file)
     if one == nil then return nil end
     read[name] = one
-    -- One that needs no file takes no style of a file either.
-    if file(name .. ".html") ~= nil then
-    end
     if one.css ~= "" then styles[#styles + 1] = one.css end
     return one
   end
