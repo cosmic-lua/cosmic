@@ -43,8 +43,28 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   // Who wrote it: a program of an agent's, or a page that an agent drew; and an agent opens its own.
   await put('apps/theirs.tl',counter.replace('"Bad"','"Theirs"'),'agent');await open('theirs');
   ok('one that an agent\'s program wrote is asked for',/^Let the app “Theirs” run\?$/.test(await answer(false)??''));ok('and a no is a no',/did not let/.test(await shows(app('Theirs'),'.body',x=>/did not/.test(x))));
-  const mine=await t.run('local d = require("mcp.desktop")\nassert(require("cosmic.fs").write("apps/own.tl", [==['+counter.replace('"Bad"','"Own"')+']==]))\nlocal w = d.open({what="own"})\nprint(w.kind, w.file, #w.problems, d.read({window=w.window}).text)\nassert(require("cosmic.fs").write("apps/wrong.tl", "local x: integer = nil"))\nprint(d.open({what="apps/wrong.tl"}).problems[1])');
-  ok('an agent opens its own, and reads what is wrong',/app\s+apps\/own.tl\s+0\s+\d+/.test(mine.said)&&/The app has ended/.test(mine.said)&&!mine.asked.length,mine);
+  const mine=await t.run('local d = require("mcp.desktop")\nassert(require("cosmic.fs").write("apps/own.tl", [==['+counter.replace('"Bad"','"Own"')+']==]))\nlocal w = d.open({what="own"})\nprint(w.kind, w.file, #w.problems, d.read({window=w.window}).text)\nassert(require("cosmic.fs").write("apps/wrong.tl", "local x: integer = nil"))\nprint(d.open({what="apps/wrong.tl"}).problems[2])');
+  ok('an agent opens its own, and reads what is wrong',/app\s+apps\/own.tl\s+0\s+\d+/.test(mine.said)&&/want|integer/.test(mine.said.split('\n').slice(1).join())&&!mine.asked.length,mine);
+
+  await p.locator('.window.apps',{has:p.locator('h2',{hasText:'Theirs'})}).locator('.close').click();await p.evaluate(()=>tab.open('terminal'));await t.type('desk open what=theirs');ok('the person\'s own `desk open` asks too',/Theirs/.test(await answer(false)??''));
+  // One that is busy for a while loses nothing of what is done meanwhile, and hears nothing of its own writes.
+  await put('apps/slow.tl',`local Fs = require("cosmic.fs")
+local Clock = require("cosmic.clock")
+local Ui = require("cosmic.ui")
+local text, heard, count = "", 0, 0
+Ui.run({ title = "Slow", changed = function(path: string) if path == "slow.txt" then heard = heard + 1 end end, draw = function(): Ui.Node
+  return Ui.column({ Ui.text("own " .. tostring(heard) .. " n " .. tostring(count)), Ui.button("Wait", function()
+    Clock.sleep(1500000000)!
+    count = count + 1
+    Fs.write("slow.txt", tostring(count))!
+    Fs.write(".hidden.txt", "x")!
+  end), Ui.field("Text", text, { change = function(now: string) text = now end }) })
+end })
+`);await open('slow');const slow=app('Slow');await slow.locator('button',{hasText:'Wait'}).click();await slow.locator('.ui-field input').click();await p.keyboard.type('Call the plumber on Monday');
+  ok('nothing typed is lost while it is busy',/n 1$/.test(await shows(slow,'.ui-text',x=>/n 1$/.test(x)))&&(await wait(400),await slow.locator('.ui-field input').inputValue())==='Call the plumber on Monday',await slow.locator('.ui-field input').inputValue());
+  ok('it hears nothing of its own write',/^own 0/.test(await shows(slow,'.ui-text',()=>true))&&await read('slow.txt')==='1',await slow.innerText());
+  ok('a write that is refused is told',await p.evaluate(()=>tab.desk.windows().find(w=>w.name==='Slow').problems.join().includes('.hidden.txt')),await p.evaluate(()=>tab.desk.windows().find(w=>w.name==='Slow').problems));
+  await p.evaluate(()=>Promise.all([tab.desk.view('apps/bad.tl',{}),tab.desk.view('apps/bad.tl',{})]));await slow.locator('.close').click();
 
   // What an app may not: hidden files, hosts, and parts that are none.
   await put('.secret','hidden');
@@ -62,7 +82,7 @@ Ui.run({ title = "Spy", draw = function(): Ui.Node
       said = if answer ~= nil then "sent" else "not sent: " .. why.message end
     end),
     Ui.card("", { Ui.text(said, "bad") }),
-    Ui.field(got, { hint = "words", change = function(text: string) got = text end }),
+    Ui.field("", got, { hint = "words", change = function(text: string) got = text end }),
     Ui.picture(Svg.svg(20, 20, nil, Svg.el("image", { href = "https://evil.example/pixel.png", width = 20, height = 20 }), Svg.el("script", nil, Svg.text(0, 0, "x"))), "a picture"),
   })
 end })

@@ -291,7 +291,7 @@ export class Agent {
     return placed(w);
   }
   /** Fails where the agent has too many windows. */
-  room() { if (this.desk.windows().filter(w => w.agent || w.starter).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
+  room() { if (this.desk.windows().filter(w => w.agent || w.starter || w.rest).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
   drawing(window) {
     const w = this.window(window);
     if (!((w.agent || w.app) && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);

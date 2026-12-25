@@ -83,8 +83,6 @@ local record Ui
   end
 
   record FieldOptions
-    --- what stands before it
-    label?: string
     --- what stands in it while it is empty
     hint?: string
     --- whether it takes several lines
@@ -112,12 +110,14 @@ local record Ui
   --- What an app has to say and to hear, a line at a time, for a test of one: [`Ui.run`] does this with its input and
   --- output.
   ---
-  --- A line that it hears is an object: `{"files": ["notes.md"]}` for changes, `{"tick": true}`, `{}` to have it draw, or
-  --- `{"view": 3, "node": 7, "event": "press", "value": "", "count": 12}` for what the person did to the part 7 of the
-  --- view 3. `event` is "press", "change" or "enter", and `count` numbers what they did.
+  --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
+  --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"tick": true`, or
+  --- `"node": 7, "event": "press", "value": "", "count": 12` for what the person did to the part 7 of that view. `event` is
+  --- "press", "change" or "enter", and `count` numbers what they did. `{}` has it draw.
   ---
-  --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "root": {…}}`, a tree of parts with the
-  --- fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it heard.
+  --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`, a tree of parts
+  --- with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it heard, and `every`
+  --- is there where the app has a `tick`.
   record Window
     --- whose window it is
     app: App
@@ -134,9 +134,6 @@ local record Ui
 end
 
 Ui.IN_WINDOW = "COSMIC_WINDOW"
-
---- How many views back what the person did may be of: they press what they see, while the next view is on its way.
-local VIEWS_KEPT <const> = 8
 
 --- The longest line that an app hears, which holds the text of one field.
 local LINE_MOST <const> = 8 << 20
@@ -158,13 +155,13 @@ function Ui.button(label: string, press: function(), opts?: Ui.ButtonOptions): U
   }
 end
 
---- A field that holds `value`, to be typed in. What is typed stays only where `change` or `enter` has the next `draw` give it as
+--- A field that holds `value`, to be typed in, with `label` before it. What is typed stays only where `change` or `enter` has the next `draw` give it as
 --- `value`: a field that is to be empty after Enter is given "" then.
-function Ui.field(value: string, opts: Ui.FieldOptions): Ui.Node
+function Ui.field(label: string, value: string, opts: Ui.FieldOptions): Ui.Node
   local change, enter = opts.change, opts.enter
   return {
     kind = if opts.long == true then "long" else "field" end,
-    text = opts.label,
+    text = label,
     hint = opts.hint,
     value = value,
     does = function(event: string, text: string)
@@ -185,8 +182,8 @@ function Ui.check(label: string, on: boolean, change: function(on: boolean), ton
   }
 end
 
---- One of `options`, `value` now. Another one calls `change` with it.
-function Ui.choice(options: {string}, value: string, change: function(value: string), label?: string): Ui.Node
+--- One of `options`, `value` now, with `label` before it. Another one calls `change` with it.
+function Ui.choice(label: string, options: {string}, value: string, change: function(value: string)): Ui.Node
   return {
     kind = "choice",
     text = label,
@@ -326,7 +323,7 @@ function Ui.window(app: Ui.App): Ui.Window
 end
 
 --- Has the app of `window` do what `line` says, and returns the view that it draws then, one line of JSON. Nil and a [`Failure`]
---- where `line` is no such line. What the app itwindow raises goes through.
+--- where `line` is no such line. What the app itself raises goes through.
 function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   local object, why = Json.decode_object(line)
   if object == nil then return nil, why end
@@ -338,6 +335,11 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
     for _, file in ipairs(heard.files or {}) do
       changed(file)
     end
+  end
+  -- The person presses what they see, so what a view does is kept until the desktop has one after it.
+  local seen = heard.view or 0
+  for view in pairs(window.acts) do
+    if view < seen then window.acts[view] = nil end
   end
   if heard.tick == true and tick ~= nil then tick() end
   window.count = heard.count or window.count
@@ -352,7 +354,6 @@ function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   local root = drawn(app.draw(), acts)
   window.view = window.view + 1
   window.acts[window.view] = acts
-  window.acts[window.view - VIEWS_KEPT] = nil
   local now: View = {
     view = window.view,
     count = window.count,

@@ -243,7 +243,7 @@ events.heard = event => { for (const w of windows.values()) w.hears?.(event); };
 const kernel = new Kernel(cosmic, COSMIC);
 kernel.hand = () => tab.hand();
 kernel.asks = (text, why, more) => asker.ask(text, why, more);
-kernel.changed = path => { unkept_read(path); if (!kept_from_agents(path)) events.tell('file', {path}); if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
+kernel.changed = (path, from) => { unkept_read(path); if (!kept_from_agents(path)) { events.tell('file', {path}); for (const w of windows.values()) w.follows?.(path, from); } if (path === LOOK) dressed().then(({problems}) => problems.forEach(one => note(`${LOOK}: ${one}`)), error => note(error.message)); changed(path).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -356,7 +356,8 @@ async function change(work) {
   busy();
   changing = true;
   const apps = [...windows.values()].filter(w => w.rest);
-  try { await Promise.all(apps.map(w => w.rest())); return await work(); } finally { changing = false; for (const w of apps) if (w.node.isConnected) w.draws(); }
+  // One whose window was closed may still write what it was to keep.
+  try { await Promise.all([...apps.map(w => w.rest()), ...[...kernel.live].filter(one => one.agent?.page?.rest).map(one => one.done)]); await kernel.saving; return await work(); } finally { changing = false; for (const w of apps) if (w.node.isConnected) w.draws(); }
 }
 /** Moves everything to a new store with another key, or with none, then erases the old one. */
 async function move(from_key, key, lock) {
@@ -709,8 +710,8 @@ const desk = {
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   holds, components: async () => (await cosmic('components', {})).index,
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
-  /** An app that an agent opens is one that it made, as one that it draws is. */
-  view: (path, agent) => { if (is_app(path) && path.endsWith('.tl') && kernel.agents(path)) kernel.mark(path, 'drawn'); return view(path, agent); },
+  /** An app that an agent opens is one that it made, as one that it draws is. What acts for the person or for a page (`hand`) says no such thing. */
+  view: (path, agent) => { if (!agent.quiet && is_app(path) && path.endsWith('.tl') && kernel.agents(path)) kernel.mark(path, 'drawn'); return view(path, agent); },
   began(agent) { working(); if (agent.terminal) for (const w of talks()) if (w.sessions === agent.sessions) w.chat.leave(); },
   /** Tells the person what an agent did. */
   did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
@@ -1130,6 +1131,8 @@ async function opened(file) {
   if (there) { front(there); return there; }
   const bytes = await kernel.bytes(file);
   if (!bytes) throw new Error(`there is no app ${file}`);
+  // Another may have opened it meanwhile.
+  if ([...windows.values()].some(w => w.file === file)) return opened(file);
   const html = decoder.decode(bytes), leaf = file.replace(/^apps\/|\.\w+$/g, ''), name = leaf[0].toUpperCase() + leaf.slice(1).replaceAll('-', ' ');
   if (file.endsWith('.tl')) return teal(file, name, html);
   return as_app(Object.assign(browse('', undefined, {title: /<title>([^<]{1,60})<\/title>/i.exec(html)?.[1].trim() || name, html}), {file, html}));
@@ -1140,7 +1143,7 @@ function teal(file, name, text) {
   runs(w, kernel, {note,
     hand: () => Object.assign(tab.hand(), {page: w, from: `the app ${named(w)}`, talk: windows.get('chat')?.seen ?? null}),
     // A program of the person's would have more rights than it has here, so it is asked for only where the file may be another's.
-    may: async () => { await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node}); }});
+    may: async signal => { await kernel.saving; return kernel.marks.get(file) === 'drawn' || !kernel.suspect(file) || asker.ask(...question(w), {about: w.node, signal}); }});
   return w;
 }
 /** Has the links of `page` do `go`, with where they lead. None stays a link, which a browser opens by other ways than a click. */

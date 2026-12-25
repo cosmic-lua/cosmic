@@ -57,7 +57,7 @@ local function add()
   if words == "" then return end
   -- Below the last task, so a list with headings goes on where it ends.
   change(function(all: mut {string}) all[#all + 1] = "- [ ] " .. words end)
-  typed = ""
+  if trouble == "" then typed = "" end
 end
 
 local function row(line: string, done: boolean, words: string, nth: integer): Ui.Node
@@ -96,7 +96,7 @@ local function draw(): Ui.Node
   end
   return Ui.column({
     Ui.row({
-      Ui.field(typed, {
+      Ui.field("", typed, {
         hint = "A new task",
         change = function(text: string) typed = text end,
         enter = function(text: string)
@@ -107,7 +107,7 @@ local function draw(): Ui.Node
       Ui.button("Add", add, { main = true, off = String.trim(typed) == "" }),
     }),
     Ui.row({
-      Ui.choice({ "Open", "Done", "All" }, shown, function(value: string) shown = value end),
+      Ui.choice("", { "Open", "Done", "All" }, shown, function(value: string) shown = value end),
       Ui.meter(("%d of %d done"):format(done, all), if all == 0 then 0 else done / all end),
     }),
     Ui.text(trouble, "bad"),

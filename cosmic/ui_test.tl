@@ -107,26 +107,31 @@ local function test_a_press_is_of_the_view_that_was_seen()
   assert(pressed == "two", pressed)
   pressed = ""
   heard(window, '{"view": 1, "node": 9, "event": "press"}')
-  for _ = 1, 8 do
-    heard(window, "{}")
+  assert(pressed == "")
+  -- However many views are on their way, the one that the desktop has counts.
+  for _ = 1, 50 do
+    heard(window, '{"view": 1, "tick": true}')
   end
-  heard(window, '{"view": 1, "node": 2, "event": "press"}')
-  assert(pressed == "", "a press of a view that is long gone does nothing")
+  heard(window, '{"view": 1, "node": 1, "event": "press"}')
+  assert(pressed == "one", pressed)
+  pressed = ""
+  heard(window, '{"view": 2}')
+  heard(window, '{"view": 1, "node": 1, "event": "press"}')
+  assert(pressed == "", "a press of a view that is gone does nothing")
 end
 
 local function test_fields_tell_their_text()
   local text, on, choice, entered = "", false, "a", ""
   local window = drawing(function(): Ui.Node
     return Ui.card("", {
-      Ui.field(text, {
-        label = "Name",
+      Ui.field("Name", text, {
         hint = "yours",
         change = function(now: string) text = now end,
         enter = function(now: string) entered = now end,
       }),
       Ui.check("On", on, function(now: boolean) on = now end, "done"),
-      Ui.choice({ "a", "b" }, choice, function(now: string) choice = now end, "Which"),
-      Ui.field("", { long = true }),
+      Ui.choice("Which", { "a", "b" }, choice, function(now: string) choice = now end),
+      Ui.field("", "", { long = true }),
     })
   end)
   local parts = heard(window, "{}").root.kids

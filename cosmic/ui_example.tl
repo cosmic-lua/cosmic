@@ -19,7 +19,7 @@ function Example.hear()
         rows[#rows + 1] = Ui.keyed(name, Ui.text(name))
       end
       return Ui.column({
-        Ui.field(typed, {
+        Ui.field("Name", typed, {
           hint = "Who comes?",
           change = function(text: string) typed = text end,
           enter = function(text: string)
