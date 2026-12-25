@@ -97,9 +97,9 @@
   /** What of the page does not fit in its window. */
   const measure = () => setTimeout(() => { const {scrollWidth, scrollHeight} = document.documentElement; port.postMessage({measured: [scrollWidth, scrollHeight, innerWidth, innerHeight]}); }, 100);
 
-  /** The variables of the desktop's look, for a page of an agent's: `var(--paper)` is there what it is on the desktop. */
-  const worn = variables => `:root { ${variables} }`;
-  const DRESS = ':root { color-scheme: dark; background: var(--paper); color: var(--text); } body { font: 15px/1.45 var(--sans); } h1, h2, h3, strong { color: var(--ink); } a { color: var(--link); } pre, code { font-family: var(--mono); } button, input, select, textarea { font: inherit; }';
+  /** The variables of the desktop's look, for any style of the page's to win over, and for a page of an agent's: `var(--paper)` is there what it is on the desktop. */
+  const worn = variables => `:where(:root) { ${variables} }`;
+  const DRESS = ':where(:root) { color-scheme: dark; background: var(--paper); color: var(--text); } :where(body) { font: 15px/1.45 var(--sans); } :where(h1, h2, h3, strong) { color: var(--ink); } :where(a) { color: var(--link); } :where(pre, code) { font-family: var(--mono); } :where(button, input, select, textarea) { font: inherit; }';
   /** Runs `js`, the body of an async function, for the agent that tries its page. */
   async function script(id, js) {
     const press = async (key, ms = 40) => {
@@ -344,15 +344,16 @@
     }});
   }
 
+  let agents = false, drawn = Promise.resolve();
   addEventListener('message', event => {
     if (port || event.source !== parent) return;
     port = event.ports[0];
     hand = event.ports[1].postMessage.bind(event.ports[1]);
     port.onmessage = ({data}) => {
-      if (data.draw) return void draw(data.draw).catch(error => port.postMessage({failed: String(error)}));
+      if (data.draw) { agents = data.draw.tools; drawn = draw(data.draw).catch(error => port.postMessage({failed: String(error)})); return; }
       if (data.measure) return void measure();
-      if (data.script) return void script(data.script, data.js);
-      if (data.look) { const node = document.getElementById('cosmic-look'); if (node) node.textContent = worn(data.look); return; }
+      if (data.script) { if (agents) drawn.then(() => script(data.script, data.js)); return; }
+      if (data.look) { drawn.then(() => { const node = document.getElementById('cosmic-look'); if (node) node.textContent = worn(data.look); }); return; }
       if (data.event || data.pressed) { for (const does of data.pressed ? [keys.get(data.pressed)] : ons.filter(([kind]) => kind === data.event.what).map(([, does]) => does)) try { does?.(data.event); } catch (error) { console.error(error); } return; }
       if (data.stream) return streams.get(data.stream)?.(data);
       const [done, fail] = asked.get(data.id) ?? [];

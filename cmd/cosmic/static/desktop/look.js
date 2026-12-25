@@ -21,11 +21,14 @@ export const covered = (who, is) => { asked[is ? 'add' : 'delete'](who); bare();
 /** The style that the desktop has of itself. */
 export const base = () => [...document.styleSheets].flatMap(({cssRules}) => [...cssRules].filter(rule => !(rule instanceof CSSFontFaceRule)).map(rule => rule.cssText)).join('\n');
 
-/** The variables that the desktop and a page of an agent's are drawn with, as they are now. What could end a page's <style> is left out. */
+/** The variables that the desktop and a page of an agent's are drawn with, as they are now. What could end
+ *  a page's <style> is left out, a name too, as an escape in one is read as what it stands for. */
 export function variables() {
   const names = new Set([...document.styleSheets, sheet].flatMap(one => [...one.cssRules]).filter(rule => rule.selectorText === ':root').flatMap(rule => [...rule.style]).filter(name => name.startsWith('--') && name !== '--roof'));
   const now = getComputedStyle(document.documentElement);
-  return [...names].map(name => [name, now.getPropertyValue(name).trim()]).filter(([, value]) => value && !value.includes('<')).map(([name, value]) => `${name}: ${value};`).join(' ');
+  // A value may hold a bracket or a quote that is not closed, which would take in what follows it.
+  const whole = one => { const sheet = new CSSStyleSheet(); sheet.replaceSync(`:root { ${one} --end: 1; }`); return sheet.cssRules[0]?.style.getPropertyValue('--end').trim() === '1'; };
+  return [...names].filter(name => /^--[\w-]+$/.test(name)).map(name => [name, now.getPropertyValue(name).trim()]).filter(([, value]) => value && !value.includes('<')).map(([name, value]) => `${name}: ${value};`).filter(whole).join(' ');
 }
 
 /** How far apart two colors are to the eye, 1 to 21, or none where one of them is seen through. */

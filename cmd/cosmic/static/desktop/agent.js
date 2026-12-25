@@ -229,16 +229,17 @@ export class Agent {
     if (x !== undefined) style.left = whole(x, 0, Math.max(0, room.width - 80)) + 'px';
     if (y !== undefined) style.top = whole(y, 0, Math.max(0, room.height - 36)) + 'px';
   }
-  /** Puts the new window `w` at `place`; without one, beside the talk, which it would cover, and where it covers least of the others. */
-  set(w, place) {
-    const asked = place.x === undefined && place.y === undefined;
+  /** Puts the window `w` at `place`; without one, beside the talk, which it would cover, and a `fresh` one where it covers least of
+   *  the others. */
+  set(w, place, fresh = true) {
+    const free = fresh && place.x === undefined && place.y === undefined;
     const talk = this.talk?.node, {node} = w;
     if (talk && !this.desk.stacked() && place.x === undefined && w !== this.talk.w && node.offsetLeft < talk.offsetLeft + talk.offsetWidth && talk.offsetLeft < node.offsetLeft + node.offsetWidth) {
       const left = talk.offsetLeft - 16, from = talk.offsetLeft + talk.offsetWidth + 8, right = this.desk.size().width - from - 8, room = Math.max(left, right), width = Math.min(place.width ?? node.offsetWidth, room);
       if (width >= 280) place = {...place, width, x: left >= right ? left - width + 8 : from};
     }
     this.put(w, place);
-    if (!this.desk.stacked() && asked) this.clear(w, talk);
+    if (!this.desk.stacked() && free) this.clear(w, talk);
   }
   /** Moves `w` to where it lies over the least of the other windows, and of `talk` least of all. */
   clear(w, talk) {
@@ -254,7 +255,7 @@ export class Agent {
   free(w) { if (w.key === 'invitation' || w.node.contains(this.asker.node)) throw new Error('the person is asked something in that window: wait for the answer'); }
   async open({what, ...place}) {
     this.room();
-    const {desk} = this, placed = w => { this.set(w, place); return this.row(w); };
+    const {desk} = this, had = new Set(desk.windows()), placed = w => { this.set(w, place, !had.has(w)); return this.row(w); };
     if (/^(terminal|files|machines|guide|log)$/.test(what)) {
       const w = what === 'terminal' ? desk.shell(this) : desk.open(what);
       desk.did(this, `opened ${what}`, w);
@@ -283,8 +284,10 @@ export class Agent {
     if (!((w.agent || w.app) && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
     return w;
   }
-  /** Runs `js` in a drawing, so that the agent can try what it made. No press there counts as the person's. */
+  /** Runs `js` in a drawing, so that the agent can try what it made. No press there counts as the person's. A page may not: it
+   *  would act in another that the person clicks in. */
   async script({window, js}) {
+    if (this.page) throw new Error('a page runs no script in another');
     if (typeof js !== 'string') throw new Error('script takes js, a text');
     const w = this.drawing(window);
     this.desk.did(this, `tried “${w.name}”`, w);
@@ -295,9 +298,9 @@ export class Agent {
     if (html.length > HTML_MOST) throw new Error('a drawing holds 4 MB at most');
     title = title.replace(/\s+/g, ' ').trim().slice(0, 100) || 'a drawing';
     const w = window === undefined ? null : this.drawing(window);
-    const drawn = await this.desk.draw(w, title, html, this, app);
+    const had = new Set(this.desk.windows()), drawn = await this.desk.draw(w, title, html, this, app);
     this.desk.did(this, `drew “${title}”`, drawn);
-    if (w) this.put(drawn, place); else this.set(drawn, place);
+    if (w) this.put(drawn, place); else this.set(drawn, place, !had.has(drawn));
     return {...this.row(drawn), problems: await drawn.check()};
   }
   /** Gives the desktop another look, or tells the one it has. */

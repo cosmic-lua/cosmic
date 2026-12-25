@@ -771,7 +771,7 @@ addEventListener('keydown', event => {
   event.preventDefault(); if (!event.repeat) shut();
 });
 /** Whether the person pressed something in the page of `w` just now, as frame.html tells. */
-const PRESS_MS = 5000, PAYS = /^(agent|tell)$/, pressed = w => Date.now() - w.pressed < PRESS_MS;
+const PRESS_MS = 5000, PAYS = /^(agent|tell)$/, pressed = w => !w.trying?.() && Date.now() - w.pressed < PRESS_MS;
 // The keys that the pages of agents took.
 addEventListener('keydown', event => {
   if (!event.ctrlKey && !event.altKey && !event.metaKey) return;
@@ -1161,19 +1161,23 @@ function browse(url, from, {agent, title, html} = {}) {
     return out;
   };
   let tried = null, tries = 0;
+  w.trying = () => !!tried;
   /** Runs `js` in the page, and tells what it gives and what the page shows then. */
   w.tries = async js => {
     if (tried) throw new Error('a script runs in that page already');
-    const id = ++tries;
+    const id = ++tries; let watch;
     try {
       const got = await new Promise((done, fail) => {
-        tried = {id, done};
-        const late = Date.now() + TRY_MS, ask = () => { if (tried?.id !== id) return; if (port_now) port_now.postMessage({script: id, js}); else if (Date.now() < late) setTimeout(ask, 30); };
+        tried = {id, done, fail};
+        // It may have gone to a site meanwhile, where nothing of an agent's runs.
+        const ask = () => { if (tried?.id !== id) return; if (w.kind() !== 'drawing') fail(new Error('that window shows a site now')); else if (port_now) port_now.postMessage({script: id, js}); else setTimeout(ask, 30); };
         settled.then(ask); setTimeout(() => fail(new Error(`the script did not end in ${TRY_MS / 1000} s`)), TRY_MS);
+        watch = setInterval(() => { if (!w.node.isConnected) fail(new Error('the window was closed')); }, 200);
       });
       if (got.error !== undefined) throw new Error(String(got.error).slice(0, 2000));
-      return {...(got.value === undefined ? {} : {value: String(got.value).slice(0, SENT_MOST)}), text: String(got.text).slice(0, SENT_MOST), problems: [...w.problems]};
-    } finally { tried = null; }
+      if (got.value?.length > SENT_MOST) throw new Error('the script returned more than 64 KB: return less');
+      return {...(got.value === undefined ? {} : {value: String(got.value)}), text: String(got.text).slice(0, SENT_MOST), problems: [...w.problems]};
+    } finally { clearInterval(watch); if (tried?.id === id) tried = null; }
   };
   const at = () => is_drawn && (!now || now.url === DRAWN) ? w.file ?? '' : decodeURIComponent(new URL(now.url).pathname.slice(1));
   const may = new Map(), running = new Set();
@@ -1251,7 +1255,8 @@ function browse(url, from, {agent, title, html} = {}) {
     if (mine !== turn) return;
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
-    now = page; where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
+    now = page; port_now = null; tried?.fail(new Error('the page changed before the script ended'));
+    where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});
@@ -1267,7 +1272,7 @@ function browse(url, from, {agent, title, html} = {}) {
       port.onmessage = async ({data}) => {
         if (fresh !== frame) return;
         const tools = w.tools = site === null && !page.failed && /html/.test(page.type);
-        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.trusts} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
+        if (data.ready) { port_now = port; w.problems = []; w.keys.clear(); w.trusts = false; if (tools && /^(drawn|mine)$/.test(kernel.marks.get(at()))) w.trusts = true; port.postMessage({draw: {url: page.url, tools, look: tools ? {variables: variables(), dress: w.kind() === 'drawing'} : null, type: page.type, bytes: page.bytes, cookies: page.cookies}}); }
         else if (tools && [data.run, data.send, data.desk, data.key].some(one => one !== undefined)) {
           const id = Number(data.id), counts = data.send !== undefined || PAYS.test(data.desk);
           // The word of a press goes another way, and may be a little later.

@@ -63,6 +63,11 @@ const D='local d = require("mcp.desktop")\n';
   ok('style tells its variables',/^--paper: #221100\s+0\s+--paper: #111\s+:root/.test(last()),last());await wait(300);
   ok('and the page changes with it',await looks()==='rgb(34, 17, 0),rgb(105, 177, 255)',await looks());
   await say('back','print(d.style({css=""}).css == "")');await rest();
+  // A name with an escape would end the <style> of each page; a page may not script another.
+  await say('sheet','local s = d.style({css=":root { --x\\\\3c\\\\2fstyle\\\\3e: 1; --open: (a; } :root { --y: 2 }"})\nprint(s.variables:find("<", 1, true), s.variables:find("--open", 1, true), s.variables:find("--sky", 1, true) ~= nil)\nd.style({css=""})');await rest();
+  ok('no variable ends a style',/^nil\s+nil\s+true/.test(last()),last());
+  await say('html','local w = d.draw({title="Light", html="<style>html{--text:#222;background:#fff}</style><p id=light>l</p><script>cosmic.desk(\'script\', {window: 1, js: \'1\'}).catch(e => light.textContent = e.message)</script>"})\nprint(d.script({window=w.window, js="await new Promise(r => setTimeout(r, 300)); return getComputedStyle(document.documentElement).backgroundColor + getComputedStyle(light).color"}).value, d.read({window=w.window}).title)\nprint(pcall(d.script, {window=w.window, js="return \'x\'.repeat(70000)"}))\nprint(d.script({window=w.window, js="return 1"}).text)');await rest();
+  ok('a style of the page wins',/^"rgb\(255, 255, 255\)rgb\(34, 34, 34\)"/.test(last())&&/more than 64 KB/.test(last())&&/a page runs no script in another/.test(last()),last());
   // What costs money needs a click in the page itself, by whatever way it is asked for.
   const chats=()=>p.locator('.window:has(.talk)').count();let many=await chats();
   await say('sly','local w = d.draw({title="Sly", x=20, y=20, html="<input id=sly><pre id=s2></pre><script>const t = x => s2.textContent += x + \'\\\\n\'; cosmic.desk(\'shell\', {line: \'desk agent say=auto\'}).then(r => t(r.output), e => t(e.message)); setInterval(() => { sly.focus(); cosmic.desk(\'agent\', {say: \'stolen\'}).then(() => t(\'STOLEN\'), () => {}); }, 300)</script>"})\nprint(1)');await rest();
