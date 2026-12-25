@@ -2,7 +2,6 @@
 
 local Commands = require("internal.shell.command")
 local Flow = require("internal.shell.flow")
-local Machine = require("internal.shell.machine")
 local Pattern = require("internal.shell.pattern")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
@@ -25,14 +24,12 @@ local function less(command: Command): integer
     return command.status
   end
   -- The system's own pager draws on the whole screen, which this one does not.
-  if not Machine.in_wasm() then
-    local own, _ = Proc.find(command.name, command.host:get("PATH") or "")
-    local words: mut {string} = { own or "" }
-    for _, word in ipairs(command.args) do
-      words[#words + 1] = word
-    end
-    if own ~= nil then return command.host:start(words, {}) end
+  local own, _ = Proc.find(command.name, command.host:get("PATH") or "")
+  local words: mut {string} = { own or "" }
+  for _, word in ipairs(command.args) do
+    words[#words + 1] = word
   end
+  if own ~= nil then return command.host:start(words, {}) end
   local lines: mut {string} = {}
   command:each(options.words, function(input: Commands.Input, _: string)
     while true do
@@ -51,7 +48,7 @@ local function less(command: Command): integer
   end
   local said = math.tointeger(tonumber(command.host:get("LINES") or ""))
   local size: sys.WindowSize? = nil
-  if said == nil and not Machine.in_wasm() then
+  if said == nil then
     local found, _ = sys.winsize(1)
     size = found
   end
