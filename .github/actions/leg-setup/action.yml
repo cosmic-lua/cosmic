@@ -1,7 +1,7 @@
 # Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
 # JSON5 read alike; a longer script lives under .github/scripts/.
 #
-# What each of ci.yml's leg jobs (platform, and checked in both phases) does
+# What each of ci.yml's leg jobs, and macos.yml's, (platform, and checked in both phases) does
 # before its verdicts: start a Linux leg's container, restore the pinned
 # zig and the leg's zig build outputs, and bootstrap the pinned CI
 # driver. A job uses it after its checkout, as one step with

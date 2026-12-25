@@ -78,9 +78,9 @@
 ---                                          carry "attachments", a list of
 ---                                          images and sounds, each a
 ---                                          file's bytes in base64)
----     {"type":"abort"}                     stops the turn at the next
----                                          step (SIGINT stops a tool or
----                                          a request at once)
+---     {"type":"abort"}                     stops the turn, a tool or a
+---                                          reply where it is, as SIGINT
+---                                          does; the words so far stay
 ---     {"type":"resume"}                    finishes an unfinished turn
 ---     {"type":"history"}                   tells the messages so far, each
 ---                                          a message event with
@@ -113,6 +113,8 @@ local Ip = require("internal.cosmic.ip")
 local Judge = require("cosmic.agent.judge")
 local Keys = require("cosmic.agent.keys")
 local OpenAI = require("cosmic.agent.openai")
+local Oauth = require("cosmic.oauth")
+local OpenRouterSignIn = require("cosmic.agent.openrouter_sign_in")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
@@ -2755,8 +2757,21 @@ local function key(r: Run, got: Flags.Parsed): integer
   end
   local given: string? = nil
   if got.set["--clear"] ~= true then
+    -- What trades the code of a sign-in for a key: OpenRouter's alone.
+    local pkce: Oauth.Pkce? = nil
     if r.io.tty() then
-      r.io.err("Paste the API key of " .. provider .. ", which is not shown, then Enter:")
+      if provider == "openrouter" then
+        local made, why = Oauth.pkce()
+        if made == nil then
+          r.complain("key: " .. tostring(why))
+          return bare.undone
+        end
+        pkce = made
+        r.io.err("To sign in, open this page and paste the code it gives. Or paste an API key.\n\n  " ..
+            OpenRouterSignIn.url(made.challenge, "cosmic agent") .. "\n\nWhat you paste is not shown. Then Enter:")
+      else
+        r.io.err("Paste the API key of " .. provider .. ", which is not shown, then Enter:")
+      end
       given = unseen(Fs.stdin.fd)
     else
       given = r.io.read_line("")
@@ -2765,7 +2780,15 @@ local function key(r: Run, got: Flags.Parsed): integer
       r.complain("key: no key was given")
       return bare.undone
     end
-    local trimmed = given:match("^%s*(.-)%s*$") or ""
+    local trimmed = String.trim(given)
+    if pkce ~= nil and trimmed ~= "" then
+      local traded, why = OpenRouterSignIn.key(trimmed, pkce.verifier, { timeout_ns = Clock.seconds(30) })
+      if traded == nil then
+        r.complain("key: " .. tostring(why) .. "; nothing is kept")
+        return bare.undone
+      end
+      trimmed = traded
+    end
     given = trimmed
     local fault = Keys.fault(provider, trimmed)
     if fault ~= nil then
