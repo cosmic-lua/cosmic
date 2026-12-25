@@ -74,8 +74,68 @@ local function family(): integer
   return 0
 end
 
+--- The name of the errno a call failed with; "allowed" where it did not.
+local function named(errno?: integer): string
+  if errno == nil then return "allowed" end
+  return sys.errno_name(errno) or tostring(errno)
+end
+
+--- What a file system on Linux does with files, held against the host's, on
+--- files that no other run has.
+local function files(): integer
+  local path = "/tmp/one"
+  assert(Fs.write(path, "text"))
+  local reader = assert(sys.open(path, sys.O_RDONLY, 0))
+  local _, _, written = sys.write(reader, "x")
+  local _, _, cut = sys.ftruncate(reader, 0)
+  assert(sys.close(reader))
+  local _, _, synced = sys.fsync(reader)
+  print("written " .. named(written) .. ", cut " .. named(cut) .. ", synced " .. named(synced))
+  local _, _, long = sys.stat("/tmp/" .. string.rep("n", 256))
+  print("a long name " .. named(long))
+  assert(sys.utimensat(path, 1000, 7))
+  assert(sys.utimensat(path, nil, nil, 2000, 123456789))
+  local at = assert(sys.stat(path))
+  print("read " .. tostring(at.atime) .. "." .. tostring(at.atime_ns) .. ", written " ..
+      tostring(at.mtime) .. "." .. tostring(at.mtime_ns))
+  assert(Fs.write("/tmp/two", "other"))
+  local _, _, taken = sys.rename_new(path, "/tmp/two")
+  local _, _, anew = sys.rename_new(path, "/tmp/three")
+  print("moved onto a file " .. named(taken) .. ", anew " .. named(anew))
+  local _, _, given = sys.lchown("/tmp/three", 1000, 1000)
+  local _, _, kept = sys.lchown("/tmp/three", 0, 0)
+  print("given to its owner " .. named(kept) .. ", to another " .. named(given))
+  local file = assert(sys.open("/tmp/copied", sys.O_RDWR | sys.O_CREAT, 0x180))
+  local other = assert(sys.open("/dev/null", sys.O_RDWR, 0))
+  assert(sys.dup2(file, other))
+  assert(sys.write(other, "through a copy"))
+  assert(sys.close(file))
+  assert(sys.close(other))
+  print(assert(Fs.read("/tmp/copied")))
+  local zero = assert(sys.open("/dev/zero", sys.O_RDONLY, 0))
+  print("zeros " .. tostring(assert(sys.read(zero, 4)) == "\0\0\0\0"))
+  assert(sys.close(zero))
+  -- A directory held open is the same one after it moved, and not what took its name.
+  assert(Fs.mkdirs("/tmp/held-dir"))
+  local dir = assert(sys.open_dir("/tmp/held-dir"))
+  assert(Fs.rename("/tmp/held-dir", "/tmp/moved"))
+  assert(Fs.mkdirs("/tmp/held-dir"))
+  assert(sys.close(assert(sys.openat(dir, "inside", sys.O_WRONLY | sys.O_CREAT, 0x180))))
+  print("made in the directory that moved " .. tostring(assert(Fs.status("/tmp/moved/inside")).exists))
+  assert(Fs.remove("/tmp/moved/inside"))
+  assert(sys.rmdir("/tmp/moved"))
+  assert(Fs.rename("/tmp/held-dir", "/tmp/moved"))
+  local _, _, removed = sys.openat(dir, "inside", sys.O_WRONLY | sys.O_CREAT, 0x180)
+  assert(sys.close(dir))
+  print("in one that is gone " .. named(removed))
+  local ran, refused = Child.run({ "/tmp/three" }, { timeout_ns = Clock.seconds(20) })
+  print("run without its mode " .. (if ran == nil then named(refused.errno) else "allowed" end))
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
+  if word == "files" then return files() end
   if word == "family" then return family() end
   if word ~= nil then return in_child(word) end
   -- More turns of each loop than the interpreter takes before it renews its own on wasm.

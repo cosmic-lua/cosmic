@@ -10,8 +10,10 @@
 // A program opens `/dev/url/<url>` as a stream: `ws:` and `wss:` are a
 // WebSocket, with its subprotocols after a `#`, and `schemes` adds others.
 
-const E = {OK: 0, AGAIN: 6, BADF: 8, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
+const E = {OK: 0, AGAIN: 6, BADF: 8, BUSY: 10, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
+/** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
+const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
 const KIND = {device: 2, dir: 3, file: 4, stream: 6, link: 7};
 const LINKS_MOST = 40;
 const POLL_IN = 1, POLL_OUT = 2;
@@ -687,10 +689,12 @@ export class Host {
     Object.assign(this, {args, env, out, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
     this.shared.table.set(1, {pid: 1, group: 1, parent: 0, bound: false, host: this, status: null});
     for (const path of ['/', '/dev', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
-    this.nodes.set('/dev/null', this.node('device', null, memoryFiles, 0o666));
+    for (const name of ['null', 'zero']) this.nodes.set('/dev/' + name, Object.assign(this.node('device', null, memoryFiles, 0o666), {name}));
     for (const [path, bytes] of Object.entries(files)) {
       this.parents(path);
-      this.nodes.set(path, this.node('file', bytes instanceof PartedBytes ? bytes : new MemoryBytes(bytes), memoryFiles));
+      // A database may be a program, which starts only with a mode that lets it.
+      const runs = bytes instanceof PartedBytes || decoder.decode(bytes.subarray(0, 16)) === 'SQLite format 3\0';
+      this.nodes.set(path, this.node('file', bytes instanceof PartedBytes ? bytes : new MemoryBytes(bytes), memoryFiles, runs ? 0o755 : 0o644));
     }
     /** What the program reads as its input: `stdin.push(bytes)`, then `stdin.end()`. */
     this.stdin = new Stream(this);
@@ -731,7 +735,7 @@ export class Host {
     if (kind !== 'u') node.locks.push({owner, alone: kind === 'w', start, end});
   }
 
-  node(kind, bytes, store, mode = kind === 'dir' ? 0o755 : 0o644) { return {kind, mode, bytes, store, inode: this.shared.inodes++, time: Date.now(), users: 0}; }
+  node(kind, bytes, store, mode = kind === 'dir' ? 0o755 : 0o644) { return {kind, mode, bytes, store, inode: this.shared.inodes++, time: Date.now(), accessed: BigInt(Date.now()) * 1000000n, users: 0}; }
   parents(path) {
     for (let at = path.indexOf('/', 1); at > 0; at = path.indexOf('/', at + 1)) {
       const parent = path.slice(0, at);
@@ -823,7 +827,8 @@ export class Host {
     for (const one of rest.slice(count, -1)) env[one.slice(0, one.indexOf('='))] = one.slice(one.indexOf('=') + 1);
     const at = this.resolve(here, cwd), program = this.resolve(at, path), node = this.found(program), head = new Uint8Array(16);
     if (this.found(at).kind !== 'dir') refuse(E.NOTDIR);
-    if (node.kind !== 'file') refuse(E.ACCES);
+    // The program that runs may start itself, whatever mode the page gave its file.
+    if (node.kind !== 'file' || (program !== this.resolve(here, this.program ?? '') && !(node.mode & 0o111))) refuse(E.ACCES);
     node.bytes.read(head, 0);
     env.PWD = at;
     const made = {env, program, fds: fds.split(',').filter(Boolean).map(pair => pair.split('=').map(Number))};
@@ -838,6 +843,7 @@ export class Host {
     while (rest.length > 0) {
       const part = rest.pop();
       if (part === '..') parts.pop(); else if (part !== '' && part !== '.') parts.push(part); else continue;
+      if (part.length > NAME_MOST / 3 && encoder.encode(part).length > NAME_MOST) refuse(E.NAMETOOLONG);
       const node = part === '..' ? null : this.nodes.get('/' + parts.join('/'));
       if (node?.kind !== 'link' || (!follow && rest.length === 0)) continue;
       if (++links > LINKS_MOST) refuse(E.LOOP);
@@ -1001,9 +1007,12 @@ export class Host {
   text(at, length) {
     try { return strict.decode(this.bytes(at, length).slice()); } catch { return refuse(E.ILSEQ); }
   }
+  /** Refuses a directory held open that was removed, whatever has its name now. */
+  standing(open) { if (open.node && this.nodes.get(open.path) !== open.node) refuse(E.NOENT); }
   path(fd, at, length, follow = false) {
     const from = this.descriptors.get(fd) ?? refuse(E.BADF);
     if (from.kind !== 'dir') refuse(E.NOTDIR);
+    this.standing(from);
     // As WASI has it, a path is under its directory whether a slash begins it or not.
     return this.resolve(from.path, './' + this.text(at, length), follow);
   }
@@ -1011,6 +1020,7 @@ export class Host {
    *  after it, it is a directory's. */
   named(fd, at, length) {
     const text = this.text(at, length), bare = text.replace(/\/+$/, ''), from = this.descriptors.get(fd) ?? refuse(E.BADF);
+    this.standing(from);
     if (bare === text || bare === '') return this.path(fd, at, length);
     const path = this.resolve(from.path, './' + bare, false), node = this.nodes.get(path);
     if (node && node.kind !== 'dir') refuse(E.NOTDIR);
@@ -1057,9 +1067,11 @@ export class Host {
     this.hold(fd, open);
     return fd;
   }
-  file(fd) {
+  /** The open file `fd`, which was opened for what `right` asks. */
+  file(fd, right = 0n, without = E.BADF) {
     const open = this.descriptors.get(fd) ?? refuse(E.BADF);
-    return open.kind === 'file' ? open : refuse(open.kind === 'dir' ? E.ISDIR : E.SPIPE);
+    if (open.kind !== 'file') refuse(open.kind === 'dir' ? E.ISDIR : E.SPIPE);
+    return ((open.rights ?? right) & right) === right ? open : refuse(without);
   }
   /** Calls `each` with the parts of an iovec list until one is not filled whole, and gives the total. */
   parts(list, count, each) {
@@ -1076,14 +1088,17 @@ export class Host {
   }
   stat(at, kind, node) {
     this.bytes(at, 64).fill(0);
-    const view = this.view, time = BigInt(Math.round(node?.time ?? 0)) * 1000000n;
+    const view = this.view, kept = BigInt(Math.round(node?.time ?? 0));
+    // A time that was set is told to the nanosecond, until another takes its place.
+    const time = node?.exact !== undefined && node.exact / 1000000n === kept ? node.exact : kept * 1000000n;
     view.setBigUint64(at, 1n, true);
     view.setBigUint64(at + 8, BigInt(node?.inode ?? 0), true);
     view.setUint8(at + 16, KIND[kind]);
     // The mode goes where one link needs no room (core/wasm/compat.h).
     view.setBigUint64(at + 24, 1n | BigInt((node?.mode ?? 0o600) + 1) << 32n, true);
     view.setBigUint64(at + 32, BigInt(kind === 'file' || kind === 'link' ? node.bytes.size : 0), true);
-    for (const place of [40, 48, 56]) view.setBigUint64(at + place, time, true);
+    view.setBigUint64(at + 40, node?.accessed ?? time, true);
+    for (const place of [48, 56]) view.setBigUint64(at + place, time, true);
   }
 
   calls() {
@@ -1099,7 +1114,12 @@ export class Host {
       if (clock === 0 && Math.abs(origin + at - Date.now()) > 20) origin = Date.now() - at;
       return clock === 0 ? BigInt(Math.floor(origin)) * 1000000n + BigInt(Math.round((origin % 1 + at) * 1e6)) : BigInt(Math.round(at * 1e6));
     };
-    const time = (node, at, flags) => { if (flags & 2) node.time = Date.now(); else if (flags & 1) node.time = Number(at / 1000000n); };
+    const time = (node, accessed, at, flags) => {
+      // Reading a file moves no time of it: that of access is when it was made, or what a program set.
+      if (flags & 3) node.accessed = flags & 2 ? now(0) : accessed;
+      flags >>= 2;
+      if (flags & 2) node.time = Date.now(); else if (flags & 1) { node.time = Number(at / 1000000n); node.exact = at; }
+    };
     const table = {
       args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env),
       clock_res_get: (clock, at) => u64(at, 1000), clock_time_get: (clock, precision, at) => u64(at, now(clock)),
@@ -1111,6 +1131,8 @@ export class Host {
       fd_renumber: (from, to) => {
         const open = this.descriptors.get(from) ?? refuse(E.BADF);
         if (from === to) return;
+        if (to < 0 || to > DESCRIPTOR_MOST) refuse(E.BADF);
+        if (to === this.root) refuse(E.BUSY);
         if (this.descriptors.has(to)) table.fd_close(to);
         this.descriptors.delete(from);
         this.descriptors.set(to, open);
@@ -1123,17 +1145,18 @@ export class Host {
         // No seek or tell of a device, which is how wasi-libc knows a terminal.
         u64(at + 8, open.kind === 'device' && open.number ? 0x1fffffdb : 0x1fffffff);
         u64(at + 16, 0x1fffffff);
+        if (open.rights !== undefined) u64(at + 8, open.rights & 0x1fffffffn);
       },
       fd_fdstat_set_flags: (fd, flags) => { (this.descriptors.get(fd) ?? refuse(E.BADF)).flags = flags; },
-      fd_sync: fd => { this.descriptors.get(fd)?.node?.bytes?.flush(); }, fd_datasync: fd => table.fd_sync(fd),
+      fd_sync: fd => { (this.descriptors.get(fd) ?? refuse(E.BADF)).node?.bytes?.flush(); }, fd_datasync: fd => table.fd_sync(fd),
       fd_advise: () => {}, fd_allocate: (fd, at, length) => {
-        const {node} = this.file(fd), size = Number(at + length);
+        const {node} = this.file(fd, ALLOCATES), size = Number(at + length);
         if (size > node.bytes.size) node.bytes.resize(size);
       },
       fd_filestat_get: (fd, at) => { const open = this.descriptors.get(fd) ?? refuse(E.BADF); this.stat(at, open.kind, open.node ?? this.nodes.get(open.path)); },
-      fd_filestat_set_size: (fd, size) => { this.file(fd).node.bytes.resize(Number(size)); },
-      fd_filestat_set_times: (fd, access, modified, flags) => time(this.file(fd).node, modified, flags >> 2),
-      path_filestat_set_times: (fd, follow, at, length, access, modified, flags) => time(this.found(this.path(fd, at, length, follow & 1)), modified, flags >> 2),
+      fd_filestat_set_size: (fd, size) => { this.file(fd, SIZES, E.INVAL).node.bytes.resize(Number(size)); },
+      fd_filestat_set_times: (fd, access, modified, flags) => time(this.file(fd).node, access, modified, flags),
+      path_filestat_set_times: (fd, follow, at, length, access, modified, flags) => time(this.found(this.path(fd, at, length, follow & 1)), access, modified, flags),
       // wasi-libc asks from 3 on until one is not open: those a child is handed come before the root, and are none.
       fd_prestat_get: (fd, at) => { if (fd > this.root) refuse(E.BADF); u32(at, fd === this.root ? 0 : 1); u32(at + 4, 1); },
       fd_prestat_dir_name: (fd, at) => { this.bytes(at, 1)[0] = 47; },
@@ -1146,21 +1169,21 @@ export class Host {
       fd_tell: (fd, at) => u64(at, this.file(fd).at),
       fd_read: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
-        if (open.kind === 'device') return u32(at, 0);
+        if (open.kind === 'device') return u32(at, open.node?.name === 'zero' ? this.parts(list, count, part => part.fill(0).length) : 0);
         if (open.kind === 'stream') return u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
-        const {node} = this.file(fd), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
+        const {node} = this.file(fd, READS), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
         open.at += total;
         u32(at, total);
       },
       fd_pread: (fd, list, count, from, at) => {
-        const {node} = this.file(fd);
+        const {node} = this.file(fd, READS);
         u32(at, this.parts(list, count, (part, done) => node.bytes.read(part, Number(from) + done)));
       },
       fd_write: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, this.parts(list, count, part => { if (open.number) this.out(open.number, part.slice()); return part.length; }));
         if (open.kind === 'stream') return u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
-        const {node} = this.file(fd);
+        const {node} = this.file(fd, WRITES);
         if (open.flags & 1) open.at = node.bytes.size;
         const total = this.parts(list, count, (part, done) => node.bytes.write(part, open.at + done));
         open.at += total;
@@ -1168,13 +1191,14 @@ export class Host {
         u32(at, total);
       },
       fd_pwrite: (fd, list, count, to, at) => {
-        const {node} = this.file(fd);
+        const {node} = this.file(fd, WRITES);
         node.time = Date.now();
         u32(at, this.parts(list, count, (part, done) => node.bytes.write(part, Number(to) + done)));
       },
       fd_readdir: (fd, to, length, cookie, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind !== 'dir') refuse(E.NOTDIR);
+        this.standing(open);
         // One list for one reading: a program may remove what it is told of.
         if (cookie === 0n || !open.list) open.list = this.children(open.path);
         let used = 0;
@@ -1208,7 +1232,7 @@ export class Host {
         if (node.kind === 'dir') return u32(at, this.descriptor({kind: 'dir', node, path, flags}));
         if (node.kind === 'device') return u32(at, this.descriptor({kind: 'device', node, flags}));
         if (how & 8) node.bytes.resize(0);
-        u32(at, this.descriptor({kind: 'file', node, at: 0, flags}));
+        u32(at, this.descriptor({kind: 'file', node, at: 0, flags, rights}));
       },
       path_filestat_get: (fd, follow, name, length, at) => { const node = this.found(this.path(fd, name, length, follow & 1)); this.stat(at, node.kind, node); },
       path_create_directory: (fd, name, length) => {
@@ -1244,6 +1268,12 @@ export class Host {
           one.store.move(one.bytes, this.store(path).within, this.store(moved).within);
           this.nodes.delete(path);
           this.nodes.set(moved, one);
+        }
+        // A directory that some program holds open goes with its name.
+        for (const {host} of this.shared.table.values()) {
+          for (const open of host?.descriptors.values() ?? []) {
+            if (open.kind === 'dir' && (open.path === from || open.path.startsWith(from + '/'))) open.path = into + open.path.slice(from.length);
+          }
         }
         if (old) {
           old.store.remove(old.bytes, null);
