@@ -1,0 +1,103 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "macos",
+
+  # The native suite on macOS, for a pull request that changes what macOS most
+  # often does otherwise: how a program starts, spawns a child or is
+  # sandboxed. Main meets every other change there in the daily run alone
+  # (ci.yml), after it landed. A train boards no pull request whose newest
+  # check here did not pass (ci/train.tl's `waits`), and one with no such
+  # check as before: about one in ten has one. It takes about 25 minutes,
+  # and the macOS runners are few, so a path goes in the list where failures show it belongs.
+  # ci/README.md says more.
+  "on": {
+    pull_request: {
+      types: ["opened", "synchronize", "reopened"],
+      paths: [
+        ".github/workflows/macos.yml",
+        "core/main.c",
+        "core/sandbox*",
+        "core/spawn*",
+        "core/startup*",
+        "cosmic/child/**",
+        "cosmic/sandbox/**",
+        "cmd/cosmic/*seatbelt*",
+        "cosmic/*seatbelt*",
+        "internal/build/*seatbelt*",
+        "internal/shell/**",
+      ],
+    },
+  },
+
+  permissions: {contents: "read"},
+
+  # A newer push replaces the run before.
+  concurrency: {
+    group: "macos-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    # The macos-aarch64 leg of ci.yml's `platform` job, for its native suite
+    # alone. It stands on the verdicts and compiles the daily run left, and
+    # saves none.
+    macos: {
+      name: "macos",
+      "runs-on": "macos-15",
+      "timeout-minutes": 60,
+      defaults: {run: {"working-directory": "ci", shell: "sh"}},
+      env: {
+        COSMIC_WORKER: "macos-aarch64",
+        TARGET: "aarch64-macos",
+        # As ci.yml's leg: macOS sandboxes no worker, and keys verdicts by
+        # what each test declares.
+        COSMIC_CI_REQUIRE_SANDBOX: "0",
+        COSMIC_CI_DECLARED_KEYS: "1",
+        COSMIC_CI_EVENT: "pull_request",
+      },
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+        },
+        {
+          name: "set up the leg",
+          id: "setup",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "macos-aarch64", shell: "sh"},
+        },
+        {
+          name: "restore the leg's verdicts",
+          id: "verdicts",
+          uses: "./.github/actions/leg-verdicts",
+          with: {host: "macos-aarch64", runner: "macos-15", shell: "sh"},
+        },
+        {
+          name: "restore compiles and parses",
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/build-cache",
+            key: "compiles-macos-aarch64-",
+            "restore-keys": "compiles-macos-aarch64-\n",
+          },
+        },
+        {name: "move the tree to a path with a space", run: "sh ../.github/scripts/place-tree.sh"},
+        {name: "build and boot", run: "cosmic-ci platform boot"},
+        {name: "run the native suite", run: "cosmic-ci platform local-suite"},
+        {name: "run the darwin suite", run: "cosmic-ci platform darwin-suite"},
+        {
+          name: "tear down the leg",
+          if: "always()",
+          uses: "./.github/actions/leg-teardown",
+          with: {
+            status: "${{ job.status }}",
+            setup: "${{ steps.setup.outcome }}",
+            name: "macos",
+            diagnostics: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics",
+            shell: "sh",
+          },
+        },
+      ],
+    },
+  },
+}

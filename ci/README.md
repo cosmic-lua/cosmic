@@ -333,6 +333,7 @@ The other workflows, by job, run:
 - train.yml `train`: `train`, [`ci/train.tl`]
 - find.yml `choose` and `at`: `find-jobs`, [`ci/find.tl`], and `platform`
 - tests.yml `tests`: `platform`
+- macos.yml `macos`: `platform`
 - fuzz.yml `fuzz`: `fuzz`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-copy.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
@@ -402,7 +403,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s
   `standing_events`), so it runs only the tests the change reaches. It
-  saves nothing.
+  saves nothing. One that changes a path macos.yml lists runs the native suite of
+  `macos-aarch64` too, in a run of its own (`macos`), which a train waits for.
 - **a train** (a push to `train/**`) is a branch on main that holds several
   reviewed changes, one commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a

@@ -479,12 +479,14 @@ end
 --- Whether the newest check named `name` from GitHub Actions on `sha`
 --- passed; nil where there is none. A closed and reopened pull request
 --- leaves a cancelled or skipped one of its earlier run, which says nothing.
-local function verdict(c: Train.Context, sha: string, name: string): boolean?
+--- With `cancelled`, a cancelled one counts, and did not pass.
+local function verdict(c: Train.Context, sha: string, name: string, cancelled?: boolean): boolean?
   local text = assert(GithubApi.get(c.client, path_of(c, "commits/" .. sha .. "/check-runs?check_name=" .. name ..
       "&filter=latest&per_page=100")))
   local newest: CheckItem? = nil
   for _, check in ipairs((assert(CHECKS:decode_into(text))).check_runs) do
-    if check.app.slug == "github-actions" and check.conclusion ~= "cancelled" and check.conclusion ~= "skipped" then
+    if check.app.slug == "github-actions" and check.conclusion ~= "skipped" and
+        (cancelled == true or check.conclusion ~= "cancelled") then
       if newest == nil or (check.started_at or "") > (newest.started_at or "") then
         newest = check
       end
@@ -920,6 +922,11 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
     end
   end
   if gate ~= true then return "its checks have not passed", none end
+  -- macos.yml runs for the paths it lists alone, so most heads have no such check. GitHub calls a run past its time
+  -- cancelled.
+  if verdict(c, pull.head.sha, "macos", true) == false then
+    return "its macOS check has not passed", none
+  end
   if not may_push(c, pull.user) and not approved(c, pull) then
     return "who opened it may not push here, and nobody who may approved its head", none
   end

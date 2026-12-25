@@ -895,8 +895,11 @@ local function test_each_path_filter_names_what_exists()
           count = count + 1
           -- A `!` excludes what it names, which must exist all the same.
           local fixed = entry:gsub("^!", ""):gsub("/%*%*$", "")
-          assert(not fixed:find("*", 1, true), where .. ": " .. entry .. ": only a trailing /** is checked")
-          assert(assert(Fs.status(fixed)).exists, entry .. " is in " .. where .. ", and does not exist")
+          -- internal/build/ci_tree_test.tl, which reads the whole tree, holds macos.yml's to it.
+          if path ~= DIR .. "/macos.yml" then
+            assert(not fixed:find("*", 1, true), where .. ": " .. entry .. ": only a trailing /** is checked")
+            assert(assert(Fs.status(fixed)).exists, entry .. " is in " .. where .. ", and does not exist")
+          end
         end
       end
     end

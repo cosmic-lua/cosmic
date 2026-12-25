@@ -67,12 +67,15 @@ what its changes touched. of the checked suite and the checked narrowing run
 it runs one share of four, the next train the next, and the whole checked
 suite where a change reaches the core's build ([`ci/train_suites.tl`]). the
 other legs' regressions and the product suite run in the daily run and before
-a prerelease. no train runs macOS, so a failure only macOS shows
-turns main's next prerelease red after the change lands; fix it, or revert the
-change, at once. a change macOS may handle otherwise (what the core is
-built from, vendored code and the zig pin among it, code that names macOS,
-the sandbox, the launcher, the product or its fixtures) runs CI on its branch
-first, with macOS: a manual run
+a prerelease. a pull request that changes how a program
+starts, spawns a child or is sandboxed (the paths
+[`.github/workflows/macos.yml`] lists) also runs the native suite on macOS,
+about 25 minutes, and no train takes it until that passed. no train runs
+macOS, so another failure only macOS shows turns main's next prerelease red
+after the change lands; fix it, or revert the change, at once. what else
+macOS may handle otherwise (what the core is built from, vendored code and
+the zig pin among it, code that names macOS, the launcher, the product or its
+fixtures) runs CI on its branch first, with macOS: a manual run
 (`workflow_dispatch` on the branch, from the Actions tab or
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.
@@ -182,6 +185,7 @@ the pin move. a difference not listed fails the boot under any seed, since
 the tool named can be older than the tree's generator.
 
 [`.github/workflows/ci.yml`]: ../.github/workflows/ci.yml
+[`.github/workflows/macos.yml`]: ../.github/workflows/macos.yml
 [`.github/workflows/prerelease.yml`]: ../.github/workflows/prerelease.yml
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap
 [`bin/cosmic`]: ../bin/cosmic
