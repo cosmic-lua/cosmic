@@ -327,8 +327,8 @@ ci.yml, with its leg actions, runs:
 The other workflows, by job, run:
 
 - prerelease.yml `next`: `prerelease-next`, [`ci/prerelease_next.tl`]
-- prerelease.yml `publish`: `prerelease-stage`, `prerelease-publish` and
-  `prerelease-vendor-libs`, [`ci/prerelease.tl`]
+- prerelease.yml `publish`: `prerelease-stage` and `prerelease-publish`,
+  [`ci/prerelease.tl`]
 - promote.yml `promote`: `release-promote`, [`ci/release_promote.tl`]
 - train.yml `train`: `train`, [`ci/train.tl`]
 - find.yml `choose` and `at`: `find-jobs`, [`ci/find.tl`], and `platform`
