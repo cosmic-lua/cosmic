@@ -106,7 +106,7 @@ function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   if ok == nil then return nil, why2 end
   local files, why3 = Sqlite.open(dir .. "/home.db", { writable = true })
   if files == nil then return nil, why3 end
-  local ok2, why4 = files:exec("CREATE TABLE IF NOT EXISTS file (path TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, at INTEGER NOT NULL)")
+  local ok2, why4 = files:exec("CREATE TABLE IF NOT EXISTS file (path TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, at INTEGER NOT NULL, mode INTEGER)")
   if ok2 == nil then return nil, why4 end
   local modes, why5 = files:rows("SELECT 1 FROM pragma_table_info('file') WHERE name = 'mode'")
   if modes == nil then return nil, why5 end
