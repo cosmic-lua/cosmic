@@ -196,15 +196,16 @@ local function test_the_epoch_is_a_date_and_a_token()
 end
 
 --- A require the harness never follows: cosmic's main hands the
---- command line to cmd.cosmic.dispatch, which a worker never reaches, since
---- main starts a worker ahead of it (cmd/cosmic/main.tl); a worker
+--- command line to cmd.cosmic.dispatch, or to a browser tab's node in
+--- cmd.cosmic.tabos.main, which a worker never reaches, since
+--- main starts a worker ahead of them (cmd/cosmic/main.tl); a worker
 --- requires cosmic.fuzz only for a `fuzz_*` function, whose file made its
 --- target with cosmic.fuzz, so the module is in that test's closure;
 --- and it requires internal.build.warm only where the test's module loaded it,
 --- to do the work its closure keeps a process before it forks, so the
 --- module is in that test's closure too.
 local unfollowed: {string:{string:boolean}} = {
-  ["cmd.cosmic.main"] = { ["cmd.cosmic.dispatch"] = true },
+  ["cmd.cosmic.main"] = { ["cmd.cosmic.dispatch"] = true, ["cmd.cosmic.tabos.main"] = true },
   ["internal.build.test_worker"] = { ["cosmic.fuzz"] = true, ["internal.build.warm"] = true },
 }
 
