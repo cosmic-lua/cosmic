@@ -55,6 +55,8 @@ local function test_exit_ends_it_unless_an_entry_declared_the_name()
     same(err, "")
     same(out, "2\n")
   end
+  local whole = talked("exit(\n1)\n2 + 2\n")
+  assert(whole:find("4\n", 1, true) ~= nil, "half a call ended it: " .. whole)
   local out, err = talked("local function exit(): string return \"mine\" end\nexit()\n2 + 2\n")
   same(err, "")
   same(out, "\"mine\"\n4\n")

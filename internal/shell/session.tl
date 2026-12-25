@@ -209,7 +209,8 @@ local function converse(shell: Shell, input: Flow.Input): integer
     local text, _ = Fs.read("/etc/motd")
     if text ~= nil then shell:writes(1):write(text) end
   end
-  -- What runs here may print any mark of a prompt, so a page is also told of each by a stream, which no program can write.
+  -- What runs here may print any mark of a prompt, so a page is also told by a stream, which no program can write:
+  -- `A` and the status before a prompt, `B` after it, and `L` and all that is to run, with `\r` for each end of a line, before it does.
   local told = if interactive then Programs.page("prompt:") else nil end
   local function tell(mark: string)
     if told == nil then return end
@@ -256,11 +257,13 @@ local function converse(shell: Shell, input: Flow.Input): integer
         until_line = read.until_line
         return
       end
+      local whole = entry
       entry = ""
       if read.list == nil then
         wrong = read.why
         return
       end
+      tell("L " .. (whole:gsub("\n", "\r")))
       list = read.list
     end)
     if stopped or (quit ~= nil and quit.status == 130) then

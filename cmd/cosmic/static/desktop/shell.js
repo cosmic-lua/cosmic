@@ -16,7 +16,7 @@ const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', '
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
-  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => !!this.program?.mixed), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => this.program?.mixed), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
 
   /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
   async start(ended) {
@@ -43,13 +43,13 @@ export class Shell {
     }
   }
   stop() { this.over = true; this.program?.kill(); }
-  /** Takes note of a line that goes to the prompt: whether it may run what an agent wrote. Only a plain one is over with
+  /** Takes note of a line that the shell is to run: whether it may run what an agent wrote. Only a plain one is over with
    *  its end: after a part of a block, a function, a script read into this shell, or what runs beside, the shell stays so. */
   line(text) {
     const {program} = this;
     if (!program || this.agent || program.stays) return;
-    program.mixed = this.kernel.names(text);
-    program.stays = program.mixed && (/[;&|(){}\\]/.test(text) || /(^|\s)(\.|source|eval|exec|alias|trap|if|then|else|do|for|while|until|case)(\s|$)/.test(text));
+    program.mixed = this.kernel.names(text) && 'now';
+    program.stays = !!program.mixed && (/[;&|(){}\\]/.test(text) || /(^|\s)(\.|source|eval|exec|alias|trap|if|then|else|do|for|while|until|case)(\s|$)/.test(text));
   }
   /** Ctrl-C. A shell that does not answer it is ended by the next. */
   interrupt() {
@@ -70,14 +70,18 @@ export class Shell {
     if (kind === 'interrupt') { this.break = bytes => to({bytes}); to({opened: true}); on(() => {}, () => {}); return true; }
     // All that was printed before this has been drawn once it is answered.
     if (kind === 'drawn') { on(() => { setTimeout(() => to({bytes: encoder.encode('\n')})); }, () => {}); to({opened: true}); return true; }
-    // Where a prompt begins, with the status of the last line, and that a line is waited for. The shell alone opens this: the
-    // marks of a prompt in what is printed may be any program's.
+    // Where a prompt begins, with the status of the last line, that a line is waited for, and what is to run, which may have been
+    // typed long before. The shell alone opens this: the marks of a prompt in what is printed may be any program's.
     if (kind === 'prompt') {
+      const lines = new TextDecoder();
       let text = '';
       to({opened: true});
       on(bytes => {
-        text += decoder.decode(bytes);
-        for (let cut; (cut = text.indexOf('\n')) >= 0;) { const [mark, status] = text.slice(0, cut).split(' '); text = text.slice(cut + 1); if (mark === 'A') this.terminal.rest(Number(status)); else this.terminal.ready(); }
+        text += lines.decode(bytes, {stream: true});
+        for (let cut; (cut = text.indexOf('\n')) >= 0;) {
+          const mark = text[0], rest = text.slice(2, cut); text = text.slice(cut + 1);
+          if (mark === 'A') this.terminal.rest(Number(rest)); else if (mark === 'B') this.terminal.ready(); else { this.terminal.idle = false; this.line(rest); }
+        }
       }, () => {});
       return true;
     }
