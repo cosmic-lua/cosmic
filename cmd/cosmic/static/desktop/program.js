@@ -3,7 +3,17 @@
 import {Host, PartedBytes} from './host.mjs';
 
 const streams = new Map(), kept = new Map(), modes = new Map(), encoder = new TextEncoder();
-const send = message => self.postMessage(message);
+// The page is told of each file that is opened to be read before all that comes after it: one may be an agent's.
+const opened = new Set(), READS = 2n, hold = Host.prototype.hold;
+Host.prototype.hold = function (fd, open) {
+  const name = open.kind === 'file' && open.path && BigInt(open.rights) & READS ? outside(open.path) : null;
+  if (name) opened.add(name);
+  return hold.call(this, fd, open);
+};
+const send = message => {
+  if (opened.size) { self.postMessage({opened: [...opened]}); opened.clear(); }
+  self.postMessage(message);
+};
 let next = 0, host, database;
 
 function remote(url, stream) {
@@ -34,7 +44,7 @@ function take(name, bytes, mode) {
   const path = inside(name).replace(/\/$/, ''), node = host.nodes.get(path), was = kept.get(name);
   if (name.endsWith('/')) { if (bytes) { host.parents(path + '/'); kept.set(name, NONE); } else kept.delete(name); return; }
   if (node && (node.kind !== 'file' || node.users > 0 || !was || !same(contents(node), was))) return;
-  if (!bytes) { if (node) host.nodes.delete(path); kept.delete(name); return; }
+  if (!bytes) { if (node) host.nodes.delete(path); kept.delete(name); modes.delete(name); return; }
   const {store} = host.store(path), fresh = store.create();
   fresh.write(bytes, 0);
   host.parents(path); host.nodes.set(path, host.node('file', fresh, store, mode ?? node?.mode)); kept.set(name, bytes);
