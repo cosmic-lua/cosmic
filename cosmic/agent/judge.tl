@@ -180,6 +180,24 @@ function Judge.record_of(messages: {Json.Value}, act: Judge.Act): (string) | (ni
   return table.concat(out, "\n")
 end
 
+--- The code that runs now in a session whose conversation is `messages`: that of each tool call of the model's last
+--- message, which has no result yet. Nil where the last word is not such a call: nothing says then what acts.
+function Judge.running(messages: {Json.Value}): string?
+  local last = Json.object_of(messages[#messages])
+  if last == nil or last["role"] ~= "assistant" then return nil end
+  local parts: mut {string} = {}
+  for _, each in ipairs(Json.array_of(last["content"]) or {}) do
+    local block = Json.object_of(each) or {}
+    local input = block["input"]
+    if block["type"] == "tool_use" and input ~= nil then
+      local code = (Json.object_of(input) or {})["code"]
+      local text = if code is string then code else Json.encode(input) end
+      if text ~= nil then parts[#parts + 1] = text end
+    end
+  end
+  return if #parts > 0 then table.concat(parts, "\n\n") else nil end
+end
+
 --- What `text`, a judge's reply, answers: ask, where it is not one JSON object with one of the three answers.
 local function read(text: string): Read
   local whole = text:match("^%s*```%a*%s*(.-)%s*```%s*$") or text

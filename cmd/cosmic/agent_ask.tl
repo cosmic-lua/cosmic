@@ -16,6 +16,7 @@ local Env = require("cosmic.env")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local TerminalText = require("internal.build.terminal_text")
 local Url = require("cosmic.url")
 
 --- How long a question is open before a line answers it, so that one typed at another question, or at none, does not.
@@ -30,6 +31,8 @@ local MOST_HEAD <const> = 16 * 1024
 --- A target asked about, and how many connections wait for its answer.
 local record Question
   target: string
+  --- Why the judge of auto mode ([`cmd.cosmic.agent_auto`]) left it to the person; nil where none was asked.
+  why?: string
   mut waiting: integer
   --- Wakes them.
   told: Poll.Notifier
@@ -47,15 +50,15 @@ local class Asker
   show?: function(text: string)
 
   --- Whether a program may connect to `host` at `port`, as [`Child.Options.ask_connect`] asks: waits for the answer
-  --- where the target was not answered yet. A wait that is cancelled takes its question back.
-  function decide(self, host: string, port: integer): Child.Approval?
+  --- where the target was not answered yet. A wait that is cancelled takes its question back. `why` is shown with it.
+  function decide(self, host: string, port: integer, why?: string): Child.Approval?
     local target = Ip.authority(host, port)
     if self.answers[target] == nil then
       local found: Question? = nil
       for _, question in ipairs(self.queue) do
         if question.target == target then found = question end
       end
-      local question: Question = found or { target = target, waiting = 0, told = Poll.notifier() }
+      local question: Question = found or { target = target, why = why, waiting = 0, told = Poll.notifier() }
       question.waiting = question.waiting + 1
       if found == nil then
         self.queue[#self.queue + 1] = question
@@ -75,7 +78,9 @@ local class Asker
   function open(self): string?
     local first = self.queue[1]
     if first == nil then return nil end
-    return "cosmic: agent: a command wants to connect to " .. first.target .. ". Allow it in this chat? [y/n] "
+    local why = first.why
+    local reason = if why ~= nil then " (auto mode is not sure: " .. TerminalText.escape(why) .. ")" else "" end
+    return "cosmic: agent: a command wants to connect to " .. first.target .. reason .. ". Allow it in this chat? [y/n] "
   end
 
   --- Takes `line` as the answer to the open question: false where none is open, or `line` is neither yes nor no, or
