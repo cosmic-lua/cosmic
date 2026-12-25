@@ -1,9 +1,11 @@
 // A talk with the agent, as messages: a face of `cosmic agent rpc`, whose sessions are those of `cosmic agent chat`. What the
 // agent does shows on the desktop; the talk has one quiet line for it, which opens to what was run.
+import {quoted} from './comment.js';
+
 const encoder = new TextEncoder(), decoder = () => new TextDecoder();
 const el = (name, className, text) => { const node = document.createElement(name); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 /** How long a turn that was told to stop may take to end by itself. */
-const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80;
+const STOP_MS = 1200, OUTPUT_MOST = 4000, LINKS_MOST = 6, TITLE_MOST = 80, QUOTES_MOST = 6;
 
 /** The words of a message, as the model's API takes one. */
 const words_of = content => typeof content === 'string' ? content : (Array.isArray(content) ? content : []).filter(block => block?.type === 'text').map(block => block.text).join('\n');
@@ -19,13 +21,26 @@ export class Chat {
     this.form = el('form', 'say'); this.text = el('textarea'); this.go = el('button', 'main', 'Send'); this.halt = el('button', '', 'Stop');
     Object.assign(this.text, {rows: 1, placeholder: 'Message', ariaLabel: 'Message to the agent'}); this.halt.type = 'button'; this.halt.hidden = true;
     this.text.dataset.path = 'chat.txt';
-    this.form.append(this.text, this.halt, this.go); body.append(this.log, this.form);
+    this.quotes = []; this.quoting = el('div', 'quotes'); this.quoting.hidden = true;
+    this.form.append(this.text, this.halt, this.go); body.append(this.log, this.quoting, this.form);
     this.form.onsubmit = event => { event.preventDefault(); this.say(this.text.value); };
     this.text.oninput = () => this.fit();
     this.text.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.form.requestSubmit(); } };
     this.halt.onclick = () => this.stop();
   }
   fit() { this.text.style.height = 'auto'; this.text.style.height = this.text.scrollHeight + 'px'; }
+  /** Holds the words `quote`, from comment.js, for the message that the person writes next. */
+  quote(quote) { this.quotes.push(quote); this.quotes.splice(0, this.quotes.length - QUOTES_MOST); this.shows(); this.text.focus(); }
+  shows() {
+    this.quoting.hidden = !this.quotes.length;
+    this.quoting.replaceChildren(...this.quotes.map(one => {
+      const row = el('p'), off = el('button', '', '×');
+      off.type = 'button'; off.ariaLabel = 'Leave these words out'; off.onclick = () => { this.quotes.splice(this.quotes.indexOf(one), 1); this.shows(); this.text.focus(); };
+      row.append(el('span', '', one.words.replace(/\s+/g, ' ').trim().slice(0, 200)), off);
+      return row;
+    }));
+    this.text.placeholder = this.quotes.length ? 'Your remark' : 'Message';
+  }
   /** Adds `node`, and keeps the end in sight for whoever reads there. */
   add(node, before = null) {
     const {log} = this, end = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
@@ -119,6 +134,7 @@ export class Chat {
     if (!length) { this.text.value ||= text; return this.keyless(); }
     if (this.page.elsewhere()) { if (!page) this.text.value ||= text; return this.say(text, page); }
     if (!this.log.querySelector('.mine, .theirs, .bad')) this.log.replaceChildren();
+    if (!page && this.quotes.length) { text = this.quotes.splice(0).map(quoted).join('\n') + '\n' + text; this.shows(); }
     const steers = this.busy;
     this.sent.push({text, steers, node: this.add(el('div', 'mine', text))}); this.down();
     if (!steers) this.work();

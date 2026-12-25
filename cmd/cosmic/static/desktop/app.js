@@ -11,6 +11,7 @@ import {Terminal, bare} from './terminal.js';
 import {COSMIC, TAB, Unloaded, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
+import {commenting} from './comment.js';
 import {editor} from './highlight.js';
 import {IOS, PHONE, phone} from './phone.js';
 
@@ -990,6 +991,11 @@ async function guide(part) {
   }
   to();
 }
+commenting({
+  holds: node => [...windows.values()].find(w => w.node.contains(node)), bare, front,
+  // The talk where the words are, that of the agent whose window it is, or the one in front.
+  chat: w => w.chat ? w : [w.agent?.talk?.w, ...desk.windows().filter(one => one.chat)].find(one => one?.node.isConnected),
+});
 /** The talk with the agent: chat.js. */
 function chat(number = 1, name, model, starter) {
   // Each but the first has sessions of its own, as two programs cannot write the same.
